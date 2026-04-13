@@ -3,12 +3,16 @@ import SwiftData
 
 struct DataSeeder {
 
-    /// Seed initial data on first launch.
-    static func seedInitialData(in context: ModelContext) {
+    private static let childAvatars = [
+        "figure.child", "figure.child.circle", "figure.and.child.holdinghands",
+        "face.smiling.inverse", "star.circle.fill"
+    ]
+
+    /// Seed initial data with user-provided child names.
+    static func seedInitialData(in context: ModelContext, childNames: [String]) {
         let family = Family(name: "我的家庭", parentPIN: "0000")
         context.insert(family)
 
-        // Create parent profile
         let parent = UserProfile(
             family: family,
             name: "爸爸",
@@ -17,69 +21,42 @@ struct DataSeeder {
         )
         context.insert(parent)
 
-        // Create child profiles
-        let child1 = UserProfile(
-            family: family,
-            name: "阿倢",
-            role: .child,
-            avatarName: "figure.child",
-            birthDate: dateFrom("2018-03-16")
-        )
-        context.insert(child1)
-
-        let child2 = UserProfile(
-            family: family,
-            name: "沛沛",
-            role: .child,
-            avatarName: "figure.child.circle",
-            birthDate: dateFrom("2021-08-20")
-        )
-        context.insert(child2)
-
-        // Create streak records
-        let streak1 = StreakRecord(child: child1)
-        context.insert(streak1)
-        let streak2 = StreakRecord(child: child2)
-        context.insert(streak2)
-
-        // Seed task templates
-        seedTaskTemplates(family: family, in: context)
-
-        // Seed default rewards
-        seedDefaultRewards(family: family, in: context)
-
-        // Create some default assignments for both kids
-        let templates = family.taskTemplates
-
-        // 阿倢's assignments (8yo - more tasks)
-        let child1Templates = ["寫作業", "閱讀 30 分鐘", "整理書包", "洗碗", "倒垃圾", "刷牙"]
-        for title in child1Templates {
-            if let template = templates.first(where: { $0.title == title }) {
-                let assignment = TaskAssignment(
-                    template: template,
-                    assignedTo: child1,
-                    recurrenceRule: title == "洗碗" ? .weekdays : .daily
-                )
-                context.insert(assignment)
-            }
+        // Create child profiles from user input
+        var children: [UserProfile] = []
+        for (index, name) in childNames.enumerated() {
+            let avatar = childAvatars[index % childAvatars.count]
+            let child = UserProfile(
+                family: family,
+                name: name,
+                role: .child,
+                avatarName: avatar
+            )
+            context.insert(child)
+            let streak = StreakRecord(child: child)
+            context.insert(streak)
+            children.append(child)
         }
 
-        // 沛沛's assignments (4.5yo - simpler tasks)
-        let child2Templates = ["刷牙", "整理房間", "主動打招呼"]
-        for title in child2Templates {
-            if let template = templates.first(where: { $0.title == title }) {
-                let assignment = TaskAssignment(
-                    template: template,
-                    assignedTo: child2,
-                    recurrenceRule: .daily
-                )
-                context.insert(assignment)
+        seedTaskTemplates(family: family, in: context)
+        seedDefaultRewards(family: family, in: context)
+
+        // Assign default tasks to each child
+        let templates = family.taskTemplates
+        let defaultTasks = ["刷牙", "整理房間"]
+        for child in children {
+            for title in defaultTasks {
+                if let template = templates.first(where: { $0.title == title }) {
+                    let assignment = TaskAssignment(
+                        template: template,
+                        assignedTo: child,
+                        recurrenceRule: .daily
+                    )
+                    context.insert(assignment)
+                }
             }
         }
 
         try? context.save()
-
-        // Generate today's instances
         TaskSchedulerService.generateTodaysTasks(in: context, for: family)
     }
 

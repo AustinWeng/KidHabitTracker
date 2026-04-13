@@ -43,12 +43,10 @@ struct ContentView: View {
         }
         .animation(.easeInOut, value: appState.currentProfile?.id)
         .onAppear {
-            if families.isEmpty {
-                DataSeeder.seedInitialData(in: modelContext)
-            } else {
+            if let family = families.first {
                 TaskSchedulerService.generateTodaysTasks(
                     in: modelContext,
-                    for: families[0]
+                    for: family
                 )
             }
         }

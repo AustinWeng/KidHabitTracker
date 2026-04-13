@@ -24,7 +24,7 @@ struct ProfilePickerView: View {
                 Image(systemName: "star.fill")
                     .font(.system(size: 48))
                     .foregroundStyle(Color.starGold)
-                Text("小星星養成")
+                Text("乖寶寶任務集點")
                     .font(.largeTitle)
                     .fontWeight(.bold)
                 Text("誰在使用？")
@@ -91,16 +91,22 @@ struct ProfilePickerView: View {
 
 struct OnboardingView: View {
     @Environment(\.modelContext) private var modelContext
+    @State private var childNames: [String] = ["", ""]
+    @FocusState private var focusedField: Int?
+
+    private var validNames: [String] {
+        childNames.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
 
     var body: some View {
-        VStack(spacing: 32) {
+        VStack(spacing: 28) {
             Spacer()
 
             Image(systemName: "star.fill")
                 .font(.system(size: 64))
                 .foregroundStyle(Color.starGold)
 
-            Text("小星星養成")
+            Text("乖寶寶任務集點")
                 .font(.largeTitle)
                 .fontWeight(.bold)
 
@@ -110,8 +116,49 @@ struct OnboardingView: View {
 
             Spacer()
 
+            // Child name inputs
+            VStack(spacing: 16) {
+                Text("請輸入小孩的名字")
+                    .font(.headline)
+
+                ForEach(childNames.indices, id: \.self) { index in
+                    HStack(spacing: 12) {
+                        Image(systemName: "face.smiling")
+                            .foregroundStyle(Color.appPrimary)
+                        TextField("小孩 \(index + 1) 的名字", text: $childNames[index])
+                            .textFieldStyle(.roundedBorder)
+                            .focused($focusedField, equals: index)
+                        if childNames.count > 1 {
+                            Button {
+                                childNames.remove(at: index)
+                            } label: {
+                                Image(systemName: "minus.circle.fill")
+                                    .foregroundStyle(Color.appDanger)
+                            }
+                        }
+                    }
+                }
+
+                if childNames.count < 4 {
+                    Button {
+                        childNames.append("")
+                        focusedField = childNames.count - 1
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus.circle.fill")
+                            Text("新增小孩")
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(Color.appPrimary)
+                    }
+                }
+            }
+            .padding(.horizontal, 40)
+
+            Spacer()
+
             Button {
-                DataSeeder.seedInitialData(in: modelContext)
+                DataSeeder.seedInitialData(in: modelContext, childNames: validNames)
             } label: {
                 Text("開始使用")
                     .font(.headline)
@@ -120,9 +167,10 @@ struct OnboardingView: View {
                     .padding(.vertical, 16)
                     .background(
                         RoundedRectangle(cornerRadius: 16)
-                            .fill(Color.appPrimary)
+                            .fill(validNames.isEmpty ? Color.gray : Color.appPrimary)
                     )
             }
+            .disabled(validNames.isEmpty)
             .padding(.horizontal, 40)
         }
         .padding()

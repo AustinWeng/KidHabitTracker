@@ -26,3 +26,5 @@ build/
 .DS_Store
 *.swp
 *~
+Reference/
+*.jpg
