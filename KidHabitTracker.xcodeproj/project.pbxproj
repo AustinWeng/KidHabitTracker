@@ -1,0 +1,491 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0411F89608D73CEFEAB5B2B1 /* AchievementService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF90713DAF332B78022652C9 /* AchievementService.swift */; };
+		0A15359FDF9E539E08A7AAAE /* TaskAssignment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53E9BC941D2053B6678B4428 /* TaskAssignment.swift */; };
+		148ADA90D748015AC3881E02 /* TaskTemplate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33BED95DF1CE37AEF5C1F9D9 /* TaskTemplate.swift */; };
+		1F541B0CD3A1072FC17C55E2 /* ColorTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64C5B427079C61852AECC8C6 /* ColorTheme.swift */; };
+		1FD7F09BF93EE8F189EE84B0 /* Achievement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9326AD4F161010AA14FBCC85 /* Achievement.swift */; };
+		2F7E7D81E4A0F50B97A2D55F /* DataSeeder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A83C12745764743C26C519 /* DataSeeder.swift */; };
+		35C0010ED83EEBD321C00741 /* ChildTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 061777F508BA84CA7EE687F4 /* ChildTabView.swift */; };
+		57C4E5F367000AD66E09D0B3 /* DateExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ABCD17840A6628265C5A633 /* DateExtensions.swift */; };
+		58C3E94FA297B0A90E1467E4 /* RewardManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 466C6A1F11F0537E8B5D4690 /* RewardManagementView.swift */; };
+		6B323DAF488514A6F6FBCADF /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F6DF6DDB2F1989A3ADAF469 /* DashboardView.swift */; };
+		84342D8AD84851502639EB98 /* Enums.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65AC923F17972B1CA08BF451 /* Enums.swift */; };
+		8BAF680E47DB37D14CFB94EF /* RewardRedemption.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF3C9744B22B0D9BFBDE00B6 /* RewardRedemption.swift */; };
+		8D976F5368559505AFBF1A5F /* StreakRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B6010871FF3A2614299C6B /* StreakRecord.swift */; };
+		91B31CD8A6A6242C56C4DB05 /* TaskSchedulerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEF3D9BE60FEC283C9F20462 /* TaskSchedulerService.swift */; };
+		9424F2278C3865B00757D918 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BECA333DB87A45C56B78C20 /* AppState.swift */; };
+		98BB815304DAE9A0CB00E0F9 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4158BF10B921A029959066D /* TodayView.swift */; };
+		990468254B7EA65A84FEAC80 /* PINEntryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AA0A96AFC326909AF7EDC26 /* PINEntryView.swift */; };
+		A90D83985308B95C2194340F /* RewardShopView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 253150C85F8C3076BF8109F4 /* RewardShopView.swift */; };
+		ADDCD0969C5264F08B54E83D /* TaskManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44AEA43CD4B02B607221ACFC /* TaskManagementView.swift */; };
+		AE51869901E7D64321F4310D /* ParentTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 483BB6132AA9143C43D98968 /* ParentTabView.swift */; };
+		AFCDA0B31E476A85E13155BF /* UserProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8088B66DE814AA720625EC0 /* UserProfile.swift */; };
+		B510E998E0D0B3717CB5F4D9 /* MyProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A869BAC2AAD534605DF122BD /* MyProfileView.swift */; };
+		BA198A09CE850160D961C94A /* PointsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1CE6F08A3167BCB7DAFE394 /* PointsService.swift */; };
+		CF7AD69AD581562071DBCC6E /* ApprovalQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70DB8DFA73A519C2FA2A8FDE /* ApprovalQueueView.swift */; };
+		D07C2B515D7676D591C67E7A /* ProfilePickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54946D964B73E1AC53B8362A /* ProfilePickerView.swift */; };
+		D6589CDF1D89D3FFCAFA9747 /* Family.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73C06B8FCA231F634CE0B9A1 /* Family.swift */; };
+		E6329F5902105D6295A6988A /* AvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC3EF2D9D456DE26E6187116 /* AvatarView.swift */; };
+		EA8B75262B6EEE78E30230AA /* Reward.swift in Sources */ = {isa = PBXBuildFile; fileRef = 265F6D3F8C32DC6AA97AC30E /* Reward.swift */; };
+		F551223CBFA58928F721EDDC /* TaskInstance.swift in Sources */ = {isa = PBXBuildFile; fileRef = F63397AFBD3BD51DA96D7D8F /* TaskInstance.swift */; };
+		FC51622819918A9FABA704D4 /* KidHabitTrackerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 190E578E1EDFA80FC54A629F /* KidHabitTrackerApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		061777F508BA84CA7EE687F4 /* ChildTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChildTabView.swift; sourceTree = "<group>"; };
+		190E578E1EDFA80FC54A629F /* KidHabitTrackerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KidHabitTrackerApp.swift; sourceTree = "<group>"; };
+		253150C85F8C3076BF8109F4 /* RewardShopView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewardShopView.swift; sourceTree = "<group>"; };
+		265F6D3F8C32DC6AA97AC30E /* Reward.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reward.swift; sourceTree = "<group>"; };
+		2BECA333DB87A45C56B78C20 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		33BED95DF1CE37AEF5C1F9D9 /* TaskTemplate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskTemplate.swift; sourceTree = "<group>"; };
+		44AEA43CD4B02B607221ACFC /* TaskManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskManagementView.swift; sourceTree = "<group>"; };
+		466C6A1F11F0537E8B5D4690 /* RewardManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewardManagementView.swift; sourceTree = "<group>"; };
+		483BB6132AA9143C43D98968 /* ParentTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParentTabView.swift; sourceTree = "<group>"; };
+		4AA0A96AFC326909AF7EDC26 /* PINEntryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PINEntryView.swift; sourceTree = "<group>"; };
+		53E9BC941D2053B6678B4428 /* TaskAssignment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskAssignment.swift; sourceTree = "<group>"; };
+		54946D964B73E1AC53B8362A /* ProfilePickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfilePickerView.swift; sourceTree = "<group>"; };
+		5ABCD17840A6628265C5A633 /* DateExtensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DateExtensions.swift; sourceTree = "<group>"; };
+		64C5B427079C61852AECC8C6 /* ColorTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorTheme.swift; sourceTree = "<group>"; };
+		65AC923F17972B1CA08BF451 /* Enums.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Enums.swift; sourceTree = "<group>"; };
+		70DB8DFA73A519C2FA2A8FDE /* ApprovalQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalQueueView.swift; sourceTree = "<group>"; };
+		73C06B8FCA231F634CE0B9A1 /* Family.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Family.swift; sourceTree = "<group>"; };
+		8F6DF6DDB2F1989A3ADAF469 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
+		9326AD4F161010AA14FBCC85 /* Achievement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Achievement.swift; sourceTree = "<group>"; };
+		A1B6010871FF3A2614299C6B /* StreakRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreakRecord.swift; sourceTree = "<group>"; };
+		A869BAC2AAD534605DF122BD /* MyProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyProfileView.swift; sourceTree = "<group>"; };
+		AEF3D9BE60FEC283C9F20462 /* TaskSchedulerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskSchedulerService.swift; sourceTree = "<group>"; };
+		AF90713DAF332B78022652C9 /* AchievementService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AchievementService.swift; sourceTree = "<group>"; };
+		C4158BF10B921A029959066D /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
+		C9A83C12745764743C26C519 /* DataSeeder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataSeeder.swift; sourceTree = "<group>"; };
+		DF3C9744B22B0D9BFBDE00B6 /* RewardRedemption.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewardRedemption.swift; sourceTree = "<group>"; };
+		E1CE6F08A3167BCB7DAFE394 /* PointsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointsService.swift; sourceTree = "<group>"; };
+		EC3EF2D9D456DE26E6187116 /* AvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarView.swift; sourceTree = "<group>"; };
+		F63397AFBD3BD51DA96D7D8F /* TaskInstance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskInstance.swift; sourceTree = "<group>"; };
+		F8088B66DE814AA720625EC0 /* UserProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserProfile.swift; sourceTree = "<group>"; };
+		FEC5BF58C5CD90233C135852 /* KidHabitTracker.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = KidHabitTracker.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		30F44393D035E489266E8967 /* Child */ = {
+			isa = PBXGroup;
+			children = (
+				061777F508BA84CA7EE687F4 /* ChildTabView.swift */,
+				A869BAC2AAD534605DF122BD /* MyProfileView.swift */,
+				253150C85F8C3076BF8109F4 /* RewardShopView.swift */,
+				C4158BF10B921A029959066D /* TodayView.swift */,
+			);
+			path = Child;
+			sourceTree = "<group>";
+		};
+		3BDEE01DB7434BDB05E183A3 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				AF90713DAF332B78022652C9 /* AchievementService.swift */,
+				C9A83C12745764743C26C519 /* DataSeeder.swift */,
+				E1CE6F08A3167BCB7DAFE394 /* PointsService.swift */,
+				AEF3D9BE60FEC283C9F20462 /* TaskSchedulerService.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		632959399A2AAA166E8FF357 /* Parent */ = {
+			isa = PBXGroup;
+			children = (
+				70DB8DFA73A519C2FA2A8FDE /* ApprovalQueueView.swift */,
+				8F6DF6DDB2F1989A3ADAF469 /* DashboardView.swift */,
+				483BB6132AA9143C43D98968 /* ParentTabView.swift */,
+				466C6A1F11F0537E8B5D4690 /* RewardManagementView.swift */,
+				44AEA43CD4B02B607221ACFC /* TaskManagementView.swift */,
+			);
+			path = Parent;
+			sourceTree = "<group>";
+		};
+		71C705BA6A105CA36B8AA08C /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				30F44393D035E489266E8967 /* Child */,
+				BDA1158AA483BEBE0EDC30E5 /* Launch */,
+				632959399A2AAA166E8FF357 /* Parent */,
+				BDD23D4FC8AE2F5EE4CAE23B /* Shared */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		BA70EDE8354A19A5613769E1 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				FEC5BF58C5CD90233C135852 /* KidHabitTracker.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		BDA1158AA483BEBE0EDC30E5 /* Launch */ = {
+			isa = PBXGroup;
+			children = (
+				4AA0A96AFC326909AF7EDC26 /* PINEntryView.swift */,
+				54946D964B73E1AC53B8362A /* ProfilePickerView.swift */,
+			);
+			path = Launch;
+			sourceTree = "<group>";
+		};
+		BDD23D4FC8AE2F5EE4CAE23B /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				EC3EF2D9D456DE26E6187116 /* AvatarView.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		C7156AA1D784596B6BE319D0 = {
+			isa = PBXGroup;
+			children = (
+				F880E61E21CEFDE63C534B65 /* KidHabitTracker */,
+				BA70EDE8354A19A5613769E1 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C959BC8AEDDF055C8439F5C9 /* Utilities */ = {
+			isa = PBXGroup;
+			children = (
+				64C5B427079C61852AECC8C6 /* ColorTheme.swift */,
+				5ABCD17840A6628265C5A633 /* DateExtensions.swift */,
+			);
+			path = Utilities;
+			sourceTree = "<group>";
+		};
+		CF3180539B2915137FD10B19 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				9326AD4F161010AA14FBCC85 /* Achievement.swift */,
+				65AC923F17972B1CA08BF451 /* Enums.swift */,
+				73C06B8FCA231F634CE0B9A1 /* Family.swift */,
+				265F6D3F8C32DC6AA97AC30E /* Reward.swift */,
+				DF3C9744B22B0D9BFBDE00B6 /* RewardRedemption.swift */,
+				A1B6010871FF3A2614299C6B /* StreakRecord.swift */,
+				53E9BC941D2053B6678B4428 /* TaskAssignment.swift */,
+				F63397AFBD3BD51DA96D7D8F /* TaskInstance.swift */,
+				33BED95DF1CE37AEF5C1F9D9 /* TaskTemplate.swift */,
+				F8088B66DE814AA720625EC0 /* UserProfile.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		DE02246C808AA3F1BA04CB47 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				2BECA333DB87A45C56B78C20 /* AppState.swift */,
+				190E578E1EDFA80FC54A629F /* KidHabitTrackerApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		F880E61E21CEFDE63C534B65 /* KidHabitTracker */ = {
+			isa = PBXGroup;
+			children = (
+				DE02246C808AA3F1BA04CB47 /* App */,
+				CF3180539B2915137FD10B19 /* Models */,
+				3BDEE01DB7434BDB05E183A3 /* Services */,
+				C959BC8AEDDF055C8439F5C9 /* Utilities */,
+				71C705BA6A105CA36B8AA08C /* Views */,
+			);
+			path = KidHabitTracker;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		FFC2FB4EBBDCB9DB837265BE /* KidHabitTracker */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 196B520E18B6BB955A5FE8AE /* Build configuration list for PBXNativeTarget "KidHabitTracker" */;
+			buildPhases = (
+				6560BC03A5C0A4ED9AF57279 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KidHabitTracker;
+			packageProductDependencies = (
+			);
+			productName = KidHabitTracker;
+			productReference = FEC5BF58C5CD90233C135852 /* KidHabitTracker.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B1FFC67CA7B56A6BC0052DB3 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2640;
+				TargetAttributes = {
+					FFC2FB4EBBDCB9DB837265BE = {
+						DevelopmentTeam = "";
+					};
+				};
+			};
+			buildConfigurationList = D9436F7BAD77E8B8E9823AE9 /* Build configuration list for PBXProject "KidHabitTracker" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = C7156AA1D784596B6BE319D0;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = BA70EDE8354A19A5613769E1 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				FFC2FB4EBBDCB9DB837265BE /* KidHabitTracker */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		6560BC03A5C0A4ED9AF57279 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1FD7F09BF93EE8F189EE84B0 /* Achievement.swift in Sources */,
+				0411F89608D73CEFEAB5B2B1 /* AchievementService.swift in Sources */,
+				9424F2278C3865B00757D918 /* AppState.swift in Sources */,
+				CF7AD69AD581562071DBCC6E /* ApprovalQueueView.swift in Sources */,
+				E6329F5902105D6295A6988A /* AvatarView.swift in Sources */,
+				35C0010ED83EEBD321C00741 /* ChildTabView.swift in Sources */,
+				1F541B0CD3A1072FC17C55E2 /* ColorTheme.swift in Sources */,
+				6B323DAF488514A6F6FBCADF /* DashboardView.swift in Sources */,
+				2F7E7D81E4A0F50B97A2D55F /* DataSeeder.swift in Sources */,
+				57C4E5F367000AD66E09D0B3 /* DateExtensions.swift in Sources */,
+				84342D8AD84851502639EB98 /* Enums.swift in Sources */,
+				D6589CDF1D89D3FFCAFA9747 /* Family.swift in Sources */,
+				FC51622819918A9FABA704D4 /* KidHabitTrackerApp.swift in Sources */,
+				B510E998E0D0B3717CB5F4D9 /* MyProfileView.swift in Sources */,
+				990468254B7EA65A84FEAC80 /* PINEntryView.swift in Sources */,
+				AE51869901E7D64321F4310D /* ParentTabView.swift in Sources */,
+				BA198A09CE850160D961C94A /* PointsService.swift in Sources */,
+				D07C2B515D7676D591C67E7A /* ProfilePickerView.swift in Sources */,
+				EA8B75262B6EEE78E30230AA /* Reward.swift in Sources */,
+				58C3E94FA297B0A90E1467E4 /* RewardManagementView.swift in Sources */,
+				8BAF680E47DB37D14CFB94EF /* RewardRedemption.swift in Sources */,
+				A90D83985308B95C2194340F /* RewardShopView.swift in Sources */,
+				8D976F5368559505AFBF1A5F /* StreakRecord.swift in Sources */,
+				0A15359FDF9E539E08A7AAAE /* TaskAssignment.swift in Sources */,
+				F551223CBFA58928F721EDDC /* TaskInstance.swift in Sources */,
+				ADDCD0969C5264F08B54E83D /* TaskManagementView.swift in Sources */,
+				91B31CD8A6A6242C56C4DB05 /* TaskSchedulerService.swift in Sources */,
+				148ADA90D748015AC3881E02 /* TaskTemplate.swift in Sources */,
+				98BB815304DAE9A0CB00E0F9 /* TodayView.swift in Sources */,
+				AFCDA0B31E476A85E13155BF /* UserProfile.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		093C622AF4D591BA6EC69FDB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "小星星養成";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		3E57D058D1D7ABE4441AA891 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.austinweng.KidHabitTracker;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		82FD4526B9523D5DEC1CDF70 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "小星星養成";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		D1FC29D36BB39CD86D1803B8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.austinweng.KidHabitTracker;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		196B520E18B6BB955A5FE8AE /* Build configuration list for PBXNativeTarget "KidHabitTracker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3E57D058D1D7ABE4441AA891 /* Debug */,
+				D1FC29D36BB39CD86D1803B8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D9436F7BAD77E8B8E9823AE9 /* Build configuration list for PBXProject "KidHabitTracker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				093C622AF4D591BA6EC69FDB /* Debug */,
+				82FD4526B9523D5DEC1CDF70 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B1FFC67CA7B56A6BC0052DB3 /* Project object */;
+}
