@@ -1,7 +1,8 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
-// NOTE: This file is provided as reference for dependencies.
+// 乖寶寶任務集點遊戲 - Kid habit tracker with star rewards
+//
 // To build this app, create a new Xcode project:
 // 1. File > New > Project > iOS > App
 // 2. Product Name: KidHabitTracker
@@ -13,9 +14,6 @@ import PackageDescription
 // No external dependencies needed -- uses only Apple frameworks:
 // - SwiftUI
 // - SwiftData
-// - Charts (iOS 16+)
-// - PhotosUI
-// - UserNotifications
 
 let package = Package(
     name: "KidHabitTracker",
