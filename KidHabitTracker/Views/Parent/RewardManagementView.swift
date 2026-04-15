@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct RewardManagementView: View {
+    @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Reward.cost) private var rewards: [Reward]
     @Query(sort: \RewardRedemption.requestedAt) private var allRedemptions: [RewardRedemption]
@@ -11,13 +12,14 @@ struct RewardManagementView: View {
     }
 
     @State private var showCreateSheet = false
+    @State private var saveError: String?
 
     var body: some View {
         NavigationStack {
             List {
                 // Pending redemption requests
                 if !pendingRedemptions.isEmpty {
-                    Section("��處理兌換請求") {
+                    Section("待處理兌換請求") {
                         ForEach(pendingRedemptions, id: \.id) { redemption in
                             RedemptionRequestRow(redemption: redemption) { approved in
                                 handleRedemption(redemption, approved: approved)
@@ -37,6 +39,14 @@ struct RewardManagementView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("獎勵管理")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        appState.selectedParentTab = 0
+                    } label: {
+                        Image(systemName: "house.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         showCreateSheet = true
@@ -48,6 +58,17 @@ struct RewardManagementView: View {
             .sheet(isPresented: $showCreateSheet) {
                 RewardCreationView()
             }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("重試") {
+                    do { try modelContext.save() } catch { saveError = error.localizedDescription }
+                }
+                Button("取消", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
+            }
         }
     }
 
@@ -56,13 +77,13 @@ struct RewardManagementView: View {
             redemption.status = .approved
         } else {
             redemption.status = .denied
-            // Refund stars
             if let child = redemption.redeemedBy {
                 child.currentStars += redemption.pointsSpent
             }
         }
         redemption.resolvedAt = Date()
-        try? modelContext.save()
+        NotificationService.notifyChildRewardResult(rewardTitle: redemption.rewardTitle, approved: approved)
+        do { try modelContext.save() } catch { saveError = error.localizedDescription }
     }
 
     private func deleteRewards(at offsets: IndexSet) {
@@ -70,7 +91,7 @@ struct RewardManagementView: View {
         for index in offsets {
             active[index].isActive = false
         }
-        try? modelContext.save()
+        do { try modelContext.save() } catch { saveError = error.localizedDescription }
     }
 }
 
@@ -105,6 +126,7 @@ struct RedemptionRequestRow: View {
                         .padding(.vertical, 6)
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color.appDanger.opacity(0.1)))
                 }
+                .buttonStyle(.borderless)
 
                 Button {
                     onDecision(true)
@@ -116,6 +138,7 @@ struct RedemptionRequestRow: View {
                         .padding(.vertical, 6)
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color.appSuccess))
                 }
+                .buttonStyle(.borderless)
             }
         }
         .padding(.vertical, 4)
@@ -163,12 +186,13 @@ struct RewardCreationView: View {
     @State private var iconName = "gift.fill"
     @State private var cost = 20
     @State private var tier: RewardTier = .small
+    @State private var saveError: String?
 
     private let iconOptions = [
         "tv.fill", "fork.knife", "moon.stars.fill", "book.closed.fill",
-        "figure.hiking", "teddybear.fill", "ferriswheel.fill",
+        "figure.hiking", "teddybear.fill", "ferriswheel",
         "gamecontroller.fill", "star.fill", "gift.fill", "cart.fill",
-        "cup.and.saucer.fill", "birthday.cake.fill", "popcorn.fill"
+        "cup.and.saucer.fill", "birthday.cake", "popcorn.fill"
     ]
 
     var body: some View {
@@ -183,7 +207,17 @@ struct RewardCreationView: View {
                         }
                     }
 
-                    Stepper("花費：\(cost) 星", value: $cost, in: 5...500, step: 5)
+                    HStack {
+                        Text("花費")
+                        Spacer()
+                        TextField("星數", value: $cost, format: .number)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(maxWidth: 80)
+                        Text("星")
+                            .foregroundStyle(.secondary)
+                    }
+                    Stepper("微調 (±1)", value: $cost, in: 1...9999, step: 1)
                 }
 
                 Section("圖示") {
@@ -206,16 +240,25 @@ struct RewardCreationView: View {
                     }
                 }
             }
-            .navigationTitle("新增獎���")
+            .navigationTitle("新增獎勵")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("���消") { dismiss() }
+                    Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("建立") { createReward() }
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
+            }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("重試") { createReward() }
+                Button("取消", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
             }
         }
     }
@@ -230,7 +273,11 @@ struct RewardCreationView: View {
             tier: tier
         )
         modelContext.insert(reward)
-        try? modelContext.save()
-        dismiss()
+        do {
+            try modelContext.save()
+            dismiss()
+        } catch {
+            saveError = error.localizedDescription
+        }
     }
 }

@@ -5,9 +5,35 @@ struct AvatarView: View {
     let iconName: String
     let size: CGFloat
     var showLabel: Bool = true
+    /// When non-nil, renders the image clipped to the avatar circle instead
+    /// of the SF Symbol. Uses UIImage decoding so CloudKit-synced Data works.
+    var imageData: Data? = nil
 
     var body: some View {
         VStack(spacing: 8) {
+            avatarCircle
+
+            if showLabel {
+                Text(name)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var avatarCircle: some View {
+        if let imageData, let uiImage = UIImage(data: imageData) {
+            Image(uiImage: uiImage)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(Circle())
+                .overlay(
+                    Circle()
+                        .stroke(Color.appPrimary.opacity(0.25), lineWidth: 2)
+                )
+        } else {
             ZStack {
                 Circle()
                     .fill(
@@ -22,12 +48,6 @@ struct AvatarView: View {
                 Image(systemName: iconName)
                     .font(.system(size: size * 0.4))
                     .foregroundStyle(Color.appPrimary)
-            }
-
-            if showLabel {
-                Text(name)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
             }
         }
     }

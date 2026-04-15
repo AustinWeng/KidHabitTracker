@@ -3,20 +3,20 @@ import SwiftData
 
 @Model
 final class TaskTemplate {
-    var id: UUID
+    var id: UUID = UUID()
     var family: Family?
-    var title: String
+    var title: String = ""
     var taskDescription: String?
-    var iconName: String
-    var category: TaskCategory
-    var difficulty: Difficulty
-    var pointValue: Int
-    var requiresProof: Bool
-    var isActive: Bool
-    var createdAt: Date
+    var iconName: String = "circle"
+    var category: TaskCategory = TaskCategory.chores
+    var difficulty: Difficulty = Difficulty.easy
+    var pointValue: Int = 1
+    var requiresProof: Bool = false
+    var isActive: Bool = true
+    var createdAt: Date = Date()
 
     @Relationship(deleteRule: .cascade, inverse: \TaskAssignment.template)
-    var assignments: [TaskAssignment] = []
+    var assignments: [TaskAssignment]? = nil
 
     init(
         family: Family,

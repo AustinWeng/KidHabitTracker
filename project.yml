@@ -9,14 +9,14 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    DEVELOPMENT_TEAM: ""
-    INFOPLIST_KEY_CFBundleDisplayName: "乖寶寶任務集點"
-    INFOPLIST_KEY_LSApplicationCategoryType: "public.app-category.lifestyle"
+    DEVELOPMENT_TEAM: "4LBU4C8HPU"
+    CODE_SIGN_STYLE: "Automatic"
 
 targets:
   KidHabitTracker:
     type: application
     platform: iOS
+    supportedDestinations: [iOS, iPadOS]
     sources:
       - path: KidHabitTracker
         excludes:
@@ -24,11 +24,42 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.austinweng.KidHabitTracker
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
-        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: true
-        INFOPLIST_KEY_UILaunchScreen_Generation: true
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait"
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        GENERATE_INFOPLIST_FILE: true
-        CURRENT_PROJECT_VERSION: "1"
-        MARKETING_VERSION: "1.0"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: true
+        GENERATE_INFOPLIST_FILE: false
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "1.2"
+    info:
+      path: KidHabitTracker/Info.plist
+      properties:
+        CFBundleDisplayName: 點點任務
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.lifestyle
+        UILaunchScreen:
+          UIColorName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations~iphone:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # CloudKit push notifications require this background mode; without
+        # it NSPersistentCloudKitContainer logs "BUG IN CLIENT OF CLOUDKIT".
+        UIBackgroundModes:
+          - remote-notification
+    entitlements:
+      path: KidHabitTracker/KidHabitTracker.entitlements
+      properties:
+        com.apple.developer.applesignin:
+          - Default
+        com.apple.developer.icloud-container-identifiers:
+          - iCloud.com.austinweng.KidHabitTracker
+        com.apple.developer.icloud-services:
+          - CloudKit
+        com.apple.developer.associated-domains:
+          - applinks:www.icloud.com

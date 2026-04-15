@@ -5,8 +5,10 @@ struct AchievementService {
 
     /// Check all badge criteria for a child and award any newly earned badges.
     static func checkAchievements(for child: UserProfile, in context: ModelContext) {
-        let earnedIds = Set(child.achievements.map { $0.badgeId })
-        let allInstances = child.assignments.flatMap { $0.instances }
+        // toMany relationships are Optional arrays (CloudKit requirement) —
+        // default to [] when nil so downstream logic stays simple.
+        let earnedIds = Set((child.achievements ?? []).map { $0.badgeId })
+        let allInstances = (child.assignments ?? []).flatMap { $0.instances ?? [] }
         let approvedInstances = allInstances.filter { $0.status == .approved }
 
         // streak_3: 3-day streak
@@ -65,7 +67,7 @@ struct AchievementService {
 
         // first_reward: first redemption
         if !earnedIds.contains("first_reward"),
-           !child.redemptions.filter({ $0.status == .approved }).isEmpty {
+           !(child.redemptions ?? []).filter({ $0.status == .approved }).isEmpty {
             awardBadge("first_reward", to: child, in: context)
         }
 

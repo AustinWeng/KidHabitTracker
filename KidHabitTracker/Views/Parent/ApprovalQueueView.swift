@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct ApprovalQueueView: View {
+    @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \TaskInstance.submittedAt) private var allTaskInstances: [TaskInstance]
 
@@ -9,14 +10,30 @@ struct ApprovalQueueView: View {
         allTaskInstances.filter { $0.status == .submitted }
     }
 
+    /// Tasks reviewed (approved/rejected/partial) within the current week,
+    /// newest first.
+    private var weekReviewedTasks: [TaskInstance] {
+        let weekStart = Calendar.current.date(
+            byAdding: .day,
+            value: -7,
+            to: Calendar.current.startOfDay(for: Date())
+        ) ?? Date()
+        let reviewedStatuses: Set<TaskStatus> = [.approved, .rejected, .partial]
+        return allTaskInstances
+            .filter { reviewedStatuses.contains($0.status) }
+            .filter { ($0.reviewedAt ?? Date.distantPast) >= weekStart }
+            .sorted { ($0.reviewedAt ?? Date.distantPast) > ($1.reviewedAt ?? Date.distantPast) }
+    }
+
     @State private var showRejectSheet = false
     @State private var rejectingTask: TaskInstance?
     @State private var rejectionReason = ""
+    @State private var saveError: String?
 
     var body: some View {
         NavigationStack {
             Group {
-                if pendingTasks.isEmpty {
+                if pendingTasks.isEmpty && weekReviewedTasks.isEmpty {
                     emptyState
                 } else {
                     taskList
@@ -24,8 +41,29 @@ struct ApprovalQueueView: View {
             }
             .background(Color.appBackground)
             .navigationTitle("審核任務")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        appState.selectedParentTab = 0
+                    } label: {
+                        Image(systemName: "house.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
             .sheet(isPresented: $showRejectSheet) {
                 rejectSheet
+            }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("重試") {
+                    do { try modelContext.save() } catch { saveError = error.localizedDescription }
+                }
+                Button("取消", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
             }
         }
     }
@@ -47,13 +85,25 @@ struct ApprovalQueueView: View {
 
     private var taskList: some View {
         List {
-            ForEach(pendingTasks, id: \.id) { task in
-                ApprovalRow(task: task) { action in
-                    handleAction(action, for: task)
+            if !pendingTasks.isEmpty {
+                Section("待審核") {
+                    ForEach(pendingTasks, id: \.id) { task in
+                        ApprovalRow(task: task) { action in
+                            handleAction(action, for: task)
+                        }
+                    }
+                }
+            }
+
+            if !weekReviewedTasks.isEmpty {
+                Section("本週已審核") {
+                    ForEach(weekReviewedTasks, id: \.id) { task in
+                        ReviewedTaskRow(task: task)
+                    }
                 }
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
     }
 
     private var rejectSheet: some View {
@@ -109,38 +159,116 @@ struct ApprovalQueueView: View {
     }
 
     private func approveTask(_ task: TaskInstance) {
+        guard task.status == .submitted else { return }
         task.status = .approved
         task.reviewedAt = Date()
         if let child = task.assignment?.assignedTo {
             PointsService.awardPoints(for: task, child: child)
-            // Check if all tasks done today -> update streak
             if TaskSchedulerService.allTasksCompletedToday(for: child) {
                 PointsService.updateStreak(for: child)
                 _ = PointsService.checkDailyBonus(for: child)
             }
         }
-        try? modelContext.save()
+        NotificationService.notifyChildTaskReviewed(taskTitle: task.taskTitle, approved: true)
+        do { try modelContext.save() } catch { saveError = error.localizedDescription }
     }
 
     private func rejectTask(_ task: TaskInstance) {
         task.status = .rejected
         task.rejectionReason = rejectionReason.isEmpty ? nil : rejectionReason
         task.reviewedAt = Date()
-        try? modelContext.save()
+        NotificationService.notifyChildTaskReviewed(taskTitle: task.taskTitle, approved: false)
+        do { try modelContext.save() } catch { saveError = error.localizedDescription }
     }
 
     private func partialApproveTask(_ task: TaskInstance) {
+        guard task.status == .submitted else { return }
         task.status = .partial
         task.reviewedAt = Date()
         if let child = task.assignment?.assignedTo {
             PointsService.awardPoints(for: task, child: child, partial: true)
         }
-        try? modelContext.save()
+        do { try modelContext.save() } catch { saveError = error.localizedDescription }
     }
 }
 
 enum ApprovalAction {
     case approve, reject, partial
+}
+
+/// Read-only row used in the "this week reviewed" section.
+struct ReviewedTaskRow: View {
+    let task: TaskInstance
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AvatarView(
+                name: task.childName,
+                iconName: task.childAvatar,
+                size: 32,
+                showLabel: false,
+                imageData: task.childAvatarImageData
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(task.taskTitle)
+                    .font(.body)
+                HStack(spacing: 6) {
+                    Text(task.childName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let reviewedAt = task.reviewedAt {
+                        Text("·")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                        Text(reviewLabel(reviewedAt))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Spacer()
+
+            statusPill
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var statusPill: some View {
+        Text(statusLabel)
+            .font(.caption2)
+            .fontWeight(.medium)
+            .foregroundStyle(statusColor)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(statusColor.opacity(0.15)))
+    }
+
+    private var statusLabel: String {
+        switch task.status {
+        case .approved: return "通過"
+        case .rejected: return "退回"
+        case .partial: return "部分"
+        default: return ""
+        }
+    }
+
+    private var statusColor: Color {
+        switch task.status {
+        case .approved: return Color.appSuccess
+        case .rejected: return Color.appDanger
+        case .partial: return Color.appSecondary
+        default: return .gray
+        }
+    }
+
+    private func reviewLabel(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh-Hant_TW")
+        formatter.dateFormat = "M/d HH:mm"
+        return formatter.string(from: date)
+    }
 }
 
 struct ApprovalRow: View {
@@ -155,7 +283,8 @@ struct ApprovalRow: View {
                     name: task.childName,
                     iconName: task.childAvatar,
                     size: 36,
-                    showLabel: false
+                    showLabel: false,
+                    imageData: task.childAvatarImageData
                 )
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -186,7 +315,9 @@ struct ApprovalRow: View {
                 }
             }
 
-            // Action buttons
+            // Action buttons — .borderless so each button gets its own hit
+            // target inside the List row; otherwise a tap on any of the three
+            // triggers the first button's action (reject sheet).
             HStack(spacing: 12) {
                 Button {
                     onAction(.reject)
@@ -202,6 +333,7 @@ struct ApprovalRow: View {
                                 .fill(Color.appDanger.opacity(0.1))
                         )
                 }
+                .buttonStyle(.borderless)
 
                 Button {
                     onAction(.partial)
@@ -217,6 +349,7 @@ struct ApprovalRow: View {
                                 .fill(Color.appSecondary.opacity(0.1))
                         )
                 }
+                .buttonStyle(.borderless)
 
                 Button {
                     onAction(.approve)
@@ -232,6 +365,7 @@ struct ApprovalRow: View {
                                 .fill(Color.appSuccess)
                         )
                 }
+                .buttonStyle(.borderless)
             }
         }
         .padding(.vertical, 8)

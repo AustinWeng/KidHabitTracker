@@ -3,10 +3,10 @@ import SwiftData
 
 @Model
 final class StreakRecord {
-    var id: UUID
+    var id: UUID = UUID()
     var child: UserProfile?
-    var currentStreak: Int
-    var longestStreak: Int
+    var currentStreak: Int = 0
+    var longestStreak: Int = 0
     var lastCompletedDate: Date?
 
     init(child: UserProfile) {

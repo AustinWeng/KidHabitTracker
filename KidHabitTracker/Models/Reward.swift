@@ -3,18 +3,18 @@ import SwiftData
 
 @Model
 final class Reward {
-    var id: UUID
+    var id: UUID = UUID()
     var family: Family?
-    var title: String
+    var title: String = ""
     var rewardDescription: String?
-    var iconName: String
-    var cost: Int
-    var tier: RewardTier
-    var isActive: Bool
-    var createdAt: Date
+    var iconName: String = "gift.fill"
+    var cost: Int = 10
+    var tier: RewardTier = RewardTier.small
+    var isActive: Bool = true
+    var createdAt: Date = Date()
 
     @Relationship(deleteRule: .cascade, inverse: \RewardRedemption.reward)
-    var redemptions: [RewardRedemption] = []
+    var redemptions: [RewardRedemption]? = nil
 
     init(
         family: Family,

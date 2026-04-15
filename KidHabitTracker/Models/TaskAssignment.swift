@@ -3,17 +3,29 @@ import SwiftData
 
 @Model
 final class TaskAssignment {
-    var id: UUID
+    var id: UUID = UUID()
     var template: TaskTemplate?
     var assignedTo: UserProfile?
-    var recurrenceRule: RecurrenceRule
-    var startDate: Date
+    /// Stored as a plain `String` so CloudKit schema can index it. Use the
+    /// computed `recurrenceRule` for type-safe access.
+    var recurrenceRuleRaw: String = "daily"
+    var startDate: Date = Date()
     var endDate: Date?
-    var isActive: Bool
-    var createdAt: Date
+    var isActive: Bool = true
+    var createdAt: Date = Date()
 
     @Relationship(deleteRule: .cascade, inverse: \TaskInstance.assignment)
-    var instances: [TaskInstance] = []
+    var instances: [TaskInstance]? = nil
+
+    /// Transient accessor that decodes `recurrenceRuleRaw` into the enum and
+    /// writes back its `storedValue` on set. Marked `@Transient` so SwiftData
+    /// doesn't try to persist it (and try to create a CloudKit column for an
+    /// enum-with-associated-values, which is what we're avoiding).
+    @Transient
+    var recurrenceRule: RecurrenceRule {
+        get { RecurrenceRule.decode(recurrenceRuleRaw) }
+        set { recurrenceRuleRaw = newValue.storedValue }
+    }
 
     init(
         template: TaskTemplate,
@@ -25,7 +37,7 @@ final class TaskAssignment {
         self.id = UUID()
         self.template = template
         self.assignedTo = assignedTo
-        self.recurrenceRule = recurrenceRule
+        self.recurrenceRuleRaw = recurrenceRule.storedValue
         self.startDate = startDate
         self.endDate = endDate
         self.isActive = true

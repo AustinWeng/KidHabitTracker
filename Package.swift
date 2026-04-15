@@ -1,7 +1,7 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
-// 乖寶寶任務集點遊戲 - Kid habit tracker with star rewards
+// 點點任務 - Kid habit tracker with star rewards
 //
 // To build this app, create a new Xcode project:
 // 1. File > New > Project > iOS > App

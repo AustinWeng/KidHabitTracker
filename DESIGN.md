@@ -1,6 +1,6 @@
-# 乖寶寶任務集點遊戲
+# 點點任務
 
-## 產品設計書 v1.0
+## 產品設計書 v1.2
 
 ---
 
@@ -8,7 +8,7 @@
 
 ### 1.1 背景與動機
 
-家中有兩個小孩（阿倢 8 歲、沛沛 4.5 歲），每天需要完成各種任務（寫作業、洗碗、倒垃圾、刷牙等），但缺乏一個系統化的追蹤與激勵機制。透過「乖寶寶任務集點遊戲」App，家長可以：
+家中有兩個小孩（阿倢 8 歲、沛沛 4.5 歲），每天需要完成各種任務（寫作業、洗碗、倒垃圾、刷牙等），但缺乏一個系統化的追蹤與激勵機制。透過「點點任務」App，家長可以：
 
 - 為孩子安排每日任務並設定排程
 - 審核任務完成狀況
@@ -17,7 +17,7 @@
 
 ### 1.2 產品定位
 
-一款面向家庭使用的 iPhone 原生 App，採用「本地優先」架構，單機即可運作，不需要網路連線。
+一款面向家庭使用的 iPhone / iPad 原生 App，採用「本地優先」架構，單機即可運作。支援 iCloud 多裝置同步（需啟用）。
 
 ### 1.3 目標使用者
 
@@ -43,11 +43,13 @@
 
 | 類別 | 圖示 | 顏色 | 任務範本 |
 |------|------|------|---------|
-| 課業 | `book.fill` | 藍色 #60A5FA | 寫作業、閱讀 30 分鐘、練習注音、練習英文 |
-| 家事 | `house.fill` | 橘色 #FB923C | 洗碗、倒垃圾、擦桌子、整理房間、摺衣服、掃地拖地 |
+| 課業 | `book.fill` | 藍色 #60A5FA | 寫作業 (`list.bullet.clipboard.fill`)、閱讀 30 分鐘、練習注音、練習英文 |
+| 家事 | `house.fill` | 橘色 #FB923C | 洗碗、倒垃圾、擦桌子、整理房間、摺衣服、掃地拖地 (`sparkles`) |
 | 衛生 | `sparkles` | 綠色 #34D399 | 刷牙、洗澡、整理書包 |
 | 運動 | `figure.run` | 粉色 #F472B6 | 戶外運動 30 分鐘、跳繩 |
 | 品格 | `heart.fill` | 紫色 #A78BFA | 幫助弟弟妹妹、主動打招呼 |
+
+> 部分 iOS 26 不存在的 SF Symbol 已替換：`pencil.and.list.clipboard` → `list.bullet.clipboard.fill`、`humidifier.fill` → `sparkles`、`ferriswheel.fill` → `ferriswheel`、`birthday.cake.fill` → `birthday.cake`、`leaf.arrow.triangle.circlepath` → `leaf.fill`。避免 `figure.child.circle` 等複合圖示的 `child1` 內部子層警告。
 
 #### 任務屬性
 
@@ -109,17 +111,19 @@
 
 ### 2.4 遊戲化元素
 
-#### 等級系統
+#### 等級系統 (家長可自訂)
 
-| 等級 | 名稱 | 圖示 | 累計星星門檻 |
+| 等級 | 預設名稱 | 預設圖示 | 預設累計星星門檻 |
 |------|------|------|-----------|
-| Lv.1 | 小種子 | `leaf.fill` | 0 |
-| Lv.2 | 小幼苗 | `leaf.arrow.triangle.circlepath` | 50 |
-| Lv.3 | 小樹 | `tree.fill` | 150 |
-| Lv.4 | 大樹 | `tree` | 400 |
+| Lv.1 | 小種子 | `leaf` | 0 |
+| Lv.2 | 小幼苗 | `leaf.fill` | 50 |
+| Lv.3 | 小樹 | `tree` | 150 |
+| Lv.4 | 大樹 | `tree.fill` | 400 |
 | Lv.5 | 大森林 | `tree.circle.fill` | 1000 |
 
 等級依據 `totalStarsEarned`（累計獲得總星星）計算，不會因兌換獎勵而降級。
+
+**自訂化**：家長可在設定頁「成長等級」區塊修改每個等級的名稱、升級星數、圖示。等級資料以 `LevelDefinition` @Model 儲存於家庭 scope，隨 iCloud 同步。最低等級 (order 0) 的星數固定為 0 以避免現有小孩掉階。家庭首次建立或既有安裝首次啟動會自動 seed 預設五階梯 (`DataSeeder.ensureLevelDefinitions`)。
 
 #### 成就徽章 (10 個)
 
@@ -154,23 +158,31 @@ App 啟動
 │
 └── 正常啟動 ──> 身份選擇畫面「誰在使用？」
                   │
-                  ├── [小孩頭像] 直接進入 ──> 小孩首頁 (3 Tab)
-                  │   ├── 今天: 任務卡片列表、進度環、streak 火焰
-                  │   ├── 獎勵: 星星餘額、獎品瀏覽、兌換確認
-                  │   └── 我的: 等級進度條、統計數字、徽章收藏
+                  ├── [小孩頭像] 直接進入 ──> 小孩首頁 (3 Tab，可用大頭貼或 SF Symbol)
+                  │   ├── 今天: 親切問候 + 任務卡片列表、進度環、streak 火焰；右上星星可跳至獎勵
+                  │   ├── 獎勵: 本週獲得星星、本週已兌換獎勵、商品網格、兌換紀錄
+                  │   └── 我的: 頭像編輯 (圖庫+縮放裁切/SF Symbol)、生日年齡、本週總覽連結、
+                  │            三欄星星統計 (目前/累積獲得/累積兌換)、等級進度、連續天數、徽章
                   │
-                  └── [家長管理] 按鈕 ──> 家長管理台 (4 Tab)
-                      ├── 總覽: 待審核提示、每個孩子進度卡、本週概況
-                      ├── 審核: 待審任務列表、退回/部分/通過
+                  └── [家長管理] 按鈕 ──> PIN 驗證 ──> 家長管理台 (5 Tab)
+                      ├── 總覽: 待審核 banner + 待處理兌換 banner (均可點擊切 Tab)、
+                      │         每個孩子進度卡、本週總覽連結、月曆紀錄連結 (年月選擇)、近期兌換
+                      ├── 審核: 待審任務 (退回/部分/通過)、本週已審核任務（含狀態膠囊）
                       ├── 任務: 各孩子任務指派、範本庫、新增任務
-                      └── 獎勵: 獎勵目錄、待處理兌換請求、新增獎勵
+                      ├── 獎勵: 獎勵目錄 (1 星步進、可自由輸入花費)、待處理兌換請求、新增獎勵
+                      └── 設定: PIN、家長 (可改名)、小孩 (改名/頭像/生日/刪除)、
+                               成長等級自訂、通知、iCloud 同步、資料匯出
+
+                  （審核/任務/獎勵/設定四頁左上角 `house.fill` 按鈕回到總覽 Tab；總覽的
+                  `arrow.left.circle` 才是登出回身份選擇畫面）
 ```
 
 ### 3.2 小孩介面
 
 #### 今天 Tab
 
-- **頂部**: 問候語（「早安，阿倢！」）+ 今日任務數提示 + 星星餘額
+- **頂部**: 親切問候「哈囉，{name}！」(全天候，不分時段) + 今日任務數提示
+- **右上角星星**: 顯示目前星星餘額，點擊跳至獎勵 Tab (透過 `AppState.selectedChildTab`)
 - **進度環**: 圓環顯示完成比例（已通過/總數）
 - **任務卡片列表**: 每張卡片顯示類別圖示、任務名稱、星星數、狀態
   - 待完成: 綠色打勾按鈕，點擊送出
@@ -181,36 +193,62 @@ App 啟動
 
 #### 獎勵 Tab
 
-- **頂部**: 星星餘額顯示
+- **頂部**: 星星餘額顯示、左上 `house.fill` 登出、右上時鐘圖示查看兌換紀錄
+- **本週獲得的星星** (若本週有通過任務): 列出過去 7 天 `.approved` 任務、
+  類別色圖示、相對日期、+X 星數，表頭顯示本週總和
+- **本週已兌換的獎勵** (若本週有兌換): 列出過去 7 天 `.approved` 兌換紀錄，
+  紫色 -X 星數，表頭顯示本週總花費
 - **獎勵網格**: 2 欄顯示，每格含圖示、名稱、所需星星數
 - **兌換流程**: 點擊 -> 確認對話框 -> 扣除星星 -> 送出家長審核
 
 #### 我的 Tab
 
-- **頭像 + 等級**: 大頭像、等級名稱（如「小種子」）
-- **等級進度條**: 往下一等級的進度
-- **統計卡片**: 累計星星、目前星星、完成任務數、最長連續天數
-- **徽章收藏**: 3 欄網格，已獲得徽章高亮，未獲得灰色鎖定
+- **頭像編輯**: 大頭像右下角鉛筆 icon，可點擊開啟 `ChildAvatarPickerSheet`
+  - 相簿照片: 自動開啟 `PhotoCropSheet` 手動雙指縮放、拖曳、Slider 調 1–4×，
+    確定後以 `UIGraphicsImageRenderer` 輸出 512×512 JPEG 存至 `avatarImageData`
+  - SF Symbol: 8 種預設圖示 (figure.child、face.smiling.inverse、star/heart/moon/sun.circle.fill、sparkles、pawprint.circle.fill)
+- **姓名、等級名稱**: 依家長自訂的 `LevelDefinition`
+- **生日膠囊**: 有生日顯示「X 歲 Y 個月」(不到 1 歲顯示月數)，沒設定顯示「設定生日」；
+  點擊開 wheel DatePicker，即時預覽年齡
+- **本週總覽卡片**: 連結至 `WeeklySummaryView` (僅自己的資料)
+- **統計區**: 兩排六卡
+  - 第一排: 目前星星 / 累積已獲得 / 累積已兌換 (approved redemptions 花費加總)
+  - 第二排: 連續天數 / 最長紀錄
+- **等級進度條**: 依自訂 levels 計算；顯示「還差 X 星升級為「{next.name}」」
+- **徽章收藏**: 4 欄網格，已獲得徽章高亮，未獲得灰色鎖定
 
 ### 3.3 家長介面
 
 #### 總覽 Tab
 
-- **待審核提示**: 橘色背景橫幅，顯示待審數量
+- **左上**: `arrow.left.circle` 登出回身份選擇畫面
+- **待審核 banner** (若 > 0): 橘色，點擊切至審核 Tab
+- **待處理兌換 banner** (若 > 0): 紫色，點擊切至獎勵 Tab
 - **孩子進度卡**: 每個孩子一張卡片
-  - 頭像 + 名稱 + 等級 + 星星數 + streak 火焰
+  - 頭像 (支援相簿照片或 SF Symbol) + 名稱 + 等級 + 星星數 + streak 火焰
   - 進度環 + 已通過/待審核/總數
-- **本週概況**: 總完成數 + 總兌換數
+- **本週概況卡**: 完成任務數 + 兌換數，點擊開啟 `WeeklySummaryView` (全家)
+- **月曆紀錄卡**: 連結至 `MonthlySummaryView`，支援
+  - 月份導航列 (`<` / 月份膠囊 / `>`)
+  - 點膠囊跳出年月選擇 sheet (year wheel + month wheel)
+  - 顯示該月 approved 任務列表 + approved 兌換列表
+  - 下月按鈕在已是當月或未來時 disabled
+- **兌換紀錄**: 最近 10 筆全家兌換摘要，右上「全部」連結至 `RedemptionHistoryView`
 
 #### 審核 Tab
 
+- **左上**: `house.fill` 按鈕回到總覽 Tab
 - **空狀態**: 「沒有待審核的任務」+ 提示文字
-- **待審列表**: 每項顯示小孩頭像、任務名、提交時間、星星數
-- **操作按鈕**: 退回（紅）/ 部分（橘）/ 通過（綠）
+- **待審核區塊**: 每項顯示小孩頭像、任務名、提交時間、星星數
+- **操作按鈕**: 退回（紅）/ 部分（橘）/ 通過（綠）；所有 Button 套 `.buttonStyle(.borderless)`
+  以避免 List row 共用 tap target 錯按
+- **本週已審核區塊**: 過去 7 天內 `.approved`/`.rejected`/`.partial` 任務，
+  依 `reviewedAt` 倒序，含狀態膠囊 (通過/退回/部分)
 - **退回 Sheet**: 文字輸入退回理由
 
 #### 任務管理 Tab
 
+- **左上**: `house.fill` 按鈕回到總覽 Tab
 - **按孩子分組**: 顯示每個孩子的已指派任務（含排程、星星數）
 - **範本庫**: 按類別折疊顯示所有範本
 - **新增任務**: Sheet 表單
@@ -219,9 +257,12 @@ App 啟動
 
 #### 獎勵管理 Tab
 
-- **待處理兌換**: 顯示孩子的兌換請求 + 同意/拒絕按鈕
+- **左上**: `house.fill` 按鈕回到總覽 Tab
+- **待處理兌換**: 顯示孩子的兌換請求 + 拒絕/同意按鈕 (套 `.borderless` 避免 row 誤按)
 - **獎勵目錄**: 列表顯示所有獎勵 + 星星花費
 - **新增獎勵**: Sheet 表單 + 圖示選擇器
+  - 花費: TextField 可直接輸入數字 (numberPad) + Stepper 1 星步進微調
+  - 範圍 1–9999 星
 
 ---
 
@@ -265,13 +306,16 @@ App 啟動
 Family (1)
   ├── (*) UserProfile
   │     ├── role: .parent / .child
+  │     ├── avatarImageData: Data? (外部儲存)
+  │     ├── birthDate: Date?
   │     ├── (*) TaskAssignment ──> TaskTemplate
   │     │     └── (*) TaskInstance (每日實例)
   │     ├── (1) StreakRecord
   │     ├── (*) Achievement
   │     └── (*) RewardRedemption
   ├── (*) TaskTemplate
-  └── (*) Reward
+  ├── (*) Reward
+  └── (*) LevelDefinition (家長可自訂等級階梯)
 ```
 
 ### 5.2 模型定義
@@ -294,14 +338,35 @@ Family (1)
 | family | Family? | 所屬家庭 |
 | name | String | 名稱 |
 | role | UserRole | .parent / .child |
-| avatarName | String | SF Symbol 名稱 |
-| birthDate | Date? | 生日 |
+| avatarName | String | SF Symbol 名稱 (fallback 頭像) |
+| avatarImageData | Data? | `@Attribute(.externalStorage)` 相簿照片 (裁切後 512×512 JPEG)，非 nil 時優先渲染為圓形 |
+| birthDate | Date? | 生日；用於計算「X 歲 Y 個月」顯示 |
 | totalStarsEarned | Int | 累計獲得星星 (用於等級) |
 | currentStars | Int | 目前可用星星 (可消費) |
 | assignments | [TaskAssignment] | 指派的任務 |
 | streakRecord | StreakRecord? | 連續記錄 |
 | achievements | [Achievement] | 已獲得徽章 |
 | redemptions | [RewardRedemption] | 兌換記錄 |
+
+**Computed 屬性** (依 `family.levelDefinitions` 動態計算):
+- `currentLevelIndex: Int` — 符合當前星星數的最高等級 index
+- `levelName: String` — 當前等級名稱
+- `levelIcon: String` — 當前等級圖示
+- `nextLevelTier: (name, required, icon)?` — 下一階等級資訊 (頂階時為 nil)
+- `levelProgress: Double` — 0.0…1.0 當前進度
+- `ageYearsMonthsString: String?` — 「X 歲 Y 個月」格式化字串
+
+#### LevelDefinition (家長可自訂等級階梯)
+| 欄位 | 型別 | 說明 |
+|------|------|------|
+| id | UUID | 主鍵 |
+| family | Family? | 所屬家庭 |
+| order | Int | 0-based 順序；order 0 固定 requiredStars=0 |
+| name | String | 等級名稱 |
+| requiredStars | Int | 升級所需累計星數 |
+| iconName | String | SF Symbol 名稱 |
+
+家庭首次建立時自動 seed 5 階預設值；既有安裝首次啟動透過 `DataSeeder.ensureLevelDefinitions` 補齊 (idempotent)。
 
 #### TaskTemplate (任務範本)
 | 欄位 | 型別 | 說明 |
@@ -426,6 +491,7 @@ View (SwiftUI)
         ├── TaskSchedulerService      ── 每日任務產生引擎
         ├── PointsService             ── 點數計算 + Streak 加成
         ├── AchievementService        ── 徽章條件判定
+        ├── NotificationService       ── 推播通知 (每日提醒 + 即時通知)
         └── DataSeeder                ── 首次啟動預設資料
 ```
 
@@ -450,22 +516,23 @@ KidHabitTracker/
 │   │   ├── KidHabitTrackerApp.swift # @main 入口 + ContentView 路由
 │   │   └── AppState.swift           # @Observable 全域狀態管理
 │   │
-│   ├── Models/                      # 9 個 SwiftData @Model
-│   │   ├── Enums.swift              # 所有列舉定義
+│   ├── Models/                      # 10 個 SwiftData @Model
+│   │   ├── Enums.swift              # 所有列舉定義 (LevelInfo 保留作為 fallback)
 │   │   ├── Family.swift
-│   │   ├── UserProfile.swift
+│   │   ├── UserProfile.swift        # 含 avatarImageData + level/age computed
 │   │   ├── TaskTemplate.swift
 │   │   ├── TaskAssignment.swift
 │   │   ├── TaskInstance.swift
 │   │   ├── Reward.swift
 │   │   ├── RewardRedemption.swift
 │   │   ├── StreakRecord.swift
-│   │   └── Achievement.swift
+│   │   ├── Achievement.swift
+│   │   └── LevelDefinition.swift    # 家庭可自訂等級階梯
 │   │
 │   ├── Views/
 │   │   ├── Launch/
 │   │   │   ├── ProfilePickerView.swift   # 身份選擇 + 初始化畫面
-│   │   │   └── PINEntryView.swift        # PIN 鎖 (Phase 2)
+│   │   │   └── PINEntryView.swift        # PIN 鎖家長入口
 │   │   │
 │   │   ├── Child/
 │   │   │   ├── ChildTabView.swift        # 小孩 3 Tab 容器
@@ -474,19 +541,27 @@ KidHabitTracker/
 │   │   │   └── MyProfileView.swift       # 我的檔案 + 徽章
 │   │   │
 │   │   ├── Parent/
-│   │   │   ├── ParentTabView.swift       # 家長 4 Tab 容器
+│   │   │   ├── ParentTabView.swift       # 家長 5 Tab 容器
 │   │   │   ├── DashboardView.swift       # 總覽儀表板
 │   │   │   ├── ApprovalQueueView.swift   # 審核佇列
 │   │   │   ├── TaskManagementView.swift  # 任務管理 + 新增
-│   │   │   └── RewardManagementView.swift # 獎勵管理 + 新增
+│   │   │   ├── RewardManagementView.swift # 獎勵管理 + 新增
+│   │   │   └── SettingsView.swift        # 設定 (PIN/通知/小孩管理/家長管理/同步)
 │   │   │
 │   │   └── Shared/
-│   │       └── AvatarView.swift          # 通用元件 (頭像、星星、進度環、streak)
+│   │       ├── AvatarView.swift             # 頭像 (支援 imageData 或 SF Symbol)、星星、進度環、streak
+│   │       ├── AvatarPickerGrid.swift       # 共用 SF Symbol 選擇器 + ChildAvatarCatalog
+│   │       ├── PhotoCropSheet.swift         # 相簿照片縮放/拖曳/裁切全螢幕 sheet
+│   │       ├── RedemptionHistoryView.swift  # 兌換紀錄 (家長看全家 / 小孩看自己)
+│   │       ├── WeeklySummaryView.swift      # 本週總覽 (approved 任務 + approved 兌換)
+│   │       ├── MonthlySummaryView.swift     # 月曆紀錄 + 年月選擇 sheet
+│   │       └── CloudKitSharingView.swift    # UICloudSharingController wrapper
 │   │
 │   ├── Services/
 │   │   ├── TaskSchedulerService.swift    # 每日任務產生引擎
 │   │   ├── PointsService.swift           # 點數計算 + Streak 加成
 │   │   ├── AchievementService.swift      # 徽章判定引擎
+│   │   ├── NotificationService.swift     # 推播通知 (每日提醒 + 即時通知)
 │   │   └── DataSeeder.swift              # 首次啟動預設資料 (17 範本 + 9 獎勵)
 │   │
 │   ├── Utilities/
@@ -518,26 +593,48 @@ KidHabitTracker/
 - [x] 基本 streak 追蹤
 - [x] 全繁體中文 UI
 
-### Phase 2 — 遊戲化強化 (預計 4~6 週)
+### Phase 2 — 安全與管理強化 (已完成)
 
-- [ ] PIN 鎖家長入口
-- [ ] 拍照證明功能
+- [x] PIN 鎖家長入口 — 進入家長管理需輸入 4 位 PIN 碼，支援變更 PIN
+- [x] 推播通知 — 每日任務提醒、任務提交/審核/獎勵兌換即時通知
+- [x] 邀請第二位家長 — 設定頁新增第二位家長，共享管理權限
+- [x] iPad 支援 — supportedDestinations 包含 iPadOS，自適應佈局
+- [x] 兒童改名及刪除 — 設定頁可編輯小孩名稱、頭像，或刪除小孩
+- [x] iCloud 多裝置同步 — SwiftData + CloudKit 架構已就緒，開啟 iCloudSyncEnabled 即啟用
+- [x] 家長設定頁 — 新增第 5 個 Tab「設定」，整合 PIN/通知/小孩/家長/同步管理
+
+### Phase 3 — 個人化與歷史紀錄 (已完成)
+
+- [x] **Sign in with Apple** 入口 — Onboarding 可用 Apple ID 填家長名稱 (需 `com.apple.developer.applesignin` 權限)
+- [x] **相簿頭像** — `PhotosPicker` + 手動縮放 (1–4×) / 拖曳 / Slider 的 `PhotoCropSheet`，以 `UIGraphicsImageRenderer` 輸出 512×512 JPEG 存 `avatarImageData`；所有顯示點 (頭像、設定頁、審核 row) 皆自動優先使用照片
+- [x] **小孩生日 + 年齡顯示** — 我的頁面可設定出生年月日，顯示「X 歲 Y 個月」(不到 1 歲顯示月數)
+- [x] **家長名稱可修改** — 設定頁家長列點鉛筆進入 `EditParentView`
+- [x] **成長等級可自訂** — `LevelDefinition` @Model，家長可在設定頁改名稱/星數/圖示；首次啟動 auto-seed 預設五階梯
+- [x] **本週總覽頁** — `WeeklySummaryView` 列出 approved 任務 + approved 兌換 (家長看全家/小孩看自己)
+- [x] **月曆紀錄頁** — `MonthlySummaryView` 含年月選擇 sheet、前/下月導航；家長總覽入口
+- [x] **審核頁本週已審核區塊** — 通過/退回/部分任務以狀態膠囊呈現
+- [x] **兌換紀錄頁** — `RedemptionHistoryView` 含狀態膠囊 (待處理/已兌換/已拒絕)；家長總覽顯示近 10 筆 + 「全部」連結
+- [x] **儀表板雙 banner** — 待審核 (橘) 和待處理兌換 (紫) 均可點擊切至對應 Tab
+- [x] **我的頁面統計擴充** — 目前/累積獲得/累積兌換 + 連續/最長紀錄
+- [x] **今天頁面右上星星可點擊** 跳至獎勵頁
+- [x] **獎勵頁本週獲得/兌換列表** — 讓小孩看到星星來源和花費
+- [x] **獎勵花費可自由輸入** — TextField + 1 步進 Stepper
+- [x] **設定/審核/任務/獎勵四頁左上角** — `house.fill` 切回總覽 (總覽保留登出按鈕)
+- [x] **SF Symbol 健全性修正** — 移除 iOS 26 不存在的符號與觸發 `child1` 警告的複合圖示
+- [x] **fullScreenCover / sheet race 修正** — PIN / EditParent / PhotoCrop 皆改用 `Identifiable` 包裝或 enum associated value
+- [x] **App 名稱改為「點點任務」** — `INFOPLIST_KEY_CFBundleDisplayName` + 相關字串統一更新
+
+### Phase 4 — 遊戲化與智慧 (規劃中)
+
+- [ ] 拍照證明功能 (TaskInstance.proofPhotoPath 欄位已保留)
 - [ ] 10 個成就徽章判定邏輯 + 動畫解鎖
 - [ ] Streak 加成視覺提示
 - [ ] 兄妹週排行榜（友善比較）
 - [ ] 慶祝動畫強化 (confetti, level up)
 - [ ] iOS Widget (今日進度)
-- [ ] 本地推播提醒（該做任務了！）
-
-### Phase 3 — 雲端與智慧 (預計 6~8 週)
-
-- [ ] Firebase 多裝置同步
-- [ ] 遠端推播通知
-- [ ] 邀請第二位家長
 - [ ] AI 任務建議（根據完成率推薦難度調整）
 - [ ] 週/月趨勢分析圖表 (Swift Charts)
 - [ ] PDF 成績報告匯出
-- [ ] iPad 支援
 
 ---
 
@@ -582,7 +679,26 @@ App 啟動 / 進入首頁
 
 | 項目 | 值 |
 |------|---|
+| App Name | 點點任務 |
 | Bundle ID | `com.austinweng.KidHabitTracker` |
+| Team ID | `4LBU4C8HPU` |
 | Deployment Target | iOS 17.0 |
+| Supported Platforms | iPhone, iPad |
 | Swift Version | 6.0 |
 | Xcode | 26.4+ |
+| Version | 1.1 (Build 3+) |
+| iCloud Container | `iCloud.com.austinweng.KidHabitTracker` |
+| Entitlements | iCloud Services (CloudKit), iCloud Container, Associated Domains, **Sign in with Apple** |
+| External Dependencies | 無 (純原生 SDK) |
+
+### D. App Store 上架前檢查 (Pre-submission Checklist)
+
+- [ ] App Icon 1024×1024 已就位 (`Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`)
+- [ ] 螢幕截圖 (iPhone 6.9"、6.5"、iPad 12.9" / 13") 準備好
+- [ ] 版本號與 Build 號在 `project.yml` 已遞增
+- [ ] 隱私權政策 URL 有效 (`SettingsView.privacyPolicyURL`)
+- [ ] 使用條款文案更新
+- [ ] `PrivacyInfo.xcprivacy` 反映實際資料使用 (照片、通知、iCloud)
+- [ ] Apple Developer Portal 已啟用 Sign in with Apple、CloudKit、Push Notifications capability
+- [ ] CloudKit Dashboard 已把 Development 環境的 schema deploy 到 Production
+- [ ] App Store Connect 已建立 App 記錄與 TestFlight 測試者

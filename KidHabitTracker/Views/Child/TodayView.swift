@@ -5,6 +5,7 @@ struct TodayView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
     @State private var showCelebration = false
+    @State private var saveError: String?
 
     private var child: UserProfile? { appState.currentProfile }
 
@@ -53,7 +54,14 @@ struct TodayView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    StarCountView(count: child?.currentStars ?? 0, fontSize: .body)
+                    // Tapping the star count takes the child to the reward
+                    // shop (tab index 1 on ChildTabView).
+                    Button {
+                        appState.selectedChildTab = 1
+                    } label: {
+                        StarCountView(count: child?.currentStars ?? 0, fontSize: .body)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .overlay {
@@ -63,13 +71,24 @@ struct TodayView: View {
                     }
                 }
             }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("重試") {
+                    do { try modelContext.save() } catch { saveError = error.localizedDescription }
+                }
+                Button("取消", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
+            }
         }
     }
 
     private var headerSection: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text("早安，\(child?.name ?? "")！")
+                Text("哈囉，\(child?.name ?? "")！")
                     .font(.title2)
                     .fontWeight(.bold)
                 Text("今天有 \(totalCount) 個任務等你完成")
@@ -133,7 +152,13 @@ struct TodayView: View {
         guard task.status == .pending else { return }
         task.status = .submitted
         task.submittedAt = Date()
-        try? modelContext.save()
+        do { try modelContext.save() } catch { saveError = error.localizedDescription }
+
+        // Notify parent
+        NotificationService.notifyParentTaskSubmitted(
+            childName: child?.name ?? "",
+            taskTitle: task.taskTitle
+        )
 
         // Trigger haptic
         let impact = UIImpactFeedbackGenerator(style: .medium)
@@ -231,6 +256,11 @@ struct TaskCardView: View {
             Image(systemName: "checkmark.circle.badge.questionmark")
                 .font(.title2)
                 .foregroundStyle(Color.appSecondary)
+
+        case .expired:
+            Image(systemName: "clock.badge.xmark")
+                .font(.title2)
+                .foregroundStyle(Color.gray)
         }
     }
 }

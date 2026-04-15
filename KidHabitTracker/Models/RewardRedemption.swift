@@ -3,12 +3,12 @@ import SwiftData
 
 @Model
 final class RewardRedemption {
-    var id: UUID
+    var id: UUID = UUID()
     var reward: Reward?
     var redeemedBy: UserProfile?
-    var status: RedemptionStatus
-    var pointsSpent: Int
-    var requestedAt: Date
+    var status: RedemptionStatus = RedemptionStatus.requested
+    var pointsSpent: Int = 0
+    var requestedAt: Date = Date()
     var resolvedAt: Date?
 
     init(reward: Reward, redeemedBy: UserProfile) {

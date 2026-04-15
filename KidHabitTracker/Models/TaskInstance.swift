@@ -3,16 +3,16 @@ import SwiftData
 
 @Model
 final class TaskInstance {
-    var id: UUID
+    var id: UUID = UUID()
     var assignment: TaskAssignment?
-    var date: Date
-    var status: TaskStatus
+    var date: Date = Date()
+    var status: TaskStatus = TaskStatus.pending
     var submittedAt: Date?
     var reviewedAt: Date?
     var proofPhotoPath: String?
     var rejectionReason: String?
-    var pointsAwarded: Int
-    var createdAt: Date
+    var pointsAwarded: Int = 0
+    var createdAt: Date = Date()
 
     init(assignment: TaskAssignment, date: Date) {
         self.id = UUID()
@@ -45,6 +45,10 @@ final class TaskInstance {
 
     var childAvatar: String {
         assignment?.assignedTo?.avatarName ?? "person.circle"
+    }
+
+    var childAvatarImageData: Data? {
+        assignment?.assignedTo?.avatarImageData
     }
 
     var requiresProof: Bool {

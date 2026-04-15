@@ -71,6 +71,7 @@ enum TaskStatus: String, Codable {
     case approved   // 已通過
     case rejected   // 已退回
     case partial    // 部分完成
+    case expired    // 已過期（超過7天仍未提交）
 }
 
 enum RewardTier: String, Codable, CaseIterable {
@@ -104,7 +105,15 @@ enum RedemptionStatus: String, Codable {
     case denied
 }
 
-enum RecurrenceRule: Codable, Equatable, Hashable {
+/// Recurrence encoded as a compact string so SwiftData stores it as a plain
+/// `String` attribute — enums with associated values (`.custom([Int])`) fail
+/// CloudKit schema validation when the containing @Model is mirrored via
+/// NSPersistentCloudKitContainer.
+///
+/// Wire format:
+///   - "daily", "weekdays", "weekends"
+///   - "custom:1,2,3"  (days: 1=Sun … 7=Sat)
+enum RecurrenceRule: Equatable, Hashable {
     case daily
     case weekdays
     case weekends
@@ -130,6 +139,36 @@ enum RecurrenceRule: Codable, Equatable, Hashable {
         case .custom(let days): return days.contains(weekday)
         }
     }
+
+    // MARK: - String storage helpers
+
+    var storedValue: String {
+        switch self {
+        case .daily: return "daily"
+        case .weekdays: return "weekdays"
+        case .weekends: return "weekends"
+        case .custom(let days):
+            return "custom:" + days.map(String.init).joined(separator: ",")
+        }
+    }
+
+    static func decode(_ raw: String) -> RecurrenceRule {
+        switch raw {
+        case "daily": return .daily
+        case "weekdays": return .weekdays
+        case "weekends": return .weekends
+        default:
+            if raw.hasPrefix("custom:") {
+                let body = String(raw.dropFirst("custom:".count))
+                let days = body
+                    .split(separator: ",")
+                    .compactMap { Int($0) }
+                    .filter { (1...7).contains($0) }
+                return .custom(days)
+            }
+            return .daily
+        }
+    }
 }
 
 enum LevelInfo: CaseIterable {
@@ -147,10 +186,10 @@ enum LevelInfo: CaseIterable {
 
     var iconName: String {
         switch self {
-        case .seed: return "leaf.fill"
-        case .sprout: return "leaf.arrow.triangle.circlepath"
-        case .sapling: return "tree.fill"
-        case .tree: return "tree"
+        case .seed: return "leaf"
+        case .sprout: return "leaf.fill"
+        case .sapling: return "tree"
+        case .tree: return "tree.fill"
         case .forest: return "tree.circle.fill"
         }
     }

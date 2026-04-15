@@ -10,14 +10,24 @@ struct PINEntryView: View {
     @State private var showError = false
     @State private var attempts = 0
 
+    // Lockout state
+    @State private var lockedUntil: Date?          // nil = not cooling down
+    @State private var isPermanentlyLocked = false  // true after 5 wrong attempts
+    @State private var cooldownSecondsLeft = 0
+    private let cooldownTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private var isInputDisabled: Bool {
+        isPermanentlyLocked || lockedUntil != nil
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 32) {
                 Spacer()
 
-                Image(systemName: "lock.circle.fill")
+                Image(systemName: isPermanentlyLocked ? "lock.slash.fill" : "lock.circle.fill")
                     .font(.system(size: 60))
-                    .foregroundStyle(Color.appPrimary)
+                    .foregroundStyle(isPermanentlyLocked ? Color.appDanger : Color.appPrimary)
 
                 Text("輸入家長 PIN")
                     .font(.title2)
@@ -33,8 +43,31 @@ struct PINEntryView: View {
                 }
                 .padding(.vertical, 8)
 
-                if showError {
-                    Text("PIN 碼錯誤，請重試")
+                // Status messages
+                if isPermanentlyLocked {
+                    VStack(spacing: 4) {
+                        Text("PIN 已鎖定")
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Color.appDanger)
+                        Text("請關閉後重新開啟以解鎖")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let unlockAt = lockedUntil {
+                    VStack(spacing: 4) {
+                        Text("輸入錯誤次數過多")
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Color.appDanger)
+                        Text("請等待 \(cooldownSecondsLeft) 秒後重試")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.appDanger)
+                            .monospacedDigit()
+                    }
+                    .onAppear { cooldownSecondsLeft = max(0, Int(unlockAt.timeIntervalSinceNow)) }
+                } else if showError {
+                    Text("PIN 碼錯誤，請重試（剩餘嘗試：\(5 - attempts)）")
                         .font(.subheadline)
                         .foregroundStyle(Color.appDanger)
                 }
@@ -45,17 +78,21 @@ struct PINEntryView: View {
                         PINButton(label: "\(number)") {
                             appendDigit("\(number)")
                         }
+                        .disabled(isInputDisabled)
                     }
                     PINButton(label: "") { }
                         .hidden()
                     PINButton(label: "0") {
                         appendDigit("0")
                     }
+                    .disabled(isInputDisabled)
                     PINButton(label: "⌫") {
                         deleteDigit()
                     }
+                    .disabled(isInputDisabled)
                 }
                 .padding(.horizontal, 40)
+                .opacity(isInputDisabled ? 0.4 : 1.0)
 
                 Spacer()
 
@@ -71,10 +108,22 @@ struct PINEntryView: View {
                     Button("取消") { dismiss() }
                 }
             }
+            .onReceive(cooldownTimer) { _ in
+                guard let unlockAt = lockedUntil else { return }
+                let remaining = Int(unlockAt.timeIntervalSinceNow)
+                if remaining <= 0 {
+                    lockedUntil = nil
+                    cooldownSecondsLeft = 0
+                    showError = false
+                } else {
+                    cooldownSecondsLeft = remaining
+                }
+            }
         }
     }
 
     private func appendDigit(_ digit: String) {
+        guard !isInputDisabled else { return }
         guard pin.count < 4 else { return }
         pin += digit
         showError = false
@@ -85,19 +134,28 @@ struct PINEntryView: View {
     }
 
     private func deleteDigit() {
-        guard !pin.isEmpty else { return }
+        guard !isInputDisabled, !pin.isEmpty else { return }
         pin.removeLast()
         showError = false
     }
 
     private func verifyPIN() {
-        if pin == family.parentPIN {
+        if family.verifyAndMigratePIN(pin) {
             appState.switchToParent(parent)
             dismiss()
         } else {
             showError = true
             pin = ""
             attempts += 1
+
+            if attempts >= 5 {
+                // Permanently locked until the view is dismissed and reopened
+                isPermanentlyLocked = true
+            } else if attempts >= 3 {
+                // 30-second cooldown
+                lockedUntil = Date().addingTimeInterval(30)
+                cooldownSecondsLeft = 30
+            }
         }
     }
 }

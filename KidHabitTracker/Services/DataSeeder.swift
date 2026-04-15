@@ -3,19 +3,38 @@ import SwiftData
 
 struct DataSeeder {
 
+    /// Avoid compound symbols like `figure.and.child.holdinghands` — their
+    /// internal sublayers (e.g. "child1") can log noisy
+    /// "No symbol named … found in system symbol set" warnings on iOS 26.
     private static let childAvatars = [
-        "figure.child", "figure.child.circle", "figure.and.child.holdinghands",
-        "face.smiling.inverse", "star.circle.fill"
+        "figure.child", "face.smiling.inverse", "star.circle.fill",
+        "heart.circle.fill", "moon.circle.fill"
     ]
 
-    /// Seed initial data with user-provided child names.
-    static func seedInitialData(in context: ModelContext, childNames: [String]) {
+    /// Ensure a family has the default level ladder. Idempotent — safe to
+    /// call on existing installs that predate the LevelDefinition feature.
+    static func ensureLevelDefinitions(for family: Family, in context: ModelContext) {
+        guard ((family.levelDefinitions ?? []).isEmpty) else { return }
+        for entry in LevelDefinition.defaults {
+            context.insert(LevelDefinition(
+                family: family,
+                order: entry.order,
+                name: entry.name,
+                requiredStars: entry.required,
+                iconName: entry.icon
+            ))
+        }
+    }
+
+    /// Seed initial data with user-provided child names and optional parent name.
+    static func seedInitialData(in context: ModelContext, childNames: [String], parentName: String = "家長") {
         let family = Family(name: "我的家庭", parentPIN: "0000")
         context.insert(family)
+        ensureLevelDefinitions(for: family, in: context)
 
         let parent = UserProfile(
             family: family,
-            name: "爸爸",
+            name: parentName.isEmpty ? "家長" : parentName,
             role: .parent,
             avatarName: "person.fill"
         )
@@ -41,7 +60,7 @@ struct DataSeeder {
         seedDefaultRewards(family: family, in: context)
 
         // Assign default tasks to each child
-        let templates = family.taskTemplates
+        let templates = family.taskTemplates ?? []
         let defaultTasks = ["刷牙", "整理房間"]
         for child in children {
             for title in defaultTasks {
@@ -63,7 +82,7 @@ struct DataSeeder {
     private static func seedTaskTemplates(family: Family, in context: ModelContext) {
         let templates: [(String, String, TaskCategory, Difficulty)] = [
             // 課業
-            ("寫作業", "pencil.and.list.clipboard", .academics, .medium),
+            ("寫作業", "list.bullet.clipboard.fill", .academics, .medium),
             ("閱讀 30 分鐘", "book.fill", .academics, .medium),
             ("練習注音", "character.textbox", .academics, .easy),
             ("練習英文", "a.circle.fill", .academics, .medium),
@@ -73,7 +92,7 @@ struct DataSeeder {
             ("擦桌子", "tablecells", .chores, .easy),
             ("整理房間", "bed.double.fill", .chores, .medium),
             ("摺衣服", "tshirt.fill", .chores, .easy),
-            ("掃地拖地", "humidifier.fill", .chores, .hard),
+            ("掃地拖地", "sparkles", .chores, .hard),
             // 衛生
             ("刷牙", "mouth.fill", .hygiene, .easy),
             ("洗澡", "shower.fill", .hygiene, .easy),
@@ -106,7 +125,7 @@ struct DataSeeder {
             ("買一本新書", "book.closed.fill", 30, .medium),
             ("選週末活動", "figure.hiking", 40, .medium),
             ("小玩具", "teddybear.fill", 50, .medium),
-            ("遊樂園一日遊", "ferriswheel.fill", 100, .large),
+            ("遊樂園一日遊", "ferriswheel", 100, .large),
             ("新遊戲", "gamecontroller.fill", 120, .large),
             ("許願清單大獎", "star.fill", 250, .epic),
         ]
@@ -128,4 +147,97 @@ struct DataSeeder {
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.date(from: string) ?? Date()
     }
+
+    #if DEBUG
+    /// Seeds rich demo data for App Store screenshot generation. Only compiled in DEBUG.
+    /// Trigger via launch argument "-screenshotMode" in App entry point.
+    static func seedScreenshotDemoData(in context: ModelContext) {
+        let family = Family(name: "我的家庭", parentPIN: "0000")
+        context.insert(family)
+        ensureLevelDefinitions(for: family, in: context)
+
+        let parent = UserProfile(family: family, name: "爸爸", role: .parent, avatarName: "person.fill")
+        context.insert(parent)
+
+        // Two children with rich state (阿倢 8yo, 沛沛 4.5yo)
+        let jie = UserProfile(family: family, name: "阿倢", role: .child, avatarName: "face.smiling.inverse")
+        jie.totalStarsEarned = 127
+        jie.currentStars = 42
+        context.insert(jie)
+
+        let pei = UserProfile(family: family, name: "沛沛", role: .child, avatarName: "star.circle.fill")
+        pei.totalStarsEarned = 58
+        pei.currentStars = 18
+        context.insert(pei)
+
+        let jieStreak = StreakRecord(child: jie)
+        jieStreak.currentStreak = 7
+        jieStreak.longestStreak = 12
+        jieStreak.lastCompletedDate = Date()
+        context.insert(jieStreak)
+
+        let peiStreak = StreakRecord(child: pei)
+        peiStreak.currentStreak = 3
+        peiStreak.longestStreak = 5
+        peiStreak.lastCompletedDate = Date()
+        context.insert(peiStreak)
+
+        seedTaskTemplates(family: family, in: context)
+        seedDefaultRewards(family: family, in: context)
+
+        let templates = family.taskTemplates ?? []
+        let today = Calendar.current.startOfDay(for: Date())
+
+        // 阿倢's tasks: 2 approved (with stars), 1 submitted (awaiting review), 2 pending
+        let jieTasks: [(String, TaskStatus)] = [
+            ("寫作業", .approved),
+            ("閱讀 30 分鐘", .approved),
+            ("洗碗", .submitted),
+            ("刷牙", .pending),
+            ("整理房間", .pending),
+        ]
+        for (title, status) in jieTasks {
+            guard let template = templates.first(where: { $0.title == title }) else { continue }
+            let assignment = TaskAssignment(template: template, assignedTo: jie, recurrenceRule: .daily)
+            context.insert(assignment)
+            let instance = TaskInstance(assignment: assignment, date: today)
+            instance.status = status
+            if status == .approved {
+                instance.reviewedAt = Date()
+                instance.pointsAwarded = template.pointValue
+            } else if status == .submitted {
+                instance.submittedAt = Date()
+            }
+            context.insert(instance)
+        }
+
+        // 沛沛's tasks: 1 approved, 1 submitted, 1 pending
+        let peiTasks: [(String, TaskStatus)] = [
+            ("刷牙", .approved),
+            ("整理房間", .submitted),
+            ("幫助弟弟妹妹", .pending),
+        ]
+        for (title, status) in peiTasks {
+            guard let template = templates.first(where: { $0.title == title }) else { continue }
+            let assignment = TaskAssignment(template: template, assignedTo: pei, recurrenceRule: .daily)
+            context.insert(assignment)
+            let instance = TaskInstance(assignment: assignment, date: today)
+            instance.status = status
+            if status == .approved {
+                instance.reviewedAt = Date()
+                instance.pointsAwarded = template.pointValue
+            } else if status == .submitted {
+                instance.submittedAt = Date()
+            }
+            context.insert(instance)
+        }
+
+        // 阿倢 achievements (for profile screen)
+        for badgeId in ["early_bird", "bookworm", "streak_3"] {
+            context.insert(Achievement(child: jie, badgeId: badgeId))
+        }
+
+        try? context.save()
+    }
+    #endif
 }

@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct TaskManagementView: View {
+    @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \TaskTemplate.title) private var templates: [TaskTemplate]
     @Query private var allProfiles: [UserProfile]
@@ -17,7 +18,7 @@ struct TaskManagementView: View {
                 // Active assignments by child
                 ForEach(children, id: \.id) { child in
                     Section(child.name) {
-                        ForEach(child.assignments.filter { $0.isActive }, id: \.id) { assignment in
+                        ForEach((child.assignments ?? []).filter { $0.isActive }, id: \.id) { assignment in
                             AssignmentRow(assignment: assignment)
                         }
                         .onDelete { offsets in
@@ -46,6 +47,14 @@ struct TaskManagementView: View {
             .listStyle(.insetGrouped)
             .navigationTitle("任務管理")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        appState.selectedParentTab = 0
+                    } label: {
+                        Image(systemName: "house.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         showCreateSheet = true
@@ -61,7 +70,7 @@ struct TaskManagementView: View {
     }
 
     private func deleteAssignments(for child: UserProfile, at offsets: IndexSet) {
-        let activeAssignments = child.assignments.filter { $0.isActive }
+        let activeAssignments = (child.assignments ?? []).filter { $0.isActive }
         for index in offsets {
             activeAssignments[index].isActive = false
         }

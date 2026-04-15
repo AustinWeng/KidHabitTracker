@@ -5,8 +5,13 @@ struct RewardShopView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Reward.cost) private var rewards: [Reward]
+    @Query(sort: \TaskInstance.reviewedAt, order: .reverse)
+    private var allTaskInstances: [TaskInstance]
+    @Query(sort: \RewardRedemption.requestedAt, order: .reverse)
+    private var allRedemptions: [RewardRedemption]
     @State private var showRedeemConfirm = false
     @State private var selectedReward: Reward?
+    @State private var saveError: String?
 
     private var child: UserProfile? { appState.currentProfile }
     private var balance: Int { child?.currentStars ?? 0 }
@@ -15,12 +20,64 @@ struct RewardShopView: View {
         rewards.filter { $0.isActive }
     }
 
+    /// This child's approved tasks reviewed within the past 7 days.
+    /// Used to show "本週獲得的星星" so the kid can see what earned them
+    /// each star.
+    private var weeklyEarnedTasks: [TaskInstance] {
+        guard let child else { return [] }
+        let weekStart = Calendar.current.date(
+            byAdding: .day,
+            value: -7,
+            to: Calendar.current.startOfDay(for: Date())
+        ) ?? Date()
+        return allTaskInstances.filter { instance in
+            instance.status == .approved
+                && instance.pointsAwarded > 0
+                && instance.assignment?.assignedTo?.id == child.id
+                && (instance.reviewedAt ?? Date.distantPast) >= weekStart
+        }
+    }
+
+    private var weeklyEarnedTotal: Int {
+        weeklyEarnedTasks.reduce(0) { $0 + $1.pointsAwarded }
+    }
+
+    /// This child's approved redemptions in the past 7 days (by request date,
+    /// since that's when the star cost was deducted).
+    private var weeklyRedemptions: [RewardRedemption] {
+        guard let child else { return [] }
+        let weekStart = Calendar.current.date(
+            byAdding: .day,
+            value: -7,
+            to: Calendar.current.startOfDay(for: Date())
+        ) ?? Date()
+        return allRedemptions.filter { redemption in
+            redemption.status == .approved
+                && redemption.redeemedBy?.id == child.id
+                && redemption.requestedAt >= weekStart
+        }
+    }
+
+    private var weeklySpentTotal: Int {
+        weeklyRedemptions.reduce(0) { $0 + $1.pointsSpent }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
                     // Balance header
                     balanceHeader
+
+                    // Weekly earned tasks
+                    if !weeklyEarnedTasks.isEmpty {
+                        weeklyEarnedSection
+                    }
+
+                    // Weekly redeemed rewards
+                    if !weeklyRedemptions.isEmpty {
+                        weeklyRedeemedSection
+                    }
 
                     // Rewards grid
                     LazyVGrid(columns: [
@@ -42,6 +99,35 @@ struct RewardShopView: View {
             }
             .background(Color.appBackground)
             .navigationTitle("獎勵商店")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        appState.logout()
+                    } label: {
+                        Image(systemName: "house.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        RedemptionHistoryView(childFilter: child)
+                    } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .foregroundStyle(Color.appPrimary)
+                    }
+                }
+            }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("重試") {
+                    do { try modelContext.save() } catch { saveError = error.localizedDescription }
+                }
+                Button("取消", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
+            }
             .alert("確定要兌換嗎？", isPresented: $showRedeemConfirm) {
                 Button("兌換") { redeemSelected() }
                 Button("取消", role: .cancel) { }
@@ -51,6 +137,132 @@ struct RewardShopView: View {
                 }
             }
         }
+    }
+
+    private var weeklyEarnedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "star.circle.fill")
+                    .foregroundStyle(Color.starGold)
+                Text("本週獲得的星星")
+                    .font(.headline)
+                Spacer()
+                HStack(spacing: 2) {
+                    Image(systemName: "star.fill")
+                        .font(.caption)
+                        .foregroundStyle(Color.starGold)
+                    Text("+\(weeklyEarnedTotal)")
+                        .font(.subheadline)
+                        .fontWeight(.bold)
+                        .foregroundStyle(Color.appSuccess)
+                }
+            }
+
+            VStack(spacing: 10) {
+                ForEach(weeklyEarnedTasks, id: \.id) { task in
+                    HStack(spacing: 12) {
+                        Image(systemName: task.taskIcon)
+                            .font(.title3)
+                            .foregroundStyle(Color.forCategory(task.taskCategory))
+                            .frame(width: 32, height: 32)
+                            .background(
+                                Circle().fill(Color.forCategory(task.taskCategory).opacity(0.15))
+                            )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(task.taskTitle)
+                                .font(.subheadline)
+                                .fontWeight(.medium)
+                            if let reviewedAt = task.reviewedAt {
+                                Text(reviewedAt.relativeString)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        HStack(spacing: 2) {
+                            Image(systemName: "star.fill")
+                                .font(.caption2)
+                                .foregroundStyle(Color.starGold)
+                            Text("+\(task.pointsAwarded)")
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color.appSuccess)
+                        }
+                    }
+                    if task.id != weeklyEarnedTasks.last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
+        )
+    }
+
+    private var weeklyRedeemedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "gift.fill")
+                    .foregroundStyle(Color.appPrimary)
+                Text("本週已兌換的獎勵")
+                    .font(.headline)
+                Spacer()
+                HStack(spacing: 2) {
+                    Image(systemName: "star.fill")
+                        .font(.caption)
+                        .foregroundStyle(Color.starGold)
+                    Text("-\(weeklySpentTotal)")
+                        .font(.subheadline)
+                        .fontWeight(.bold)
+                        .foregroundStyle(Color.appPrimary)
+                }
+            }
+
+            VStack(spacing: 10) {
+                ForEach(weeklyRedemptions, id: \.id) { redemption in
+                    HStack(spacing: 12) {
+                        Image(systemName: redemption.rewardIcon)
+                            .font(.title3)
+                            .foregroundStyle(Color.appPrimary)
+                            .frame(width: 32, height: 32)
+                            .background(
+                                Circle().fill(Color.appPrimary.opacity(0.12))
+                            )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(redemption.rewardTitle)
+                                .font(.subheadline)
+                                .fontWeight(.medium)
+                            Text(redemption.requestedAt.relativeString)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        HStack(spacing: 2) {
+                            Image(systemName: "star.fill")
+                                .font(.caption2)
+                                .foregroundStyle(Color.starGold)
+                            Text("-\(redemption.pointsSpent)")
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color.appPrimary)
+                        }
+                    }
+                    if redemption.id != weeklyRedemptions.last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
+        )
     }
 
     private var balanceHeader: some View {
@@ -74,9 +286,13 @@ struct RewardShopView: View {
     private func redeemSelected() {
         guard let reward = selectedReward, let child else { return }
         if let _ = PointsService.redeemReward(reward, for: child, in: modelContext) {
-            try? modelContext.save()
-            let impact = UINotificationFeedbackGenerator()
-            impact.notificationOccurred(.success)
+            do {
+                try modelContext.save()
+                let impact = UINotificationFeedbackGenerator()
+                impact.notificationOccurred(.success)
+            } catch {
+                saveError = error.localizedDescription
+            }
         }
         selectedReward = nil
     }

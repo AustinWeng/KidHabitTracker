@@ -3,10 +3,10 @@ import SwiftData
 
 @Model
 final class Achievement {
-    var id: UUID
+    var id: UUID = UUID()
     var child: UserProfile?
-    var badgeId: String
-    var earnedAt: Date
+    var badgeId: String = ""
+    var earnedAt: Date = Date()
 
     init(child: UserProfile, badgeId: String) {
         self.id = UUID()

@@ -3,6 +3,11 @@ import SwiftData
 
 struct PointsService {
 
+    /// Child IDs that currently have an in-flight redemption on this device.
+    /// Prevents a double-tap from deducting stars twice before the first save completes.
+    /// All callers run on the main actor (SwiftUI views), so access is safe.
+    nonisolated(unsafe) private static var activeRedemptionChildIDs: Set<UUID> = []
+
     /// Calculate bonus stars from streak.
     static func streakBonus(for streak: Int) -> Int {
         if streak >= 30 { return 3 }
@@ -34,13 +39,18 @@ struct PointsService {
     }
 
     /// Deduct points for reward redemption.
-    /// Returns false if insufficient balance.
+    /// Returns nil if the child has insufficient balance or if a redemption for
+    /// this child is already in progress (prevents double-tap race condition).
     static func redeemReward(
         _ reward: Reward,
         for child: UserProfile,
         in context: ModelContext
     ) -> RewardRedemption? {
         guard child.currentStars >= reward.cost else { return nil }
+        guard !activeRedemptionChildIDs.contains(child.id) else { return nil }
+
+        activeRedemptionChildIDs.insert(child.id)
+        defer { activeRedemptionChildIDs.remove(child.id) }
 
         let redemption = RewardRedemption(reward: reward, redeemedBy: child)
         child.currentStars -= reward.cost
