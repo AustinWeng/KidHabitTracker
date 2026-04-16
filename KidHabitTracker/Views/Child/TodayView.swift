@@ -4,10 +4,14 @@ import SwiftData
 struct TodayView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
+    @Query private var allProfiles: [UserProfile]
     @State private var showCelebration = false
     @State private var saveError: String?
 
-    private var child: UserProfile? { appState.currentProfile }
+    private var child: UserProfile? {
+        guard let id = appState.currentProfile?.id else { return nil }
+        return allProfiles.first { $0.id == id }
+    }
 
     private var todaysTasks: [TaskInstance] {
         guard let child else { return [] }

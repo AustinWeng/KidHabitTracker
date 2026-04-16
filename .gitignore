@@ -28,3 +28,9 @@ build/
 *~
 Reference/
 *.jpg
+
+# Claude Code workspace state (worktrees, skills)
+.claude/
+
+# Backup folders created before replacing assets (screenshot re-shoots etc.)
+AppStoreScreenshots_pre_*/

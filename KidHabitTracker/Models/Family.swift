@@ -15,6 +15,14 @@ final class Family {
     var parentPIN: String = ""
     var createdAt: Date = Date()
 
+    // MARK: - Daily Completion Bonus Settings
+    /// Whether the daily-completion bonus is active. Defaults to false so
+    /// existing families keep the same behaviour after upgrading.
+    var dailyCompletionBonusEnabled: Bool = false
+    /// Extra stars awarded when all of a child's daily tasks are approved.
+    /// Only used when `dailyCompletionBonusEnabled` is true.
+    var dailyCompletionBonusStars: Int = 1
+
     // CloudKit requires toMany relationships to be Optional arrays so the
     // schema validator sees them as nullable. `.automatic` CloudKit mode
     // rejects non-optional `[Model] = []` declarations.

@@ -9,11 +9,16 @@ struct RewardShopView: View {
     private var allTaskInstances: [TaskInstance]
     @Query(sort: \RewardRedemption.requestedAt, order: .reverse)
     private var allRedemptions: [RewardRedemption]
+    @Query private var families: [Family]
+    @Query private var allProfiles: [UserProfile]
     @State private var showRedeemConfirm = false
     @State private var selectedReward: Reward?
     @State private var saveError: String?
 
-    private var child: UserProfile? { appState.currentProfile }
+    private var child: UserProfile? {
+        guard let id = appState.currentProfile?.id else { return nil }
+        return allProfiles.first { $0.id == id }
+    }
     private var balance: Int { child?.currentStars ?? 0 }
 
     private var activeRewards: [Reward] {
@@ -61,6 +66,21 @@ struct RewardShopView: View {
     private var weeklySpentTotal: Int {
         weeklyRedemptions.reduce(0) { $0 + $1.pointsSpent }
     }
+
+    /// Bonus-award entries from the child's actual history within the past 7 days.
+    /// Reads from `streak.bonusHistory` (written by PointsService.checkDailyBonus),
+    /// so the value always matches what was actually credited to `currentStars`.
+    private var weeklyBonusRecords: [(date: Date, amount: Int)] {
+        guard let child, let streak = child.streakRecord else { return [] }
+        let weekStart = Calendar.current.date(
+            byAdding: .day, value: -7,
+            to: Calendar.current.startOfDay(for: Date())
+        ) ?? Date()
+        return streak.parsedBonusHistory.filter { $0.date >= weekStart }
+    }
+
+    private var weeklyBonusDayCount: Int { weeklyBonusRecords.count }
+    private var weeklyBonusTotal: Int { weeklyBonusRecords.reduce(0) { $0 + $1.amount } }
 
     var body: some View {
         NavigationStack {
@@ -128,6 +148,16 @@ struct RewardShopView: View {
             } message: {
                 Text("儲存資料時發生錯誤，請重試。")
             }
+            .task {
+                // Proactively award the daily-completion bonus if all tasks
+                // are done today and the bonus hasn't been issued yet.
+                // checkDailyBonus is idempotent (deduplicates on lastDailyBonusDate),
+                // so calling it here is always safe.
+                if let c = child, let fam = families.first {
+                    let bonus = PointsService.checkDailyBonus(for: c, family: fam)
+                    if bonus > 0 { try? modelContext.save() }
+                }
+            }
             .alert("確定要兌換嗎？", isPresented: $showRedeemConfirm) {
                 Button("兌換") { redeemSelected() }
                 Button("取消", role: .cancel) { }
@@ -151,7 +181,7 @@ struct RewardShopView: View {
                     Image(systemName: "star.fill")
                         .font(.caption)
                         .foregroundStyle(Color.starGold)
-                    Text("+\(weeklyEarnedTotal)")
+                    Text("+\(weeklyEarnedTotal + weeklyBonusTotal)")
                         .font(.subheadline)
                         .fontWeight(.bold)
                         .foregroundStyle(Color.appSuccess)
@@ -189,8 +219,39 @@ struct RewardShopView: View {
                                 .foregroundStyle(Color.appSuccess)
                         }
                     }
-                    if task.id != weeklyEarnedTasks.last?.id {
+                    if task.id != weeklyEarnedTasks.last?.id || weeklyBonusTotal > 0 {
                         Divider()
+                    }
+                }
+
+                // Daily completion bonus row(s)
+                if weeklyBonusTotal > 0 {
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.title3)
+                            .foregroundStyle(Color.appPrimary)
+                            .frame(width: 32, height: 32)
+                            .background(
+                                Circle().fill(Color.appPrimary.opacity(0.15))
+                            )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("每日完成獎勵")
+                                .font(.subheadline)
+                                .fontWeight(.medium)
+                            Text("完成全部任務 ×\(weeklyBonusDayCount) 天")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        HStack(spacing: 2) {
+                            Image(systemName: "star.fill")
+                                .font(.caption2)
+                                .foregroundStyle(Color.starGold)
+                            Text("+\(weeklyBonusTotal)")
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color.appSuccess)
+                        }
                     }
                 }
             }
@@ -290,6 +351,9 @@ struct RewardShopView: View {
                 try modelContext.save()
                 let impact = UINotificationFeedbackGenerator()
                 impact.notificationOccurred(.success)
+                if let fam = families.first {
+                    CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+                }
             } catch {
                 saveError = error.localizedDescription
             }

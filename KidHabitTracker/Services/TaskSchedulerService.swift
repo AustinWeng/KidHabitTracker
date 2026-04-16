@@ -11,8 +11,13 @@ struct TaskSchedulerService {
 
         for profile in (family.profiles ?? []) where profile.role == .child {
             for assignment in (profile.assignments ?? []) where assignment.isActive {
-                // Check recurrence rule
-                guard assignment.recurrenceRule.includesDay(weekday) else { continue }
+                // Check recurrence rule.
+                // .once(Date) returns false from includesDay, so handle it separately.
+                if case .once(let targetDate) = assignment.recurrenceRule {
+                    guard targetDate.isSameDay(as: today) else { continue }
+                } else {
+                    guard assignment.recurrenceRule.includesDay(weekday) else { continue }
+                }
 
                 // Check date bounds
                 if assignment.startDate.startOfDay > today { continue }

@@ -1,8 +1,6 @@
 import SwiftUI
 import SwiftData
 import UserNotifications
-import CloudKit
-import AuthenticationServices
 
     enum ActiveSheet: Identifiable {
         case changePIN
@@ -10,8 +8,8 @@ import AuthenticationServices
         case editChild(UserProfile)
         case editParent(UserProfile)
         case editLevel(LevelDefinition)
-        case cloudKitShare
         case termsOfUse
+        case verifyDeletePIN
 
         var id: String {
             switch self {
@@ -20,8 +18,8 @@ import AuthenticationServices
             case .editChild(let p): return "editChild-\(p.id)"
             case .editParent(let p): return "editParent-\(p.id)"
             case .editLevel(let l): return "editLevel-\(l.id)"
-            case .cloudKitShare: return "cloudKitShare"
             case .termsOfUse: return "termsOfUse"
+            case .verifyDeletePIN: return "verifyDeletePIN"
             }
         }
     }
@@ -41,12 +39,7 @@ struct SettingsView: View {
     @State private var notificationsEnabled = false
     @State private var reminderHour = 16
     @State private var reminderMinute = 0
-    @State private var currentShare: CKShare?
     @State private var iCloudAvailable = false
-    @State private var sharingError: String?
-    @State private var isPreparingShare = false
-    @State private var showStopSharingConfirm = false
-    @State private var isStoppingShare = false
     @State private var showDeleteAllConfirm = false
     @State private var saveError: String?
     @AppStorage("iCloudSyncEnabled") private var iCloudSyncEnabled = true
@@ -56,6 +49,14 @@ struct SettingsView: View {
     @State private var lastSyncCheck: Date?
     @State private var syncDiagnostics: CloudKitSharingService.SyncDiagnostics?
     @State private var isCheckingSync = false
+    @State private var showImporter = false
+    @State private var importError: String?
+    @State private var pendingImportSnapshot: FamilySnapshotData?
+    @State private var showImportConfirm = false
+    @AppStorage("familyCode") private var familyCode: String = ""
+    @State private var showJoinAlert = false
+    @State private var joinCode = ""
+    private let syncService = CloudKitSyncService.shared
 
     private var family: Family? { families.first }
 
@@ -74,6 +75,7 @@ struct SettingsView: View {
                 childrenSection
                 parentSection
                 levelSection
+                rewardSettingsSection
                 notificationSection
                 syncSection
                 dataSection
@@ -102,16 +104,19 @@ struct SettingsView: View {
                     EditParentView(parent: parent)
                 case .editLevel(let level):
                     EditLevelView(level: level)
-                case .cloudKitShare:
-                    if let share = currentShare {
-                        CloudKitSharingView(
-                            share: share,
-                            container: CloudKitSharingService.shared.container,
-                            onDismiss: { activeSheet = nil }
-                        )
-                    }
                 case .termsOfUse:
                     TermsOfUseView()
+                case .verifyDeletePIN:
+                    if let family {
+                        VerifyDeletePINView(family: family) {
+                            // Defer the destructive alert past the sheet
+                            // dismissal animation so SwiftUI doesn't swallow
+                            // the `isPresented` change during the transition.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                showDeleteAllConfirm = true
+                            }
+                        }
+                    }
                 }
             }
             .alert("確定要刪除嗎？", isPresented: $showDeleteConfirm) {
@@ -126,21 +131,13 @@ struct SettingsView: View {
                     Text("將會刪除「\(child.name)」的所有任務和記錄，此操作無法復原。")
                 }
             }
-            .alert("停止共享？", isPresented: $showStopSharingConfirm) {
-                Button("取消", role: .cancel) {}
-                Button("停止共享", role: .destructive) {
-                    stopSharing()
-                }
-            } message: {
-                Text("其他家長將無法再看見或編輯家庭資料，但你本機的資料會保留。")
-            }
-            .alert("刪除所有資料？", isPresented: $showDeleteAllConfirm) {
+            .alert("刪除所有家庭資料？", isPresented: $showDeleteAllConfirm) {
                 Button("取消", role: .cancel) {}
                 Button("全部刪除", role: .destructive) {
                     deleteAllData()
                 }
             } message: {
-                Text("所有家庭成員、任務、星星與獎勵記錄都會被永久刪除，此操作無法復原。")
+                Text("本機與雲端共享的所有家庭成員、任務、星星、獎勵紀錄都會被永久刪除，家庭代碼會重新生成。此操作無法復原。")
             }
             .alert("儲存失敗", isPresented: Binding(
                 get: { saveError != nil },
@@ -166,10 +163,59 @@ struct SettingsView: View {
             ) { _ in
                 exportData = nil
             }
+            .fileImporter(
+                isPresented: $showImporter,
+                allowedContentTypes: [.json],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first { importFamilyData(from: url) }
+                case .failure(let error):
+                    importError = "無法開啟檔案：\(error.localizedDescription)"
+                }
+            }
+            .alert("確認匯入", isPresented: $showImportConfirm) {
+                Button("取消", role: .cancel) { pendingImportSnapshot = nil }
+                Button("匯入並覆蓋", role: .destructive) {
+                    if let snapshot = pendingImportSnapshot {
+                        applyImport(snapshot)
+                        pendingImportSnapshot = nil
+                    }
+                }
+            } message: {
+                if let snapshot = pendingImportSnapshot {
+                    Text("將以「\(snapshot.familyName)」的資料（匯出於 \(snapshot.exportedAt.formatted(date: .abbreviated, time: .shortened))）覆蓋現有任務、星星與獎勵設定，此操作無法復原。")
+                }
+            }
+            .alert("加入家庭", isPresented: $showJoinAlert) {
+                TextField("6 位代碼（英大寫 + 數字）", text: $joinCode)
+                    .autocorrectionDisabled()
+                Button("加入") { performJoin() }
+                Button("取消", role: .cancel) { joinCode = "" }
+            } message: {
+                Text("輸入另一位家長分享的 6 位家庭代碼，即可同步對方的家庭資料。")
+            }
             .onAppear {
                 checkNotificationStatus()
+                // Generate family code on first launch
+                if familyCode.isEmpty {
+                    familyCode = syncService.generateFamilyCode()
+                }
+                // Screenshot mode: skip CloudKit network calls so the UI never
+                // shows sync errors ("CREATE operation not permitted" etc.) in
+                // App Store marketing screenshots taken on the simulator.
+                let isScreenshotMode = ProcessInfo.processInfo.arguments.contains("-screenshotMode")
+                if isScreenshotMode {
+                    syncService.syncError = nil
+                    return
+                }
                 Task {
                     iCloudAvailable = await CloudKitSharingService.shared.checkAccountStatus()
+                }
+                // Upload current state so the other parent's device can fetch it
+                if let fam = family {
+                    syncService.syncNow(family: fam, profiles: allProfiles)
                 }
             }
         }
@@ -299,11 +345,71 @@ struct SettingsView: View {
     // MARK: - Parent / Sharing Section
 
     private var parentSection: some View {
-        Section("家長管理與共享") {
-            // Pass the UserProfile inside the ActiveSheet enum so the sheet
-            // is guaranteed to see it — the previous pattern set a separate
-            // `@State editingParent` and `activeSheet` in the same tap, which
-            // raced the sheet closure on iOS 26 and showed a blank page.
+        Section("家長帳號共享") {
+            // Family code — display and copy
+            HStack {
+                Label("家庭代碼", systemImage: "person.2.fill")
+                Spacer()
+                if familyCode.isEmpty {
+                    Text("生成中…")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(familyCode)
+                        .font(.system(.body, design: .monospaced))
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Color.appPrimary)
+                    Button {
+                        UIPasteboard.general.string = familyCode
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .foregroundStyle(Color.appPrimary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            // Invite via share sheet
+            if !familyCode.isEmpty {
+                ShareLink(
+                    item: "使用點點任務 App 加入我們的家庭！代碼：\(familyCode)",
+                    subject: Text("點點任務家庭邀請")
+                ) {
+                    Label("邀請另一位家長", systemImage: "square.and.arrow.up")
+                }
+            }
+
+            // Join a different family
+            Button {
+                showJoinAlert = true
+            } label: {
+                Label("加入其他家庭代碼", systemImage: "link.badge.plus")
+            }
+            .disabled(syncService.isSyncing)
+
+            // Public-DB sync status
+            HStack {
+                Label(
+                    syncService.isSyncing ? "同步中…" : "雲端共享",
+                    systemImage: syncService.isSyncing ? "icloud.fill" : "checkmark.icloud"
+                )
+                .foregroundStyle(syncService.syncError != nil ? Color.appDanger : .primary)
+                Spacer()
+                if syncService.isSyncing {
+                    ProgressView().controlSize(.small)
+                } else if let t = syncService.lastSyncTime {
+                    Text(t.formatted(date: .omitted, time: .shortened))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let err = syncService.syncError {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(Color.appDanger)
+            }
+
+            // Parents list (editable)
             ForEach(parents, id: \.id) { parent in
                 HStack {
                     Image(systemName: "person.fill")
@@ -321,67 +427,78 @@ struct SettingsView: View {
                 }
             }
 
-            // iCloud sharing status
-            if iCloudAvailable {
-                Button {
-                    prepareAndShowShare()
-                } label: {
-                    HStack {
-                        Label("邀請家長共享資料", systemImage: "person.badge.plus")
-                            .foregroundStyle(Color.appPrimary)
-                        Spacer()
-                        if isPreparingShare {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
-                    }
+            Text("將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可即時同步家庭資料。兩台裝置使用相同代碼後，任何資料變更都會自動推送。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: - Reward Settings Section
+
+    private var rewardSettingsSection: some View {
+        Section {
+            if let family {
+                Toggle(isOn: Binding(
+                    get: { family.dailyCompletionBonusEnabled },
+                    set: { family.dailyCompletionBonusEnabled = $0 }
+                )) {
+                    Label("每日完成獎勵", systemImage: "checkmark.seal.fill")
                 }
-                .disabled(isPreparingShare)
-
-                if currentShare != nil {
-                    let participantCount = currentShare?.participants.count ?? 0
-                    if participantCount > 1 {
-                        HStack {
-                            Image(systemName: "checkmark.icloud.fill")
-                                .foregroundStyle(.green)
-                            Text("已與 \(participantCount - 1) 位家長共享")
-                                .font(.subheadline)
+                .onChange(of: family.dailyCompletionBonusEnabled) { _, newValue in
+                    // Revoke or restore today's bonus for every child so
+                    // currentStars is immediately correct in all child views.
+                    for child in children {
+                        PointsService.revokeOrAdjustTodayBonus(for: child, family: family)
+                    }
+                    if newValue {
+                        // Feature just re-enabled: proactively award the bonus
+                        // to any child who completed all tasks today but hadn't
+                        // received it yet (e.g., feature was off at approval time).
+                        for child in children {
+                            _ = PointsService.checkDailyBonus(for: child, family: family)
                         }
                     }
+                    try? modelContext.save()
+                    syncService.syncNow(family: family, profiles: allProfiles)
+                }
 
-                    Button(role: .destructive) {
-                        showStopSharingConfirm = true
-                    } label: {
+                if family.dailyCompletionBonusEnabled {
+                    Stepper(value: Binding(
+                        get: { family.dailyCompletionBonusStars },
+                        set: { family.dailyCompletionBonusStars = $0 }
+                    ), in: 1...5) {
                         HStack {
-                            Label("停止共享", systemImage: "person.crop.circle.badge.xmark")
+                            Text("額外獎勵星數")
                             Spacer()
-                            if isStoppingShare {
-                                ProgressView()
-                                    .controlSize(.small)
+                            HStack(spacing: 2) {
+                                ForEach(0..<family.dailyCompletionBonusStars, id: \.self) { _ in
+                                    Image(systemName: "star.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.starGold)
+                                }
                             }
                         }
                     }
-                    .disabled(isStoppingShare)
-                }
-
-                if let error = sharingError {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(Color.appDanger)
-                }
-            } else {
-                HStack {
-                    Image(systemName: "exclamationmark.icloud")
-                        .foregroundStyle(.orange)
-                    Text("請登入 iCloud 以啟用家長共享")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    .onChange(of: family.dailyCompletionBonusStars) { _, _ in
+                        // Adjust today's bonus amount for every child.
+                        for child in children {
+                            PointsService.revokeOrAdjustTodayBonus(for: child, family: family)
+                        }
+                        try? modelContext.save()
+                        syncService.syncNow(family: family, profiles: allProfiles)
+                    }
                 }
             }
-
-            Text("透過 iCloud 邀請另一位家長，雙方裝置上的任務、星星、獎勵將自動同步。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        } header: {
+            Text("獎勵設定")
+        } footer: {
+            if let family {
+                if family.dailyCompletionBonusEnabled {
+                    Text("小孩完成當日所有任務後，額外獲得 \(family.dailyCompletionBonusStars) 顆星。")
+                } else {
+                    Text("開啟後，小孩完成當日所有任務可獲得額外星星獎勵。")
+                }
+            }
         }
     }
 
@@ -551,9 +668,22 @@ struct SettingsView: View {
             Button {
                 exportFamilyData()
             } label: {
-                Label("匯出資料", systemImage: "square.and.arrow.up")
+                Label("匯出家庭資料", systemImage: "square.and.arrow.up")
             }
-            Text("將家庭資料（成員、任務、星星、獎勵）匯出為 JSON 檔案，儲存至 Files App 或 iCloud 雲端硬碟。")
+
+            Button {
+                showImporter = true
+            } label: {
+                Label("匯入家庭資料", systemImage: "square.and.arrow.down")
+            }
+
+            if let importError {
+                Text(importError)
+                    .font(.caption)
+                    .foregroundStyle(Color.appDanger)
+            }
+
+            Text("匯出：將完整家庭資料存為 JSON 檔，可透過 AirDrop 或訊息傳給另一位家長。\n匯入：以另一位家長的匯出檔還原任務、星星與獎勵（現有資料將被覆蓋）。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -596,9 +726,9 @@ struct SettingsView: View {
             }
 
             Button(role: .destructive) {
-                showDeleteAllConfirm = true
+                activeSheet = .verifyDeletePIN
             } label: {
-                Label("刪除所有資料", systemImage: "trash.fill")
+                Label("刪除所有家庭資料", systemImage: "trash.fill")
             }
         }
     }
@@ -614,24 +744,17 @@ struct SettingsView: View {
     private func deleteChild(_ child: UserProfile) {
         modelContext.delete(child)
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
-    }
-
-    private func stopSharing() {
-        isStoppingShare = true
-        sharingError = nil
-        Task {
-            do {
-                try await CloudKitSharingService.shared.removeShare()
-                currentShare = nil
-            } catch {
-                sharingError = error.localizedDescription
-            }
-            isStoppingShare = false
+        if let fam = family {
+            syncService.syncNow(family: fam, profiles: allProfiles)
         }
     }
 
     private func deleteAllData() {
-        // Delete all profiles, tasks, rewards etc. SwiftData cascades via model relationships
+        // Capture the family code before wiping local state so we can
+        // also delete the matching record from the CloudKit public DB.
+        let codeToDelete = familyCode
+
+        // 1) Delete local SwiftData (SwiftData cascades via model relationships).
         for family in families {
             modelContext.delete(family)
         }
@@ -640,31 +763,29 @@ struct SettingsView: View {
         }
         do {
             try modelContext.save()
-            appState.logout()
         } catch {
             saveError = error.localizedDescription
-        }
-    }
-
-    private func prepareAndShowShare() {
-        guard iCloudAvailable else {
-            sharingError = "請先在設定中登入 iCloud 帳號，才能使用家長共享功能。"
             return
         }
-        isPreparingShare = true
-        sharingError = nil
-        Task {
-            do {
-                let share = try await CloudKitSharingService.shared.getOrCreateShare()
-                currentShare = share
-                activeSheet = .cloudKitShare
-            } catch let ckError as CKError {
-                sharingError = ckError.chineseFriendlyMessage
-            } catch {
-                sharingError = error.localizedDescription
+
+        // 2) Reset local identifiers & preferences so the app returns to
+        // a first-launch state. A fresh code will be generated next time.
+        familyCode = ""
+        UserDefaults.standard.removeObject(forKey: "familyCode")
+        NotificationService.cancelAllNotifications()
+
+        // 3) Upsert deletion tombstone on CloudKit public DB and remove the
+        // data record. Any other device sharing this code will detect the
+        // tombstone on next foreground and wipe its local copy too.
+        // Fire-and-forget: the UI logs out immediately; any network failure
+        // surfaces via syncService.syncError on next sync attempt.
+        if !codeToDelete.isEmpty {
+            Task {
+                await syncService.markRemoteAsDeleted(code: codeToDelete)
             }
-            isPreparingShare = false
         }
+
+        appState.logout()
     }
 
     private func exportFamilyData() {
@@ -672,10 +793,56 @@ struct SettingsView: View {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        let export = FamilyExportData(from: family, profiles: allProfiles)
-        if let data = try? encoder.encode(export) {
+        let snapshot = FamilySnapshotData(from: family, profiles: allProfiles)
+        if let data = try? encoder.encode(snapshot) {
             exportData = data
             showExporter = true
+        }
+    }
+
+    private func importFamilyData(from url: URL) {
+        guard url.startAccessingSecurityScopedResource() else {
+            importError = "無法存取檔案，請重試。"
+            return
+        }
+        defer { url.stopAccessingSecurityScopedResource() }
+        do {
+            let data = try Data(contentsOf: url)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let snapshot = try decoder.decode(FamilySnapshotData.self, from: data)
+            pendingImportSnapshot = snapshot
+            importError = nil
+            showImportConfirm = true
+        } catch {
+            importError = "無法解析匯入檔案，請確認格式正確。"
+        }
+    }
+
+    private func applyImport(_ snapshot: FamilySnapshotData) {
+        guard let currentFamily = families.first else { return }
+        do {
+            try applyFamilySnapshot(snapshot, family: currentFamily, profiles: allProfiles, into: modelContext)
+            syncService.syncNow(family: currentFamily, profiles: allProfiles)
+        } catch {
+            saveError = error.localizedDescription
+        }
+        appState.logout()
+    }
+
+    private func performJoin() {
+        let code = joinCode.uppercased().trimmingCharacters(in: .whitespaces)
+        guard !code.isEmpty else { return }
+        joinCode = ""
+        Task {
+            do {
+                let snapshot = try await CloudKitSyncService.shared.fetchSnapshot(code: code)
+                familyCode = code
+                pendingImportSnapshot = snapshot
+                showImportConfirm = true
+            } catch {
+                importError = "找不到代碼「\(code)」的家庭資料，請確認代碼正確。"
+            }
         }
     }
 
@@ -1195,86 +1362,239 @@ struct TermsOfUseView: View {
     }
 }
 
-// MARK: - Export Data Models
+// MARK: - Verify PIN for Delete
 
-struct FamilyExportData: Encodable {
+/// Secondary PIN verification required before wiping all family data.
+/// Mirrors `PINEntryView`'s UX (cooldown + hard lockout) but is scoped to
+/// one destructive action and hands control back via `onVerified`.
+struct VerifyDeletePINView: View {
+    let family: Family
+    let onVerified: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var pin = ""
+    @State private var showError = false
+    @State private var attempts = 0
+    @State private var lockedUntil: Date?
+    @State private var isPermanentlyLocked = false
+    @State private var cooldownSecondsLeft = 0
+    private let cooldownTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private var isInputDisabled: Bool {
+        isPermanentlyLocked || lockedUntil != nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Spacer()
+
+                Image(systemName: isPermanentlyLocked ? "lock.slash.fill" : "exclamationmark.shield.fill")
+                    .font(.system(size: 60))
+                    .foregroundStyle(isPermanentlyLocked ? Color.appDanger : Color.appDanger)
+
+                VStack(spacing: 8) {
+                    Text("確認家長身份")
+                        .font(.title2)
+                        .fontWeight(.semibold)
+                    Text("刪除所有家庭資料前，請再次輸入家長 PIN。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
+
+                HStack(spacing: 16) {
+                    ForEach(0..<4, id: \.self) { index in
+                        Circle()
+                            .fill(index < pin.count ? Color.appDanger : Color.gray.opacity(0.3))
+                            .frame(width: 16, height: 16)
+                    }
+                }
+                .padding(.vertical, 8)
+
+                if isPermanentlyLocked {
+                    VStack(spacing: 4) {
+                        Text("PIN 已鎖定")
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Color.appDanger)
+                        Text("請關閉後重新開啟以解鎖")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let unlockAt = lockedUntil {
+                    VStack(spacing: 4) {
+                        Text("輸入錯誤次數過多")
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Color.appDanger)
+                        Text("請等待 \(cooldownSecondsLeft) 秒後重試")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.appDanger)
+                            .monospacedDigit()
+                    }
+                    .onAppear { cooldownSecondsLeft = max(0, Int(unlockAt.timeIntervalSinceNow)) }
+                } else if showError {
+                    Text("PIN 碼錯誤，請重試（剩餘嘗試：\(5 - attempts)）")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.appDanger)
+                }
+
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 16) {
+                    ForEach(1...9, id: \.self) { number in
+                        PINButton(label: "\(number)") {
+                            appendDigit("\(number)")
+                        }
+                        .disabled(isInputDisabled)
+                    }
+                    PINButton(label: "") { }.hidden()
+                    PINButton(label: "0") { appendDigit("0") }
+                        .disabled(isInputDisabled)
+                    PINButton(label: "⌫") { deleteDigit() }
+                        .disabled(isInputDisabled)
+                }
+                .padding(.horizontal, 40)
+                .opacity(isInputDisabled ? 0.4 : 1.0)
+
+                Spacer()
+            }
+            .padding()
+            .background(Color.appBackground)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .onReceive(cooldownTimer) { _ in
+                guard let unlockAt = lockedUntil else { return }
+                let remaining = Int(unlockAt.timeIntervalSinceNow)
+                if remaining <= 0 {
+                    lockedUntil = nil
+                    cooldownSecondsLeft = 0
+                    showError = false
+                } else {
+                    cooldownSecondsLeft = remaining
+                }
+            }
+        }
+    }
+
+    private func appendDigit(_ digit: String) {
+        guard !isInputDisabled, pin.count < 4 else { return }
+        pin += digit
+        showError = false
+        if pin.count == 4 { verifyPIN() }
+    }
+
+    private func deleteDigit() {
+        guard !isInputDisabled, !pin.isEmpty else { return }
+        pin.removeLast()
+        showError = false
+    }
+
+    private func verifyPIN() {
+        if family.verifyAndMigratePIN(pin) {
+            onVerified()
+            dismiss()
+        } else {
+            showError = true
+            pin = ""
+            attempts += 1
+            if attempts >= 5 {
+                isPermanentlyLocked = true
+            } else if attempts >= 3 {
+                lockedUntil = Date().addingTimeInterval(30)
+                cooldownSecondsLeft = 30
+            }
+        }
+    }
+}
+
+// MARK: - Family Snapshot (Export / Import)
+
+struct FamilySnapshotData: Codable {
+    let version: Int
     let exportedAt: Date
     let familyName: String
-    let children: [ChildExport]
-    let rewards: [RewardExport]
+    let levelDefinitions: [LevelSnap]
+    let taskTemplates: [TemplateSnap]
+    let rewards: [RewardSnap]
+    let children: [ChildSnap]
+
+    struct LevelSnap: Codable {
+        let order: Int
+        let name: String
+        let requiredStars: Int
+        let iconName: String
+    }
+
+    struct TemplateSnap: Codable {
+        let title: String
+        let iconName: String
+        let category: String
+        let difficulty: String
+        let pointValue: Int
+        let requiresProof: Bool
+    }
+
+    struct RewardSnap: Codable {
+        let title: String
+        let iconName: String
+        let cost: Int
+        let tier: String
+        let rewardDescription: String?
+    }
+
+    struct ChildSnap: Codable {
+        let name: String
+        let avatarName: String
+        let currentStars: Int
+        let totalStarsEarned: Int
+        let currentStreak: Int
+        let longestStreak: Int
+        let assignments: [AssignmentSnap]
+    }
+
+    struct AssignmentSnap: Codable {
+        let templateTitle: String
+        let recurrenceRule: String
+        let isActive: Bool
+    }
 
     init(from family: Family, profiles: [UserProfile]) {
-        exportedAt = Date()
-        familyName = family.name
-        children = profiles
-            .filter { $0.role == .child }
-            .map { ChildExport(from: $0) }
-        rewards = (family.rewards ?? [])
+        self.version = 1
+        self.exportedAt = Date()
+        self.familyName = family.name
+
+        self.levelDefinitions = (family.levelDefinitions ?? [])
+            .sorted { $0.order < $1.order }
+            .map { LevelSnap(order: $0.order, name: $0.name, requiredStars: $0.requiredStars, iconName: $0.iconName) }
+
+        self.taskTemplates = (family.taskTemplates ?? [])
             .filter { $0.isActive }
-            .map { RewardExport(from: $0) }
-    }
-}
+            .map { TemplateSnap(title: $0.title, iconName: $0.iconName, category: $0.category.rawValue, difficulty: $0.difficulty.rawValue, pointValue: $0.pointValue, requiresProof: $0.requiresProof) }
 
-struct ChildExport: Encodable {
-    let name: String
-    let currentStars: Int
-    let totalStarsEarned: Int
-    let currentStreak: Int
-    let longestStreak: Int
-    let tasks: [TaskExport]
-    let redemptions: [RedemptionExport]
+        self.rewards = (family.rewards ?? [])
+            .filter { $0.isActive }
+            .map { RewardSnap(title: $0.title, iconName: $0.iconName, cost: $0.cost, tier: $0.tier.rawValue, rewardDescription: $0.rewardDescription) }
 
-    init(from child: UserProfile) {
-        name = child.name
-        currentStars = child.currentStars
-        totalStarsEarned = child.totalStarsEarned
-        currentStreak = child.streakRecord?.currentStreak ?? 0
-        longestStreak = child.streakRecord?.longestStreak ?? 0
-        let allInstances = (child.assignments ?? []).flatMap { $0.instances ?? [] }
-        tasks = allInstances.map { TaskExport(from: $0) }
-        redemptions = (child.redemptions ?? []).map { RedemptionExport(from: $0) }
-    }
-}
-
-struct TaskExport: Encodable {
-    let title: String
-    let category: String
-    let date: Date
-    let status: String
-    let pointsAwarded: Int
-
-    init(from instance: TaskInstance) {
-        title = instance.taskTitle
-        category = instance.taskCategory.rawValue
-        date = instance.date
-        status = instance.status.rawValue
-        pointsAwarded = instance.pointsAwarded
-    }
-}
-
-struct RedemptionExport: Encodable {
-    let rewardTitle: String
-    let pointsSpent: Int
-    let requestedAt: Date
-    let status: String
-
-    init(from redemption: RewardRedemption) {
-        rewardTitle = redemption.rewardTitle
-        pointsSpent = redemption.pointsSpent
-        requestedAt = redemption.requestedAt
-        status = redemption.status.rawValue
-    }
-}
-
-struct RewardExport: Encodable {
-    let title: String
-    let cost: Int
-    let tier: String
-
-    init(from reward: Reward) {
-        title = reward.title
-        cost = reward.cost
-        tier = reward.tier.rawValue
+        self.children = profiles
+            .filter { $0.role == .child }
+            .map { child in
+                let assignments = (child.assignments ?? [])
+                    .map { AssignmentSnap(templateTitle: $0.template?.title ?? "", recurrenceRule: $0.recurrenceRuleRaw, isActive: $0.isActive) }
+                return ChildSnap(
+                    name: child.name,
+                    avatarName: child.avatarName,
+                    currentStars: child.currentStars,
+                    totalStarsEarned: child.totalStarsEarned,
+                    currentStreak: child.streakRecord?.currentStreak ?? 0,
+                    longestStreak: child.streakRecord?.longestStreak ?? 0,
+                    assignments: assignments
+                )
+            }
     }
 }
 
@@ -1297,5 +1617,92 @@ struct FamilyExportDocument: FileDocument {
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: data)
     }
+}
+
+// MARK: - Apply Family Snapshot (shared by SettingsView + ContentView)
+
+/// Replaces the entire family content (levels, rewards, task templates, children
+/// and their star counts / assignments) with the decoded `snapshot`.
+/// **Does not** call `appState.logout()` – that is the caller's responsibility.
+@MainActor
+func applyFamilySnapshot(
+    _ snapshot: FamilySnapshotData,
+    family: Family,
+    profiles: [UserProfile],
+    into modelContext: ModelContext
+) throws {
+    family.name = snapshot.familyName
+
+    // Level definitions
+    for ld in (family.levelDefinitions ?? []) { modelContext.delete(ld) }
+    for lvl in snapshot.levelDefinitions {
+        let ld = LevelDefinition(
+            family: family, order: lvl.order,
+            name: lvl.name, requiredStars: lvl.requiredStars, iconName: lvl.iconName
+        )
+        modelContext.insert(ld)
+    }
+
+    // Rewards
+    for rwd in (family.rewards ?? []) { modelContext.delete(rwd) }
+    for rwd in snapshot.rewards {
+        let tier = RewardTier(rawValue: rwd.tier) ?? .small
+        let r = Reward(
+            family: family, title: rwd.title,
+            rewardDescription: rwd.rewardDescription, iconName: rwd.iconName,
+            cost: rwd.cost, tier: tier
+        )
+        modelContext.insert(r)
+    }
+
+    // Task templates (cascade-deletes assignments + instances)
+    for tmpl in (family.taskTemplates ?? []) { modelContext.delete(tmpl) }
+    var templateMap: [String: TaskTemplate] = [:]
+    for tmpl in snapshot.taskTemplates {
+        let cat  = TaskCategory(rawValue: tmpl.category) ?? .chores
+        let diff = Difficulty(rawValue: tmpl.difficulty) ?? .easy
+        let t = TaskTemplate(
+            family: family, title: tmpl.title, iconName: tmpl.iconName,
+            category: cat, difficulty: diff, requiresProof: tmpl.requiresProof
+        )
+        modelContext.insert(t)
+        templateMap[tmpl.title] = t
+    }
+
+    // Children — match by name, update stars; create if new; delete if removed
+    let existingChildren = (family.profiles ?? []).filter { $0.role == .child }
+    let importedNames = Set(snapshot.children.map { $0.name })
+    for child in existingChildren where !importedNames.contains(child.name) {
+        modelContext.delete(child)
+    }
+    for childSnap in snapshot.children {
+        let child: UserProfile
+        if let existing = existingChildren.first(where: { $0.name == childSnap.name }) {
+            child = existing
+        } else {
+            child = UserProfile(
+                family: family, name: childSnap.name,
+                role: .child, avatarName: childSnap.avatarName
+            )
+            modelContext.insert(child)
+            let streak = StreakRecord(child: child)
+            modelContext.insert(streak)
+        }
+        child.currentStars     = childSnap.currentStars
+        child.totalStarsEarned = childSnap.totalStarsEarned
+        if let streak = child.streakRecord {
+            streak.currentStreak = childSnap.currentStreak
+            streak.longestStreak = childSnap.longestStreak
+        }
+        for asnSnap in childSnap.assignments where asnSnap.isActive {
+            guard let template = templateMap[asnSnap.templateTitle] else { continue }
+            let rule = RecurrenceRule.decode(asnSnap.recurrenceRule)
+            let assignment = TaskAssignment(template: template, assignedTo: child, recurrenceRule: rule)
+            modelContext.insert(assignment)
+        }
+    }
+
+    try modelContext.save()
+    TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
 }
 

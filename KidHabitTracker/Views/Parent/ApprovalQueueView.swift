@@ -5,6 +5,8 @@ struct ApprovalQueueView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \TaskInstance.submittedAt) private var allTaskInstances: [TaskInstance]
+    @Query private var families: [Family]
+    @Query private var allProfiles: [UserProfile]
 
     private var pendingTasks: [TaskInstance] {
         allTaskInstances.filter { $0.status == .submitted }
@@ -166,11 +168,12 @@ struct ApprovalQueueView: View {
             PointsService.awardPoints(for: task, child: child)
             if TaskSchedulerService.allTasksCompletedToday(for: child) {
                 PointsService.updateStreak(for: child)
-                _ = PointsService.checkDailyBonus(for: child)
+                _ = PointsService.checkDailyBonus(for: child, family: families.first)
             }
         }
         NotificationService.notifyChildTaskReviewed(taskTitle: task.taskTitle, approved: true)
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
+        if let fam = families.first { CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles) }
     }
 
     private func rejectTask(_ task: TaskInstance) {
@@ -179,6 +182,7 @@ struct ApprovalQueueView: View {
         task.reviewedAt = Date()
         NotificationService.notifyChildTaskReviewed(taskTitle: task.taskTitle, approved: false)
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
+        if let fam = families.first { CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles) }
     }
 
     private func partialApproveTask(_ task: TaskInstance) {
@@ -189,6 +193,7 @@ struct ApprovalQueueView: View {
             PointsService.awardPoints(for: task, child: child, partial: true)
         }
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
+        if let fam = families.first { CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles) }
     }
 }
 

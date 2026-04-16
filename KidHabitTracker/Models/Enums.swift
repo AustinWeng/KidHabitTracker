@@ -106,18 +106,21 @@ enum RedemptionStatus: String, Codable {
 }
 
 /// Recurrence encoded as a compact string so SwiftData stores it as a plain
-/// `String` attribute — enums with associated values (`.custom([Int])`) fail
-/// CloudKit schema validation when the containing @Model is mirrored via
+/// `String` attribute — enums with associated values fail CloudKit schema
+/// validation when the containing @Model is mirrored via
 /// NSPersistentCloudKitContainer.
 ///
 /// Wire format:
-///   - "daily", "weekdays", "weekends"
-///   - "custom:1,2,3"  (days: 1=Sun … 7=Sat)
+///   - "daily"                          → every day
+///   - "weekdays" / "weekends"          → legacy; decoded but not shown in UI
+///   - "custom:1,2,3"  (1=Sun … 7=Sat) → once a week on the chosen day(s)
+///   - "once:2024-12-25"                → one-time task on a specific date
 enum RecurrenceRule: Equatable, Hashable {
     case daily
-    case weekdays
-    case weekends
-    case custom([Int]) // 1=Sunday, 7=Saturday
+    case weekdays   // legacy — kept for backward-compat decoding only
+    case weekends   // legacy — kept for backward-compat decoding only
+    case custom([Int]) // 1=Sunday, 7=Saturday; used for "每週" weekly tasks
+    case once(Date)    // one-time task on a specific calendar date
 
     var displayName: String {
         switch self {
@@ -127,16 +130,23 @@ enum RecurrenceRule: Equatable, Hashable {
         case .custom(let days):
             let dayNames = ["日", "一", "二", "三", "四", "五", "六"]
             let selected = days.map { dayNames[$0 - 1] }.joined(separator: "、")
-            return "週\(selected)"
+            return "每週\(selected)"
+        case .once(let date):
+            let formatter = DateFormatter()
+            formatter.dateStyle = .medium
+            formatter.timeStyle = .none
+            formatter.locale = Locale(identifier: "zh_TW")
+            return formatter.string(from: date)
         }
     }
 
     func includesDay(_ weekday: Int) -> Bool {
         switch self {
         case .daily: return true
-        case .weekdays: return (2...6).contains(weekday) // Mon-Fri
-        case .weekends: return weekday == 1 || weekday == 7 // Sun, Sat
+        case .weekdays: return (2...6).contains(weekday)
+        case .weekends: return weekday == 1 || weekday == 7
         case .custom(let days): return days.contains(weekday)
+        case .once: return false  // handled separately in TaskSchedulerService
         }
     }
 
@@ -149,6 +159,10 @@ enum RecurrenceRule: Equatable, Hashable {
         case .weekends: return "weekends"
         case .custom(let days):
             return "custom:" + days.map(String.init).joined(separator: ",")
+        case .once(let date):
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withFullDate]
+            return "once:" + iso.string(from: date)
         }
     }
 
@@ -165,6 +179,14 @@ enum RecurrenceRule: Equatable, Hashable {
                     .compactMap { Int($0) }
                     .filter { (1...7).contains($0) }
                 return .custom(days)
+            }
+            if raw.hasPrefix("once:") {
+                let dateStr = String(raw.dropFirst("once:".count))
+                let iso = ISO8601DateFormatter()
+                iso.formatOptions = [.withFullDate]
+                if let date = iso.date(from: dateStr) {
+                    return .once(date)
+                }
             }
             return .daily
         }

@@ -113,23 +113,18 @@ struct KidHabitTrackerApp: App {
     }
 }
 
-// MARK: - AppDelegate for CloudKit Share Acceptance
-
-class AppDelegate: NSObject, UIApplicationDelegate {
-    func application(
-        _ application: UIApplication,
-        userDidAcceptCloudKitShareWith cloudKitShareMetadata: CKShare.Metadata
-    ) {
-        Task { @MainActor in
-            try? await CloudKitSharingService.shared.acceptShare(metadata: cloudKitShareMetadata)
-        }
-    }
-}
+class AppDelegate: NSObject, UIApplicationDelegate {}
 
 struct ContentView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @Query private var families: [Family]
+    @Query private var allProfiles: [UserProfile]
+    @State private var pendingRemoteSnapshot: FamilySnapshotData?
+    @State private var showRemoteSyncAlert = false
+    @State private var showRemoteDeletedAlert = false
+    @AppStorage("familyCode") private var familyCode: String = ""
 
     var body: some View {
         Group {
@@ -144,8 +139,55 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut, value: appState.currentProfile?.id)
+        .alert("收到同步資料", isPresented: $showRemoteSyncAlert) {
+            Button("套用") {
+                if let snapshot = pendingRemoteSnapshot, let fam = families.first {
+                    try? applyFamilySnapshot(snapshot, family: fam, profiles: allProfiles, into: modelContext)
+                    appState.logout()
+                }
+                pendingRemoteSnapshot = nil
+            }
+            Button("略過", role: .cancel) { pendingRemoteSnapshot = nil }
+        } message: {
+            if let snap = pendingRemoteSnapshot {
+                Text("「\(snap.familyName)」的家庭資料已由另一台裝置更新，要同步最新版本嗎？")
+            }
+        }
+        .alert("家庭已被刪除", isPresented: $showRemoteDeletedAlert) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("另一位家長已在他的裝置上刪除此家庭的所有資料，本機資料也一併清除。")
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Re-check for remote deletion every time the app comes back to
+            // the foreground. Without this the second device keeps showing
+            // stale data until the user opens the Settings tab.
+            if phase == .active {
+                checkForRemoteDeletionAndWipe()
+            }
+        }
         .onAppear {
             #if DEBUG
+            // Write a throwaway FamilySync record so CloudKit registers the
+            // record type in the Development schema.  Harmless in Production
+            // (the record is deleted immediately after save succeeds).
+            Task {
+                let publicDB = CKContainer(identifier: "iCloud.com.austinweng.KidHabitTracker")
+                    .publicCloudDatabase
+                let testID = CKRecord.ID(recordName: "schema-init-test")
+                let rec = CKRecord(recordType: "FamilySync", recordID: testID)
+                rec["familyCode"] = "TEST00" as NSString
+                rec["dataJSON"]   = Data() as NSData
+                rec["updatedAt"]  = Date() as NSDate
+                rec["deviceName"] = "schema-init" as NSString
+                do {
+                    _ = try await publicDB.save(rec)
+                    try await publicDB.deleteRecord(withID: testID)
+                    print("[CloudKit] FamilySync schema initialized in Development ✓")
+                } catch {
+                    print("[CloudKit] Schema init: \(error)")
+                }
+            }
             let isScreenshotMode = ProcessInfo.processInfo.arguments.contains("-screenshotMode")
             if isScreenshotMode && families.isEmpty {
                 DataSeeder.seedScreenshotDemoData(in: modelContext)
@@ -179,6 +221,58 @@ struct ContentView: View {
                 }
             }
             #endif
+            // Background fetch: first check for a remote-delete tombstone
+            // (auto-wipe local if another parent deleted the family), then
+            // fall through to normal "sync newer snapshot" detection.
+            if !isScreenshotMode {
+                Task {
+                    let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
+                    guard !code.isEmpty else { return }
+                    if await CloudKitSyncService.shared.isRemotelyDeleted(code: code) {
+                        await MainActor.run { wipeAllLocalDataDueToRemoteDelete() }
+                        return
+                    }
+                    if let snapshot = await CloudKitSyncService.shared.fetchIfUpdatedByOtherDevice(code: code) {
+                        pendingRemoteSnapshot = snapshot
+                        showRemoteSyncAlert   = true
+                    }
+                }
+            }
         }
+    }
+
+    /// Fires on every scene → active transition. Polls CloudKit for the
+    /// deletion tombstone and wipes local data if found. Skipped when the
+    /// user has no family yet (fresh install / post-wipe onboarding state).
+    private func checkForRemoteDeletionAndWipe() {
+        let code = familyCode
+        guard !code.isEmpty, !families.isEmpty else { return }
+        Task {
+            if await CloudKitSyncService.shared.isRemotelyDeleted(code: code) {
+                await MainActor.run { wipeAllLocalDataDueToRemoteDelete() }
+            }
+        }
+    }
+
+    /// Mirrors SettingsView.deleteAllData minus the tombstone upsert —
+    /// the other device has already written the tombstone; this device
+    /// just needs to bring its local state in line.
+    @MainActor
+    private func wipeAllLocalDataDueToRemoteDelete() {
+        for family in families { modelContext.delete(family) }
+        for profile in allProfiles { modelContext.delete(profile) }
+        do {
+            try modelContext.save()
+        } catch {
+            // If save fails the user will see stale data until next launch;
+            // there isn't a useful recovery here.
+            print("[RemoteDelete] modelContext.save failed: \(error)")
+            return
+        }
+        familyCode = ""
+        UserDefaults.standard.removeObject(forKey: "familyCode")
+        NotificationService.cancelAllNotifications()
+        appState.logout()
+        showRemoteDeletedAlert = true
     }
 }

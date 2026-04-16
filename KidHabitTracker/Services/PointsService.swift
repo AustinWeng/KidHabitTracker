@@ -59,13 +59,68 @@ struct PointsService {
     }
 
     /// Check and award daily completion bonus.
-    static func checkDailyBonus(for child: UserProfile) -> Int {
+    /// Returns the bonus amount awarded (0 if conditions not met, feature is
+    /// disabled on the family, or already awarded today — prevents
+    /// double-awarding when a task is rejected and re-approved on the same day).
+    static func checkDailyBonus(for child: UserProfile, family: Family?) -> Int {
+        guard let family, family.dailyCompletionBonusEnabled else { return 0 }
         guard TaskSchedulerService.allTasksCompletedToday(for: child) else { return 0 }
+        guard let streak = child.streakRecord else { return 0 }
 
-        let bonus = 2 // Daily completion bonus
+        // Deduplicate: only award once per calendar day.
+        let today = Calendar.current.startOfDay(for: Date())
+        if let lastBonus = streak.lastDailyBonusDate,
+           Calendar.current.isDate(lastBonus, inSameDayAs: today) {
+            return 0
+        }
+
+        let bonus = max(1, family.dailyCompletionBonusStars)
         child.currentStars += bonus
         child.totalStarsEarned += bonus
+        streak.lastDailyBonusDate = today
+        streak.lastDailyBonusAmount = bonus
+        streak.appendBonusAward(amount: bonus, on: today)
         return bonus
+    }
+
+    /// Revoke or adjust today's already-awarded daily bonus when the family
+    /// setting is toggled or the star amount is changed.
+    ///
+    /// - If bonus is now **disabled**: deduct the stars that were added today.
+    /// - If bonus is still **enabled** but the amount changed: add or remove
+    ///   the difference so `currentStars` reflects the new setting.
+    /// - No-op if today's bonus was never issued.
+    static func revokeOrAdjustTodayBonus(for child: UserProfile, family: Family) {
+        guard let streak = child.streakRecord else { return }
+
+        // Only act if the bonus was awarded today.
+        let today = Calendar.current.startOfDay(for: Date())
+        guard let lastDate = streak.lastDailyBonusDate,
+              Calendar.current.isDate(lastDate, inSameDayAs: today) else { return }
+
+        // Recover the original amount; fall back to the current family setting
+        // for bonuses awarded before lastDailyBonusAmount was tracked.
+        let oldAmount = streak.lastDailyBonusAmount > 0
+            ? streak.lastDailyBonusAmount
+            : max(1, family.dailyCompletionBonusStars)
+
+        if !family.dailyCompletionBonusEnabled {
+            // Feature turned off — revoke the bonus entirely.
+            child.currentStars = max(0, child.currentStars - oldAmount)
+            child.totalStarsEarned = max(0, child.totalStarsEarned - oldAmount)
+            streak.lastDailyBonusDate = nil
+            streak.lastDailyBonusAmount = 0
+            streak.removeBonusAward(on: today)
+        } else {
+            // Feature still on — adjust for the new star amount.
+            let newAmount = max(1, family.dailyCompletionBonusStars)
+            guard newAmount != oldAmount else { return }
+            let diff = newAmount - oldAmount
+            child.currentStars = max(0, child.currentStars + diff)
+            child.totalStarsEarned = max(0, child.totalStarsEarned + diff)
+            streak.lastDailyBonusAmount = newAmount
+            streak.updateBonusAward(to: newAmount, on: today)
+        }
     }
 
     /// Update streak after all daily tasks are approved.

@@ -6,11 +6,13 @@ struct TaskManagementView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \TaskTemplate.title) private var templates: [TaskTemplate]
     @Query private var allProfiles: [UserProfile]
+    @Query private var families: [Family]
 
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }
     }
     @State private var showCreateSheet = false
+    @State private var editingAssignment: TaskAssignment?
 
     var body: some View {
         NavigationStack {
@@ -20,26 +22,13 @@ struct TaskManagementView: View {
                     Section(child.name) {
                         ForEach((child.assignments ?? []).filter { $0.isActive }, id: \.id) { assignment in
                             AssignmentRow(assignment: assignment)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    editingAssignment = assignment
+                                }
                         }
                         .onDelete { offsets in
                             deleteAssignments(for: child, at: offsets)
-                        }
-                    }
-                }
-
-                // Template library
-                Section("任務範本庫") {
-                    ForEach(TaskCategory.allCases, id: \.self) { category in
-                        let categoryTemplates = templates.filter { $0.category == category && $0.isActive }
-                        if !categoryTemplates.isEmpty {
-                            DisclosureGroup {
-                                ForEach(categoryTemplates, id: \.id) { template in
-                                    TemplateRow(template: template)
-                                }
-                            } label: {
-                                Label(category.displayName, systemImage: category.iconName)
-                                    .foregroundStyle(Color.forCategory(category))
-                            }
                         }
                     }
                 }
@@ -66,6 +55,9 @@ struct TaskManagementView: View {
             .sheet(isPresented: $showCreateSheet) {
                 TaskCreationView()
             }
+            .sheet(item: $editingAssignment) { assignment in
+                EditAssignmentView(assignment: assignment)
+            }
         }
     }
 
@@ -75,6 +67,9 @@ struct TaskManagementView: View {
             activeAssignments[index].isActive = false
         }
         try? modelContext.save()
+        if let fam = families.first {
+            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+        }
     }
 }
 
@@ -103,25 +98,9 @@ struct AssignmentRow: View {
                         .foregroundStyle(Color.starGold)
                 }
             }
-        }
-    }
-}
 
-struct TemplateRow: View {
-    let template: TaskTemplate
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: template.iconName)
-                .foregroundStyle(Color.forCategory(template.category))
-
-            Text(template.title)
-                .font(.body)
-
-            Spacer()
-
-            Text(template.difficulty.displayName)
-                .font(.caption)
+            Image(systemName: "chevron.right")
+                .font(.caption2)
                 .foregroundStyle(.secondary)
         }
     }
@@ -142,7 +121,9 @@ struct TaskCreationView: View {
     @State private var selectedCategory: TaskCategory = .chores
     @State private var selectedDifficulty: Difficulty = .easy
     @State private var selectedChild: UserProfile?
-    @State private var selectedRule: RecurrenceRule = .daily
+    @State private var scheduleType: ScheduleType = .daily
+    @State private var selectedWeekday: Int = 2   // 1=Sun … 7=Sat; default Monday
+    @State private var onceDate: Date = Date()
     @State private var useExistingTemplate = true
     @State private var selectedTemplate: TaskTemplate?
 
@@ -223,10 +204,28 @@ struct TaskCreationView: View {
                     Text(child.name).tag(child as UserProfile?)
                 }
             }
-            Picker("排程", selection: $selectedRule) {
-                Text("每天").tag(RecurrenceRule.daily)
-                Text("平日").tag(RecurrenceRule.weekdays)
-                Text("週末").tag(RecurrenceRule.weekends)
+
+            Picker("排程", selection: $scheduleType) {
+                ForEach(ScheduleType.allCases, id: \.self) { type in
+                    Text(type.rawValue).tag(type)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if scheduleType == .weekly {
+                Picker("星期", selection: $selectedWeekday) {
+                    Text("週日").tag(1)
+                    Text("週一").tag(2)
+                    Text("週二").tag(3)
+                    Text("週三").tag(4)
+                    Text("週四").tag(5)
+                    Text("週五").tag(6)
+                    Text("週六").tag(7)
+                }
+            } else if scheduleType == .once {
+                DatePicker("日期", selection: $onceDate,
+                           in: Date()...,
+                           displayedComponents: .date)
             }
         }
     }
@@ -257,19 +256,145 @@ struct TaskCreationView: View {
             modelContext.insert(template)
         }
 
+        let finalRule: RecurrenceRule
+        switch scheduleType {
+        case .daily:  finalRule = .daily
+        case .weekly: finalRule = .custom([selectedWeekday])
+        case .once:   finalRule = .once(onceDate)
+        }
+
         let assignment = TaskAssignment(
             template: template,
             assignedTo: child,
-            recurrenceRule: selectedRule
+            recurrenceRule: finalRule
         )
         modelContext.insert(assignment)
         try? modelContext.save()
 
         // Generate today's instance if applicable
         TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
+        CloudKitSyncService.shared.syncNow(family: family, profiles: allProfiles)
         dismiss()
     }
 }
+
+// MARK: - Schedule picker state helper (shared by Create & Edit sheets)
+
+enum ScheduleType: String, CaseIterable {
+    case daily  = "每天"
+    case weekly = "每週"
+    case once   = "單次"
+}
+
+// MARK: - Edit Assignment Sheet
+
+struct EditAssignmentView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+    @Query private var families: [Family]
+    @Query private var allProfiles: [UserProfile]
+
+    let assignment: TaskAssignment
+
+    @State private var selectedDifficulty: Difficulty
+    @State private var scheduleType: ScheduleType
+    @State private var selectedWeekday: Int   // 1=Sun … 7=Sat
+    @State private var onceDate: Date
+
+    init(assignment: TaskAssignment) {
+        self.assignment = assignment
+        _selectedDifficulty = State(initialValue: assignment.template?.difficulty ?? .easy)
+
+        switch assignment.recurrenceRule {
+        case .custom(let days):
+            _scheduleType = State(initialValue: .weekly)
+            _selectedWeekday = State(initialValue: days.first ?? 2)
+            _onceDate = State(initialValue: Date())
+        case .once(let date):
+            _scheduleType = State(initialValue: .once)
+            _selectedWeekday = State(initialValue: 2)
+            _onceDate = State(initialValue: date)
+        default:
+            // daily / weekdays / weekends → treat as daily
+            _scheduleType = State(initialValue: .daily)
+            _selectedWeekday = State(initialValue: 2)
+            _onceDate = State(initialValue: Date())
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("難度") {
+                    Picker("難度", selection: $selectedDifficulty) {
+                        ForEach(Difficulty.allCases, id: \.self) { diff in
+                            Text("\(diff.displayName)（\(diff.pointValue) 顆星）").tag(diff)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section("排程") {
+                    Picker("排程", selection: $scheduleType) {
+                        ForEach(ScheduleType.allCases, id: \.self) { type in
+                            Text(type.rawValue).tag(type)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    if scheduleType == .weekly {
+                        weekdayPicker
+                    } else if scheduleType == .once {
+                        DatePicker("日期", selection: $onceDate,
+                                   in: Date()...,
+                                   displayedComponents: .date)
+                    }
+                }
+            }
+            .navigationTitle(assignment.template?.title ?? "編輯任務")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("儲存") { save() }
+                }
+            }
+        }
+    }
+
+    private var weekdayPicker: some View {
+        Picker("星期", selection: $selectedWeekday) {
+            Text("週日").tag(1)
+            Text("週一").tag(2)
+            Text("週二").tag(3)
+            Text("週三").tag(4)
+            Text("週四").tag(5)
+            Text("週五").tag(6)
+            Text("週六").tag(7)
+        }
+    }
+
+    private func save() {
+        assignment.template?.difficulty = selectedDifficulty
+        switch scheduleType {
+        case .daily:
+            assignment.recurrenceRule = .daily
+        case .weekly:
+            assignment.recurrenceRule = .custom([selectedWeekday])
+        case .once:
+            assignment.recurrenceRule = .once(onceDate)
+        }
+        try? modelContext.save()
+        if let fam = families.first {
+            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+        }
+        dismiss()
+    }
+}
+
+// MARK: - Template Selector Row
 
 struct TemplateSelectorRow: View {
     let template: TaskTemplate

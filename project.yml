@@ -28,13 +28,19 @@ targets:
         GENERATE_INFOPLIST_FILE: false
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CURRENT_PROJECT_VERSION: "3"
-        MARKETING_VERSION: "1.2"
+        MARKETING_VERSION: "1.5"
     info:
       path: KidHabitTracker/Info.plist
       properties:
         CFBundleDisplayName: 點點任務
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # CFBundleIconName is required at top-level for App Store Connect to
+        # render the app icon in its web UI. actool populates the nested
+        # CFBundleIcons.CFBundlePrimaryIcon entries at build time, but when
+        # GENERATE_INFOPLIST_FILE=false the top-level key must be supplied
+        # explicitly — otherwise the App Store listing shows a wireframe.
+        CFBundleIconName: AppIcon
         LSApplicationCategoryType: public.app-category.lifestyle
         UILaunchScreen:
           UIColorName: ""
@@ -55,8 +61,6 @@ targets:
     entitlements:
       path: KidHabitTracker/KidHabitTracker.entitlements
       properties:
-        com.apple.developer.applesignin:
-          - Default
         com.apple.developer.icloud-container-identifiers:
           - iCloud.com.austinweng.KidHabitTracker
         com.apple.developer.icloud-services:
