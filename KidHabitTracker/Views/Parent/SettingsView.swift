@@ -56,6 +56,7 @@ struct SettingsView: View {
     @AppStorage("familyCode") private var familyCode: String = ""
     @State private var showJoinAlert = false
     @State private var joinCode = ""
+    @State private var isDeletingAll = false
     private let syncService = CloudKitSyncService.shared
 
     private var family: Family? { families.first }
@@ -750,42 +751,52 @@ struct SettingsView: View {
     }
 
     private func deleteAllData() {
-        // Capture the family code before wiping local state so we can
-        // also delete the matching record from the CloudKit public DB.
+        // Re-entrancy guard — destructive alerts can re-fire if taps
+        // register twice while the alert dismisses.
+        guard !isDeletingAll else { return }
+        isDeletingAll = true
+
         let codeToDelete = familyCode
 
-        // 1) Delete local SwiftData (SwiftData cascades via model relationships).
-        for family in families {
-            modelContext.delete(family)
-        }
-        for profile in allProfiles {
-            modelContext.delete(profile)
-        }
-        do {
-            try modelContext.save()
-        } catch {
-            saveError = error.localizedDescription
-            return
-        }
-
-        // 2) Reset local identifiers & preferences so the app returns to
-        // a first-launch state. A fresh code will be generated next time.
+        // 1) Eagerly clear the family code FIRST so any concurrent syncNow()
+        //    from onAppear / scene-active observers short-circuits and cannot
+        //    upload a fresh snapshot while we're tearing down. This closes
+        //    the race window that would otherwise resurrect the family.
         familyCode = ""
         UserDefaults.standard.removeObject(forKey: "familyCode")
-        NotificationService.cancelAllNotifications()
 
-        // 3) Upsert deletion tombstone on CloudKit public DB and remove the
-        // data record. Any other device sharing this code will detect the
-        // tombstone on next foreground and wipe its local copy too.
-        // Fire-and-forget: the UI logs out immediately; any network failure
-        // surfaces via syncService.syncError on next sync attempt.
-        if !codeToDelete.isEmpty {
-            Task {
+        // 2) Await tombstone + private zone wipe BEFORE logging out, so the
+        //    "deleted" state is actually durable in CloudKit — not just a
+        //    fire-and-forget that might never land on a flaky network.
+        Task { @MainActor in
+            defer { isDeletingAll = false }
+
+            if !codeToDelete.isEmpty {
                 await syncService.markRemoteAsDeleted(code: codeToDelete)
+                // Also remove the SwiftData mirror's private zone so photos
+                // and PIN hashes don't survive on iCloud after "delete all".
+                await syncService.wipePrivateZone()
             }
-        }
 
-        appState.logout()
+            // 3) Local SwiftData (cascade via model relationships).
+            for family in families { modelContext.delete(family) }
+            for profile in allProfiles { modelContext.delete(profile) }
+            do {
+                try modelContext.save()
+            } catch {
+                saveError = error.localizedDescription
+                return
+            }
+
+            NotificationService.cancelAllNotifications()
+            // Also clear PIN-lockout state so a fresh install on the same
+            // device isn't stuck behind the previous install's attempts.
+            UserDefaults.standard.removeObject(forKey: "pinAttempts")
+            UserDefaults.standard.removeObject(forKey: "pinLockedUntilEpoch")
+            UserDefaults.standard.removeObject(forKey: "pinPermanentLock")
+
+            appState.logout()
+        }
     }
 
     private func exportFamilyData() {
@@ -962,7 +973,7 @@ struct ChangePINView: View {
             confirmPIN += digit
             if confirmPIN.count == 4 {
                 if confirmPIN == newPIN {
-                    family.parentPIN = Family.hashPIN(newPIN)
+                    family.setPIN(newPIN)
                     dismiss()
                 } else {
                     showError = true
@@ -1518,6 +1529,12 @@ struct FamilySnapshotData: Codable {
     let version: Int
     let exportedAt: Date
     let familyName: String
+    // PIN hash + salt so Join flow can inherit the existing parent PIN
+    // instead of silently resetting it to "0000" (which would give anyone
+    // with the 6-char family code parent-mode access on first join).
+    // Optional for backward compatibility with pre-1.5(4) snapshots.
+    let parentPINHash: String?
+    let parentPINSalt: String?
     let levelDefinitions: [LevelSnap]
     let taskTemplates: [TemplateSnap]
     let rewards: [RewardSnap]
@@ -1564,9 +1581,11 @@ struct FamilySnapshotData: Codable {
     }
 
     init(from family: Family, profiles: [UserProfile]) {
-        self.version = 1
+        self.version = 2
         self.exportedAt = Date()
         self.familyName = family.name
+        self.parentPINHash = family.parentPIN
+        self.parentPINSalt = family.parentPINSalt
 
         self.levelDefinitions = (family.levelDefinitions ?? [])
             .sorted { $0.order < $1.order }

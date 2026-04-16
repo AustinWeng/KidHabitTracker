@@ -177,6 +177,9 @@ struct ApprovalQueueView: View {
     }
 
     private func rejectTask(_ task: TaskInstance) {
+        // Mirror the approve/partial guards so a re-tapped rejected task
+        // doesn't re-send a notification or clobber the original rejection reason.
+        guard task.status == .submitted else { return }
         task.status = .rejected
         task.rejectionReason = rejectionReason.isEmpty ? nil : rejectionReason
         task.reviewedAt = Date()

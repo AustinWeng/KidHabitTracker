@@ -23,11 +23,25 @@ struct TaskSchedulerService {
                 if assignment.startDate.startOfDay > today { continue }
                 if let end = assignment.endDate, end.startOfDay < today { continue }
 
-                // Check if instance already exists for today
-                let existsForToday = (assignment.instances ?? []).contains { instance in
-                    instance.date.isSameDay(as: today)
+                // De-dupe on startOfDay instead of isSameDay so a dup pushed
+                // from another device (possibly with a different TZ offset)
+                // still matches and we don't create a second instance that
+                // could later be approved twice for double points.
+                let existingInstances = (assignment.instances ?? []).filter {
+                    Calendar.current.isDate($0.date, inSameDayAs: today)
                 }
-                guard !existsForToday else { continue }
+                if !existingInstances.isEmpty {
+                    // Keep one canonical instance; drop any extras that a
+                    // cross-device race already created. Prefer keeping the
+                    // one that has progressed furthest (approved > submitted > pending).
+                    let canonical = existingInstances.max { a, b in
+                        statusRank(a.status) < statusRank(b.status)
+                    }
+                    for extra in existingInstances where extra !== canonical {
+                        context.delete(extra)
+                    }
+                    continue
+                }
 
                 // Create new instance
                 let instance = TaskInstance(assignment: assignment, date: today)
@@ -39,6 +53,18 @@ struct TaskSchedulerService {
             try context.save()
         } catch {
             print("[TaskSchedulerService] Failed to save generated tasks: \(error)")
+        }
+    }
+
+    /// Priority order when de-duplicating same-day instances from a
+    /// cross-device race: higher rank wins.
+    private static func statusRank(_ s: TaskStatus) -> Int {
+        switch s {
+        case .approved:   return 4
+        case .partial:    return 3
+        case .submitted:  return 2
+        case .rejected, .expired: return 1
+        case .pending:    return 0
         }
     }
 

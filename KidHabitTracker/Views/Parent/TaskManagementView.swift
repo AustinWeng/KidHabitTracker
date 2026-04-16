@@ -377,7 +377,29 @@ struct EditAssignmentView: View {
     }
 
     private func save() {
-        assignment.template?.difficulty = selectedDifficulty
+        // If the template is shared with other assignments (e.g. another
+        // child also has this task), mutating its `difficulty` in place
+        // would silently change everyone's point value. Clone the template
+        // first so this edit only affects the current assignment.
+        if let tmpl = assignment.template, tmpl.difficulty != selectedDifficulty {
+            let assignmentsUsing = (tmpl.assignments ?? []).filter { $0 !== assignment }
+            if !assignmentsUsing.isEmpty {
+                let clone = TaskTemplate(
+                    family: tmpl.family ?? families.first!,
+                    title: tmpl.title,
+                    taskDescription: tmpl.taskDescription,
+                    iconName: tmpl.iconName,
+                    category: tmpl.category,
+                    difficulty: selectedDifficulty,
+                    requiresProof: tmpl.requiresProof
+                )
+                modelContext.insert(clone)
+                assignment.template = clone
+            } else {
+                tmpl.difficulty = selectedDifficulty
+                tmpl.pointValue = selectedDifficulty.pointValue
+            }
+        }
         switch scheduleType {
         case .daily:
             assignment.recurrenceRule = .daily

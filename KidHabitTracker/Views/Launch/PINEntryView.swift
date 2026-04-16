@@ -8,13 +8,19 @@ struct PINEntryView: View {
 
     @State private var pin = ""
     @State private var showError = false
-    @State private var attempts = 0
 
-    // Lockout state
-    @State private var lockedUntil: Date?          // nil = not cooling down
-    @State private var isPermanentlyLocked = false  // true after 5 wrong attempts
+    // Lockout state — persisted across view re-opens so an attacker can't
+    // reset the attempt counter by tapping Cancel and re-entering the sheet.
+    @AppStorage("pinAttempts") private var attempts = 0
+    @AppStorage("pinLockedUntilEpoch") private var lockedUntilEpoch: Double = 0
+    @AppStorage("pinPermanentLock") private var isPermanentlyLocked = false
+
     @State private var cooldownSecondsLeft = 0
     private let cooldownTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private var lockedUntil: Date? {
+        lockedUntilEpoch > 0 ? Date(timeIntervalSince1970: lockedUntilEpoch) : nil
+    }
 
     private var isInputDisabled: Bool {
         isPermanentlyLocked || lockedUntil != nil
@@ -112,7 +118,7 @@ struct PINEntryView: View {
                 guard let unlockAt = lockedUntil else { return }
                 let remaining = Int(unlockAt.timeIntervalSinceNow)
                 if remaining <= 0 {
-                    lockedUntil = nil
+                    lockedUntilEpoch = 0
                     cooldownSecondsLeft = 0
                     showError = false
                 } else {
@@ -141,6 +147,10 @@ struct PINEntryView: View {
 
     private func verifyPIN() {
         if family.verifyAndMigratePIN(pin) {
+            // Success — reset persisted lockout state.
+            attempts = 0
+            lockedUntilEpoch = 0
+            isPermanentlyLocked = false
             appState.switchToParent(parent)
             dismiss()
         } else {
@@ -149,11 +159,14 @@ struct PINEntryView: View {
             attempts += 1
 
             if attempts >= 5 {
-                // Permanently locked until the view is dismissed and reopened
+                // Permanent lockout. Persisted across sheet re-opens and
+                // app restarts. Cleared by "Reset PIN Lockout" in Settings
+                // or by a successful PIN entry after cooldown.
                 isPermanentlyLocked = true
             } else if attempts >= 3 {
-                // 30-second cooldown
-                lockedUntil = Date().addingTimeInterval(30)
+                // 30-second cooldown — persisted so closing the sheet
+                // doesn't reset the timer.
+                lockedUntilEpoch = Date().addingTimeInterval(30).timeIntervalSince1970
                 cooldownSecondsLeft = 30
             }
         }

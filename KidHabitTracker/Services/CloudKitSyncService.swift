@@ -32,6 +32,18 @@ final class CloudKitSyncService {
             .publicCloudDatabase
     }
 
+    /// Stable per-install device identifier.  Written once to UserDefaults.
+    /// Replaces `UIDevice.current.name`, which on iOS 16+ returns a generic
+    /// "iPhone" unless entitled — causing two devices to mistake each other's
+    /// uploads for their own and silently skip applying remote updates.
+    private var deviceIdentifier: String {
+        let key = "syncDeviceId"
+        if let existing = UserDefaults.standard.string(forKey: key) { return existing }
+        let newId = UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString
+        UserDefaults.standard.set(newId, forKey: key)
+        return newId
+    }
+
     // MARK: - Family Code
 
     /// Returns a fresh random 6-character code (uppercase letters + digits,
@@ -50,6 +62,10 @@ final class CloudKitSyncService {
     /// device that hasn't noticed the delete yet can't resurrect the family.
     func upload(snapshot: FamilySnapshotData, code: String) async {
         guard !code.isEmpty else { return }
+        // Race guard — deleteAllData clears familyCode before tearing down.
+        // If another view already started teardown, don't resurrect the family
+        // with a late snapshot upload.
+        guard UserDefaults.standard.string(forKey: "familyCode") == code else { return }
         if await isRemotelyDeleted(code: code) {
             // Tombstone exists — another parent has deleted this family.
             // Don't overwrite, let the foreground delete-detection wipe us.
@@ -69,7 +85,7 @@ final class CloudKitSyncService {
             record["familyCode"] = code as NSString
             record["dataJSON"]   = jsonData as NSData
             record["updatedAt"]  = Date() as NSDate
-            record["deviceName"] = UIDevice.current.name as NSString
+            record["deviceName"] = deviceIdentifier as NSString
 
             try await saveOverwriting(record)
             lastSyncTime = Date()
@@ -109,7 +125,7 @@ final class CloudKitSyncService {
             let record   = try await publicDB.record(for: recordID)
 
             if let deviceName = record["deviceName"] as? String,
-               deviceName == UIDevice.current.name {
+               deviceName == deviceIdentifier {
                 return nil   // we uploaded it – nothing new
             }
             return try decodeSnapshot(from: record)
@@ -165,7 +181,7 @@ final class CloudKitSyncService {
             let tombstone = CKRecord(recordType: recordType, recordID: tombstoneID)
             tombstone["familyCode"] = code as NSString
             tombstone["updatedAt"]  = Date() as NSDate
-            tombstone["deviceName"] = UIDevice.current.name as NSString
+            tombstone["deviceName"] = deviceIdentifier as NSString
             try await saveOverwriting(tombstone)
 
             // 2. Remove the data record. Missing is fine (ignore unknownItem).
@@ -195,6 +211,25 @@ final class CloudKitSyncService {
         } catch {
             // .unknownItem (no tombstone) or any network error — treat as "not deleted".
             return false
+        }
+    }
+
+    // MARK: - Private Zone Wipe (deleteAllData)
+
+    /// Removes the SwiftData/NSPersistentCloudKitContainer private zone so
+    /// that cross-device image data, PIN hashes, and other personal info
+    /// mirrored to CloudKit are actually deleted — not just removed locally.
+    /// Must run AFTER `markRemoteAsDeleted` so the public tombstone is in place.
+    func wipePrivateZone() async {
+        let privateDB = CKContainer(identifier: "iCloud.com.austinweng.KidHabitTracker")
+            .privateCloudDatabase
+        let zoneID = CKRecordZone.ID(zoneName: "com.apple.coredata.cloudkit.zone")
+        do {
+            _ = try await privateDB.deleteRecordZone(withID: zoneID)
+        } catch let ckError as CKError where ckError.code == .zoneNotFound {
+            // already gone — fine
+        } catch {
+            syncError = "清除雲端私有區失敗：\(error.localizedDescription)"
         }
     }
 

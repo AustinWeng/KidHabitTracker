@@ -27,7 +27,7 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: true
         GENERATE_INFOPLIST_FILE: false
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CURRENT_PROJECT_VERSION: "3"
+        CURRENT_PROJECT_VERSION: "4"
         MARKETING_VERSION: "1.5"
     info:
       path: KidHabitTracker/Info.plist
@@ -65,5 +65,7 @@ targets:
           - iCloud.com.austinweng.KidHabitTracker
         com.apple.developer.icloud-services:
           - CloudKit
-        com.apple.developer.associated-domains:
-          - applinks:www.icloud.com
+        # CloudKit silent push (NSPersistentCloudKitContainer mirror) needs
+        # this. Xcode auto-promotes to "production" on Release/Archive.
+        # App ID has Push Notifications capability enabled.
+        aps-environment: development

@@ -17,11 +17,18 @@ struct PointsService {
     }
 
     /// Award points for an approved task.
+    ///
+    /// Defense in depth: even though the ApprovalQueueView paths gate on
+    /// `task.status == .submitted`, a future "re-judge" action or a flaky
+    /// dup-instance sync could call this twice. The `pointsAwarded > 0`
+    /// guard makes double-award impossible regardless of caller state.
     static func awardPoints(
         for instance: TaskInstance,
         child: UserProfile,
         partial: Bool = false
     ) {
+        guard instance.pointsAwarded == 0 else { return }
+
         let basePoints = instance.maxPoints
         let streak = child.streakRecord?.currentStreak ?? 0
         let bonus = streakBonus(for: streak)

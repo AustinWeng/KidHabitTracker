@@ -383,8 +383,16 @@ struct OnboardingView: View {
         let code  = joinCode.uppercased()
         let name  = joinParentName.trimmingCharacters(in: .whitespaces)
 
-        // 1. Create a bare Family
+        // 1. Create a bare Family. Inherit the existing PIN hash (+ salt)
+        //    from the snapshot so Join does NOT silently reset the parent PIN
+        //    to "0000" — otherwise anyone who discovers the 6-char family code
+        //    could gain parent-mode access. Fall back to "0000" only when the
+        //    snapshot came from a pre-1.5(4) client that didn't carry the PIN.
         let family = Family(name: snapshot.familyName, parentPIN: "0000")
+        if let hash = snapshot.parentPINHash, !hash.isEmpty {
+            family.parentPIN = hash
+            family.parentPINSalt = snapshot.parentPINSalt ?? ""
+        }
         modelContext.insert(family)
 
         // 2. Create the joining parent (they can change the PIN in Settings)
