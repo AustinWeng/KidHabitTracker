@@ -1,6 +1,6 @@
 # 點點任務
 
-## 產品設計書 v1.2
+## 產品設計書 v1.5(4)
 
 ---
 
@@ -325,11 +325,15 @@ Family (1)
 |------|------|------|
 | id | UUID | 主鍵 |
 | name | String | 家庭名稱 |
-| parentPIN | String | 家長 PIN 碼 (預設 "0000") |
+| parentPIN | String | 家長 PIN 的 PBKDF2-SHA256 (100k rounds) 摘要 base64。預設 "0000" 經 hashing 後存入 |
+| parentPINSalt | String | base64 16-byte 隨機 salt (1.5(4)+)。舊記錄 (legacy 未加鹽 SHA-256 或 v0.x 明文) 在驗證成功時透明升級 |
+| dailyCompletionBonusEnabled | Bool | 是否啟用當日全部完成 bonus (預設 false) |
+| dailyCompletionBonusStars | Int | 全部完成時額外加發的星數 (預設 1) |
 | createdAt | Date | 建立時間 |
 | profiles | [UserProfile] | cascade 刪除 |
 | taskTemplates | [TaskTemplate] | cascade 刪除 |
 | rewards | [Reward] | cascade 刪除 |
+| levelDefinitions | [LevelDefinition] | cascade 刪除 |
 
 #### UserProfile (使用者)
 | 欄位 | 型別 | 說明 |
@@ -487,12 +491,14 @@ View (SwiftUI)
   ├── @Environment(\.modelContext)    ── SwiftData 上下文
   ├── @Query                         ── 自動查詢 + UI 綁定
   │
-  └── Services (靜態方法)
-        ├── TaskSchedulerService      ── 每日任務產生引擎
-        ├── PointsService             ── 點數計算 + Streak 加成
+  └── Services
+        ├── TaskSchedulerService      ── 每日任務產生引擎；1.5(4) startOfDay dedup + status-ranked canonical 避免雙裝置產生同日重複 instance
+        ├── PointsService             ── 點數計算 + Streak 加成；awardPoints 有 pointsAwarded == 0 guard 防止重複發放
         ├── AchievementService        ── 徽章條件判定
         ├── NotificationService       ── 推播通知 (每日提醒 + 即時通知)
-        └── DataSeeder                ── 首次啟動預設資料
+        ├── CloudKitSyncService       ── @Observable @MainActor singleton；CloudKit Public DB FamilySync record 跨 AppleID 同步；tombstone 刪除；wipePrivateZone (private zone 清除)；identifierForVendor-based deviceIdentifier 取代 UIDevice.current.name
+        ├── CloudKitSharingService    ── (legacy) SyncDiagnostics 診斷用；1.5(3) 大幅精簡為讀取工具
+        └── DataSeeder                ── 首次啟動預設資料 + ensureLevelDefinitions (idempotent)
 ```
 
 ### 6.4 已知技術限制與解法
@@ -558,10 +564,12 @@ KidHabitTracker/
 │   │       └── CloudKitSharingView.swift    # UICloudSharingController wrapper
 │   │
 │   ├── Services/
-│   │   ├── TaskSchedulerService.swift    # 每日任務產生引擎
-│   │   ├── PointsService.swift           # 點數計算 + Streak 加成
+│   │   ├── TaskSchedulerService.swift    # 每日任務產生引擎 + 雙裝置同日 dedup
+│   │   ├── PointsService.swift           # 點數計算 + Streak 加成 + 重複發放 guard
 │   │   ├── AchievementService.swift      # 徽章判定引擎
 │   │   ├── NotificationService.swift     # 推播通知 (每日提醒 + 即時通知)
+│   │   ├── CloudKitSyncService.swift     # Public DB FamilySync + tombstone + private zone wipe
+│   │   ├── CloudKitSharingService.swift  # SyncDiagnostics 診斷工具
 │   │   └── DataSeeder.swift              # 首次啟動預設資料 (17 範本 + 9 獎勵)
 │   │
 │   ├── Utilities/
@@ -624,7 +632,41 @@ KidHabitTracker/
 - [x] **fullScreenCover / sheet race 修正** — PIN / EditParent / PhotoCrop 皆改用 `Identifiable` 包裝或 enum associated value
 - [x] **App 名稱改為「點點任務」** — `INFOPLIST_KEY_CFBundleDisplayName` + 相關字串統一更新
 
-### Phase 4 — 遊戲化與智慧 (規劃中)
+### Phase 4 — App Store 上架與安全硬化 (1.5, 已送審)
+
+**1.5(3)** — App Store 送審準備 (2026-04-16)
+- [x] 刪除所有家庭資料流程 (App Store 5.1.1 compliance)
+- [x] PrivacyInfo.xcprivacy 反映 PhotosPicker / NSUserDefaults / SwiftData file timestamp 使用
+- [x] 補 CFBundleIconName top-level key (否則 ASC 顯示空白 icon)
+- [x] 7 張 screenshot × iPhone 6.9" + iPad 13" Pro M5 尺寸
+
+**1.5(4)** — Critical/High 修復 (2026-04-17 送 App Store Review)
+
+資安與資料完整性：
+- [x] `deleteAllData`: eager-clear `familyCode` → `await syncService.markRemoteAsDeleted` → `await wipePrivateZone` → local SwiftData 刪除 → logout。修掉「刪除後背景 `syncNow` 會把舊 snapshot 推回雲端」的 race
+- [x] `CloudKitSyncService.wipePrivateZone()` 刪除 `com.apple.coredata.cloudkit.zone` 以清除跨裝置殘留的照片與 PIN hash
+- [x] `upload()` 加 `familyCode == code` 反向守門，防止 teardown 過程中資料復活
+- [x] Join 家庭流程不再硬寫 `parentPIN: "0000"`，改為繼承 snapshot 的 PIN hash + salt (`FamilySnapshotData.parentPINHash/parentPINSalt` 新增欄位)
+- [x] PIN lockout 狀態 (`attempts` / `lockedUntilEpoch` / `isPermanentlyLocked`) 改用 `@AppStorage` 持久化，避免關掉 sheet 重開就重置的暴力破解窗口
+- [x] PIN 雜湊改 PBKDF2-SHA256 100k rounds + 16-byte random salt；legacy 未加鹽 SHA-256 / 明文在驗證成功時透明升級
+
+可靠性：
+- [x] `CloudKitSyncService.deviceIdentifier` 改用 `UIDevice.current.identifierForVendor` 一次性寫入 `UserDefaults`，取代 iOS 16+ 回傳 generic "iPhone" 導致跨裝置同步失敗的 `UIDevice.current.name`
+- [x] `EditAssignmentView`: 改難度前偵測 `template.assignments.count > 1`，共用時 clone 新 `TaskTemplate` 再改，避免污染其他孩子的點數設定
+- [x] `PointsService.awardPoints`: `guard instance.pointsAwarded == 0` 防止重複發放
+- [x] `ApprovalQueueView.rejectTask`: `guard task.status == .submitted` 與 approve/partial 對齊
+- [x] `TaskSchedulerService.generateTodaysTasks`: 改用 `Calendar.current.isDate(_:, inSameDayAs:)` + status ranked canonical，跨裝置同時產生同日 instance 時只保留審核進度最高者，避免雙發放
+
+上架相關：
+- [x] 補 `aps-environment: development` entitlement (CloudKit silent push；Release Archive 時 Xcode 自動改為 production)
+- [x] 移除無效的 `applinks:www.icloud.com` associated-domain (code 未使用)
+- [x] `CURRENT_PROJECT_VERSION` 3 → 4
+- [x] App Store Review 1.5(4) 已送出 (Waiting for Review, 預計 24-48h)
+- [x] Age Ratings 全 NONE → 評級 4+
+- [x] Pricing: Free, 175 countries/regions
+- [ ] Distribution profile 在 Push Notifications 啟用後需重新抓 (已於 1.5(4) 打包時自動完成)
+
+### Phase 5 — 遊戲化與智慧 (規劃中)
 
 - [ ] 拍照證明功能 (TaskInstance.proofPhotoPath 欄位已保留)
 - [ ] 10 個成就徽章判定邏輯 + 動畫解鎖
@@ -686,19 +728,27 @@ App 啟動 / 進入首頁
 | Supported Platforms | iPhone, iPad |
 | Swift Version | 6.0 |
 | Xcode | 26.4+ |
-| Version | 1.1 (Build 3+) |
+| Version | 1.5 (Build 4); 已送 App Store Review (2026-04-17) |
 | iCloud Container | `iCloud.com.austinweng.KidHabitTracker` |
-| Entitlements | iCloud Services (CloudKit), iCloud Container, Associated Domains, **Sign in with Apple** |
+| Entitlements | iCloud Services (CloudKit), iCloud Container, **aps-environment** (CloudKit silent push，1.5(4) 新增)。Associated Domains 與 Sign in with Apple 已於 1.5(4) 移除，未來若需要再加回 |
 | External Dependencies | 無 (純原生 SDK) |
 
 ### D. App Store 上架前檢查 (Pre-submission Checklist)
 
-- [ ] App Icon 1024×1024 已就位 (`Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`)
-- [ ] 螢幕截圖 (iPhone 6.9"、6.5"、iPad 12.9" / 13") 準備好
-- [ ] 版本號與 Build 號在 `project.yml` 已遞增
-- [ ] 隱私權政策 URL 有效 (`SettingsView.privacyPolicyURL`)
-- [ ] 使用條款文案更新
-- [ ] `PrivacyInfo.xcprivacy` 反映實際資料使用 (照片、通知、iCloud)
-- [ ] Apple Developer Portal 已啟用 Sign in with Apple、CloudKit、Push Notifications capability
-- [ ] CloudKit Dashboard 已把 Development 環境的 schema deploy 到 Production
-- [ ] App Store Connect 已建立 App 記錄與 TestFlight 測試者
+1.5(4) 送審狀態：
+- [x] App Icon 1024×1024 已就位 (`Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`)
+- [x] `CFBundleIconName = AppIcon` top-level key 已補上（否則 ASC 顯示空白 icon）
+- [x] 螢幕截圖 (iPhone 6.9"、iPad 13" Pro M5) 各 7 張已上傳
+- [x] 版本號 1.5 / Build 4 在 `project.yml` 已設定
+- [x] 隱私權政策 URL 有效 (`SettingsView.privacyPolicyURL` → privacypolicies.com 託管)
+- [x] `PrivacyInfo.xcprivacy` 反映實際資料使用 (PhotosPicker、UserDefaults、SwiftData file timestamp)
+- [x] Apple Developer Portal 已啟用 CloudKit、Push Notifications capability
+- [x] 刪除所有家庭資料 flow (App Store 5.1.1 compliance)
+- [x] Age Ratings 問卷 (4+)
+- [x] Pricing (Free) 175 國家/地區
+- [x] App Store Connect 已送 Review (Waiting for Review, 2026-04-17)
+
+仍有待辦：
+- [ ] CloudKit Dashboard 把 Development schema deploy 到 Production
+- [ ] TestFlight Beta App Review (1.5(3) 還在 Waiting for Review；通過後 1.5(4) 可直接用)
+- [ ] Export Compliance 文件 (`ITSAppUsesNonExemptEncryption` = YES with exemption，需在 ASC 回答)
