@@ -109,7 +109,8 @@ struct AssignmentRow: View {
 struct TaskCreationView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @Query(sort: \TaskTemplate.title) private var templates: [TaskTemplate]
+    @Query(filter: #Predicate<TaskTemplate> { $0.isActive == true },
+           sort: \TaskTemplate.title) private var templates: [TaskTemplate]
     @Query private var allProfiles: [UserProfile]
 
     private var children: [UserProfile] {
@@ -139,6 +140,9 @@ struct TaskCreationView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if useExistingTemplate { EditButton() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("建立") { createTask() }
@@ -177,7 +181,17 @@ struct TaskCreationView: View {
                     selectedTemplate = template
                 }
             }
+            .onDelete(perform: deleteTemplates)
         }
+    }
+
+    private func deleteTemplates(at offsets: IndexSet) {
+        for index in offsets {
+            let template = templates[index]
+            template.isActive = false
+            if selectedTemplate?.id == template.id { selectedTemplate = nil }
+        }
+        try? modelContext.save()
     }
 
     private var customTaskSection: some View {
@@ -424,18 +438,18 @@ struct TemplateSelectorRow: View {
     let onTap: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
-            HStack {
-                Image(systemName: template.iconName)
-                    .foregroundStyle(Color.forCategory(template.category))
-                Text(template.title)
-                    .foregroundStyle(.primary)
-                Spacer()
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(Color.appPrimary)
-                }
+        HStack {
+            Image(systemName: template.iconName)
+                .foregroundStyle(Color.forCategory(template.category))
+            Text(template.title)
+                .foregroundStyle(.primary)
+            Spacer()
+            if isSelected {
+                Image(systemName: "checkmark")
+                    .foregroundStyle(Color.appPrimary)
             }
         }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
     }
 }
