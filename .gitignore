@@ -34,3 +34,11 @@ Reference/
 
 # Backup folders created before replacing assets (screenshot re-shoots etc.)
 AppStoreScreenshots_pre_*/
+
+# fastlane — commit config (Deliverfile) but never the API key or
+# duplicated screenshots (source-of-truth lives in AppStoreScreenshots/).
+fastlane/api_key.json
+fastlane/screenshots/
+fastlane/report.xml
+fastlane/test_output/
+fastlane/README.md

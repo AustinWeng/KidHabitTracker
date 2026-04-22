@@ -17,33 +17,38 @@ struct MyProfileView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 24) {
-                    // Avatar and level
-                    profileHeader
+            ZStack {
+                DoodleAtmosphere()
+                ScrollView {
+                    VStack(spacing: 24) {
+                        // Avatar and level
+                        profileHeader
 
-                    // Weekly summary link
-                    if let child {
-                        NavigationLink {
-                            WeeklySummaryView(childFilter: child)
-                        } label: {
-                            weeklySummaryCard
+                        // Weekly summary link
+                        if let child {
+                            NavigationLink {
+                                WeeklySummaryView(childFilter: child)
+                            } label: {
+                                weeklySummaryCard
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+
+                        // Level progress
+                        levelSection
+
+                        // Stats
+                        statsSection
+
+                        // Theme picker (doodle palette)
+                        DoodlePaletteSwitcher()
+
+                        // Badges
+                        badgesSection
                     }
-
-                    // Level progress
-                    levelSection
-
-                    // Stats
-                    statsSection
-
-                    // Badges
-                    badgesSection
+                    .padding()
                 }
-                .padding()
             }
-            .background(Color.appBackground)
             .navigationTitle("我的")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

@@ -72,6 +72,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                appearanceSection
                 pinSection
                 childrenSection
                 parentSection
@@ -219,6 +220,16 @@ struct SettingsView: View {
                     syncService.syncNow(family: fam, profiles: allProfiles)
                 }
             }
+        }
+    }
+
+    // MARK: - Appearance Section (doodle theme palette)
+
+    private var appearanceSection: some View {
+        Section("外觀") {
+            DoodlePaletteSwitcher()
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
         }
     }
 

@@ -35,6 +35,29 @@ struct ChildTabView: View {
                 }
                 .tag(2)
         }
-        .tint(Color.appPrimary)
+        .tint(Color.doodleInk)
+        .onAppear { DoodleTabBarStyler.apply() }
+    }
+}
+
+/// Global UITabBar polish — ink border + paper background to match the
+/// doodle aesthetic. SwiftUI's TabView still uses UITabBar under the hood,
+/// so we drive the look via UIKit appearance proxies.
+enum DoodleTabBarStyler {
+    static func apply() {
+        let appearance = UITabBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = UIColor(ActiveDoodleTheme.current.paper)
+        appearance.shadowColor = UIColor(ActiveDoodleTheme.current.ink)
+        let item = UITabBarItemAppearance()
+        item.normal.iconColor = UIColor(ActiveDoodleTheme.current.inkSoft)
+        item.selected.iconColor = UIColor(ActiveDoodleTheme.current.ink)
+        item.normal.titleTextAttributes = [.foregroundColor: UIColor(ActiveDoodleTheme.current.inkSoft)]
+        item.selected.titleTextAttributes = [.foregroundColor: UIColor(ActiveDoodleTheme.current.ink)]
+        appearance.stackedLayoutAppearance = item
+        appearance.inlineLayoutAppearance = item
+        appearance.compactInlineLayoutAppearance = item
+        UITabBar.appearance().standardAppearance = appearance
+        UITabBar.appearance().scrollEdgeAppearance = appearance
     }
 }

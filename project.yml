@@ -28,7 +28,7 @@ targets:
         GENERATE_INFOPLIST_FILE: false
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CURRENT_PROJECT_VERSION: "1"
-        MARKETING_VERSION: "1.6"
+        MARKETING_VERSION: "1.7.0"
     info:
       path: KidHabitTracker/Info.plist
       properties:
@@ -54,6 +54,17 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # Doodle-style fonts for 1.7 (Google Fonts, OFL). Paths are relative
+        # to the .app bundle root — xcodegen flattens the Resources/Fonts
+        # folder into Resources/, so no leading "Fonts/".
+        UIAppFonts:
+          - Fredoka-Medium.ttf
+          - Fredoka-Bold.ttf
+          - Gaegu-Regular.ttf
+          - Gaegu-Bold.ttf
+          - Caveat-Bold.ttf
+          - ZenMaruGothic-Medium.ttf
+          - ZenMaruGothic-Bold.ttf
         # CloudKit push notifications require this background mode; without
         # it NSPersistentCloudKitContainer logs "BUG IN CLIENT OF CLOUDKIT".
         UIBackgroundModes:

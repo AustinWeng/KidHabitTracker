@@ -24,13 +24,19 @@ final class CloudKitSyncService {
 
     // MARK: - Private
 
-    private let publicDB:   CKDatabase
+    /// Lazy to avoid the crash path on iOS 26 simulators without an iCloud
+    /// account — `CKContainer(identifier:)` trap-asserts at init there. In
+    /// production this is accessed on first sync, identical to the previous
+    /// eager init timing-wise. `@ObservationIgnored` keeps Observation's
+    /// init-accessor macro from trying to synthesize a stored `_publicDB`.
+    @ObservationIgnored
+    private lazy var publicDB: CKDatabase = {
+        CKContainer(identifier: "iCloud.com.austinweng.KidHabitTracker")
+            .publicCloudDatabase
+    }()
     private let recordType = "FamilySync"
 
-    private init() {
-        publicDB = CKContainer(identifier: "iCloud.com.austinweng.KidHabitTracker")
-            .publicCloudDatabase
-    }
+    private init() {}
 
     /// Stable per-install device identifier.  Written once to UserDefaults.
     /// Replaces `UIDevice.current.name`, which on iOS 16+ returns a generic

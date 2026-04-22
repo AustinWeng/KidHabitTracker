@@ -84,7 +84,9 @@ struct RewardShopView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            ZStack {
+                DoodleAtmosphere()
+                ScrollView {
                 VStack(spacing: 20) {
                     // Balance header
                     balanceHeader
@@ -116,8 +118,8 @@ struct RewardShopView: View {
                     }
                 }
                 .padding()
+                }
             }
-            .background(Color.appBackground)
             .navigationTitle("獎勵商店")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -327,21 +329,27 @@ struct RewardShopView: View {
     }
 
     private var balanceHeader: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("我的星星")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                StarCountView(count: balance, fontSize: .title)
+        DoodleCard(tilt: -1.5) {
+            HStack(spacing: 14) {
+                MascotView(mood: .happy, size: 60, accent: Color.doodleCreamDeep)
+                    .rotationEffect(.degrees(3))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("我的星星")
+                        .font(.doodleBody(14))
+                        .foregroundStyle(Color.doodleInkSoft)
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Image(systemName: "star.fill")
+                            .font(.doodleDisplay(28))
+                            .foregroundStyle(Color.starGold)
+                        Text("\(balance)")
+                            .font(.doodleDisplay(34))
+                            .foregroundStyle(Color.doodleInk)
+                    }
+                }
+                Spacer()
             }
-            Spacer()
+            .padding(18)
         }
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.systemBackground))
-                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
-        )
     }
 
     private func redeemSelected() {
@@ -366,43 +374,48 @@ struct RewardCardView: View {
     let reward: Reward
     let canAfford: Bool
     let onTap: () -> Void
+    @Environment(\.doodleTheme) private var theme
+
+    private var accent: Color {
+        canAfford ? theme.pink : theme.creamDeep
+    }
 
     var body: some View {
         Button(action: onTap) {
-            VStack(spacing: 12) {
-                Image(systemName: reward.iconName)
-                    .font(.system(size: 32))
-                    .foregroundStyle(canAfford ? Color.appPrimary : .gray)
+            DoodleCard(background: accent, tilt: canAfford ? -1.5 : 1.5) {
+                VStack(spacing: 10) {
+                    Image(systemName: reward.iconName)
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                        .padding(10)
+                        .background(Circle().fill(theme.paper))
+                        .overlay(Circle().stroke(theme.ink, lineWidth: 2.5))
 
-                Text(reward.title)
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
+                    Text(reward.title)
+                        .font(.doodleHandwrite(16))
+                        .foregroundStyle(theme.ink)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
 
-                HStack(spacing: 2) {
-                    Image(systemName: "star.fill")
-                        .font(.caption)
-                        .foregroundStyle(Color.starGold)
-                    Text("\(reward.cost)")
-                        .font(.subheadline)
-                        .fontWeight(.bold)
+                    HStack(spacing: 4) {
+                        Image(systemName: "star.fill")
+                            .font(.caption)
+                            .foregroundStyle(theme.gold)
+                        Text("\(reward.cost)")
+                            .font(.doodleHandwrite(16))
+                            .foregroundStyle(theme.ink)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(theme.paper))
+                    .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
                 }
+                .frame(maxWidth: .infinity)
+                .padding(14)
             }
-            .frame(maxWidth: .infinity)
-            .padding()
-            .background(
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(Color(.systemBackground))
-                    .shadow(color: .black.opacity(0.05), radius: 6, y: 3)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(canAfford ? Color.starGold : Color.clear, lineWidth: 2)
-            )
         }
         .buttonStyle(.plain)
         .disabled(!canAfford)
-        .opacity(canAfford ? 1.0 : 0.6)
+        .opacity(canAfford ? 1.0 : 0.5)
     }
 }

@@ -47,6 +47,7 @@ struct ParentTabView: View {
                 }
                 .tag(4)
         }
-        .tint(Color.appPrimary)
+        .tint(Color.doodleInk)
+        .onAppear { DoodleTabBarStyler.apply() }
     }
 }

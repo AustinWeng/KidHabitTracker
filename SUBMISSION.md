@@ -1,10 +1,55 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-04-16 晚間
-> 目前版本：**1.5 (Build 3)** 已上 TestFlight 並等待 Beta App Review
+> 上次更新：2026-04-22 晚間
+> 目前版本：**1.7.0 (Build 1)** — 手繪塗鴉風大改版,資料層零改動
 > 下次打開時請說：「**繼續上架點點任務**」
 
 ---
+
+## 🆕 1.7.0 發布準備(2026-04-22)
+
+### 改動範圍
+**純 UI 改版,資料層零改動。** 從 1.6 升級到 1.7 的用戶**不會遺失任何資料**。
+
+- ✅ Models/ 完全未動(Family / UserProfile / TaskTemplate / TaskInstance / Reward / RewardRedemption / StreakRecord / Achievement / LevelDefinition)
+- ✅ Services/ 完全未動(PointsService / TaskSchedulerService / CloudKitSyncService 等)
+- ✅ SwiftData schema 相容
+- ✅ CloudKit schema 相容
+- ✅ 既有 UserDefaults keys 全部保留
+
+詳見:[WHATS_NEW_1.7.md](WHATS_NEW_1.7.md)
+
+### 1.7 新增功能
+- [x] 手繪塗鴉風視覺系統(DoodleTheme / DoodleCard / DoodleButton / 星寶吉祥物 等)
+- [x] 四組主題配色:粉紅 / 粉藍 / 粉綠 / 粉紫
+- [x] **每個小孩獨立主題偏好**(寫入 `doodlePalette.<childUUID>` UserDefaults key)
+- [x] 手寫風字體:Fredoka / Gaegu / Caveat / Zen Maru Gothic(Google Fonts OFL 商用)
+- [x] 深度重繪 ProfilePicker(星寶氣泡、太陽/雲/彩虹裝飾、雙色漸層小孩卡、深紫家長按鈕)
+- [x] 全畫面風格一致化(Today / Rewards / MyProfile / Dashboard / Settings)
+
+### 上傳紀錄
+- [x] `xcodegen generate` + `xcodebuild archive` — ARCHIVE SUCCEEDED
+- [x] `xcodebuild -exportArchive` → IPA 10 MB
+- [x] 簽章驗證:Apple Distribution / aps-environment=production / beta-reports-active=true / icloud-container-environment=Production
+- [x] `xcrun altool --upload-app` — **UPLOAD SUCCEEDED**
+  - **Delivery UUID: `fca9989b-c856-4be5-90c6-d0256eefeddc`**
+  - 10–30 分鐘後在 ASC → TestFlight 會從 Processing → Ready to Test
+
+### 待辦(手動在 ASC 網頁做)
+- [ ] **Export Compliance**(首次 1.7 build 需回答加密聲明)
+  - ASC → App → TestFlight → 1.7.0 Build 1 → Missing Compliance
+  - 點點任務沒用自訂加密,可勾「Uses encryption that is exempt from export regulations」
+- [ ] **填 TestFlight What to Test** — 複製 [WHATS_NEW_1.7.md 的消費者版](WHATS_NEW_1.7.md) 貼上
+- [ ] **加測試員** — Internal Testing 先驗證實機
+- [ ] (待決)App Store 截圖更新 — 1.7 UI 大改,若要送 App Store Review 建議重拍
+- [ ] (可選)字體授權 `FONTS_LICENSE.md`
+
+### Release Notes(ASC 用)
+見 [WHATS_NEW_1.7.md 的「消費者版」](WHATS_NEW_1.7.md)
+
+---
+
+## 📜 歷史版本
 
 ## ✅ 已完成
 

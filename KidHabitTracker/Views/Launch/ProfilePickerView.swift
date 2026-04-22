@@ -19,73 +19,212 @@ struct ProfilePickerView: View {
     }
 
     var body: some View {
-        VStack(spacing: 40) {
-            Spacer()
+        ZStack {
+            // Paper + blobs + ruled lines + scattered stars
+            DoodleBackground()
+            RuledPaperBackground().ignoresSafeArea()
+            ScatteredStars(count: 9).ignoresSafeArea()
 
-            // App title
-            VStack(spacing: 8) {
-                Image(systemName: "star.fill")
-                    .font(.system(size: 48))
-                    .foregroundStyle(Color.starGold)
-                Text("點點任務")
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
-                Text("誰在使用？")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
+            // Corner decorations — sun top-left, cloud below it, rainbow top-right
+            VStack(spacing: 0) {
+                HStack(alignment: .top) {
+                    DoodleSun(size: 72)
+                        .rotationEffect(.degrees(-8))
+                        .offset(x: 12, y: 6)
+                    Spacer()
+                    DoodleRainbow(size: 170)
+                        .offset(x: 50, y: 4)
+                }
+                HStack {
+                    DoodleCloud(size: 110)
+                        .offset(x: -18, y: -10)
+                    Spacer()
+                }
+                Spacer()
             }
+            .padding(.top, 10)
+            .allowsHitTesting(false)
 
-            Spacer()
+            // Main content
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 24) {
+                    Spacer(minLength: 80)
 
-            // Child avatars
-            HStack(spacing: 32) {
-                ForEach(children, id: \.id) { child in
-                    Button {
-                        appState.switchToChild(child)
-                    } label: {
-                        AvatarView(
-                            name: child.name,
-                            iconName: child.avatarName,
-                            size: 100,
-                            imageData: child.avatarImageData
-                        )
+                    // Speech bubble + mascot
+                    VStack(spacing: -4) {
+                        DoodleSpeechBubble {
+                            HStack(spacing: 4) {
+                                Text("嗨！我是")
+                                Text("星寶").foregroundStyle(Color.doodleInk).bold()
+                                    .scribbleUnderline()
+                                Text("⭐️")
+                            }
+                            .font(.doodleHandwrite(17))
+                            .foregroundStyle(Color.doodleInk)
+                        }
+                        MascotView(mood: .cheer, size: 110)
+                            .padding(.top, 8)
                     }
-                    .buttonStyle(.plain)
+
+                    // Yellow tilted sticky-note "誰在使用？"
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(Color.starGold)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .stroke(Color.doodleInk, lineWidth: 3)
+                            )
+                            .background(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .fill(Color.doodleInk)
+                                    .offset(x: 4, y: 6)
+                            )
+
+                        Text("誰在使用？")
+                            .font(.doodleDisplay(38))
+                            .foregroundStyle(Color.doodleInk)
+                            .padding(.horizontal, 36)
+                            .padding(.vertical, 14)
+                    }
+                    .fixedSize()
+                    .rotationEffect(.degrees(-2))
+
+                    HStack(spacing: 6) {
+                        Text("👇")
+                        Text("選一個頭像開始玩吧！")
+                            .font(.doodleHandwrite(15))
+                            .foregroundStyle(Color.doodleInkSoft)
+                    }
+                    .padding(.top, -8)
+
+                    // Child cards
+                    HStack(spacing: 16) {
+                        ForEach(Array(children.enumerated()), id: \.element.id) { pair in
+                            ChildPickerCard(
+                                child: pair.element,
+                                tilt: pair.offset.isMultiple(of: 2) ? -2.5 : 2.5
+                            ) {
+                                appState.switchToChild(pair.element)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 20)
+
+                    // Parent gate
+                    if parentProfile != nil {
+                        Button {
+                            guard let parent = parentProfile else { return }
+                            pendingParent = ParentHandle(profile: parent)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Text("🔐")
+                                Text("家長管理")
+                                Text("→").font(.doodleDisplay(22))
+                            }
+                        }
+                        .buttonStyle(.doodle(.darkInk, fullWidth: true))
+                        .padding(.horizontal, 20)
+                        .padding(.top, 4)
+                    }
+
+                    Spacer(minLength: 40)
                 }
             }
-
-            Spacer()
-
-            // Parent access
-            if parentProfile != nil {
-                Button {
-                    guard let parent = parentProfile else { return }
-                    pendingParent = ParentHandle(profile: parent)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "lock.fill")
-                            .font(.subheadline)
-                        Text("家長管理")
-                            .font(.headline)
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
-                    .background(
-                        Capsule()
-                            .fill(Color.appPrimary)
-                    )
-                }
-            }
-
-            Spacer()
         }
-        .frame(maxWidth: .infinity)
-        .background(Color.appBackground)
         .fullScreenCover(item: $pendingParent) { handle in
             PINEntryView(family: family, parent: handle.profile)
                 .environment(appState)
         }
+    }
+}
+
+// MARK: - Child picker card
+
+private struct ChildPickerCard: View {
+    let child: UserProfile
+    let tilt: Double
+    let onTap: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+
+    /// Per-child palette (same storage key ThemeManager uses after profile
+    /// switch). Read so the picker preview already hints the kid's theme.
+    private var childPalette: DoodlePalette {
+        let key = "doodlePalette.\(child.id.uuidString)"
+        let raw = UserDefaults.standard.string(forKey: key) ?? DoodlePalette.pink.rawValue
+        return DoodlePalette(rawValue: raw) ?? .pink
+    }
+
+    private var bgGradient: LinearGradient {
+        // Soft 2-stop pastel gradient — uses the lighter bg tokens so the
+        // card stays playful, not oversaturated.
+        let t = DoodleTheme.forPalette(childPalette)
+        return LinearGradient(
+            colors: [t.bgA, t.bgB],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .fill(bgGradient)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 26, style: .continuous)
+                            .stroke(theme.ink, lineWidth: 3)
+                    )
+                    .background(
+                        RoundedRectangle(cornerRadius: 26, style: .continuous)
+                            .fill(theme.ink)
+                            .offset(x: 4, y: 6)
+                    )
+
+                VStack(spacing: 12) {
+                    ZStack {
+                        DashedStarRing(size: 136)
+                        AvatarView(
+                            name: "",
+                            iconName: child.avatarName,
+                            size: 92,
+                            imageData: child.avatarImageData
+                        )
+                    }
+                    .padding(.top, 10)
+
+                    Text(child.name)
+                        .font(.doodleDisplay(26))
+                        .foregroundStyle(theme.ink)
+
+                    HStack(spacing: 6) {
+                        DoodlePill(
+                            label: ageLabel,
+                            fill: theme.paper
+                        )
+                        DoodlePill(
+                            label: "\(child.currentStars)",
+                            icon: "star.fill",
+                            fill: theme.paper
+                        )
+                    }
+                    .padding(.bottom, 12)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 16)
+            }
+            .frame(maxWidth: .infinity)
+            .rotationEffect(.degrees(tilt))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var ageLabel: String {
+        if let bd = child.birthDate {
+            let years = Calendar.current.dateComponents([.year], from: bd, to: Date()).year ?? 0
+            if years > 0 { return "\(years) 歲" }
+        }
+        return "小朋友"
     }
 }
 

@@ -106,8 +106,10 @@ struct KidHabitTrackerApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environment(appState)
+            DoodleThemeHost {
+                ContentView()
+            }
+            .environment(appState)
         }
         .modelContainer(container)
     }
@@ -168,27 +170,31 @@ struct ContentView: View {
         }
         .onAppear {
             #if DEBUG
+            let isScreenshotMode = ProcessInfo.processInfo.arguments.contains("-screenshotMode")
             // Write a throwaway FamilySync record so CloudKit registers the
-            // record type in the Development schema.  Harmless in Production
-            // (the record is deleted immediately after save succeeds).
-            Task {
-                let publicDB = CKContainer(identifier: "iCloud.com.austinweng.KidHabitTracker")
-                    .publicCloudDatabase
-                let testID = CKRecord.ID(recordName: "schema-init-test")
-                let rec = CKRecord(recordType: "FamilySync", recordID: testID)
-                rec["familyCode"] = "TEST00" as NSString
-                rec["dataJSON"]   = Data() as NSData
-                rec["updatedAt"]  = Date() as NSDate
-                rec["deviceName"] = "schema-init" as NSString
-                do {
-                    _ = try await publicDB.save(rec)
-                    try await publicDB.deleteRecord(withID: testID)
-                    print("[CloudKit] FamilySync schema initialized in Development ✓")
-                } catch {
-                    print("[CloudKit] Schema init: \(error)")
+            // record type in the Development schema. Harmless in Production
+            // (the record is deleted immediately after save succeeds). Skip
+            // in screenshot mode — the simulator has no iCloud account and
+            // CKContainer init crashes before the app renders.
+            if !isScreenshotMode {
+                Task {
+                    let publicDB = CKContainer(identifier: "iCloud.com.austinweng.KidHabitTracker")
+                        .publicCloudDatabase
+                    let testID = CKRecord.ID(recordName: "schema-init-test")
+                    let rec = CKRecord(recordType: "FamilySync", recordID: testID)
+                    rec["familyCode"] = "TEST00" as NSString
+                    rec["dataJSON"]   = Data() as NSData
+                    rec["updatedAt"]  = Date() as NSDate
+                    rec["deviceName"] = "schema-init" as NSString
+                    do {
+                        _ = try await publicDB.save(rec)
+                        try await publicDB.deleteRecord(withID: testID)
+                        print("[CloudKit] FamilySync schema initialized in Development ✓")
+                    } catch {
+                        print("[CloudKit] Schema init: \(error)")
+                    }
                 }
             }
-            let isScreenshotMode = ProcessInfo.processInfo.arguments.contains("-screenshotMode")
             if isScreenshotMode && families.isEmpty {
                 DataSeeder.seedScreenshotDemoData(in: modelContext)
             }
@@ -247,6 +253,9 @@ struct ContentView: View {
     private func checkForRemoteDeletionAndWipe() {
         let code = familyCode
         guard !code.isEmpty, !families.isEmpty else { return }
+        // Simulators lack an iCloud account; CKContainer init trap-asserts.
+        // Screenshot mode is the only path that reaches here in a sim.
+        if ProcessInfo.processInfo.arguments.contains("-screenshotMode") { return }
         Task {
             if await CloudKitSyncService.shared.isRemotelyDeleted(code: code) {
                 await MainActor.run { wipeAllLocalDataDueToRemoteDelete() }

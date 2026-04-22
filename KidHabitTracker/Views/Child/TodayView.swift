@@ -33,20 +33,22 @@ struct TodayView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    // Header
-                    headerSection
+            ZStack {
+                DoodleAtmosphere()
+                ScrollView {
+                    VStack(spacing: 20) {
+                        // Header
+                        headerSection
 
-                    // Progress
-                    progressSection
+                        // Progress
+                        progressSection
 
-                    // Task list
-                    taskListSection
+                        // Task list
+                        taskListSection
+                    }
+                    .padding()
                 }
-                .padding()
             }
-            .background(Color.appBackground)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -90,14 +92,17 @@ struct TodayView: View {
     }
 
     private var headerSection: some View {
-        HStack {
+        HStack(alignment: .center, spacing: 12) {
+            MascotView(mood: completedCount == totalCount && totalCount > 0 ? .cheer : .happy, size: 56)
+                .rotationEffect(.degrees(-3))
+
             VStack(alignment: .leading, spacing: 4) {
                 Text("哈囉，\(child?.name ?? "")！")
-                    .font(.title2)
-                    .fontWeight(.bold)
-                Text("今天有 \(totalCount) 個任務等你完成")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(.doodleDisplay(26))
+                    .foregroundStyle(Color.doodleInk)
+                Text("今天有 \(totalCount) 個任務")
+                    .font(.doodleBody(15))
+                    .foregroundStyle(Color.doodleInkSoft)
             }
             Spacer()
             if let streak = child?.streakRecord {
@@ -107,32 +112,25 @@ struct TodayView: View {
     }
 
     private var progressSection: some View {
-        HStack(spacing: 16) {
-            ProgressRingView(progress: progress, lineWidth: 8, size: 56)
-                .overlay {
-                    Text("\(completedCount)/\(totalCount)")
-                        .font(.caption)
-                        .fontWeight(.semibold)
-                }
+        DoodleCard(tilt: -1.5) {
+            HStack(spacing: 18) {
+                DoodleProgressRing(progress: progress, size: 110, lineWidth: 12)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(progressMessage)
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                if completedCount == totalCount && totalCount > 0 {
-                    Text("太棒了！全部完成！")
-                        .font(.caption)
-                        .foregroundStyle(Color.appSuccess)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(progressMessage)
+                        .font(.doodleHandwrite(18))
+                        .foregroundStyle(Color.doodleInk)
+                    Text("\(completedCount) / \(totalCount) 完成")
+                        .font(.doodleBody(14))
+                        .foregroundStyle(Color.doodleInkSoft)
+                    if completedCount == totalCount && totalCount > 0 {
+                        WigglyText(text: "全部完成！", font: .doodleScribble(22), color: Color.appSuccess)
+                    }
                 }
+                Spacer()
             }
-            Spacer()
+            .padding(16)
         }
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.systemBackground))
-                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
-        )
     }
 
     private var progressMessage: String {
@@ -143,10 +141,21 @@ struct TodayView: View {
     }
 
     private var taskListSection: some View {
-        VStack(spacing: 12) {
-            ForEach(todaysTasks, id: \.id) { task in
-                TaskCardView(task: task) {
-                    submitTask(task)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Text("今天的任務")
+                    .font(.doodleDisplay(22))
+                    .foregroundStyle(Color.doodleInk)
+                    .scribbleUnderline()
+                Spacer()
+            }
+            .padding(.top, 4)
+
+            VStack(spacing: 12) {
+                ForEach(todaysTasks, id: \.id) { task in
+                    TaskCardView(task: task) {
+                        submitTask(task)
+                    }
                 }
             }
         }
@@ -179,48 +188,75 @@ struct TodayView: View {
 struct TaskCardView: View {
     let task: TaskInstance
     let onComplete: () -> Void
+    @Environment(\.doodleTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 12) {
-            // Category icon
-            Image(systemName: task.taskIcon)
-                .font(.title2)
-                .foregroundStyle(Color.forCategory(task.taskCategory))
-                .frame(width: 44, height: 44)
-                .background(
-                    Circle()
-                        .fill(Color.forCategory(task.taskCategory).opacity(0.15))
-                )
+        DoodleCard(background: task.status == .approved ? theme.lime.opacity(0.35) : theme.paper) {
+            HStack(spacing: 14) {
+                // Category icon — 56pt hard-bordered circle
+                Image(systemName: task.taskIcon)
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 56, height: 56)
+                    .background(
+                        Circle().fill(Color.forCategory(task.taskCategory).opacity(0.5))
+                    )
+                    .overlay(
+                        Circle().stroke(theme.ink, lineWidth: 3)
+                    )
 
-            // Task info
-            VStack(alignment: .leading, spacing: 4) {
-                Text(task.taskTitle)
-                    .font(.body)
-                    .fontWeight(.medium)
-                    .strikethrough(task.status == .approved)
+                // Task info
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(task.taskTitle)
+                        .font(.doodleDisplay(19))
+                        .foregroundStyle(theme.ink)
+                        .strikethrough(task.status == .approved)
 
-                // Stars
-                HStack(spacing: 2) {
-                    ForEach(0..<task.maxPoints, id: \.self) { _ in
-                        Image(systemName: "star.fill")
-                            .font(.caption2)
-                            .foregroundStyle(Color.starGold)
+                    HStack(spacing: 8) {
+                        // Stars
+                        HStack(spacing: 2) {
+                            ForEach(0..<task.maxPoints, id: \.self) { _ in
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(theme.gold)
+                            }
+                        }
+                        statusBadge
                     }
                 }
+
+                Spacer()
+
+                // Action button
+                statusView
             }
-
-            Spacer()
-
-            // Status / action button
-            statusView
+            .padding(14)
         }
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 14)
-                .fill(Color(.systemBackground))
-                .shadow(color: .black.opacity(0.04), radius: 6, y: 3)
-        )
-        .opacity(task.status == .approved ? 0.7 : 1.0)
+        .opacity(task.status == .approved ? 0.65 : 1.0)
+    }
+
+    @ViewBuilder
+    private var statusBadge: some View {
+        switch task.status {
+        case .submitted:
+            Text("審核中…")
+                .font(.doodleHandwrite(13))
+                .foregroundStyle(theme.orange)
+        case .approved:
+            Text("✓ 完成")
+                .font(.doodleHandwrite(13))
+                .foregroundStyle(theme.green)
+        case .rejected:
+            Text("再試試")
+                .font(.doodleHandwrite(13))
+                .foregroundStyle(theme.red)
+        case .expired:
+            Text("過期了")
+                .font(.doodleHandwrite(13))
+                .foregroundStyle(theme.inkSoft)
+        default:
+            EmptyView()
+        }
     }
 
     @ViewBuilder
@@ -228,76 +264,84 @@ struct TaskCardView: View {
         switch task.status {
         case .pending:
             Button(action: onComplete) {
-                Image(systemName: "checkmark.circle")
-                    .font(.title)
-                    .foregroundStyle(Color.appSuccess)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 22, weight: .heavy))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(theme.lime))
+                    .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+                    .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
             }
-            .frame(width: 44, height: 44)
+            .buttonStyle(.plain)
 
         case .submitted:
-            Image(systemName: "clock.fill")
-                .font(.title2)
-                .foregroundStyle(Color.appSecondary)
+            Image(systemName: "hourglass")
+                .font(.system(size: 20, weight: .heavy))
+                .foregroundStyle(theme.ink)
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(theme.orange))
+                .overlay(Circle().stroke(theme.ink, lineWidth: 3))
 
         case .approved:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.title2)
-                .foregroundStyle(Color.appSuccess)
+            Image(systemName: "checkmark")
+                .font(.system(size: 22, weight: .heavy))
+                .foregroundStyle(theme.ink)
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(theme.green))
+                .overlay(Circle().stroke(theme.ink, lineWidth: 3))
 
         case .rejected:
-            VStack(spacing: 2) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(Color.appDanger)
-                if let reason = task.rejectionReason {
-                    Text(reason)
-                        .font(.caption2)
-                        .foregroundStyle(Color.appDanger)
-                }
-            }
+            Image(systemName: "arrow.uturn.left")
+                .font(.system(size: 20, weight: .heavy))
+                .foregroundStyle(theme.ink)
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(theme.red))
+                .overlay(Circle().stroke(theme.ink, lineWidth: 3))
 
         case .partial:
-            Image(systemName: "checkmark.circle.badge.questionmark")
-                .font(.title2)
-                .foregroundStyle(Color.appSecondary)
+            Image(systemName: "questionmark")
+                .font(.system(size: 20, weight: .heavy))
+                .foregroundStyle(theme.ink)
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(theme.orange))
+                .overlay(Circle().stroke(theme.ink, lineWidth: 3))
 
         case .expired:
             Image(systemName: "clock.badge.xmark")
-                .font(.title2)
-                .foregroundStyle(Color.gray)
+                .font(.system(size: 20, weight: .heavy))
+                .foregroundStyle(theme.inkSoft)
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(theme.creamDeep))
+                .overlay(Circle().stroke(theme.inkSoft, lineWidth: 3))
         }
     }
 }
 
 struct CelebrationView: View {
     let onDismiss: () -> Void
-    @State private var particles: [(id: Int, x: CGFloat, y: CGFloat, color: Color)] = []
+    @Environment(\.doodleTheme) private var theme
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.3)
+            theme.ink.opacity(0.35)
                 .ignoresSafeArea()
                 .onTapGesture { onDismiss() }
 
-            VStack(spacing: 16) {
-                Text("🎉")
-                    .font(.system(size: 64))
-                Text("太棒了！")
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
-                    .foregroundStyle(.white)
-                Text("全部任務都完成了！")
-                    .font(.title3)
-                    .foregroundStyle(.white.opacity(0.8))
+            DoodleCard(background: theme.paper, tilt: -2.5, shadowLarge: true) {
+                VStack(spacing: 14) {
+                    MascotView(mood: .cheer, size: 96, accent: theme.yellow)
+                    WigglyText(text: "太棒了！", font: .doodleDisplay(36))
+                    Text("全部任務都完成了！")
+                        .font(.doodleHandwrite(18))
+                        .foregroundStyle(theme.inkSoft)
 
-                Button("繼續") { onDismiss() }
-                    .font(.headline)
-                    .foregroundStyle(Color.appPrimary)
-                    .padding(.horizontal, 32)
-                    .padding(.vertical, 12)
-                    .background(Capsule().fill(.white))
-                    .padding(.top, 16)
+                    Button("繼續") { onDismiss() }
+                        .buttonStyle(.doodle(.primary))
+                        .padding(.top, 8)
+                }
+                .padding(28)
             }
+            .padding(32)
         }
         .transition(.opacity)
         .onAppear {
