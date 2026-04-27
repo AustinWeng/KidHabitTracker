@@ -16,12 +16,12 @@ struct MascotView: View {
     @State private var breath: CGFloat = 1.0
 
     var body: some View {
-        let body = accent ?? theme.yellow
+        let fillColor = accent ?? theme.yellow
 
         ZStack {
             // Star body
             StarShape(points: 5, innerRatio: 0.48)
-                .fill(body)
+                .fill(fillColor)
                 .overlay(
                     StarShape(points: 5, innerRatio: 0.48)
                         .stroke(theme.ink, style: StrokeStyle(lineWidth: size * 0.045, lineJoin: .round))

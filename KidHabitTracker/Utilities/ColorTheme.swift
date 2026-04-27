@@ -1,10 +1,22 @@
 import SwiftUI
 
 // In 1.7 the public Color aliases are a compatibility layer over DoodleTheme.
-// Existing view files that reference `Color.appPrimary` etc. automatically
-// pick up the active palette (Pastel / Rainbow / Neon / Night) without code
-// changes. The palette is read from ActiveDoodleTheme, which DoodleThemeHost
-// keeps in sync with @AppStorage("doodlePalette").
+// They snapshot ActiveDoodleTheme.current at read time. ThemeManager.choose()
+// updates that snapshot and DoodleThemeHost re-emits the env value.
+//
+// Reactivity caveat: ActiveDoodleTheme is a non-Observable enum, so reading
+// these aliases from a view body does NOT register a SwiftUI dependency.
+// Palette switches only re-render views that also read
+// `@Environment(\.doodleTheme)` — every Doodle component does, and parent
+// hosts emit `.environment(\.doodleTheme, ...)` via DoodleThemeHost, so the
+// invalidation cascades down to legacy views through their containers.
+//
+// Most aliases (purple/orange/green/red/gold/category colors) map to byte-
+// identical shared constants across all four palettes, so even stale reads
+// return the right pixels. The aliases that DO differ per palette are
+// `appBackground` and the doodleInk/InkSoft/Cream/CreamDeep/Paper family —
+// if you add a legacy view that uses any of those without also reading
+// `@Environment(\.doodleTheme)`, it may not refresh on palette switch.
 
 extension Color {
     // Primary palette

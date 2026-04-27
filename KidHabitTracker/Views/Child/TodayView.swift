@@ -254,6 +254,10 @@ struct TaskCardView: View {
             Text("過期了")
                 .font(.doodleHandwrite(13))
                 .foregroundStyle(theme.inkSoft)
+        case .partial:
+            Text("部分完成")
+                .font(.doodleHandwrite(13))
+                .foregroundStyle(theme.orange)
         default:
             EmptyView()
         }

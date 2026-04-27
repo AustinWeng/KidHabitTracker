@@ -9,6 +9,7 @@ import UserNotifications
         case editParent(UserProfile)
         case editLevel(LevelDefinition)
         case termsOfUse
+        case fontsLicense
         case verifyDeletePIN
 
         var id: String {
@@ -19,6 +20,7 @@ import UserNotifications
             case .editParent(let p): return "editParent-\(p.id)"
             case .editLevel(let l): return "editLevel-\(l.id)"
             case .termsOfUse: return "termsOfUse"
+            case .fontsLicense: return "fontsLicense"
             case .verifyDeletePIN: return "verifyDeletePIN"
             }
         }
@@ -108,6 +110,8 @@ struct SettingsView: View {
                     EditLevelView(level: level)
                 case .termsOfUse:
                     TermsOfUseView()
+                case .fontsLicense:
+                    FontsLicenseView()
                 case .verifyDeletePIN:
                     if let family {
                         VerifyDeletePINView(family: family) {
@@ -721,6 +725,19 @@ struct SettingsView: View {
             } label: {
                 HStack {
                     Label("使用條款", systemImage: "doc.text.fill")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .tint(.primary)
+
+            Button {
+                activeSheet = .fontsLicense
+            } label: {
+                HStack {
+                    Label("字型授權", systemImage: "textformat")
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.caption)

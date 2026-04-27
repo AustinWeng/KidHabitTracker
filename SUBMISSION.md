@@ -42,7 +42,7 @@
 - [ ] **填 TestFlight What to Test** — 複製 [WHATS_NEW_1.7.md 的消費者版](WHATS_NEW_1.7.md) 貼上
 - [ ] **加測試員** — Internal Testing 先驗證實機
 - [ ] (待決)App Store 截圖更新 — 1.7 UI 大改,若要送 App Store Review 建議重拍
-- [ ] (可選)字體授權 `FONTS_LICENSE.md`
+- [x] 字體授權 `FONTS_LICENSE.md`(1.7.0(2),App 內亦可檢視)
 
 ### Release Notes(ASC 用)
 見 [WHATS_NEW_1.7.md 的「消費者版」](WHATS_NEW_1.7.md)

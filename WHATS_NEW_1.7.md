@@ -105,7 +105,7 @@
 
 ### 已知待辦
 
-- [ ] 字體授權條款檔 `FONTS_LICENSE.md`(建議補上)
+- [x] 字體授權條款檔 `FONTS_LICENSE.md`(已補,1.7.0(2);App 內由「設定 → 關於與隱私 → 字型授權」可檢視)
 - [ ] App Store 截圖(1.7 UI 大改,舊截圖不符)
 - [ ] Onboarding 畫面尚未套用 1.7 風格(只改了 ProfilePicker)
 - [ ] 家長區若干輔助頁(Avatar picker、PhotoCrop、WeeklySummary 等)仍保留 1.6 樣式,靠主題繼承自動換色
