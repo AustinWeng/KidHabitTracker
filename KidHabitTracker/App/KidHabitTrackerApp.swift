@@ -202,6 +202,10 @@ struct ContentView: View {
             let isScreenshotMode = false
             #endif
             if let family = families.first {
+                // Self-heal before generating: retire assignments pointing at
+                // deleted templates and drop stale pending instances, so users
+                // hit by the old "template won't delete" bug recover on launch.
+                TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
                 TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
                 TaskSchedulerService.expireOldPendingTasks(in: modelContext, for: family)
                 // Backfill level definitions for installs that predate the

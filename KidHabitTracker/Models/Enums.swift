@@ -128,8 +128,14 @@ enum RecurrenceRule: Equatable, Hashable {
         case .weekdays: return "平日"
         case .weekends: return "週末"
         case .custom(let days):
+            // Recognize the canonical sets the weekday picker emits so the
+            // list shows "平日" instead of the verbose "每週一、二、三、四、五".
+            let daySet = Set(days)
+            if daySet == Set(1...7) { return "每天" }
+            if daySet == Set([2, 3, 4, 5, 6]) { return "平日" }
+            if daySet == Set([1, 7]) { return "週末" }
             let dayNames = ["日", "一", "二", "三", "四", "五", "六"]
-            let selected = days.map { dayNames[$0 - 1] }.joined(separator: "、")
+            let selected = days.sorted().map { dayNames[$0 - 1] }.joined(separator: "、")
             return "每週\(selected)"
         case .once(let date):
             let formatter = DateFormatter()
@@ -152,6 +158,18 @@ enum RecurrenceRule: Equatable, Hashable {
 
     // MARK: - String storage helpers
 
+    /// Formatter for the "once:YYYY-MM-DD" payload. Runs in the device's
+    /// local time zone — ISO8601DateFormatter defaults to GMT, which made a
+    /// one-time task created before 08:00 in UTC+8 serialize as *yesterday's*
+    /// date. Old GMT-encoded strings still decode onto the same local
+    /// calendar day for positive-UTC-offset zones (see decode note below).
+    private static var onceDateFormatter: ISO8601DateFormatter {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withFullDate]
+        iso.timeZone = .current
+        return iso
+    }
+
     var storedValue: String {
         switch self {
         case .daily: return "daily"
@@ -160,9 +178,7 @@ enum RecurrenceRule: Equatable, Hashable {
         case .custom(let days):
             return "custom:" + days.map(String.init).joined(separator: ",")
         case .once(let date):
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withFullDate]
-            return "once:" + iso.string(from: date)
+            return "once:" + Self.onceDateFormatter.string(from: date)
         }
     }
 
@@ -178,13 +194,18 @@ enum RecurrenceRule: Equatable, Hashable {
                     .split(separator: ",")
                     .compactMap { Int($0) }
                     .filter { (1...7).contains($0) }
-                return .custom(days)
+                // "custom:" with no valid day would never match any weekday
+                // and the task silently stops generating — fall back to daily.
+                return days.isEmpty ? .daily : .custom(days)
             }
             if raw.hasPrefix("once:") {
                 let dateStr = String(raw.dropFirst("once:".count))
-                let iso = ISO8601DateFormatter()
-                iso.formatOptions = [.withFullDate]
-                if let date = iso.date(from: dateStr) {
+                // Parse in the local time zone: "YYYY-MM-DD" → local midnight.
+                // Backward compat: a legacy GMT-encoded string decoded here
+                // yields local midnight of the same YYYY-MM-DD, which in
+                // UTC+8 is the same calendar day the old GMT parser produced
+                // (GMT midnight == local 08:00) — scheduling is unchanged.
+                if let date = Self.onceDateFormatter.date(from: dateStr) {
                     return .once(date)
                 }
             }

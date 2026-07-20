@@ -4,7 +4,8 @@ import SwiftData
 struct RewardShopView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
-    @Query(sort: \Reward.cost) private var rewards: [Reward]
+    @Query(sort: [SortDescriptor(\Reward.sortOrder), SortDescriptor(\Reward.cost)])
+    private var rewards: [Reward]
     @Query(sort: \TaskInstance.reviewedAt, order: .reverse)
     private var allTaskInstances: [TaskInstance]
     @Query(sort: \RewardRedemption.requestedAt, order: .reverse)

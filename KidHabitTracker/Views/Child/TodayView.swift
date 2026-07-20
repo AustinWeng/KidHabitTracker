@@ -5,6 +5,7 @@ struct TodayView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
+    @Query private var families: [Family]
     @State private var showCelebration = false
     @State private var saveError: String?
 
@@ -165,7 +166,17 @@ struct TodayView: View {
         guard task.status == .pending else { return }
         task.status = .submitted
         task.submittedAt = Date()
-        do { try modelContext.save() } catch { saveError = error.localizedDescription }
+        do {
+            try modelContext.save()
+            // Push the submission to the shared record so a parent on another
+            // device actually sees it — without this the cross-device parent
+            // never gets the pending review.
+            if let fam = families.first {
+                CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+            }
+        } catch {
+            saveError = error.localizedDescription
+        }
 
         // Notify parent
         NotificationService.notifyParentTaskSubmitted(

@@ -10,7 +10,10 @@ struct TaskSchedulerService {
         let weekday = today.weekday
 
         for profile in (family.profiles ?? []) where profile.role == .child {
-            for assignment in (profile.assignments ?? []) where assignment.isActive {
+            // Also require a live template: a deleted (isActive == false) or
+            // dangling (nil) template must not keep spawning instances.
+            for assignment in (profile.assignments ?? [])
+            where assignment.isActive && assignment.template?.isActive == true {
                 // Check recurrence rule.
                 // .once(Date) returns false from includesDay, so handle it separately.
                 if case .once(let targetDate) = assignment.recurrenceRule {
@@ -68,6 +71,70 @@ struct TaskSchedulerService {
         }
     }
 
+    /// Self-healing pass run on launch, before `generateTodaysTasks`:
+    /// - Assignments whose template was deleted (isActive == false) or is
+    ///   dangling (nil) get deactivated, and their **today + pending**
+    ///   instances are removed. Submitted/approved/partial instances are
+    ///   kept so pending reviews and history survive.
+    /// - Today's pending instances whose recurrence rule no longer includes
+    ///   today are removed, so schedule edits take effect the same day.
+    /// - Today's pending instances left behind by an already-deactivated
+    ///   assignment are removed (historic leftovers self-heal).
+    static func reconcileAssignments(in context: ModelContext, for family: Family) {
+        let today = Date().startOfDay
+        let weekday = today.weekday
+        var changed = false
+
+        for profile in (family.profiles ?? []) where profile.role == .child {
+            for assignment in (profile.assignments ?? []) where !assignment.isActive {
+                // Deactivated assignments (swipe-deleted before the cleanup
+                // shipped, or deactivated on another device) can leave a
+                // today+pending instance behind — the visibility filter only
+                // checks template.isActive, so sweep those up here too.
+                for instance in (assignment.instances ?? [])
+                where instance.status == .pending && instance.date.isSameDay(as: today) {
+                    context.delete(instance)
+                    changed = true
+                }
+            }
+            for assignment in (profile.assignments ?? []) where assignment.isActive {
+                if assignment.template?.isActive != true {
+                    assignment.isActive = false
+                    for instance in (assignment.instances ?? [])
+                    where instance.status == .pending && instance.date.isSameDay(as: today) {
+                        context.delete(instance)
+                    }
+                    changed = true
+                    continue
+                }
+
+                // .once(Date) returns false from includesDay, so handle it
+                // separately (same convention as generateTodaysTasks).
+                let includesToday: Bool
+                if case .once(let targetDate) = assignment.recurrenceRule {
+                    includesToday = targetDate.isSameDay(as: today)
+                } else {
+                    includesToday = assignment.recurrenceRule.includesDay(weekday)
+                }
+                if !includesToday {
+                    for instance in (assignment.instances ?? [])
+                    where instance.status == .pending && instance.date.isSameDay(as: today) {
+                        context.delete(instance)
+                        changed = true
+                    }
+                }
+            }
+        }
+
+        if changed {
+            do {
+                try context.save()
+            } catch {
+                print("[TaskSchedulerService] Failed to save reconciled assignments: \(error)")
+            }
+        }
+    }
+
     /// Mark pending TaskInstances older than `daysThreshold` days as `.expired`.
     /// Called on every app launch so stale tasks don't accumulate silently.
     static func expireOldPendingTasks(
@@ -107,7 +174,18 @@ struct TaskSchedulerService {
         return (child.assignments ?? [])
             .flatMap { $0.instances ?? [] }
             .filter { $0.date.isSameDay(as: today) }
-            .sorted { ($0.assignment?.template?.category.rawValue ?? "") < ($1.assignment?.template?.category.rawValue ?? "") }
+            // Hide not-yet-started instances whose template was deleted;
+            // in-progress / finished ones stay visible for review & history.
+            .filter { !($0.status == .pending && $0.assignment?.template?.isActive != true) }
+            // Parent-defined order first (sortOrder), template age as tiebreak
+            // so untouched lists (all sortOrder == 0) keep a stable order.
+            .sorted {
+                let lhs = ($0.assignment?.template?.sortOrder ?? 0,
+                           $0.assignment?.template?.createdAt ?? Date.distantPast)
+                let rhs = ($1.assignment?.template?.sortOrder ?? 0,
+                           $1.assignment?.template?.createdAt ?? Date.distantPast)
+                return lhs < rhs
+            }
     }
 
     /// Count of completed tasks today for a child.

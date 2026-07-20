@@ -556,8 +556,11 @@ struct OnboardingView: View {
         // 4. Persist family code so future syncs use the same shared record
         UserDefaults.standard.set(code, forKey: "familyCode")
 
-        // 5. Upload so this device's data is immediately reflected in the shared record
-        CloudKitSyncService.shared.syncNow(family: family, profiles: [parent])
+        // Deliberately NO upload here: the snapshot we just applied came from
+        // the cloud, so an immediate syncNow carries no new information — and
+        // because it would be built from `[parent]` (zero children), LWW would
+        // overwrite the cloud record with an empty-children snapshot and wipe
+        // every child on the original parent's device.
 
         isJoining = false
         // ContentView will automatically navigate to ProfilePickerView

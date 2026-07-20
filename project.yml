@@ -42,6 +42,10 @@ targets:
         # explicitly — otherwise the App Store listing shows a wireframe.
         CFBundleIconName: AppIcon
         LSApplicationCategoryType: public.app-category.lifestyle
+        # App uses only OS-standard crypto (PBKDF2 for the parent PIN), which
+        # is exempt under 15 CFR 740.17(b)(3)(i) — declaring it here skips the
+        # export-compliance question on every App Store Connect upload.
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: ""
         UIApplicationSceneManifest:

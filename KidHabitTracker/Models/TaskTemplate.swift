@@ -13,6 +13,10 @@ final class TaskTemplate {
     var pointValue: Int = 1
     var requiresProof: Bool = false
     var isActive: Bool = true
+    /// Manual display order set by the parent (drag to reorder). Existing
+    /// records default to 0, so consumers sort by (sortOrder, createdAt) to
+    /// stay stable before the user ever reorders anything.
+    var sortOrder: Int = 0
     var createdAt: Date = Date()
 
     @Relationship(deleteRule: .cascade, inverse: \TaskAssignment.template)
@@ -25,7 +29,8 @@ final class TaskTemplate {
         iconName: String,
         category: TaskCategory,
         difficulty: Difficulty,
-        requiresProof: Bool = false
+        requiresProof: Bool = false,
+        sortOrder: Int = 0
     ) {
         self.id = UUID()
         self.family = family
@@ -37,6 +42,7 @@ final class TaskTemplate {
         self.pointValue = difficulty.pointValue
         self.requiresProof = requiresProof
         self.isActive = true
+        self.sortOrder = sortOrder
         self.createdAt = Date()
     }
 }

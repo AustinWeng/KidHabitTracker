@@ -4,7 +4,8 @@ import SwiftData
 struct TaskManagementView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
-    @Query(sort: \TaskTemplate.title) private var templates: [TaskTemplate]
+    @Query(sort: [SortDescriptor(\TaskTemplate.sortOrder), SortDescriptor(\TaskTemplate.createdAt)])
+    private var templates: [TaskTemplate]
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
 
@@ -13,6 +14,13 @@ struct TaskManagementView: View {
     }
     @State private var showCreateSheet = false
     @State private var editingAssignment: TaskAssignment?
+    @State private var pendingAssignmentDeletion: PendingAssignmentDeletion?
+
+    /// Swipe-to-delete target held while the confirmation dialog is up.
+    private struct PendingAssignmentDeletion {
+        let child: UserProfile
+        let offsets: IndexSet
+    }
 
     var body: some View {
         NavigationStack {
@@ -28,7 +36,8 @@ struct TaskManagementView: View {
                                 }
                         }
                         .onDelete { offsets in
-                            deleteAssignments(for: child, at: offsets)
+                            // Ask before removing the child's task (B1).
+                            pendingAssignmentDeletion = PendingAssignmentDeletion(child: child, offsets: offsets)
                         }
                     }
                 }
@@ -58,13 +67,53 @@ struct TaskManagementView: View {
             .sheet(item: $editingAssignment) { assignment in
                 EditAssignmentView(assignment: assignment)
             }
+            .confirmationDialog(
+                "移除任務？",
+                isPresented: Binding(
+                    get: { pendingAssignmentDeletion != nil },
+                    set: { if !$0 { pendingAssignmentDeletion = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("移除任務", role: .destructive) {
+                    if let pending = pendingAssignmentDeletion {
+                        deleteAssignments(for: pending.child, at: pending.offsets)
+                    }
+                    pendingAssignmentDeletion = nil
+                }
+                Button("取消", role: .cancel) { pendingAssignmentDeletion = nil }
+            } message: {
+                Text(assignmentDeletionMessage)
+            }
         }
     }
 
+    private var assignmentDeletionMessage: String {
+        guard let pending = pendingAssignmentDeletion else { return "" }
+        let activeAssignments = (pending.child.assignments ?? []).filter { $0.isActive }
+        let titles = pending.offsets
+            .filter { activeAssignments.indices.contains($0) }
+            .compactMap { activeAssignments[$0].template?.title }
+            .joined(separator: "、")
+        if titles.isEmpty {
+            return "將移除 \(pending.child.name) 的這項任務。"
+        }
+        return "將移除 \(pending.child.name) 的「\(titles)」任務。"
+    }
+
     private func deleteAssignments(for child: UserProfile, at offsets: IndexSet) {
+        let today = Date().startOfDay
         let activeAssignments = (child.assignments ?? []).filter { $0.isActive }
-        for index in offsets {
-            activeAssignments[index].isActive = false
+        for index in offsets where activeAssignments.indices.contains(index) {
+            let assignment = activeAssignments[index]
+            assignment.isActive = false
+            // Also drop today's not-yet-started instance — the child list
+            // only filters on template.isActive, so without this the task
+            // would keep showing until tomorrow (B3).
+            for instance in (assignment.instances ?? [])
+            where instance.status == .pending && instance.date.isSameDay(as: today) {
+                modelContext.delete(instance)
+            }
         }
         try? modelContext.save()
         if let fam = families.first {
@@ -109,8 +158,12 @@ struct AssignmentRow: View {
 struct TaskCreationView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    private static let templateSort: [SortDescriptor<TaskTemplate>] = [
+        SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)
+    ]
     @Query(filter: #Predicate<TaskTemplate> { $0.isActive == true },
-           sort: \TaskTemplate.title) private var templates: [TaskTemplate]
+           sort: templateSort)
+    private var templates: [TaskTemplate]
     @Query private var allProfiles: [UserProfile]
 
     private var children: [UserProfile] {
@@ -123,10 +176,12 @@ struct TaskCreationView: View {
     @State private var selectedDifficulty: Difficulty = .easy
     @State private var selectedChild: UserProfile?
     @State private var scheduleType: ScheduleType = .daily
-    @State private var selectedWeekday: Int = 2   // 1=Sun … 7=Sat; default Monday
+    @State private var customDays: Set<Int> = []  // 1=Sun … 7=Sat, for 自訂
     @State private var onceDate: Date = Date()
     @State private var useExistingTemplate = true
     @State private var selectedTemplate: TaskTemplate?
+    @State private var editingTemplate: TaskTemplate?
+    @State private var pendingTemplateDeletion: IndexSet?
 
     var body: some View {
         NavigationStack {
@@ -149,7 +204,47 @@ struct TaskCreationView: View {
                         .disabled(!canCreate)
                 }
             }
+            .sheet(item: $editingTemplate) { template in
+                TaskTemplateEditView(template: template)
+            }
+            .confirmationDialog(
+                "刪除範本？",
+                isPresented: Binding(
+                    get: { pendingTemplateDeletion != nil },
+                    set: { if !$0 { pendingTemplateDeletion = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("刪除範本", role: .destructive) {
+                    if let offsets = pendingTemplateDeletion {
+                        deleteTemplates(at: offsets)
+                    }
+                    pendingTemplateDeletion = nil
+                }
+                Button("取消", role: .cancel) { pendingTemplateDeletion = nil }
+            } message: {
+                Text(templateDeletionMessage)
+            }
         }
+    }
+
+    /// Spell out the blast radius before the parent confirms: how many kids
+    /// currently have this template assigned (their task + today's unfinished
+    /// record disappear together with it).
+    private var templateDeletionMessage: String {
+        guard let offsets = pendingTemplateDeletion else { return "" }
+        let victims = offsets.filter { templates.indices.contains($0) }.map { templates[$0] }
+        let childCount = Set(
+            victims.flatMap { template in
+                (template.assignments ?? [])
+                    .filter { $0.isActive }
+                    .compactMap { $0.assignedTo?.id }
+            }
+        ).count
+        if childCount == 0 {
+            return "此範本目前沒有指派給任何小孩，刪除後不再出現在範本清單。"
+        }
+        return "將同時移除 \(childCount) 位小孩的這項任務與今日尚未完成的紀錄。"
     }
 
     private var modeSection: some View {
@@ -176,22 +271,61 @@ struct TaskCreationView: View {
             ForEach(templates, id: \.id) { template in
                 TemplateSelectorRow(
                     template: template,
-                    isSelected: selectedTemplate?.id == template.id
-                ) {
-                    selectedTemplate = template
-                }
+                    isSelected: selectedTemplate?.id == template.id,
+                    onTap: { selectedTemplate = template },
+                    onEdit: { editingTemplate = template }
+                )
             }
-            .onDelete(perform: deleteTemplates)
+            .onDelete { offsets in
+                // Ask before retiring — deletion also strips the template's
+                // active assignments and today's pending instances (B1).
+                pendingTemplateDeletion = offsets
+            }
+            .onMove(perform: moveTemplates)
+        }
+    }
+
+    /// Drag-to-reorder (via EditButton). Rewrite the affected templates'
+    /// sortOrder as consecutive integers so future inserts (max + 1) and the
+    /// (sortOrder, createdAt) sort stay unambiguous.
+    private func moveTemplates(from source: IndexSet, to destination: Int) {
+        var reordered = templates
+        reordered.move(fromOffsets: source, toOffset: destination)
+        for (index, template) in reordered.enumerated() {
+            template.sortOrder = index + 1
+        }
+        try? modelContext.save()
+        if let fam = families.first {
+            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
         }
     }
 
     private func deleteTemplates(at offsets: IndexSet) {
+        let today = Date().startOfDay
         for index in offsets {
+            // The confirmation dialog keeps this IndexSet alive while a
+            // background snapshot apply may shrink the @Query results.
+            guard templates.indices.contains(index) else { continue }
             let template = templates[index]
             template.isActive = false
+            // Retire every active assignment still pointing at this template
+            // and drop today's not-yet-started instances, so the task
+            // disappears from the child's list immediately. Submitted /
+            // approved / partial instances are kept so pending reviews and
+            // history survive.
+            for assignment in (template.assignments ?? []) where assignment.isActive {
+                assignment.isActive = false
+                for instance in (assignment.instances ?? [])
+                where instance.status == .pending && instance.date.isSameDay(as: today) {
+                    modelContext.delete(instance)
+                }
+            }
             if selectedTemplate?.id == template.id { selectedTemplate = nil }
         }
         try? modelContext.save()
+        if let fam = families.first {
+            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+        }
     }
 
     private var customTaskSection: some View {
@@ -226,16 +360,8 @@ struct TaskCreationView: View {
             }
             .pickerStyle(.segmented)
 
-            if scheduleType == .weekly {
-                Picker("星期", selection: $selectedWeekday) {
-                    Text("週日").tag(1)
-                    Text("週一").tag(2)
-                    Text("週二").tag(3)
-                    Text("週三").tag(4)
-                    Text("週四").tag(5)
-                    Text("週五").tag(6)
-                    Text("週六").tag(7)
-                }
+            if scheduleType == .custom {
+                WeekdayPickerView(selectedDays: $customDays)
             } else if scheduleType == .once {
                 DatePicker("日期", selection: $onceDate,
                            in: Date()...,
@@ -246,6 +372,8 @@ struct TaskCreationView: View {
 
     private var canCreate: Bool {
         guard selectedChild != nil else { return false }
+        // 自訂 with no day chosen would produce a rule that never fires.
+        if scheduleType == .custom && customDays.isEmpty { return false }
         if useExistingTemplate {
             return selectedTemplate != nil
         } else {
@@ -265,16 +393,14 @@ struct TaskCreationView: View {
                 title: title,
                 iconName: selectedCategory.iconName,
                 category: selectedCategory,
-                difficulty: selectedDifficulty
+                difficulty: selectedDifficulty,
+                sortOrder: ((family.taskTemplates ?? []).map(\.sortOrder).max() ?? 0) + 1
             )
             modelContext.insert(template)
         }
 
-        let finalRule: RecurrenceRule
-        switch scheduleType {
-        case .daily:  finalRule = .daily
-        case .weekly: finalRule = .custom([selectedWeekday])
-        case .once:   finalRule = .once(onceDate)
+        guard let finalRule = scheduleType.recurrenceRule(customDays: customDays, onceDate: onceDate) else {
+            return  // empty 自訂 selection; 建立 is disabled so this is unreachable
         }
 
         let assignment = TaskAssignment(
@@ -286,6 +412,7 @@ struct TaskCreationView: View {
         try? modelContext.save()
 
         // Generate today's instance if applicable
+        TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
         TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
         CloudKitSyncService.shared.syncNow(family: family, profiles: allProfiles)
         dismiss()
@@ -295,9 +422,50 @@ struct TaskCreationView: View {
 // MARK: - Schedule picker state helper (shared by Create & Edit sheets)
 
 enum ScheduleType: String, CaseIterable {
-    case daily  = "每天"
-    case weekly = "每週"
-    case once   = "單次"
+    case daily    = "每天"
+    case weekdays = "平日"
+    case weekends = "週末"
+    case custom   = "自訂"
+    case once     = "單次"
+
+    /// Build the rule to persist. 平日/週末 are stored as their canonical
+    /// custom day sets (the enum's .weekdays/.weekends cases are legacy,
+    /// kept for backward-compat decoding only). Returns nil for an empty
+    /// custom selection — callers disable save in that state, this is just
+    /// the last line of defense.
+    func recurrenceRule(customDays: Set<Int>, onceDate: Date) -> RecurrenceRule? {
+        switch self {
+        case .daily:    return .daily
+        case .weekdays: return .custom(WeekdayPickerView.weekdayDays.sorted())
+        case .weekends: return .custom(WeekdayPickerView.weekendDays.sorted())
+        case .custom:
+            guard !customDays.isEmpty else { return nil }
+            return .custom(customDays.sorted())
+        case .once:     return .once(onceDate)
+        }
+    }
+
+    /// Backfill picker state from a stored rule, covering every case so the
+    /// edit sheet no longer silently rewrites 平日/週末 (or a custom day set)
+    /// as 每天 when the parent opens it and taps 儲存.
+    static func backfill(from rule: RecurrenceRule) -> (type: ScheduleType, customDays: Set<Int>, onceDate: Date) {
+        switch rule {
+        case .daily:
+            return (.daily, [], Date())
+        case .weekdays:
+            return (.weekdays, [], Date())
+        case .weekends:
+            return (.weekends, [], Date())
+        case .custom(let days):
+            let daySet = Set(days)
+            if daySet == WeekdayPickerView.everydayDays { return (.daily, [], Date()) }
+            if daySet == WeekdayPickerView.weekdayDays { return (.weekdays, [], Date()) }
+            if daySet == WeekdayPickerView.weekendDays { return (.weekends, [], Date()) }
+            return (.custom, daySet, Date())
+        case .once(let date):
+            return (.once, [], date)
+        }
+    }
 }
 
 // MARK: - Edit Assignment Sheet
@@ -312,28 +480,20 @@ struct EditAssignmentView: View {
 
     @State private var selectedDifficulty: Difficulty
     @State private var scheduleType: ScheduleType
-    @State private var selectedWeekday: Int   // 1=Sun … 7=Sat
+    @State private var customDays: Set<Int>   // 1=Sun … 7=Sat, for 自訂
     @State private var onceDate: Date
 
     init(assignment: TaskAssignment) {
         self.assignment = assignment
         _selectedDifficulty = State(initialValue: assignment.template?.difficulty ?? .easy)
 
-        switch assignment.recurrenceRule {
-        case .custom(let days):
-            _scheduleType = State(initialValue: .weekly)
-            _selectedWeekday = State(initialValue: days.first ?? 2)
-            _onceDate = State(initialValue: Date())
-        case .once(let date):
-            _scheduleType = State(initialValue: .once)
-            _selectedWeekday = State(initialValue: 2)
-            _onceDate = State(initialValue: date)
-        default:
-            // daily / weekdays / weekends → treat as daily
-            _scheduleType = State(initialValue: .daily)
-            _selectedWeekday = State(initialValue: 2)
-            _onceDate = State(initialValue: Date())
-        }
+        // Backfill every rule case faithfully — the old mapping collapsed
+        // 平日/週末 (and multi-day custom sets) into 每天, so just opening
+        // this sheet and tapping 儲存 silently rewrote the schedule.
+        let backfill = ScheduleType.backfill(from: assignment.recurrenceRule)
+        _scheduleType = State(initialValue: backfill.type)
+        _customDays = State(initialValue: backfill.customDays)
+        _onceDate = State(initialValue: backfill.onceDate)
     }
 
     var body: some View {
@@ -356,8 +516,8 @@ struct EditAssignmentView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    if scheduleType == .weekly {
-                        weekdayPicker
+                    if scheduleType == .custom {
+                        WeekdayPickerView(selectedDays: $customDays)
                     } else if scheduleType == .once {
                         DatePicker("日期", selection: $onceDate,
                                    in: Date()...,
@@ -373,20 +533,9 @@ struct EditAssignmentView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("儲存") { save() }
+                        .disabled(scheduleType == .custom && customDays.isEmpty)
                 }
             }
-        }
-    }
-
-    private var weekdayPicker: some View {
-        Picker("星期", selection: $selectedWeekday) {
-            Text("週日").tag(1)
-            Text("週一").tag(2)
-            Text("週二").tag(3)
-            Text("週三").tag(4)
-            Text("週四").tag(5)
-            Text("週五").tag(6)
-            Text("週六").tag(7)
         }
     }
 
@@ -396,7 +545,9 @@ struct EditAssignmentView: View {
         // would silently change everyone's point value. Clone the template
         // first so this edit only affects the current assignment.
         if let tmpl = assignment.template, tmpl.difficulty != selectedDifficulty {
-            let assignmentsUsing = (tmpl.assignments ?? []).filter { $0 !== assignment }
+            // Only *active* co-users matter — a retired assignment must not
+            // force a needless template clone.
+            let assignmentsUsing = (tmpl.assignments ?? []).filter { $0 !== assignment && $0.isActive }
             if !assignmentsUsing.isEmpty {
                 let clone = TaskTemplate(
                     family: tmpl.family ?? families.first!,
@@ -405,7 +556,10 @@ struct EditAssignmentView: View {
                     iconName: tmpl.iconName,
                     category: tmpl.category,
                     difficulty: selectedDifficulty,
-                    requiresProof: tmpl.requiresProof
+                    requiresProof: tmpl.requiresProof,
+                    // Inherit the original position so the task doesn't jump
+                    // to the end of the child's list after a difficulty edit.
+                    sortOrder: tmpl.sortOrder
                 )
                 modelContext.insert(clone)
                 assignment.template = clone
@@ -414,16 +568,17 @@ struct EditAssignmentView: View {
                 tmpl.pointValue = selectedDifficulty.pointValue
             }
         }
-        switch scheduleType {
-        case .daily:
-            assignment.recurrenceRule = .daily
-        case .weekly:
-            assignment.recurrenceRule = .custom([selectedWeekday])
-        case .once:
-            assignment.recurrenceRule = .once(onceDate)
+        guard let newRule = scheduleType.recurrenceRule(customDays: customDays, onceDate: onceDate) else {
+            return  // empty 自訂 selection; 儲存 is disabled so this is unreachable
         }
+        assignment.recurrenceRule = newRule
         try? modelContext.save()
         if let fam = families.first {
+            // Make the schedule change take effect the same day: reconcile
+            // removes today's pending instance if today is no longer included,
+            // generate creates one if today is newly included.
+            TaskSchedulerService.reconcileAssignments(in: modelContext, for: fam)
+            TaskSchedulerService.generateTodaysTasks(in: modelContext, for: fam)
             CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
         }
         dismiss()
@@ -436,6 +591,10 @@ struct TemplateSelectorRow: View {
     let template: TaskTemplate
     let isSelected: Bool
     let onTap: () -> Void
+    let onEdit: () -> Void
+    // Read inside the row (a child of the List) so EditButton's toggling is
+    // actually observed — the edit sheet must not open mid-reorder/delete.
+    @Environment(\.editMode) private var editMode
 
     var body: some View {
         HStack {
@@ -448,8 +607,150 @@ struct TemplateSelectorRow: View {
                 Image(systemName: "checkmark")
                     .foregroundStyle(Color.appPrimary)
             }
+            // Tapping the row still selects the template for assignment, so
+            // editing gets its own trailing affordance.
+            Button {
+                guard editMode?.wrappedValue.isEditing != true else { return }
+                onEdit()
+            } label: {
+                Image(systemName: "pencil.circle")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
+    }
+}
+
+// MARK: - Template Edit Sheet
+
+struct TaskTemplateEditView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+    @Query private var families: [Family]
+    @Query private var allProfiles: [UserProfile]
+
+    let template: TaskTemplate
+
+    @State private var title: String
+    @State private var taskDescription: String
+    @State private var iconName: String
+    @State private var selectedCategory: TaskCategory
+    @State private var selectedDifficulty: Difficulty
+    @State private var requiresProof: Bool
+    @State private var saveError: String?
+
+    /// Task-flavored icon choices (superset of the seeded templates' icons).
+    private static let iconOptions = [
+        "list.bullet.clipboard.fill", "book.fill", "character.textbox",
+        "a.circle.fill", "pencil", "sink.fill", "trash.fill", "tablecells",
+        "bed.double.fill", "tshirt.fill", "sparkles", "house.fill",
+        "mouth.fill", "shower.fill", "backpack.fill", "comb.fill",
+        "figure.run", "figure.jumprope", "bicycle", "soccerball",
+        "heart.fill", "hand.wave.fill", "person.2.fill", "star.fill"
+    ]
+
+    /// Keep a template's existing icon selectable even if it isn't in the
+    /// preset grid (e.g. it was created by an older version).
+    private var iconChoices: [String] {
+        Self.iconOptions.contains(iconName) ? Self.iconOptions : [iconName] + Self.iconOptions
+    }
+
+    init(template: TaskTemplate) {
+        self.template = template
+        _title = State(initialValue: template.title)
+        _taskDescription = State(initialValue: template.taskDescription ?? "")
+        _iconName = State(initialValue: template.iconName)
+        _selectedCategory = State(initialValue: template.category)
+        _selectedDifficulty = State(initialValue: template.difficulty)
+        _requiresProof = State(initialValue: template.requiresProof)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("任務資訊") {
+                    TextField("任務名稱", text: $title)
+                    TextField("說明（選填）", text: $taskDescription)
+                    Picker("類別", selection: $selectedCategory) {
+                        ForEach(TaskCategory.allCases, id: \.self) { cat in
+                            Text(cat.displayName).tag(cat)
+                        }
+                    }
+                    Picker("難度", selection: $selectedDifficulty) {
+                        ForEach(Difficulty.allCases, id: \.self) { diff in
+                            Text("\(diff.displayName) (\(diff.pointValue)星)").tag(diff)
+                        }
+                    }
+                    Toggle("需要拍照證明", isOn: $requiresProof)
+                }
+
+                Section("圖示") {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 12) {
+                        ForEach(iconChoices, id: \.self) { icon in
+                            Button {
+                                iconName = icon
+                            } label: {
+                                Image(systemName: icon)
+                                    .font(.title3)
+                                    .foregroundStyle(iconName == icon ? Color.appPrimary : .gray)
+                                    .frame(width: 36, height: 36)
+                                    .background(
+                                        Circle()
+                                            .fill(iconName == icon ? Color.appPrimary.opacity(0.15) : Color.clear)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("編輯範本")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("儲存") { save() }
+                        .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("重試") { save() }
+                Button("取消", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
+            }
+        }
+    }
+
+    private func save() {
+        template.title = title.trimmingCharacters(in: .whitespaces)
+        let trimmedDescription = taskDescription.trimmingCharacters(in: .whitespaces)
+        template.taskDescription = trimmedDescription.isEmpty ? nil : trimmedDescription
+        template.iconName = iconName
+        template.category = selectedCategory
+        if template.difficulty != selectedDifficulty {
+            // Keep pointValue in lockstep with difficulty, same as creation.
+            template.difficulty = selectedDifficulty
+            template.pointValue = selectedDifficulty.pointValue
+        }
+        template.requiresProof = requiresProof
+        do {
+            try modelContext.save()
+        } catch {
+            saveError = error.localizedDescription
+            return
+        }
+        if let fam = families.first {
+            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+        }
+        dismiss()
     }
 }

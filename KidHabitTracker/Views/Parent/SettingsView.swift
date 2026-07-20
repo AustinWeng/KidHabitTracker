@@ -55,10 +55,17 @@ struct SettingsView: View {
     @State private var importError: String?
     @State private var pendingImportSnapshot: FamilySnapshotData?
     @State private var showImportConfirm = false
+    /// Join flow only: the fetched-but-not-yet-confirmed family code. Written
+    /// into `familyCode` only after the user confirms AND the snapshot applies
+    /// successfully — persisting it any earlier means a cancelled join leaves
+    /// this device pointed at the other family, so the next syncNow would
+    /// overwrite *their* cloud record with our data.
+    @State private var pendingJoinCode: String?
     @AppStorage("familyCode") private var familyCode: String = ""
     @State private var showJoinAlert = false
     @State private var joinCode = ""
     @State private var isDeletingAll = false
+    @State private var restoreResultMessage: String?
     private let syncService = CloudKitSyncService.shared
 
     private var family: Family? { families.first }
@@ -69,6 +76,23 @@ struct SettingsView: View {
 
     private var parents: [UserProfile] {
         allProfiles.filter { $0.role == .parent }
+    }
+
+    // Bindings for the message-carrying alerts, hoisted out of `body` — the
+    // inline Binding(get:set:) closures pushed the modifier chain past what
+    // the type-checker can handle in reasonable time.
+    private var saveErrorAlertBinding: Binding<Bool> {
+        Binding(
+            get: { saveError != nil },
+            set: { if !$0 { saveError = nil } }
+        )
+    }
+
+    private var restoreResultAlertBinding: Binding<Bool> {
+        Binding(
+            get: { restoreResultMessage != nil },
+            set: { if !$0 { restoreResultMessage = nil } }
+        )
     }
 
     var body: some View {
@@ -145,10 +169,7 @@ struct SettingsView: View {
             } message: {
                 Text("本機與雲端共享的所有家庭成員、任務、星星、獎勵紀錄都會被永久刪除，家庭代碼會重新生成。此操作無法復原。")
             }
-            .alert("儲存失敗", isPresented: Binding(
-                get: { saveError != nil },
-                set: { if !$0 { saveError = nil } }
-            )) {
+            .alert("儲存失敗", isPresented: saveErrorAlertBinding) {
                 Button("重試") {
                     do { try modelContext.save() } catch { saveError = error.localizedDescription }
                 }
@@ -182,7 +203,11 @@ struct SettingsView: View {
                 }
             }
             .alert("確認匯入", isPresented: $showImportConfirm) {
-                Button("取消", role: .cancel) { pendingImportSnapshot = nil }
+                Button("取消", role: .cancel) {
+                    pendingImportSnapshot = nil
+                    // Cancelled join: keep the original familyCode untouched.
+                    pendingJoinCode = nil
+                }
                 Button("匯入並覆蓋", role: .destructive) {
                     if let snapshot = pendingImportSnapshot {
                         applyImport(snapshot)
@@ -193,6 +218,11 @@ struct SettingsView: View {
                 if let snapshot = pendingImportSnapshot {
                     Text("將以「\(snapshot.familyName)」的資料（匯出於 \(snapshot.exportedAt.formatted(date: .abbreviated, time: .shortened))）覆蓋現有任務、星星與獎勵設定，此操作無法復原。")
                 }
+            }
+            .alert("恢復預設項目", isPresented: restoreResultAlertBinding) {
+                Button("好", role: .cancel) { restoreResultMessage = nil }
+            } message: {
+                Text(restoreResultMessage ?? "")
             }
             .alert("加入家庭", isPresented: $showJoinAlert) {
                 TextField("6 位代碼（英大寫 + 數字）", text: $joinCode)
@@ -699,7 +729,13 @@ struct SettingsView: View {
                     .foregroundStyle(Color.appDanger)
             }
 
-            Text("匯出：將完整家庭資料存為 JSON 檔，可透過 AirDrop 或訊息傳給另一位家長。\n匯入：以另一位家長的匯出檔還原任務、星星與獎勵（現有資料將被覆蓋）。")
+            Button {
+                restoreDefaultItems()
+            } label: {
+                Label("恢復預設任務範本與獎勵", systemImage: "arrow.counterclockwise.circle")
+            }
+
+            Text("匯出：將完整家庭資料存為 JSON 檔，可透過 AirDrop 或訊息傳給另一位家長。\n匯入：以另一位家長的匯出檔還原任務、星星與獎勵（現有資料將被覆蓋）。\n恢復預設：把誤刪的內建任務範本與獎勵補回來，已有的項目不會重複。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -851,6 +887,9 @@ struct SettingsView: View {
             decoder.dateDecodingStrategy = .iso8601
             let snapshot = try decoder.decode(FamilySnapshotData.self, from: data)
             pendingImportSnapshot = snapshot
+            // File import is not a join — make sure a stale join code from an
+            // earlier aborted join can't leak into this confirmation.
+            pendingJoinCode = nil
             importError = nil
             showImportConfirm = true
         } catch {
@@ -862,9 +901,23 @@ struct SettingsView: View {
         guard let currentFamily = families.first else { return }
         do {
             try applyFamilySnapshot(snapshot, family: currentFamily, profiles: allProfiles, into: modelContext)
-            syncService.syncNow(family: currentFamily, profiles: allProfiles)
+            if let code = pendingJoinCode {
+                // Join path: only now — after the user confirmed and the
+                // snapshot applied successfully — commit to the new family
+                // code. And deliberately NO immediate upload: the snapshot
+                // came from the cloud so there's nothing new to push, and a
+                // snapshot built from the stale `allProfiles` query (which
+                // hasn't seen the just-imported children yet) would poison
+                // the other family's record with a missing-children state.
+                familyCode = code
+                pendingJoinCode = nil
+            } else {
+                // File-import path: push the imported data to our own record.
+                syncService.syncNow(family: currentFamily, profiles: allProfiles)
+            }
         } catch {
             saveError = error.localizedDescription
+            pendingJoinCode = nil
         }
         appState.logout()
     }
@@ -876,12 +929,31 @@ struct SettingsView: View {
         Task {
             do {
                 let snapshot = try await CloudKitSyncService.shared.fetchSnapshot(code: code)
-                familyCode = code
+                // Don't persist the code yet — see `pendingJoinCode`.
+                pendingJoinCode = code
                 pendingImportSnapshot = snapshot
                 showImportConfirm = true
             } catch {
                 importError = "找不到代碼「\(code)」的家庭資料，請確認代碼正確。"
             }
+        }
+    }
+
+    /// Settings action for B2: bring back deleted built-in templates/rewards.
+    private func restoreDefaultItems() {
+        guard let family else { return }
+        let result = DataSeeder.restoreDefaultTemplatesAndRewards(for: family, in: modelContext)
+        do {
+            try modelContext.save()
+        } catch {
+            saveError = error.localizedDescription
+            return
+        }
+        syncService.syncNow(family: family, profiles: allProfiles)
+        if result.templates == 0 && result.rewards == 0 {
+            restoreResultMessage = "內建項目都在，沒有需要恢復的項目。"
+        } else {
+            restoreResultMessage = "已恢復 \(result.templates) 項範本、\(result.rewards) 項獎勵。"
         }
     }
 
@@ -1328,6 +1400,7 @@ struct AddChildView: View {
 
         do {
             try modelContext.save()
+            TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
             TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
             dismiss()
         } catch {
@@ -1575,24 +1648,36 @@ struct FamilySnapshotData: Codable {
         let iconName: String
     }
 
+    // v3 fields (`id`, `templateId`, `taskDescription`, `sortOrder`) are all
+    // optional so pre-v3 snapshots still decode (missing key → nil) and old
+    // clients simply ignore the extra keys. When an id is present, import
+    // matches by id instead of by title/name, so renames no longer break the
+    // link between devices.
+
     struct TemplateSnap: Codable {
+        let id: UUID?
         let title: String
+        let taskDescription: String?
         let iconName: String
         let category: String
         let difficulty: String
         let pointValue: Int
         let requiresProof: Bool
+        let sortOrder: Int?
     }
 
     struct RewardSnap: Codable {
+        let id: UUID?
         let title: String
         let iconName: String
         let cost: Int
         let tier: String
         let rewardDescription: String?
+        let sortOrder: Int?
     }
 
     struct ChildSnap: Codable {
+        let id: UUID?
         let name: String
         let avatarName: String
         let currentStars: Int
@@ -1603,13 +1688,14 @@ struct FamilySnapshotData: Codable {
     }
 
     struct AssignmentSnap: Codable {
+        let templateId: UUID?
         let templateTitle: String
         let recurrenceRule: String
         let isActive: Bool
     }
 
     init(from family: Family, profiles: [UserProfile]) {
-        self.version = 2
+        self.version = 3
         self.exportedAt = Date()
         self.familyName = family.name
         self.parentPINHash = family.parentPIN
@@ -1621,18 +1707,19 @@ struct FamilySnapshotData: Codable {
 
         self.taskTemplates = (family.taskTemplates ?? [])
             .filter { $0.isActive }
-            .map { TemplateSnap(title: $0.title, iconName: $0.iconName, category: $0.category.rawValue, difficulty: $0.difficulty.rawValue, pointValue: $0.pointValue, requiresProof: $0.requiresProof) }
+            .map { TemplateSnap(id: $0.id, title: $0.title, taskDescription: $0.taskDescription, iconName: $0.iconName, category: $0.category.rawValue, difficulty: $0.difficulty.rawValue, pointValue: $0.pointValue, requiresProof: $0.requiresProof, sortOrder: $0.sortOrder) }
 
         self.rewards = (family.rewards ?? [])
             .filter { $0.isActive }
-            .map { RewardSnap(title: $0.title, iconName: $0.iconName, cost: $0.cost, tier: $0.tier.rawValue, rewardDescription: $0.rewardDescription) }
+            .map { RewardSnap(id: $0.id, title: $0.title, iconName: $0.iconName, cost: $0.cost, tier: $0.tier.rawValue, rewardDescription: $0.rewardDescription, sortOrder: $0.sortOrder) }
 
         self.children = profiles
             .filter { $0.role == .child }
             .map { child in
                 let assignments = (child.assignments ?? [])
-                    .map { AssignmentSnap(templateTitle: $0.template?.title ?? "", recurrenceRule: $0.recurrenceRuleRaw, isActive: $0.isActive) }
+                    .map { AssignmentSnap(templateId: $0.template?.id, templateTitle: $0.template?.title ?? "", recurrenceRule: $0.recurrenceRuleRaw, isActive: $0.isActive) }
                 return ChildSnap(
+                    id: child.id,
                     name: child.name,
                     avatarName: child.avatarName,
                     currentStars: child.currentStars,
@@ -1690,47 +1777,79 @@ func applyFamilySnapshot(
         modelContext.insert(ld)
     }
 
-    // Rewards
+    // Rewards — recreated from the snapshot; when the snap carries an id
+    // (v3+) the rebuilt reward keeps that UUID so its identity stays stable
+    // across devices.
     for rwd in (family.rewards ?? []) { modelContext.delete(rwd) }
     for rwd in snapshot.rewards {
         let tier = RewardTier(rawValue: rwd.tier) ?? .small
         let r = Reward(
             family: family, title: rwd.title,
             rewardDescription: rwd.rewardDescription, iconName: rwd.iconName,
-            cost: rwd.cost, tier: tier
+            cost: rwd.cost, tier: tier, sortOrder: rwd.sortOrder ?? 0
         )
+        if let id = rwd.id { r.id = id }
         modelContext.insert(r)
     }
 
-    // Task templates (cascade-deletes assignments + instances)
+    // Task templates (cascade-deletes assignments + instances). Same id
+    // stabilization as rewards; assignments below look templates up by id
+    // first and only fall back to title for pre-v3 snapshots.
     for tmpl in (family.taskTemplates ?? []) { modelContext.delete(tmpl) }
-    var templateMap: [String: TaskTemplate] = [:]
+    var templatesByTitle: [String: TaskTemplate] = [:]
+    var templatesById: [UUID: TaskTemplate] = [:]
     for tmpl in snapshot.taskTemplates {
         let cat  = TaskCategory(rawValue: tmpl.category) ?? .chores
         let diff = Difficulty(rawValue: tmpl.difficulty) ?? .easy
         let t = TaskTemplate(
-            family: family, title: tmpl.title, iconName: tmpl.iconName,
-            category: cat, difficulty: diff, requiresProof: tmpl.requiresProof
+            family: family, title: tmpl.title,
+            taskDescription: tmpl.taskDescription, iconName: tmpl.iconName,
+            category: cat, difficulty: diff, requiresProof: tmpl.requiresProof,
+            sortOrder: tmpl.sortOrder ?? 0
         )
+        if let id = tmpl.id {
+            t.id = id
+            templatesById[id] = t
+        }
         modelContext.insert(t)
-        templateMap[tmpl.title] = t
+        templatesByTitle[tmpl.title] = t
     }
 
-    // Children — match by name, update stars; create if new; delete if removed
+    // Children — match by id (v3+; rename-safe), falling back to name for
+    // old snapshots; update stars; create if new; delete if removed.
     let existingChildren = (family.profiles ?? []).filter { $0.role == .child }
+    let importedIds   = Set(snapshot.children.compactMap { $0.id })
     let importedNames = Set(snapshot.children.map { $0.name })
-    for child in existingChildren where !importedNames.contains(child.name) {
-        modelContext.delete(child)
+    // Zero-children guard: a snapshot with no children while this device has
+    // some is almost certainly a poisoned upload (e.g. built right after a
+    // join, before the local @Query saw the imported kids) — never let it
+    // delete every child. Templates/rewards/levels still apply normally.
+    if !(snapshot.children.isEmpty && !existingChildren.isEmpty) {
+        for child in existingChildren
+        where !importedIds.contains(child.id) && !importedNames.contains(child.name) {
+            modelContext.delete(child)
+        }
     }
     for childSnap in snapshot.children {
         let child: UserProfile
-        if let existing = existingChildren.first(where: { $0.name == childSnap.name }) {
+        if let snapId = childSnap.id,
+           let existing = existingChildren.first(where: { $0.id == snapId }) {
+            child = existing
+            // id matched — carry over a rename instead of deleting/recreating.
+            child.name = childSnap.name
+        } else if let existing = existingChildren.first(where: {
+            // Exclude children that some other snap entry owns by id, so a
+            // "rename A + add new child with A's old name" import doesn't
+            // write the new child's stars into the renamed child's profile.
+            $0.name == childSnap.name && !importedIds.contains($0.id)
+        }) {
             child = existing
         } else {
             child = UserProfile(
                 family: family, name: childSnap.name,
                 role: .child, avatarName: childSnap.avatarName
             )
+            if let snapId = childSnap.id { child.id = snapId }
             modelContext.insert(child)
             let streak = StreakRecord(child: child)
             modelContext.insert(streak)
@@ -1742,7 +1861,13 @@ func applyFamilySnapshot(
             streak.longestStreak = childSnap.longestStreak
         }
         for asnSnap in childSnap.assignments where asnSnap.isActive {
-            guard let template = templateMap[asnSnap.templateTitle] else { continue }
+            let template: TaskTemplate?
+            if let tid = asnSnap.templateId, let byId = templatesById[tid] {
+                template = byId
+            } else {
+                template = templatesByTitle[asnSnap.templateTitle]
+            }
+            guard let template else { continue }
             let rule = RecurrenceRule.decode(asnSnap.recurrenceRule)
             let assignment = TaskAssignment(template: template, assignedTo: child, recurrenceRule: rule)
             modelContext.insert(assignment)
@@ -1750,6 +1875,7 @@ func applyFamilySnapshot(
     }
 
     try modelContext.save()
+    TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
     TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
 }
 
