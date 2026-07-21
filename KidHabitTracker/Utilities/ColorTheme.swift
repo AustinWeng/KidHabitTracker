@@ -20,8 +20,12 @@ import SwiftUI
 
 extension Color {
     // Primary palette
-    static var appPrimary: Color    { ActiveDoodleTheme.current.purple }   // accent 1
-    static var appSecondary: Color  { ActiveDoodleTheme.current.orange }   // accent 2
+    // appPrimary must track the palette's saturated signature hue (`primary`),
+    // NOT the shared pastel `purple` — that one is identical across all four
+    // palettes, so mapping it here made appPrimary look washed out and ignore
+    // the palette picker entirely.
+    static var appPrimary: Color    { ActiveDoodleTheme.current.primary }  // signature accent
+    static var appSecondary: Color  { ActiveDoodleTheme.current.orange }   // accent 2 (kept orange: per-palette `secondary` collides with appDanger red in the pink palette)
     static var appSuccess: Color    { ActiveDoodleTheme.current.green }
     static var appDanger: Color     { ActiveDoodleTheme.current.red }
     static var appBackground: Color { ActiveDoodleTheme.current.bgBase }

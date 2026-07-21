@@ -195,6 +195,17 @@ final class ThemeManager {
     }
 
     private func load(ownerID: String) {
+        #if DEBUG
+        // Screenshot smoke-test hook: "-screenshotPalette=blue" pins the
+        // palette regardless of owner, so simulator captures can verify
+        // palette-linked colors without tapping through Settings.
+        if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("-screenshotPalette=") }),
+           let forced = DoodlePalette(rawValue: String(arg.dropFirst("-screenshotPalette=".count))) {
+            palette = forced
+            ActiveDoodleTheme.set(forced)
+            return
+        }
+        #endif
         let key = Self.storageKey(for: ownerID)
         let raw = UserDefaults.standard.string(forKey: key) ?? DoodlePalette.pink.rawValue
         palette = DoodlePalette(rawValue: raw) ?? .pink
