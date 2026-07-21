@@ -21,7 +21,13 @@
 - [x] What's New 文案（WHATS_NEW_1.8.md，<400 字純文字可直貼）
 - [x] 審核備註更新（PIN 0000 流程、1.8 功能摘要）
 - [x] iPad 全頁面驗證（13"＋mini、直＋橫、兩種家長風格、煙火）
-- [ ] **CloudKit Console：Deploy Schema Changes to Production**（icloud.developer.apple.com → iCloud.com.austinweng.KidHabitTracker → Schema → 確認 CD_GrowthRecord 與新欄位 → Deploy）⚠️ 不做會導致正式版同步靜默失效
+- [x] **CloudKit production schema 已部署**（2026-07-21）：Create CD_GrowthRecord/CD_Achievement/CD_RewardRedemption＋8 個既有 type 補欄位＋11 組索引，Console 顯示「Changes Deployed」、Production 環境已驗證 CD_GrowthRecord (18 fields) 存在。
+  做法備忘（下次改 schema 照抄）：模擬器鎖 CloudKit `.none`＋真機 just-in-time 導致新 model 上不了 development schema——用 DEBUG 鉤子 `-initializeCloudKitSchema`（KidHabitTrackerApp.swift，官方 initializeCloudKitSchema API 一次推齊）：
+  1. `xcodebuild -configuration Debug -destination 'platform=iOS,id=<device-udid>' -allowProvisioningUpdates build`（真機需登入 iCloud）
+  2. `xcrun devicectl device install app --device <udid> <path>/KidHabitTracker.app`
+  3. `xcrun devicectl device process launch --device <udid> com.austinweng.KidHabitTracker -- -initializeCloudKitSchema`（注意 `--` 分隔）
+  4. CloudKit Console → Development → 確認新 record types/欄位 → Deploy Schema Changes to Production → 檢查 diff（應全為 Create/Modify 無刪除）→ Deploy
+  5. 跑完把手機上的 debug build 換回 TestFlight 版
 - [ ] App Store 行銷截圖重拍（1.7 舊截圖不符 1.8 UI：新成長頁/慶祝動畫/雙風格）：iPhone 6.9" 或 6.7"＋iPad 13"
 - [ ] ASC 該 build 勾 Export Compliance（project.yml 已帶 ITSAppUsesNonExemptEncryption=false，通常自動帶過）
 - [ ] ASC → App Store → 1.8.0 → 填 What's New＋截圖 → Submit for Review
