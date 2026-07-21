@@ -67,7 +67,7 @@ struct TaskManagementView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle("任務管理")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     DoodleNavCircleButton(systemName: "house.fill", accessibility: "回總覽") {
@@ -76,8 +76,8 @@ struct TaskManagementView: View {
                 }
                 ToolbarItem(placement: .principal) {
                     Text("任務管理")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .primaryAction) {
                     DoodleNavCircleButton(systemName: "plus", accessibility: "新增任務") {
@@ -167,11 +167,11 @@ struct AssignmentRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(assignment.template?.title ?? "")
-                    .font(.doodleHandwrite(16))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
                 Text(assignment.recurrenceRule.displayName)
-                    .font(.doodleBody(12))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
             }
 
             Spacer()
@@ -186,7 +186,7 @@ struct AssignmentRow: View {
 
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(theme.inkSoft.opacity(0.7))
+                .parentInkSoft(0.7)
         }
     }
 }
@@ -233,15 +233,15 @@ struct TaskCreationView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle("新增任務")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     DoodleToolbarTextButton(text: "取消") { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("新增任務")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if useExistingTemplate { EditButton() }
@@ -251,7 +251,7 @@ struct TaskCreationView: View {
                         .disabled(!canCreate)
                 }
             }
-            .tint(theme.ink)
+            .parentTint()
             .sheet(item: $editingTemplate) { template in
                 TaskTemplateEditView(template: template)
             }
@@ -397,8 +397,8 @@ struct TaskCreationView: View {
         Section {
             DoodleFormCard(title: "任務資訊") {
                 TextField("任務名稱", text: $title)
-                    .font(.doodleHandwrite(16))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
                     .doodleFieldBox(fill: theme.paper)
                 DoodleMenuPickerRow(label: "類別") {
                     Picker("類別", selection: $selectedCategory) {
@@ -433,8 +433,8 @@ struct TaskCreationView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("排程")
-                        .font(.doodleHandwrite(16))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleHandwrite(16))
+                        .parentInk()
                     DoodleSegmentedPicker(
                         options: ScheduleType.allCases.map { ($0, $0.rawValue) },
                         selection: $scheduleType
@@ -447,8 +447,8 @@ struct TaskCreationView: View {
                     DatePicker("日期", selection: $onceDate,
                                in: Date()...,
                                displayedComponents: .date)
-                        .font(.doodleHandwrite(16))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleHandwrite(16))
+                        .parentInk()
                         .tint(theme.primary)
                 }
             }
@@ -594,8 +594,8 @@ struct EditAssignmentView: View {
                         )
                         // 段落塞不下完整「（n 顆星）」，星數改在下行說明
                         Text("完成可獲得 \(selectedDifficulty.pointValue) 顆星")
-                            .font(.doodleBody(13))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleBody(13))
+                            .parentInkSoft()
                     }
                     .doodleListRow()
                 }
@@ -613,8 +613,8 @@ struct EditAssignmentView: View {
                             DatePicker("日期", selection: $onceDate,
                                        in: Date()...,
                                        displayedComponents: .date)
-                                .font(.doodleHandwrite(16))
-                                .foregroundStyle(theme.ink)
+                                .parentFont(.doodleHandwrite(16))
+                                .parentInk()
                                 .tint(theme.primary)
                         }
                     }
@@ -625,15 +625,15 @@ struct EditAssignmentView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle(assignment.template?.title ?? "編輯任務")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     DoodleToolbarTextButton(text: "取消") { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text(assignment.template?.title ?? "編輯任務")
-                        .font(.doodleTitle(18))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(18))
+                        .parentInk()
                         .lineLimit(1)
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -715,8 +715,8 @@ struct TemplateSelectorRow: View {
                 size: 32
             )
             Text(template.title)
-                .font(.doodleHandwrite(16))
-                .foregroundStyle(theme.ink)
+                .parentFont(.doodleHandwrite(16))
+                .parentInk()
             Spacer()
             if isSelected {
                 Image(systemName: "checkmark")
@@ -731,7 +731,7 @@ struct TemplateSelectorRow: View {
             } label: {
                 Image(systemName: "pencil.circle")
                     .font(.title3)
-                    .foregroundStyle(theme.inkSoft)
+                    .parentInkSoft()
             }
             .buttonStyle(.borderless)
         }
@@ -793,12 +793,12 @@ struct TaskTemplateEditView: View {
                 Section {
                     DoodleFormCard(title: "任務資訊") {
                         TextField("任務名稱", text: $title)
-                            .font(.doodleHandwrite(16))
-                            .foregroundStyle(theme.ink)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
                             .doodleFieldBox(fill: theme.paper)
                         TextField("說明（選填）", text: $taskDescription)
-                            .font(.doodleHandwrite(16))
-                            .foregroundStyle(theme.ink)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
                             .doodleFieldBox(fill: theme.paper)
                         DoodleMenuPickerRow(label: "類別") {
                             Picker("類別", selection: $selectedCategory) {
@@ -816,8 +816,8 @@ struct TaskTemplateEditView: View {
                         }
                         Toggle(isOn: $requiresProof) {
                             Text("需要拍照證明")
-                                .font(.doodleHandwrite(16))
-                                .foregroundStyle(theme.ink)
+                                .parentFont(.doodleHandwrite(16))
+                                .parentInk()
                         }
                         .tint(theme.primary)
                     }
@@ -831,18 +831,7 @@ struct TaskTemplateEditView: View {
                                 Button {
                                     iconName = icon
                                 } label: {
-                                    Image(systemName: icon)
-                                        .font(.body.weight(.bold))
-                                        .foregroundStyle(iconName == icon ? theme.ink : theme.inkSoft.opacity(0.6))
-                                        .frame(width: 36, height: 36)
-                                        .background(
-                                            Circle()
-                                                .fill(iconName == icon ? theme.primary.opacity(0.5) : theme.cream)
-                                        )
-                                        .overlay(
-                                            Circle()
-                                                .stroke(theme.ink, lineWidth: iconName == icon ? 2 : 0)
-                                        )
+                                    DoodleIconPickerCell(systemName: icon, isSelected: iconName == icon)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -855,15 +844,15 @@ struct TaskTemplateEditView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle("編輯範本")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     DoodleToolbarTextButton(text: "取消") { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("編輯範本")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     DoodleToolbarTextButton(text: "儲存", fill: theme.gold) { save() }

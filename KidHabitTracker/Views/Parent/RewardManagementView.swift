@@ -76,7 +76,7 @@ struct RewardManagementView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle("獎勵管理")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     DoodleNavCircleButton(systemName: "house.fill", accessibility: "回總覽") {
@@ -85,8 +85,8 @@ struct RewardManagementView: View {
                 }
                 ToolbarItem(placement: .principal) {
                     Text("獎勵管理")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     EditButton()
@@ -97,7 +97,7 @@ struct RewardManagementView: View {
                     }
                 }
             }
-            .tint(theme.ink)
+            .parentTint()
             .sheet(isPresented: $showCreateSheet) {
                 RewardCreationView()
             }
@@ -222,11 +222,11 @@ struct RedemptionRequestRow: View {
                 )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(redemption.rewardTitle)
-                        .font(.doodleHandwrite(17))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleHandwrite(17))
+                        .parentInk()
                     Text("\(redemption.childName) · \(redemption.pointsSpent) 星")
-                        .font(.doodleBody(13))
-                        .foregroundStyle(theme.inkSoft)
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft()
                 }
                 Spacer()
             }
@@ -275,11 +275,11 @@ struct RewardCatalogRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(reward.title)
-                    .font(.doodleHandwrite(16))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
                 Text(reward.tier.displayName)
-                    .font(.doodleBody(12))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
             }
 
             Spacer()
@@ -289,8 +289,8 @@ struct RewardCatalogRow: View {
                     .font(.caption)
                     .foregroundStyle(theme.gold)
                 Text("\(reward.cost)")
-                    .font(.doodleHandwrite(16))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
             }
         }
         .contentShape(Rectangle())
@@ -341,15 +341,15 @@ struct RewardCreationView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle("新增獎勵")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     DoodleToolbarTextButton(text: "取消") { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("新增獎勵")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     DoodleToolbarTextButton(text: "建立", fill: theme.gold) { createReward() }
@@ -414,8 +414,8 @@ private struct RewardFormFieldsCard: View {
     var body: some View {
         DoodleFormCard(title: "獎勵資訊") {
             TextField("獎勵名稱", text: $title)
-                .font(.doodleHandwrite(16))
-                .foregroundStyle(theme.ink)
+                .parentFont(.doodleHandwrite(16))
+                .parentInk()
                 .doodleFieldBox(fill: theme.paper)
 
             DoodleMenuPickerRow(label: "等級") {
@@ -428,25 +428,25 @@ private struct RewardFormFieldsCard: View {
 
             HStack(spacing: 10) {
                 Text("花費")
-                    .font(.doodleHandwrite(16))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
                 Spacer()
                 TextField("星數", value: $cost, format: .number)
                     .keyboardType(.numberPad)
                     .multilineTextAlignment(.trailing)
-                    .font(.doodleDisplay(18))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleDisplay(18))
+                    .parentInk()
                     .frame(maxWidth: 80)
                     .doodleFieldBox(fill: theme.paper)
                 Text("星")
-                    .font(.doodleBody(14))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(14))
+                    .parentInkSoft()
             }
 
             Stepper(value: $cost, in: 1...9999, step: 1) {
                 Text("微調 (±1)")
-                    .font(.doodleHandwrite(15))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(15))
+                    .parentInk()
             }
         }
     }
@@ -466,18 +466,7 @@ private struct RewardIconGridCard: View {
                     Button {
                         iconName = icon
                     } label: {
-                        Image(systemName: icon)
-                            .font(.body.weight(.bold))
-                            .foregroundStyle(iconName == icon ? theme.ink : theme.inkSoft.opacity(0.6))
-                            .frame(width: 36, height: 36)
-                            .background(
-                                Circle()
-                                    .fill(iconName == icon ? theme.primary.opacity(0.5) : theme.cream)
-                            )
-                            .overlay(
-                                Circle()
-                                    .stroke(theme.ink, lineWidth: iconName == icon ? 2 : 0)
-                            )
+                        DoodleIconPickerCell(systemName: icon, isSelected: iconName == icon)
                     }
                     .buttonStyle(.plain)
                 }
@@ -540,15 +529,15 @@ struct RewardEditView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle("編輯獎勵")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     DoodleToolbarTextButton(text: "取消") { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("編輯獎勵")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     DoodleToolbarTextButton(text: "儲存", fill: theme.gold) { save() }

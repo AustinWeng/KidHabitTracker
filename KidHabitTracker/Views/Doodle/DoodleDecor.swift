@@ -255,24 +255,32 @@ struct DoodleSpeechBubble<Content: View>: View {
     var tailPosition: Alignment = .bottom
     @ViewBuilder var content: () -> Content
     @Environment(\.doodleTheme) private var theme
+    /// 1.8 家長介面風格: the comic bubble is doodle decoration — classic
+    /// parent mode renders the content bare.
+    @Environment(\.parentUIStyle) private var parentStyle
 
     var body: some View {
-        content()
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .background(
-                BubbleShape(tail: tailPosition)
-                    .fill(Color.white)
-                    .overlay(
-                        BubbleShape(tail: tailPosition)
-                            .stroke(theme.ink, lineWidth: 3)
-                    )
-                    .background(
-                        BubbleShape(tail: tailPosition)
-                            .fill(theme.ink)
-                            .offset(x: 2, y: 3)
-                    )
-            )
+        if parentStyle == .classic {
+            content()
+                .padding(.vertical, 4)
+        } else {
+            content()
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(
+                    BubbleShape(tail: tailPosition)
+                        .fill(Color.white)
+                        .overlay(
+                            BubbleShape(tail: tailPosition)
+                                .stroke(theme.ink, lineWidth: 3)
+                        )
+                        .background(
+                            BubbleShape(tail: tailPosition)
+                                .fill(theme.ink)
+                                .offset(x: 2, y: 3)
+                        )
+                )
+        }
     }
 }
 
@@ -309,18 +317,33 @@ struct DoodlePill: View {
     var font: Font = .doodleHandwrite(14)
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.8 家長介面風格: classic parent mode drops the ink outline and the
+    /// handwritten face — a flat tinted capsule, like a native tag.
+    @Environment(\.parentUIStyle) private var parentStyle
 
     var body: some View {
-        HStack(spacing: 4) {
-            if let icon { Image(systemName: icon).font(.system(size: 12, weight: .bold)) }
-            Text(label)
+        if parentStyle == .classic {
+            HStack(spacing: 4) {
+                if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
+                Text(label)
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(fill ?? ParentClassicColors.fieldFill))
+        } else {
+            HStack(spacing: 4) {
+                if let icon { Image(systemName: icon).font(.system(size: 12, weight: .bold)) }
+                Text(label)
+            }
+            .font(font)
+            .foregroundStyle(theme.ink)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(fill ?? theme.paper))
+            .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
         }
-        .font(font)
-        .foregroundStyle(theme.ink)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
-        .background(Capsule().fill(fill ?? theme.paper))
-        .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
     }
 }
 
@@ -339,27 +362,39 @@ struct DoodleStickerChip: View {
     var font: Font = .doodleHandwrite(14)
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.8 家長介面風格: classic parent mode flattens the sticker into a
+    /// straight tinted capsule — no ink border, no hard shadow, no tilt.
+    @Environment(\.parentUIStyle) private var parentStyle
 
     var body: some View {
-        Text(text)
-            .font(font)
-            .foregroundStyle(textColor)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(fill ?? theme.primary)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(theme.ink, lineWidth: 2.5)
-            )
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(theme.ink)
-                    .offset(x: 2, y: 2)
-            )
-            .rotationEffect(.degrees(tilt))
+        if parentStyle == .classic {
+            Text(text)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(textColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(fill ?? theme.primary))
+        } else {
+            Text(text)
+                .font(font)
+                .foregroundStyle(textColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(fill ?? theme.primary)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(theme.ink, lineWidth: 2.5)
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(theme.ink)
+                        .offset(x: 2, y: 2)
+                )
+                .rotationEffect(.degrees(tilt))
+        }
     }
 }
 

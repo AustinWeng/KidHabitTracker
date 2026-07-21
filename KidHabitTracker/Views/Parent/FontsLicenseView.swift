@@ -20,17 +20,17 @@ struct FontsLicenseView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("字型授權")
-                            .font(.doodleTitle(26))
-                            .foregroundStyle(theme.ink)
+                            .parentFont(.doodleTitle(26))
+                            .parentInk()
                         Text("Font Licenses")
-                            .font(.doodleBody(13))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleBody(13))
+                            .parentInkSoft()
                     }
 
                     licenseCard(background: theme.cream) {
                         Text("本 App「點點任務」內含以下 Google Fonts 字型，全數依 SIL Open Font License, Version 1.1 (OFL-1.1) 授權散布。")
-                            .font(.doodleBody(15))
-                            .foregroundStyle(theme.ink)
+                            .parentFont(.doodleBody(15))
+                            .parentInk()
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
@@ -63,11 +63,11 @@ struct FontsLicenseView: View {
                     licenseCard(background: theme.paper) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("SIL OPEN FONT LICENSE")
-                                .font(.doodleHeadline(18))
-                                .foregroundStyle(theme.ink)
+                                .parentFont(.doodleHeadline(18))
+                                .parentInk()
                             Text("Version 1.1 - 26 February 2007")
-                                .font(.doodleBody(12))
-                                .foregroundStyle(theme.inkSoft)
+                                .parentFont(.doodleBody(12))
+                                .parentInkSoft()
                         }
 
                         licenseSection(title: "PREAMBLE", body: Self.preamble)
@@ -81,12 +81,12 @@ struct FontsLicenseView: View {
             }
             .background { DoodlePaperBackground() }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Text("字型授權")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     DoodleToolbarTextButton(text: "完成", fill: theme.gold) { dismiss() }
@@ -113,15 +113,15 @@ struct FontsLicenseView: View {
     private func fontEntry(family: String, copyright: String, source: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(family)
-                .font(.doodleHeadline(17))
-                .foregroundStyle(theme.ink)
+                .parentFont(.doodleHeadline(17))
+                .parentInk()
             Text(copyright)
                 .font(.callout)
-                .foregroundStyle(theme.ink.opacity(0.85))
+                .parentInk(0.85)
                 .fixedSize(horizontal: false, vertical: true)
             Text(source)
                 .font(.caption)
-                .foregroundStyle(theme.inkSoft)
+                .parentInkSoft()
                 .textSelection(.enabled)
         }
     }
@@ -129,11 +129,11 @@ struct FontsLicenseView: View {
     private func licenseSection(title: String, body text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.doodleHeadline(16))
-                .foregroundStyle(theme.ink)
+                .parentFont(.doodleHeadline(16))
+                .parentInk()
             Text(text)
                 .font(.callout)
-                .foregroundStyle(theme.ink.opacity(0.85))
+                .parentInk(0.85)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }

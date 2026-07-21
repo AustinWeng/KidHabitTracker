@@ -13,9 +13,23 @@ struct MascotView: View {
     var breathing: Bool = true
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.8 家長介面風格: the mascot is pure doodle decoration — classic
+    /// parent mode hides it entirely (the growth page's summary/empty cards).
+    /// Defaults to .doodle outside the parent area, so the child side keeps
+    /// 星寶 everywhere.
+    @Environment(\.parentUIStyle) private var parentStyle
     @State private var breath: CGFloat = 1.0
 
     var body: some View {
+        if parentStyle == .classic {
+            EmptyView()
+        } else {
+            mascotBody
+        }
+    }
+
+    @ViewBuilder
+    private var mascotBody: some View {
         let fillColor = accent ?? theme.yellow
 
         ZStack {

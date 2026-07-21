@@ -6,8 +6,19 @@ struct ScribbleUnderline: ViewModifier {
     var color: Color? = nil
     var thickness: CGFloat = 5
     @Environment(\.doodleTheme) private var theme
+    /// 1.8 家長介面風格: the squiggle is pure doodle decoration — classic
+    /// parent mode drops it. Defaults to .doodle outside the parent area.
+    @Environment(\.parentUIStyle) private var parentStyle
 
     func body(content: Content) -> some View {
+        if parentStyle == .classic {
+            content
+        } else {
+            decorated(content)
+        }
+    }
+
+    private func decorated(_ content: Content) -> some View {
         content.overlay(alignment: .bottom) {
             GeometryReader { geo in
                 Path { p in

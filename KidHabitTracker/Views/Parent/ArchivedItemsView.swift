@@ -47,16 +47,16 @@ struct ArchivedItemsView: View {
         .background { DoodlePaperBackground() }
         .navigationTitle("已封存的任務與獎勵")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(theme.paper, for: .navigationBar)
+        .parentToolbarBackground()
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text("已封存的任務與獎勵")
-                    .font(.doodleTitle(18))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleTitle(18))
+                    .parentInk()
                     .lineLimit(1)
             }
         }
-        .tint(theme.ink)
+        .parentTint()
         .alert("儲存失敗", isPresented: Binding(
             get: { saveError != nil },
             set: { if !$0 { saveError = nil } }
@@ -77,11 +77,11 @@ struct ArchivedItemsView: View {
                     size: 64
                 )
                 Text("目前沒有封存的項目")
-                    .font(.doodleHandwrite(18))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(18))
+                    .parentInk()
                 Text("刪除的任務範本與獎勵會保留在這裡，隨時可以重新上架。")
-                    .font(.doodleBody(13))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(13))
+                    .parentInkSoft()
                     .multilineTextAlignment(.center)
             }
             .padding(20)

@@ -47,7 +47,7 @@ struct ApprovalQueueView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle("審核任務")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     DoodleNavCircleButton(systemName: "house.fill", accessibility: "回總覽") {
@@ -56,8 +56,8 @@ struct ApprovalQueueView: View {
                 }
                 ToolbarItem(placement: .principal) {
                     Text("審核任務")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
             }
             .sheet(isPresented: $showRejectSheet) {
@@ -83,11 +83,11 @@ struct ApprovalQueueView: View {
                 .font(.system(size: 44))
                 .foregroundStyle(theme.green)
             Text("沒有待審核的任務")
-                .font(.doodleHandwrite(18))
-                .foregroundStyle(theme.ink)
+                .parentFont(.doodleHandwrite(18))
+                .parentInk()
             Text("小朋友提交任務後會出現在這裡")
-                .font(.doodleBody(14))
-                .foregroundStyle(theme.inkSoft)
+                .parentFont(.doodleBody(14))
+                .parentInkSoft()
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)
@@ -144,19 +144,19 @@ struct ApprovalQueueView: View {
                 VStack(spacing: 16) {
                     DoodleFormCard(title: "退回原因") {
                         TextField("告訴小朋友哪裡需要改進...", text: $rejectionReason)
-                            .font(.doodleHandwrite(16))
-                            .foregroundStyle(theme.ink)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
                             .doodleFieldBox(fill: theme.paper)
                         Text("例如：碗還沒擦乾喔")
-                            .font(.doodleBody(13))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleBody(13))
+                            .parentInkSoft()
                     }
                     Spacer()
                 }
                 .padding(20)
             }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     DoodleToolbarTextButton(text: "取消") {
@@ -166,8 +166,8 @@ struct ApprovalQueueView: View {
                 }
                 ToolbarItem(placement: .principal) {
                     Text("退回任務")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     DoodleToolbarTextButton(text: "確定退回", fill: theme.red) {
@@ -276,19 +276,19 @@ struct ReviewedTaskRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.taskTitle)
-                    .font(.doodleHandwrite(16))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
                 HStack(spacing: 6) {
                     Text(task.childName)
-                        .font(.doodleBody(12))
-                        .foregroundStyle(theme.inkSoft)
+                        .parentFont(.doodleBody(12))
+                        .parentInkSoft()
                     if let reviewedAt = task.reviewedAt {
                         Text("·")
-                            .font(.doodleBody(12))
-                            .foregroundStyle(theme.inkSoft.opacity(0.7))
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft(0.7)
                         Text(reviewLabel(reviewedAt))
-                            .font(.doodleBody(12))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
                     }
                 }
             }
@@ -351,16 +351,16 @@ struct ApprovalRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(task.taskTitle)
-                        .font(.doodleHandwrite(17))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleHandwrite(17))
+                        .parentInk()
                     HStack(spacing: 8) {
                         Text(task.childName)
-                            .font(.doodleBody(13))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleBody(13))
+                            .parentInkSoft()
                         if let time = task.submittedAt {
                             Text(time.timeString)
-                                .font(.doodleBody(13))
-                                .foregroundStyle(theme.inkSoft.opacity(0.7))
+                                .parentFont(.doodleBody(13))
+                                .parentInkSoft(0.7)
                         }
                     }
                 }

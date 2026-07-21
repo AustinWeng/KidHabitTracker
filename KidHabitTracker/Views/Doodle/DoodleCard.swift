@@ -37,17 +37,23 @@ struct DoodleCard<Content: View>: View {
 /// Modifier variant — wrap any view with doodle-card styling without an extra
 /// container. Handy when the original view already defines its own padding.
 extension View {
+    /// `classicBackground`: what the card should look like in classic parent
+    /// mode (1.8 家長介面風格). nil = the neutral grouped surface — pass a
+    /// hue only when the doodle background carries semantics (warning
+    /// banners, danger cards) that classic must keep.
     func doodleCardStyle(
         background: Color? = nil,
         tilt: Double = 0,
         cornerRadius: CGFloat = DoodleTokens.cardRadius,
-        shadowLarge: Bool = false
+        shadowLarge: Bool = false,
+        classicBackground: Color? = nil
     ) -> some View {
         modifier(DoodleCardModifier(
             background: background,
             tilt: tilt,
             cornerRadius: cornerRadius,
-            shadowLarge: shadowLarge
+            shadowLarge: shadowLarge,
+            classicBackground: classicBackground
         ))
     }
 }
@@ -57,27 +63,40 @@ private struct DoodleCardModifier: ViewModifier {
     var tilt: Double
     var cornerRadius: CGFloat
     var shadowLarge: Bool
+    var classicBackground: Color?
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.8 家長介面風格: in classic parent mode the doodle card flattens to
+    /// a native grouped surface — no ink border, no hard shadow, no tilt.
+    /// Defaults to .doodle everywhere outside the parent area.
+    @Environment(\.parentUIStyle) private var parentStyle
 
     func body(content: Content) -> some View {
-        let fill = background ?? theme.paper
-        let offset = shadowLarge ? DoodleTokens.shadowOffsetLg : DoodleTokens.shadowOffset
+        if parentStyle == .classic {
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(classicBackground ?? ParentClassicColors.surface)
+                )
+        } else {
+            let fill = background ?? theme.paper
+            let offset = shadowLarge ? DoodleTokens.shadowOffsetLg : DoodleTokens.shadowOffset
 
-        content
-            .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(fill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(theme.ink, lineWidth: DoodleTokens.borderWidth)
-            )
-            .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(theme.ink)
-                    .offset(x: offset.width, y: offset.height)
-            )
-            .rotationEffect(.degrees(tilt))
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(fill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(theme.ink, lineWidth: DoodleTokens.borderWidth)
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(theme.ink)
+                        .offset(x: offset.width, y: offset.height)
+                )
+                .rotationEffect(.degrees(tilt))
+        }
     }
 }

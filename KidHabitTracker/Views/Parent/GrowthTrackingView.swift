@@ -44,6 +44,7 @@ enum GrowthMetric: String, CaseIterable, Identifiable {
 struct GrowthTrackingView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.dismiss) private var dismiss
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
@@ -125,7 +126,7 @@ struct GrowthTrackingView: View {
         .navigationTitle("成長紀錄")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
-        .toolbarBackground(theme.paper, for: .navigationBar)
+        .parentToolbarBackground()
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 DoodleNavCircleButton(systemName: "chevron.left", accessibility: "返回") {
@@ -134,8 +135,8 @@ struct GrowthTrackingView: View {
             }
             ToolbarItem(placement: .principal) {
                 Text("成長紀錄")
-                    .font(.doodleTitle(20))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleTitle(20))
+                    .parentInk()
             }
             ToolbarItem(placement: .primaryAction) {
                 DoodleNavCircleButton(systemName: "plus", accessibility: "新增成長紀錄") {
@@ -179,26 +180,31 @@ struct GrowthTrackingView: View {
     // MARK: Doodle scaffolding
 
     /// Ruled notebook paper — the same vocabulary as the child-side screens.
+    /// (Style-aware: classic renders the grouped-list background.)
     private var paperBackground: some View {
-        ZStack {
-            theme.paper
-            RuledPaperBackground()
-        }
-        .ignoresSafeArea()
+        DoodlePaperBackground()
     }
 
     /// A transparent, separator-less section wrapper so each card floats on
     /// the ruled paper with its hard doodle shadow un-clipped.
+    /// Classic: a stock Section (the row keeps its system chrome).
+    @ViewBuilder
     private func doodleSection<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        Section {
-            content()
-                // Keep the hard offset shadow inside the row's bounds.
-                .padding(.trailing, DoodleTokens.shadowOffset.width)
-                .padding(.bottom, DoodleTokens.shadowOffset.height)
+        if parentStyle == .classic {
+            Section {
+                content()
+            }
+        } else {
+            Section {
+                content()
+                    // Keep the hard offset shadow inside the row's bounds.
+                    .padding(.trailing, DoodleTokens.shadowOffset.width)
+                    .padding(.bottom, DoodleTokens.shadowOffset.height)
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
         }
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
     }
 
     // MARK: Sub-views
@@ -223,17 +229,17 @@ struct GrowthTrackingView: View {
                 Image(systemName: "info.circle.fill")
                     .foregroundStyle(theme.secondary)
                 Text("設定性別與生日後可顯示 WHO 百分位")
-                    .font(.doodleHandwrite(16))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
             }
             Text("紀錄照常保存；補上資料後就能看到 \(selectedChild?.name ?? "")的生長曲線落在同齡孩子的哪個位置。")
-                .font(.doodleBody(14))
-                .foregroundStyle(theme.inkSoft)
+                .parentFont(.doodleBody(14))
+                .parentInkSoft()
             Button {
                 showChildEditor = true
             } label: {
                 Text("前往設定")
-                    .font(.doodleHandwrite(16))
+                    .parentFont(.doodleHandwrite(16))
             }
             .buttonStyle(.doodle(.secondary))
         }
@@ -247,18 +253,18 @@ struct GrowthTrackingView: View {
             MascotView(mood: .thinking, size: 72)
             DoodleSpeechBubble {
                 Text("還沒有成長紀錄！")
-                    .font(.doodleHandwrite(17))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(17))
+                    .parentInk()
             }
             Text("記下第一筆身高體重，開始追蹤\(selectedChild?.name ?? "孩子")的成長吧！")
-                .font(.doodleBody(14))
-                .foregroundStyle(theme.inkSoft)
+                .parentFont(.doodleBody(14))
+                .parentInkSoft()
                 .multilineTextAlignment(.center)
             Button {
                 showAddSheet = true
             } label: {
                 Label("新增紀錄", systemImage: "plus")
-                    .font(.doodleHandwrite(17))
+                    .parentFont(.doodleHandwrite(17))
             }
             .buttonStyle(.doodle(.primary))
         }
@@ -275,19 +281,15 @@ struct GrowthTrackingView: View {
                     editingRecord = record
                 } label: {
                     GrowthRecordRow(record: record)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, parentStyle == .classic ? 0 : 14)
+                        .padding(.vertical, parentStyle == .classic ? 0 : 10)
                         .doodleCardStyle(
                             background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
                             cornerRadius: 16
                         )
-                        .padding(.trailing, DoodleTokens.shadowOffset.width)
-                        .padding(.bottom, DoodleTokens.shadowOffset.height)
                 }
                 .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 3, leading: 20, bottom: 3, trailing: 20))
+                .doodleListRow(vertical: 3)
             }
             .onDelete { offsets in
                 // Stash ids, not offsets (S2.2.9 pattern) — a background
@@ -296,10 +298,7 @@ struct GrowthTrackingView: View {
                 showDeleteConfirm = true
             }
         } header: {
-            Text("所有紀錄")
-                .font(.doodleTitle(17))
-                .foregroundStyle(theme.ink)
-                .textCase(nil)
+            DoodleSectionHeader(text: "所有紀錄", font: .doodleTitle(17))
         }
     }
 
@@ -335,21 +334,33 @@ struct DoodleNavCircleButton: View {
     var action: () -> Void
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.8 家長介面風格: classic parent mode renders a plain system toolbar
+    /// icon button instead of the gold doodle circle.
+    @Environment(\.parentUIStyle) private var parentStyle
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 14, weight: .heavy))
-                .foregroundStyle(theme.ink)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(theme.gold))
-                .overlay(Circle().stroke(theme.ink, lineWidth: 2.5))
-                .background(
-                    Circle().fill(theme.ink).offset(x: 2, y: 3)
-                )
+        if parentStyle == .classic {
+            Button(action: action) {
+                Image(systemName: systemName)
+                    .fontWeight(.semibold)
+            }
+            .tint(theme.primary)
+            .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
+        } else {
+            Button(action: action) {
+                Image(systemName: systemName)
+                    .font(.system(size: 14, weight: .heavy))
+                    .parentInk()
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(theme.gold))
+                    .overlay(Circle().stroke(theme.ink, lineWidth: 2.5))
+                    .background(
+                        Circle().fill(theme.ink).offset(x: 2, y: 3)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
     }
 }
 
@@ -362,8 +373,47 @@ struct DoodleSegmentedPicker<Value: Hashable>: View {
     @Binding var selection: Value
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.8 家長介面風格: classic parent mode renders the stock
+    /// UISegmentedControl look (gray track, white floating segment).
+    @Environment(\.parentUIStyle) private var parentStyle
 
     var body: some View {
+        if parentStyle == .classic {
+            classicBody
+        } else {
+            doodleBody
+        }
+    }
+
+    private var classicBody: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let picked = option.value == selection
+                Button {
+                    selection = option.value
+                } label: {
+                    Text(option.label)
+                        .font(.subheadline.weight(picked ? .semibold : .regular))
+                        .foregroundStyle(Color.primary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(picked ? Color(.systemBackground) : .clear)
+                                .shadow(color: .black.opacity(picked ? 0.08 : 0), radius: 2, y: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(ParentClassicColors.fieldFill)
+        )
+    }
+
+    private var doodleBody: some View {
         HStack(spacing: 4) {
             ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                 let picked = option.value == selection
@@ -371,7 +421,7 @@ struct DoodleSegmentedPicker<Value: Hashable>: View {
                     selection = option.value
                 } label: {
                     Text(option.label)
-                        .font(.doodleHandwrite(16))
+                        .parentFont(.doodleHandwrite(16))
                         .foregroundStyle(picked ? .white : theme.ink)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
@@ -408,11 +458,16 @@ struct DoodleSegmentedPicker<Value: Hashable>: View {
 
 private struct DoodleDashedDivider: View {
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
 
     var body: some View {
-        Line()
-            .stroke(theme.ink.opacity(0.25), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
-            .frame(height: 1.5)
+        if parentStyle == .classic {
+            Divider()
+        } else {
+            Line()
+                .stroke(theme.ink.opacity(0.25), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+                .frame(height: 1.5)
+        }
     }
 
     private struct Line: Shape {
@@ -463,12 +518,12 @@ private struct GrowthSummaryCard: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("最新狀態")
-                        .font(.doodleTitle(18))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(18))
+                        .parentInk()
                     if let latest = records.last {
                         Text(latest.date.formatted(date: .abbreviated, time: .omitted))
-                            .font(.doodleBody(13))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleBody(13))
+                            .parentInkSoft()
                     }
                 }
                 Spacer()
@@ -493,8 +548,8 @@ private struct GrowthSummaryCard: View {
                 .fontWeight(.bold)
                 .foregroundStyle(theme.primary)
             Text(text)
-                .font(.doodleDisplay(22))
-                .foregroundStyle(theme.ink)
+                .parentFont(.doodleDisplay(22))
+                .parentInk()
         }
     }
 
@@ -504,8 +559,8 @@ private struct GrowthSummaryCard: View {
         Group {
             if records.count < 2 {
                 Text("再多記錄幾次就能比較成長變化")
-                    .font(.doodleBody(13))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(13))
+                    .parentInkSoft()
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     if let d = GrowthMath.delta(records: records, monthsBack: 1) {
@@ -522,11 +577,11 @@ private struct GrowthSummaryCard: View {
     private func deltaLine(title: String, delta: GrowthMath.Delta) -> some View {
         HStack(spacing: 6) {
             Text(title)
-                .font(.doodleBody(13))
-                .foregroundStyle(theme.inkSoft)
+                .parentFont(.doodleBody(13))
+                .parentInkSoft()
             Text(deltaText(delta))
-                .font(.doodleHandwrite(14))
-                .foregroundStyle(theme.ink)
+                .parentFont(.doodleHandwrite(14))
+                .parentInk()
         }
     }
 
@@ -580,8 +635,8 @@ private struct GrowthSummaryCard: View {
         let p = percentiles
         return VStack(alignment: .leading, spacing: 10) {
             Text("WHO 生長百分位")
-                .font(.doodleHandwrite(14))
-                .foregroundStyle(theme.inkSoft)
+                .parentFont(.doodleHandwrite(14))
+                .parentInkSoft()
             HStack(spacing: 10) {
                 percentileChip(title: "身高", p: p.height, tilt: -1.2)
                 percentileChip(title: "體重", p: p.weight, tilt: 1.0)
@@ -589,13 +644,13 @@ private struct GrowthSummaryCard: View {
             }
             if let hp = p.height {
                 Text("身高贏過約 \(GrowthMath.percentileInt(hp))% 的同齡孩子")
-                    .font(.doodleBody(13))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(13))
+                    .parentInkSoft()
             }
             if p.weightBeyondWHOAge {
                 Text("10 歲後 WHO 改以 BMI 評估體位")
-                    .font(.doodleBody(12))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
             }
         }
     }
@@ -627,6 +682,24 @@ private struct GrowthChartCard: View {
     @Binding var metric: GrowthMetric
 
     @Environment(\.doodleTheme) private var theme
+    /// Chart *content* (curves, band, gold star) is style-agnostic; only the
+    /// axis chrome follows the parent UI style. AxisMarks aren't Views, so
+    /// the style-aware helpers can't apply — branch on plain values here.
+    @Environment(\.parentUIStyle) private var parentStyle
+
+    private var axisLabelFont: Font {
+        parentStyle == .classic ? .caption2 : .doodleHandwrite(11)
+    }
+
+    private var axisLabelColor: Color {
+        parentStyle == .classic ? .secondary : theme.inkSoft
+    }
+
+    private var axisGridColor: Color {
+        parentStyle == .classic
+            ? Color.secondary.opacity(0.25)
+            : theme.inkSoft.opacity(0.22)
+    }
 
     private struct Measurement: Identifiable {
         let id: UUID
@@ -699,13 +772,13 @@ private struct GrowthChartCard: View {
             )
 
             Text("\(metric.displayName)（\(metric.unit)）")
-                .font(.doodleHandwrite(14))
-                .foregroundStyle(theme.inkSoft)
+                .parentFont(.doodleHandwrite(14))
+                .parentInkSoft()
 
             if measurements.isEmpty {
                 Text("這個項目還沒有紀錄")
-                    .font(.doodleBody(14))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(14))
+                    .parentInkSoft()
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 40)
             } else if usesAgeAxis {
@@ -737,12 +810,12 @@ private struct GrowthChartCard: View {
         .chartXAxis {
             AxisMarks { value in
                 AxisGridLine()
-                    .foregroundStyle(theme.inkSoft.opacity(0.22))
+                    .foregroundStyle(axisGridColor)
                 AxisValueLabel {
                     if let v = value.as(Double.self) {
                         Text(Self.ageLabel(v, span: xDomain.upperBound - xDomain.lowerBound))
-                            .font(.doodleHandwrite(11))
-                            .foregroundStyle(theme.inkSoft)
+                            .font(axisLabelFont)
+                            .foregroundStyle(axisLabelColor)
                     }
                 }
             }
@@ -773,10 +846,10 @@ private struct GrowthChartCard: View {
         .chartXAxis {
             AxisMarks { _ in
                 AxisGridLine()
-                    .foregroundStyle(theme.inkSoft.opacity(0.22))
+                    .foregroundStyle(axisGridColor)
                 AxisValueLabel()
-                    .font(.doodleHandwrite(11))
-                    .foregroundStyle(theme.inkSoft)
+                    .font(axisLabelFont)
+                    .foregroundStyle(axisLabelColor)
             }
         }
         .chartYAxis { doodleYAxis }
@@ -787,10 +860,10 @@ private struct GrowthChartCard: View {
     private var doodleYAxis: some AxisContent {
         AxisMarks(position: .leading) { _ in
             AxisGridLine()
-                .foregroundStyle(theme.inkSoft.opacity(0.22))
+                .foregroundStyle(axisGridColor)
             AxisValueLabel()
-                .font(.doodleHandwrite(11))
-                .foregroundStyle(theme.inkSoft)
+                .font(axisLabelFont)
+                .foregroundStyle(axisLabelColor)
         }
     }
 
@@ -814,9 +887,12 @@ private struct GrowthChartCard: View {
                 )
                 .symbolSize(0)
                 .annotation(position: .trailing, spacing: 2) {
+                    // Chart chrome: match the axis-label sizing (the classic
+                    // parentFont bucket is too large for this cramped gutter
+                    // and truncates to "…").
                     Text("P\(Int(series.percentile))")
-                        .font(.doodleHandwrite(10))
-                        .foregroundStyle(theme.inkSoft)
+                        .font(parentStyle == .classic ? .system(size: 9) : .doodleHandwrite(10))
+                        .foregroundStyle(axisLabelColor)
                 }
             }
         }
@@ -867,16 +943,16 @@ private struct GrowthChartCard: View {
     private var captionText: some View {
         if !referenceSeries.isEmpty, let gender {
             Text("虛線為 WHO \(gender.displayName)參考帶（P3／P15／P50／P85／P97）")
-                .font(.doodleBody(12))
-                .foregroundStyle(theme.inkSoft)
+                .parentFont(.doodleBody(12))
+                .parentInkSoft()
         } else if usesAgeAxis, gender != nil, metric == .weight {
             Text("10 歲後 WHO 不再提供體重參考曲線，改以 BMI 評估")
-                .font(.doodleBody(12))
-                .foregroundStyle(theme.inkSoft)
+                .parentFont(.doodleBody(12))
+                .parentInkSoft()
         } else if gender == nil || birthDate == nil {
             Text("設定性別與生日後會顯示 WHO 參考帶")
-                .font(.doodleBody(12))
-                .foregroundStyle(theme.inkSoft)
+                .parentFont(.doodleBody(12))
+                .parentInkSoft()
         }
     }
 
@@ -910,12 +986,12 @@ private struct GrowthRecordRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(record.date.formatted(date: .abbreviated, time: .omitted))
-                    .font(.doodleHandwrite(16))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
                 if let note = record.note, !note.isEmpty {
                     Text(note)
-                        .font(.doodleBody(13))
-                        .foregroundStyle(theme.inkSoft)
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft()
                         .lineLimit(1)
                 }
             }
@@ -923,18 +999,18 @@ private struct GrowthRecordRow: View {
             VStack(alignment: .trailing, spacing: 2) {
                 if let h = record.heightCm {
                     Text(String(format: "%.1f cm", h))
-                        .font(.doodleHandwrite(16))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleHandwrite(16))
+                        .parentInk()
                 }
                 if let w = record.weightKg {
                     Text(String(format: "%.1f kg", w))
-                        .font(.doodleBody(13))
-                        .foregroundStyle(theme.inkSoft)
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft()
                 }
             }
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(theme.inkSoft.opacity(0.7))
+                .parentInkSoft(0.7)
         }
         .contentShape(Rectangle())
     }
@@ -983,8 +1059,7 @@ struct GrowthRecordFormSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                theme.paper.ignoresSafeArea()
-                RuledPaperBackground().ignoresSafeArea()
+                DoodlePaperBackground()
                 ScrollView {
                     VStack(spacing: 18) {
                         dateCard
@@ -1007,7 +1082,7 @@ struct GrowthRecordFormSheet: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     DoodleNavCircleButton(systemName: "xmark", accessibility: "取消") {
@@ -1016,8 +1091,8 @@ struct GrowthRecordFormSheet: View {
                 }
                 ToolbarItem(placement: .principal) {
                     Text(record == nil ? "新增紀錄" : "編輯紀錄")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
             }
             .alert("數值看起來不太尋常", isPresented: $showRangeConfirm) {
@@ -1041,8 +1116,8 @@ struct GrowthRecordFormSheet: View {
 
     private func sectionTitle(_ text: String) -> some View {
         Text(text)
-            .font(.doodleHandwrite(15))
-            .foregroundStyle(theme.inkSoft)
+            .parentFont(.doodleHandwrite(15))
+            .parentInkSoft()
     }
 
     private var dateCard: some View {
@@ -1054,8 +1129,8 @@ struct GrowthRecordFormSheet: View {
                 in: ...Date(),
                 displayedComponents: .date
             )
-            .font(.doodleHandwrite(16))
-            .foregroundStyle(theme.ink)
+            .parentFont(.doodleHandwrite(16))
+            .parentInk()
             .tint(theme.primary)
         }
         .padding(16)
@@ -1077,26 +1152,17 @@ struct GrowthRecordFormSheet: View {
     private func measurementField(label: String, unit: String, text: Binding<String>) -> some View {
         HStack(spacing: 10) {
             Text(label)
-                .font(.doodleHandwrite(17))
-                .foregroundStyle(theme.ink)
+                .parentFont(.doodleHandwrite(17))
+                .parentInk()
             TextField(unit, text: text)
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
-                .font(.doodleDisplay(18))
-                .foregroundStyle(theme.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(theme.cream)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(theme.ink, lineWidth: 2)
-                )
+                .parentFont(.doodleDisplay(18))
+                .parentInk()
+                .doodleFieldBox(fill: theme.cream)
             Text(unit)
-                .font(.doodleBody(14))
-                .foregroundStyle(theme.inkSoft)
+                .parentFont(.doodleBody(14))
+                .parentInkSoft()
         }
     }
 
@@ -1104,18 +1170,9 @@ struct GrowthRecordFormSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle("備註")
             TextField("例如：學校健康檢查", text: $note)
-                .font(.doodleHandwrite(16))
-                .foregroundStyle(theme.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(theme.paper)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(theme.ink, lineWidth: 2)
-                )
+                .parentFont(.doodleHandwrite(16))
+                .parentInk()
+                .doodleFieldBox(fill: theme.paper)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

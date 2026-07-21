@@ -7,10 +7,20 @@ struct ParentTabView: View {
     /// re-evaluates body — so `.tint(Color.doodleInk)` re-resolves — and
     /// feeds `.onChange` below to restyle the UIKit tab bar.
     @Environment(\.doodlePalette) private var doodlePalette
+    /// 1.8 家長介面風格 (手繪塗鴉 / 經典簡約). Persisted app-wide (not
+    /// per-child — it's the parents' own preference) and injected into the
+    /// environment HERE, so only the parent tabs and their sheets can ever
+    /// see `.classic`. Child mode / ProfilePicker / celebrations keep the
+    /// environment default (.doodle) untouched.
+    @AppStorage(ParentUIStyle.storageKey) private var parentUIStyleRaw: String = ParentUIStyle.doodle.rawValue
     @Query private var families: [Family]
     /// B5: backstop for the post-join forced PIN setup (see
     /// `checkForcedPINSetupAfterJoin`).
     @State private var showForcedPINSetup = false
+
+    private var parentUIStyle: ParentUIStyle {
+        ParentUIStyle(rawValue: parentUIStyleRaw) ?? .doodle
+    }
 
     var body: some View {
         @Bindable var appState = appState
@@ -56,13 +66,27 @@ struct ParentTabView: View {
                 }
                 .tag(4)
         }
-        .tint(Color.doodleInk)
+        .tint(parentUIStyle == .classic ? Color.appPrimary : Color.doodleInk)
+        .environment(\.parentUIStyle, parentUIStyle)
         .onAppear {
-            DoodleTabBarStyler.apply()
+            #if DEBUG
+            // Screenshot smoke-test hook: "-screenshotParentStyle=classic"
+            // pins the parent UI style via AppStorage before the tabs
+            // render, so simulator captures can verify the classic look
+            // without tapping through Settings.
+            if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("-screenshotParentStyle=") }),
+               let forced = ParentUIStyle(rawValue: String(arg.dropFirst("-screenshotParentStyle=".count))) {
+                parentUIStyleRaw = forced.rawValue
+            }
+            #endif
+            ParentTabBarStyler.apply(parentUIStyle)
             requestNotificationPermissionOnce()
             checkForcedPINSetupAfterJoin()
         }
-        .onChange(of: doodlePalette) { DoodleTabBarStyler.apply() }
+        .onChange(of: doodlePalette) { ParentTabBarStyler.apply(parentUIStyle) }
+        // Style switches restyle the live UIKit tab bar in place (same
+        // pattern as palette switches above).
+        .onChange(of: parentUIStyleRaw) { ParentTabBarStyler.apply(parentUIStyle) }
         .sheet(isPresented: $showForcedPINSetup) {
             if let family = families.first {
                 ChangePINView(family: family, isForcedSetup: true) {

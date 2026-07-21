@@ -13,6 +13,10 @@ struct WeekdayPickerView: View {
     /// Doodle-styled since the parent-side restyle; subscribing to the theme
     /// also keeps the palette-specific hues fresh on palette switches.
     @Environment(\.doodleTheme) private var theme
+    /// 1.8 家長介面風格: parent-only view (task creation/edit sheets), so it
+    /// follows the parent UI style — classic drops the ink rings and the
+    /// handwritten face.
+    @Environment(\.parentUIStyle) private var parentStyle
 
     private static let dayNames = ["日", "一", "二", "三", "四", "五", "六"]
 
@@ -39,7 +43,7 @@ struct WeekdayPickerView: View {
 
             if selectedDays.isEmpty {
                 Text("請至少選擇一天")
-                    .font(.doodleBody(13))
+                    .parentFont(.doodleBody(13))
                     .foregroundStyle(Color.appDanger)
             }
         }
@@ -56,14 +60,16 @@ struct WeekdayPickerView: View {
             }
         } label: {
             Text(Self.dayNames[day - 1])
-                .font(.doodleHandwrite(15))
-                .foregroundStyle(isSelected ? .white : theme.ink)
+                .parentFont(.doodleHandwrite(15))
+                .foregroundStyle(isSelected ? .white : (parentStyle == .classic ? .primary : theme.ink))
                 .frame(width: 34, height: 34)
                 .background(
-                    Circle().fill(isSelected ? theme.primary : theme.cream)
+                    Circle().fill(isSelected
+                                  ? theme.primary
+                                  : (parentStyle == .classic ? ParentClassicColors.fieldFill : theme.cream))
                 )
                 .overlay(
-                    Circle().stroke(theme.ink, lineWidth: 2)
+                    Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2)
                 )
         }
         // Borderless so each chip is its own tap target inside a Form row
@@ -77,15 +83,20 @@ struct WeekdayPickerView: View {
             selectedDays = days
         } label: {
             Text(title)
-                .font(.doodleHandwrite(13))
-                .foregroundStyle(theme.ink)
+                .parentFont(.doodleHandwrite(13))
+                .parentInk()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
                 .background(
-                    Capsule().fill(isSelected ? theme.primary.opacity(0.4) : theme.paper)
+                    Capsule().fill(isSelected
+                                   ? theme.primary.opacity(parentStyle == .classic ? 0.25 : 0.4)
+                                   : (parentStyle == .classic ? ParentClassicColors.fieldFill : theme.paper))
                 )
                 .overlay(
-                    Capsule().stroke(theme.ink, lineWidth: isSelected ? 2 : 1.2)
+                    Capsule().stroke(
+                        parentStyle == .classic ? theme.primary : theme.ink,
+                        lineWidth: parentStyle == .classic ? (isSelected ? 1.5 : 0) : (isSelected ? 2 : 1.2)
+                    )
                 )
         }
         .buttonStyle(.borderless)

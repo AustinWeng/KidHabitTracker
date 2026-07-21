@@ -5,6 +5,7 @@ struct DashboardView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
     @Query private var allProfiles: [UserProfile]
     @Query private var allTaskInstances: [TaskInstance]
     @Query(sort: \RewardRedemption.requestedAt, order: .reverse)
@@ -84,7 +85,7 @@ struct DashboardView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle("家長管理台")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     DoodleNavCircleButton(systemName: "arrow.left", accessibility: "離開家長模式") {
@@ -93,8 +94,8 @@ struct DashboardView: View {
                 }
                 ToolbarItem(placement: .principal) {
                     Text("家長管理台")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
             }
             #if DEBUG
@@ -171,25 +172,27 @@ struct DashboardView: View {
 
     /// Doodle banner card: the semantic hue (danger red / warning orange /
     /// primary) becomes the card fill, with ink text and a white icon stamp.
+    /// The hue carries meaning, so classic keeps it as the card fill too
+    /// (the pastels read like native tinted banners).
     private func bannerContent(icon: String, title: String, subtitle: String, tint: Color) -> some View {
         HStack(spacing: 12) {
             DoodleIconBadge(systemName: icon, tint: theme.ink, fill: .white.opacity(0.75), size: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.doodleHandwrite(17))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(17))
+                    .parentInk()
                 Text(subtitle)
-                    .font(.doodleBody(13))
-                    .foregroundStyle(theme.ink.opacity(0.72))
+                    .parentFont(.doodleBody(13))
+                    .parentInk(0.72)
             }
             Spacer()
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(theme.ink.opacity(0.7))
+                .parentInk(0.7)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .doodleCardStyle(background: tint)
+        .doodleCardStyle(background: tint, classicBackground: tint)
         .padding(.trailing, DoodleTokens.shadowOffset.width)
         .padding(.bottom, DoodleTokens.shadowOffset.height)
     }
@@ -207,11 +210,11 @@ struct DashboardView: View {
                 AvatarView(name: child.name, iconName: child.avatarName, size: 40, showLabel: false, imageData: child.avatarImageData)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(child.name)
-                        .font(.doodleHandwrite(18))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleHandwrite(18))
+                        .parentInk()
                     Text("\(child.levelName) · \(child.currentStars) 星")
-                        .font(.doodleBody(13))
-                        .foregroundStyle(theme.inkSoft)
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft()
                 }
                 Spacer()
                 if streak > 0 {
@@ -234,14 +237,14 @@ struct DashboardView: View {
                         .stroke(theme.green, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     Text("\(completed)/\(total)")
-                        .font(.doodleHandwrite(12))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleHandwrite(12))
+                        .parentInk()
                 }
                 .frame(width: 44, height: 44)
 
                 Text("已通過 \(completed) · 待審核 \(submitted) · 共 \(total)")
-                    .font(.doodleBody(13))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(13))
+                    .parentInkSoft()
                 Spacer()
             }
         }
@@ -258,16 +261,22 @@ struct DashboardView: View {
     private var growthCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                StarShape()
-                    .fill(theme.gold)
-                    .overlay(
-                        StarShape().stroke(theme.ink, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
-                    )
-                    .frame(width: 26, height: 26)
-                    .rotationEffect(.degrees(-8))
+                if parentStyle == .classic {
+                    Image(systemName: "chart.line.uptrend.xyaxis")
+                        .font(.headline)
+                        .foregroundStyle(theme.primary)
+                } else {
+                    StarShape()
+                        .fill(theme.gold)
+                        .overlay(
+                            StarShape().stroke(theme.ink, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                        )
+                        .frame(width: 26, height: 26)
+                        .rotationEffect(.degrees(-8))
+                }
                 Text("成長紀錄")
-                    .font(.doodleTitle(18))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleTitle(18))
+                    .parentInk()
                 Spacer()
             }
             VStack(spacing: 10) {
@@ -290,10 +299,15 @@ struct DashboardView: View {
         .padding(.bottom, DoodleTokens.shadowOffset.height)
     }
 
+    @ViewBuilder
     private var growthRowDivider: some View {
-        GrowthDashDividerLine()
-            .stroke(theme.ink.opacity(0.22), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
-            .frame(height: 1.5)
+        if parentStyle == .classic {
+            Divider()
+        } else {
+            GrowthDashDividerLine()
+                .stroke(theme.ink.opacity(0.22), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+                .frame(height: 1.5)
+        }
     }
 
     private var monthlyHistoryCard: some View {
@@ -304,16 +318,16 @@ struct DashboardView: View {
                 DoodleIconBadge(systemName: "calendar", tint: theme.ink, fill: theme.creamDeep, size: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("月曆紀錄")
-                        .font(.doodleHandwrite(17))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleHandwrite(17))
+                        .parentInk()
                     Text("挑選任一年某月，查看該月所有活動")
-                        .font(.doodleBody(13))
-                        .foregroundStyle(theme.inkSoft)
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft()
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(theme.inkSoft.opacity(0.7))
+                    .parentInkSoft(0.7)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -331,12 +345,12 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("本週概況")
-                        .font(.doodleTitle(18))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(18))
+                        .parentInk()
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(theme.inkSoft.opacity(0.7))
+                        .parentInkSoft(0.7)
                 }
 
                 HStack(spacing: 16) {
@@ -367,8 +381,8 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("兌換紀錄")
-                    .font(.doodleTitle(18))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleTitle(18))
+                    .parentInk()
                 Spacer()
                 if !allRedemptions.isEmpty {
                     NavigationLink {
@@ -382,8 +396,8 @@ struct DashboardView: View {
 
             if recentRedemptions.isEmpty {
                 Text("還沒有兌換紀錄")
-                    .font(.doodleBody(14))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(14))
+                    .parentInkSoft()
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 16)
             } else {
@@ -469,8 +483,8 @@ private struct GrowthDashboardRow: View {
             )
             VStack(alignment: .leading, spacing: 2) {
                 Text(child.name)
-                    .font(.doodleHandwrite(16))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
                 subtitle
             }
             Spacer()
@@ -483,7 +497,7 @@ private struct GrowthDashboardRow: View {
             }
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(theme.inkSoft.opacity(0.7))
+                .parentInkSoft(0.7)
         }
     }
 
@@ -491,12 +505,12 @@ private struct GrowthDashboardRow: View {
     private var subtitle: some View {
         if latestRecord == nil {
             Text("尚未有紀錄")
-                .font(.doodleBody(13))
-                .foregroundStyle(theme.inkSoft)
+                .parentFont(.doodleBody(13))
+                .parentInkSoft()
         } else {
             Text(measurementSummary)
-                .font(.doodleBody(13))
-                .foregroundStyle(theme.inkSoft)
+                .parentFont(.doodleBody(13))
+                .parentInkSoft()
         }
     }
 
@@ -527,11 +541,11 @@ struct SummaryStatView: View {
             DoodleIconBadge(systemName: icon, tint: theme.ink, fill: color, size: 34)
             VStack(alignment: .leading, spacing: 0) {
                 Text(value)
-                    .font(.doodleDisplay(24))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleDisplay(24))
+                    .parentInk()
                 Text(label)
-                    .font(.doodleBody(12))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -556,11 +570,11 @@ private struct DoodleRedemptionRow: View {
             )
             VStack(alignment: .leading, spacing: 2) {
                 Text(redemption.rewardTitle)
-                    .font(.doodleHandwrite(16))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
                 Text("\(redemption.childName) · \(dateLabel)")
-                    .font(.doodleBody(12))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 4) {
@@ -569,8 +583,8 @@ private struct DoodleRedemptionRow: View {
                         .font(.caption2)
                         .foregroundStyle(theme.gold)
                     Text("\(redemption.pointsSpent)")
-                        .font(.doodleHandwrite(15))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleHandwrite(15))
+                        .parentInk()
                 }
                 DoodleStickerChip(
                     text: statusLabel,

@@ -38,6 +38,7 @@ struct SettingsView: View {
     /// Subscribes this view to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
@@ -242,7 +243,7 @@ struct SettingsView: View {
         .background { DoodlePaperBackground() }
         .navigationTitle("設定")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(theme.paper, for: .navigationBar)
+        .parentToolbarBackground()
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 DoodleNavCircleButton(systemName: "house.fill", accessibility: "回總覽") {
@@ -251,11 +252,11 @@ struct SettingsView: View {
             }
             ToolbarItem(placement: .principal) {
                 Text("設定")
-                    .font(.doodleTitle(20))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleTitle(20))
+                    .parentInk()
             }
         }
-        .tint(theme.ink)
+        .parentTint()
         // S2.2.3 push destination (was a bare NavigationLink row; the doodle
         // card row keeps the same push behaviour via this state-driven hop).
         .navigationDestination(isPresented: $showArchivedItems) {
@@ -361,13 +362,16 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Appearance Section (doodle theme palette)
+    // MARK: - Appearance Section (doodle theme palette + parent UI style)
 
     private var appearanceSection: some View {
         Section {
-            // The switcher already carries its own doodle card; the list-row
-            // treatment just floats it on the ruled paper.
+            // The switchers already carry their own doodle card; the
+            // list-row treatment just floats them on the ruled paper.
+            // (In classic mode both fall back to plain grouped rows.)
             DoodlePaletteSwitcher()
+                .doodleListRow()
+            ParentStyleSwitcher()
                 .doodleListRow()
         } header: {
             DoodleSectionHeader(text: "外觀")
@@ -401,7 +405,7 @@ struct SettingsView: View {
     private var rowChevron: some View {
         Image(systemName: "chevron.right")
             .font(.caption.weight(.bold))
-            .foregroundStyle(theme.inkSoft.opacity(0.7))
+            .parentInkSoft(0.7)
     }
 
     // MARK: - Children Section
@@ -427,15 +431,15 @@ struct SettingsView: View {
                 HStack(spacing: 12) {
                     childAvatarThumb(child)
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(.white))
-                        .overlay(Circle().stroke(theme.ink, lineWidth: 2))
+                        .background(Circle().fill(parentStyle == .classic ? ParentClassicColors.fieldFill : .white))
+                        .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(child.name)
-                            .font(.doodleHandwrite(16))
-                            .foregroundStyle(theme.ink)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
                         Text("\(child.levelName) · \(child.currentStars) 星")
-                            .font(.doodleBody(12))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
                     }
                     Spacer()
                     Button {
@@ -443,7 +447,7 @@ struct SettingsView: View {
                     } label: {
                         Image(systemName: "pencil.circle")
                             .font(.title3)
-                            .foregroundStyle(theme.inkSoft)
+                            .parentInkSoft()
                     }
                     .buttonStyle(.plain)
 
@@ -503,7 +507,7 @@ struct SettingsView: View {
                     ) {
                         Image(systemName: "pencil.circle")
                             .font(.title3)
-                            .foregroundStyle(theme.inkSoft)
+                            .parentInkSoft()
                     }
                     .contentShape(Rectangle())
                 }
@@ -541,13 +545,13 @@ struct SettingsView: View {
         ) {
             if familyCode.isEmpty {
                 Text("生成中…")
-                    .font(.doodleBody(14))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(14))
+                    .parentInkSoft()
             } else {
                 Text(familyCode)
                     .font(.system(.subheadline, design: .monospaced))
                     .fontWeight(.semibold)
-                    .foregroundStyle(theme.ink)
+                    .parentInk()
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Button {
@@ -555,7 +559,7 @@ struct SettingsView: View {
                 } label: {
                     Image(systemName: "doc.on.doc")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.inkSoft)
+                        .parentInkSoft()
                 }
                 .buttonStyle(.plain)
             }
@@ -616,21 +620,21 @@ struct SettingsView: View {
                     ProgressView().controlSize(.small).tint(theme.inkSoft)
                 } else if let t = syncService.lastSyncTime {
                     Text(t.formatted(date: .omitted, time: .shortened))
-                        .font(.doodleBody(13))
-                        .foregroundStyle(theme.inkSoft)
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft()
                 }
             }
 
             if let err = syncService.syncError {
                 Text(err)
-                    .font(.doodleBody(12))
+                    .parentFont(.doodleBody(12))
                     .foregroundStyle(Color.appDanger)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if syncService.syncBlockedNeedsUpgrade {
                 Label("另一台裝置使用較新版本的點點任務，請先更新 App 才能繼續同步。", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
-                    .font(.doodleBody(12))
+                    .parentFont(.doodleBody(12))
                     .foregroundStyle(Color.appDanger)
             }
         }
@@ -650,7 +654,7 @@ struct SettingsView: View {
                 } label: {
                     Image(systemName: "pencil.circle")
                         .font(.title3)
-                        .foregroundStyle(theme.inkSoft)
+                        .parentInkSoft()
                 }
                 .buttonStyle(.plain)
             }
@@ -703,8 +707,8 @@ struct SettingsView: View {
                         ), in: 1...5) {
                             HStack {
                                 Text("額外獎勵星數")
-                                    .font(.doodleHandwrite(15))
-                                    .foregroundStyle(theme.ink)
+                                    .parentFont(.doodleHandwrite(15))
+                                    .parentInk()
                                 Spacer()
                                 HStack(spacing: 2) {
                                     ForEach(0..<family.dailyCompletionBonusStars, id: \.self) { _ in
@@ -776,8 +780,8 @@ struct SettingsView: View {
                     DoodleDashedLine()
                     HStack {
                         Text("提醒時間")
-                            .font(.doodleHandwrite(15))
-                            .foregroundStyle(theme.ink)
+                            .parentFont(.doodleHandwrite(15))
+                            .parentInk()
                         Spacer()
                         Picker("小時", selection: $reminderHour) {
                             ForEach(6..<22, id: \.self) { h in
@@ -787,8 +791,8 @@ struct SettingsView: View {
                         .pickerStyle(.menu)
                         .tint(theme.inkSoft)
                         Text(":")
-                            .font(.doodleHandwrite(15))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleHandwrite(15))
+                            .parentInkSoft()
                         Picker("分鐘", selection: $reminderMinute) {
                             ForEach([0, 15, 30, 45], id: \.self) { m in
                                 Text(String(format: "%02d", m)).tag(m)
@@ -840,17 +844,17 @@ struct SettingsView: View {
 
                 HStack {
                     Text("iCloud 帳號狀態")
-                        .font(.doodleHandwrite(15))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleHandwrite(15))
+                        .parentInk()
                     Spacer()
                     HStack(spacing: 6) {
                         Circle()
                             .fill(iCloudAvailable ? theme.green : theme.orange)
                             .frame(width: 10, height: 10)
-                            .overlay(Circle().stroke(theme.ink, lineWidth: 1.5))
+                            .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 1.5))
                         Text(iCloudAvailable ? "已登入" : "未登入")
-                            .font(.doodleBody(14))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleBody(14))
+                            .parentInkSoft()
                     }
                 }
             }
@@ -900,12 +904,12 @@ struct SettingsView: View {
                 if let lastSyncCheck {
                     HStack {
                         Text("上次檢查")
-                            .font(.doodleBody(12))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
                         Spacer()
                         Text(lastSyncCheck.formatted(date: .abbreviated, time: .shortened))
-                            .font(.doodleBody(12))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
                     }
                 }
 
@@ -915,13 +919,13 @@ struct SettingsView: View {
                             Image(systemName: diag.zoneExists ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                                 .foregroundStyle(diag.zoneExists ? Color.appSuccess : Color.appSecondary)
                             Text(diag.summary)
-                                .font(.doodleHandwrite(15))
-                                .foregroundStyle(theme.ink)
+                                .parentFont(.doodleHandwrite(15))
+                                .parentInk()
                         }
                         if let hint = diag.hint {
                             Text(hint)
-                                .font(.doodleBody(12))
-                                .foregroundStyle(theme.inkSoft)
+                                .parentFont(.doodleBody(12))
+                                .parentInkSoft()
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -930,13 +934,13 @@ struct SettingsView: View {
                 // Local-store diagnostics (S2.2.1): shown unconditionally.
                 if let storeStatus {
                     Text("本機儲存：\(storeStatus)")
-                        .font(.doodleBody(11))
-                        .foregroundStyle(theme.inkSoft.opacity(0.8))
+                        .parentFont(.doodleBody(11))
+                        .parentInkSoft(0.8)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let initError {
                     Text("錯誤詳情：\(initError)")
-                        .font(.doodleBody(11))
+                        .parentFont(.doodleBody(11))
                         .foregroundStyle(Color.appDanger)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1004,8 +1008,8 @@ struct SettingsView: View {
 
             if let importError {
                 Text(importError)
-                    .font(.doodleBody(13))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleBody(13))
+                    .parentInk()
                     .fixedSize(horizontal: false, vertical: true)
                     .settingsCardRow(background: theme.red)
             }
@@ -1060,7 +1064,7 @@ struct SettingsView: View {
                 ) {
                     Image(systemName: "arrow.up.right.square")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(theme.inkSoft.opacity(0.7))
+                        .parentInkSoft(0.7)
                 }
                 .contentShape(Rectangle())
             }
@@ -1102,8 +1106,8 @@ struct SettingsView: View {
                 title: "版本"
             ) {
                 Text(appVersion)
-                    .font(.doodleBody(14))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(14))
+                    .parentInkSoft()
             }
             .settingsCardRow(background: theme.paper)
 
@@ -1113,8 +1117,9 @@ struct SettingsView: View {
             } label: {
                 DoodleSettingsRow(
                     icon: "trash.fill",
-                    iconFill: .white.opacity(0.75),
-                    title: "刪除所有家庭資料"
+                    iconFill: parentStyle == .classic ? Color.appDanger.opacity(0.35) : .white.opacity(0.75),
+                    title: "刪除所有家庭資料",
+                    isDestructive: true
                 ) {
                     rowChevron
                 }
@@ -1344,13 +1349,29 @@ struct SettingsView: View {
 extension View {
     /// Standard Settings row: inner paddings + doodle card + list-row
     /// treatment, so every section row floats consistently on the paper.
+    /// Classic (1.8 家長介面風格): a plain insetGrouped system row.
     fileprivate func settingsCardRow(background: Color, cornerRadius: CGFloat = 16) -> some View {
-        self
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .doodleCardStyle(background: background, cornerRadius: cornerRadius)
-            .doodleListRow(vertical: 3)
+        modifier(SettingsCardRowModifier(background: background, cornerRadius: cornerRadius))
+    }
+}
+
+private struct SettingsCardRowModifier: ViewModifier {
+    var background: Color
+    var cornerRadius: CGFloat
+
+    @Environment(\.parentUIStyle) private var parentStyle
+
+    func body(content: Content) -> some View {
+        if parentStyle == .classic {
+            content
+        } else {
+            content
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .doodleCardStyle(background: background, cornerRadius: cornerRadius)
+                .doodleListRow(vertical: 3)
+        }
     }
 }
 
@@ -1368,6 +1389,7 @@ struct ChangePINView: View {
     /// Subscribes this view to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.dismiss) private var dismiss
     @State private var currentPIN = ""
     @State private var newPIN = ""
@@ -1396,13 +1418,13 @@ struct ChangePINView: View {
                 )
 
                 Text(stepTitle)
-                    .font(.doodleTitle(24))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleTitle(24))
+                    .parentInk()
 
                 if isForcedSetup {
                     Text("你剛加入一個家庭。為保護家庭資料，請先設定這台裝置自己的家長 PIN。")
-                        .font(.doodleBody(14))
-                        .foregroundStyle(theme.inkSoft)
+                        .parentFont(.doodleBody(14))
+                        .parentInkSoft()
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 32)
                 }
@@ -1411,15 +1433,17 @@ struct ChangePINView: View {
                 HStack(spacing: 16) {
                     ForEach(0..<4, id: \.self) { index in
                         Circle()
-                            .fill(index < currentInput.count ? theme.primary : theme.paper)
+                            .fill(index < currentInput.count
+                                  ? theme.primary
+                                  : (parentStyle == .classic ? ParentClassicColors.fieldFill : theme.paper))
                             .frame(width: 16, height: 16)
-                            .overlay(Circle().stroke(theme.ink, lineWidth: 2))
+                            .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
                     }
                 }
 
                 if showError {
                     Text(errorMessage)
-                        .font(.doodleHandwrite(15))
+                        .parentFont(.doodleHandwrite(15))
                         .foregroundStyle(Color.appDanger)
                 }
 
@@ -1439,7 +1463,7 @@ struct ChangePINView: View {
             .padding()
             .background { DoodlePaperBackground() }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 if !isForcedSetup {
                     ToolbarItem(placement: .cancellationAction) {
@@ -1554,8 +1578,8 @@ struct EditLevelView: View {
                 Section {
                     DoodleFormCard(title: "等級名稱") {
                         TextField("例如：小種子", text: $name)
-                            .font(.doodleHandwrite(16))
-                            .foregroundStyle(theme.ink)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
                             .doodleFieldBox(fill: theme.paper)
                     }
                     .doodleListRow()
@@ -1566,22 +1590,22 @@ struct EditLevelView: View {
                         HStack(spacing: 10) {
                             TextField("星數", value: $requiredStars, format: .number)
                                 .keyboardType(.numberPad)
-                                .font(.doodleDisplay(18))
-                                .foregroundStyle(theme.ink)
+                                .parentFont(.doodleDisplay(18))
+                                .parentInk()
                                 .doodleFieldBox(fill: theme.cream)
                             Text("星")
-                                .font(.doodleBody(14))
-                                .foregroundStyle(theme.inkSoft)
+                                .parentFont(.doodleBody(14))
+                                .parentInkSoft()
                         }
                         if level.order == 0 {
                             Text("最低等級固定從 0 星開始，無法修改。")
-                                .font(.doodleBody(13))
-                                .foregroundStyle(theme.inkSoft)
+                                .parentFont(.doodleBody(13))
+                                .parentInkSoft()
                         } else {
                             Stepper(value: $requiredStars, in: 1...9999, step: 1) {
                                 Text("微調 (±1)")
-                                    .font(.doodleHandwrite(15))
-                                    .foregroundStyle(theme.ink)
+                                    .parentFont(.doodleHandwrite(15))
+                                    .parentInk()
                             }
                         }
                     }
@@ -1595,17 +1619,7 @@ struct EditLevelView: View {
                                 Button {
                                     iconName = option
                                 } label: {
-                                    Image(systemName: option)
-                                        .font(.title3.weight(.bold))
-                                        .foregroundStyle(iconName == option ? theme.ink : theme.inkSoft.opacity(0.6))
-                                        .frame(width: 44, height: 44)
-                                        .background(
-                                            Circle()
-                                                .fill(iconName == option ? theme.primary.opacity(0.5) : theme.cream)
-                                        )
-                                        .overlay(
-                                            Circle().stroke(theme.ink, lineWidth: iconName == option ? 2 : 0)
-                                        )
+                                    DoodleIconPickerCell(systemName: option, isSelected: iconName == option, size: 44)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -1619,22 +1633,22 @@ struct EditLevelView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle("編輯等級")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     DoodleToolbarTextButton(text: "取消") { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("編輯等級")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     DoodleToolbarTextButton(text: "儲存", fill: theme.gold) { save() }
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
-            .tint(theme.ink)
+            .parentTint()
             .onAppear {
                 name = level.name
                 requiredStars = level.requiredStars
@@ -1685,8 +1699,8 @@ struct EditParentView: View {
                 Section {
                     DoodleFormCard(title: "家長名稱") {
                         TextField("名字", text: $name)
-                            .font(.doodleHandwrite(16))
-                            .foregroundStyle(theme.ink)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
                             .doodleFieldBox(fill: theme.paper)
                     }
                     .doodleListRow()
@@ -1696,15 +1710,15 @@ struct EditParentView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle("編輯家長")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     DoodleToolbarTextButton(text: "取消") { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("編輯家長")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     DoodleToolbarTextButton(text: "儲存", fill: theme.gold) {
@@ -1745,8 +1759,8 @@ struct EditChildView: View {
                 Section {
                     DoodleFormCard(title: "名字") {
                         TextField("小孩名字", text: $name)
-                            .font(.doodleHandwrite(16))
-                            .foregroundStyle(theme.ink)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
                             .doodleFieldBox(fill: theme.paper)
                     }
                     .doodleListRow()
@@ -1767,15 +1781,15 @@ struct EditChildView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle("編輯小孩")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     DoodleToolbarTextButton(text: "取消") { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("編輯小孩")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     DoodleToolbarTextButton(text: "儲存", fill: theme.gold) {
@@ -1792,7 +1806,7 @@ struct EditChildView: View {
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
-            .tint(theme.ink)
+            .parentTint()
             .onAppear {
                 name = child.name
                 selectedAvatar = child.avatarName
@@ -1817,8 +1831,8 @@ struct ChildBirthdayFormSection: View {
             DoodleFormCard(title: "生日") {
                 Toggle(isOn: $hasBirthDate) {
                     Text("設定出生年月日")
-                        .font(.doodleHandwrite(16))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleHandwrite(16))
+                        .parentInk()
                 }
                 .tint(theme.primary)
                 if hasBirthDate {
@@ -1828,8 +1842,8 @@ struct ChildBirthdayFormSection: View {
                         in: ...Date(),
                         displayedComponents: .date
                     )
-                    .font(.doodleHandwrite(16))
-                    .foregroundStyle(theme.ink)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
                     .tint(theme.primary)
                 }
             }
@@ -1858,8 +1872,8 @@ struct GenderPickerSection: View {
                     selection: $gender
                 )
                 Text("用於成長紀錄的 WHO 生長百分位比對。")
-                    .font(.doodleBody(13))
-                    .foregroundStyle(theme.inkSoft)
+                    .parentFont(.doodleBody(13))
+                    .parentInkSoft()
             }
             .doodleListRow()
         }
@@ -1890,8 +1904,8 @@ struct AddChildView: View {
                 Section {
                     DoodleFormCard(title: "名字") {
                         TextField("小孩名字", text: $name)
-                            .font(.doodleHandwrite(16))
-                            .foregroundStyle(theme.ink)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
                             .doodleFieldBox(fill: theme.paper)
                     }
                     .doodleListRow()
@@ -1912,15 +1926,15 @@ struct AddChildView: View {
             .background { DoodlePaperBackground() }
             .navigationTitle("新增小孩")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     DoodleToolbarTextButton(text: "取消") { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("新增小孩")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     DoodleToolbarTextButton(text: "新增", fill: theme.gold) {
@@ -1929,7 +1943,7 @@ struct AddChildView: View {
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
-            .tint(theme.ink)
+            .parentTint()
             .alert("儲存失敗", isPresented: Binding(
                 get: { saveError != nil },
                 set: { if !$0 { saveError = nil } }
@@ -1997,11 +2011,11 @@ struct TermsOfUseView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("使用條款")
-                            .font(.doodleTitle(26))
-                            .foregroundStyle(theme.ink)
+                            .parentFont(.doodleTitle(26))
+                            .parentInk()
                         Text("最後更新日期：2026 年 4 月")
-                            .font(.doodleBody(13))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleBody(13))
+                            .parentInkSoft()
                     }
 
                     VStack(alignment: .leading, spacing: 16) {
@@ -2040,12 +2054,12 @@ struct TermsOfUseView: View {
             }
             .background { DoodlePaperBackground() }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Text("使用條款")
-                        .font(.doodleTitle(20))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     DoodleToolbarTextButton(text: "完成", fill: theme.gold) { dismiss() }
@@ -2057,11 +2071,11 @@ struct TermsOfUseView: View {
     private func termsSection(title: String, body text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.doodleHeadline(17))
-                .foregroundStyle(theme.ink)
+                .parentFont(.doodleHeadline(17))
+                .parentInk()
             Text(text)
-                .font(.doodleBody(15))
-                .foregroundStyle(theme.ink.opacity(0.85))
+                .parentFont(.doodleBody(15))
+                .parentInk(0.85)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -2078,6 +2092,7 @@ struct VerifyDeletePINView: View {
     /// Subscribes this view to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.dismiss) private var dismiss
 
     @State private var pin = ""
@@ -2106,11 +2121,11 @@ struct VerifyDeletePINView: View {
 
                 VStack(spacing: 8) {
                     Text("確認家長身份")
-                        .font(.doodleTitle(24))
-                        .foregroundStyle(theme.ink)
+                        .parentFont(.doodleTitle(24))
+                        .parentInk()
                     Text("刪除所有家庭資料前，請再次輸入家長 PIN。")
-                        .font(.doodleBody(14))
-                        .foregroundStyle(theme.inkSoft)
+                        .parentFont(.doodleBody(14))
+                        .parentInkSoft()
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 32)
                 }
@@ -2118,9 +2133,11 @@ struct VerifyDeletePINView: View {
                 HStack(spacing: 16) {
                     ForEach(0..<4, id: \.self) { index in
                         Circle()
-                            .fill(index < pin.count ? Color.appDanger : theme.paper)
+                            .fill(index < pin.count
+                                  ? Color.appDanger
+                                  : (parentStyle == .classic ? ParentClassicColors.fieldFill : theme.paper))
                             .frame(width: 16, height: 16)
-                            .overlay(Circle().stroke(theme.ink, lineWidth: 2))
+                            .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
                     }
                 }
                 .padding(.vertical, 8)
@@ -2128,26 +2145,26 @@ struct VerifyDeletePINView: View {
                 if isPermanentlyLocked {
                     VStack(spacing: 4) {
                         Text("PIN 已鎖定")
-                            .font(.doodleHandwrite(16))
+                            .parentFont(.doodleHandwrite(16))
                             .foregroundStyle(Color.appDanger)
                         Text("請關閉後重新開啟以解鎖")
-                            .font(.doodleBody(13))
-                            .foregroundStyle(theme.inkSoft)
+                            .parentFont(.doodleBody(13))
+                            .parentInkSoft()
                     }
                 } else if let unlockAt = lockedUntil {
                     VStack(spacing: 4) {
                         Text("輸入錯誤次數過多")
-                            .font(.doodleHandwrite(16))
+                            .parentFont(.doodleHandwrite(16))
                             .foregroundStyle(Color.appDanger)
                         Text("請等待 \(cooldownSecondsLeft) 秒後重試")
-                            .font(.doodleBody(14))
+                            .parentFont(.doodleBody(14))
                             .foregroundStyle(Color.appDanger)
                             .monospacedDigit()
                     }
                     .onAppear { cooldownSecondsLeft = max(0, Int(unlockAt.timeIntervalSinceNow)) }
                 } else if showError {
                     Text("PIN 碼錯誤，請重試（剩餘嘗試：\(5 - attempts)）")
-                        .font(.doodleHandwrite(15))
+                        .parentFont(.doodleHandwrite(15))
                         .foregroundStyle(Color.appDanger)
                 }
 
@@ -2171,7 +2188,7 @@ struct VerifyDeletePINView: View {
             .padding()
             .background { DoodlePaperBackground() }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.paper, for: .navigationBar)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     DoodleToolbarTextButton(text: "取消") { dismiss() }
