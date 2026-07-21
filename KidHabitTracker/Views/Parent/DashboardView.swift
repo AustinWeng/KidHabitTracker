@@ -9,6 +9,11 @@ struct DashboardView: View {
     @Query(sort: \RewardRedemption.requestedAt, order: .reverse)
     private var allRedemptions: [RewardRedemption]
 
+    #if DEBUG
+    /// Drives the S4 smoke-test deep link ("-screenshotTab=growth").
+    @State private var screenshotPushGrowth = false
+    #endif
+
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }
     }
@@ -25,10 +30,25 @@ struct DashboardView: View {
         Array(allRedemptions.prefix(10))
     }
 
+    /// S2.2.1: true when the ModelContainer factory recorded a CloudKit init
+    /// failure and silently fell back to a local-only store — the one state
+    /// where the user thinks they're synced but aren't. Deliberate local
+    /// mode (simulator default, user-disabled toggle) writes no error key
+    /// and shows no banner.
+    private var cloudKitFellBack: Bool {
+        UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitInitErrorKey) != nil
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
+                    // CloudKit silently degraded to local-only — persistent
+                    // until the underlying init failure is resolved.
+                    if cloudKitFellBack {
+                        cloudKitFallbackBanner
+                    }
+
                     // Pending approvals banner
                     if !pendingApprovals.isEmpty {
                         pendingBanner
@@ -46,6 +66,9 @@ struct DashboardView: View {
 
                     // Weekly summary
                     weeklySummaryCard
+
+                    // Growth tracking (S3.4.1)
+                    growthCard
 
                     // Monthly history (with year+month picker)
                     monthlyHistoryCard
@@ -67,7 +90,37 @@ struct DashboardView: View {
                     }
                 }
             }
+            #if DEBUG
+            // S4 smoke-test hook (an extension of -screenshotMode):
+            // launching with "-screenshotTab=growth" lands directly on
+            // GrowthTrackingView, because `simctl` can screenshot but not
+            // tap. DEBUG-only launch argument — zero release impact.
+            .navigationDestination(isPresented: $screenshotPushGrowth) {
+                GrowthTrackingView()
+            }
+            .onAppear {
+                if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
+                   ProcessInfo.processInfo.arguments.contains("-screenshotTab=growth") {
+                    screenshotPushGrowth = true
+                }
+            }
+            #endif
         }
+    }
+
+    private var cloudKitFallbackBanner: some View {
+        Button {
+            // Settings tab hosts the iCloud diagnostics block.
+            appState.selectedParentTab = 4
+        } label: {
+            bannerContent(
+                icon: "icloud.slash.fill",
+                title: "iCloud 同步未啟用",
+                subtitle: "資料目前僅存在本機——點我看原因",
+                tint: Color.appDanger
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private var pendingBanner: some View {
@@ -165,6 +218,42 @@ struct DashboardView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+            }
+        }
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
+        )
+    }
+
+    /// S3.4.1: per-child latest measurement + height percentile chip; each
+    /// row links into GrowthTrackingView pre-selected on that child.
+    private var growthCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "chart.line.uptrend.xyaxis")
+                    .font(.title3)
+                    .foregroundStyle(Color.appSuccess)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Color.appSuccess.opacity(0.15)))
+                Text("成長紀錄")
+                    .font(.headline)
+                Spacer()
+            }
+            VStack(spacing: 10) {
+                ForEach(children, id: \.id) { child in
+                    NavigationLink {
+                        GrowthTrackingView(initialChild: child)
+                    } label: {
+                        GrowthDashboardRow(child: child)
+                    }
+                    .buttonStyle(.plain)
+                    if child.id != children.last?.id {
+                        Divider()
+                    }
+                }
             }
         }
         .padding()
@@ -302,6 +391,89 @@ struct DashboardView: View {
         return children.flatMap { $0.redemptions ?? [] }
             .filter { $0.status == .approved && $0.requestedAt >= weekAgo }
             .count
+    }
+}
+
+/// One child's line inside the dashboard growth card: latest height/weight,
+/// measurement date, and a WHO height-percentile chip (needs gender+birth).
+private struct GrowthDashboardRow: View {
+    let child: UserProfile
+
+    private var latestRecord: GrowthRecord? {
+        child.sortedGrowthRecords.last
+    }
+
+    private var latestHeight: GrowthRecord? {
+        child.sortedGrowthRecords.last(where: { $0.heightCm != nil })
+    }
+
+    private var latestWeight: GrowthRecord? {
+        child.sortedGrowthRecords.last(where: { $0.weightKg != nil })
+    }
+
+    private var heightPercentile: Double? {
+        guard let gender = child.genderEnum,
+              let birthDate = child.birthDate,
+              let record = latestHeight,
+              let height = record.heightCm,
+              let ageDays = record.ageDays(birthDate: birthDate)
+        else { return nil }
+        return GrowthStandardsService.percentile(
+            kind: .height, value: height, ageDays: ageDays, gender: gender
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AvatarView(
+                name: child.name, iconName: child.avatarName,
+                size: 32, showLabel: false, imageData: child.avatarImageData
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(child.name)
+                    .font(.subheadline)
+                    .fontWeight(.medium)
+                    .foregroundStyle(.primary)
+                subtitle
+            }
+            Spacer()
+            if let p = heightPercentile {
+                Text("身高 \(GrowthMath.percentileLabel(p))")
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.appPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.appPrimary.opacity(0.12)))
+            }
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    @ViewBuilder
+    private var subtitle: some View {
+        if latestRecord == nil {
+            Text("尚未有紀錄")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } else {
+            Text(measurementSummary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var measurementSummary: String {
+        var parts: [String] = []
+        if let h = latestHeight?.heightCm { parts.append(String(format: "%.1f cm", h)) }
+        if let w = latestWeight?.weightKg { parts.append(String(format: "%.1f kg", w)) }
+        let values = parts.joined(separator: "・")
+        if let date = latestRecord?.date {
+            return "\(values)（\(date.formatted(date: .abbreviated, time: .omitted))）"
+        }
+        return values
     }
 }
 

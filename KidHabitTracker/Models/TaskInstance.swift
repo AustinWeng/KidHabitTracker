@@ -13,6 +13,10 @@ final class TaskInstance {
     var rejectionReason: String?
     var pointsAwarded: Int = 0
     var createdAt: Date = Date()
+    /// Last local mutation time. Instances merge primarily on statusRank
+    /// (deeper progress wins); updatedAt breaks equal-rank ties. Bumped on
+    /// submit / review / expire.
+    var updatedAt: Date = Date()
 
     init(assignment: TaskAssignment, date: Date) {
         self.id = UUID()

@@ -9,6 +9,10 @@ struct ProfilePickerView: View {
     /// and avoids the blank-cover race seen when pairing `Bool` with `if let`
     /// inside the cover closure.
     @State private var pendingParent: ParentHandle?
+    /// S2.1.1: after joining a family the device must set its own parent PIN
+    /// (snapshots no longer carry one, so the family sits on the well-known
+    /// default until this sheet completes).
+    @State private var showForcedPINSetup = false
 
     private var children: [UserProfile] {
         (family.profiles ?? []).filter { $0.role == .child }
@@ -134,6 +138,23 @@ struct ProfilePickerView: View {
         .fullScreenCover(item: $pendingParent) { handle in
             PINEntryView(family: family, parent: handle.profile)
                 .environment(appState)
+        }
+        .sheet(isPresented: $showForcedPINSetup) {
+            ChangePINView(family: family, isForcedSetup: true) {
+                UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
+            }
+        }
+        .onAppear {
+            // Post-join forced PIN setup. The flag survives an app kill, so
+            // skipping the sheet by force-quitting just re-presents it here.
+            if UserDefaults.standard.bool(forKey: "needsPINSetupAfterJoin") {
+                if family.isUsingDefaultPIN {
+                    showForcedPINSetup = true
+                } else {
+                    // PIN already changed elsewhere — stale flag, clear it.
+                    UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
+                }
+            }
         }
     }
 }
@@ -401,19 +422,21 @@ struct OnboardingView: View {
                     .padding(.horizontal, 40)
 
                 HStack(spacing: 10) {
-                    TextField("輸入 6 位代碼", text: $joinCode)
+                    // 6–12 chars: new families get 10-char codes (S2.1.2),
+                    // pre-1.8 families keep their 6-char ones.
+                    TextField("輸入家庭代碼", text: $joinCode)
                         .textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.characters)
                         .onChange(of: joinCode) { _, v in
-                            joinCode      = String(v.uppercased().prefix(6))
+                            joinCode      = String(v.uppercased().prefix(CloudKitSyncService.familyCodeAcceptedLengths.upperBound))
                             foundSnapshot = nil
                             joinError     = nil
                         }
 
                     Button("查詢") { searchFamily() }
                         .buttonStyle(.borderedProminent)
-                        .disabled(joinCode.count < 6 || isSearching)
+                        .disabled(joinCode.count < CloudKitSyncService.familyCodeAcceptedLengths.lowerBound || isSearching)
                 }
                 .padding(.horizontal, 40)
             }
@@ -497,7 +520,7 @@ struct OnboardingView: View {
 
     private func searchFamily() {
         let code = joinCode.uppercased().trimmingCharacters(in: .whitespaces)
-        guard code.count == 6 else { return }
+        guard CloudKitSyncService.familyCodeAcceptedLengths.contains(code.count) else { return }
         isSearching   = true
         joinError     = nil
         foundSnapshot = nil
@@ -522,16 +545,12 @@ struct OnboardingView: View {
         let code  = joinCode.uppercased()
         let name  = joinParentName.trimmingCharacters(in: .whitespaces)
 
-        // 1. Create a bare Family. Inherit the existing PIN hash (+ salt)
-        //    from the snapshot so Join does NOT silently reset the parent PIN
-        //    to "0000" — otherwise anyone who discovers the 6-char family code
-        //    could gain parent-mode access. Fall back to "0000" only when the
-        //    snapshot came from a pre-1.5(4) client that didn't carry the PIN.
+        // 1. Create a bare Family. PRIVACY (S2.1.1): snapshots no longer
+        //    carry the parent PIN, so nothing is inherited here. The family
+        //    starts on the well-known default "0000" — and the flag below
+        //    forces this device straight into a "set your own parent PIN"
+        //    sheet, so the default never survives a join.
         let family = Family(name: snapshot.familyName, parentPIN: "0000")
-        if let hash = snapshot.parentPINHash, !hash.isEmpty {
-            family.parentPIN = hash
-            family.parentPINSalt = snapshot.parentPINSalt ?? ""
-        }
         modelContext.insert(family)
 
         // 2. Create the joining parent (they can change the PIN in Settings)
@@ -543,9 +562,12 @@ struct OnboardingView: View {
         )
         modelContext.insert(parent)
 
-        // 3. Populate with snapshot data (children, templates, rewards, levels)
+        // 3. Populate with snapshot data via the merge engine (v4). The
+        //    freshly-created family is empty, so this amounts to a straight
+        //    import — but going through merge keeps a single code path and
+        //    inherits its tombstone semantics.
         do {
-            try applyFamilySnapshot(snapshot, family: family, profiles: [], into: modelContext)
+            try SnapshotMergeService.mergeRemote(snapshot, into: family, context: modelContext)
         } catch {
             isJoining = false
             joinError = "套用家庭資料時發生錯誤，請重試"
@@ -556,11 +578,16 @@ struct OnboardingView: View {
         // 4. Persist family code so future syncs use the same shared record
         UserDefaults.standard.set(code, forKey: "familyCode")
 
+        // 5. Force a parent-PIN setup on first arrival at the profile picker
+        //    (S2.1.1) — cleared once a non-default PIN has been set.
+        UserDefaults.standard.set(true, forKey: "needsPINSetupAfterJoin")
+
         // Deliberately NO upload here: the snapshot we just applied came from
-        // the cloud, so an immediate syncNow carries no new information — and
-        // because it would be built from `[parent]` (zero children), LWW would
-        // overwrite the cloud record with an empty-children snapshot and wipe
-        // every child on the original parent's device.
+        // the cloud, so an immediate push carries no new information. The
+        // next sync() (cold start / scene-active / first mutation) runs the
+        // full read-merge-write pass, and because uploads are built from the
+        // merged store the 1.7 "empty-children snapshot wipes the family"
+        // bug class is gone.
 
         isJoining = false
         // ContentView will automatically navigate to ProfilePickerView

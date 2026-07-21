@@ -37,8 +37,15 @@ struct TaskSchedulerService {
                     // Keep one canonical instance; drop any extras that a
                     // cross-device race already created. Prefer keeping the
                     // one that has progressed furthest (approved > submitted > pending).
+                    // Equal rank → deterministic tie-break on id (B7): both
+                    // devices must converge on the SAME keeper, otherwise
+                    // each deletes the other's survivor and the duplicate
+                    // ping-pongs across syncs forever.
                     let canonical = existingInstances.max { a, b in
-                        statusRank(a.status) < statusRank(b.status)
+                        if a.status.mergeRank != b.status.mergeRank {
+                            return a.status.mergeRank < b.status.mergeRank
+                        }
+                        return a.id.uuidString < b.id.uuidString
                     }
                     for extra in existingInstances where extra !== canonical {
                         context.delete(extra)
@@ -59,17 +66,8 @@ struct TaskSchedulerService {
         }
     }
 
-    /// Priority order when de-duplicating same-day instances from a
-    /// cross-device race: higher rank wins.
-    private static func statusRank(_ s: TaskStatus) -> Int {
-        switch s {
-        case .approved:   return 4
-        case .partial:    return 3
-        case .submitted:  return 2
-        case .rejected, .expired: return 1
-        case .pending:    return 0
-        }
-    }
+    // Same-day de-dup priority lives on TaskStatus.mergeRank so the snapshot
+    // merge engine (SnapshotMergeService) and this scheduler share one truth.
 
     /// Self-healing pass run on launch, before `generateTodaysTasks`:
     /// - Assignments whose template was deleted (isActive == false) or is
@@ -100,6 +98,7 @@ struct TaskSchedulerService {
             for assignment in (profile.assignments ?? []) where assignment.isActive {
                 if assignment.template?.isActive != true {
                     assignment.isActive = false
+                    assignment.updatedAt = Date()
                     for instance in (assignment.instances ?? [])
                     where instance.status == .pending && instance.date.isSameDay(as: today) {
                         context.delete(instance)
@@ -154,6 +153,7 @@ struct TaskSchedulerService {
                 for instance in (assignment.instances ?? [])
                 where instance.status == .pending && instance.date < cutoff {
                     instance.status = .expired
+                    instance.updatedAt = Date()
                     changed = true
                 }
             }

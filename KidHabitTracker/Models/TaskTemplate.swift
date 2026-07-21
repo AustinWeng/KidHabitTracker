@@ -18,6 +18,11 @@ final class TaskTemplate {
     /// stay stable before the user ever reorders anything.
     var sortOrder: Int = 0
     var createdAt: Date = Date()
+    /// Last local mutation time — the arbiter for cross-device snapshot
+    /// merges (newer wins). Every write path must bump this; a missed bump
+    /// makes that edit lose to older remote data. Default keeps CloudKit
+    /// schema mirroring happy for pre-1.8 records.
+    var updatedAt: Date = Date()
 
     @Relationship(deleteRule: .cascade, inverse: \TaskAssignment.template)
     var assignments: [TaskAssignment]? = nil

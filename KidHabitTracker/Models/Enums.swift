@@ -5,6 +5,21 @@ enum UserRole: String, Codable, CaseIterable {
     case child
 }
 
+/// Child gender, used to pick the WHO growth-standard table (S3).
+/// `UserProfile.gender` stores the raw string (nil = 未設定) so an unknown
+/// future value degrades to "unset" instead of breaking model decode.
+enum Gender: String, Codable, CaseIterable {
+    case male
+    case female
+
+    var displayName: String {
+        switch self {
+        case .male: return "男生"
+        case .female: return "女生"
+        }
+    }
+}
+
 enum TaskCategory: String, Codable, CaseIterable {
     case academics  // 課業
     case chores     // 家事
@@ -72,6 +87,20 @@ enum TaskStatus: String, Codable {
     case rejected   // 已退回
     case partial    // 部分完成
     case expired    // 已過期（超過7天仍未提交）
+
+    /// Priority when two devices disagree about the same task instance
+    /// (same-day de-dup in TaskSchedulerService AND cross-device snapshot
+    /// merge in SnapshotMergeService): deeper progress wins.
+    /// approved > partial > submitted > rejected/expired > pending.
+    var mergeRank: Int {
+        switch self {
+        case .approved:   return 4
+        case .partial:    return 3
+        case .submitted:  return 2
+        case .rejected, .expired: return 1
+        case .pending:    return 0
+        }
+    }
 }
 
 enum RewardTier: String, Codable, CaseIterable {
@@ -122,6 +151,14 @@ enum RecurrenceRule: Equatable, Hashable {
     case custom([Int]) // 1=Sunday, 7=Saturday; used for "每週" weekly tasks
     case once(Date)    // one-time task on a specific calendar date
 
+    // MARK: Canonical day sets (single source of truth — S2.2.8)
+    // Everything that needs to know what 每天/平日/週末 mean (this enum's
+    // displayName/includesDay AND WeekdayPickerView's shortcut chips) refers
+    // to these three constants. 1 = Sunday … 7 = Saturday.
+    static let everydayDaySet: Set<Int> = [1, 2, 3, 4, 5, 6, 7]
+    static let weekdayDaySet:  Set<Int> = [2, 3, 4, 5, 6]
+    static let weekendDaySet:  Set<Int> = [1, 7]
+
     var displayName: String {
         switch self {
         case .daily: return "每天"
@@ -131,9 +168,9 @@ enum RecurrenceRule: Equatable, Hashable {
             // Recognize the canonical sets the weekday picker emits so the
             // list shows "平日" instead of the verbose "每週一、二、三、四、五".
             let daySet = Set(days)
-            if daySet == Set(1...7) { return "每天" }
-            if daySet == Set([2, 3, 4, 5, 6]) { return "平日" }
-            if daySet == Set([1, 7]) { return "週末" }
+            if daySet == Self.everydayDaySet { return "每天" }
+            if daySet == Self.weekdayDaySet { return "平日" }
+            if daySet == Self.weekendDaySet { return "週末" }
             let dayNames = ["日", "一", "二", "三", "四", "五", "六"]
             let selected = days.sorted().map { dayNames[$0 - 1] }.joined(separator: "、")
             return "每週\(selected)"
@@ -149,8 +186,8 @@ enum RecurrenceRule: Equatable, Hashable {
     func includesDay(_ weekday: Int) -> Bool {
         switch self {
         case .daily: return true
-        case .weekdays: return (2...6).contains(weekday)
-        case .weekends: return weekday == 1 || weekday == 7
+        case .weekdays: return Self.weekdayDaySet.contains(weekday)
+        case .weekends: return Self.weekendDaySet.contains(weekday)
         case .custom(let days): return days.contains(weekday)
         case .once: return false  // handled separately in TaskSchedulerService
         }
@@ -214,56 +251,7 @@ enum RecurrenceRule: Equatable, Hashable {
     }
 }
 
-enum LevelInfo: CaseIterable {
-    case seed, sprout, sapling, tree, forest
-
-    var displayName: String {
-        switch self {
-        case .seed: return "小種子"
-        case .sprout: return "小幼苗"
-        case .sapling: return "小樹"
-        case .tree: return "大樹"
-        case .forest: return "大森林"
-        }
-    }
-
-    var iconName: String {
-        switch self {
-        case .seed: return "leaf"
-        case .sprout: return "leaf.fill"
-        case .sapling: return "tree"
-        case .tree: return "tree.fill"
-        case .forest: return "tree.circle.fill"
-        }
-    }
-
-    var requiredStars: Int {
-        switch self {
-        case .seed: return 0
-        case .sprout: return 50
-        case .sapling: return 150
-        case .tree: return 400
-        case .forest: return 1000
-        }
-    }
-
-    static func level(forTotalStars stars: Int) -> LevelInfo {
-        if stars >= 1000 { return .forest }
-        if stars >= 400 { return .tree }
-        if stars >= 150 { return .sapling }
-        if stars >= 50 { return .sprout }
-        return .seed
-    }
-
-    static func progress(forTotalStars stars: Int) -> Double {
-        let current = level(forTotalStars: stars)
-        let allCases = LevelInfo.allCases
-        guard let currentIndex = allCases.firstIndex(of: current) else { return 0 }
-        let nextIndex = allCases.index(after: currentIndex)
-        guard nextIndex < allCases.endIndex else { return 1.0 }
-        let next = allCases[nextIndex]
-        let range = Double(next.requiredStars - current.requiredStars)
-        let progress = Double(stars - current.requiredStars) / range
-        return min(max(progress, 0), 1)
-    }
-}
+// NOTE (S2.2.7): the old hardcoded `LevelInfo` ladder enum was removed in
+// 1.8 — it had no remaining callers. All level names/thresholds/progress
+// come from the per-family `LevelDefinition` models (see
+// UserProfile.levelName / levelProgress and DataSeeder.ensureLevelDefinitions).

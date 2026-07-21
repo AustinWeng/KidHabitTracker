@@ -164,6 +164,7 @@ struct ApprovalQueueView: View {
         guard task.status == .submitted else { return }
         task.status = .approved
         task.reviewedAt = Date()
+        task.updatedAt = Date()
         if let child = task.assignment?.assignedTo {
             PointsService.awardPoints(for: task, child: child)
             if TaskSchedulerService.allTasksCompletedToday(for: child) {
@@ -171,9 +172,25 @@ struct ApprovalQueueView: View {
                 _ = PointsService.checkDailyBonus(for: child, family: families.first)
             }
         }
+        suppressDailyReminderIfEveryoneDone()
         NotificationService.notifyChildTaskReviewed(taskTitle: task.taskTitle, approved: true)
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
-        if let fam = families.first { CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles) }
+        if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
+    }
+
+    /// S2.2.5: once EVERY child's tasks for today are approved, today's
+    /// "還沒完成喔" reminder is pointless noise — withdraw it. Children with
+    /// no tasks scheduled today don't block the check.
+    private func suppressDailyReminderIfEveryoneDone() {
+        let children = allProfiles.filter { $0.role == .child }
+        guard !children.isEmpty else { return }
+        let everyoneDone = children.allSatisfy { child in
+            TaskSchedulerService.todaysTotalCount(for: child) == 0
+                || TaskSchedulerService.allTasksCompletedToday(for: child)
+        }
+        if everyoneDone {
+            NotificationService.suppressDailyReminderForToday(childNames: children.map(\.name))
+        }
     }
 
     private func rejectTask(_ task: TaskInstance) {
@@ -183,20 +200,22 @@ struct ApprovalQueueView: View {
         task.status = .rejected
         task.rejectionReason = rejectionReason.isEmpty ? nil : rejectionReason
         task.reviewedAt = Date()
+        task.updatedAt = Date()
         NotificationService.notifyChildTaskReviewed(taskTitle: task.taskTitle, approved: false)
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
-        if let fam = families.first { CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles) }
+        if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
     }
 
     private func partialApproveTask(_ task: TaskInstance) {
         guard task.status == .submitted else { return }
         task.status = .partial
         task.reviewedAt = Date()
+        task.updatedAt = Date()
         if let child = task.assignment?.assignedTo {
             PointsService.awardPoints(for: task, child: child, partial: true)
         }
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
-        if let fam = families.first { CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles) }
+        if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
     }
 }
 
