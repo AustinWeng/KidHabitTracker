@@ -75,11 +75,15 @@ struct MascotView: View {
         }
         .frame(width: size, height: size)
         .scaleEffect(breath)
+        // 呼吸動畫用「值綁定」而非 onAppear + withAnimation：
+        // withAnimation 是全域 transaction，會把同一幀的頁面首次佈局
+        // （navbar/tab bar 定位）一起捲進 2.8s 曲線 —— 進場內容慢慢飄移；
+        // 且每次重新 appear 都疊一層常駐動畫，切換越多越卡。
+        // 值綁定的動畫只作用在這顆星的 scaleEffect 上。
+        .animation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true), value: breath)
         .onAppear {
             guard breathing else { return }
-            withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true)) {
-                breath = 1.04
-            }
+            breath = 1.04
         }
     }
 

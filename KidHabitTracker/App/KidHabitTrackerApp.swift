@@ -149,7 +149,11 @@ struct ContentView: View {
                 ChildTabView()
             }
         }
-        .animation(.easeInOut, value: appState.currentProfile?.id)
+        // 這裡刻意「不」掛 .animation(value: currentProfile?.id)：
+        // 整樹隱式動畫會把剛插入頁面（ChildTabView→TodayView 等）的
+        // 首幀佈局一起動畫化 —— 進度卡等內容從 navbar/tab bar 尚未定位的
+        // 偏下位置「滑上來」，切換身分時整棵樹跟著動畫也造成卡頓。
+        // 移除後切換直接呈現最終佈局（TabView 切 tab 本來就是硬切，一致）。
         .alert("家庭已被刪除", isPresented: $showRemoteDeletedAlert) {
             Button("好", role: .cancel) {}
         } message: {

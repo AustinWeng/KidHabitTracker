@@ -58,10 +58,16 @@ struct TodayView: View {
         return Double(completedCount) / Double(totalCount)
     }
 
-    /// 全完成判定：今天有任務，且每一個都已提交或已核可。
-    /// 與 submitTask 首播慶祝的條件同源 —— 首播看得到煙火的狀態，
-    /// 點進度卡就能再看一次。
+    /// 全完成判定：今天有任務，且每一個都經家長核可（approved）。
+    /// 煙火大秀等「真正的 100%」—— 小孩提交完只是交卷，家長檢查完
+    /// 才慶祝。自動首播（autoCelebrateIfNeeded）與進度卡重播共用此判定。
     private var allTasksDone: Bool {
+        totalCount > 0 && todaysTasks.allSatisfy { $0.status == .approved }
+    }
+
+    /// 全部交卷判定：每一個任務都已提交或已核可（沒有還能動手做的）。
+    /// 用來在小孩交出最後一項時給溫和回饋（進度卡文案），不放煙火。
+    private var allSubmitted: Bool {
         totalCount > 0 && todaysTasks.allSatisfy { $0.status == .submitted || $0.status == .approved }
     }
 
@@ -144,8 +150,9 @@ struct TodayView: View {
                 #if DEBUG
                 // 慶祝動畫驗證鉤子（比照 -screenshotMode / -screenshotTab）：
                 // fireworks＝直接呈現全完成慶祝 overlay；fountain＝循環播放星星噴泉；
-                // complete＝今日任務全數改為已核可（不自動彈慶祝），
-                // 驗 100% 進度卡＋「點我再看煙火」提示的靜態樣式。
+                // complete＝今日任務全數改為已核可 —— 資料變成全 approved 後
+                // 會經 autoCelebrateIfNeeded 自動放一次煙火（同正式邏輯），
+                // dismiss 後可驗 100% 進度卡＋「點我再看煙火」提示。
                 let args = ProcessInfo.processInfo.arguments
                 if let arg = args.first(where: { $0.hasPrefix("-screenshotCelebration=") }) {
                     switch String(arg.dropFirst("-screenshotCelebration=".count)) {
@@ -156,6 +163,15 @@ struct TodayView: View {
                     }
                 }
                 #endif
+                // 進頁保底檢查：家長在別的畫面審完、或跨裝置 sync 已入庫時，
+                // 小孩切回今天頁就補放當日首播煙火。
+                autoCelebrateIfNeeded()
+            }
+            // 任務狀態變化（@Query reactive）→ 今日「變成」全 approved 的當下
+            // 自動放一次煙火。涵蓋：(a) 同機家長審完切回小孩端
+            // (b) 跨裝置 sync 拉到 approved 更新。
+            .onChange(of: allTasksDone) { _, isDone in
+                if isDone { autoCelebrateIfNeeded() }
             }
             .task(id: fountainLoopMode) {
                 // -screenshotCelebration=fountain：每 2.6s 重發一次噴泉便於截圖。
@@ -321,6 +337,9 @@ struct TodayView: View {
     private var progressMessage: String {
         if totalCount == 0 { return "今天沒有任務" }
         if completedCount == totalCount { return "今天太棒了！" }
+        // 全部交卷、還在等家長檢查：溫和告知（取代誤導的「還剩 N 個」），
+        // 也是提交最後一項當下的即時回饋（不彈窗、不放煙火）。
+        if allSubmitted { return "都交出去了！等家長檢查～" }
         if completedCount == 0 { return "加油，開始做任務吧！" }
         return "繼續加油，還剩 \(totalCount - completedCount) 個！"
     }
@@ -377,14 +396,34 @@ struct TodayView: View {
         let impact = UIImpactFeedbackGenerator(style: .medium)
         impact.impactOccurred()
 
-        // 星星噴泉入帳：多彩小星星從卡片噴出，半透明金星飛向星星數顯示
+        // 星星噴泉入帳：多彩小星星從卡片噴出，半透明金星飛向星星數顯示。
+        // 提交最後一項不再放煙火 —— 煙火留給家長審核完的「真正 100%」
+        // （autoCelebrateIfNeeded 自動觸發）；交完卷的溫和回饋由進度卡
+        // 文案「都交出去了！等家長檢查～」承接（progressMessage）。
         spawnFountain(for: task)
-
-        // Show celebration if all submitted/approved（與進度卡重播用同一判定）
-        if allTasksDone {
-            showCelebration = true
-        }
     }
+
+    /// 今日任務「變成」全 approved 時的自動首播煙火。
+    /// 每個小孩每天只自動放一次（UserDefaults 記當日日期防重複）；
+    /// 手動點 100% 進度卡重播（replayCelebration)不受此限制。
+    private func autoCelebrateIfNeeded() {
+        guard allTasksDone, let childId = child?.id else { return }
+        let key = "fireworksCelebratedDate-\(childId.uuidString)"
+        let today = Self.celebrationDayFormatter.string(from: Date())
+        guard UserDefaults.standard.string(forKey: key) != today else { return }
+        UserDefaults.standard.set(today, forKey: key)
+        showCelebration = true
+    }
+
+    /// 自動慶祝防重複用的「當日」簽名（per child 單一 key 存日期字串，
+    /// 不隨日子累積 key）。
+    private static let celebrationDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd"
+        f.calendar = Calendar.current
+        f.timeZone = .current
+        return f
+    }()
 
     #if DEBUG
     /// -screenshotCelebration=complete：把今日任務全部改為已核可

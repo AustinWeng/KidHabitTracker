@@ -88,10 +88,11 @@ struct ScatteredStars: View {
             }
         }
         .allowsHitTesting(false)
+        // 值綁定動畫（見 MascotView 同處註解）：避免 withAnimation
+        // transaction 污染同幀的頁面進場佈局、避免重複 appear 疊動畫。
+        .animation(.linear(duration: 18).repeatForever(autoreverses: false), value: slowSpin)
         .onAppear {
-            withAnimation(.linear(duration: 18).repeatForever(autoreverses: false)) {
-                slowSpin = 360
-            }
+            slowSpin = 360
         }
     }
 }
@@ -425,10 +426,10 @@ struct DashedStarRing: View {
             }
         }
         .rotationEffect(.degrees(spin))
+        // 值綁定動畫（見 MascotView 同處註解）。
+        .animation(.linear(duration: rotationPeriod).repeatForever(autoreverses: false), value: spin)
         .onAppear {
-            withAnimation(.linear(duration: rotationPeriod).repeatForever(autoreverses: false)) {
-                spin = 360
-            }
+            spin = 360
         }
     }
 }

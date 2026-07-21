@@ -49,10 +49,12 @@ struct FloatingDoodles: View {
             .offset(x: -130, y: 240)
         }
         .allowsHitTesting(false)
+        // 值綁定動畫（見 MascotView 同處註解）：linear 20s 的 withAnimation
+        // transaction 外溢時，會讓同幀進場的頁面內容以 20 秒龜速飄到定位
+        // —— 今天頁「進度卡從下方拉上去」的元兇之一。
+        .animation(.linear(duration: 20).repeatForever(autoreverses: false), value: slowSpin)
         .onAppear {
-            withAnimation(.linear(duration: 20).repeatForever(autoreverses: false)) {
-                slowSpin = 360
-            }
+            slowSpin = 360
         }
     }
 }
