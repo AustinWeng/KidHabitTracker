@@ -1,6 +1,9 @@
 import SwiftUI
 import SwiftData
 import CloudKit
+#if DEBUG
+import CoreData
+#endif
 
 @main
 struct KidHabitTrackerApp: App {
@@ -8,6 +11,67 @@ struct KidHabitTrackerApp: App {
     @State private var appState = AppState()
 
     static let iCloudContainerID = "iCloud.com.austinweng.KidHabitTracker"
+
+    init() {
+        #if DEBUG
+        // CloudKit development schema 初始化鉤子：
+        //   xcrun simctl launch <UDID> com.austinweng.KidHabitTracker -initializeCloudKitSchema
+        // 用 NSPersistentCloudKitContainer.initializeCloudKitSchema 把完整
+        // SwiftData schema（含新 model／新欄位）推上 CloudKit *development*
+        // 環境，供 Console「Deploy Schema Changes to Production」使用。
+        // 平常 app 在模擬器鎖 cloudKitDatabase: .none、真機又只在使用者操作到
+        // 的 model 上 just-in-time 建 schema，新 model 永遠到不了 development
+        // ——這個鉤子一次補齊。印出結果後直接結束程序，不進 UI。
+        if ProcessInfo.processInfo.arguments.contains("-initializeCloudKitSchema") {
+            Self.pushSchemaToCloudKitDevelopment()
+        }
+        #endif
+    }
+
+    #if DEBUG
+    private static func pushSchemaToCloudKitDevelopment() -> Never {
+        let modelTypes: [any PersistentModel.Type] = [
+            Family.self,
+            UserProfile.self,
+            TaskTemplate.self,
+            TaskAssignment.self,
+            TaskInstance.self,
+            Reward.self,
+            RewardRedemption.self,
+            StreakRecord.self,
+            Achievement.self,
+            LevelDefinition.self,
+            GrowthRecord.self,
+        ]
+        guard let mom = NSManagedObjectModel.makeManagedObjectModel(for: modelTypes) else {
+            print("❌ initializeCloudKitSchema: makeManagedObjectModel 失敗")
+            exit(1)
+        }
+        // 用暫存 store，絕不碰 app 正式資料庫。
+        let tmpStore = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CKSchemaInit-\(UUID().uuidString).sqlite")
+        let description = NSPersistentStoreDescription(url: tmpStore)
+        description.cloudKitContainerOptions =
+            NSPersistentCloudKitContainerOptions(containerIdentifier: iCloudContainerID)
+        let container = NSPersistentCloudKitContainer(
+            name: "KidHabitTracker", managedObjectModel: mom)
+        container.persistentStoreDescriptions = [description]
+        var loadError: Error?
+        container.loadPersistentStores { _, error in loadError = error }
+        if let loadError {
+            print("❌ initializeCloudKitSchema: loadPersistentStores 失敗: \(String(reflecting: loadError))")
+            exit(1)
+        }
+        do {
+            try container.initializeCloudKitSchema(options: [])
+            print("✅ initializeCloudKitSchema: 完整 schema 已推上 development 環境")
+            exit(0)
+        } catch {
+            print("❌ initializeCloudKitSchema 失敗: \(String(reflecting: error))")
+            exit(1)
+        }
+    }
+    #endif
 
     /// UserDefaults key the diagnostics UI reads to show the last init result.
     /// Written in a single place (the ModelContainer factory below) so it
