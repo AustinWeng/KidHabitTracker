@@ -1,14 +1,28 @@
 import CloudKit
+import SwiftData
 import UIKit
 import Observation
+import Security
 
 /// Synchronises family state across different Apple-ID accounts via the
-/// CloudKit **public** database.  Each family is identified by a 6-character
-/// code; records are stored as `FamilySync` records with id `"family-{code}"`.
+/// CloudKit **public** database.  Each family is identified by a short code
+/// (10 characters for families created on 1.8+, 6 for older ones — both stay
+/// valid); records are stored as `FamilySync` records with id `"family-{code}"`.
+///
+/// v4 protocol (1.8): every sync is **read-merge-write** —
+///   1. fetch the remote snapshot,
+///   2. merge it into the local store (SnapshotMergeService; silent, no
+///      alert, no logout),
+///   3. upload the merged result with a *conditional* save (server change
+///      tag). On `serverRecordChanged` the fresher server copy is fetched,
+///      re-merged and re-saved (bounded retries) — no more blind overwrite.
+/// Stale-clobber problems of the 1.7 last-writer-wins protocol disappear as
+/// soon as all family devices run 1.8+. A remaining 1.7 device still
+/// overwrites blindly (shipped behaviour we can't change); the next v4 sync
+/// on any 1.8 device restores whatever it clobbered, because the local store
+/// plus tombstones carry the full state.
 ///
 /// - All stored properties on `@Observable` must be mutated on the main actor.
-/// - `UIDevice.current.name` requires the main thread – safe here because the
-///   whole class is `@MainActor`.
 @Observable @MainActor
 final class CloudKitSyncService {
 
@@ -21,6 +35,10 @@ final class CloudKitSyncService {
     var isSyncing    = false
     var lastSyncTime: Date?
     var syncError:   String?
+    /// Set when the cloud record was written by a newer app version
+    /// (snapshot version > 4). We must neither apply nor overwrite it —
+    /// the UI should tell the user to update the app.
+    var syncBlockedNeedsUpgrade = false
 
     // MARK: - Private
 
@@ -36,65 +54,173 @@ final class CloudKitSyncService {
     }()
     private let recordType = "FamilySync"
 
+    /// Serialises sync passes. A sync() arriving while one is in flight sets
+    /// `followUpRequested` instead of racing; the in-flight pass reruns once
+    /// on completion so the newest mutation still gets pushed.
+    private var syncInFlight = false
+    private var followUpRequested = false
+    /// When the last sync pass *started* — used by the scene-active throttle.
+    private var lastSyncAttempt: Date?
+    /// Max conditional-save retries after `serverRecordChanged`.
+    private static let maxConflictRetries = 2
+
     private init() {}
 
-    /// Stable per-install device identifier.  Written once to UserDefaults.
-    /// Replaces `UIDevice.current.name`, which on iOS 16+ returns a generic
-    /// "iPhone" unless entitled — causing two devices to mistake each other's
-    /// uploads for their own and silently skip applying remote updates.
+    /// Stable per-install device identifier, persisted in the Keychain with
+    /// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` so it does NOT
+    /// migrate with device backups (a restored backup on a new device gets a
+    /// fresh id). Pre-1.8 installs stored it in UserDefaults; the first read
+    /// migrates that value into the Keychain and removes the old copy.
+    /// Keychain read/write failures fall back to UserDefaults — diagnostics
+    /// must never crash sync.
+    /// v4 note: no longer used as an apply-gate (read-merge-write is
+    /// idempotent against our own uploads) — written for diagnostics only.
     private var deviceIdentifier: String {
         let key = "syncDeviceId"
-        if let existing = UserDefaults.standard.string(forKey: key) { return existing }
+        if let fromKeychain = KeychainStore.string(for: key) { return fromKeychain }
+        if let legacy = UserDefaults.standard.string(forKey: key) {
+            if KeychainStore.set(legacy, for: key) {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            return legacy
+        }
         let newId = UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString
-        UserDefaults.standard.set(newId, forKey: key)
+        if !KeychainStore.set(newId, for: key) {
+            // Keychain unavailable — degrade to the pre-1.8 behaviour.
+            UserDefaults.standard.set(newId, forKey: key)
+        }
         return newId
     }
 
     // MARK: - Family Code
 
-    /// Returns a fresh random 6-character code (uppercase letters + digits,
+    /// Number of characters in newly generated family codes. 10 chars over a
+    /// 32-symbol alphabet ≈ 50 bits — far beyond online guessing range for a
+    /// public-DB record id (6-char legacy codes remain joinable).
+    static let familyCodeLength = 10
+    /// Codes accepted by the join flows: 6-char legacy through 12.
+    static let familyCodeAcceptedLengths = 6...12
+
+    /// Returns a fresh random family code (uppercase letters + digits,
     /// excluding visually ambiguous characters like O/0/I/1).
     func generateFamilyCode() -> String {
         let chars = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
-        return String((0..<6).compactMap { _ in chars.randomElement() })
+        return String((0..<Self.familyCodeLength).compactMap { _ in chars.randomElement() })
     }
 
-    // MARK: - Upload
+    // MARK: - Sync (v4 read-merge-write)
 
-    /// Encodes `snapshot` as JSON and writes it to the public database under
-    /// record id `"family-\(code)"`, overwriting any prior version.
+    /// Fire-and-forget sync entry point — call after every local mutation,
+    /// on cold start, and on scene-activation. Replaces the 1.7 `syncNow`
+    /// upload-only path.
     ///
-    /// Pre-checks the deletion tombstone so an in-flight `syncNow` from a
-    /// device that hasn't noticed the delete yet can't resurrect the family.
-    func upload(snapshot: FamilySnapshotData, code: String) async {
-        guard !code.isEmpty else { return }
-        // Race guard — deleteAllData clears familyCode before tearing down.
-        // If another view already started teardown, don't resurrect the family
-        // with a late snapshot upload.
-        guard UserDefaults.standard.string(forKey: "familyCode") == code else { return }
-        if await isRemotelyDeleted(code: code) {
-            // Tombstone exists — another parent has deleted this family.
-            // Don't overwrite, let the foreground delete-detection wipe us.
+    /// Short-circuits in App-Store-screenshot mode so simulator runs never
+    /// surface CloudKit CREATE/permission errors in marketing shots.
+    func sync(family: Family, profiles: [UserProfile], context: ModelContext) {
+        if ProcessInfo.processInfo.arguments.contains("-screenshotMode") {
+            syncError = nil
             return
         }
-        isSyncing  = true
-        syncError  = nil
+        let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
+        guard !code.isEmpty else { return }
+        guard !syncInFlight else {
+            // A pass is already running; make sure this mutation still gets
+            // pushed by rerunning once the current pass finishes.
+            followUpRequested = true
+            return
+        }
+        syncInFlight = true
+        lastSyncAttempt = Date()
+        Task {
+            defer { syncInFlight = false }
+            repeat {
+                followUpRequested = false
+                await performSync(family: family, profiles: profiles, context: context, code: code)
+            } while followUpRequested
+        }
+    }
+
+    /// Scene-activation variant: skipped entirely when a sync ran less than
+    /// `interval` seconds ago (spec: 60s throttle for foreground pokes).
+    func syncIfStale(family: Family, profiles: [UserProfile], context: ModelContext, interval: TimeInterval = 60) {
+        if let last = lastSyncAttempt, Date().timeIntervalSince(last) < interval { return }
+        sync(family: family, profiles: profiles, context: context)
+    }
+
+    private func performSync(family: Family, profiles: [UserProfile], context: ModelContext, code: String) async {
+        isSyncing = true
+        syncError = nil
         defer { isSyncing = false }
 
+        // Deletion tombstone gate — another parent wiped the family; never
+        // resurrect it with an upload. ContentView's foreground checks drive
+        // the actual local wipe + alert.
+        if await isRemotelyDeleted(code: code) { return }
+
         do {
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            let jsonData = try encoder.encode(snapshot)
-
+            // ---- 1. Fetch ------------------------------------------------
             let recordID = CKRecord.ID(recordName: "family-\(code)")
-            let record   = CKRecord(recordType: recordType, recordID: recordID)
-            record["familyCode"] = code as NSString
-            record["dataJSON"]   = jsonData as NSData
-            record["updatedAt"]  = Date() as NSDate
-            record["deviceName"] = deviceIdentifier as NSString
+            var serverRecord: CKRecord?
+            do {
+                serverRecord = try await publicDB.record(for: recordID)
+            } catch let ckError as CKError where ckError.code == .unknownItem {
+                serverRecord = nil   // brand-new family code — first upload below
+            }
 
-            try await saveOverwriting(record)
-            lastSyncTime = Date()
+            var attempt = 0
+            while true {
+                // ---- 2. Decode + version gate ----------------------------
+                if let record = serverRecord {
+                    guard let data = record["dataJSON"] as? Data else { throw SyncError.invalidData }
+                    let probe = try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data)
+                    if let probe, probe.version > FamilySnapshotData.currentVersion {
+                        // Written by a newer app — do NOT apply, do NOT upload
+                        // (uploading would destroy data fields we can't parse).
+                        syncBlockedNeedsUpgrade = true
+                        return
+                    }
+                    guard let remote = try? JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data) else {
+                        // Unparseable/corrupt payload of a version we should
+                        // understand: don't apply, and don't overwrite either —
+                        // keep it for diagnosis rather than destroy evidence.
+                        syncError = "雲端資料無法解析，已暫停同步（版本 \((try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data))?.version ?? -1)）"
+                        return
+                    }
+                    // ---- 3. Merge into local store (silent) --------------
+                    try SnapshotMergeService.mergeRemote(remote, into: family, context: context)
+                }
+                syncBlockedNeedsUpgrade = false
+
+                // ---- 4. Upload merged state (conditional save) -----------
+                // Re-export AFTER the merge so the upload carries the union.
+                let mergedSnapshot = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles)
+                let jsonData = try JSONEncoder.snapshotEncoder.encode(mergedSnapshot)
+
+                // Race guard — deleteAllData clears familyCode before tearing
+                // down; a late in-flight sync must not resurrect the family.
+                guard UserDefaults.standard.string(forKey: "familyCode") == code else { return }
+
+                let record = serverRecord ?? CKRecord(recordType: recordType, recordID: recordID)
+                record["familyCode"] = code as NSString
+                record["dataJSON"]   = jsonData as NSData
+                record["updatedAt"]  = Date() as NSDate
+                record["deviceName"] = deviceIdentifier as NSString
+
+                do {
+                    _ = try await publicDB.save(record)   // default policy: fails on stale change tag
+                    lastSyncTime = Date()
+                    return
+                } catch let ckError as CKError where ckError.code == .serverRecordChanged {
+                    // Someone uploaded between our fetch and save. Take their
+                    // copy, merge again, save again — bounded retries.
+                    attempt += 1
+                    guard attempt <= Self.maxConflictRetries, let fresher = ckError.serverRecord else {
+                        throw ckError
+                    }
+                    serverRecord = fresher
+                    continue
+                }
+            }
         } catch let ckError as CKError where ckError.code == .serverRejectedRequest {
             // CloudKit Production schema not yet deployed — developer action needed.
             syncError = "雲端服務設定中，請稍後再試或聯絡開發者"
@@ -103,63 +229,33 @@ final class CloudKitSyncService {
         }
     }
 
-    // MARK: - Fetch
+    /// Minimal decode used to detect snapshots from newer app versions
+    /// before attempting (and mis-attributing) a full decode failure.
+    private struct SnapshotVersionProbe: Codable {
+        let version: Int
+    }
+
+    // MARK: - Fetch (join flow)
 
     /// Fetches and decodes the snapshot stored under `code`.
-    /// Throws `SyncError.familyDeleted` if a deletion tombstone is present.
-    /// Throws `CKError` with code `.unknownItem` if no record exists yet.
+    /// Throws `SyncError.familyDeleted` if a deletion tombstone is present,
+    /// `SyncError.needsUpgrade` if the record was written by a newer app,
+    /// and `CKError.unknownItem` if no record exists yet.
     func fetchSnapshot(code: String) async throws -> FamilySnapshotData {
         if await isRemotelyDeleted(code: code) {
             throw SyncError.familyDeleted
         }
         let recordID = CKRecord.ID(recordName: "family-\(code)")
         let record   = try await publicDB.record(for: recordID)
-        return try decodeSnapshot(from: record)
+        guard let data = record["dataJSON"] as? Data else { throw SyncError.invalidData }
+        if let probe = try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data),
+           probe.version > FamilySnapshotData.currentVersion {
+            throw SyncError.needsUpgrade
+        }
+        return try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data)
     }
 
-    /// Fetches the snapshot for `code` but returns `nil` if the record was
-    /// last written by *this* device (avoids re-importing data we just uploaded).
-    /// Also returns `nil` if a deletion tombstone is present — the caller
-    /// should separately invoke `isRemotelyDeleted` to drive the local wipe.
-    func fetchIfUpdatedByOtherDevice(code: String) async -> FamilySnapshotData? {
-        guard !code.isEmpty else { return nil }
-        if await isRemotelyDeleted(code: code) {
-            return nil
-        }
-        do {
-            let recordID = CKRecord.ID(recordName: "family-\(code)")
-            let record   = try await publicDB.record(for: recordID)
-
-            if let deviceName = record["deviceName"] as? String,
-               deviceName == deviceIdentifier {
-                return nil   // we uploaded it – nothing new
-            }
-            return try decodeSnapshot(from: record)
-        } catch {
-            return nil
-        }
-    }
-
-    // MARK: - Convenience Sync
-
-    /// Builds a snapshot from `family`/`profiles`, reads the family code from
-    /// `UserDefaults`, and fires off an upload.  Call-sites don't have to
-    /// `await` because the upload runs in a detached Task.
-    ///
-    /// Short-circuits in App-Store-screenshot mode so simulator runs never
-    /// surface CloudKit CREATE/permission errors in marketing shots.
-    func syncNow(family: Family, profiles: [UserProfile]) {
-        if ProcessInfo.processInfo.arguments.contains("-screenshotMode") {
-            syncError = nil
-            return
-        }
-        let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
-        guard !code.isEmpty else { return }
-        let snapshot = FamilySnapshotData(from: family, profiles: profiles)
-        Task { await upload(snapshot: snapshot, code: code) }
-    }
-
-    // MARK: - Delete (tombstone)
+    // MARK: - Delete (family-level tombstone record)
 
     /// Account-deletion flow required by App Store Review Guideline 5.1.1(v).
     ///
@@ -171,10 +267,15 @@ final class CloudKitSyncService {
     /// intent of "delete the whole family, everywhere".
     ///
     /// Using a separate record id avoids the race where a concurrent
-    /// `upload()` from another device would otherwise overwrite the flag
+    /// upload from another device would otherwise overwrite the flag
     /// back into a live snapshot.
-    func markRemoteAsDeleted(code: String) async {
-        guard !code.isEmpty else { return }
+    ///
+    /// Returns `true` when both the tombstone upsert and the data-record
+    /// removal succeeded — the delete-all flow surfaces a retry alert on
+    /// `false` instead of silently swallowing a cloud failure (S2.1.3).
+    @discardableResult
+    func markRemoteAsDeleted(code: String) async -> Bool {
+        guard !code.isEmpty else { return true }
         isSyncing = true
         syncError = nil
         defer { isSyncing = false }
@@ -199,8 +300,10 @@ final class CloudKitSyncService {
             }
 
             lastSyncTime = Date()
+            return true
         } catch {
             syncError = "刪除雲端資料失敗：\(error.localizedDescription)"
+            return false
         }
     }
 
@@ -226,27 +329,31 @@ final class CloudKitSyncService {
     /// that cross-device image data, PIN hashes, and other personal info
     /// mirrored to CloudKit are actually deleted — not just removed locally.
     /// Must run AFTER `markRemoteAsDeleted` so the public tombstone is in place.
-    func wipePrivateZone() async {
+    ///
+    /// Called unconditionally by the delete-all flow (even when no family
+    /// code was ever shared) — `zoneNotFound` counts as success. Returns
+    /// `false` on real failures so the UI can offer retry (S2.1.3).
+    @discardableResult
+    func wipePrivateZone() async -> Bool {
         let privateDB = CKContainer(identifier: "iCloud.com.austinweng.KidHabitTracker")
             .privateCloudDatabase
         let zoneID = CKRecordZone.ID(zoneName: "com.apple.coredata.cloudkit.zone")
         do {
             _ = try await privateDB.deleteRecordZone(withID: zoneID)
+            return true
         } catch let ckError as CKError where ckError.code == .zoneNotFound {
-            // already gone — fine
+            return true   // already gone — fine
         } catch {
             syncError = "清除雲端私有區失敗：\(error.localizedDescription)"
+            return false
         }
     }
 
     // MARK: - Private Helpers
 
-    /// Saves the record using `savePolicy = .allKeys` so the server copy is
-    /// always overwritten even if the change-tags differ.
-    ///
-    /// Strategy: first try the simple async `save` (fast-path for brand-new
-    /// records).  When `serverRecordChanged` is returned the server copy
-    /// carries the authoritative change-tag; copy our fields onto it and retry.
+    /// Force-overwrite save — ONLY for the family-deletion sentinel record,
+    /// where clobbering is exactly the intent. Snapshot data uploads go
+    /// through the conditional-save path in `performSync` instead.
     private func saveOverwriting(_ record: CKRecord) async throws {
         do {
             _ = try await publicDB.save(record)
@@ -259,15 +366,57 @@ final class CloudKitSyncService {
         }
     }
 
-    private func decodeSnapshot(from record: CKRecord) throws -> FamilySnapshotData {
-        guard let data = record["dataJSON"] as? Data else { throw SyncError.invalidData }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(FamilySnapshotData.self, from: data)
-    }
-
     enum SyncError: Error {
         case invalidData
         case familyDeleted
+        case needsUpgrade
+    }
+}
+
+// MARK: - Keychain helper (device-scoped strings)
+
+/// Minimal generic-password store for small identifier strings. Every item
+/// is written with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, so it
+/// is readable during background sync after the first unlock but never
+/// migrates to another device via backup/restore (S2.2.2).
+/// All methods fail soft (nil / false) — callers keep a UserDefaults
+/// fallback so a broken Keychain can't take sync down.
+enum KeychainStore {
+    private static let service = "com.austinweng.KidHabitTracker"
+
+    private static func baseQuery(for key: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key
+        ]
+    }
+
+    static func string(for key: String) -> String? {
+        var query = baseQuery(for: key)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Upserts `value` under `key`. Returns `false` when the Keychain
+    /// rejects both the add and the update path.
+    @discardableResult
+    static func set(_ value: String, for key: String) -> Bool {
+        let data = Data(value.utf8)
+        var addQuery = baseQuery(for: key)
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        if addStatus == errSecSuccess { return true }
+        guard addStatus == errSecDuplicateItem else { return false }
+        let update: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        return SecItemUpdate(baseQuery(for: key) as CFDictionary, update as CFDictionary) == errSecSuccess
     }
 }

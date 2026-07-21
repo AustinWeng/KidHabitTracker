@@ -10,7 +10,10 @@ struct TaskSchedulerService {
         let weekday = today.weekday
 
         for profile in (family.profiles ?? []) where profile.role == .child {
-            for assignment in (profile.assignments ?? []) where assignment.isActive {
+            // Also require a live template: a deleted (isActive == false) or
+            // dangling (nil) template must not keep spawning instances.
+            for assignment in (profile.assignments ?? [])
+            where assignment.isActive && assignment.template?.isActive == true {
                 // Check recurrence rule.
                 // .once(Date) returns false from includesDay, so handle it separately.
                 if case .once(let targetDate) = assignment.recurrenceRule {
@@ -34,8 +37,15 @@ struct TaskSchedulerService {
                     // Keep one canonical instance; drop any extras that a
                     // cross-device race already created. Prefer keeping the
                     // one that has progressed furthest (approved > submitted > pending).
+                    // Equal rank → deterministic tie-break on id (B7): both
+                    // devices must converge on the SAME keeper, otherwise
+                    // each deletes the other's survivor and the duplicate
+                    // ping-pongs across syncs forever.
                     let canonical = existingInstances.max { a, b in
-                        statusRank(a.status) < statusRank(b.status)
+                        if a.status.mergeRank != b.status.mergeRank {
+                            return a.status.mergeRank < b.status.mergeRank
+                        }
+                        return a.id.uuidString < b.id.uuidString
                     }
                     for extra in existingInstances where extra !== canonical {
                         context.delete(extra)
@@ -56,15 +66,71 @@ struct TaskSchedulerService {
         }
     }
 
-    /// Priority order when de-duplicating same-day instances from a
-    /// cross-device race: higher rank wins.
-    private static func statusRank(_ s: TaskStatus) -> Int {
-        switch s {
-        case .approved:   return 4
-        case .partial:    return 3
-        case .submitted:  return 2
-        case .rejected, .expired: return 1
-        case .pending:    return 0
+    // Same-day de-dup priority lives on TaskStatus.mergeRank so the snapshot
+    // merge engine (SnapshotMergeService) and this scheduler share one truth.
+
+    /// Self-healing pass run on launch, before `generateTodaysTasks`:
+    /// - Assignments whose template was deleted (isActive == false) or is
+    ///   dangling (nil) get deactivated, and their **today + pending**
+    ///   instances are removed. Submitted/approved/partial instances are
+    ///   kept so pending reviews and history survive.
+    /// - Today's pending instances whose recurrence rule no longer includes
+    ///   today are removed, so schedule edits take effect the same day.
+    /// - Today's pending instances left behind by an already-deactivated
+    ///   assignment are removed (historic leftovers self-heal).
+    static func reconcileAssignments(in context: ModelContext, for family: Family) {
+        let today = Date().startOfDay
+        let weekday = today.weekday
+        var changed = false
+
+        for profile in (family.profiles ?? []) where profile.role == .child {
+            for assignment in (profile.assignments ?? []) where !assignment.isActive {
+                // Deactivated assignments (swipe-deleted before the cleanup
+                // shipped, or deactivated on another device) can leave a
+                // today+pending instance behind — the visibility filter only
+                // checks template.isActive, so sweep those up here too.
+                for instance in (assignment.instances ?? [])
+                where instance.status == .pending && instance.date.isSameDay(as: today) {
+                    context.delete(instance)
+                    changed = true
+                }
+            }
+            for assignment in (profile.assignments ?? []) where assignment.isActive {
+                if assignment.template?.isActive != true {
+                    assignment.isActive = false
+                    assignment.updatedAt = Date()
+                    for instance in (assignment.instances ?? [])
+                    where instance.status == .pending && instance.date.isSameDay(as: today) {
+                        context.delete(instance)
+                    }
+                    changed = true
+                    continue
+                }
+
+                // .once(Date) returns false from includesDay, so handle it
+                // separately (same convention as generateTodaysTasks).
+                let includesToday: Bool
+                if case .once(let targetDate) = assignment.recurrenceRule {
+                    includesToday = targetDate.isSameDay(as: today)
+                } else {
+                    includesToday = assignment.recurrenceRule.includesDay(weekday)
+                }
+                if !includesToday {
+                    for instance in (assignment.instances ?? [])
+                    where instance.status == .pending && instance.date.isSameDay(as: today) {
+                        context.delete(instance)
+                        changed = true
+                    }
+                }
+            }
+        }
+
+        if changed {
+            do {
+                try context.save()
+            } catch {
+                print("[TaskSchedulerService] Failed to save reconciled assignments: \(error)")
+            }
         }
     }
 
@@ -87,6 +153,7 @@ struct TaskSchedulerService {
                 for instance in (assignment.instances ?? [])
                 where instance.status == .pending && instance.date < cutoff {
                     instance.status = .expired
+                    instance.updatedAt = Date()
                     changed = true
                 }
             }
@@ -107,7 +174,18 @@ struct TaskSchedulerService {
         return (child.assignments ?? [])
             .flatMap { $0.instances ?? [] }
             .filter { $0.date.isSameDay(as: today) }
-            .sorted { ($0.assignment?.template?.category.rawValue ?? "") < ($1.assignment?.template?.category.rawValue ?? "") }
+            // Hide not-yet-started instances whose template was deleted;
+            // in-progress / finished ones stay visible for review & history.
+            .filter { !($0.status == .pending && $0.assignment?.template?.isActive != true) }
+            // Parent-defined order first (sortOrder), template age as tiebreak
+            // so untouched lists (all sortOrder == 0) keep a stable order.
+            .sorted {
+                let lhs = ($0.assignment?.template?.sortOrder ?? 0,
+                           $0.assignment?.template?.createdAt ?? Date.distantPast)
+                let rhs = ($1.assignment?.template?.sortOrder ?? 0,
+                           $1.assignment?.template?.createdAt ?? Date.distantPast)
+                return lhs < rhs
+            }
     }
 
     /// Count of completed tasks today for a child.

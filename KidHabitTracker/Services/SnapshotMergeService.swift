@@ -1,0 +1,1062 @@
+import Foundation
+import SwiftData
+
+// MARK: - Merge resolution (pure output of the merge engine)
+
+/// The complete decision set produced by `SnapshotMergeService.merge`.
+/// `merged` is the arbitrated target state — what the local store should
+/// converge to AND what gets uploaded. The id sets tell `apply` which
+/// *local* entities lost to a tombstone and must be retired/deleted.
+struct MergeResolution {
+    /// Arbitrated snapshot: upload this after applying.
+    var merged: FamilySnapshotData
+    /// True when local holds anything the remote snapshot lacks (an entity
+    /// or a tombstone the other side hasn't seen) — the caller should push
+    /// the merged result back up so the other device can converge.
+    var hasLocalOnlyContent: Bool
+    /// Local templates that lost to a tombstone → set isActive = false.
+    var deactivateTemplateIds: Set<UUID>
+    /// Local rewards that lost to a tombstone → set isActive = false.
+    var deactivateRewardIds: Set<UUID>
+    /// Local assignments that lost to a tombstone → set isActive = false.
+    var deactivateAssignmentIds: Set<UUID>
+    /// Local child profiles that lost to a tombstone → hard delete
+    /// (cascades assignments/instances/streak/achievements/redemptions).
+    var deleteProfileIds: Set<UUID>
+    /// Local level definitions that lost to a tombstone → hard delete.
+    var deleteLevelIds: Set<UUID>
+    /// Local growth records that lost to a tombstone → hard delete.
+    var deleteGrowthRecordIds: Set<UUID>
+}
+
+// MARK: - SnapshotMergeService
+
+/// The v4 sync engine: arbitrates two family snapshots field-by-field and
+/// converges the local SwiftData store onto the result.
+///
+/// Design constraints (hard requirements — see impl spec S1.2):
+/// * `merge(local:remote:)` is a **pure function** over DTOs: no
+///   CKContainer, no ModelContext, no UI. Unit tests construct two
+///   `FamilySnapshotData` values and assert on the returned resolution.
+/// * `apply` is the only part that touches SwiftData, and it executes the
+///   already-made decisions — it does not re-arbitrate.
+///
+/// Merge rules:
+/// 1. Entities align by id (fallback: title/name/order for pre-v4 snaps that
+///    lack ids); when both sides have one, the newer `updatedAt` wins
+///    (nil counts as .distantPast; ties keep local). One-sided entities are
+///    kept — unless a tombstone kills them.
+/// 2. Tombstones: an entity matching a tombstone with
+///    `deletedAt > entity.updatedAt` is deleted/retired. An entity edited
+///    *after* the tombstone survives ("deleted then re-created") and the
+///    tombstone is dropped. Both sides' tombstone lists are unioned.
+/// 3. Task instances merge by `TaskStatus.mergeRank` (deeper progress wins;
+///    equal rank → newer updatedAt). Local instances are NEVER deleted —
+///    history is sacred. Same-assignment same-day duplicates across devices
+///    converge via TaskSchedulerService.generateTodaysTasks de-dup.
+/// 4. Redemptions: a decided one (decidedAt != nil) beats an undecided one;
+///    both decided → newer updatedAt wins.
+/// 5. Child stars: the stars group (currentStars + totalStarsEarned)
+///    arbitrates on its own clock, starsUpdatedAt (bumped only by real star
+///    mutations — nil falls back to that side's profile updatedAt, then
+///    .distantPast; ties keep local); the winner takes the whole group.
+///    There is deliberately NO max() guard on totalStarsEarned: with a
+///    precise stars clock it could only undo legitimate deductions (e.g.
+///    revoking today's daily bonus). Profile fields (name/avatar/birthday/
+///    gender) keep arbitrating on profile updatedAt, so an avatar change
+///    can no longer clobber a fresh star award (B1/B2). Streak fields
+///    arbitrate on their own streakUpdatedAt, with longestStreak
+///    max-protected.
+/// 6. `hasLocalOnlyContent` reports whether local holds anything remote
+///    lacks, so callers can push the merge result back up.
+struct SnapshotMergeService {
+
+    private static let distantPast = Date.distantPast
+
+    // MARK: Pure merge
+
+    static func merge(local: FamilySnapshotData, remote: FamilySnapshotData) -> MergeResolution {
+        // -- Tombstones: union first; resurrections subtract later. --------
+        let unionTombstones = Tombstone.normalized(
+            (local.tombstones ?? []).map { Tombstone(id: $0.id, kind: $0.kind, deletedAt: $0.deletedAt) }
+            + (remote.tombstones ?? []).map { Tombstone(id: $0.id, kind: $0.kind, deletedAt: $0.deletedAt) }
+        )
+        var tombstonesByKey: [String: Tombstone] = [:]
+        for t in unionTombstones { tombstonesByKey["\(t.id.uuidString)|\(t.kind)"] = t }
+        var resurrectedKeys: Set<String> = []
+
+        var hasLocalOnly = false
+        // Local tombstones the remote hasn't seen are content too — the
+        // other device needs them to perform the delete.
+        let remoteTombstoneKeys = Set((remote.tombstones ?? []).map { "\($0.id.uuidString)|\($0.kind)" })
+        if (local.tombstones ?? []).contains(where: { !remoteTombstoneKeys.contains("\($0.id.uuidString)|\($0.kind)") }) {
+            hasLocalOnly = true
+        }
+
+        /// Returns nil when the entity survives; the matching tombstone when
+        /// it must die. Survivors edited after the tombstone resurrect and
+        /// erase it (rule 2).
+        func killingTombstone(id: UUID?, kind: Tombstone.Kind, updatedAt: Date?) -> Tombstone? {
+            guard let id else { return nil }
+            let key = "\(id.uuidString)|\(kind.rawValue)"
+            guard let tomb = tombstonesByKey[key] else { return nil }
+            if tomb.deletedAt > (updatedAt ?? distantPast) {
+                return tomb
+            }
+            // Entity is newer than its tombstone — revived; drop the marker.
+            resurrectedKeys.insert(key)
+            return nil
+        }
+
+        var deactivateTemplateIds: Set<UUID> = []
+        var deactivateRewardIds: Set<UUID> = []
+        var deactivateAssignmentIds: Set<UUID> = []
+        var deleteProfileIds: Set<UUID> = []
+        var deleteLevelIds: Set<UUID> = []
+        var deleteGrowthRecordIds: Set<UUID> = []
+
+        // -- Levels ---------------------------------------------------------
+        // v3 snapshots have no level ids; fall back to `order` so two devices
+        // that each seeded the default ladder don't end up with 10 tiers.
+        var mergedLevels: [FamilySnapshotData.LevelSnap] = []
+        do {
+            let pairing = pairEntities(
+                local: local.levelDefinitions, remote: remote.levelDefinitions,
+                idOf: { $0.id }, fallbackKeyOf: { "order:\($0.order)" }
+            )
+            for (l, r) in pairing.both {
+                let winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
+                let canonicalId = r.id ?? l.id ?? UUID()
+                let snap = FamilySnapshotData.LevelSnap(
+                    id: canonicalId, order: winner.order, name: winner.name,
+                    requiredStars: winner.requiredStars, iconName: winner.iconName,
+                    updatedAt: winner.updatedAt
+                )
+                if killingTombstone(id: canonicalId, kind: .level, updatedAt: winner.updatedAt) != nil {
+                    if let localId = l.id { deleteLevelIds.insert(localId) }
+                } else {
+                    mergedLevels.append(snap)
+                }
+            }
+            for r in pairing.remoteOnly {
+                if killingTombstone(id: r.id, kind: .level, updatedAt: r.updatedAt) != nil { continue }
+                mergedLevels.append(r)
+            }
+            for l in pairing.localOnly {
+                if killingTombstone(id: l.id, kind: .level, updatedAt: l.updatedAt) != nil {
+                    if let localId = l.id { deleteLevelIds.insert(localId) }
+                    continue
+                }
+                mergedLevels.append(l)
+                hasLocalOnly = true
+            }
+            mergedLevels.sort { $0.order < $1.order }
+        }
+
+        // -- Templates -------------------------------------------------------
+        // Fallback alignment by title covers (a) pre-v3 snaps without ids and
+        // (b) two devices that seeded identical built-in templates under
+        // different UUIDs (join-merge would otherwise duplicate 刷牙 etc).
+        // Canonical id prefers the remote side so every device converges on
+        // the cloud's identity.
+        var templateIdRemap: [UUID: UUID] = [:]   // local id → canonical id
+        var mergedTemplates: [FamilySnapshotData.TemplateSnap] = []
+        do {
+            let pairing = pairEntities(
+                local: local.taskTemplates, remote: remote.taskTemplates,
+                idOf: { $0.id }, fallbackKeyOf: { $0.title }
+            )
+            for (l, r) in pairing.both {
+                let winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
+                let canonicalId = r.id ?? l.id ?? UUID()
+                if let localId = l.id, localId != canonicalId { templateIdRemap[localId] = canonicalId }
+                let snap = FamilySnapshotData.TemplateSnap(
+                    id: canonicalId, title: winner.title, taskDescription: winner.taskDescription,
+                    iconName: winner.iconName, category: winner.category,
+                    difficulty: winner.difficulty, pointValue: winner.pointValue,
+                    requiresProof: winner.requiresProof, sortOrder: winner.sortOrder,
+                    updatedAt: winner.updatedAt
+                )
+                if killingTombstone(id: canonicalId, kind: .template, updatedAt: winner.updatedAt) != nil {
+                    if let localId = l.id { deactivateTemplateIds.insert(localId) }
+                } else {
+                    mergedTemplates.append(snap)
+                }
+            }
+            for r in pairing.remoteOnly {
+                if killingTombstone(id: r.id, kind: .template, updatedAt: r.updatedAt) != nil { continue }
+                mergedTemplates.append(r)
+            }
+            for l in pairing.localOnly {
+                if killingTombstone(id: l.id, kind: .template, updatedAt: l.updatedAt) != nil {
+                    if let localId = l.id { deactivateTemplateIds.insert(localId) }
+                    continue
+                }
+                mergedTemplates.append(l)
+                hasLocalOnly = true
+            }
+        }
+
+        // -- Rewards ----------------------------------------------------------
+        var rewardIdRemap: [UUID: UUID] = [:]
+        var mergedRewards: [FamilySnapshotData.RewardSnap] = []
+        do {
+            let pairing = pairEntities(
+                local: local.rewards, remote: remote.rewards,
+                idOf: { $0.id }, fallbackKeyOf: { $0.title }
+            )
+            for (l, r) in pairing.both {
+                let winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
+                let canonicalId = r.id ?? l.id ?? UUID()
+                if let localId = l.id, localId != canonicalId { rewardIdRemap[localId] = canonicalId }
+                let snap = FamilySnapshotData.RewardSnap(
+                    id: canonicalId, title: winner.title, iconName: winner.iconName,
+                    cost: winner.cost, tier: winner.tier,
+                    rewardDescription: winner.rewardDescription, sortOrder: winner.sortOrder,
+                    updatedAt: winner.updatedAt
+                )
+                if killingTombstone(id: canonicalId, kind: .reward, updatedAt: winner.updatedAt) != nil {
+                    if let localId = l.id { deactivateRewardIds.insert(localId) }
+                } else {
+                    mergedRewards.append(snap)
+                }
+            }
+            for r in pairing.remoteOnly {
+                if killingTombstone(id: r.id, kind: .reward, updatedAt: r.updatedAt) != nil { continue }
+                mergedRewards.append(r)
+            }
+            for l in pairing.localOnly {
+                if killingTombstone(id: l.id, kind: .reward, updatedAt: l.updatedAt) != nil {
+                    if let localId = l.id { deactivateRewardIds.insert(localId) }
+                    continue
+                }
+                mergedRewards.append(l)
+                hasLocalOnly = true
+            }
+        }
+
+        // -- Children (profiles + streak + nested assignments) ----------------
+        var childIdRemap: [UUID: UUID] = [:]
+        var assignmentIdRemap: [UUID: UUID] = [:]
+        var mergedChildren: [FamilySnapshotData.ChildSnap] = []
+        do {
+            let pairing = pairEntities(
+                local: local.children, remote: remote.children,
+                idOf: { $0.id }, fallbackKeyOf: { $0.name }
+            )
+            for (l, r) in pairing.both {
+                let canonicalId = r.id ?? l.id ?? UUID()
+                if let localId = l.id, localId != canonicalId { childIdRemap[localId] = canonicalId }
+                let merged = mergeChild(
+                    local: l, remote: r, canonicalId: canonicalId,
+                    templateIdRemap: templateIdRemap,
+                    assignmentIdRemap: &assignmentIdRemap,
+                    deactivateAssignmentIds: &deactivateAssignmentIds,
+                    deleteGrowthRecordIds: &deleteGrowthRecordIds,
+                    hasLocalOnly: &hasLocalOnly,
+                    killingTombstone: killingTombstone
+                )
+                if killingTombstone(id: canonicalId, kind: .profile, updatedAt: merged.updatedAt) != nil {
+                    if let localId = l.id { deleteProfileIds.insert(localId) }
+                } else {
+                    mergedChildren.append(merged)
+                }
+            }
+            for r in pairing.remoteOnly {
+                if killingTombstone(id: r.id, kind: .profile, updatedAt: r.updatedAt) != nil { continue }
+                // Still run assignment/growth tombstone checks inside the child.
+                let assignments = r.assignments.filter {
+                    killingTombstone(id: $0.id, kind: .assignment, updatedAt: $0.updatedAt) == nil
+                }
+                let growth = (r.growthRecords ?? []).filter {
+                    killingTombstone(id: $0.id, kind: .growth, updatedAt: $0.updatedAt) == nil
+                }
+                mergedChildren.append(
+                    replacingCollections(of: r, assignments: assignments, growthRecords: growth, id: r.id)
+                )
+            }
+            for l in pairing.localOnly {
+                if killingTombstone(id: l.id, kind: .profile, updatedAt: l.updatedAt) != nil {
+                    if let localId = l.id { deleteProfileIds.insert(localId) }
+                    continue
+                }
+                var assignments: [FamilySnapshotData.AssignmentSnap] = []
+                for a in l.assignments {
+                    if killingTombstone(id: a.id, kind: .assignment, updatedAt: a.updatedAt) != nil {
+                        if let aid = a.id { deactivateAssignmentIds.insert(aid) }
+                        continue
+                    }
+                    assignments.append(remapAssignment(a, templateIdRemap: templateIdRemap))
+                }
+                var growth: [FamilySnapshotData.GrowthSnap] = []
+                for g in (l.growthRecords ?? []) {
+                    if killingTombstone(id: g.id, kind: .growth, updatedAt: g.updatedAt) != nil {
+                        deleteGrowthRecordIds.insert(g.id)
+                        continue
+                    }
+                    growth.append(g)
+                }
+                mergedChildren.append(
+                    replacingCollections(of: l, assignments: assignments, growthRecords: growth, id: l.id)
+                )
+                hasLocalOnly = true
+            }
+        }
+
+        // -- Task instances (statusRank arbitration, never dropped) ----------
+        var mergedInstances: [FamilySnapshotData.InstanceSnap] = []
+        do {
+            let localInstances = (local.instances ?? []).map { remapInstance($0, assignmentIdRemap: assignmentIdRemap) }
+            let remoteInstances = remote.instances ?? []
+            let pairing = pairEntities(
+                local: localInstances, remote: remoteInstances,
+                idOf: { $0.id }, fallbackKeyOf: { _ in nil }
+            )
+            for (l, r) in pairing.both {
+                let lRank = (TaskStatus(rawValue: l.status) ?? .pending).mergeRank
+                let rRank = (TaskStatus(rawValue: r.status) ?? .pending).mergeRank
+                let winner: FamilySnapshotData.InstanceSnap
+                if lRank != rRank {
+                    winner = rRank > lRank ? r : l
+                } else {
+                    winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
+                }
+                mergedInstances.append(winner)
+            }
+            mergedInstances.append(contentsOf: pairing.remoteOnly)
+            if !pairing.localOnly.isEmpty { hasLocalOnly = true }
+            mergedInstances.append(contentsOf: pairing.localOnly)
+        }
+
+        // -- Redemptions (decided beats undecided) ---------------------------
+        var mergedRedemptions: [FamilySnapshotData.RedemptionSnap] = []
+        do {
+            let localRedemptions = (local.redemptions ?? []).map {
+                remapRedemption($0, childIdRemap: childIdRemap, rewardIdRemap: rewardIdRemap)
+            }
+            let pairing = pairEntities(
+                local: localRedemptions, remote: remote.redemptions ?? [],
+                idOf: { $0.id }, fallbackKeyOf: { _ in nil }
+            )
+            for (l, r) in pairing.both {
+                let winner: FamilySnapshotData.RedemptionSnap
+                switch (l.decidedAt, r.decidedAt) {
+                case (.some, .none): winner = l
+                case (.none, .some): winner = r
+                default:
+                    winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
+                }
+                mergedRedemptions.append(winner)
+            }
+            mergedRedemptions.append(contentsOf: pairing.remoteOnly)
+            if !pairing.localOnly.isEmpty { hasLocalOnly = true }
+            mergedRedemptions.append(contentsOf: pairing.localOnly)
+        }
+
+        // -- Achievements (append-only; de-dup by (child, badge)) ------------
+        var mergedAchievements: [FamilySnapshotData.AchievementSnap] = []
+        do {
+            let localAchievements = (local.achievements ?? []).map { snap in
+                FamilySnapshotData.AchievementSnap(
+                    id: snap.id,
+                    childId: snap.childId.map { childIdRemap[$0] ?? $0 },
+                    badgeId: snap.badgeId,
+                    earnedAt: snap.earnedAt
+                )
+            }
+            let remoteAchievements = remote.achievements ?? []
+            let remoteIds = Set(remoteAchievements.map(\.id))
+            var seenChildBadge: Set<String> = []
+            func childBadgeKey(_ a: FamilySnapshotData.AchievementSnap) -> String {
+                "\(a.childId?.uuidString ?? "-")|\(a.badgeId)"
+            }
+            // Earliest earnedAt first so the de-dup keeps the original award.
+            for a in (remoteAchievements + localAchievements).sorted(by: { $0.earnedAt < $1.earnedAt }) {
+                if seenChildBadge.contains(childBadgeKey(a)) { continue }
+                seenChildBadge.insert(childBadgeKey(a))
+                mergedAchievements.append(a)
+                if !remoteIds.contains(a.id) { hasLocalOnly = true }
+            }
+        }
+
+        // -- Final tombstone list: union − resurrected ------------------------
+        let finalTombstones = unionTombstones
+            .filter { !resurrectedKeys.contains("\($0.id.uuidString)|\($0.kind)") }
+            .map { FamilySnapshotData.TombstoneSnap(id: $0.id, kind: $0.kind, deletedAt: $0.deletedAt) }
+
+        // Family-level scalars: name follows the pre-v4 convention (remote
+        // wins when non-empty — there is no rename UI today, so no arbiter
+        // field exists). The parent PIN is not part of the wire format at
+        // all since S2.1.1 — each device keeps its own local PIN.
+        let familyName = remote.familyName.isEmpty ? local.familyName : remote.familyName
+
+        let merged = FamilySnapshotData(
+            version: FamilySnapshotData.currentVersion,
+            exportedAt: Date(),
+            familyName: familyName,
+            levelDefinitions: mergedLevels,
+            taskTemplates: mergedTemplates,
+            rewards: mergedRewards,
+            children: mergedChildren,
+            tombstones: finalTombstones,
+            instances: mergedInstances,
+            redemptions: mergedRedemptions,
+            achievements: mergedAchievements
+        )
+
+        return MergeResolution(
+            merged: merged,
+            hasLocalOnlyContent: hasLocalOnly,
+            deactivateTemplateIds: deactivateTemplateIds,
+            deactivateRewardIds: deactivateRewardIds,
+            deactivateAssignmentIds: deactivateAssignmentIds,
+            deleteProfileIds: deleteProfileIds,
+            deleteLevelIds: deleteLevelIds,
+            deleteGrowthRecordIds: deleteGrowthRecordIds
+        )
+    }
+
+    // MARK: Child sub-merge
+
+    private static func mergeChild(
+        local l: FamilySnapshotData.ChildSnap,
+        remote r: FamilySnapshotData.ChildSnap,
+        canonicalId: UUID,
+        templateIdRemap: [UUID: UUID],
+        assignmentIdRemap: inout [UUID: UUID],
+        deactivateAssignmentIds: inout Set<UUID>,
+        deleteGrowthRecordIds: inout Set<UUID>,
+        hasLocalOnly: inout Bool,
+        killingTombstone: (UUID?, Tombstone.Kind, Date?) -> Tombstone?
+    ) -> FamilySnapshotData.ChildSnap {
+        // Profile group (name/avatar/birthday/gender): newer updatedAt wins
+        // the group (rule 5).
+        let remoteProfileWins = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast)
+        let profileWinner = remoteProfileWins ? r : l
+        let profileLoser = remoteProfileWins ? l : r
+        // Stars group (currentStars + totalStarsEarned) arbitrates on its own
+        // clock (B1): starsUpdatedAt is bumped only by real star mutations,
+        // so an avatar/birthday edit (which bumps profile updatedAt) can't
+        // steal the stars group. nil falls back to that side's profile
+        // updatedAt (pre-1.8 semantics), then .distantPast; tie keeps local.
+        // The winner takes the WHOLE group — no max() on totalStarsEarned
+        // (B2): with a precise clock, max() could only resurrect stars a
+        // legitimate deduction (daily-bonus revoke) already removed.
+        let lStarsClock = l.starsUpdatedAt ?? l.updatedAt ?? distantPast
+        let rStarsClock = r.starsUpdatedAt ?? r.updatedAt ?? distantPast
+        let starsWinner = rStarsClock > lStarsClock ? r : l
+        // Streak group arbitrates on its own clock.
+        let streakWinner = (r.streakUpdatedAt ?? distantPast) > (l.streakUpdatedAt ?? distantPast) ? r : l
+        let longest = max(l.longestStreak, r.longestStreak)
+
+        // Assignments pair by id, then by canonical template reference.
+        let localAssignments = l.assignments.map { remapAssignment($0, templateIdRemap: templateIdRemap) }
+        let pairing = pairEntities(
+            local: localAssignments, remote: r.assignments,
+            idOf: { $0.id },
+            fallbackKeyOf: { $0.templateId?.uuidString ?? "title:\($0.templateTitle)" }
+        )
+        var mergedAssignments: [FamilySnapshotData.AssignmentSnap] = []
+        for (la, ra) in pairing.both {
+            let winner = (ra.updatedAt ?? distantPast) > (la.updatedAt ?? distantPast) ? ra : la
+            let canonicalAid = ra.id ?? la.id ?? UUID()
+            if let localAid = la.id, localAid != canonicalAid { assignmentIdRemap[localAid] = canonicalAid }
+            let snap = FamilySnapshotData.AssignmentSnap(
+                id: canonicalAid, templateId: winner.templateId,
+                templateTitle: winner.templateTitle,
+                recurrenceRule: winner.recurrenceRule,
+                isActive: winner.isActive, updatedAt: winner.updatedAt
+            )
+            if killingTombstone(canonicalAid, .assignment, winner.updatedAt) != nil {
+                if let localAid = la.id { deactivateAssignmentIds.insert(localAid) }
+            } else {
+                mergedAssignments.append(snap)
+            }
+        }
+        for ra in pairing.remoteOnly {
+            if killingTombstone(ra.id, .assignment, ra.updatedAt) != nil { continue }
+            mergedAssignments.append(ra)
+        }
+        for la in pairing.localOnly {
+            if killingTombstone(la.id, .assignment, la.updatedAt) != nil {
+                if let aid = la.id { deactivateAssignmentIds.insert(aid) }
+                continue
+            }
+            mergedAssignments.append(la)
+            hasLocalOnly = true
+        }
+
+        // Growth records: standard-entity rules — pair strictly by id (a
+        // measurement has no natural identity beyond it), newer updatedAt
+        // wins, tombstone kind .growth arbitrates deletion vs revival.
+        let growthPairing = pairEntities(
+            local: l.growthRecords ?? [], remote: r.growthRecords ?? [],
+            idOf: { $0.id }, fallbackKeyOf: { _ in nil }
+        )
+        var mergedGrowth: [FamilySnapshotData.GrowthSnap] = []
+        for (lg, rg) in growthPairing.both {
+            let winner = (rg.updatedAt ?? distantPast) > (lg.updatedAt ?? distantPast) ? rg : lg
+            if killingTombstone(winner.id, .growth, winner.updatedAt) != nil {
+                deleteGrowthRecordIds.insert(lg.id)
+            } else {
+                mergedGrowth.append(winner)
+            }
+        }
+        for rg in growthPairing.remoteOnly {
+            if killingTombstone(rg.id, .growth, rg.updatedAt) != nil { continue }
+            mergedGrowth.append(rg)
+        }
+        for lg in growthPairing.localOnly {
+            if killingTombstone(lg.id, .growth, lg.updatedAt) != nil {
+                deleteGrowthRecordIds.insert(lg.id)
+                continue
+            }
+            mergedGrowth.append(lg)
+            hasLocalOnly = true
+        }
+        mergedGrowth.sort { $0.date < $1.date }
+
+        return FamilySnapshotData.ChildSnap(
+            id: canonicalId,
+            name: profileWinner.name,
+            avatarName: profileWinner.avatarName,
+            currentStars: starsWinner.currentStars,
+            totalStarsEarned: starsWinner.totalStarsEarned,
+            currentStreak: streakWinner.currentStreak,
+            longestStreak: longest,
+            assignments: mergedAssignments,
+            updatedAt: profileWinner.updatedAt,
+            streakUpdatedAt: streakWinner.streakUpdatedAt,
+            starsUpdatedAt: starsWinner.starsUpdatedAt,
+            lastCompletedDate: streakWinner.lastCompletedDate,
+            lastDailyBonusDate: streakWinner.lastDailyBonusDate,
+            lastDailyBonusAmount: streakWinner.lastDailyBonusAmount,
+            bonusHistory: streakWinner.bonusHistory,
+            // birthDate/gender coalesce across the group winner deliberately:
+            // pre-S3 snapshots (v2/v3 and 1.8-S1-era v4) always carry nil
+            // here, and a nil from a stale/old device must not erase a value
+            // the other device has set. Trade-off: "clearing" gender/birth
+            // doesn't propagate across devices — accepted (rare operation,
+            // protection from old clients matters more).
+            birthDate: profileWinner.birthDate ?? profileLoser.birthDate,
+            gender: profileWinner.gender ?? profileLoser.gender,
+            growthRecords: mergedGrowth
+        )
+    }
+
+    // MARK: Remap helpers (local ids → canonical ids)
+
+    private static func remapAssignment(
+        _ a: FamilySnapshotData.AssignmentSnap, templateIdRemap: [UUID: UUID]
+    ) -> FamilySnapshotData.AssignmentSnap {
+        guard let tid = a.templateId, let mapped = templateIdRemap[tid] else { return a }
+        return FamilySnapshotData.AssignmentSnap(
+            id: a.id, templateId: mapped, templateTitle: a.templateTitle,
+            recurrenceRule: a.recurrenceRule, isActive: a.isActive, updatedAt: a.updatedAt
+        )
+    }
+
+    private static func remapInstance(
+        _ i: FamilySnapshotData.InstanceSnap, assignmentIdRemap: [UUID: UUID]
+    ) -> FamilySnapshotData.InstanceSnap {
+        guard let aid = i.assignmentId, let mapped = assignmentIdRemap[aid] else { return i }
+        return FamilySnapshotData.InstanceSnap(
+            id: i.id, assignmentId: mapped, date: i.date, status: i.status,
+            pointsAwarded: i.pointsAwarded, submittedAt: i.submittedAt,
+            reviewedAt: i.reviewedAt, updatedAt: i.updatedAt
+        )
+    }
+
+    private static func remapRedemption(
+        _ r: FamilySnapshotData.RedemptionSnap,
+        childIdRemap: [UUID: UUID], rewardIdRemap: [UUID: UUID]
+    ) -> FamilySnapshotData.RedemptionSnap {
+        FamilySnapshotData.RedemptionSnap(
+            id: r.id,
+            childId: r.childId.map { childIdRemap[$0] ?? $0 },
+            rewardId: r.rewardId.map { rewardIdRemap[$0] ?? $0 },
+            rewardTitle: r.rewardTitle,
+            pointsSpent: r.pointsSpent, status: r.status,
+            requestedAt: r.requestedAt, decidedAt: r.decidedAt, updatedAt: r.updatedAt
+        )
+    }
+
+    private static func replacingCollections(
+        of child: FamilySnapshotData.ChildSnap,
+        assignments: [FamilySnapshotData.AssignmentSnap],
+        growthRecords: [FamilySnapshotData.GrowthSnap],
+        id: UUID?
+    ) -> FamilySnapshotData.ChildSnap {
+        FamilySnapshotData.ChildSnap(
+            id: id, name: child.name, avatarName: child.avatarName,
+            currentStars: child.currentStars, totalStarsEarned: child.totalStarsEarned,
+            currentStreak: child.currentStreak, longestStreak: child.longestStreak,
+            assignments: assignments,
+            updatedAt: child.updatedAt, streakUpdatedAt: child.streakUpdatedAt,
+            starsUpdatedAt: child.starsUpdatedAt,
+            lastCompletedDate: child.lastCompletedDate,
+            lastDailyBonusDate: child.lastDailyBonusDate,
+            lastDailyBonusAmount: child.lastDailyBonusAmount,
+            bonusHistory: child.bonusHistory, birthDate: child.birthDate,
+            gender: child.gender, growthRecords: growthRecords
+        )
+    }
+
+    // MARK: Generic two-pass pairing (id first, then fallback key)
+
+    private static func pairEntities<S>(
+        local: [S], remote: [S],
+        idOf: (S) -> UUID?, fallbackKeyOf: (S) -> String?
+    ) -> (both: [(local: S, remote: S)], localOnly: [S], remoteOnly: [S]) {
+        var localUsed = [Bool](repeating: false, count: local.count)
+        var remoteUsed = [Bool](repeating: false, count: remote.count)
+        var both: [(local: S, remote: S)] = []
+
+        // Pass 1: exact id match.
+        var remoteIndexById: [UUID: Int] = [:]
+        for (i, r) in remote.enumerated() {
+            if let id = idOf(r), remoteIndexById[id] == nil { remoteIndexById[id] = i }
+        }
+        for (li, l) in local.enumerated() {
+            guard let id = idOf(l), let ri = remoteIndexById[id], !remoteUsed[ri] else { continue }
+            localUsed[li] = true
+            remoteUsed[ri] = true
+            both.append((l, remote[ri]))
+        }
+
+        // Pass 2: fallback key (title/name/order/template-ref) for the rest —
+        // one-to-one in encounter order.
+        var remoteIndexByKey: [String: [Int]] = [:]
+        for (i, r) in remote.enumerated() where !remoteUsed[i] {
+            if let key = fallbackKeyOf(r) { remoteIndexByKey[key, default: []].append(i) }
+        }
+        for (li, l) in local.enumerated() where !localUsed[li] {
+            guard let key = fallbackKeyOf(l), var queue = remoteIndexByKey[key] else { continue }
+            while let ri = queue.first {
+                queue.removeFirst()
+                if !remoteUsed[ri] {
+                    localUsed[li] = true
+                    remoteUsed[ri] = true
+                    both.append((l, remote[ri]))
+                    break
+                }
+            }
+            remoteIndexByKey[key] = queue
+        }
+
+        let localOnly = local.indices.filter { !localUsed[$0] }.map { local[$0] }
+        let remoteOnly = remote.indices.filter { !remoteUsed[$0] }.map { remote[$0] }
+        return (both, localOnly, remoteOnly)
+    }
+}
+
+// MARK: - Apply (resolution → SwiftData)
+
+extension SnapshotMergeService {
+
+    /// Convenience entry: exports the family's current local state, merges
+    /// `remote` into it, applies the resolution to the store, and reports
+    /// whether local held content the remote lacked (callers use this to
+    /// decide on pushing the merged state back up).
+    ///
+    /// Unit tests target the pure `merge(local:remote:)` directly — this
+    /// wrapper only adds the export/apply plumbing.
+    @MainActor
+    @discardableResult
+    static func mergeRemote(
+        _ remote: FamilySnapshotData,
+        into family: Family,
+        context: ModelContext
+    ) throws -> Bool {
+        let profiles = family.profiles ?? []
+        let localSnapshot = FamilySnapshotData(from: family, profiles: profiles)
+        let resolution = merge(local: localSnapshot, remote: remote)
+        try apply(resolution, to: family, context: context)
+        return resolution.hasLocalOnlyContent
+    }
+
+    /// Converges the local store onto `resolution.merged`. Never deletes a
+    /// TaskInstance; deletions of other kinds happen only for entities the
+    /// merge explicitly sentenced (tombstone arbitration).
+    @MainActor
+    static func apply(
+        _ resolution: MergeResolution,
+        to family: Family,
+        context: ModelContext
+    ) throws {
+        let merged = resolution.merged
+
+        if !merged.familyName.isEmpty {
+            family.name = merged.familyName
+        }
+        // NOTE: the parent PIN is deliberately never applied from a snapshot
+        // (and since S2.1.1 the wire format doesn't even carry it — PIN
+        // fields in old v2/v3 snapshots are dropped at decode).
+
+        family.setTombstones((merged.tombstones ?? []).map {
+            Tombstone(id: $0.id, kind: $0.kind, deletedAt: $0.deletedAt)
+        })
+
+        // ---- Levels ------------------------------------------------------
+        var localLevels = family.levelDefinitions ?? []
+        for id in resolution.deleteLevelIds {
+            if let victim = localLevels.first(where: { $0.id == id }) {
+                context.delete(victim)
+                localLevels.removeAll { $0 === victim }
+            }
+        }
+        do {
+            let claimedIds = Set(merged.levelDefinitions.compactMap(\.id))
+            var claimed = Set<ObjectIdentifier>()
+            for snap in merged.levelDefinitions {
+                let target = localLevels.first(where: { snap.id != nil && $0.id == snap.id })
+                    ?? localLevels.first(where: {
+                        !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id) && $0.order == snap.order
+                    })
+                let level: LevelDefinition
+                if let target {
+                    level = target
+                } else {
+                    level = LevelDefinition(
+                        family: family, order: snap.order, name: snap.name,
+                        requiredStars: snap.requiredStars, iconName: snap.iconName
+                    )
+                    context.insert(level)
+                    localLevels.append(level)
+                }
+                claimed.insert(ObjectIdentifier(level))
+                if let id = snap.id { level.id = id }
+                level.order = snap.order
+                level.name = snap.name
+                level.requiredStars = snap.requiredStars
+                level.iconName = snap.iconName
+                level.updatedAt = snap.updatedAt ?? .distantPast
+            }
+        }
+
+        // ---- Templates -----------------------------------------------------
+        var localTemplates = family.taskTemplates ?? []
+        for id in resolution.deactivateTemplateIds {
+            if let victim = localTemplates.first(where: { $0.id == id }) {
+                victim.isActive = false
+            }
+        }
+        var templatesById: [UUID: TaskTemplate] = [:]
+        do {
+            let claimedIds = Set(merged.taskTemplates.compactMap(\.id))
+            var claimed = Set<ObjectIdentifier>()
+            for snap in merged.taskTemplates {
+                let target = localTemplates.first(where: { snap.id != nil && $0.id == snap.id })
+                    ?? localTemplates.first(where: {
+                        !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id) && $0.title == snap.title
+                    })
+                let template: TaskTemplate
+                if let target {
+                    template = target
+                } else {
+                    template = TaskTemplate(
+                        family: family, title: snap.title,
+                        taskDescription: snap.taskDescription, iconName: snap.iconName,
+                        category: TaskCategory(rawValue: snap.category) ?? .chores,
+                        difficulty: Difficulty(rawValue: snap.difficulty) ?? .easy,
+                        requiresProof: snap.requiresProof,
+                        sortOrder: snap.sortOrder ?? 0
+                    )
+                    context.insert(template)
+                    localTemplates.append(template)
+                }
+                claimed.insert(ObjectIdentifier(template))
+                if let id = snap.id { template.id = id }
+                template.title = snap.title
+                template.taskDescription = snap.taskDescription
+                template.iconName = snap.iconName
+                template.category = TaskCategory(rawValue: snap.category) ?? .chores
+                template.difficulty = Difficulty(rawValue: snap.difficulty) ?? .easy
+                template.pointValue = snap.pointValue
+                template.requiresProof = snap.requiresProof
+                template.sortOrder = snap.sortOrder ?? 0
+                template.isActive = true
+                template.updatedAt = snap.updatedAt ?? .distantPast
+                templatesById[template.id] = template
+            }
+        }
+
+        // ---- Rewards ---------------------------------------------------------
+        var localRewards = family.rewards ?? []
+        for id in resolution.deactivateRewardIds {
+            if let victim = localRewards.first(where: { $0.id == id }) {
+                victim.isActive = false
+            }
+        }
+        var rewardsById: [UUID: Reward] = [:]
+        do {
+            let claimedIds = Set(merged.rewards.compactMap(\.id))
+            var claimed = Set<ObjectIdentifier>()
+            for snap in merged.rewards {
+                let target = localRewards.first(where: { snap.id != nil && $0.id == snap.id })
+                    ?? localRewards.first(where: {
+                        !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id) && $0.title == snap.title
+                    })
+                let reward: Reward
+                if let target {
+                    reward = target
+                } else {
+                    reward = Reward(
+                        family: family, title: snap.title,
+                        rewardDescription: snap.rewardDescription, iconName: snap.iconName,
+                        cost: snap.cost, tier: RewardTier(rawValue: snap.tier) ?? .small,
+                        sortOrder: snap.sortOrder ?? 0
+                    )
+                    context.insert(reward)
+                    localRewards.append(reward)
+                }
+                claimed.insert(ObjectIdentifier(reward))
+                if let id = snap.id { reward.id = id }
+                reward.title = snap.title
+                reward.rewardDescription = snap.rewardDescription
+                reward.iconName = snap.iconName
+                reward.cost = snap.cost
+                reward.tier = RewardTier(rawValue: snap.tier) ?? .small
+                reward.sortOrder = snap.sortOrder ?? 0
+                reward.isActive = true
+                reward.updatedAt = snap.updatedAt ?? .distantPast
+                rewardsById[reward.id] = reward
+            }
+        }
+
+        // ---- Children + streaks + assignments --------------------------------
+        var localChildren = (family.profiles ?? []).filter { $0.role == .child }
+        for id in resolution.deleteProfileIds {
+            if let victim = localChildren.first(where: { $0.id == id }) {
+                context.delete(victim)   // cascades streak/assignments/instances/…
+                localChildren.removeAll { $0 === victim }
+            }
+        }
+        var childrenById: [UUID: UserProfile] = [:]
+        var assignmentsById: [UUID: TaskAssignment] = [:]
+        do {
+            let claimedIds = Set(merged.children.compactMap(\.id))
+            var claimed = Set<ObjectIdentifier>()
+            for snap in merged.children {
+                let target = localChildren.first(where: { snap.id != nil && $0.id == snap.id })
+                    ?? localChildren.first(where: {
+                        !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id) && $0.name == snap.name
+                    })
+                let child: UserProfile
+                if let target {
+                    child = target
+                } else {
+                    child = UserProfile(
+                        family: family, name: snap.name,
+                        role: .child, avatarName: snap.avatarName
+                    )
+                    context.insert(child)
+                    localChildren.append(child)
+                }
+                claimed.insert(ObjectIdentifier(child))
+                if let id = snap.id { child.id = id }
+                child.name = snap.name
+                child.avatarName = snap.avatarName
+                if let birthDate = snap.birthDate { child.birthDate = birthDate }
+                // Same nil-guard as birthDate: a snapshot nil (old client /
+                // never set) must not erase a locally-set gender.
+                if let gender = snap.gender { child.gender = gender }
+                child.currentStars = snap.currentStars
+                child.totalStarsEarned = snap.totalStarsEarned
+                child.updatedAt = snap.updatedAt ?? .distantPast
+                // Stars-group clock travels with the stars values (B1). nil
+                // stays nil — merge falls back to updatedAt then, which is
+                // the pre-1.8 semantics for never-mutated stars.
+                child.starsUpdatedAt = snap.starsUpdatedAt
+
+                let streak: StreakRecord
+                if let existing = child.streakRecord {
+                    streak = existing
+                } else {
+                    streak = StreakRecord(child: child)
+                    context.insert(streak)
+                }
+                streak.currentStreak = snap.currentStreak
+                streak.longestStreak = snap.longestStreak
+                if let v = snap.lastCompletedDate { streak.lastCompletedDate = v }
+                if let v = snap.lastDailyBonusDate { streak.lastDailyBonusDate = v }
+                if let v = snap.lastDailyBonusAmount { streak.lastDailyBonusAmount = v }
+                if let v = snap.bonusHistory { streak.bonusHistory = v }
+                streak.updatedAt = snap.streakUpdatedAt ?? .distantPast
+
+                // Growth records: tombstone victims first, then upsert by id.
+                var localGrowth = child.growthRecords ?? []
+                for gid in resolution.deleteGrowthRecordIds {
+                    if let victim = localGrowth.first(where: { $0.id == gid }) {
+                        context.delete(victim)
+                        localGrowth.removeAll { $0 === victim }
+                    }
+                }
+                for gSnap in snap.growthRecords ?? [] {
+                    let record: GrowthRecord
+                    if let existing = localGrowth.first(where: { $0.id == gSnap.id }) {
+                        record = existing
+                    } else {
+                        record = GrowthRecord(child: child, date: gSnap.date)
+                        record.id = gSnap.id
+                        context.insert(record)
+                        localGrowth.append(record)
+                    }
+                    record.date = gSnap.date
+                    record.heightCm = gSnap.heightCm
+                    record.weightKg = gSnap.weightKg
+                    record.note = gSnap.note
+                    record.updatedAt = gSnap.updatedAt ?? .distantPast
+                }
+
+                childrenById[child.id] = child
+
+                // Assignments of this child.
+                var localAssignments = child.assignments ?? []
+                for aid in resolution.deactivateAssignmentIds {
+                    if let victim = localAssignments.first(where: { $0.id == aid }) {
+                        victim.isActive = false
+                    }
+                }
+                let claimedAssignmentIds = Set(snap.assignments.compactMap(\.id))
+                var claimedAssignments = Set<ObjectIdentifier>()
+                for asnSnap in snap.assignments {
+                    let templateRef: TaskTemplate? = asnSnap.templateId.flatMap { templatesById[$0] }
+                        ?? localTemplates.first(where: { $0.title == asnSnap.templateTitle && $0.isActive })
+                    let targetAssignment = localAssignments.first(where: { asnSnap.id != nil && $0.id == asnSnap.id })
+                        ?? localAssignments.first(where: { candidate in
+                            guard !claimedAssignments.contains(ObjectIdentifier(candidate)),
+                                  !claimedAssignmentIds.contains(candidate.id) else { return false }
+                            if let tid = asnSnap.templateId { return candidate.template?.id == tid }
+                            return candidate.template?.title == asnSnap.templateTitle
+                        })
+                    let assignment: TaskAssignment
+                    if let targetAssignment {
+                        assignment = targetAssignment
+                    } else {
+                        // Without a resolvable template a new assignment would
+                        // dangle — skip; the next sync round (after templates
+                        // land) picks it up.
+                        guard let templateRef else { continue }
+                        assignment = TaskAssignment(
+                            template: templateRef, assignedTo: child,
+                            recurrenceRule: RecurrenceRule.decode(asnSnap.recurrenceRule)
+                        )
+                        context.insert(assignment)
+                        localAssignments.append(assignment)
+                    }
+                    claimedAssignments.insert(ObjectIdentifier(assignment))
+                    if let id = asnSnap.id { assignment.id = id }
+                    assignment.recurrenceRuleRaw = asnSnap.recurrenceRule
+                    assignment.isActive = asnSnap.isActive
+                    assignment.updatedAt = asnSnap.updatedAt ?? .distantPast
+                    assignmentsById[assignment.id] = assignment
+                }
+            }
+        }
+
+        // ---- Task instances (upsert only — local history is never deleted) ---
+        do {
+            var instancesById: [UUID: TaskInstance] = [:]
+            for assignment in assignmentsById.values {
+                for instance in (assignment.instances ?? []) { instancesById[instance.id] = instance }
+            }
+            for snap in merged.instances ?? [] {
+                if let existing = instancesById[snap.id] {
+                    existing.status = TaskStatus(rawValue: snap.status) ?? existing.status
+                    existing.pointsAwarded = snap.pointsAwarded
+                    existing.submittedAt = snap.submittedAt
+                    existing.reviewedAt = snap.reviewedAt
+                    existing.updatedAt = snap.updatedAt ?? .distantPast
+                } else {
+                    guard let aid = snap.assignmentId, let assignment = assignmentsById[aid] else { continue }
+                    let instance = TaskInstance(assignment: assignment, date: snap.date)
+                    instance.id = snap.id
+                    instance.status = TaskStatus(rawValue: snap.status) ?? .pending
+                    instance.pointsAwarded = snap.pointsAwarded
+                    instance.submittedAt = snap.submittedAt
+                    instance.reviewedAt = snap.reviewedAt
+                    instance.updatedAt = snap.updatedAt ?? .distantPast
+                    context.insert(instance)
+                }
+            }
+        }
+
+        // ---- Redemptions -------------------------------------------------------
+        do {
+            var redemptionsById: [UUID: RewardRedemption] = [:]
+            for child in childrenById.values {
+                for redemption in (child.redemptions ?? []) { redemptionsById[redemption.id] = redemption }
+            }
+            for snap in merged.redemptions ?? [] {
+                if let existing = redemptionsById[snap.id] {
+                    existing.status = RedemptionStatus(rawValue: snap.status) ?? existing.status
+                    existing.pointsSpent = snap.pointsSpent
+                    existing.requestedAt = snap.requestedAt
+                    existing.resolvedAt = snap.decidedAt
+                    existing.updatedAt = snap.updatedAt ?? .distantPast
+                    if existing.rewardTitleSnapshot == nil { existing.rewardTitleSnapshot = snap.rewardTitle }
+                } else {
+                    guard let cid = snap.childId, let child = childrenById[cid] else { continue }
+                    let reward = snap.rewardId.flatMap { rewardsById[$0] }
+                    let redemption: RewardRedemption
+                    if let reward {
+                        redemption = RewardRedemption(reward: reward, redeemedBy: child)
+                    } else {
+                        // Reward not resolvable locally — keep the history row;
+                        // rewardTitleSnapshot preserves the label.
+                        redemption = RewardRedemption(redeemedBy: child, rewardTitleSnapshot: snap.rewardTitle)
+                    }
+                    redemption.id = snap.id
+                    redemption.status = RedemptionStatus(rawValue: snap.status) ?? .requested
+                    redemption.pointsSpent = snap.pointsSpent
+                    redemption.requestedAt = snap.requestedAt
+                    redemption.resolvedAt = snap.decidedAt
+                    redemption.updatedAt = snap.updatedAt ?? .distantPast
+                    redemption.rewardTitleSnapshot = snap.rewardTitle
+                    context.insert(redemption)
+                }
+            }
+        }
+
+        // ---- Achievements ------------------------------------------------------
+        do {
+            var achievementIds: Set<UUID> = []
+            var childBadgeKeys: Set<String> = []
+            for child in childrenById.values {
+                for a in (child.achievements ?? []) {
+                    achievementIds.insert(a.id)
+                    childBadgeKeys.insert("\(child.id.uuidString)|\(a.badgeId)")
+                }
+            }
+            for snap in merged.achievements ?? [] {
+                guard !achievementIds.contains(snap.id),
+                      let cid = snap.childId, let child = childrenById[cid],
+                      !childBadgeKeys.contains("\(cid.uuidString)|\(snap.badgeId)") else { continue }
+                let achievement = Achievement(child: child, badgeId: snap.badgeId)
+                achievement.id = snap.id
+                achievement.earnedAt = snap.earnedAt
+                context.insert(achievement)
+                childBadgeKeys.insert("\(cid.uuidString)|\(snap.badgeId)")
+            }
+        }
+
+        do {
+            try context.save()
+        } catch {
+            // B6: a failed save would otherwise leave every in-memory
+            // mutation of this apply pass dangling in the context — a
+            // half-applied merge visible to the UI and exportable by the
+            // next sync. Discard all unsaved changes (SwiftData's
+            // ModelContext.rollback() restores the last-saved state), then
+            // rethrow so callers surface the error.
+            context.rollback()
+            throw error
+        }
+        // Post-merge convergence: retire instances of dead templates, then
+        // regenerate/de-dup today's instances (also collapses same-day dups
+        // that arrived from the other device under a different id).
+        TaskSchedulerService.reconcileAssignments(in: context, for: family)
+        TaskSchedulerService.generateTodaysTasks(in: context, for: family)
+    }
+}

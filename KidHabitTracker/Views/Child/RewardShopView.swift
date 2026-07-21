@@ -4,7 +4,8 @@ import SwiftData
 struct RewardShopView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
-    @Query(sort: \Reward.cost) private var rewards: [Reward]
+    @Query(sort: [SortDescriptor(\Reward.sortOrder), SortDescriptor(\Reward.cost)])
+    private var rewards: [Reward]
     @Query(sort: \TaskInstance.reviewedAt, order: .reverse)
     private var allTaskInstances: [TaskInstance]
     @Query(sort: \RewardRedemption.requestedAt, order: .reverse)
@@ -14,6 +15,12 @@ struct RewardShopView: View {
     @State private var showRedeemConfirm = false
     @State private var selectedReward: Reward?
     @State private var saveError: String?
+    /// S2.2.4: reward tapped without enough stars — drives the doodle
+    /// "not yet!" toast. Auto-clears after a short beat.
+    @State private var insufficientReward: Reward?
+    /// Monotonic token so a rapid second tap extends the toast instead of
+    /// the first tap's timer hiding the second toast early.
+    @State private var insufficientToastToken = 0
 
     private var child: UserProfile? {
         guard let id = appState.currentProfile?.id else { return nil }
@@ -111,13 +118,17 @@ struct RewardShopView: View {
                                 reward: reward,
                                 canAfford: balance >= reward.cost
                             ) {
-                                selectedReward = reward
-                                showRedeemConfirm = true
+                                handleRewardTap(reward)
                             }
                         }
                     }
                 }
                 .padding()
+                }
+
+                // S2.2.4: doodle toast for "not enough stars yet".
+                if let reward = insufficientReward {
+                    insufficientStarsToast(for: reward)
                 }
             }
             .navigationTitle("獎勵商店")
@@ -352,6 +363,59 @@ struct RewardShopView: View {
         }
     }
 
+    /// S2.2.4: tapping an unaffordable reward gives kid-friendly feedback
+    /// (doodle toast + error haptic) instead of a dead, untappable card.
+    private func handleRewardTap(_ reward: Reward) {
+        if balance >= reward.cost {
+            selectedReward = reward
+            showRedeemConfirm = true
+        } else {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            insufficientToastToken += 1
+            let token = insufficientToastToken
+            withAnimation(.spring(duration: 0.3)) {
+                insufficientReward = reward
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+                // Only the latest tap's timer may dismiss the toast.
+                guard insufficientToastToken == token else { return }
+                withAnimation(.easeOut(duration: 0.25)) {
+                    insufficientReward = nil
+                }
+            }
+        }
+    }
+
+    /// Doodle-style bottom toast: mascot + "再存 N 顆" encouragement.
+    private func insufficientStarsToast(for reward: Reward) -> some View {
+        VStack {
+            Spacer()
+            DoodleCard(tilt: -1) {
+                HStack(spacing: 12) {
+                    MascotView(mood: .happy, size: 46, accent: Color.doodleCreamDeep)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("星星還不夠喔！")
+                            .font(.doodleHandwrite(17))
+                            .foregroundStyle(Color.doodleInk)
+                        Text("再存 \(reward.cost - balance) 顆就可以換「\(reward.title)」了！")
+                            .font(.doodleBody(13))
+                            .foregroundStyle(Color.doodleInkSoft)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 12)
+        }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .onTapGesture {
+            withAnimation(.easeOut(duration: 0.2)) { insufficientReward = nil }
+        }
+        .allowsHitTesting(true)
+    }
+
     private func redeemSelected() {
         guard let reward = selectedReward, let child else { return }
         if let _ = PointsService.redeemReward(reward, for: child, in: modelContext) {
@@ -360,7 +424,7 @@ struct RewardShopView: View {
                 let impact = UINotificationFeedbackGenerator()
                 impact.notificationOccurred(.success)
                 if let fam = families.first {
-                    CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+                    CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
                 }
             } catch {
                 saveError = error.localizedDescription
@@ -415,7 +479,8 @@ struct RewardCardView: View {
             }
         }
         .buttonStyle(.plain)
-        .disabled(!canAfford)
-        .opacity(canAfford ? 1.0 : 0.5)
+        // S2.2.4: unaffordable cards stay TAPPABLE — the tap explains what's
+        // missing (toast + haptic) instead of silently ignoring the kid.
+        .opacity(canAfford ? 1.0 : 0.55)
     }
 }

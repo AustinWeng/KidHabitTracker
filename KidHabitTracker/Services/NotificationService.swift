@@ -3,31 +3,98 @@ import SwiftData
 
 struct NotificationService {
 
+    // MARK: - Daily reminder bookkeeping (S2.2.5)
+
+    static let dailyReminderId = "daily-reminder"
+    /// UserDefaults keys persisting the reminder settings so the reminder can
+    /// be restored after a one-day suppression (and so Settings reflects the
+    /// actually-scheduled time across launches).
+    static let reminderEnabledKey = "dailyReminderEnabled"
+    static let reminderHourKey    = "dailyReminderHour"
+    static let reminderMinuteKey  = "dailyReminderMinute"
+
     static func requestPermission() {
         #if !targetEnvironment(simulator)
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
         #endif
     }
 
-    /// Schedule daily task reminder at specified hour/minute
-    static func scheduleDailyReminder(hour: Int = 16, minute: Int = 0) {
-        let center = UNUserNotificationCenter.current()
-
-        // Remove old daily reminders
-        center.removePendingNotificationRequests(withIdentifiers: ["daily-reminder"])
-
+    /// Reminder copy, personalised with the children's names when available.
+    private static func dailyReminderContent(childNames: [String]) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = "點點任務"
-        content.body = "今天的任務還沒完成喔！快來看看有哪些任務吧 ⭐"
+        let names = childNames.filter { !$0.isEmpty }
+        if names.isEmpty {
+            content.body = "今天的任務還沒完成喔！快來看看有哪些任務吧 ⭐"
+        } else {
+            content.body = "\(names.joined(separator: "、"))，今天的任務還沒完成喔！快來看看有哪些任務吧 ⭐"
+        }
         content.sound = .default
+        return content
+    }
+
+    /// Schedule the repeating daily task reminder at hour/minute and persist
+    /// the settings for later restore.
+    static func scheduleDailyReminder(hour: Int = 16, minute: Int = 0, childNames: [String] = []) {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [dailyReminderId])
 
         var dateComponents = DateComponents()
         dateComponents.hour = hour
         dateComponents.minute = minute
         let trigger = UNCalendarNotificationTrigger(dateMatching: dateComponents, repeats: true)
 
-        let request = UNNotificationRequest(identifier: "daily-reminder", content: content, trigger: trigger)
+        let request = UNNotificationRequest(
+            identifier: dailyReminderId,
+            content: dailyReminderContent(childNames: childNames),
+            trigger: trigger
+        )
         center.add(request)
+
+        let defaults = UserDefaults.standard
+        defaults.set(true, forKey: reminderEnabledKey)
+        defaults.set(hour, forKey: reminderHourKey)
+        defaults.set(minute, forKey: reminderMinuteKey)
+    }
+
+    /// Every child finished every task today — drop today's pending reminder
+    /// and replace it with a one-shot for tomorrow at the same time (iOS has
+    /// no "repeating, but skip today" trigger). The repeating schedule is
+    /// re-established by `restoreDailyReminderIfNeeded` on a later launch.
+    static func suppressDailyReminderForToday(childNames: [String] = []) {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: reminderEnabledKey) else { return }
+        let hour = defaults.object(forKey: reminderHourKey) as? Int ?? 16
+        let minute = defaults.object(forKey: reminderMinuteKey) as? Int ?? 0
+
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [dailyReminderId])
+
+        guard let tomorrowBase = Calendar.current.date(byAdding: .day, value: 1, to: Date()) else { return }
+        var comps = Calendar.current.dateComponents([.year, .month, .day], from: tomorrowBase)
+        comps.hour = hour
+        comps.minute = minute
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+        let request = UNNotificationRequest(
+            identifier: dailyReminderId,
+            content: dailyReminderContent(childNames: childNames),
+            trigger: trigger
+        )
+        center.add(request)
+    }
+
+    /// Re-arms the repeating reminder when the user has it enabled but no
+    /// pending request exists (e.g. the post-suppression one-shot already
+    /// fired). Called from app foregrounding; cheap no-op otherwise.
+    static func restoreDailyReminderIfNeeded(childNames: [String] = []) {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: reminderEnabledKey) else { return }
+        let hour = defaults.object(forKey: reminderHourKey) as? Int ?? 16
+        let minute = defaults.object(forKey: reminderMinuteKey) as? Int ?? 0
+        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
+            guard !requests.contains(where: { $0.identifier == dailyReminderId }) else { return }
+            scheduleDailyReminder(hour: hour, minute: minute, childNames: childNames)
+        }
     }
 
     /// Notify parent that a child submitted a task for review
@@ -84,5 +151,8 @@ struct NotificationService {
 
     static func cancelAllNotifications() {
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        // The daily reminder is gone too — record that so the restore path
+        // doesn't resurrect it behind the user's back.
+        UserDefaults.standard.set(false, forKey: reminderEnabledKey)
     }
 }

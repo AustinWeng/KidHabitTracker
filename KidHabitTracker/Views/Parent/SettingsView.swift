@@ -4,6 +4,9 @@ import UserNotifications
 
     enum ActiveSheet: Identifiable {
         case changePIN
+        /// Post-join mandatory PIN setup (S2.1.1): no current-PIN step, no
+        /// cancel, not swipe-dismissable.
+        case forcedSetPIN
         case addChild
         case editChild(UserProfile)
         case editParent(UserProfile)
@@ -15,6 +18,7 @@ import UserNotifications
         var id: String {
             switch self {
             case .changePIN: return "changePIN"
+            case .forcedSetPIN: return "forcedSetPIN"
             case .addChild: return "addChild"
             case .editChild(let p): return "editChild-\(p.id)"
             case .editParent(let p): return "editParent-\(p.id)"
@@ -39,8 +43,11 @@ struct SettingsView: View {
     @State private var showDeleteConfirm = false
     @State private var childToDelete: UserProfile?
     @State private var notificationsEnabled = false
-    @State private var reminderHour = 16
-    @State private var reminderMinute = 0
+    // Persisted (S2.2.5) so the picker reflects the actually-scheduled time
+    // across launches, and so the one-day suppression can restore the
+    // repeating reminder with the right time.
+    @AppStorage(NotificationService.reminderHourKey) private var reminderHour = 16
+    @AppStorage(NotificationService.reminderMinuteKey) private var reminderMinute = 0
     @State private var iCloudAvailable = false
     @State private var showDeleteAllConfirm = false
     @State private var saveError: String?
@@ -55,10 +62,21 @@ struct SettingsView: View {
     @State private var importError: String?
     @State private var pendingImportSnapshot: FamilySnapshotData?
     @State private var showImportConfirm = false
+    /// Join flow only: the fetched-but-not-yet-confirmed family code. Written
+    /// into `familyCode` only after the user confirms AND the snapshot merges
+    /// successfully — persisting it any earlier means a cancelled join leaves
+    /// this device pointed at the other family, so the next sync() would
+    /// write our data into *their* cloud record.
+    @State private var pendingJoinCode: String?
     @AppStorage("familyCode") private var familyCode: String = ""
     @State private var showJoinAlert = false
     @State private var joinCode = ""
     @State private var isDeletingAll = false
+    /// Family code held across delete-all retries (familyCode itself is
+    /// cleared eagerly to close the resurrect-by-concurrent-sync race).
+    @State private var pendingCloudDeleteCode = ""
+    @State private var showCloudDeleteFailedAlert = false
+    @State private var restoreResultMessage: String?
     private let syncService = CloudKitSyncService.shared
 
     private var family: Family? { families.first }
@@ -71,96 +89,37 @@ struct SettingsView: View {
         allProfiles.filter { $0.role == .parent }
     }
 
+    // Bindings for the message-carrying alerts, hoisted out of `body` — the
+    // inline Binding(get:set:) closures pushed the modifier chain past what
+    // the type-checker can handle in reasonable time.
+    private var saveErrorAlertBinding: Binding<Bool> {
+        Binding(
+            get: { saveError != nil },
+            set: { if !$0 { saveError = nil } }
+        )
+    }
+
+    private var restoreResultAlertBinding: Binding<Bool> {
+        Binding(
+            get: { restoreResultMessage != nil },
+            set: { if !$0 { restoreResultMessage = nil } }
+        )
+    }
+
+    // The modifier stack is split into layers (each a separate computed
+    // property) so the type-checker verifies each chain independently — the
+    // single flat chain blew its time budget once S2 added more alerts
+    // (known pre-existing risk in this file).
     var body: some View {
         NavigationStack {
-            List {
-                appearanceSection
-                pinSection
-                childrenSection
-                parentSection
-                levelSection
-                rewardSettingsSection
-                notificationSection
-                syncSection
-                dataSection
-                aboutSection
-            }
-            .navigationTitle("設定")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        appState.selectedParentTab = 0
-                    } label: {
-                        Image(systemName: "house.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .sheet(item: $activeSheet) { sheet in
-                switch sheet {
-                case .changePIN:
-                    if let family { ChangePINView(family: family) }
-                case .addChild:
-                    if let family { AddChildView(family: family) }
-                case .editChild(let child):
-                    EditChildView(child: child)
-                case .editParent(let parent):
-                    EditParentView(parent: parent)
-                case .editLevel(let level):
-                    EditLevelView(level: level)
-                case .termsOfUse:
-                    TermsOfUseView()
-                case .fontsLicense:
-                    FontsLicenseView()
-                case .verifyDeletePIN:
-                    if let family {
-                        VerifyDeletePINView(family: family) {
-                            // Defer the destructive alert past the sheet
-                            // dismissal animation so SwiftUI doesn't swallow
-                            // the `isPresented` change during the transition.
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                                showDeleteAllConfirm = true
-                            }
-                        }
-                    }
-                }
-            }
-            .alert("確定要刪除嗎？", isPresented: $showDeleteConfirm) {
-                Button("取消", role: .cancel) {}
-                Button("刪除", role: .destructive) {
-                    if let child = childToDelete {
-                        deleteChild(child)
-                    }
-                }
-            } message: {
-                if let child = childToDelete {
-                    Text("將會刪除「\(child.name)」的所有任務和記錄，此操作無法復原。")
-                }
-            }
-            .alert("刪除所有家庭資料？", isPresented: $showDeleteAllConfirm) {
-                Button("取消", role: .cancel) {}
-                Button("全部刪除", role: .destructive) {
-                    deleteAllData()
-                }
-            } message: {
-                Text("本機與雲端共享的所有家庭成員、任務、星星、獎勵紀錄都會被永久刪除，家庭代碼會重新生成。此操作無法復原。")
-            }
-            .alert("儲存失敗", isPresented: Binding(
-                get: { saveError != nil },
-                set: { if !$0 { saveError = nil } }
-            )) {
-                Button("重試") {
-                    do { try modelContext.save() } catch { saveError = error.localizedDescription }
-                }
-                Button("取消", role: .cancel) { saveError = nil }
-            } message: {
-                Text("儲存資料時發生錯誤，請重試。")
-            }
-            .alert("需要重新啟動", isPresented: $showICloudRestartAlert) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text("iCloud 同步設定已更新，請重新啟動 App 讓變更生效。")
-            }
+            listWithFilePorts
+                .onAppear(perform: handleOnAppear)
+        }
+    }
+
+    /// Layer 3: file export/import + import/join alerts.
+    private var listWithFilePorts: some View {
+        listWithDataAlerts
             .fileExporter(
                 isPresented: $showExporter,
                 document: exportData.map { FamilyExportDocument(data: $0) },
@@ -182,8 +141,12 @@ struct SettingsView: View {
                 }
             }
             .alert("確認匯入", isPresented: $showImportConfirm) {
-                Button("取消", role: .cancel) { pendingImportSnapshot = nil }
-                Button("匯入並覆蓋", role: .destructive) {
+                Button("取消", role: .cancel) {
+                    pendingImportSnapshot = nil
+                    // Cancelled join: keep the original familyCode untouched.
+                    pendingJoinCode = nil
+                }
+                Button("匯入並合併") {
                     if let snapshot = pendingImportSnapshot {
                         applyImport(snapshot)
                         pendingImportSnapshot = nil
@@ -191,39 +154,157 @@ struct SettingsView: View {
                 }
             } message: {
                 if let snapshot = pendingImportSnapshot {
-                    Text("將以「\(snapshot.familyName)」的資料（匯出於 \(snapshot.exportedAt.formatted(date: .abbreviated, time: .shortened))）覆蓋現有任務、星星與獎勵設定，此操作無法復原。")
+                    Text("將把「\(snapshot.familyName)」的資料（匯出於 \(snapshot.exportedAt.formatted(date: .abbreviated, time: .shortened))）與現有資料合併：任務、星星與獎勵會以較新的變更為準，不會整批覆蓋。")
                 }
             }
+            .alert("恢復預設項目", isPresented: restoreResultAlertBinding) {
+                Button("好", role: .cancel) { restoreResultMessage = nil }
+            } message: {
+                Text(restoreResultMessage ?? "")
+            }
             .alert("加入家庭", isPresented: $showJoinAlert) {
-                TextField("6 位代碼（英大寫 + 數字）", text: $joinCode)
+                TextField("家庭代碼（英大寫 + 數字）", text: $joinCode)
                     .autocorrectionDisabled()
                 Button("加入") { performJoin() }
                 Button("取消", role: .cancel) { joinCode = "" }
             } message: {
-                Text("輸入另一位家長分享的 6 位家庭代碼，即可同步對方的家庭資料。")
+                Text("輸入另一位家長分享的家庭代碼（6–12 碼），即可同步對方的家庭資料。")
             }
-            .onAppear {
-                checkNotificationStatus()
-                // Generate family code on first launch
-                if familyCode.isEmpty {
-                    familyCode = syncService.generateFamilyCode()
+    }
+
+    /// Layer 2: deletion / save / restart alerts.
+    private var listWithDataAlerts: some View {
+        listWithSheet
+            .alert("確定要刪除嗎？", isPresented: $showDeleteConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("刪除", role: .destructive) {
+                    if let child = childToDelete {
+                        deleteChild(child)
+                    }
                 }
-                // Screenshot mode: skip CloudKit network calls so the UI never
-                // shows sync errors ("CREATE operation not permitted" etc.) in
-                // App Store marketing screenshots taken on the simulator.
-                let isScreenshotMode = ProcessInfo.processInfo.arguments.contains("-screenshotMode")
-                if isScreenshotMode {
-                    syncService.syncError = nil
-                    return
-                }
-                Task {
-                    iCloudAvailable = await CloudKitSharingService.shared.checkAccountStatus()
-                }
-                // Upload current state so the other parent's device can fetch it
-                if let fam = family {
-                    syncService.syncNow(family: fam, profiles: allProfiles)
+            } message: {
+                if let child = childToDelete {
+                    Text("將會刪除「\(child.name)」的所有任務和記錄，此操作無法復原。")
                 }
             }
+            .alert("刪除所有家庭資料？", isPresented: $showDeleteAllConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("全部刪除", role: .destructive) {
+                    deleteAllData()
+                }
+            } message: {
+                Text("本機與雲端共享的所有家庭成員、任務、星星、獎勵紀錄都會被永久刪除，家庭代碼會重新生成。此操作無法復原。")
+            }
+            .alert("雲端資料刪除失敗", isPresented: $showCloudDeleteFailedAlert) {
+                Button("重試") { runCloudDeletionThenLocal() }
+                Button("仍要刪除本機", role: .destructive) { deleteLocalData() }
+            } message: {
+                Text("無法刪除雲端上的家庭資料（\(syncService.syncError ?? "網路或 iCloud 暫時無法連線")）。你可以重試，或先刪除本機資料——但雲端副本會保留，直到之後成功刪除為止。")
+            }
+            .alert("儲存失敗", isPresented: saveErrorAlertBinding) {
+                Button("重試") {
+                    do { try modelContext.save() } catch { saveError = error.localizedDescription }
+                }
+                Button("取消", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
+            }
+            .alert("需要重新啟動", isPresented: $showICloudRestartAlert) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("iCloud 同步設定已更新，請重新啟動 App 讓變更生效。")
+            }
+    }
+
+    /// Layer 1: the settings list itself + navigation chrome + sheet host.
+    private var listWithSheet: some View {
+        List {
+            appearanceSection
+            pinSection
+            childrenSection
+            parentSection
+            levelSection
+            rewardSettingsSection
+            notificationSection
+            syncSection
+            dataSection
+            aboutSection
+        }
+        .navigationTitle("設定")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    appState.selectedParentTab = 0
+                } label: {
+                    Image(systemName: "house.fill")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .changePIN:
+                if let family { ChangePINView(family: family) }
+            case .forcedSetPIN:
+                if let family {
+                    ChangePINView(family: family, isForcedSetup: true) {
+                        // B5: PIN set — retire the persistent post-join flag
+                        // (same semantics as the onboarding join path).
+                        UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
+                    }
+                }
+            case .addChild:
+                if let family { AddChildView(family: family) }
+            case .editChild(let child):
+                EditChildView(child: child)
+            case .editParent(let parent):
+                EditParentView(parent: parent)
+            case .editLevel(let level):
+                EditLevelView(level: level)
+            case .termsOfUse:
+                TermsOfUseView()
+            case .fontsLicense:
+                FontsLicenseView()
+            case .verifyDeletePIN:
+                if let family {
+                    VerifyDeletePINView(family: family) {
+                        // Defer the destructive alert past the sheet
+                        // dismissal animation so SwiftUI doesn't swallow
+                        // the `isPresented` change during the transition.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            showDeleteAllConfirm = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Hoisted out of `body` — the inline closure pushed the modifier chain
+    /// past what the type-checker handles in reasonable time (same reason
+    /// the alert bindings above are hoisted).
+    private func handleOnAppear() {
+        checkNotificationStatus()
+        // Generate family code on first launch
+        if familyCode.isEmpty {
+            familyCode = syncService.generateFamilyCode()
+        }
+        // Screenshot mode: skip CloudKit network calls so the UI never
+        // shows sync errors ("CREATE operation not permitted" etc.) in
+        // App Store marketing screenshots taken on the simulator.
+        let isScreenshotMode = ProcessInfo.processInfo.arguments.contains("-screenshotMode")
+        if isScreenshotMode {
+            syncService.syncError = nil
+            return
+        }
+        Task {
+            iCloudAvailable = await CloudKitSharingService.shared.checkAccountStatus()
+        }
+        // Full sync pass (fetch → merge → push). The 1.7 build did an
+        // unconditional upload here, which could clobber the cloud
+        // with stale local state; read-merge-write can't.
+        if let fam = family {
+            syncService.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
 
@@ -425,6 +506,12 @@ struct SettingsView: View {
                     .foregroundStyle(Color.appDanger)
             }
 
+            if syncService.syncBlockedNeedsUpgrade {
+                Label("另一台裝置使用較新版本的點點任務，請先更新 App 才能繼續同步。", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                    .font(.caption)
+                    .foregroundStyle(Color.appDanger)
+            }
+
             // Parents list (editable)
             ForEach(parents, id: \.id) { parent in
                 HStack {
@@ -475,7 +562,7 @@ struct SettingsView: View {
                         }
                     }
                     try? modelContext.save()
-                    syncService.syncNow(family: family, profiles: allProfiles)
+                    syncService.sync(family: family, profiles: allProfiles, context: modelContext)
                 }
 
                 if family.dailyCompletionBonusEnabled {
@@ -501,7 +588,7 @@ struct SettingsView: View {
                             PointsService.revokeOrAdjustTodayBonus(for: child, family: family)
                         }
                         try? modelContext.save()
-                        syncService.syncNow(family: family, profiles: allProfiles)
+                        syncService.sync(family: family, profiles: allProfiles, context: modelContext)
                     }
                 }
             }
@@ -520,6 +607,11 @@ struct SettingsView: View {
 
     // MARK: - Notification Section
 
+    /// Children's names baked into the reminder copy (S2.2.5).
+    private var reminderChildNames: [String] {
+        children.map(\.name)
+    }
+
     private var notificationSection: some View {
         Section("通知設定") {
             Toggle(isOn: $notificationsEnabled) {
@@ -528,7 +620,10 @@ struct SettingsView: View {
             .onChange(of: notificationsEnabled) { _, newValue in
                 if newValue {
                     NotificationService.requestPermission()
-                    NotificationService.scheduleDailyReminder(hour: reminderHour, minute: reminderMinute)
+                    NotificationService.scheduleDailyReminder(
+                        hour: reminderHour, minute: reminderMinute,
+                        childNames: reminderChildNames
+                    )
                 } else {
                     NotificationService.cancelAllNotifications()
                 }
@@ -553,10 +648,16 @@ struct SettingsView: View {
                     .pickerStyle(.menu)
                 }
                 .onChange(of: reminderHour) { _, _ in
-                    NotificationService.scheduleDailyReminder(hour: reminderHour, minute: reminderMinute)
+                    NotificationService.scheduleDailyReminder(
+                        hour: reminderHour, minute: reminderMinute,
+                        childNames: reminderChildNames
+                    )
                 }
                 .onChange(of: reminderMinute) { _, _ in
-                    NotificationService.scheduleDailyReminder(hour: reminderHour, minute: reminderMinute)
+                    NotificationService.scheduleDailyReminder(
+                        hour: reminderHour, minute: reminderMinute,
+                        childNames: reminderChildNames
+                    )
                 }
             }
         }
@@ -630,27 +731,46 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if let storeStatus = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitStatusKey) {
-                        Text("本機儲存：\(storeStatus)")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let initError = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitInitErrorKey) {
-                        Text("錯誤詳情：\(initError)")
-                            .font(.caption2)
-                            .foregroundStyle(Color.appDanger)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
                 }
                 .padding(.vertical, 4)
             }
+
+            // Local-store diagnostics (S2.2.1): shown unconditionally — the
+            // Dashboard fallback banner deep-links here, so the reason must
+            // be visible without first tapping "立即同步並檢查狀態".
+            storeDiagnosticsBlock
 
             Text(iCloudSyncEnabled
                  ? "資料會自動透過 iCloud 在你的所有裝置間同步。停用後需重啟 App 才能生效。"
                  : "iCloud 同步已停用，資料僅儲存於本機。重新啟用後需重啟 App 才能生效。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// ModelContainer init status + error, straight from the UserDefaults
+    /// keys the container factory writes. Hoisted out of `syncSection` (and
+    /// kept as a small standalone view) for type-checker friendliness.
+    @ViewBuilder
+    private var storeDiagnosticsBlock: some View {
+        let storeStatus = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitStatusKey)
+        let initError = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitInitErrorKey)
+        if storeStatus != nil || initError != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                if let storeStatus {
+                    Text("本機儲存：\(storeStatus)")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let initError {
+                    Text("錯誤詳情：\(initError)")
+                        .font(.caption2)
+                        .foregroundStyle(Color.appDanger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.vertical, 2)
         }
     }
 
@@ -699,7 +819,21 @@ struct SettingsView: View {
                     .foregroundStyle(Color.appDanger)
             }
 
-            Text("匯出：將完整家庭資料存為 JSON 檔，可透過 AirDrop 或訊息傳給另一位家長。\n匯入：以另一位家長的匯出檔還原任務、星星與獎勵（現有資料將被覆蓋）。")
+            Button {
+                restoreDefaultItems()
+            } label: {
+                Label("恢復預設任務範本與獎勵", systemImage: "arrow.counterclockwise.circle")
+            }
+
+            // S2.2.3: retired (isActive == false) templates/rewards live on
+            // for history — this page lets parents un-archive them singly.
+            NavigationLink {
+                ArchivedItemsView()
+            } label: {
+                Label("已封存的任務與獎勵", systemImage: "archivebox")
+            }
+
+            Text("匯出：將完整家庭資料存為 JSON 檔，可透過 AirDrop 或訊息傳給另一位家長。\n匯入：將另一位家長的匯出檔與現有資料合併，較新的變更會被保留，不會整批覆蓋。\n恢復預設：把誤刪的內建任務範本與獎勵補回來，已有的項目不會重複。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -771,10 +905,13 @@ struct SettingsView: View {
     // MARK: - Actions
 
     private func deleteChild(_ child: UserProfile) {
+        // Record the tombstone BEFORE deleting so the other parent's device
+        // deletes the child too instead of resurrecting them on next merge.
+        family?.appendTombstone(id: child.id, kind: .profile)
         modelContext.delete(child)
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
         if let fam = family {
-            syncService.syncNow(family: fam, profiles: allProfiles)
+            syncService.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
 
@@ -782,49 +919,67 @@ struct SettingsView: View {
         // Re-entrancy guard — destructive alerts can re-fire if taps
         // register twice while the alert dismisses.
         guard !isDeletingAll else { return }
-        isDeletingAll = true
 
-        let codeToDelete = familyCode
+        pendingCloudDeleteCode = familyCode
 
-        // 1) Eagerly clear the family code FIRST so any concurrent syncNow()
-        //    from onAppear / scene-active observers short-circuits and cannot
-        //    upload a fresh snapshot while we're tearing down. This closes
-        //    the race window that would otherwise resurrect the family.
+        // Eagerly clear the family code FIRST so any concurrent sync()
+        // from onAppear / scene-active observers short-circuits and cannot
+        // upload a fresh snapshot while we're tearing down. This closes
+        // the race window that would otherwise resurrect the family.
         familyCode = ""
         UserDefaults.standard.removeObject(forKey: "familyCode")
 
-        // 2) Await tombstone + private zone wipe BEFORE logging out, so the
-        //    "deleted" state is actually durable in CloudKit — not just a
-        //    fire-and-forget that might never land on a flaky network.
+        runCloudDeletionThenLocal()
+    }
+
+    /// Cloud phase of delete-all (S2.1.3): tombstone the public record (when
+    /// a family code exists) and ALWAYS attempt the private-zone wipe —
+    /// photos/PIN hashes mirror to the private zone even for families that
+    /// never shared a code. Failures surface a retry alert instead of being
+    /// silently swallowed; local deletion only proceeds on success or on the
+    /// user's explicit "delete local anyway".
+    private func runCloudDeletionThenLocal() {
+        guard !isDeletingAll else { return }
+        isDeletingAll = true
         Task { @MainActor in
-            defer { isDeletingAll = false }
-
-            if !codeToDelete.isEmpty {
-                await syncService.markRemoteAsDeleted(code: codeToDelete)
-                // Also remove the SwiftData mirror's private zone so photos
-                // and PIN hashes don't survive on iCloud after "delete all".
-                await syncService.wipePrivateZone()
+            var cloudOK = true
+            if !pendingCloudDeleteCode.isEmpty {
+                cloudOK = await syncService.markRemoteAsDeleted(code: pendingCloudDeleteCode)
             }
+            // Unconditional: zoneNotFound counts as success inside.
+            let zoneOK = await syncService.wipePrivateZone()
+            cloudOK = cloudOK && zoneOK
 
-            // 3) Local SwiftData (cascade via model relationships).
-            for family in families { modelContext.delete(family) }
-            for profile in allProfiles { modelContext.delete(profile) }
-            do {
-                try modelContext.save()
-            } catch {
-                saveError = error.localizedDescription
-                return
+            isDeletingAll = false
+            if cloudOK {
+                deleteLocalData()
+            } else {
+                showCloudDeleteFailedAlert = true
             }
-
-            NotificationService.cancelAllNotifications()
-            // Also clear PIN-lockout state so a fresh install on the same
-            // device isn't stuck behind the previous install's attempts.
-            UserDefaults.standard.removeObject(forKey: "pinAttempts")
-            UserDefaults.standard.removeObject(forKey: "pinLockedUntilEpoch")
-            UserDefaults.standard.removeObject(forKey: "pinPermanentLock")
-
-            appState.logout()
         }
+    }
+
+    /// Local phase of delete-all. Runs after the cloud phase succeeded, or
+    /// when the user chooses 仍要刪除本機 despite a cloud failure.
+    private func deleteLocalData() {
+        for family in families { modelContext.delete(family) }
+        for profile in allProfiles { modelContext.delete(profile) }
+        do {
+            try modelContext.save()
+        } catch {
+            saveError = error.localizedDescription
+            return
+        }
+
+        NotificationService.cancelAllNotifications()
+        // Also clear PIN-lockout state so a fresh install on the same
+        // device isn't stuck behind the previous install's attempts.
+        UserDefaults.standard.removeObject(forKey: "pinAttempts")
+        UserDefaults.standard.removeObject(forKey: "pinLockedUntilEpoch")
+        UserDefaults.standard.removeObject(forKey: "pinPermanentLock")
+        pendingCloudDeleteCode = ""
+
+        appState.logout()
     }
 
     private func exportFamilyData() {
@@ -851,6 +1006,9 @@ struct SettingsView: View {
             decoder.dateDecodingStrategy = .iso8601
             let snapshot = try decoder.decode(FamilySnapshotData.self, from: data)
             pendingImportSnapshot = snapshot
+            // File import is not a join — make sure a stale join code from an
+            // earlier aborted join can't leak into this confirmation.
+            pendingJoinCode = nil
             importError = nil
             showImportConfirm = true
         } catch {
@@ -861,27 +1019,81 @@ struct SettingsView: View {
     private func applyImport(_ snapshot: FamilySnapshotData) {
         guard let currentFamily = families.first else { return }
         do {
-            try applyFamilySnapshot(snapshot, family: currentFamily, profiles: allProfiles, into: modelContext)
-            syncService.syncNow(family: currentFamily, profiles: allProfiles)
+            // Both paths (join by code, file import) go through the same
+            // merge engine — nothing is wholesale-deleted, newer edits win,
+            // and no logout is needed: @Query views refresh in place.
+            try SnapshotMergeService.mergeRemote(snapshot, into: currentFamily, context: modelContext)
+            if let code = pendingJoinCode {
+                // Join path: only now — after the user confirmed and the
+                // merge applied successfully — commit to the new family code.
+                familyCode = code
+                pendingJoinCode = nil
+                // S2.1.1: snapshots don't carry the parent PIN anymore, so a
+                // join must not leave this device on the well-known default.
+                // Delay past the confirm-alert dismissal animation, same
+                // trick as the delete flow.
+                if currentFamily.isUsingDefaultPIN {
+                    // B5: same persistent flag as the onboarding join path —
+                    // killing the app before (or while) the forced sheet is
+                    // up must not skip PIN setup; ProfilePickerView and
+                    // ParentTabView both re-present on next arrival while
+                    // the flag stands and the PIN is still the default.
+                    UserDefaults.standard.set(true, forKey: "needsPINSetupAfterJoin")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        activeSheet = .forcedSetPIN
+                    }
+                }
+            }
+            // Push the merged result up (fetch → merge → conditional save).
+            // Safe even right after a join: the upload is built from the
+            // merged store, so it carries the other family's children rather
+            // than clobbering them (the 1.7 poisoned-upload bug class).
+            syncService.sync(family: currentFamily, profiles: allProfiles, context: modelContext)
         } catch {
             saveError = error.localizedDescription
+            pendingJoinCode = nil
         }
-        appState.logout()
     }
 
     private func performJoin() {
         let code = joinCode.uppercased().trimmingCharacters(in: .whitespaces)
         guard !code.isEmpty else { return }
         joinCode = ""
+        // 6-char legacy codes and 10-char (1.8+) codes are both valid.
+        guard CloudKitSyncService.familyCodeAcceptedLengths.contains(code.count) else {
+            importError = "家庭代碼長度不正確（應為 6–12 碼），請再確認。"
+            return
+        }
         Task {
             do {
                 let snapshot = try await CloudKitSyncService.shared.fetchSnapshot(code: code)
-                familyCode = code
+                // Don't persist the code yet — see `pendingJoinCode`.
+                pendingJoinCode = code
                 pendingImportSnapshot = snapshot
                 showImportConfirm = true
+            } catch CloudKitSyncService.SyncError.needsUpgrade {
+                importError = "對方的資料由較新版本的點點任務建立，請先更新 App 再加入。"
             } catch {
                 importError = "找不到代碼「\(code)」的家庭資料，請確認代碼正確。"
             }
+        }
+    }
+
+    /// Settings action for B2: bring back deleted built-in templates/rewards.
+    private func restoreDefaultItems() {
+        guard let family else { return }
+        let result = DataSeeder.restoreDefaultTemplatesAndRewards(for: family, in: modelContext)
+        do {
+            try modelContext.save()
+        } catch {
+            saveError = error.localizedDescription
+            return
+        }
+        syncService.sync(family: family, profiles: allProfiles, context: modelContext)
+        if result.templates == 0 && result.rewards == 0 {
+            restoreResultMessage = "內建項目都在，沒有需要恢復的項目。"
+        } else {
+            restoreResultMessage = "已恢復 \(result.templates) 項範本、\(result.rewards) 項獎勵。"
         }
     }
 
@@ -899,13 +1111,27 @@ struct SettingsView: View {
 
 struct ChangePINView: View {
     let family: Family
+    /// S2.1.1 forced-setup mode (used right after joining a family): skips
+    /// the current-PIN step (the PIN is the known default), hides 取消 and
+    /// blocks swipe-dismiss so the default "0000" can't survive a join.
+    var isForcedSetup: Bool = false
+    /// Invoked after the new PIN has been saved (forced mode uses this to
+    /// clear the needs-setup flag).
+    var onCompleted: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var currentPIN = ""
     @State private var newPIN = ""
     @State private var confirmPIN = ""
     @State private var showError = false
     @State private var errorMessage = ""
-    @State private var step = 0 // 0=verify current, 1=enter new, 2=confirm new
+    @State private var step: Int // 0=verify current, 1=enter new, 2=confirm new
+
+    init(family: Family, isForcedSetup: Bool = false, onCompleted: (() -> Void)? = nil) {
+        self.family = family
+        self.isForcedSetup = isForcedSetup
+        self.onCompleted = onCompleted
+        _step = State(initialValue: isForcedSetup ? 1 : 0)
+    }
 
     var body: some View {
         NavigationStack {
@@ -919,6 +1145,14 @@ struct ChangePINView: View {
                 Text(stepTitle)
                     .font(.title2)
                     .fontWeight(.semibold)
+
+                if isForcedSetup {
+                    Text("你剛加入一個家庭。為保護家庭資料，請先設定這台裝置自己的家長 PIN。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
 
                 // PIN dots
                 HStack(spacing: 16) {
@@ -952,17 +1186,20 @@ struct ChangePINView: View {
             .background(Color.appBackground)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                if !isForcedSetup {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }
+                    }
                 }
             }
         }
+        .interactiveDismissDisabled(isForcedSetup)
     }
 
     private var stepTitle: String {
         switch step {
         case 0: return "輸入目前 PIN"
-        case 1: return "輸入新 PIN"
+        case 1: return isForcedSetup ? "設定家長 PIN" : "輸入新 PIN"
         case 2: return "再次確認新 PIN"
         default: return ""
         }
@@ -1001,8 +1238,19 @@ struct ChangePINView: View {
             confirmPIN += digit
             if confirmPIN.count == 4 {
                 if confirmPIN == newPIN {
-                    family.setPIN(newPIN)
-                    dismiss()
+                    if isForcedSetup && confirmPIN == "0000" {
+                        // Forced setup exists to get OFF the default PIN —
+                        // re-entering it would defeat the whole point.
+                        showError = true
+                        errorMessage = "請設定 0000 以外的 PIN"
+                        newPIN = ""
+                        confirmPIN = ""
+                        step = 1
+                    } else {
+                        family.setPIN(newPIN)
+                        onCompleted?()
+                        dismiss()
+                    }
                 } else {
                     showError = true
                     errorMessage = "兩次輸入不一致"
@@ -1124,6 +1372,7 @@ struct EditLevelView: View {
         // off the bottom of the ladder.
         level.requiredStars = level.order == 0 ? 0 : max(1, requiredStars)
         level.iconName = iconName
+        level.updatedAt = Date()
         do {
             try modelContext.save()
             dismiss()
@@ -1158,6 +1407,7 @@ struct EditParentView: View {
                         let trimmed = name.trimmingCharacters(in: .whitespaces)
                         if !trimmed.isEmpty {
                             parent.name = trimmed
+                            parent.updatedAt = Date()
                             dismiss()
                         }
                     }
@@ -1178,6 +1428,7 @@ struct EditChildView: View {
     @State private var selectedAvatar: String = ""
     @State private var hasBirthDate: Bool = false
     @State private var birthDate: Date = Date()
+    @State private var gender: Gender?
 
     private let avatarOptions = ChildAvatarCatalog.options
 
@@ -1204,6 +1455,7 @@ struct EditChildView: View {
                         )
                     }
                 }
+                GenderPickerSection(gender: $gender)
             }
             .navigationTitle("編輯小孩")
             .navigationBarTitleDisplayMode(.inline)
@@ -1218,6 +1470,8 @@ struct EditChildView: View {
                             child.name = trimmed
                             child.avatarName = selectedAvatar
                             child.birthDate = hasBirthDate ? birthDate : nil
+                            child.genderEnum = gender
+                            child.updatedAt = Date()
                             dismiss()
                         }
                     }
@@ -1229,7 +1483,30 @@ struct EditChildView: View {
                 selectedAvatar = child.avatarName
                 hasBirthDate = child.birthDate != nil
                 birthDate = child.birthDate ?? Calendar.current.date(byAdding: .year, value: -5, to: Date()) ?? Date()
+                gender = child.genderEnum
             }
+        }
+    }
+}
+
+/// Shared 性別 form section (S3.1.2). Kept as its own small view so the
+/// SettingsView forms stay type-checker friendly. Percentiles in the growth
+/// feature need it; 未設定 keeps working with charts hidden.
+struct GenderPickerSection: View {
+    @Binding var gender: Gender?
+
+    var body: some View {
+        Section {
+            Picker("性別", selection: $gender) {
+                Text("未設定").tag(Gender?.none)
+                Text(Gender.female.displayName).tag(Gender?.some(.female))
+                Text(Gender.male.displayName).tag(Gender?.some(.male))
+            }
+            .pickerStyle(.segmented)
+        } header: {
+            Text("性別")
+        } footer: {
+            Text("用於成長紀錄的 WHO 生長百分位比對。")
         }
     }
 }
@@ -1244,6 +1521,7 @@ struct AddChildView: View {
     @State private var selectedAvatar = "figure.child"
     @State private var hasBirthDate = false
     @State private var birthDate: Date = Calendar.current.date(byAdding: .year, value: -5, to: Date()) ?? Date()
+    @State private var gender: Gender?
     @State private var saveError: String?
 
     private let avatarOptions = ChildAvatarCatalog.options
@@ -1271,6 +1549,7 @@ struct AddChildView: View {
                         )
                     }
                 }
+                GenderPickerSection(gender: $gender)
             }
             .navigationTitle("新增小孩")
             .navigationBarTitleDisplayMode(.inline)
@@ -1308,6 +1587,7 @@ struct AddChildView: View {
             avatarName: selectedAvatar,
             birthDate: hasBirthDate ? birthDate : nil
         )
+        child.genderEnum = gender
         modelContext.insert(child)
 
         let streak = StreakRecord(child: child)
@@ -1328,6 +1608,7 @@ struct AddChildView: View {
 
         do {
             try modelContext.save()
+            TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
             TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
             dismiss()
         } catch {
@@ -1551,99 +1832,12 @@ struct VerifyDeletePINView: View {
     }
 }
 
-// MARK: - Family Snapshot (Export / Import)
-
-struct FamilySnapshotData: Codable {
-    let version: Int
-    let exportedAt: Date
-    let familyName: String
-    // PIN hash + salt so Join flow can inherit the existing parent PIN
-    // instead of silently resetting it to "0000" (which would give anyone
-    // with the 6-char family code parent-mode access on first join).
-    // Optional for backward compatibility with pre-1.5(4) snapshots.
-    let parentPINHash: String?
-    let parentPINSalt: String?
-    let levelDefinitions: [LevelSnap]
-    let taskTemplates: [TemplateSnap]
-    let rewards: [RewardSnap]
-    let children: [ChildSnap]
-
-    struct LevelSnap: Codable {
-        let order: Int
-        let name: String
-        let requiredStars: Int
-        let iconName: String
-    }
-
-    struct TemplateSnap: Codable {
-        let title: String
-        let iconName: String
-        let category: String
-        let difficulty: String
-        let pointValue: Int
-        let requiresProof: Bool
-    }
-
-    struct RewardSnap: Codable {
-        let title: String
-        let iconName: String
-        let cost: Int
-        let tier: String
-        let rewardDescription: String?
-    }
-
-    struct ChildSnap: Codable {
-        let name: String
-        let avatarName: String
-        let currentStars: Int
-        let totalStarsEarned: Int
-        let currentStreak: Int
-        let longestStreak: Int
-        let assignments: [AssignmentSnap]
-    }
-
-    struct AssignmentSnap: Codable {
-        let templateTitle: String
-        let recurrenceRule: String
-        let isActive: Bool
-    }
-
-    init(from family: Family, profiles: [UserProfile]) {
-        self.version = 2
-        self.exportedAt = Date()
-        self.familyName = family.name
-        self.parentPINHash = family.parentPIN
-        self.parentPINSalt = family.parentPINSalt
-
-        self.levelDefinitions = (family.levelDefinitions ?? [])
-            .sorted { $0.order < $1.order }
-            .map { LevelSnap(order: $0.order, name: $0.name, requiredStars: $0.requiredStars, iconName: $0.iconName) }
-
-        self.taskTemplates = (family.taskTemplates ?? [])
-            .filter { $0.isActive }
-            .map { TemplateSnap(title: $0.title, iconName: $0.iconName, category: $0.category.rawValue, difficulty: $0.difficulty.rawValue, pointValue: $0.pointValue, requiresProof: $0.requiresProof) }
-
-        self.rewards = (family.rewards ?? [])
-            .filter { $0.isActive }
-            .map { RewardSnap(title: $0.title, iconName: $0.iconName, cost: $0.cost, tier: $0.tier.rawValue, rewardDescription: $0.rewardDescription) }
-
-        self.children = profiles
-            .filter { $0.role == .child }
-            .map { child in
-                let assignments = (child.assignments ?? [])
-                    .map { AssignmentSnap(templateTitle: $0.template?.title ?? "", recurrenceRule: $0.recurrenceRuleRaw, isActive: $0.isActive) }
-                return ChildSnap(
-                    name: child.name,
-                    avatarName: child.avatarName,
-                    currentStars: child.currentStars,
-                    totalStarsEarned: child.totalStarsEarned,
-                    currentStreak: child.streakRecord?.currentStreak ?? 0,
-                    longestStreak: child.streakRecord?.longestStreak ?? 0,
-                    assignments: assignments
-                )
-            }
-    }
-}
+// MARK: - Family Snapshot
+// The snapshot DTO (FamilySnapshotData, schema v4) lives in
+// Services/SnapshotSchema.swift; the merge/apply engine lives in
+// Services/SnapshotMergeService.swift. The 1.7-era wholesale
+// delete-and-recreate `applyFamilySnapshot` is gone — every import path
+// (cloud sync, join, file import) now merges.
 
 // MARK: - FileDocument wrapper for export
 
@@ -1666,90 +1860,4 @@ struct FamilyExportDocument: FileDocument {
     }
 }
 
-// MARK: - Apply Family Snapshot (shared by SettingsView + ContentView)
-
-/// Replaces the entire family content (levels, rewards, task templates, children
-/// and their star counts / assignments) with the decoded `snapshot`.
-/// **Does not** call `appState.logout()` – that is the caller's responsibility.
-@MainActor
-func applyFamilySnapshot(
-    _ snapshot: FamilySnapshotData,
-    family: Family,
-    profiles: [UserProfile],
-    into modelContext: ModelContext
-) throws {
-    family.name = snapshot.familyName
-
-    // Level definitions
-    for ld in (family.levelDefinitions ?? []) { modelContext.delete(ld) }
-    for lvl in snapshot.levelDefinitions {
-        let ld = LevelDefinition(
-            family: family, order: lvl.order,
-            name: lvl.name, requiredStars: lvl.requiredStars, iconName: lvl.iconName
-        )
-        modelContext.insert(ld)
-    }
-
-    // Rewards
-    for rwd in (family.rewards ?? []) { modelContext.delete(rwd) }
-    for rwd in snapshot.rewards {
-        let tier = RewardTier(rawValue: rwd.tier) ?? .small
-        let r = Reward(
-            family: family, title: rwd.title,
-            rewardDescription: rwd.rewardDescription, iconName: rwd.iconName,
-            cost: rwd.cost, tier: tier
-        )
-        modelContext.insert(r)
-    }
-
-    // Task templates (cascade-deletes assignments + instances)
-    for tmpl in (family.taskTemplates ?? []) { modelContext.delete(tmpl) }
-    var templateMap: [String: TaskTemplate] = [:]
-    for tmpl in snapshot.taskTemplates {
-        let cat  = TaskCategory(rawValue: tmpl.category) ?? .chores
-        let diff = Difficulty(rawValue: tmpl.difficulty) ?? .easy
-        let t = TaskTemplate(
-            family: family, title: tmpl.title, iconName: tmpl.iconName,
-            category: cat, difficulty: diff, requiresProof: tmpl.requiresProof
-        )
-        modelContext.insert(t)
-        templateMap[tmpl.title] = t
-    }
-
-    // Children — match by name, update stars; create if new; delete if removed
-    let existingChildren = (family.profiles ?? []).filter { $0.role == .child }
-    let importedNames = Set(snapshot.children.map { $0.name })
-    for child in existingChildren where !importedNames.contains(child.name) {
-        modelContext.delete(child)
-    }
-    for childSnap in snapshot.children {
-        let child: UserProfile
-        if let existing = existingChildren.first(where: { $0.name == childSnap.name }) {
-            child = existing
-        } else {
-            child = UserProfile(
-                family: family, name: childSnap.name,
-                role: .child, avatarName: childSnap.avatarName
-            )
-            modelContext.insert(child)
-            let streak = StreakRecord(child: child)
-            modelContext.insert(streak)
-        }
-        child.currentStars     = childSnap.currentStars
-        child.totalStarsEarned = childSnap.totalStarsEarned
-        if let streak = child.streakRecord {
-            streak.currentStreak = childSnap.currentStreak
-            streak.longestStreak = childSnap.longestStreak
-        }
-        for asnSnap in childSnap.assignments where asnSnap.isActive {
-            guard let template = templateMap[asnSnap.templateTitle] else { continue }
-            let rule = RecurrenceRule.decode(asnSnap.recurrenceRule)
-            let assignment = TaskAssignment(template: template, assignedTo: child, recurrenceRule: rule)
-            modelContext.insert(assignment)
-        }
-    }
-
-    try modelContext.save()
-    TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
-}
 

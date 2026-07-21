@@ -76,36 +76,52 @@ struct DataSeeder {
         }
 
         try? context.save()
+        TaskSchedulerService.reconcileAssignments(in: context, for: family)
         TaskSchedulerService.generateTodaysTasks(in: context, for: family)
     }
 
-    private static func seedTaskTemplates(family: Family, in context: ModelContext) {
-        let templates: [(String, String, TaskCategory, Difficulty)] = [
-            // 課業
-            ("寫作業", "list.bullet.clipboard.fill", .academics, .medium),
-            ("閱讀 30 分鐘", "book.fill", .academics, .medium),
-            ("練習注音", "character.textbox", .academics, .easy),
-            ("練習英文", "a.circle.fill", .academics, .medium),
-            // 家事
-            ("洗碗", "sink.fill", .chores, .medium),
-            ("倒垃圾", "trash.fill", .chores, .easy),
-            ("擦桌子", "tablecells", .chores, .easy),
-            ("整理房間", "bed.double.fill", .chores, .medium),
-            ("摺衣服", "tshirt.fill", .chores, .easy),
-            ("掃地拖地", "sparkles", .chores, .hard),
-            // 衛生
-            ("刷牙", "mouth.fill", .hygiene, .easy),
-            ("洗澡", "shower.fill", .hygiene, .easy),
-            ("整理書包", "backpack.fill", .hygiene, .easy),
-            // 運動
-            ("戶外運動 30 分鐘", "figure.run", .exercise, .medium),
-            ("跳繩", "figure.jumprope", .exercise, .medium),
-            // 品格
-            ("幫助弟弟妹妹", "heart.fill", .character, .easy),
-            ("主動打招呼", "hand.wave.fill", .character, .easy),
-        ]
+    /// Built-in template catalog — single source of truth shared by first-run
+    /// seeding and the Settings "restore defaults" action.
+    private static let defaultTemplates: [(String, String, TaskCategory, Difficulty)] = [
+        // 課業
+        ("寫作業", "list.bullet.clipboard.fill", .academics, .medium),
+        ("閱讀 30 分鐘", "book.fill", .academics, .medium),
+        ("練習注音", "character.textbox", .academics, .easy),
+        ("練習英文", "a.circle.fill", .academics, .medium),
+        // 家事
+        ("洗碗", "sink.fill", .chores, .medium),
+        ("倒垃圾", "trash.fill", .chores, .easy),
+        ("擦桌子", "tablecells", .chores, .easy),
+        ("整理房間", "bed.double.fill", .chores, .medium),
+        ("摺衣服", "tshirt.fill", .chores, .easy),
+        ("掃地拖地", "sparkles", .chores, .hard),
+        // 衛生
+        ("刷牙", "mouth.fill", .hygiene, .easy),
+        ("洗澡", "shower.fill", .hygiene, .easy),
+        ("整理書包", "backpack.fill", .hygiene, .easy),
+        // 運動
+        ("戶外運動 30 分鐘", "figure.run", .exercise, .medium),
+        ("跳繩", "figure.jumprope", .exercise, .medium),
+        // 品格
+        ("幫助弟弟妹妹", "heart.fill", .character, .easy),
+        ("主動打招呼", "hand.wave.fill", .character, .easy),
+    ]
 
-        for (title, icon, category, difficulty) in templates {
+    /// Built-in reward catalog — see `defaultTemplates`.
+    private static let defaultRewards: [(String, String, Int, RewardTier)] = [
+        ("多看 15 分鐘電視", "tv.fill", 10, .small),
+        ("選晚餐菜色", "fork.knife", 15, .small),
+        ("晚睡 15 分鐘", "moon.stars.fill", 15, .small),
+        ("買一本新書", "book.closed.fill", 30, .medium),
+        ("選週末活動", "figure.hiking", 40, .medium),
+        ("小玩具", "teddybear.fill", 50, .medium),
+        ("遊樂園一日遊", "ferriswheel", 100, .large),
+        ("新遊戲", "gamecontroller.fill", 120, .large),
+        ("許願清單大獎", "star.fill", 250, .epic),
+    ]
+
+    private static func seedTaskTemplates(family: Family, in context: ModelContext) {
+        for (title, icon, category, difficulty) in defaultTemplates {
             let template = TaskTemplate(
                 family: family,
                 title: title,
@@ -118,19 +134,7 @@ struct DataSeeder {
     }
 
     private static func seedDefaultRewards(family: Family, in context: ModelContext) {
-        let rewards: [(String, String, Int, RewardTier)] = [
-            ("多看 15 分鐘電視", "tv.fill", 10, .small),
-            ("選晚餐菜色", "fork.knife", 15, .small),
-            ("晚睡 15 分鐘", "moon.stars.fill", 15, .small),
-            ("買一本新書", "book.closed.fill", 30, .medium),
-            ("選週末活動", "figure.hiking", 40, .medium),
-            ("小玩具", "teddybear.fill", 50, .medium),
-            ("遊樂園一日遊", "ferriswheel", 100, .large),
-            ("新遊戲", "gamecontroller.fill", 120, .large),
-            ("許願清單大獎", "star.fill", 250, .epic),
-        ]
-
-        for (title, icon, cost, tier) in rewards {
+        for (title, icon, cost, tier) in defaultRewards {
             let reward = Reward(
                 family: family,
                 title: title,
@@ -140,6 +144,80 @@ struct DataSeeder {
             )
             context.insert(reward)
         }
+    }
+
+    /// Restores the built-in templates & rewards that the user has deleted
+    /// (or that never existed on this install). Idempotent — running it when
+    /// everything is present is a no-op. For each built-in item, by title:
+    /// - an active item already exists → skip
+    /// - an inactive item exists → reactivate it (keeps its id; assignments
+    ///   that were retired on deletion stay retired — parents re-assign)
+    /// - nothing exists → create it, appended after the current max sortOrder
+    /// Caller is responsible for save + sync().
+    static func restoreDefaultTemplatesAndRewards(
+        for family: Family,
+        in context: ModelContext
+    ) -> (templates: Int, rewards: Int) {
+        var restoredTemplates = 0
+        var restoredRewards = 0
+
+        let existingTemplates = family.taskTemplates ?? []
+        var nextTemplateOrder = (existingTemplates.map(\.sortOrder).max() ?? 0) + 1
+        for (title, icon, category, difficulty) in defaultTemplates {
+            let matches = existingTemplates.filter { $0.title == title }
+            if matches.contains(where: { $0.isActive }) {
+                continue  // already present and active
+            }
+            if let inactive = matches.first {
+                inactive.isActive = true  // reactivate, keeping the original id
+                // Fresh updatedAt so the revival beats any deletion tombstone
+                // in the cross-device merge ("deleted then re-created").
+                inactive.updatedAt = Date()
+                restoredTemplates += 1
+            } else {
+                let template = TaskTemplate(
+                    family: family,
+                    title: title,
+                    iconName: icon,
+                    category: category,
+                    difficulty: difficulty,
+                    sortOrder: nextTemplateOrder
+                )
+                context.insert(template)
+                nextTemplateOrder += 1
+                restoredTemplates += 1
+            }
+        }
+
+        let existingRewards = family.rewards ?? []
+        var nextRewardOrder = (existingRewards.map(\.sortOrder).max() ?? 0) + 1
+        for (title, icon, cost, tier) in defaultRewards {
+            let matches = existingRewards.filter { $0.title == title }
+            if matches.contains(where: { $0.isActive }) {
+                continue  // already present and active
+            }
+            if let inactive = matches.first {
+                inactive.isActive = true  // reactivate, keeping id + history
+                // Fresh updatedAt so the revival beats any deletion tombstone
+                // in the cross-device merge ("deleted then re-created").
+                inactive.updatedAt = Date()
+                restoredRewards += 1
+            } else {
+                let reward = Reward(
+                    family: family,
+                    title: title,
+                    iconName: icon,
+                    cost: cost,
+                    tier: tier,
+                    sortOrder: nextRewardOrder
+                )
+                context.insert(reward)
+                nextRewardOrder += 1
+                restoredRewards += 1
+            }
+        }
+
+        return (restoredTemplates, restoredRewards)
     }
 
     private static func dateFrom(_ string: String) -> Date {
@@ -163,12 +241,52 @@ struct DataSeeder {
         let jie = UserProfile(family: family, name: "阿倢", role: .child, avatarName: "face.smiling.inverse")
         jie.totalStarsEarned = 127
         jie.currentStars = 42
+        jie.gender = Gender.female.rawValue
+        jie.birthDate = Calendar.current.date(byAdding: .month, value: -(8 * 12 + 2), to: Date())
         context.insert(jie)
 
         let pei = UserProfile(family: family, name: "沛沛", role: .child, avatarName: "star.circle.fill")
         pei.totalStarsEarned = 58
         pei.currentStars = 18
+        pei.gender = Gender.female.rawValue
+        pei.birthDate = Calendar.current.date(byAdding: .month, value: -(4 * 12 + 6), to: Date())
         context.insert(pei)
+
+        // Growth history for the S4 screenshots: ~9 measurements over the
+        // last year each, tracking just above the WHO girls median (P50–P60)
+        // so the chart shows a natural, believable curve.
+        let jieGrowth: [(daysAgo: Int, ht: Double, wt: Double, note: String?)] = [
+            (330, 122.1, 23.6, "學校健康檢查"),
+            (290, 122.8, 24.0, nil),
+            (250, 123.6, 24.3, nil),
+            (210, 124.3, 24.7, nil),
+            (170, 125.0, 25.0, "回診順便量的"),
+            (130, 125.8, 25.4, nil),
+            (90, 126.5, 25.8, nil),
+            (50, 127.2, 26.1, nil),
+            (10, 127.9, 26.5, "在家量"),
+        ]
+        let peiGrowth: [(daysAgo: Int, ht: Double, wt: Double, note: String?)] = [
+            (330, 99.8, 14.9, "幼兒園量的"),
+            (290, 100.6, 15.2, nil),
+            (250, 101.4, 15.4, nil),
+            (210, 102.1, 15.7, nil),
+            (170, 102.9, 16.0, nil),
+            (130, 103.6, 16.2, "健兒門診"),
+            (90, 104.3, 16.5, nil),
+            (50, 105.0, 16.8, nil),
+            (10, 105.7, 17.0, "在家量"),
+        ]
+        for (child, rows) in [(jie, jieGrowth), (pei, peiGrowth)] {
+            for row in rows {
+                let date = Calendar.current.date(byAdding: .day, value: -row.daysAgo, to: Date()) ?? Date()
+                let record = GrowthRecord(
+                    child: child, date: date,
+                    heightCm: row.ht, weightKg: row.wt, note: row.note
+                )
+                context.insert(record)
+            }
+        }
 
         let jieStreak = StreakRecord(child: jie)
         jieStreak.currentStreak = 7

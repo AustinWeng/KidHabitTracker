@@ -1,7 +1,12 @@
 import SwiftUI
+import SwiftData
 
 struct ParentTabView: View {
     @Environment(AppState.self) private var appState
+    @Query private var families: [Family]
+    /// B5: backstop for the post-join forced PIN setup (see
+    /// `checkForcedPINSetupAfterJoin`).
+    @State private var showForcedPINSetup = false
 
     var body: some View {
         @Bindable var appState = appState
@@ -48,6 +53,48 @@ struct ParentTabView: View {
                 .tag(4)
         }
         .tint(Color.doodleInk)
-        .onAppear { DoodleTabBarStyler.apply() }
+        .onAppear {
+            DoodleTabBarStyler.apply()
+            requestNotificationPermissionOnce()
+            checkForcedPINSetupAfterJoin()
+        }
+        .sheet(isPresented: $showForcedPINSetup) {
+            if let family = families.first {
+                ChangePINView(family: family, isForcedSetup: true) {
+                    UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
+                }
+            }
+        }
+    }
+
+    /// B5: both join paths (onboarding AND Settings) persist
+    /// `needsPINSetupAfterJoin` while the family still runs the default
+    /// "0000" PIN. ProfilePickerView re-presents the forced sheet on cold
+    /// start; this is the parent-area backstop for the Settings join path —
+    /// kill the app around the join sheet and the next arrival here
+    /// re-presents it. Semantics match ProfilePickerView exactly:
+    /// default PIN → present; PIN already changed elsewhere → stale flag,
+    /// clear it.
+    private func checkForcedPINSetupAfterJoin() {
+        guard UserDefaults.standard.bool(forKey: "needsPINSetupAfterJoin"),
+              let family = families.first else { return }
+        if family.isUsingDefaultPIN {
+            showForcedPINSetup = true
+        } else {
+            UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
+        }
+    }
+
+    /// S2.1.5: ask for notification permission the first time a parent
+    /// reaches the parent area — in context, instead of ambushing every
+    /// user (including kids) at cold start. One-shot via UserDefaults;
+    /// the Settings toggle keeps its own contextual request. Skipped in
+    /// screenshot mode so the system dialog never blocks marketing shots.
+    private func requestNotificationPermissionOnce() {
+        let flagKey = "didRequestNotificationPermission"
+        guard !UserDefaults.standard.bool(forKey: flagKey),
+              !ProcessInfo.processInfo.arguments.contains("-screenshotMode") else { return }
+        UserDefaults.standard.set(true, forKey: flagKey)
+        NotificationService.requestPermission()
     }
 }

@@ -28,6 +28,7 @@ struct KidHabitTrackerApp: App {
             StreakRecord.self,
             Achievement.self,
             LevelDefinition.self,
+            GrowthRecord.self,
         ])
 
         // Read persisted iCloud sync preference. Defaults to true when the key is absent.
@@ -123,10 +124,18 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]
-    @State private var pendingRemoteSnapshot: FamilySnapshotData?
-    @State private var showRemoteSyncAlert = false
     @State private var showRemoteDeletedAlert = false
     @AppStorage("familyCode") private var familyCode: String = ""
+
+    /// True when this process is merely hosting XCTest (unit tests run
+    /// inside the app via TEST_HOST). CloudKit side effects must be skipped
+    /// then: the simulator has no iCloud account, so CKContainer init traps
+    /// — and tests must stay deterministic anyway. Always false in a normal
+    /// app run (XCTest isn't linked), so release behaviour is unchanged.
+    private var isRunningUnitTests: Bool {
+        NSClassFromString("XCTestCase") != nil
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
 
     var body: some View {
         Group {
@@ -141,31 +150,35 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut, value: appState.currentProfile?.id)
-        .alert("收到同步資料", isPresented: $showRemoteSyncAlert) {
-            Button("套用") {
-                if let snapshot = pendingRemoteSnapshot, let fam = families.first {
-                    try? applyFamilySnapshot(snapshot, family: fam, profiles: allProfiles, into: modelContext)
-                    appState.logout()
-                }
-                pendingRemoteSnapshot = nil
-            }
-            Button("略過", role: .cancel) { pendingRemoteSnapshot = nil }
-        } message: {
-            if let snap = pendingRemoteSnapshot {
-                Text("「\(snap.familyName)」的家庭資料已由另一台裝置更新，要同步最新版本嗎？")
-            }
-        }
         .alert("家庭已被刪除", isPresented: $showRemoteDeletedAlert) {
             Button("好", role: .cancel) {}
         } message: {
             Text("另一位家長已在他的裝置上刪除此家庭的所有資料，本機資料也一併清除。")
         }
         .onChange(of: scenePhase) { _, phase in
-            // Re-check for remote deletion every time the app comes back to
-            // the foreground. Without this the second device keeps showing
-            // stale data until the user opens the Settings tab.
+            // On every return to the foreground: check the remote-deletion
+            // tombstone (wipe if found), then run a throttled read-merge-write
+            // pass so cross-device edits land without any user action.
+            // Throttle: skipped when a sync started less than 60s ago.
             if phase == .active {
                 checkForRemoteDeletionAndWipe()
+                if !ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
+                   !isRunningUnitTests {
+                    // B4: re-arm the repeating daily reminder on EVERY
+                    // foregrounding, not just cold start. After a one-day
+                    // suppression the schedule is a one-shot for tomorrow;
+                    // if the app then lives in the background for days
+                    // (never relaunched), onAppear never fires again and
+                    // reminders would silently stop — this is the restore
+                    // point the NotificationService doc comment promises.
+                    let childNames = allProfiles.filter { $0.role == .child }.map(\.name)
+                    NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
+                    if let family = families.first {
+                        CloudKitSyncService.shared.syncIfStale(
+                            family: family, profiles: allProfiles, context: modelContext
+                        )
+                    }
+                }
             }
         }
         .onAppear {
@@ -175,8 +188,9 @@ struct ContentView: View {
             // record type in the Development schema. Harmless in Production
             // (the record is deleted immediately after save succeeds). Skip
             // in screenshot mode — the simulator has no iCloud account and
-            // CKContainer init crashes before the app renders.
-            if !isScreenshotMode {
+            // CKContainer init crashes before the app renders. Skip while
+            // hosting unit tests for the same reason (S4).
+            if !isScreenshotMode && !isRunningUnitTests {
                 Task {
                     let publicDB = CKContainer(identifier: "iCloud.com.austinweng.KidHabitTracker")
                         .publicCloudDatabase
@@ -202,6 +216,10 @@ struct ContentView: View {
             let isScreenshotMode = false
             #endif
             if let family = families.first {
+                // Self-heal before generating: retire assignments pointing at
+                // deleted templates and drop stale pending instances, so users
+                // hit by the old "template won't delete" bug recover on launch.
+                TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
                 TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
                 TaskSchedulerService.expireOldPendingTasks(in: modelContext, for: family)
                 // Backfill level definitions for installs that predate the
@@ -209,8 +227,14 @@ struct ContentView: View {
                 // from the database instead of the hardcoded fallback.
                 DataSeeder.ensureLevelDefinitions(for: family, in: modelContext)
             }
-            if !isScreenshotMode {
-                NotificationService.requestPermission()
+            // S2.1.5: the cold-start notification permission prompt is gone.
+            // The system dialog is now requested once, in context, when the
+            // parent first lands on ParentTabView (plus the existing
+            // Settings-toggle request). Here we only re-arm the repeating
+            // daily reminder if a one-day suppression consumed it.
+            if !isScreenshotMode && !isRunningUnitTests {
+                let childNames = allProfiles.filter { $0.role == .child }.map(\.name)
+                NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
             }
             #if DEBUG
             if isScreenshotMode, let family = families.first {
@@ -227,10 +251,12 @@ struct ContentView: View {
                 }
             }
             #endif
-            // Background fetch: first check for a remote-delete tombstone
+            // Cold start: first check for a remote-delete tombstone
             // (auto-wipe local if another parent deleted the family), then
-            // fall through to normal "sync newer snapshot" detection.
-            if !isScreenshotMode {
+            // run a silent read-merge-write sync pass — the 1.7 "apply
+            // remote snapshot?" alert + forced logout flow is gone; merging
+            // happens in place and losing nothing means asking nothing.
+            if !isScreenshotMode && !isRunningUnitTests {
                 Task {
                     let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
                     guard !code.isEmpty else { return }
@@ -238,9 +264,10 @@ struct ContentView: View {
                         await MainActor.run { wipeAllLocalDataDueToRemoteDelete() }
                         return
                     }
-                    if let snapshot = await CloudKitSyncService.shared.fetchIfUpdatedByOtherDevice(code: code) {
-                        pendingRemoteSnapshot = snapshot
-                        showRemoteSyncAlert   = true
+                    if let family = families.first {
+                        CloudKitSyncService.shared.sync(
+                            family: family, profiles: allProfiles, context: modelContext
+                        )
                     }
                 }
             }
@@ -254,8 +281,9 @@ struct ContentView: View {
         let code = familyCode
         guard !code.isEmpty, !families.isEmpty else { return }
         // Simulators lack an iCloud account; CKContainer init trap-asserts.
-        // Screenshot mode is the only path that reaches here in a sim.
-        if ProcessInfo.processInfo.arguments.contains("-screenshotMode") { return }
+        // Screenshot mode / unit-test hosting are the only paths that reach
+        // here in a sim.
+        if ProcessInfo.processInfo.arguments.contains("-screenshotMode") || isRunningUnitTests { return }
         Task {
             if await CloudKitSyncService.shared.isRemotelyDeleted(code: code) {
                 await MainActor.run { wipeAllLocalDataDueToRemoteDelete() }

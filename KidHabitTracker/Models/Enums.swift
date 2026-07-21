@@ -5,6 +5,21 @@ enum UserRole: String, Codable, CaseIterable {
     case child
 }
 
+/// Child gender, used to pick the WHO growth-standard table (S3).
+/// `UserProfile.gender` stores the raw string (nil = 未設定) so an unknown
+/// future value degrades to "unset" instead of breaking model decode.
+enum Gender: String, Codable, CaseIterable {
+    case male
+    case female
+
+    var displayName: String {
+        switch self {
+        case .male: return "男生"
+        case .female: return "女生"
+        }
+    }
+}
+
 enum TaskCategory: String, Codable, CaseIterable {
     case academics  // 課業
     case chores     // 家事
@@ -72,6 +87,20 @@ enum TaskStatus: String, Codable {
     case rejected   // 已退回
     case partial    // 部分完成
     case expired    // 已過期（超過7天仍未提交）
+
+    /// Priority when two devices disagree about the same task instance
+    /// (same-day de-dup in TaskSchedulerService AND cross-device snapshot
+    /// merge in SnapshotMergeService): deeper progress wins.
+    /// approved > partial > submitted > rejected/expired > pending.
+    var mergeRank: Int {
+        switch self {
+        case .approved:   return 4
+        case .partial:    return 3
+        case .submitted:  return 2
+        case .rejected, .expired: return 1
+        case .pending:    return 0
+        }
+    }
 }
 
 enum RewardTier: String, Codable, CaseIterable {
@@ -122,14 +151,28 @@ enum RecurrenceRule: Equatable, Hashable {
     case custom([Int]) // 1=Sunday, 7=Saturday; used for "每週" weekly tasks
     case once(Date)    // one-time task on a specific calendar date
 
+    // MARK: Canonical day sets (single source of truth — S2.2.8)
+    // Everything that needs to know what 每天/平日/週末 mean (this enum's
+    // displayName/includesDay AND WeekdayPickerView's shortcut chips) refers
+    // to these three constants. 1 = Sunday … 7 = Saturday.
+    static let everydayDaySet: Set<Int> = [1, 2, 3, 4, 5, 6, 7]
+    static let weekdayDaySet:  Set<Int> = [2, 3, 4, 5, 6]
+    static let weekendDaySet:  Set<Int> = [1, 7]
+
     var displayName: String {
         switch self {
         case .daily: return "每天"
         case .weekdays: return "平日"
         case .weekends: return "週末"
         case .custom(let days):
+            // Recognize the canonical sets the weekday picker emits so the
+            // list shows "平日" instead of the verbose "每週一、二、三、四、五".
+            let daySet = Set(days)
+            if daySet == Self.everydayDaySet { return "每天" }
+            if daySet == Self.weekdayDaySet { return "平日" }
+            if daySet == Self.weekendDaySet { return "週末" }
             let dayNames = ["日", "一", "二", "三", "四", "五", "六"]
-            let selected = days.map { dayNames[$0 - 1] }.joined(separator: "、")
+            let selected = days.sorted().map { dayNames[$0 - 1] }.joined(separator: "、")
             return "每週\(selected)"
         case .once(let date):
             let formatter = DateFormatter()
@@ -143,14 +186,26 @@ enum RecurrenceRule: Equatable, Hashable {
     func includesDay(_ weekday: Int) -> Bool {
         switch self {
         case .daily: return true
-        case .weekdays: return (2...6).contains(weekday)
-        case .weekends: return weekday == 1 || weekday == 7
+        case .weekdays: return Self.weekdayDaySet.contains(weekday)
+        case .weekends: return Self.weekendDaySet.contains(weekday)
         case .custom(let days): return days.contains(weekday)
         case .once: return false  // handled separately in TaskSchedulerService
         }
     }
 
     // MARK: - String storage helpers
+
+    /// Formatter for the "once:YYYY-MM-DD" payload. Runs in the device's
+    /// local time zone — ISO8601DateFormatter defaults to GMT, which made a
+    /// one-time task created before 08:00 in UTC+8 serialize as *yesterday's*
+    /// date. Old GMT-encoded strings still decode onto the same local
+    /// calendar day for positive-UTC-offset zones (see decode note below).
+    private static var onceDateFormatter: ISO8601DateFormatter {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withFullDate]
+        iso.timeZone = .current
+        return iso
+    }
 
     var storedValue: String {
         switch self {
@@ -160,9 +215,7 @@ enum RecurrenceRule: Equatable, Hashable {
         case .custom(let days):
             return "custom:" + days.map(String.init).joined(separator: ",")
         case .once(let date):
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withFullDate]
-            return "once:" + iso.string(from: date)
+            return "once:" + Self.onceDateFormatter.string(from: date)
         }
     }
 
@@ -178,13 +231,18 @@ enum RecurrenceRule: Equatable, Hashable {
                     .split(separator: ",")
                     .compactMap { Int($0) }
                     .filter { (1...7).contains($0) }
-                return .custom(days)
+                // "custom:" with no valid day would never match any weekday
+                // and the task silently stops generating — fall back to daily.
+                return days.isEmpty ? .daily : .custom(days)
             }
             if raw.hasPrefix("once:") {
                 let dateStr = String(raw.dropFirst("once:".count))
-                let iso = ISO8601DateFormatter()
-                iso.formatOptions = [.withFullDate]
-                if let date = iso.date(from: dateStr) {
+                // Parse in the local time zone: "YYYY-MM-DD" → local midnight.
+                // Backward compat: a legacy GMT-encoded string decoded here
+                // yields local midnight of the same YYYY-MM-DD, which in
+                // UTC+8 is the same calendar day the old GMT parser produced
+                // (GMT midnight == local 08:00) — scheduling is unchanged.
+                if let date = Self.onceDateFormatter.date(from: dateStr) {
                     return .once(date)
                 }
             }
@@ -193,56 +251,7 @@ enum RecurrenceRule: Equatable, Hashable {
     }
 }
 
-enum LevelInfo: CaseIterable {
-    case seed, sprout, sapling, tree, forest
-
-    var displayName: String {
-        switch self {
-        case .seed: return "小種子"
-        case .sprout: return "小幼苗"
-        case .sapling: return "小樹"
-        case .tree: return "大樹"
-        case .forest: return "大森林"
-        }
-    }
-
-    var iconName: String {
-        switch self {
-        case .seed: return "leaf"
-        case .sprout: return "leaf.fill"
-        case .sapling: return "tree"
-        case .tree: return "tree.fill"
-        case .forest: return "tree.circle.fill"
-        }
-    }
-
-    var requiredStars: Int {
-        switch self {
-        case .seed: return 0
-        case .sprout: return 50
-        case .sapling: return 150
-        case .tree: return 400
-        case .forest: return 1000
-        }
-    }
-
-    static func level(forTotalStars stars: Int) -> LevelInfo {
-        if stars >= 1000 { return .forest }
-        if stars >= 400 { return .tree }
-        if stars >= 150 { return .sapling }
-        if stars >= 50 { return .sprout }
-        return .seed
-    }
-
-    static func progress(forTotalStars stars: Int) -> Double {
-        let current = level(forTotalStars: stars)
-        let allCases = LevelInfo.allCases
-        guard let currentIndex = allCases.firstIndex(of: current) else { return 0 }
-        let nextIndex = allCases.index(after: currentIndex)
-        guard nextIndex < allCases.endIndex else { return 1.0 }
-        let next = allCases[nextIndex]
-        let range = Double(next.requiredStars - current.requiredStars)
-        let progress = Double(stars - current.requiredStars) / range
-        return min(max(progress, 0), 1)
-    }
-}
+// NOTE (S2.2.7): the old hardcoded `LevelInfo` ladder enum was removed in
+// 1.8 — it had no remaining callers. All level names/thresholds/progress
+// come from the per-family `LevelDefinition` models (see
+// UserProfile.levelName / levelProgress and DataSeeder.ensureLevelDefinitions).

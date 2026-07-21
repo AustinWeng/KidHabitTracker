@@ -1,0 +1,344 @@
+import Foundation
+import SwiftData
+
+// MARK: - Family Snapshot DTO (wire format, schema v4)
+//
+// The single JSON payload synced through the CloudKit public database
+// (record "family-<code>", field dataJSON) and written by file export.
+//
+// Version history:
+//   v2  — templates/rewards/children by title/name, no ids
+//   v3  — 1.7.1: UUID identity (`id`, `templateId`), taskDescription, sortOrder
+//   v4  — 1.8: updatedAt on every snap, tombstones, task instances (30d),
+//         redemptions (90d), achievements, full streak fields, gender &
+//         growth records (fields defined now, populated in Stage S3)
+//
+// Backward compatibility rules (hard requirements):
+//   * Every v4-only field is Optional, so v2/v3 JSON still decodes here
+//     (missing key → nil) and v4 JSON decodes on 1.7 clients (unknown keys
+//     ignored). A 1.7 client that syncs after a v4 client will still
+//     overwrite the cloud record wholesale (last-writer-wins) — we cannot
+//     change shipped behaviour. The v4 client compensates on its next sync:
+//     read-merge-write restores anything the old client clobbered, because
+//     the v4 device still holds the full local state plus tombstones. Once
+//     every family device runs 1.8+, merging is fully stable.
+//   * Do not rename or change the type of any existing key.
+struct FamilySnapshotData: Codable {
+    /// Current schema version written by this build.
+    static let currentVersion = 4
+
+    let version: Int
+    let exportedAt: Date
+    let familyName: String
+    // PRIVACY (S2.1.1): the parent PIN hash/salt is deliberately NOT part of
+    // the wire format anymore. v2–v3 (and S1-era v4) snapshots carried
+    // `parentPINHash`/`parentPINSalt` so Join could inherit the PIN; since
+    // 1.8 the fields are gone from this struct, so decoding any old snapshot
+    // silently drops them (unknown JSON keys are ignored) and exports never
+    // write them. Join instead forces the joining device to set its own
+    // parent PIN (see ProfilePickerView / SettingsView join flows).
+    let levelDefinitions: [LevelSnap]
+    let taskTemplates: [TemplateSnap]
+    let rewards: [RewardSnap]
+    let children: [ChildSnap]
+
+    // MARK: v4 fields (all optional — see compatibility rules above)
+
+    /// Deletion markers; union-merged across devices. See `Tombstone`.
+    let tombstones: [TombstoneSnap]?
+    /// Task instances from the last 30 days. Photo proof assets are
+    /// deliberately NOT included (`proofPhotoPath` is a device-local file
+    /// path; the picture itself never leaves the device via this channel).
+    let instances: [InstanceSnap]?
+    /// Reward redemptions from the last 90 days.
+    let redemptions: [RedemptionSnap]?
+    /// Earned badges (small, unbounded set — synced whole).
+    let achievements: [AchievementSnap]?
+
+    struct LevelSnap: Codable {
+        /// v4; v3 and earlier levels have no id — merge falls back to `order`.
+        let id: UUID?
+        let order: Int
+        let name: String
+        let requiredStars: Int
+        let iconName: String
+        let updatedAt: Date?
+    }
+
+    // v3 fields (`id`, `templateId`, `taskDescription`, `sortOrder`) are all
+    // optional so pre-v3 snapshots still decode (missing key → nil) and old
+    // clients simply ignore the extra keys. When an id is present, import
+    // matches by id instead of by title/name, so renames no longer break the
+    // link between devices.
+
+    struct TemplateSnap: Codable {
+        let id: UUID?
+        let title: String
+        let taskDescription: String?
+        let iconName: String
+        let category: String
+        let difficulty: String
+        let pointValue: Int
+        let requiresProof: Bool
+        let sortOrder: Int?
+        let updatedAt: Date?
+    }
+
+    struct RewardSnap: Codable {
+        let id: UUID?
+        let title: String
+        let iconName: String
+        let cost: Int
+        let tier: String
+        let rewardDescription: String?
+        let sortOrder: Int?
+        let updatedAt: Date?
+    }
+
+    struct ChildSnap: Codable {
+        let id: UUID?
+        let name: String
+        let avatarName: String
+        let currentStars: Int
+        let totalStarsEarned: Int
+        let currentStreak: Int
+        let longestStreak: Int
+        let assignments: [AssignmentSnap]
+        // v4:
+        let updatedAt: Date?
+        /// Arbitrates the streak field group independently of the profile.
+        let streakUpdatedAt: Date?
+        /// Arbitrates the stars group (currentStars + totalStarsEarned)
+        /// independently of the profile (B1) — bumped only by real star
+        /// mutations, never by avatar/birthday/name edits. nil (old
+        /// snapshots / never mutated) falls back to `updatedAt` in merge.
+        let starsUpdatedAt: Date?
+        let lastCompletedDate: Date?
+        let lastDailyBonusDate: Date?
+        let lastDailyBonusAmount: Int?
+        let bonusHistory: String?
+        let birthDate: Date?
+        /// "male"/"female"; nil = 未設定 (`UserProfile.gender`).
+        let gender: String?
+        /// Growth tracking records (S3) — synced whole (a family logs at
+        /// most a few dozen per child; no time window needed).
+        let growthRecords: [GrowthSnap]?
+    }
+
+    struct AssignmentSnap: Codable {
+        /// v4; v3 assignments have no id — merge falls back to
+        /// (child, templateId/templateTitle).
+        let id: UUID?
+        let templateId: UUID?
+        let templateTitle: String
+        let recurrenceRule: String
+        let isActive: Bool
+        let updatedAt: Date?
+    }
+
+    struct TombstoneSnap: Codable {
+        let id: UUID
+        /// Raw `Tombstone.Kind` string: template/reward/profile/assignment/level/growth.
+        let kind: String
+        let deletedAt: Date
+    }
+
+    struct InstanceSnap: Codable {
+        let id: UUID
+        let assignmentId: UUID?
+        let date: Date
+        /// TaskStatus rawValue.
+        let status: String
+        let pointsAwarded: Int
+        let submittedAt: Date?
+        let reviewedAt: Date?
+        let updatedAt: Date?
+    }
+
+    struct RedemptionSnap: Codable {
+        let id: UUID
+        let childId: UUID?
+        let rewardId: UUID?
+        /// Display fallback so history renders even when the reward itself
+        /// can't be resolved on the receiving device.
+        let rewardTitle: String?
+        let pointsSpent: Int
+        /// RedemptionStatus rawValue.
+        let status: String
+        let requestedAt: Date
+        /// Maps to `RewardRedemption.resolvedAt` — non-nil means a parent
+        /// has decided; decided beats undecided in merge.
+        let decidedAt: Date?
+        let updatedAt: Date?
+    }
+
+    struct AchievementSnap: Codable {
+        let id: UUID
+        let childId: UUID?
+        let badgeId: String
+        let earnedAt: Date
+    }
+
+    struct GrowthSnap: Codable {
+        let id: UUID
+        let date: Date
+        let heightCm: Double?
+        let weightKg: Double?
+        let note: String?
+        let updatedAt: Date?
+    }
+}
+
+// MARK: - Export (model → snapshot)
+
+extension FamilySnapshotData {
+    /// How far back task instances travel in the snapshot.
+    static let instanceWindowDays = 30
+    /// How far back redemptions travel in the snapshot.
+    static let redemptionWindowDays = 90
+
+    /// Builds the v4 snapshot of the family's current local state.
+    /// `profiles` is passed by callers holding a @Query; it must contain the
+    /// family's profiles (parents are skipped, children exported).
+    init(from family: Family, profiles: [UserProfile]) {
+        let now = Date()
+        self.version = Self.currentVersion
+        self.exportedAt = now
+        self.familyName = family.name
+
+        self.levelDefinitions = (family.levelDefinitions ?? [])
+            .sorted { $0.order < $1.order }
+            .map {
+                LevelSnap(
+                    id: $0.id, order: $0.order, name: $0.name,
+                    requiredStars: $0.requiredStars, iconName: $0.iconName,
+                    updatedAt: $0.updatedAt
+                )
+            }
+
+        // Retired (isActive == false) templates/rewards stay out of the
+        // snapshot — their deletion travels via tombstones instead.
+        self.taskTemplates = (family.taskTemplates ?? [])
+            .filter { $0.isActive }
+            .map {
+                TemplateSnap(
+                    id: $0.id, title: $0.title, taskDescription: $0.taskDescription,
+                    iconName: $0.iconName, category: $0.category.rawValue,
+                    difficulty: $0.difficulty.rawValue, pointValue: $0.pointValue,
+                    requiresProof: $0.requiresProof, sortOrder: $0.sortOrder,
+                    updatedAt: $0.updatedAt
+                )
+            }
+
+        self.rewards = (family.rewards ?? [])
+            .filter { $0.isActive }
+            .map {
+                RewardSnap(
+                    id: $0.id, title: $0.title, iconName: $0.iconName,
+                    cost: $0.cost, tier: $0.tier.rawValue,
+                    rewardDescription: $0.rewardDescription, sortOrder: $0.sortOrder,
+                    updatedAt: $0.updatedAt
+                )
+            }
+
+        let children = profiles.filter { $0.role == .child }
+
+        self.children = children.map { child in
+            // All assignments are exported (active AND retired) so an
+            // isActive=false flip propagates by updatedAt arbitration.
+            let assignments = (child.assignments ?? []).map {
+                AssignmentSnap(
+                    id: $0.id,
+                    templateId: $0.template?.id,
+                    templateTitle: $0.template?.title ?? "",
+                    recurrenceRule: $0.recurrenceRuleRaw,
+                    isActive: $0.isActive,
+                    updatedAt: $0.updatedAt
+                )
+            }
+            return ChildSnap(
+                id: child.id,
+                name: child.name,
+                avatarName: child.avatarName,
+                currentStars: child.currentStars,
+                totalStarsEarned: child.totalStarsEarned,
+                currentStreak: child.streakRecord?.currentStreak ?? 0,
+                longestStreak: child.streakRecord?.longestStreak ?? 0,
+                assignments: assignments,
+                updatedAt: child.updatedAt,
+                streakUpdatedAt: child.streakRecord?.updatedAt,
+                starsUpdatedAt: child.starsUpdatedAt,
+                lastCompletedDate: child.streakRecord?.lastCompletedDate,
+                lastDailyBonusDate: child.streakRecord?.lastDailyBonusDate,
+                lastDailyBonusAmount: child.streakRecord?.lastDailyBonusAmount,
+                bonusHistory: child.streakRecord?.bonusHistory,
+                birthDate: child.birthDate,
+                gender: child.gender,
+                growthRecords: (child.growthRecords ?? [])
+                    .sorted { $0.date < $1.date }
+                    .map {
+                        GrowthSnap(
+                            id: $0.id, date: $0.date,
+                            heightCm: $0.heightCm, weightKg: $0.weightKg,
+                            note: $0.note, updatedAt: $0.updatedAt
+                        )
+                    }
+            )
+        }
+
+        self.tombstones = family.tombstones.map {
+            TombstoneSnap(id: $0.id, kind: $0.kind, deletedAt: $0.deletedAt)
+        }
+
+        let instanceCutoff = Calendar.current.date(
+            byAdding: .day, value: -Self.instanceWindowDays, to: now.startOfDay
+        ) ?? now
+        self.instances = children
+            .flatMap { $0.assignments ?? [] }
+            .flatMap { assignment in
+                (assignment.instances ?? [])
+                    .filter { $0.date >= instanceCutoff }
+                    .map {
+                        InstanceSnap(
+                            id: $0.id,
+                            assignmentId: assignment.id,
+                            date: $0.date,
+                            status: $0.status.rawValue,
+                            pointsAwarded: $0.pointsAwarded,
+                            submittedAt: $0.submittedAt,
+                            reviewedAt: $0.reviewedAt,
+                            updatedAt: $0.updatedAt
+                        )
+                    }
+            }
+
+        let redemptionCutoff = Calendar.current.date(
+            byAdding: .day, value: -Self.redemptionWindowDays, to: now.startOfDay
+        ) ?? now
+        self.redemptions = children
+            .flatMap { child in
+                (child.redemptions ?? [])
+                    .filter { $0.requestedAt >= redemptionCutoff }
+                    .map {
+                        RedemptionSnap(
+                            id: $0.id,
+                            childId: child.id,
+                            rewardId: $0.reward?.id,
+                            rewardTitle: $0.reward?.title ?? $0.rewardTitleSnapshot,
+                            pointsSpent: $0.pointsSpent,
+                            status: $0.status.rawValue,
+                            requestedAt: $0.requestedAt,
+                            decidedAt: $0.resolvedAt,
+                            updatedAt: $0.updatedAt
+                        )
+                    }
+            }
+
+        self.achievements = children
+            .flatMap { child in
+                (child.achievements ?? []).map {
+                    AchievementSnap(id: $0.id, childId: child.id, badgeId: $0.badgeId, earnedAt: $0.earnedAt)
+                }
+            }
+    }
+}

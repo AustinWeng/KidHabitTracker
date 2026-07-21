@@ -41,8 +41,11 @@ struct PointsService {
         }
 
         instance.pointsAwarded = total
+        instance.updatedAt = Date()
         child.currentStars += total
         child.totalStarsEarned += total
+        child.updatedAt = Date()
+        child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
     }
 
     /// Deduct points for reward redemption.
@@ -61,6 +64,8 @@ struct PointsService {
 
         let redemption = RewardRedemption(reward: reward, redeemedBy: child)
         child.currentStars -= reward.cost
+        child.updatedAt = Date()
+        child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
         context.insert(redemption)
         return redemption
     }
@@ -84,9 +89,12 @@ struct PointsService {
         let bonus = max(1, family.dailyCompletionBonusStars)
         child.currentStars += bonus
         child.totalStarsEarned += bonus
+        child.updatedAt = Date()
+        child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
         streak.lastDailyBonusDate = today
         streak.lastDailyBonusAmount = bonus
         streak.appendBonusAward(amount: bonus, on: today)
+        streak.updatedAt = Date()
         return bonus
     }
 
@@ -115,9 +123,12 @@ struct PointsService {
             // Feature turned off — revoke the bonus entirely.
             child.currentStars = max(0, child.currentStars - oldAmount)
             child.totalStarsEarned = max(0, child.totalStarsEarned - oldAmount)
+            child.updatedAt = Date()
+            child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
             streak.lastDailyBonusDate = nil
             streak.lastDailyBonusAmount = 0
             streak.removeBonusAward(on: today)
+            streak.updatedAt = Date()
         } else {
             // Feature still on — adjust for the new star amount.
             let newAmount = max(1, family.dailyCompletionBonusStars)
@@ -125,8 +136,11 @@ struct PointsService {
             let diff = newAmount - oldAmount
             child.currentStars = max(0, child.currentStars + diff)
             child.totalStarsEarned = max(0, child.totalStarsEarned + diff)
+            child.updatedAt = Date()
+            child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
             streak.lastDailyBonusAmount = newAmount
             streak.updateBonusAward(to: newAmount, on: today)
+            streak.updatedAt = Date()
         }
     }
 
@@ -152,5 +166,6 @@ struct PointsService {
 
         streak.lastCompletedDate = today
         streak.longestStreak = max(streak.longestStreak, streak.currentStreak)
+        streak.updatedAt = Date()
     }
 }

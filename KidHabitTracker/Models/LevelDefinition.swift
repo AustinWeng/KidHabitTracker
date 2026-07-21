@@ -15,6 +15,8 @@ final class LevelDefinition {
     var name: String = ""
     var requiredStars: Int = 0
     var iconName: String = "leaf"
+    /// Last local mutation time — merge arbiter (newer wins).
+    var updatedAt: Date = Date()
 
     init(family: Family, order: Int, name: String, requiredStars: Int, iconName: String) {
         self.id = UUID()

@@ -1,4 +1,4 @@
-# App Store Connect — App Review Notes (點點任務 v1.5)
+# App Store Connect — App Review Notes (點點任務 v1.8)
 
 > 把下面「Review Notes」區塊的內容整段貼到 App Store Connect →
 > 此版本 → **App Review Information → Notes** 欄位。
@@ -14,41 +14,66 @@
 ### 初始設定（Onboarding）
 
 第一次打開 App 會進入身份設定流程：
-1. 點「新增家庭」→ 輸入家長名稱（任意字串皆可）
-2. 設定 4 位數家長 PIN 碼（請輸入 **0000** 以方便審核）
-3. 新增小孩名稱（任意字串，例如 Alice）
+1. 點「建立新家庭」→ 輸入家長名稱（任意字串皆可）
+2. 新增小孩名稱（任意字串，例如 Alice）
+3. 預設家長 PIN 為 **0000**（可在設定頁變更；審核時直接使用 0000 即可）
 
 完成後即可進入主畫面。
+（若改走「加入現有家庭」流程，加入成功後 App 會強制要求設定
+這台裝置自己的家長 PIN——這是 1.8 的隱私強化，家長 PIN 不再跟著
+家庭資料在裝置間傳遞。）
 
 ### 進入家長管理區
 
-主畫面右上 / 小孩 tab bar 切換到家長身份時，會要求輸入 4 位家長 PIN。
-請使用 Onboarding 時設定的 PIN（建議審核時設為 **0000**）。
+主畫面切換到家長身份時，會要求輸入 4 位家長 PIN。
+請使用預設 **0000**（或你在強制設定步驟中輸入的 PIN）。
 
 ### 主要功能測試流程
 
 1. **小孩視角**：
    - 打開「今天」tab → 點任務卡片 → 送出審核
-   - 點「獎勵」tab → 選獎勵 → 送出兌換申請
+   - 點「獎勵」tab → 選獎勵 → 送出兌換申請（星星不足時會顯示
+     「再存 N 顆」的提示，不會執行兌換）
+   - 「我的」tab 可自由更換內建塗鴉頭像；改生日或改用相簿照片當頭像
+     需輸入家長 PIN（兒童資料保護）
 2. **家長視角**（需 PIN）：
    - 「審核」tab → 通過 / 拒絕任務與兌換
+   - 「總覽」tab → 各小孩今日進度
    - 小孩視角下重整即可看到星星變動
 3. **設定頁**：
    - 新增 / 編輯小孩、自訂成長等級、自訂獎勵
+   - 「已封存的任務與獎勵」可將刪除過的項目重新上架
    - 「刪除所有家庭資料」按鈕會同時清除本機與雲端共享資料（5.1.1(v)）
+
+### 1.8 版新增功能摘要
+
+- **同步合併引擎**：跨裝置同步從「整份覆蓋」改為逐筆合併
+  （updatedAt 仲裁＋刪除標記），兩位家長同時操作不再互相蓋資料。
+- **成長追蹤**：家長端可記錄小孩身高體重，對照 WHO 生長標準
+  顯示百分位曲線（資料同樣只存在使用者自己的裝置與 iCloud）。
+- **隱私強化**：家長 PIN 不出裝置（不進雲端快照、不進匯出檔）；
+  家庭代碼加長為 10 碼；小孩端修改生日／相簿頭像需家長 PIN。
+
+### 通知權限請求時機
+
+通知權限**不會**在 App 冷啟動時彈出——只在家長第一次進入
+家長管理區時請求一次，或在設定頁開啟「每日任務提醒」時請求。
 
 ### CloudKit 同步（可選）
 
 - 「設定 → iCloud 同步 → 啟用 iCloud 同步」會將資料透過 **private** CloudKit
   database 在同一 Apple ID 的不同裝置之間同步。
-- 「設定 → 家長帳號共享」下的 6 位家庭代碼會把 family snapshot 上傳到
-  **public** CloudKit database，讓另一位家長用同一代碼在他自己的裝置上匯入。
-  代碼由裝置產生、可隨時重新生成。
+- 「設定 → 家長帳號共享」下的家庭代碼會把 family snapshot 上傳到
+  **public** CloudKit database，讓另一位家長用同一代碼在他自己的裝置上加入。
+  1.8 起新家庭代碼為 10 碼（舊版 6 碼代碼仍可加入）；代碼由裝置產生。
+  快照內容**不含**家長 PIN 與頭像照片。
 
 ### 權限 / 系統 API 用途
 
-- **相簿**（`NSPhotoLibraryUsageDescription`）：讓家長為小孩選擇頭像照片。
-- **通知**：家長可在設定頁開啟「每日任務提醒」，僅做本機排程。
+- **相簿**：使用系統 `PhotosPicker`（獨立程序的系統選擇器），
+  App 本身**無需**相簿權限，Info.plist 亦無 `NSPhotoLibraryUsageDescription`。
+- **通知**：家長可開啟「每日任務提醒」，僅做本機排程；當天任務全部
+  完成時會自動撤掉當日提醒。
 - **iCloud / CloudKit**：裝置間同步與家長共享；資料僅存在使用者自己的 iCloud
   與 App 的 Public CloudKit container。
 - 無第三方 SDK、無廣告、無分析、無追蹤。
@@ -56,12 +81,17 @@
 ### 資料刪除（App Store Review Guideline 5.1.1(v)）
 
 「設定 → 關於與隱私 → 刪除所有家庭資料」需再次輸入家長 PIN 驗證後，會：
-- 清空本機 SwiftData 所有 Family / UserProfile / 任務 / 星星 / 獎勵紀錄
-- 清除本機家庭代碼與 UserDefaults 中相關欄位
 - 刪除 CloudKit public DB 的 `family-<code>` 資料 record
 - 另寫入 `family-<code>-tombstone` 作為跨裝置刪除傳遞標記
+- 無條件清除 private CloudKit database 的 SwiftData 鏡像 zone
+  （照片、PIN 雜湊等個人資料不殘留雲端）
+- 清空本機 SwiftData 所有 Family / UserProfile / 任務 / 星星 / 獎勵紀錄
+- 清除本機家庭代碼與 UserDefaults 中相關欄位
 - 取消所有本機通知排程
 - 讓 App 回到初始 onboarding 狀態
+
+雲端刪除失敗時會明確告知使用者，並提供「重試」或「仍要刪除本機」
+的選擇，不會靜默略過。
 
 若同一家庭代碼已在其他裝置使用，該裝置下次啟動（或回到前景）時
 會自動檢測 tombstone → 本機一併清除 → 顯示「家庭已被刪除」通知。
@@ -77,7 +107,7 @@
 | Secondary Category | 留空 |
 | Age Rating | 4+ |
 | Content Rights | Does not contain third-party content |
-| Uses Encryption | Yes → Qualifies for 15 CFR 740.17(b)(3)(i) exemption |
+| Uses Encryption | Yes → Qualifies for 15 CFR 740.17(b)(3)(i) exemption（`ITSAppUsesNonExemptEncryption = false` 已寫入 Info.plist，上傳時不會再被問） |
 | Privacy Policy URL | https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0 |
 | Support URL | mailto:mchiao.weng@gmail.com |
 | Marketing URL | 可留空 |
@@ -90,11 +120,15 @@ App Store Connect 的 **App Privacy** 問卷請填：
   - Linked to User: **No**（我們不收集任何使用者身份識別）
   - Used for Tracking: **No**
   - Purpose: **App Functionality**
-- **Other User Content**（任務、星星、獎勵內容）
+- **Other User Content**（任務、星星、獎勵、身高體重紀錄）
   - Linked to User: **No**
   - Used for Tracking: **No**
   - Purpose: **App Functionality**
-- **Photos or Videos**（小孩頭像照片）
+- **Photos or Videos**（小孩頭像照片，僅存本機與使用者自己的 iCloud）
+  - Linked to User: **No**
+  - Used for Tracking: **No**
+  - Purpose: **App Functionality**
+- **Health**（身高體重成長紀錄——若問卷歸類為 Health & Fitness）
   - Linked to User: **No**
   - Used for Tracking: **No**
   - Purpose: **App Functionality**

@@ -1,0 +1,379 @@
+import XCTest
+@testable import KidHabitTracker
+
+/// S4 unit tests for the pure v4 merge engine (`SnapshotMergeService.merge`).
+///
+/// Ported from the S1 self-verification harness (scratchpad merge_harness,
+/// 19 checks) and extended with the S3 growth-record merge/tombstone cases.
+/// No CloudKit, no ModelContext — both snapshots are constructed literally
+/// and every assertion targets the returned `MergeResolution`.
+final class SnapshotMergeTests: XCTestCase {
+
+    // Recent timestamps — tombstones older than 180 days are (correctly)
+    // pruned by Tombstone.normalized, so fixtures must stay inside the window.
+    private let t0 = Date().addingTimeInterval(-7200)        // older
+    private let t1 = Date().addingTimeInterval(-3600)        // newer
+    private let t2 = Date()                                   // newest
+
+    // MARK: Fixtures
+
+    private func makeSnap(
+        templates: [FamilySnapshotData.TemplateSnap] = [],
+        rewards: [FamilySnapshotData.RewardSnap] = [],
+        children: [FamilySnapshotData.ChildSnap] = [],
+        tombstones: [FamilySnapshotData.TombstoneSnap]? = nil,
+        instances: [FamilySnapshotData.InstanceSnap]? = nil,
+        redemptions: [FamilySnapshotData.RedemptionSnap]? = nil
+    ) -> FamilySnapshotData {
+        FamilySnapshotData(
+            version: 4, exportedAt: Date(), familyName: "測試家庭",
+            levelDefinitions: [], taskTemplates: templates, rewards: rewards,
+            children: children, tombstones: tombstones, instances: instances,
+            redemptions: redemptions, achievements: nil
+        )
+    }
+
+    private func template(
+        _ id: UUID, _ title: String, points: Int = 1, updatedAt: Date?
+    ) -> FamilySnapshotData.TemplateSnap {
+        .init(id: id, title: title, taskDescription: nil, iconName: "circle",
+              category: "chores", difficulty: "easy", pointValue: points,
+              requiresProof: false, sortOrder: 0, updatedAt: updatedAt)
+    }
+
+    private func child(
+        _ id: UUID, _ name: String, stars: Int, total: Int, updatedAt: Date?,
+        starsUpdatedAt: Date? = nil,
+        avatar: String = "figure.child",
+        growthRecords: [FamilySnapshotData.GrowthSnap]? = nil
+    ) -> FamilySnapshotData.ChildSnap {
+        .init(id: id, name: name, avatarName: avatar, currentStars: stars,
+              totalStarsEarned: total, currentStreak: 0, longestStreak: 0,
+              assignments: [], updatedAt: updatedAt, streakUpdatedAt: nil,
+              starsUpdatedAt: starsUpdatedAt,
+              lastCompletedDate: nil, lastDailyBonusDate: nil,
+              lastDailyBonusAmount: nil, bonusHistory: nil, birthDate: nil,
+              gender: nil, growthRecords: growthRecords)
+    }
+
+    private func growth(
+        _ id: UUID, daysAgo: Int = 10, heightCm: Double?, weightKg: Double? = nil,
+        updatedAt: Date?
+    ) -> FamilySnapshotData.GrowthSnap {
+        .init(id: id,
+              date: Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date())!,
+              heightCm: heightCm, weightKg: weightKg, note: nil, updatedAt: updatedAt)
+    }
+
+    // MARK: 1. updatedAt arbitration
+
+    func testUpdatedAtArbitrationNewerWinsAndNilIsDistantPast() {
+        let id = UUID()
+        let newer = makeSnap(templates: [template(id, "本機新標題", updatedAt: t1)])
+        let older = makeSnap(templates: [template(id, "遠端舊標題", updatedAt: t0)])
+
+        // 1a newer wins when local is newer
+        let res = SnapshotMergeService.merge(local: newer, remote: older)
+        XCTAssertEqual(res.merged.taskTemplates.first?.title, "本機新標題")
+
+        // 1b newer wins when remote is newer
+        let res2 = SnapshotMergeService.merge(local: older, remote: newer)
+        XCTAssertEqual(res2.merged.taskTemplates.first?.title, "本機新標題")
+
+        // 1c nil counts as .distantPast and loses to any timestamp
+        let localNil = makeSnap(templates: [template(id, "無時間戳", updatedAt: nil)])
+        let res3 = SnapshotMergeService.merge(local: localNil, remote: newer)
+        XCTAssertEqual(res3.merged.taskTemplates.first?.title, "本機新標題")
+    }
+
+    // MARK: 2. v3 snapshot compatibility
+
+    func testV3SnapshotDecodesAndLosesToLocalEdits() throws {
+        let id = UUID()
+        // Legacy v3 payload: no updatedAt, no tombstones — and it still
+        // carries the PIN fields v4 dropped (they must be ignored).
+        let v3JSON = """
+        {"version":3,"exportedAt":"2026-01-01T00:00:00Z","familyName":"舊家庭",
+         "parentPINHash":"h","parentPINSalt":"s","levelDefinitions":[],
+         "taskTemplates":[{"id":"\(id.uuidString)","title":"V3標題","iconName":"circle",
+           "category":"chores","difficulty":"easy","pointValue":1,"requiresProof":false}],
+         "rewards":[],"children":[]}
+        """.data(using: .utf8)!
+
+        // 2a decodes through the production decoder (iso8601, PIN keys dropped)
+        let remote = try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: v3JSON)
+        XCTAssertNil(remote.tombstones)
+        XCTAssertNil(remote.taskTemplates.first?.updatedAt)
+
+        // 2b local edit (has a timestamp) beats the v3 remote (nil timestamp)
+        let local = makeSnap(templates: [template(id, "本機編輯過", updatedAt: t0)])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+        XCTAssertEqual(res.merged.taskTemplates.first?.title, "本機編輯過")
+    }
+
+    // MARK: 3–4. Tombstones
+
+    func testTombstoneKillsOlderEntityAndListsUnion() {
+        let id = UUID()
+        let local = makeSnap(tombstones: [.init(id: id, kind: "template", deletedAt: t1)])
+        let remote = makeSnap(templates: [template(id, "已被刪的", updatedAt: t0)])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+
+        // 3a deleted entity does not resurrect into merged
+        XCTAssertTrue(res.merged.taskTemplates.isEmpty)
+        // 3b the tombstone survives in the union
+        XCTAssertTrue(res.merged.tombstones?.contains { $0.id == id } == true)
+    }
+
+    func testEntityEditedAfterTombstoneResurrectsAndErasesIt() {
+        let id = UUID()
+        let local = makeSnap(tombstones: [.init(id: id, kind: "template", deletedAt: t0)])
+        let remote = makeSnap(templates: [template(id, "刪除後重建", updatedAt: t1)])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+
+        // 4a the newer entity survives ("deleted then re-created")
+        XCTAssertEqual(res.merged.taskTemplates.first?.title, "刪除後重建")
+        // 4b and its tombstone is dropped
+        XCTAssertFalse(res.merged.tombstones?.contains { $0.id == id } == true)
+    }
+
+    // MARK: 5. Task instances
+
+    func testInstanceStatusRankWinsAndLocalInstancesNeverVanish() {
+        let iid = UUID(); let aid = UUID()
+        let localApproved = FamilySnapshotData.InstanceSnap(
+            id: iid, assignmentId: aid, date: t0, status: "approved",
+            pointsAwarded: 3, submittedAt: t0, reviewedAt: t0, updatedAt: t0)
+        // Newer timestamp but shallower progress — must still lose.
+        let remoteSubmitted = FamilySnapshotData.InstanceSnap(
+            id: iid, assignmentId: aid, date: t0, status: "submitted",
+            pointsAwarded: 0, submittedAt: t1, reviewedAt: nil, updatedAt: t2)
+        let localOnly = FamilySnapshotData.InstanceSnap(
+            id: UUID(), assignmentId: aid, date: t0, status: "pending",
+            pointsAwarded: 0, submittedAt: nil, reviewedAt: nil, updatedAt: t0)
+
+        let res = SnapshotMergeService.merge(
+            local: makeSnap(instances: [localApproved, localOnly]),
+            remote: makeSnap(instances: [remoteSubmitted]))
+
+        // 5a approved (rank 4) beats submitted (rank 2) despite older updatedAt
+        let winner = res.merged.instances?.first { $0.id == iid }
+        XCTAssertEqual(winner?.status, "approved")
+        XCTAssertEqual(winner?.pointsAwarded, 3)
+        // 5b a local-only instance is never dropped (history is sacred)
+        XCTAssertTrue(res.merged.instances?.contains { $0.id == localOnly.id } == true)
+        // 5c and it flips hasLocalOnlyContent so the caller pushes back up
+        XCTAssertTrue(res.hasLocalOnlyContent)
+    }
+
+    // MARK: 6. Child stars (B1/B2: dedicated starsUpdatedAt clock, no max())
+
+    func testChildStarsGroupArbitratesOnStarsClockWithUpdatedAtFallback() {
+        let cid = UUID()
+        // Neither side carries starsUpdatedAt (pre-1.8 data) → the stars
+        // clock falls back to each side's profile updatedAt: local (t1)
+        // beats remote (t0) and takes the WHOLE group — including
+        // totalStarsEarned, which is no longer max()-protected (B2).
+        let local = makeSnap(children: [child(cid, "阿倢", stars: 40, total: 120, updatedAt: t1)])
+        let remote = makeSnap(children: [child(cid, "阿倢", stars: 55, total: 130, updatedAt: t0)])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+        let merged = res.merged.children.first
+
+        // 6a currentStars follows the newer stars clock (fallback: local t1)
+        XCTAssertEqual(merged?.currentStars, 40)
+        // 6b totalStarsEarned follows the SAME winner — no max() resurrection
+        XCTAssertEqual(merged?.totalStarsEarned, 120)
+
+        // 6c an explicit starsUpdatedAt beats the other side's fallback:
+        // remote awarded stars at t2 while local only has profile edits (t1).
+        let localEdit = makeSnap(children: [child(cid, "阿倢", stars: 40, total: 120, updatedAt: t1)])
+        let remoteAward = makeSnap(children: [
+            child(cid, "阿倢", stars: 55, total: 130, updatedAt: t0, starsUpdatedAt: t2)
+        ])
+        let res2 = SnapshotMergeService.merge(local: localEdit, remote: remoteAward)
+        XCTAssertEqual(res2.merged.children.first?.currentStars, 55)
+        XCTAssertEqual(res2.merged.children.first?.totalStarsEarned, 130)
+        // 6d and the winner's clock travels into the merged snapshot
+        XCTAssertEqual(res2.merged.children.first?.starsUpdatedAt, t2)
+    }
+
+    func testAvatarChangeDoesNotClobberFreshStarAward() {
+        let cid = UUID()
+        // B1 regression case: the child changed their doodle avatar on this
+        // device at t2 (profile updatedAt bumps, stars clock does NOT),
+        // while the parent's device awarded stars at t1 (stars clock bumps).
+        // Profile group must follow local (avatar), stars group must follow
+        // remote (award) — under the old whole-group rule the avatar change
+        // would have evaporated the freshly awarded stars.
+        let local = makeSnap(children: [
+            child(cid, "阿倢", stars: 40, total: 120, updatedAt: t2,
+                  starsUpdatedAt: t0, avatar: "face.smiling")
+        ])
+        let remote = makeSnap(children: [
+            child(cid, "阿倢", stars: 45, total: 125, updatedAt: t1,
+                  starsUpdatedAt: t1, avatar: "figure.child")
+        ])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+        let merged = res.merged.children.first
+
+        // profile group → local (newer updatedAt): avatar survives
+        XCTAssertEqual(merged?.avatarName, "face.smiling")
+        XCTAssertEqual(merged?.updatedAt, t2)
+        // stars group → remote (newer starsUpdatedAt): award survives
+        XCTAssertEqual(merged?.currentStars, 45)
+        XCTAssertEqual(merged?.totalStarsEarned, 125)
+        XCTAssertEqual(merged?.starsUpdatedAt, t1)
+    }
+
+    func testLegitimateStarDeductionIsNotBouncedBack() {
+        let cid = UUID()
+        // B2 regression case: remote revoked today's daily bonus at t2 —
+        // BOTH currentStars and totalStarsEarned legitimately went DOWN
+        // (55→50, 130→125). The old max() guard would have bounced
+        // totalStarsEarned back to 130 on every merge; the stars clock must
+        // let the deduction stand.
+        let local = makeSnap(children: [
+            child(cid, "阿倢", stars: 55, total: 130, updatedAt: t1, starsUpdatedAt: t1)
+        ])
+        let remote = makeSnap(children: [
+            child(cid, "阿倢", stars: 50, total: 125, updatedAt: t1, starsUpdatedAt: t2)
+        ])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+        let merged = res.merged.children.first
+
+        XCTAssertEqual(merged?.currentStars, 50)
+        XCTAssertEqual(merged?.totalStarsEarned, 125)
+    }
+
+    // MARK: 7. Redemptions
+
+    func testRedemptionDecidedBeatsUndecided() {
+        let rid = UUID(); let cid = UUID()
+        let undecided = FamilySnapshotData.RedemptionSnap(
+            id: rid, childId: cid, rewardId: nil, rewardTitle: "小玩具", pointsSpent: 50,
+            status: "requested", requestedAt: t0, decidedAt: nil, updatedAt: t2)  // newer but undecided
+        let decided = FamilySnapshotData.RedemptionSnap(
+            id: rid, childId: cid, rewardId: nil, rewardTitle: "小玩具", pointsSpent: 50,
+            status: "approved", requestedAt: t0, decidedAt: t1, updatedAt: t1)
+        let res = SnapshotMergeService.merge(
+            local: makeSnap(redemptions: [undecided]),
+            remote: makeSnap(redemptions: [decided]))
+
+        // 7a the decided side wins even against a newer updatedAt
+        XCTAssertEqual(res.merged.redemptions?.first?.status, "approved")
+    }
+
+    // MARK: 8. hasLocalOnlyContent
+
+    func testHasLocalOnlyContentFalseWhenRemoteIsSuperset() {
+        let id = UUID()
+        let shared = [template(id, "共同任務", updatedAt: t0)]
+        let res = SnapshotMergeService.merge(
+            local: makeSnap(templates: shared),
+            remote: makeSnap(templates: shared + [template(UUID(), "遠端多的", updatedAt: t0)]))
+
+        // 8a nothing local-only → no push-back needed
+        XCTAssertFalse(res.hasLocalOnlyContent)
+        // 8b remote extra content lands in merged
+        XCTAssertEqual(res.merged.taskTemplates.count, 2)
+    }
+
+    // MARK: 9. Same-title seed convergence
+
+    func testSameTitleDifferentIdSeedsConvergeOnRemoteId() {
+        let localSeed = template(UUID(), "刷牙", updatedAt: t0)
+        let remoteSeed = template(UUID(), "刷牙", updatedAt: t1)
+        let res = SnapshotMergeService.merge(
+            local: makeSnap(templates: [localSeed]),
+            remote: makeSnap(templates: [remoteSeed]))
+
+        // 9a same-title seeds align via the fallback key — no duplicate 刷牙
+        XCTAssertEqual(res.merged.taskTemplates.count, 1)
+        // 9b canonical identity converges on the cloud's (remote) id
+        XCTAssertEqual(res.merged.taskTemplates.first?.id, remoteSeed.id)
+    }
+
+    // MARK: 10. Growth records (S3 entity through the standard rules)
+
+    func testGrowthRecordNewerUpdatedAtWinsAndTieKeepsLocal() {
+        let cid = UUID(); let gid = UUID()
+        let local = makeSnap(children: [
+            child(cid, "阿倢", stars: 0, total: 0, updatedAt: t0,
+                  growthRecords: [growth(gid, heightCm: 120.0, updatedAt: t0)])
+        ])
+        let remote = makeSnap(children: [
+            child(cid, "阿倢", stars: 0, total: 0, updatedAt: t0,
+                  growthRecords: [growth(gid, heightCm: 121.5, updatedAt: t1)])
+        ])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+        XCTAssertEqual(res.merged.children.first?.growthRecords?.first?.heightCm, 121.5)
+
+        // Equal updatedAt → local wins (documented tie-break).
+        let tieLocal = makeSnap(children: [
+            child(cid, "阿倢", stars: 0, total: 0, updatedAt: t0,
+                  growthRecords: [growth(gid, heightCm: 118.0, updatedAt: t1)])
+        ])
+        let tieRemote = makeSnap(children: [
+            child(cid, "阿倢", stars: 0, total: 0, updatedAt: t0,
+                  growthRecords: [growth(gid, heightCm: 119.0, updatedAt: t1)])
+        ])
+        let tieRes = SnapshotMergeService.merge(local: tieLocal, remote: tieRemote)
+        XCTAssertEqual(tieRes.merged.children.first?.growthRecords?.first?.heightCm, 118.0)
+    }
+
+    func testGrowthTombstoneBlocksResurrectionAndSentencesLocalCopy() {
+        let cid = UUID(); let gid = UUID()
+        // Both devices still hold the record, but local deleted it at t1
+        // (newer than the record's last edit t0).
+        let local = makeSnap(
+            children: [child(cid, "阿倢", stars: 0, total: 0, updatedAt: t0,
+                             growthRecords: [growth(gid, heightCm: 120.0, updatedAt: t0)])],
+            tombstones: [.init(id: gid, kind: "growth", deletedAt: t1)]
+        )
+        let remote = makeSnap(children: [
+            child(cid, "阿倢", stars: 0, total: 0, updatedAt: t0,
+                  growthRecords: [growth(gid, heightCm: 120.0, updatedAt: t0)])
+        ])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+
+        // Record must not resurrect into the merged snapshot…
+        XCTAssertEqual(res.merged.children.first?.growthRecords?.contains { $0.id == gid }, false)
+        // …the local SwiftData copy is sentenced for deletion…
+        XCTAssertTrue(res.deleteGrowthRecordIds.contains(gid))
+        // …and the tombstone stays for other devices.
+        XCTAssertTrue(res.merged.tombstones?.contains { $0.id == gid && $0.kind == "growth" } == true)
+    }
+
+    func testGrowthRecordEditedAfterTombstoneRevives() {
+        let cid = UUID(); let gid = UUID()
+        let local = makeSnap(
+            children: [child(cid, "阿倢", stars: 0, total: 0, updatedAt: t0)],
+            tombstones: [.init(id: gid, kind: "growth", deletedAt: t0)]
+        )
+        // Remote re-created/edited the record after the deletion.
+        let remote = makeSnap(children: [
+            child(cid, "阿倢", stars: 0, total: 0, updatedAt: t0,
+                  growthRecords: [growth(gid, heightCm: 122.0, updatedAt: t1)])
+        ])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+
+        XCTAssertEqual(res.merged.children.first?.growthRecords?.first?.id, gid)
+        XCTAssertTrue(res.deleteGrowthRecordIds.isEmpty)
+        XCTAssertFalse(res.merged.tombstones?.contains { $0.id == gid } == true)
+    }
+
+    func testLocalOnlyGrowthRecordTriggersPushBack() {
+        let cid = UUID()
+        let local = makeSnap(children: [
+            child(cid, "阿倢", stars: 0, total: 0, updatedAt: t0,
+                  growthRecords: [growth(UUID(), heightCm: 120.0, updatedAt: t0)])
+        ])
+        let remote = makeSnap(children: [
+            child(cid, "阿倢", stars: 0, total: 0, updatedAt: t0)
+        ])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+
+        XCTAssertEqual(res.merged.children.first?.growthRecords?.count, 1)
+        XCTAssertTrue(res.hasLocalOnlyContent)
+    }
+}
