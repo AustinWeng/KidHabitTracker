@@ -3,6 +3,9 @@ import SwiftData
 
 struct ApprovalQueueView: View {
     @Environment(AppState.self) private var appState
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \TaskInstance.submittedAt) private var allTaskInstances: [TaskInstance]
     @Query private var families: [Family]

@@ -5,6 +5,11 @@ import CloudKit
 struct ProfilePickerView: View {
     let family: Family
     @Environment(AppState.self) private var appState
+    /// Subscribes this view to palette switches so the Color.doodle*
+    /// snapshot aliases below re-resolve (see the note in ColorTheme.swift).
+    /// The picker is exactly where ThemeManager re-binds to the tapped
+    /// child's saved palette, so it must repaint on that switch.
+    @Environment(\.doodleTheme) private var theme
     /// Set when the parent button is tapped; drives the PIN sheet presentation
     /// and avoids the blank-cover race seen when pairing `Bool` with `if let`
     /// inside the cover closure.
@@ -260,6 +265,9 @@ struct ParentHandle: Identifiable {
 private enum OnboardingMode { case create, join }
 
 struct OnboardingView: View {
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
 
     // MARK: Mode

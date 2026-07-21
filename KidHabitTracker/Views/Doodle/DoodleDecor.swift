@@ -324,6 +324,45 @@ struct DoodlePill: View {
     }
 }
 
+// MARK: - Sticker chip
+
+/// Slightly tilted "sticker" badge — saturated fill, white text, thick ink
+/// border, small corner radius and a hard 2×2 mini-shadow. Used for the
+/// growth percentile chips (dashboard entry card + growth page).
+struct DoodleStickerChip: View {
+    let text: String
+    /// nil = theme.primary
+    var fill: Color? = nil
+    var textColor: Color = .white
+    /// degrees, keep within ±1.5 for the subtle hand-placed look
+    var tilt: Double = 0
+    var font: Font = .doodleHandwrite(14)
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Text(text)
+            .font(font)
+            .foregroundStyle(textColor)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(fill ?? theme.primary)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(theme.ink, lineWidth: 2.5)
+            )
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(theme.ink)
+                    .offset(x: 2, y: 2)
+            )
+            .rotationEffect(.degrees(tilt))
+    }
+}
+
 // MARK: - Dashed star ring (for avatars)
 
 struct DashedStarRing: View {

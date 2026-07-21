@@ -4,6 +4,7 @@ import SwiftData
 struct DashboardView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.doodleTheme) private var theme
     @Query private var allProfiles: [UserProfile]
     @Query private var allTaskInstances: [TaskInstance]
     @Query(sort: \RewardRedemption.requestedAt, order: .reverse)
@@ -230,16 +231,20 @@ struct DashboardView: View {
 
     /// S3.4.1: per-child latest measurement + height percentile chip; each
     /// row links into GrowthTrackingView pre-selected on that child.
+    /// Doodle-styled (方案 A) so the entry card matches the growth page.
     private var growthCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "chart.line.uptrend.xyaxis")
-                    .font(.title3)
-                    .foregroundStyle(Color.appSuccess)
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(Color.appSuccess.opacity(0.15)))
+            HStack(spacing: 10) {
+                StarShape()
+                    .fill(theme.gold)
+                    .overlay(
+                        StarShape().stroke(theme.ink, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                    )
+                    .frame(width: 26, height: 26)
+                    .rotationEffect(.degrees(-8))
                 Text("成長紀錄")
-                    .font(.headline)
+                    .font(.doodleTitle(18))
+                    .foregroundStyle(theme.ink)
                 Spacer()
             }
             VStack(spacing: 10) {
@@ -251,17 +256,21 @@ struct DashboardView: View {
                     }
                     .buttonStyle(.plain)
                     if child.id != children.last?.id {
-                        Divider()
+                        growthRowDivider
                     }
                 }
             }
         }
         .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.systemBackground))
-                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
-        )
+        .doodleCardStyle(background: theme.cream)
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        .padding(.bottom, DoodleTokens.shadowOffset.height)
+    }
+
+    private var growthRowDivider: some View {
+        GrowthDashDividerLine()
+            .stroke(theme.ink.opacity(0.22), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+            .frame(height: 1.5)
     }
 
     private var monthlyHistoryCard: some View {
@@ -394,6 +403,17 @@ struct DashboardView: View {
     }
 }
 
+/// Straight horizontal line — stroked with a dash pattern it becomes the
+/// hand-drawn divider inside the doodle growth card.
+private struct GrowthDashDividerLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: rect.midY))
+        p.addLine(to: CGPoint(x: rect.width, y: rect.midY))
+        return p
+    }
+}
+
 /// One child's line inside the dashboard growth card: latest height/weight,
 /// measurement date, and a WHO height-percentile chip (needs gender+birth).
 private struct GrowthDashboardRow: View {
@@ -423,6 +443,8 @@ private struct GrowthDashboardRow: View {
         )
     }
 
+    @Environment(\.doodleTheme) private var theme
+
     var body: some View {
         HStack(spacing: 12) {
             AvatarView(
@@ -431,24 +453,21 @@ private struct GrowthDashboardRow: View {
             )
             VStack(alignment: .leading, spacing: 2) {
                 Text(child.name)
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                    .foregroundStyle(.primary)
+                    .font(.doodleHandwrite(16))
+                    .foregroundStyle(theme.ink)
                 subtitle
             }
             Spacer()
             if let p = heightPercentile {
-                Text("身高 \(GrowthMath.percentileLabel(p))")
-                    .font(.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(Color.appPrimary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.appPrimary.opacity(0.12)))
+                DoodleStickerChip(
+                    text: "身高 \(GrowthMath.percentileLabel(p))",
+                    tilt: -1.2,
+                    font: .doodleHandwrite(13)
+                )
             }
             Image(systemName: "chevron.right")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(theme.inkSoft.opacity(0.7))
         }
     }
 
@@ -456,12 +475,12 @@ private struct GrowthDashboardRow: View {
     private var subtitle: some View {
         if latestRecord == nil {
             Text("尚未有紀錄")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.doodleBody(13))
+                .foregroundStyle(theme.inkSoft)
         } else {
             Text(measurementSummary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.doodleBody(13))
+                .foregroundStyle(theme.inkSoft)
         }
     }
 

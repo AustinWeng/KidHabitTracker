@@ -2,6 +2,10 @@ import SwiftUI
 
 struct ChildTabView: View {
     @Environment(AppState.self) private var appState
+    /// Palette switches re-emit this env key (DoodleThemeHost), which both
+    /// re-evaluates body — so `.tint(Color.doodleInk)` re-resolves — and
+    /// feeds `.onChange` below to restyle the UIKit tab bar.
+    @Environment(\.doodlePalette) private var doodlePalette
 
     var body: some View {
         @Bindable var appState = appState
@@ -37,6 +41,7 @@ struct ChildTabView: View {
         }
         .tint(Color.doodleInk)
         .onAppear { DoodleTabBarStyler.apply() }
+        .onChange(of: doodlePalette) { DoodleTabBarStyler.apply() }
     }
 }
 
@@ -44,6 +49,7 @@ struct ChildTabView: View {
 /// doodle aesthetic. SwiftUI's TabView still uses UITabBar under the hood,
 /// so we drive the look via UIKit appearance proxies.
 enum DoodleTabBarStyler {
+    @MainActor
     static func apply() {
         let appearance = UITabBarAppearance()
         appearance.configureWithOpaqueBackground()
@@ -59,5 +65,29 @@ enum DoodleTabBarStyler {
         appearance.compactInlineLayoutAppearance = item
         UITabBar.appearance().standardAppearance = appearance
         UITabBar.appearance().scrollEdgeAppearance = appearance
+        // The appearance() proxy only affects bars created afterwards, so a
+        // palette switch would leave the on-screen bar stale. Restyle live
+        // bars in place — assigning to a UITabBar's appearance properties
+        // takes effect immediately, and unlike forcing a TabView rebuild
+        // (e.g. `.id(palette)`) it keeps tab selection, scroll positions and
+        // any presented sheet intact.
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows {
+                restyleExistingTabBars(in: window, appearance: appearance)
+            }
+        }
+    }
+
+    @MainActor
+    private static func restyleExistingTabBars(in view: UIView, appearance: UITabBarAppearance) {
+        if let tabBar = view as? UITabBar {
+            // UIKit copies the appearance object on assignment, so sharing
+            // one instance across bars is safe.
+            tabBar.standardAppearance = appearance
+            tabBar.scrollEdgeAppearance = appearance
+        }
+        for subview in view.subviews {
+            restyleExistingTabBars(in: subview, appearance: appearance)
+        }
     }
 }

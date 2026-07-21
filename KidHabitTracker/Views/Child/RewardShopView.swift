@@ -3,6 +3,9 @@ import SwiftData
 
 struct RewardShopView: View {
     @Environment(AppState.self) private var appState
+    /// Subscribes this view to palette switches so the Color.app*/doodle*
+    /// snapshot aliases below re-resolve (see the note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Query(sort: [SortDescriptor(\Reward.sortOrder), SortDescriptor(\Reward.cost)])
     private var rewards: [Reward]

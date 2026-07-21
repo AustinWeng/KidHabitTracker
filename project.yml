@@ -48,6 +48,10 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: ""
+        # Pastel kid-facing palettes are designed for light mode only — in
+        # dark mode the parent-side List/Form surfaces go near-black under
+        # the doodle backgrounds. Pin the whole app to light.
+        UIUserInterfaceStyle: Light
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         UIApplicationSupportsIndirectInputEvents: true

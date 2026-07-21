@@ -37,8 +37,14 @@ enum GrowthMetric: String, CaseIterable, Identifiable {
 /// Parent-side growth tracking: per-child measurements, WHO percentile
 /// summary, Swift Charts curve over the WHO P3–P97 reference band, and the
 /// record list with add/edit/delete (tombstoned + synced).
+///
+/// Visual language (方案 A): the child-side doodle vocabulary — ruled paper
+/// background, ink-bordered cream cards with hard offset shadows, sticker
+/// percentile chips, doodle fonts and a gold star on the latest chart point.
 struct GrowthTrackingView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
 
@@ -79,29 +85,29 @@ struct GrowthTrackingView: View {
     var body: some View {
         List {
             if children.count > 1 {
-                Section {
+                doodleSection {
                     childPicker
                 }
             }
             if needsProfileSetup {
-                Section {
+                doodleSection {
                     setupPromptCard
                 }
             }
             if let child = selectedChild {
                 if records.isEmpty {
-                    Section {
+                    doodleSection {
                         emptyStateCard
                     }
                 } else {
-                    Section {
+                    doodleSection {
                         GrowthSummaryCard(
                             records: records,
                             gender: child.genderEnum,
                             birthDate: child.birthDate
                         )
                     }
-                    Section {
+                    doodleSection {
                         GrowthChartCard(
                             records: records,
                             gender: child.genderEnum,
@@ -114,17 +120,29 @@ struct GrowthTrackingView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background { paperBackground }
         .navigationTitle("成長紀錄")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbarBackground(theme.paper, for: .navigationBar)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                DoodleNavCircleButton(systemName: "chevron.left", accessibility: "返回") {
+                    dismiss()
+                }
+            }
+            ToolbarItem(placement: .principal) {
+                Text("成長紀錄")
+                    .font(.doodleTitle(20))
+                    .foregroundStyle(theme.ink)
+            }
             ToolbarItem(placement: .primaryAction) {
-                Button {
+                DoodleNavCircleButton(systemName: "plus", accessibility: "新增成長紀錄") {
                     showAddSheet = true
-                } label: {
-                    Image(systemName: "plus")
                 }
                 .disabled(selectedChild == nil)
-                .accessibilityLabel("新增成長紀錄")
+                .opacity(selectedChild == nil ? 0.4 : 1)
             }
         }
         .sheet(isPresented: $showAddSheet) {
@@ -158,15 +176,38 @@ struct GrowthTrackingView: View {
         }
     }
 
+    // MARK: Doodle scaffolding
+
+    /// Ruled notebook paper — the same vocabulary as the child-side screens.
+    private var paperBackground: some View {
+        ZStack {
+            theme.paper
+            RuledPaperBackground()
+        }
+        .ignoresSafeArea()
+    }
+
+    /// A transparent, separator-less section wrapper so each card floats on
+    /// the ruled paper with its hard doodle shadow un-clipped.
+    private func doodleSection<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        Section {
+            content()
+                // Keep the hard offset shadow inside the row's bounds.
+                .padding(.trailing, DoodleTokens.shadowOffset.width)
+                .padding(.bottom, DoodleTokens.shadowOffset.height)
+        }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+    }
+
     // MARK: Sub-views
 
     private var childPicker: some View {
-        Picker("小孩", selection: childSelectionBinding) {
-            ForEach(children, id: \.id) { child in
-                Text(child.name).tag(child.id)
-            }
-        }
-        .pickerStyle(.segmented)
+        DoodleSegmentedPicker(
+            options: children.map { ($0.id, $0.name) },
+            selection: childSelectionBinding
+        )
     }
 
     private var childSelectionBinding: Binding<UUID> {
@@ -178,60 +219,75 @@ struct GrowthTrackingView: View {
 
     private var setupPromptCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("設定性別與生日後可顯示 WHO 百分位", systemImage: "info.circle.fill")
-                .font(.subheadline)
-                .fontWeight(.medium)
-                .foregroundStyle(Color.appSecondary)
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(theme.secondary)
+                Text("設定性別與生日後可顯示 WHO 百分位")
+                    .font(.doodleHandwrite(16))
+                    .foregroundStyle(theme.ink)
+            }
             Text("紀錄照常保存；補上資料後就能看到 \(selectedChild?.name ?? "")的生長曲線落在同齡孩子的哪個位置。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.doodleBody(14))
+                .foregroundStyle(theme.inkSoft)
             Button {
                 showChildEditor = true
             } label: {
                 Text("前往設定")
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
+                    .font(.doodleHandwrite(16))
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.appPrimary)
+            .buttonStyle(.doodle(.secondary))
         }
-        .padding(.vertical, 4)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.cream)
     }
 
     private var emptyStateCard: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "chart.line.uptrend.xyaxis")
-                .font(.largeTitle)
-                .foregroundStyle(Color.appPrimary.opacity(0.6))
-            Text("還沒有成長紀錄")
-                .font(.headline)
+        VStack(spacing: 14) {
+            MascotView(mood: .thinking, size: 72)
+            DoodleSpeechBubble {
+                Text("還沒有成長紀錄！")
+                    .font(.doodleHandwrite(17))
+                    .foregroundStyle(theme.ink)
+            }
             Text("記下第一筆身高體重，開始追蹤\(selectedChild?.name ?? "孩子")的成長吧！")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.doodleBody(14))
+                .foregroundStyle(theme.inkSoft)
                 .multilineTextAlignment(.center)
             Button {
                 showAddSheet = true
             } label: {
                 Label("新增紀錄", systemImage: "plus")
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
+                    .font(.doodleHandwrite(17))
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.appPrimary)
+            .buttonStyle(.doodle(.primary))
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
+        .padding(.vertical, 22)
+        .padding(.horizontal, 16)
+        .doodleCardStyle(background: theme.cream)
     }
 
     private var recordListSection: some View {
-        Section("所有紀錄") {
-            ForEach(recordsNewestFirst, id: \.id) { record in
+        Section {
+            ForEach(Array(recordsNewestFirst.enumerated()), id: \.element.id) { index, record in
                 Button {
                     editingRecord = record
                 } label: {
                     GrowthRecordRow(record: record)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .doodleCardStyle(
+                            background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
+                            cornerRadius: 16
+                        )
+                        .padding(.trailing, DoodleTokens.shadowOffset.width)
+                        .padding(.bottom, DoodleTokens.shadowOffset.height)
                 }
                 .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 3, leading: 20, bottom: 3, trailing: 20))
             }
             .onDelete { offsets in
                 // Stash ids, not offsets (S2.2.9 pattern) — a background
@@ -239,6 +295,11 @@ struct GrowthTrackingView: View {
                 pendingDeleteIds = offsets.map { recordsNewestFirst[$0].id }
                 showDeleteConfirm = true
             }
+        } header: {
+            Text("所有紀錄")
+                .font(.doodleTitle(17))
+                .foregroundStyle(theme.ink)
+                .textCase(nil)
         }
     }
 
@@ -264,6 +325,106 @@ struct GrowthTrackingView: View {
     }
 }
 
+// MARK: - Doodle nav button (gold circle, ink border, hard shadow)
+
+/// Round gold toolbar button in the doodle language — used for the back and
+/// add buttons on the growth page and the close button on its sheets.
+struct DoodleNavCircleButton: View {
+    let systemName: String
+    var accessibility: String = ""
+    var action: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 14, weight: .heavy))
+                .foregroundStyle(theme.ink)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(theme.gold))
+                .overlay(Circle().stroke(theme.ink, lineWidth: 2.5))
+                .background(
+                    Circle().fill(theme.ink).offset(x: 2, y: 3)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
+    }
+}
+
+// MARK: - Doodle segmented picker
+
+/// Hand-drawn segmented control: cream track with an ink border; the picked
+/// segment gets the palette's primary fill with white text.
+struct DoodleSegmentedPicker<Value: Hashable>: View {
+    let options: [(value: Value, label: String)]
+    @Binding var selection: Value
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let picked = option.value == selection
+                Button {
+                    selection = option.value
+                } label: {
+                    Text(option.label)
+                        .font(.doodleHandwrite(16))
+                        .foregroundStyle(picked ? .white : theme.ink)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(picked ? theme.primary : .clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .stroke(theme.ink, lineWidth: picked ? 2 : 0)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: DoodleTokens.chipRadius, style: .continuous)
+                .fill(theme.cream)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DoodleTokens.chipRadius, style: .continuous)
+                .stroke(theme.ink, lineWidth: 2.5)
+        )
+        .background(
+            RoundedRectangle(cornerRadius: DoodleTokens.chipRadius, style: .continuous)
+                .fill(theme.ink)
+                .offset(x: 2, y: 3)
+        )
+    }
+}
+
+// MARK: - Dashed ink divider
+
+private struct DoodleDashedDivider: View {
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Line()
+            .stroke(theme.ink.opacity(0.25), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+            .frame(height: 1.5)
+    }
+
+    private struct Line: Shape {
+        func path(in rect: CGRect) -> Path {
+            var p = Path()
+            p.move(to: CGPoint(x: 0, y: rect.midY))
+            p.addLine(to: CGPoint(x: rect.width, y: rect.midY))
+            return p
+        }
+    }
+}
+
 // MARK: - Summary card (最新狀態 + Δ + WHO 百分位)
 
 private struct GrowthSummaryCard: View {
@@ -271,16 +432,20 @@ private struct GrowthSummaryCard: View {
     let gender: Gender?
     let birthDate: Date?
 
+    @Environment(\.doodleTheme) private var theme
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
             deltaRows
             if gender != nil && birthDate != nil {
-                Divider()
+                DoodleDashedDivider()
                 percentileBlock
             }
         }
-        .padding(.vertical, 4)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.cream)
     }
 
     // MARK: Latest values
@@ -294,16 +459,21 @@ private struct GrowthSummaryCard: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("最新狀態")
-                    .font(.headline)
-                Spacer()
-                if let latest = records.last {
-                    Text(latest.date.formatted(date: .abbreviated, time: .omitted))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("最新狀態")
+                        .font(.doodleTitle(18))
+                        .foregroundStyle(theme.ink)
+                    if let latest = records.last {
+                        Text(latest.date.formatted(date: .abbreviated, time: .omitted))
+                            .font(.doodleBody(13))
+                            .foregroundStyle(theme.inkSoft)
+                    }
                 }
+                Spacer()
+                // 吉祥物點綴 — 星寶在摘要卡角落幫忙加油
+                MascotView(mood: .cheer, size: 44)
             }
             HStack(spacing: 16) {
                 if let h = latestHeight {
@@ -320,10 +490,11 @@ private struct GrowthSummaryCard: View {
         HStack(spacing: 6) {
             Image(systemName: icon)
                 .font(.subheadline)
-                .foregroundStyle(Color.appPrimary)
-            Text(text)
-                .font(.title3)
                 .fontWeight(.bold)
+                .foregroundStyle(theme.primary)
+            Text(text)
+                .font(.doodleDisplay(22))
+                .foregroundStyle(theme.ink)
         }
     }
 
@@ -333,8 +504,8 @@ private struct GrowthSummaryCard: View {
         Group {
             if records.count < 2 {
                 Text("再多記錄幾次就能比較成長變化")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.doodleBody(13))
+                    .foregroundStyle(theme.inkSoft)
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     if let d = GrowthMath.delta(records: records, monthsBack: 1) {
@@ -351,11 +522,11 @@ private struct GrowthSummaryCard: View {
     private func deltaLine(title: String, delta: GrowthMath.Delta) -> some View {
         HStack(spacing: 6) {
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.doodleBody(13))
+                .foregroundStyle(theme.inkSoft)
             Text(deltaText(delta))
-                .font(.caption)
-                .fontWeight(.medium)
+                .font(.doodleHandwrite(14))
+                .foregroundStyle(theme.ink)
         }
     }
 
@@ -407,40 +578,43 @@ private struct GrowthSummaryCard: View {
 
     private var percentileBlock: some View {
         let p = percentiles
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 10) {
             Text("WHO 生長百分位")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                percentileChip(title: "身高", p: p.height)
-                percentileChip(title: "體重", p: p.weight)
-                percentileChip(title: "BMI", p: p.bmi)
+                .font(.doodleHandwrite(14))
+                .foregroundStyle(theme.inkSoft)
+            HStack(spacing: 10) {
+                percentileChip(title: "身高", p: p.height, tilt: -1.2)
+                percentileChip(title: "體重", p: p.weight, tilt: 1.0)
+                percentileChip(title: "BMI", p: p.bmi, tilt: -0.8)
             }
             if let hp = p.height {
                 Text("身高贏過約 \(GrowthMath.percentileInt(hp))% 的同齡孩子")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.doodleBody(13))
+                    .foregroundStyle(theme.inkSoft)
             }
             if p.weightBeyondWHOAge {
                 Text("10 歲後 WHO 改以 BMI 評估體位")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.doodleBody(12))
+                    .foregroundStyle(theme.inkSoft)
             }
         }
     }
 
-    private func percentileChip(title: String, p: Double?) -> some View {
-        Text(p.map { "\(title) \(GrowthMath.percentileLabel($0))" } ?? "\(title) —")
-            .font(.caption)
-            .fontWeight(.semibold)
-            .foregroundStyle(p == nil ? Color.secondary : Color.appPrimary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-                Capsule().fill(
-                    p == nil ? Color.secondary.opacity(0.1) : Color.appPrimary.opacity(0.12)
-                )
+    @ViewBuilder
+    private func percentileChip(title: String, p: Double?, tilt: Double) -> some View {
+        if let p {
+            DoodleStickerChip(
+                text: "\(title) \(GrowthMath.percentileLabel(p))",
+                tilt: tilt
             )
+        } else {
+            DoodleStickerChip(
+                text: "\(title) —",
+                fill: theme.paper,
+                textColor: theme.inkSoft,
+                tilt: tilt
+            )
+        }
     }
 }
 
@@ -451,6 +625,8 @@ private struct GrowthChartCard: View {
     let gender: Gender?
     let birthDate: Date?
     @Binding var metric: GrowthMetric
+
+    @Environment(\.doodleTheme) private var theme
 
     private struct Measurement: Identifiable {
         let id: UUID
@@ -476,6 +652,9 @@ private struct GrowthChartCard: View {
             return Measurement(id: record.id, ageYears: age, date: record.date, value: value)
         }
     }
+
+    /// The newest measurement gets the gold star symbol.
+    private var latestMeasurementID: UUID? { measurements.last?.id }
 
     /// Age mode (X = 年齡) needs a birth date; otherwise fall back to dates.
     private var usesAgeAxis: Bool { birthDate != nil }
@@ -514,26 +693,26 @@ private struct GrowthChartCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("項目", selection: $metric) {
-                ForEach(GrowthMetric.allCases) { m in
-                    Text(m.displayName).tag(m)
-                }
-            }
-            .pickerStyle(.segmented)
+            DoodleSegmentedPicker(
+                options: GrowthMetric.allCases.map { ($0, $0.displayName) },
+                selection: $metric
+            )
 
             Text("\(metric.displayName)（\(metric.unit)）")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.doodleHandwrite(14))
+                .foregroundStyle(theme.inkSoft)
 
             if measurements.isEmpty {
                 Text("這個項目還沒有紀錄")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.doodleBody(14))
+                    .foregroundStyle(theme.inkSoft)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 40)
             } else if usesAgeAxis {
                 ageChart
                     .frame(height: 260)
+                    // Breathing room so the trailing P-value labels never clip.
+                    .padding(.trailing, 6)
             } else {
                 dateChart
                     .frame(height: 260)
@@ -541,7 +720,9 @@ private struct GrowthChartCard: View {
 
             captionText
         }
-        .padding(.vertical, 4)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.paper)
     }
 
     // MARK: Charts
@@ -556,13 +737,17 @@ private struct GrowthChartCard: View {
         .chartXAxis {
             AxisMarks { value in
                 AxisGridLine()
+                    .foregroundStyle(theme.inkSoft.opacity(0.22))
                 AxisValueLabel {
                     if let v = value.as(Double.self) {
                         Text(Self.ageLabel(v, span: xDomain.upperBound - xDomain.lowerBound))
+                            .font(.doodleHandwrite(11))
+                            .foregroundStyle(theme.inkSoft)
                     }
                 }
             }
         }
+        .chartYAxis { doodleYAxis }
     }
 
     private var dateChart: some View {
@@ -572,17 +757,41 @@ private struct GrowthChartCard: View {
                     x: .value("日期", m.date),
                     y: .value(metric.displayName, m.value)
                 )
-                .foregroundStyle(Color.appPrimary)
-                .lineStyle(StrokeStyle(lineWidth: 2.5))
+                .foregroundStyle(theme.primary)
+                .lineStyle(StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
                 .interpolationMethod(.monotone)
+            }
+            ForEach(measurements) { m in
                 PointMark(
                     x: .value("日期", m.date),
                     y: .value(metric.displayName, m.value)
                 )
-                .foregroundStyle(Color.appPrimary)
+                .symbol { measurementSymbol(isLatest: m.id == latestMeasurementID) }
             }
         }
         .chartYScale(domain: yDomain)
+        .chartXAxis {
+            AxisMarks { _ in
+                AxisGridLine()
+                    .foregroundStyle(theme.inkSoft.opacity(0.22))
+                AxisValueLabel()
+                    .font(.doodleHandwrite(11))
+                    .foregroundStyle(theme.inkSoft)
+            }
+        }
+        .chartYAxis { doodleYAxis }
+    }
+
+    /// Y axis on the leading edge — the trailing edge belongs to the WHO
+    /// percentile labels, which would otherwise overlap the value labels.
+    private var doodleYAxis: some AxisContent {
+        AxisMarks(position: .leading) { _ in
+            AxisGridLine()
+                .foregroundStyle(theme.inkSoft.opacity(0.22))
+            AxisValueLabel()
+                .font(.doodleHandwrite(11))
+                .foregroundStyle(theme.inkSoft)
+        }
     }
 
     @ChartContentBuilder
@@ -594,8 +803,21 @@ private struct GrowthChartCard: View {
                     y: .value(metric.displayName, pt.value),
                     series: .value("線", "P\(Int(series.percentile))")
                 )
-                .foregroundStyle(Self.referenceColor(series.percentile))
-                .lineStyle(StrokeStyle(lineWidth: 1))
+                .foregroundStyle(Self.referenceColor(series.percentile, theme: theme))
+                .lineStyle(Self.referenceStroke(series.percentile))
+            }
+            // 右緣 P 值小標籤（P3/P15/P50/P85/P97）
+            if let last = series.points.last {
+                PointMark(
+                    x: .value("年齡", last.ageDays / Self.daysPerYear),
+                    y: .value(metric.displayName, last.value)
+                )
+                .symbolSize(0)
+                .annotation(position: .trailing, spacing: 2) {
+                    Text("P\(Int(series.percentile))")
+                        .font(.doodleHandwrite(10))
+                        .foregroundStyle(theme.inkSoft)
+                }
             }
         }
     }
@@ -608,14 +830,34 @@ private struct GrowthChartCard: View {
                 y: .value(metric.displayName, m.value),
                 series: .value("線", "實測")
             )
-            .foregroundStyle(Color.appPrimary)
-            .lineStyle(StrokeStyle(lineWidth: 2.5))
+            .foregroundStyle(theme.primary)
+            .lineStyle(StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
             .interpolationMethod(.monotone)
+        }
+        ForEach(measurements) { m in
             PointMark(
                 x: .value("年齡", m.ageYears),
                 y: .value(metric.displayName, m.value)
             )
-            .foregroundStyle(Color.appPrimary)
+            .symbol { measurementSymbol(isLatest: m.id == latestMeasurementID) }
+        }
+    }
+
+    /// Ink-outlined data points; the most recent measurement is a gold star.
+    @ViewBuilder
+    private func measurementSymbol(isLatest: Bool) -> some View {
+        if isLatest {
+            StarShape()
+                .fill(theme.gold)
+                .overlay(
+                    StarShape().stroke(theme.ink, style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
+                )
+                .frame(width: 22, height: 22)
+        } else {
+            Circle()
+                .fill(theme.primary)
+                .overlay(Circle().stroke(theme.ink, lineWidth: 1.8))
+                .frame(width: 11, height: 11)
         }
     }
 
@@ -624,24 +866,32 @@ private struct GrowthChartCard: View {
     @ViewBuilder
     private var captionText: some View {
         if !referenceSeries.isEmpty, let gender {
-            Text("灰色曲線為 WHO \(gender.displayName)參考帶（P3／P15／P50／P85／P97）")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            Text("虛線為 WHO \(gender.displayName)參考帶（P3／P15／P50／P85／P97）")
+                .font(.doodleBody(12))
+                .foregroundStyle(theme.inkSoft)
         } else if usesAgeAxis, gender != nil, metric == .weight {
             Text("10 歲後 WHO 不再提供體重參考曲線，改以 BMI 評估")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(.doodleBody(12))
+                .foregroundStyle(theme.inkSoft)
         } else if gender == nil || birthDate == nil {
             Text("設定性別與生日後會顯示 WHO 參考帶")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(.doodleBody(12))
+                .foregroundStyle(theme.inkSoft)
         }
     }
 
-    private static func referenceColor(_ percentile: Double) -> Color {
+    private static func referenceColor(_ percentile: Double, theme: DoodleTheme) -> Color {
         percentile == 50
-            ? Color.secondary.opacity(0.55)
-            : Color.secondary.opacity(0.28)
+            ? theme.inkSoft.opacity(0.65)
+            : theme.inkSoft.opacity(0.38)
+    }
+
+    /// P50 stays a solid (slightly darker) line; the other percentiles turn
+    /// into hand-drawn dashes.
+    private static func referenceStroke(_ percentile: Double) -> StrokeStyle {
+        percentile == 50
+            ? StrokeStyle(lineWidth: 1.4)
+            : StrokeStyle(lineWidth: 1.1, dash: [4, 4])
     }
 
     private static func ageLabel(_ value: Double, span: Double) -> String {
@@ -654,16 +904,18 @@ private struct GrowthChartCard: View {
 private struct GrowthRecordRow: View {
     let record: GrowthRecord
 
+    @Environment(\.doodleTheme) private var theme
+
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(record.date.formatted(date: .abbreviated, time: .omitted))
-                    .font(.subheadline)
-                    .fontWeight(.medium)
+                    .font(.doodleHandwrite(16))
+                    .foregroundStyle(theme.ink)
                 if let note = record.note, !note.isEmpty {
                     Text(note)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.doodleBody(13))
+                        .foregroundStyle(theme.inkSoft)
                         .lineLimit(1)
                 }
             }
@@ -671,14 +923,18 @@ private struct GrowthRecordRow: View {
             VStack(alignment: .trailing, spacing: 2) {
                 if let h = record.heightCm {
                     Text(String(format: "%.1f cm", h))
-                        .font(.subheadline)
+                        .font(.doodleHandwrite(16))
+                        .foregroundStyle(theme.ink)
                 }
                 if let w = record.weightKg {
                     Text(String(format: "%.1f kg", w))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.doodleBody(13))
+                        .foregroundStyle(theme.inkSoft)
                 }
             }
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(theme.inkSoft.opacity(0.7))
         }
         .contentShape(Rectangle())
     }
@@ -694,6 +950,7 @@ struct GrowthRecordFormSheet: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.doodleTheme) private var theme
 
     @State private var date = Date()
     @State private var heightText = ""
@@ -725,50 +982,42 @@ struct GrowthRecordFormSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("量測日期") {
-                    DatePicker(
-                        "日期",
-                        selection: $date,
-                        in: ...Date(),
-                        displayedComponents: .date
-                    )
-                }
-                Section("數值（至少填一項）") {
-                    HStack {
-                        Text("身高")
-                        TextField("cm", text: $heightText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                        Text("cm").foregroundStyle(.secondary)
+            ZStack {
+                theme.paper.ignoresSafeArea()
+                RuledPaperBackground().ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 18) {
+                        dateCard
+                        valuesCard
+                        noteCard
+                        Button {
+                            if valuesLookUnusual {
+                                showRangeConfirm = true
+                            } else {
+                                save()
+                            }
+                        } label: {
+                            Text("儲存")
+                        }
+                        .buttonStyle(.doodle(.primary, fullWidth: true))
+                        .disabled(!canSave)
+                        .padding(.top, 4)
                     }
-                    HStack {
-                        Text("體重")
-                        TextField("kg", text: $weightText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                        Text("kg").foregroundStyle(.secondary)
-                    }
-                }
-                Section("備註") {
-                    TextField("例如：學校健康檢查", text: $note)
+                    .padding(20)
                 }
             }
-            .navigationTitle(record == nil ? "新增紀錄" : "編輯紀錄")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(theme.paper, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("儲存") {
-                        if valuesLookUnusual {
-                            showRangeConfirm = true
-                        } else {
-                            save()
-                        }
+                    DoodleNavCircleButton(systemName: "xmark", accessibility: "取消") {
+                        dismiss()
                     }
-                    .disabled(!canSave)
+                }
+                ToolbarItem(placement: .principal) {
+                    Text(record == nil ? "新增紀錄" : "編輯紀錄")
+                        .font(.doodleTitle(20))
+                        .foregroundStyle(theme.ink)
                 }
             }
             .alert("數值看起來不太尋常", isPresented: $showRangeConfirm) {
@@ -786,6 +1035,91 @@ struct GrowthRecordFormSheet: View {
                 }
             }
         }
+    }
+
+    // MARK: Doodle form cards
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.doodleHandwrite(15))
+            .foregroundStyle(theme.inkSoft)
+    }
+
+    private var dateCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("量測日期")
+            DatePicker(
+                "日期",
+                selection: $date,
+                in: ...Date(),
+                displayedComponents: .date
+            )
+            .font(.doodleHandwrite(16))
+            .foregroundStyle(theme.ink)
+            .tint(theme.primary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.cream)
+    }
+
+    private var valuesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("數值（至少填一項）")
+            measurementField(label: "身高", unit: "cm", text: $heightText)
+            measurementField(label: "體重", unit: "kg", text: $weightText)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.paper)
+    }
+
+    private func measurementField(label: String, unit: String, text: Binding<String>) -> some View {
+        HStack(spacing: 10) {
+            Text(label)
+                .font(.doodleHandwrite(17))
+                .foregroundStyle(theme.ink)
+            TextField(unit, text: text)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .font(.doodleDisplay(18))
+                .foregroundStyle(theme.ink)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(theme.cream)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(theme.ink, lineWidth: 2)
+                )
+            Text(unit)
+                .font(.doodleBody(14))
+                .foregroundStyle(theme.inkSoft)
+        }
+    }
+
+    private var noteCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("備註")
+            TextField("例如：學校健康檢查", text: $note)
+                .font(.doodleHandwrite(16))
+                .foregroundStyle(theme.ink)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(theme.paper)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(theme.ink, lineWidth: 2)
+                )
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.cream)
     }
 
     private static func trimmed(_ value: Double) -> String {

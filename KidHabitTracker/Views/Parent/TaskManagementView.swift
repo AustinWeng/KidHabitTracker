@@ -618,6 +618,9 @@ struct TemplateSelectorRow: View {
     // Read inside the row (a child of the List) so EditButton's toggling is
     // actually observed — the edit sheet must not open mid-reorder/delete.
     @Environment(\.editMode) private var editMode
+    /// Subscribes this row to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
 
     var body: some View {
         HStack {
@@ -650,6 +653,9 @@ struct TemplateSelectorRow: View {
 // MARK: - Template Edit Sheet
 
 struct TaskTemplateEditView: View {
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query private var families: [Family]

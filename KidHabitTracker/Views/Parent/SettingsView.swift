@@ -35,6 +35,9 @@ struct SettingsView: View {
     static let privacyPolicyURL = URL(string: "https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0")!
 
     @Environment(AppState.self) private var appState
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
@@ -680,11 +683,11 @@ struct SettingsView: View {
                 if iCloudAvailable {
                     Text("已登入")
                         .font(.subheadline)
-                        .foregroundStyle(.green)
+                        .foregroundStyle(Color.appSuccess)
                 } else {
                     Text("未登入")
                         .font(.subheadline)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.appSecondary)
                 }
             }
 
@@ -1118,6 +1121,9 @@ struct ChangePINView: View {
     /// Invoked after the new PIN has been saved (forced mode uses this to
     /// clear the needs-setup flag).
     var onCompleted: (() -> Void)? = nil
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var currentPIN = ""
     @State private var newPIN = ""
@@ -1276,6 +1282,9 @@ struct ChangePINView: View {
 
 struct EditLevelView: View {
     let level: LevelDefinition
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @State private var name: String = ""
@@ -1690,6 +1699,9 @@ struct TermsOfUseView: View {
 struct VerifyDeletePINView: View {
     let family: Family
     let onVerified: () -> Void
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
     @State private var pin = ""
@@ -1711,7 +1723,7 @@ struct VerifyDeletePINView: View {
 
                 Image(systemName: isPermanentlyLocked ? "lock.slash.fill" : "exclamationmark.shield.fill")
                     .font(.system(size: 60))
-                    .foregroundStyle(isPermanentlyLocked ? Color.appDanger : Color.appDanger)
+                    .foregroundStyle(isPermanentlyLocked ? Color.appDanger : Color.appPrimary)
 
                 VStack(spacing: 8) {
                     Text("確認家長身份")

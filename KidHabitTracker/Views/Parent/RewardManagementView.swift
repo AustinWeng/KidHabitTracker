@@ -184,6 +184,9 @@ struct RewardManagementView: View {
 struct RedemptionRequestRow: View {
     let redemption: RewardRedemption
     let onDecision: (Bool) -> Void
+    /// Subscribes this row to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
 
     var body: some View {
         VStack(spacing: 8) {
@@ -238,6 +241,9 @@ struct RewardCatalogRow: View {
     // actually observed — reading it in RewardManagementView itself would
     // only see the environment *outside* its own NavigationStack.
     @Environment(\.editMode) private var editMode
+    /// Subscribes this row to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
 
     var body: some View {
         HStack(spacing: 12) {
@@ -276,6 +282,9 @@ struct RewardCatalogRow: View {
 }
 
 struct RewardCreationView: View {
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query private var families: [Family]
@@ -392,6 +401,9 @@ private let rewardIconOptions = [
 // MARK: - Reward Edit Sheet
 
 struct RewardEditView: View {
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query private var families: [Family]

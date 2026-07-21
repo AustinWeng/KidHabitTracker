@@ -4,6 +4,9 @@ import PhotosUI
 
 struct MyProfileView: View {
     @Environment(AppState.self) private var appState
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
     @State private var showAvatarPicker = false
@@ -320,6 +323,9 @@ struct MyProfileView: View {
 
 struct ChildAvatarPickerSheet: View {
     let child: UserProfile
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @State private var selection: String = ""
@@ -508,6 +514,9 @@ struct ChildAvatarPickerSheet: View {
 
 struct ChildBirthDateSheet: View {
     let child: UserProfile
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @State private var hasBirthDate: Bool = false

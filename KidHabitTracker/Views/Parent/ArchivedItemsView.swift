@@ -9,6 +9,9 @@ import SwiftData
 /// removes the matching deletion tombstone, so the revival propagates to
 /// other devices instead of losing the tombstone arbitration.
 struct ArchivedItemsView: View {
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Query(sort: [SortDescriptor(\TaskTemplate.sortOrder), SortDescriptor(\TaskTemplate.createdAt)])
     private var allTemplates: [TaskTemplate]

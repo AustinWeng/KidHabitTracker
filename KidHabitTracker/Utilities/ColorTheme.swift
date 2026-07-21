@@ -11,12 +11,14 @@ import SwiftUI
 // hosts emit `.environment(\.doodleTheme, ...)` via DoodleThemeHost, so the
 // invalidation cascades down to legacy views through their containers.
 //
-// Most aliases (purple/orange/green/red/gold/category colors) map to byte-
-// identical shared constants across all four palettes, so even stale reads
-// return the right pixels. The aliases that DO differ per palette are
-// `appBackground` and the doodleInk/InkSoft/Cream/CreamDeep/Paper family —
-// if you add a legacy view that uses any of those without also reading
-// `@Environment(\.doodleTheme)`, it may not refresh on palette switch.
+// Most aliases (appSecondary/appSuccess/appDanger/starGold/category colors)
+// map to byte-identical shared constants across all four palettes, so even
+// stale reads return the right pixels. The aliases that DO differ per
+// palette are `appPrimary` (tracks the palette's signature `primary` hue —
+// the most visible one), `appBackground`, and the doodleInk/InkSoft/Cream/
+// CreamDeep/Paper family — if you add a view that uses any of those without
+// also declaring `@Environment(\.doodleTheme)`, it will not refresh on
+// palette switch.
 
 extension Color {
     // Primary palette

@@ -3,6 +3,10 @@ import SwiftData
 
 struct ParentTabView: View {
     @Environment(AppState.self) private var appState
+    /// Palette switches re-emit this env key (DoodleThemeHost), which both
+    /// re-evaluates body — so `.tint(Color.doodleInk)` re-resolves — and
+    /// feeds `.onChange` below to restyle the UIKit tab bar.
+    @Environment(\.doodlePalette) private var doodlePalette
     @Query private var families: [Family]
     /// B5: backstop for the post-join forced PIN setup (see
     /// `checkForcedPINSetupAfterJoin`).
@@ -58,6 +62,7 @@ struct ParentTabView: View {
             requestNotificationPermissionOnce()
             checkForcedPINSetupAfterJoin()
         }
+        .onChange(of: doodlePalette) { DoodleTabBarStyler.apply() }
         .sheet(isPresented: $showForcedPINSetup) {
             if let family = families.first {
                 ChangePINView(family: family, isForcedSetup: true) {
