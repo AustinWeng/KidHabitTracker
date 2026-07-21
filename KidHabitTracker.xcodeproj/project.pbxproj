@@ -30,6 +30,7 @@
 		6B323DAF488514A6F6FBCADF /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F6DF6DDB2F1989A3ADAF469 /* DashboardView.swift */; };
 		75098C7D14ECF22640EDC1C0 /* ScribbleUnderline.swift in Sources */ = {isa = PBXBuildFile; fileRef = F012ED77065EC1185DCA8D4C /* ScribbleUnderline.swift */; };
 		7772E09786B813F0093EEEAC /* AvatarPickerGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFC41B5B7D6B07FB57FADE7F /* AvatarPickerGrid.swift */; };
+		780504A63AC515A9F04E4852 /* ParentDoodleComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D9EBC08817C55B7847EE80 /* ParentDoodleComponents.swift */; };
 		84342D8AD84851502639EB98 /* Enums.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65AC923F17972B1CA08BF451 /* Enums.swift */; };
 		8659972B7624DEC15FDFE4B8 /* FontsLicenseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB31925EADDB9B50EE296E96 /* FontsLicenseView.swift */; };
 		868E5847FC1167AFAFBFB20E /* Fredoka-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 10BF3D360D4F46569CC3E35F /* Fredoka-Medium.ttf */; };
@@ -157,6 +158,7 @@
 		B7C5AAB478C7DBD021D0B3CB /* WeeklySummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeeklySummaryView.swift; sourceTree = "<group>"; };
 		BB31925EADDB9B50EE296E96 /* FontsLicenseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FontsLicenseView.swift; sourceTree = "<group>"; };
 		C1B329FE1D00547626FB793B /* WigglyText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WigglyText.swift; sourceTree = "<group>"; };
+		C3D9EBC08817C55B7847EE80 /* ParentDoodleComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParentDoodleComponents.swift; sourceTree = "<group>"; };
 		C4158BF10B921A029959066D /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
 		C9A83C12745764743C26C519 /* DataSeeder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataSeeder.swift; sourceTree = "<group>"; };
 		CB8720505CCB5B0F14821321 /* Gaegu-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Gaegu-Bold.ttf"; sourceTree = "<group>"; };
@@ -359,6 +361,7 @@
 				2BA8B3A36FA7AB5CC9D6C210 /* DoodleProgressRing.swift */,
 				E40686370E351D350CFDCD87 /* FloatingDoodles.swift */,
 				EA447AD63D0CCC5F52501C29 /* MascotView.swift */,
+				C3D9EBC08817C55B7847EE80 /* ParentDoodleComponents.swift */,
 				F012ED77065EC1185DCA8D4C /* ScribbleUnderline.swift */,
 				90407475CD167AAF2BD4C963 /* StarBadge.swift */,
 				C1B329FE1D00547626FB793B /* WigglyText.swift */,
@@ -540,6 +543,7 @@
 				B510E998E0D0B3717CB5F4D9 /* MyProfileView.swift in Sources */,
 				FC93BF587F94D2A34EB5216E /* NotificationService.swift in Sources */,
 				990468254B7EA65A84FEAC80 /* PINEntryView.swift in Sources */,
+				780504A63AC515A9F04E4852 /* ParentDoodleComponents.swift in Sources */,
 				5C9355F5BB5257925B31C4FE /* ParentPINGateSheet.swift in Sources */,
 				AE51869901E7D64321F4310D /* ParentTabView.swift in Sources */,
 				8756F204ACE04A361D711B4E /* PhotoCropSheet.swift in Sources */,

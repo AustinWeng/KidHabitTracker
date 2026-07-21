@@ -3,6 +3,7 @@ import SwiftData
 
 struct RewardManagementView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Query(sort: [SortDescriptor(\Reward.sortOrder), SortDescriptor(\Reward.cost)])
     private var rewards: [Reward]
@@ -26,21 +27,36 @@ struct RewardManagementView: View {
             List {
                 // Pending redemption requests
                 if !pendingRedemptions.isEmpty {
-                    Section("待處理兌換請求") {
+                    Section {
                         ForEach(pendingRedemptions, id: \.id) { redemption in
                             RedemptionRequestRow(redemption: redemption) { approved in
                                 handleRedemption(redemption, approved: approved)
                             }
+                            .padding(14)
+                            .doodleCardStyle(background: theme.cream)
+                            .doodleListRow()
                         }
+                    } header: {
+                        DoodleSectionHeader(text: "待處理兌換請求")
                     }
                 }
 
                 // Reward catalog
-                Section("獎勵目錄") {
-                    ForEach(rewards.filter { $0.isActive }, id: \.id) { reward in
+                Section {
+                    ForEach(
+                        Array(rewards.filter { $0.isActive }.enumerated()),
+                        id: \.element.id
+                    ) { index, reward in
                         RewardCatalogRow(reward: reward) {
                             editingReward = reward
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .doodleCardStyle(
+                            background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
+                            cornerRadius: 16
+                        )
+                        .doodleListRow(vertical: 3)
                     }
                     .onDelete { offsets in
                         // Ask before removing from the catalog (B1).
@@ -51,30 +67,37 @@ struct RewardManagementView: View {
                         }
                     }
                     .onMove(perform: moveRewards)
+                } header: {
+                    DoodleSectionHeader(text: "獎勵目錄")
                 }
             }
             .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background { DoodlePaperBackground() }
             .navigationTitle("獎勵管理")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(theme.paper, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
+                    DoodleNavCircleButton(systemName: "house.fill", accessibility: "回總覽") {
                         appState.selectedParentTab = 0
-                    } label: {
-                        Image(systemName: "house.fill")
-                            .foregroundStyle(.secondary)
                     }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("獎勵管理")
+                        .font(.doodleTitle(20))
+                        .foregroundStyle(theme.ink)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     EditButton()
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
+                    DoodleNavCircleButton(systemName: "plus", accessibility: "新增獎勵") {
                         showCreateSheet = true
-                    } label: {
-                        Image(systemName: "plus.circle.fill")
                     }
                 }
             }
+            .tint(theme.ink)
             .sheet(isPresented: $showCreateSheet) {
                 RewardCreationView()
             }
@@ -189,48 +212,44 @@ struct RedemptionRequestRow: View {
     @Environment(\.doodleTheme) private var theme
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Image(systemName: redemption.rewardIcon)
-                    .foregroundStyle(Color.appPrimary)
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                DoodleIconBadge(
+                    systemName: redemption.rewardIcon,
+                    tint: theme.ink,
+                    fill: theme.primary.opacity(0.45),
+                    size: 34
+                )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(redemption.rewardTitle)
-                        .font(.body)
-                        .fontWeight(.medium)
+                        .font(.doodleHandwrite(17))
+                        .foregroundStyle(theme.ink)
                     Text("\(redemption.childName) · \(redemption.pointsSpent) 星")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.doodleBody(13))
+                        .foregroundStyle(theme.inkSoft)
                 }
                 Spacer()
             }
 
+            // .borderless keeps each button its own hit target inside the
+            // List row; the doodle face lives in DoodleActionLabel. Semantic
+            // hues stay: deny red / approve green.
             HStack(spacing: 12) {
                 Button {
                     onDecision(false)
                 } label: {
-                    Text("拒絕")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.appDanger)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.appDanger.opacity(0.1)))
+                    DoodleActionLabel(text: "拒絕", fill: theme.red)
                 }
                 .buttonStyle(.borderless)
 
                 Button {
                     onDecision(true)
                 } label: {
-                    Text("同意")
-                        .font(.subheadline)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.appSuccess))
+                    DoodleActionLabel(text: "同意", fill: theme.green)
                 }
                 .buttonStyle(.borderless)
             }
         }
-        .padding(.vertical, 4)
     }
 }
 
@@ -247,28 +266,31 @@ struct RewardCatalogRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: reward.iconName)
-                .font(.title3)
-                .foregroundStyle(Color.appPrimary)
-                .frame(width: 32)
+            DoodleIconBadge(
+                systemName: reward.iconName,
+                tint: theme.primary,
+                fill: .white,
+                size: 34
+            )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(reward.title)
-                    .font(.body)
+                    .font(.doodleHandwrite(16))
+                    .foregroundStyle(theme.ink)
                 Text(reward.tier.displayName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.doodleBody(12))
+                    .foregroundStyle(theme.inkSoft)
             }
 
             Spacer()
 
-            HStack(spacing: 2) {
+            HStack(spacing: 3) {
                 Image(systemName: "star.fill")
                     .font(.caption)
-                    .foregroundStyle(Color.starGold)
+                    .foregroundStyle(theme.gold)
                 Text("\(reward.cost)")
-                    .font(.subheadline)
-                    .fontWeight(.medium)
+                    .font(.doodleHandwrite(16))
+                    .foregroundStyle(theme.ink)
             }
         }
         .contentShape(Rectangle())
@@ -301,56 +323,36 @@ struct RewardCreationView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("獎勵資訊") {
-                    TextField("獎勵名稱", text: $title)
-
-                    Picker("等級", selection: $tier) {
-                        ForEach(RewardTier.allCases, id: \.self) { t in
-                            Text(t.displayName).tag(t)
-                        }
-                    }
-
-                    HStack {
-                        Text("花費")
-                        Spacer()
-                        TextField("星數", value: $cost, format: .number)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(maxWidth: 80)
-                        Text("星")
-                            .foregroundStyle(.secondary)
-                    }
-                    Stepper("微調 (±1)", value: $cost, in: 1...9999, step: 1)
+                Section {
+                    RewardFormFieldsCard(
+                        title: $title,
+                        tier: $tier,
+                        cost: $cost
+                    )
+                    .doodleListRow()
                 }
 
-                Section("圖示") {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 12) {
-                        ForEach(iconOptions, id: \.self) { icon in
-                            Button {
-                                iconName = icon
-                            } label: {
-                                Image(systemName: icon)
-                                    .font(.title3)
-                                    .foregroundStyle(iconName == icon ? Color.appPrimary : .gray)
-                                    .frame(width: 36, height: 36)
-                                    .background(
-                                        Circle()
-                                            .fill(iconName == icon ? Color.appPrimary.opacity(0.15) : Color.clear)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                Section {
+                    RewardIconGridCard(iconName: $iconName, iconChoices: iconOptions)
+                        .doodleListRow()
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background { DoodlePaperBackground() }
             .navigationTitle("新增獎勵")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(theme.paper, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    DoodleToolbarTextButton(text: "取消") { dismiss() }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("新增獎勵")
+                        .font(.doodleTitle(20))
+                        .foregroundStyle(theme.ink)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("建立") { createReward() }
+                    DoodleToolbarTextButton(text: "建立", fill: theme.gold) { createReward() }
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -398,6 +400,92 @@ private let rewardIconOptions = [
     "cup.and.saucer.fill", "birthday.cake", "popcorn.fill"
 ]
 
+// MARK: - Shared doodle form cards (create & edit sheets)
+
+/// 獎勵資訊 card: name field, tier menu, cost field + stepper — one doodle
+/// card shared by RewardCreationView and RewardEditView.
+private struct RewardFormFieldsCard: View {
+    @Binding var title: String
+    @Binding var tier: RewardTier
+    @Binding var cost: Int
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        DoodleFormCard(title: "獎勵資訊") {
+            TextField("獎勵名稱", text: $title)
+                .font(.doodleHandwrite(16))
+                .foregroundStyle(theme.ink)
+                .doodleFieldBox(fill: theme.paper)
+
+            DoodleMenuPickerRow(label: "等級") {
+                Picker("等級", selection: $tier) {
+                    ForEach(RewardTier.allCases, id: \.self) { t in
+                        Text(t.displayName).tag(t)
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Text("花費")
+                    .font(.doodleHandwrite(16))
+                    .foregroundStyle(theme.ink)
+                Spacer()
+                TextField("星數", value: $cost, format: .number)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .font(.doodleDisplay(18))
+                    .foregroundStyle(theme.ink)
+                    .frame(maxWidth: 80)
+                    .doodleFieldBox(fill: theme.paper)
+                Text("星")
+                    .font(.doodleBody(14))
+                    .foregroundStyle(theme.inkSoft)
+            }
+
+            Stepper(value: $cost, in: 1...9999, step: 1) {
+                Text("微調 (±1)")
+                    .font(.doodleHandwrite(15))
+                    .foregroundStyle(theme.ink)
+            }
+        }
+    }
+}
+
+/// 圖示 card: the icon grid with a doodle "stamp" for the picked icon.
+private struct RewardIconGridCard: View {
+    @Binding var iconName: String
+    let iconChoices: [String]
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        DoodleFormCard(title: "圖示", background: theme.paper) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 12) {
+                ForEach(iconChoices, id: \.self) { icon in
+                    Button {
+                        iconName = icon
+                    } label: {
+                        Image(systemName: icon)
+                            .font(.body.weight(.bold))
+                            .foregroundStyle(iconName == icon ? theme.ink : theme.inkSoft.opacity(0.6))
+                            .frame(width: 36, height: 36)
+                            .background(
+                                Circle()
+                                    .fill(iconName == icon ? theme.primary.opacity(0.5) : theme.cream)
+                            )
+                            .overlay(
+                                Circle()
+                                    .stroke(theme.ink, lineWidth: iconName == icon ? 2 : 0)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Reward Edit Sheet
 
 struct RewardEditView: View {
@@ -434,56 +522,36 @@ struct RewardEditView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("獎勵資訊") {
-                    TextField("獎勵名稱", text: $title)
-
-                    Picker("等級", selection: $tier) {
-                        ForEach(RewardTier.allCases, id: \.self) { t in
-                            Text(t.displayName).tag(t)
-                        }
-                    }
-
-                    HStack {
-                        Text("花費")
-                        Spacer()
-                        TextField("星數", value: $cost, format: .number)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(maxWidth: 80)
-                        Text("星")
-                            .foregroundStyle(.secondary)
-                    }
-                    Stepper("微調 (±1)", value: $cost, in: 1...9999, step: 1)
+                Section {
+                    RewardFormFieldsCard(
+                        title: $title,
+                        tier: $tier,
+                        cost: $cost
+                    )
+                    .doodleListRow()
                 }
 
-                Section("圖示") {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 12) {
-                        ForEach(iconChoices, id: \.self) { icon in
-                            Button {
-                                iconName = icon
-                            } label: {
-                                Image(systemName: icon)
-                                    .font(.title3)
-                                    .foregroundStyle(iconName == icon ? Color.appPrimary : .gray)
-                                    .frame(width: 36, height: 36)
-                                    .background(
-                                        Circle()
-                                            .fill(iconName == icon ? Color.appPrimary.opacity(0.15) : Color.clear)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                Section {
+                    RewardIconGridCard(iconName: $iconName, iconChoices: iconChoices)
+                        .doodleListRow()
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background { DoodlePaperBackground() }
             .navigationTitle("編輯獎勵")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(theme.paper, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    DoodleToolbarTextButton(text: "取消") { dismiss() }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("編輯獎勵")
+                        .font(.doodleTitle(20))
+                        .foregroundStyle(theme.ink)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("儲存") { save() }
+                    DoodleToolbarTextButton(text: "儲存", fill: theme.gold) { save() }
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

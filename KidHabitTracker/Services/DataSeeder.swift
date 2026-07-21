@@ -355,6 +355,30 @@ struct DataSeeder {
             context.insert(Achievement(child: jie, badgeId: badgeId))
         }
 
+        // Redemption demo rows so the parent-side screenshots exercise the
+        // pending-redemption banner/queue and the dashboard history list:
+        // one pending request (沛沛) + two resolved ones (阿倢).
+        let rewardCatalog = (family.rewards ?? []).sorted { $0.cost < $1.cost }
+        if let cheap = rewardCatalog.first {
+            let pending = RewardRedemption(reward: cheap, redeemedBy: pei)
+            pending.requestedAt = Calendar.current.date(byAdding: .hour, value: -2, to: Date()) ?? Date()
+            context.insert(pending)
+        }
+        if rewardCatalog.count > 2 {
+            let approved = RewardRedemption(reward: rewardCatalog[2], redeemedBy: jie)
+            approved.status = .approved
+            approved.requestedAt = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
+            approved.resolvedAt = approved.requestedAt.addingTimeInterval(3600)
+            context.insert(approved)
+        }
+        if rewardCatalog.count > 3 {
+            let denied = RewardRedemption(reward: rewardCatalog[3], redeemedBy: jie)
+            denied.status = .denied
+            denied.requestedAt = Calendar.current.date(byAdding: .day, value: -3, to: Date()) ?? Date()
+            denied.resolvedAt = denied.requestedAt.addingTimeInterval(3600)
+            context.insert(denied)
+        }
+
         try? context.save()
     }
     #endif

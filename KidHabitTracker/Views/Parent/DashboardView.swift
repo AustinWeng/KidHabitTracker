@@ -42,8 +42,9 @@ struct DashboardView: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { scrollProxy in
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: 18) {
                     // CloudKit silently degraded to local-only — persistent
                     // until the underlying init failure is resolved.
                     if cloudKitFellBack {
@@ -76,19 +77,24 @@ struct DashboardView: View {
 
                     // Redemption history
                     redemptionHistorySection
+                        .id("redemptionHistory")
                 }
-                .padding()
+                .padding(20)
             }
-            .background(Color.appBackground)
+            .background { DoodlePaperBackground() }
             .navigationTitle("家長管理台")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(theme.paper, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
+                    DoodleNavCircleButton(systemName: "arrow.left", accessibility: "離開家長模式") {
                         appState.logout()
-                    } label: {
-                        Image(systemName: "arrow.left.circle")
-                            .foregroundStyle(.secondary)
                     }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("家長管理台")
+                        .font(.doodleTitle(20))
+                        .foregroundStyle(theme.ink)
                 }
             }
             #if DEBUG
@@ -104,8 +110,18 @@ struct DashboardView: View {
                    ProcessInfo.processInfo.arguments.contains("-screenshotTab=growth") {
                     screenshotPushGrowth = true
                 }
+                // Same family of hooks: "-screenshotScroll=bottom" scrolls to
+                // the last dashboard card so captures can verify the lower
+                // half (simctl can screenshot but not scroll).
+                if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
+                   ProcessInfo.processInfo.arguments.contains("-screenshotScroll=bottom") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        scrollProxy.scrollTo("redemptionHistory", anchor: .bottom)
+                    }
+                }
             }
             #endif
+            }
         }
     }
 
@@ -118,7 +134,7 @@ struct DashboardView: View {
                 icon: "icloud.slash.fill",
                 title: "iCloud 同步未啟用",
                 subtitle: "資料目前僅存在本機——點我看原因",
-                tint: Color.appDanger
+                tint: theme.red
             )
         }
         .buttonStyle(.plain)
@@ -132,7 +148,7 @@ struct DashboardView: View {
                 icon: "bell.badge.fill",
                 title: "\(pendingApprovals.count) 個任務等待審核",
                 subtitle: "點擊前往審核頁面",
-                tint: Color.appSecondary
+                tint: theme.orange
             )
         }
         .buttonStyle(.plain)
@@ -147,40 +163,35 @@ struct DashboardView: View {
                 icon: "gift.fill",
                 title: "\(pendingRedemptions.count) 個獎勵兌換待處理",
                 subtitle: "點擊前往獎勵管理",
-                tint: Color.appPrimary
+                tint: theme.primary
             )
         }
         .buttonStyle(.plain)
     }
 
+    /// Doodle banner card: the semantic hue (danger red / warning orange /
+    /// primary) becomes the card fill, with ink text and a white icon stamp.
     private func bannerContent(icon: String, title: String, subtitle: String, tint: Color) -> some View {
-        HStack {
-            Image(systemName: icon)
-                .font(.title3)
-                .foregroundStyle(tint)
-            VStack(alignment: .leading) {
+        HStack(spacing: 12) {
+            DoodleIconBadge(systemName: icon, tint: theme.ink, fill: .white.opacity(0.75), size: 36)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                    .foregroundStyle(.primary)
+                    .font(.doodleHandwrite(17))
+                    .foregroundStyle(theme.ink)
                 Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.doodleBody(13))
+                    .foregroundStyle(theme.ink.opacity(0.72))
             }
             Spacer()
             Image(systemName: "chevron.right")
-                .font(.caption)
-                .foregroundStyle(tint)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(theme.ink.opacity(0.7))
         }
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(tint.opacity(0.1))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(tint.opacity(0.3), lineWidth: 1)
-                )
-        )
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: tint)
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        .padding(.bottom, DoodleTokens.shadowOffset.height)
     }
 
     private func childProgressCard(_ child: UserProfile) -> some View {
@@ -189,44 +200,56 @@ struct DashboardView: View {
         let submitted = tasks.filter { $0.status == .submitted }.count
         let total = tasks.count
         let progress = total > 0 ? Double(completed) / Double(total) : 0
+        let streak = child.streakRecord?.currentStreak ?? 0
 
         return VStack(spacing: 12) {
-            HStack {
+            HStack(spacing: 12) {
                 AvatarView(name: child.name, iconName: child.avatarName, size: 40, showLabel: false, imageData: child.avatarImageData)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(child.name)
-                        .font(.headline)
+                        .font(.doodleHandwrite(18))
+                        .foregroundStyle(theme.ink)
                     Text("\(child.levelName) · \(child.currentStars) 星")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.doodleBody(13))
+                        .foregroundStyle(theme.inkSoft)
                 }
                 Spacer()
-                StreakBadgeView(streak: child.streakRecord?.currentStreak ?? 0)
+                if streak > 0 {
+                    // 連續天數：7 天以上升級成紅色火焰（同舊版語意）
+                    DoodlePill(
+                        label: "\(streak)",
+                        icon: "flame.fill",
+                        fill: streak >= 7 ? theme.red : theme.orange
+                    )
+                }
             }
 
-            // Progress bar
-            HStack(spacing: 8) {
-                ProgressRingView(progress: progress, lineWidth: 6, size: 40)
-                    .overlay {
-                        Text("\(completed)/\(total)")
-                            .font(.system(size: 10))
-                            .fontWeight(.medium)
-                    }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("已通過 \(completed) · 待審核 \(submitted) · 共 \(total)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            // Progress ring + counts
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .stroke(theme.ink.opacity(0.15), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    Circle()
+                        .trim(from: 0, to: max(0, min(1, progress)))
+                        .stroke(theme.green, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text("\(completed)/\(total)")
+                        .font(.doodleHandwrite(12))
+                        .foregroundStyle(theme.ink)
                 }
+                .frame(width: 44, height: 44)
+
+                Text("已通過 \(completed) · 待審核 \(submitted) · 共 \(total)")
+                    .font(.doodleBody(13))
+                    .foregroundStyle(theme.inkSoft)
                 Spacer()
             }
         }
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.systemBackground))
-                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
-        )
+        .padding(16)
+        .frame(maxWidth: .infinity)
+        .doodleCardStyle(background: theme.cream)
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        .padding(.bottom, DoodleTokens.shadowOffset.height)
     }
 
     /// S3.4.1: per-child latest measurement + height percentile chip; each
@@ -278,30 +301,25 @@ struct DashboardView: View {
             MonthlySummaryView(childFilter: nil)
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "calendar")
-                    .font(.title3)
-                    .foregroundStyle(Color.appPrimary)
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(Color.appPrimary.opacity(0.15)))
+                DoodleIconBadge(systemName: "calendar", tint: theme.ink, fill: theme.creamDeep, size: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("月曆紀錄")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
+                        .font(.doodleHandwrite(17))
+                        .foregroundStyle(theme.ink)
                     Text("挑選任一年某月，查看該月所有活動")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.doodleBody(13))
+                        .foregroundStyle(theme.inkSoft)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(theme.inkSoft.opacity(0.7))
             }
-            .padding()
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(Color(.systemBackground))
-                    .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
-            )
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .doodleCardStyle(background: theme.paper)
+            .padding(.trailing, DoodleTokens.shadowOffset.width)
+            .padding(.bottom, DoodleTokens.shadowOffset.height)
         }
         .buttonStyle(.plain)
     }
@@ -313,12 +331,12 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("本週概況")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
+                        .font(.doodleTitle(18))
+                        .foregroundStyle(theme.ink)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(theme.inkSoft.opacity(0.7))
                 }
 
                 HStack(spacing: 16) {
@@ -326,22 +344,21 @@ struct DashboardView: View {
                         label: "總完成",
                         value: "\(weeklyCompletedCount)",
                         icon: "checkmark.circle.fill",
-                        color: .appSuccess
+                        color: theme.green
                     )
                     SummaryStatView(
                         label: "總兌換",
                         value: "\(weeklyRedemptionCount)",
                         icon: "gift.fill",
-                        color: .appPrimary
+                        color: theme.primary
                     )
                 }
             }
-            .padding()
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(Color(.systemBackground))
-                    .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
-            )
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .doodleCardStyle(background: theme.paper)
+            .padding(.trailing, DoodleTokens.shadowOffset.width)
+            .padding(.bottom, DoodleTokens.shadowOffset.height)
         }
         .buttonStyle(.plain)
     }
@@ -350,42 +367,41 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("兌換紀錄")
-                    .font(.headline)
+                    .font(.doodleTitle(18))
+                    .foregroundStyle(theme.ink)
                 Spacer()
                 if !allRedemptions.isEmpty {
                     NavigationLink {
                         RedemptionHistoryView(childFilter: nil)
                     } label: {
-                        Text("全部")
-                            .font(.caption)
-                            .foregroundStyle(Color.appPrimary)
+                        DoodlePill(label: "全部", fill: theme.creamDeep, font: .doodleHandwrite(13))
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
             if recentRedemptions.isEmpty {
                 Text("還沒有兌換紀錄")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.doodleBody(14))
+                    .foregroundStyle(theme.inkSoft)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 16)
             } else {
                 VStack(spacing: 10) {
                     ForEach(recentRedemptions, id: \.id) { redemption in
-                        RedemptionHistoryRow(redemption: redemption, showChildName: true)
+                        DoodleRedemptionRow(redemption: redemption)
                         if redemption.id != recentRedemptions.last?.id {
-                            Divider()
+                            DoodleDashedLine()
                         }
                     }
                 }
             }
         }
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.systemBackground))
-                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
-        )
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.cream)
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        .padding(.bottom, DoodleTokens.shadowOffset.height)
     }
 
     private var weeklyCompletedCount: Int {
@@ -496,25 +512,97 @@ private struct GrowthDashboardRow: View {
     }
 }
 
+/// Doodle stat block: icon stamp + doodleDisplay number. `color` keeps the
+/// semantic hue (success green / primary) as the stamp fill.
 struct SummaryStatView: View {
     let label: String
     let value: String
     let icon: String
     let color: Color
 
+    @Environment(\.doodleTheme) private var theme
+
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .foregroundStyle(color)
-            VStack(alignment: .leading) {
+        HStack(spacing: 10) {
+            DoodleIconBadge(systemName: icon, tint: theme.ink, fill: color, size: 34)
+            VStack(alignment: .leading, spacing: 0) {
                 Text(value)
-                    .font(.title3)
-                    .fontWeight(.bold)
+                    .font(.doodleDisplay(24))
+                    .foregroundStyle(theme.ink)
                 Text(label)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.doodleBody(12))
+                    .foregroundStyle(theme.inkSoft)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Dashboard-local redemption row in the doodle language. The shared
+/// RedemptionHistoryRow (used by the Weekly/Monthly/History pages, which are
+/// out of this restyle's scope) stays untouched.
+private struct DoodleRedemptionRow: View {
+    let redemption: RewardRedemption
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        HStack(spacing: 12) {
+            DoodleIconBadge(
+                systemName: redemption.rewardIcon,
+                tint: theme.ink,
+                fill: statusFill.opacity(0.55),
+                size: 34
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(redemption.rewardTitle)
+                    .font(.doodleHandwrite(16))
+                    .foregroundStyle(theme.ink)
+                Text("\(redemption.childName) · \(dateLabel)")
+                    .font(.doodleBody(12))
+                    .foregroundStyle(theme.inkSoft)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 3) {
+                    Image(systemName: "star.fill")
+                        .font(.caption2)
+                        .foregroundStyle(theme.gold)
+                    Text("\(redemption.pointsSpent)")
+                        .font(.doodleHandwrite(15))
+                        .foregroundStyle(theme.ink)
+                }
+                DoodleStickerChip(
+                    text: statusLabel,
+                    fill: statusFill,
+                    textColor: theme.ink,
+                    font: .doodleHandwrite(12)
+                )
+            }
+        }
+    }
+
+    private var statusLabel: String {
+        switch redemption.status {
+        case .requested: return "待處理"
+        case .approved: return "已兌換"
+        case .denied: return "已拒絕"
+        }
+    }
+
+    /// Semantic pastels: pending orange / approved green / denied red.
+    private var statusFill: Color {
+        switch redemption.status {
+        case .requested: return theme.orange
+        case .approved: return theme.green
+        case .denied: return theme.red
+        }
+    }
+
+    private var dateLabel: String {
+        let date = redemption.resolvedAt ?? redemption.requestedAt
+        let formatter = DateFormatter()
+        formatter.dateFormat = "M/d HH:mm"
+        return formatter.string(from: date)
     }
 }

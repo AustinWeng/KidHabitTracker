@@ -10,6 +10,10 @@ import SwiftUI
 struct WeekdayPickerView: View {
     @Binding var selectedDays: Set<Int>
 
+    /// Doodle-styled since the parent-side restyle; subscribing to the theme
+    /// also keeps the palette-specific hues fresh on palette switches.
+    @Environment(\.doodleTheme) private var theme
+
     private static let dayNames = ["日", "一", "二", "三", "四", "五", "六"]
 
     /// Canonical day sets — forwarded from `RecurrenceRule`, the single
@@ -35,7 +39,7 @@ struct WeekdayPickerView: View {
 
             if selectedDays.isEmpty {
                 Text("請至少選擇一天")
-                    .font(.caption)
+                    .font(.doodleBody(13))
                     .foregroundStyle(Color.appDanger)
             }
         }
@@ -52,12 +56,14 @@ struct WeekdayPickerView: View {
             }
         } label: {
             Text(Self.dayNames[day - 1])
-                .font(.subheadline)
-                .fontWeight(isSelected ? .semibold : .regular)
-                .foregroundStyle(isSelected ? .white : .primary)
-                .frame(width: 36, height: 36)
+                .font(.doodleHandwrite(15))
+                .foregroundStyle(isSelected ? .white : theme.ink)
+                .frame(width: 34, height: 34)
                 .background(
-                    Circle().fill(isSelected ? Color.appPrimary : Color(.systemGray5))
+                    Circle().fill(isSelected ? theme.primary : theme.cream)
+                )
+                .overlay(
+                    Circle().stroke(theme.ink, lineWidth: 2)
                 )
         }
         // Borderless so each chip is its own tap target inside a Form row
@@ -66,21 +72,20 @@ struct WeekdayPickerView: View {
     }
 
     private func shortcutChip(_ title: String, days: Set<Int>) -> some View {
-        Button {
+        let isSelected = selectedDays == days
+        return Button {
             selectedDays = days
         } label: {
             Text(title)
-                .font(.caption)
-                .fontWeight(selectedDays == days ? .semibold : .regular)
-                .foregroundStyle(selectedDays == days ? Color.appPrimary : .secondary)
+                .font(.doodleHandwrite(13))
+                .foregroundStyle(theme.ink)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
                 .background(
-                    Capsule().fill(
-                        selectedDays == days
-                            ? Color.appPrimary.opacity(0.15)
-                            : Color(.systemGray6)
-                    )
+                    Capsule().fill(isSelected ? theme.primary.opacity(0.4) : theme.paper)
+                )
+                .overlay(
+                    Capsule().stroke(theme.ink, lineWidth: isSelected ? 2 : 1.2)
                 )
         }
         .buttonStyle(.borderless)

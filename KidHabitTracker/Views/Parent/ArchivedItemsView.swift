@@ -43,8 +43,20 @@ struct ArchivedItemsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background { DoodlePaperBackground() }
         .navigationTitle("已封存的任務與獎勵")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(theme.paper, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("已封存的任務與獎勵")
+                    .font(.doodleTitle(18))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(1)
+            }
+        }
+        .tint(theme.ink)
         .alert("儲存失敗", isPresented: Binding(
             get: { saveError != nil },
             set: { if !$0 { saveError = nil } }
@@ -58,82 +70,68 @@ struct ArchivedItemsView: View {
     private var emptyState: some View {
         Section {
             VStack(spacing: 12) {
-                Image(systemName: "archivebox")
-                    .font(.system(size: 40))
-                    .foregroundStyle(.tertiary)
+                DoodleIconBadge(
+                    systemName: "archivebox",
+                    tint: theme.inkSoft,
+                    fill: theme.cream,
+                    size: 64
+                )
                 Text("目前沒有封存的項目")
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
+                    .font(.doodleHandwrite(18))
+                    .foregroundStyle(theme.ink)
                 Text("刪除的任務範本與獎勵會保留在這裡，隨時可以重新上架。")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .font(.doodleBody(13))
+                    .foregroundStyle(theme.inkSoft)
                     .multilineTextAlignment(.center)
             }
+            .padding(20)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 24)
-            .listRowBackground(Color.clear)
+            .doodleCardStyle(background: theme.paper)
+            .doodleListRow(vertical: 12)
         }
     }
 
     private var templateSection: some View {
         Section {
-            ForEach(archivedTemplates, id: \.id) { template in
-                HStack(spacing: 12) {
-                    Image(systemName: template.iconName)
-                        .foregroundStyle(Color.forCategory(template.category))
-                        .frame(width: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(template.title)
-                            .font(.body)
-                        Text("\(template.category.displayName) · \(template.pointValue) 星")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("重新上架") {
+            ForEach(Array(archivedTemplates.enumerated()), id: \.element.id) { index, template in
+                DoodleSettingsRow(
+                    icon: template.iconName,
+                    iconFill: Color.forCategory(template.category).opacity(0.6),
+                    title: template.title,
+                    subtitle: "\(template.category.displayName) · \(template.pointValue) 星"
+                ) {
+                    DoodleToolbarTextButton(text: "重新上架", fill: theme.green) {
                         restore(template: template)
                     }
-                    .font(.subheadline)
-                    .buttonStyle(.bordered)
-                    .tint(Color.appPrimary)
                 }
+                .archivedNoteCard(index: index, theme: theme)
             }
         } header: {
-            Text("任務範本")
+            DoodleSectionHeader(text: "任務範本")
         } footer: {
-            Text("重新上架後範本會回到「新增任務」的範本清單；先前的指派需要重新建立。")
-                .font(.caption)
+            DoodleSectionFooter(text: "重新上架後範本會回到「新增任務」的範本清單；先前的指派需要重新建立。")
         }
     }
 
     private var rewardSection: some View {
         Section {
-            ForEach(archivedRewards, id: \.id) { reward in
-                HStack(spacing: 12) {
-                    Image(systemName: reward.iconName)
-                        .foregroundStyle(Color.appPrimary)
-                        .frame(width: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(reward.title)
-                            .font(.body)
-                        Text("\(reward.tier.displayName) · \(reward.cost) 星")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("重新上架") {
+            ForEach(Array(archivedRewards.enumerated()), id: \.element.id) { index, reward in
+                DoodleSettingsRow(
+                    icon: reward.iconName,
+                    iconFill: theme.primary.opacity(0.45),
+                    title: reward.title,
+                    subtitle: "\(reward.tier.displayName) · \(reward.cost) 星"
+                ) {
+                    DoodleToolbarTextButton(text: "重新上架", fill: theme.green) {
                         restore(reward: reward)
                     }
-                    .font(.subheadline)
-                    .buttonStyle(.bordered)
-                    .tint(Color.appPrimary)
                 }
+                .archivedNoteCard(index: index, theme: theme)
             }
         } header: {
-            Text("獎勵")
+            DoodleSectionHeader(text: "獎勵")
         } footer: {
-            Text("重新上架後獎勵會立即回到小孩的獎勵商店。")
-                .font(.caption)
+            DoodleSectionFooter(text: "重新上架後獎勵會立即回到小孩的獎勵商店。")
         }
     }
 
@@ -164,5 +162,24 @@ struct ArchivedItemsView: View {
         if let family = families.first {
             CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
         }
+    }
+}
+
+// MARK: - Alternating sticky-note card treatment
+
+extension View {
+    /// Archived rows read as sticky notes pulled off the board: alternating
+    /// paper/cream fills with a tiny alternating tilt.
+    fileprivate func archivedNoteCard(index: Int, theme: DoodleTheme) -> some View {
+        self
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .doodleCardStyle(
+                background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
+                tilt: index.isMultiple(of: 2) ? -0.4 : 0.4,
+                cornerRadius: 16
+            )
+            .doodleListRow(vertical: 5)
     }
 }

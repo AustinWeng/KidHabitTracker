@@ -44,16 +44,20 @@ struct ApprovalQueueView: View {
                     taskList
                 }
             }
-            .background(Color.appBackground)
+            .background { DoodlePaperBackground() }
             .navigationTitle("審核任務")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(theme.paper, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
+                    DoodleNavCircleButton(systemName: "house.fill", accessibility: "回總覽") {
                         appState.selectedParentTab = 0
-                    } label: {
-                        Image(systemName: "house.fill")
-                            .foregroundStyle(.secondary)
                     }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("審核任務")
+                        .font(.doodleTitle(20))
+                        .foregroundStyle(theme.ink)
                 }
             }
             .sheet(isPresented: $showRejectSheet) {
@@ -74,77 +78,105 @@ struct ApprovalQueueView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 12) {
             Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 48))
-                .foregroundStyle(Color.appSuccess.opacity(0.5))
+                .font(.system(size: 44))
+                .foregroundStyle(theme.green)
             Text("沒有待審核的任務")
-                .font(.headline)
-                .foregroundStyle(.secondary)
+                .font(.doodleHandwrite(18))
+                .foregroundStyle(theme.ink)
             Text("小朋友提交任務後會出現在這裡")
-                .font(.subheadline)
-                .foregroundStyle(.tertiary)
+                .font(.doodleBody(14))
+                .foregroundStyle(theme.inkSoft)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .padding(.horizontal, 16)
+        .doodleCardStyle(background: theme.cream)
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var taskList: some View {
         List {
             if !pendingTasks.isEmpty {
-                Section("待審核") {
+                Section {
                     ForEach(pendingTasks, id: \.id) { task in
                         ApprovalRow(task: task) { action in
                             handleAction(action, for: task)
                         }
+                        .padding(14)
+                        .doodleCardStyle(background: theme.cream)
+                        .doodleListRow()
                     }
+                } header: {
+                    DoodleSectionHeader(text: "待審核")
                 }
             }
 
             if !weekReviewedTasks.isEmpty {
-                Section("本週已審核") {
-                    ForEach(weekReviewedTasks, id: \.id) { task in
+                Section {
+                    ForEach(Array(weekReviewedTasks.enumerated()), id: \.element.id) { index, task in
                         ReviewedTaskRow(task: task)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .doodleCardStyle(
+                                background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
+                                cornerRadius: 16
+                            )
+                            .doodleListRow(vertical: 3)
                     }
+                } header: {
+                    DoodleSectionHeader(text: "本週已審核")
                 }
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
     }
 
     private var rejectSheet: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                Text("退回原因")
-                    .font(.headline)
-
-                TextField("告訴小朋友哪裡需要改進...", text: $rejectionReason)
-                    .textFieldStyle(.roundedBorder)
-                    .padding(.horizontal)
-
-                Text("例如：碗還沒擦乾喔")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-
-                Spacer()
+            ZStack {
+                DoodlePaperBackground()
+                VStack(spacing: 16) {
+                    DoodleFormCard(title: "退回原因") {
+                        TextField("告訴小朋友哪裡需要改進...", text: $rejectionReason)
+                            .font(.doodleHandwrite(16))
+                            .foregroundStyle(theme.ink)
+                            .doodleFieldBox(fill: theme.paper)
+                        Text("例如：碗還沒擦乾喔")
+                            .font(.doodleBody(13))
+                            .foregroundStyle(theme.inkSoft)
+                    }
+                    Spacer()
+                }
+                .padding(20)
             }
-            .padding(.top, 20)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(theme.paper, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
+                    DoodleToolbarTextButton(text: "取消") {
                         showRejectSheet = false
                         rejectionReason = ""
                     }
                 }
+                ToolbarItem(placement: .principal) {
+                    Text("退回任務")
+                        .font(.doodleTitle(20))
+                        .foregroundStyle(theme.ink)
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("確定退回") {
+                    DoodleToolbarTextButton(text: "確定退回", fill: theme.red) {
                         if let task = rejectingTask {
                             rejectTask(task)
                         }
                         showRejectSheet = false
                         rejectionReason = ""
                     }
-                    .foregroundStyle(Color.appDanger)
                 }
             }
         }
@@ -230,6 +262,8 @@ enum ApprovalAction {
 struct ReviewedTaskRow: View {
     let task: TaskInstance
 
+    @Environment(\.doodleTheme) private var theme
+
     var body: some View {
         HStack(spacing: 12) {
             AvatarView(
@@ -242,37 +276,33 @@ struct ReviewedTaskRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.taskTitle)
-                    .font(.body)
+                    .font(.doodleHandwrite(16))
+                    .foregroundStyle(theme.ink)
                 HStack(spacing: 6) {
                     Text(task.childName)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.doodleBody(12))
+                        .foregroundStyle(theme.inkSoft)
                     if let reviewedAt = task.reviewedAt {
                         Text("·")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                            .font(.doodleBody(12))
+                            .foregroundStyle(theme.inkSoft.opacity(0.7))
                         Text(reviewLabel(reviewedAt))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.doodleBody(12))
+                            .foregroundStyle(theme.inkSoft)
                     }
                 }
             }
 
             Spacer()
 
-            statusPill
+            // 語意色貼紙：通過綠、退回紅、部分橘
+            DoodleStickerChip(
+                text: statusLabel,
+                fill: statusFill,
+                textColor: theme.ink,
+                font: .doodleHandwrite(12)
+            )
         }
-        .padding(.vertical, 2)
-    }
-
-    private var statusPill: some View {
-        Text(statusLabel)
-            .font(.caption2)
-            .fontWeight(.medium)
-            .foregroundStyle(statusColor)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(statusColor.opacity(0.15)))
     }
 
     private var statusLabel: String {
@@ -284,12 +314,12 @@ struct ReviewedTaskRow: View {
         }
     }
 
-    private var statusColor: Color {
+    private var statusFill: Color {
         switch task.status {
-        case .approved: return Color.appSuccess
-        case .rejected: return Color.appDanger
-        case .partial: return Color.appSecondary
-        default: return .gray
+        case .approved: return theme.green
+        case .rejected: return theme.red
+        case .partial: return theme.orange
+        default: return theme.paper
         }
     }
 
@@ -305,8 +335,10 @@ struct ApprovalRow: View {
     let task: TaskInstance
     let onAction: (ApprovalAction) -> Void
 
+    @Environment(\.doodleTheme) private var theme
+
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             // Task info
             HStack(spacing: 12) {
                 AvatarView(
@@ -319,16 +351,16 @@ struct ApprovalRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(task.taskTitle)
-                        .font(.body)
-                        .fontWeight(.medium)
+                        .font(.doodleHandwrite(17))
+                        .foregroundStyle(theme.ink)
                     HStack(spacing: 8) {
                         Text(task.childName)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.doodleBody(13))
+                            .foregroundStyle(theme.inkSoft)
                         if let time = task.submittedAt {
                             Text(time.timeString)
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
+                                .font(.doodleBody(13))
+                                .foregroundStyle(theme.inkSoft.opacity(0.7))
                         }
                     }
                 }
@@ -340,64 +372,39 @@ struct ApprovalRow: View {
                     ForEach(0..<task.maxPoints, id: \.self) { _ in
                         Image(systemName: "star.fill")
                             .font(.caption2)
-                            .foregroundStyle(Color.starGold)
+                            .foregroundStyle(theme.gold)
                     }
                 }
             }
 
             // Action buttons — .borderless so each button gets its own hit
             // target inside the List row; otherwise a tap on any of the three
-            // triggers the first button's action (reject sheet).
+            // triggers the first button's action (reject sheet). The doodle
+            // face lives in the label (DoodleActionLabel), not a ButtonStyle,
+            // to keep that hit-target behaviour intact. Semantic hues stay:
+            // reject red / partial orange / approve green.
             HStack(spacing: 12) {
                 Button {
                     onAction(.reject)
                 } label: {
-                    Text("退回")
-                        .font(.subheadline)
-                        .fontWeight(.medium)
-                        .foregroundStyle(Color.appDanger)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(Color.appDanger.opacity(0.1))
-                        )
+                    DoodleActionLabel(text: "退回", fill: theme.red)
                 }
                 .buttonStyle(.borderless)
 
                 Button {
                     onAction(.partial)
                 } label: {
-                    Text("部分")
-                        .font(.subheadline)
-                        .fontWeight(.medium)
-                        .foregroundStyle(Color.appSecondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(Color.appSecondary.opacity(0.1))
-                        )
+                    DoodleActionLabel(text: "部分", fill: theme.orange)
                 }
                 .buttonStyle(.borderless)
 
                 Button {
                     onAction(.approve)
                 } label: {
-                    Text("通過")
-                        .font(.subheadline)
-                        .fontWeight(.medium)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(Color.appSuccess)
-                        )
+                    DoodleActionLabel(text: "通過", fill: theme.green)
                 }
                 .buttonStyle(.borderless)
             }
         }
-        .padding(.vertical, 8)
     }
 }
