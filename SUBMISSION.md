@@ -1,12 +1,34 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-04-22 晚間
-> 目前版本：**1.7.0 (Build 1)** — 手繪塗鴉風大改版,資料層零改動
+> 上次更新：2026-07-21
+> 目前版本：**1.8.0 (Build 6)** — 同步 v4＋隱私強化＋成長追蹤＋慶祝動畫＋家長雙風格
 > 下次打開時請說：「**繼續上架點點任務**」
 
 ---
 
-## 🆕 1.7.0 發布準備(2026-04-22)
+## 🆕 1.8.0 正式上架準備（2026-07-21）
+
+### 版本內容
+完整功能清單與消費者文案見 [WHATS_NEW_1.8.md](WHATS_NEW_1.8.md)；審核備註見 [APPSTORE_REVIEW_NOTES.md](APPSTORE_REVIEW_NOTES.md)。
+**有 schema 變更**（新 model GrowthRecord＋新欄位），上架前必部署 CloudKit production schema。
+
+### TestFlight 歷程（1.8.0）
+- Build 1–5：開發疊代（同步 v4 → 隱私 → 成長追蹤 → 慶祝動畫/成長頁 Doodle → 家長雙風格＋新 icon）
+- **Build 6（送審候選）**：煙火改家長審核完 100% 才觸發＋移除切換卡頓動畫；iPhone＋iPad 全面驗證 PASS（32 unit tests 綠）
+- Build 6 上傳記錄：2026-07-21 18:59 `xcodebuild -exportArchive` 直傳 **Upload succeeded**（archive：`build/KidHabitTracker_v1.8.0_b6.xcarchive`）
+
+### 正式送審 checklist
+- [x] What's New 文案（WHATS_NEW_1.8.md，<400 字純文字可直貼）
+- [x] 審核備註更新（PIN 0000 流程、1.8 功能摘要）
+- [x] iPad 全頁面驗證（13"＋mini、直＋橫、兩種家長風格、煙火）
+- [ ] **CloudKit Console：Deploy Schema Changes to Production**（icloud.developer.apple.com → iCloud.com.austinweng.KidHabitTracker → Schema → 確認 CD_GrowthRecord 與新欄位 → Deploy）⚠️ 不做會導致正式版同步靜默失效
+- [ ] App Store 行銷截圖重拍（1.7 舊截圖不符 1.8 UI：新成長頁/慶祝動畫/雙風格）：iPhone 6.9" 或 6.7"＋iPad 13"
+- [ ] ASC 該 build 勾 Export Compliance（project.yml 已帶 ITSAppUsesNonExemptEncryption=false，通常自動帶過）
+- [ ] ASC → App Store → 1.8.0 → 填 What's New＋截圖 → Submit for Review
+
+---
+
+## 1.7.0 發布準備(2026-04-22)
 
 ### 改動範圍
 **純 UI 改版,資料層零改動。** 從 1.6 升級到 1.7 的用戶**不會遺失任何資料**。
