@@ -12,6 +12,29 @@ struct TodayView: View {
     @State private var showCelebration = false
     @State private var saveError: String?
 
+    // 星星噴泉入帳（單一任務完成的慶祝動畫）
+    @State private var fountains: [FountainEvent] = []
+    @State private var floatingLabel: FloatingLabel?
+    @State private var starBounce = false
+    /// toolbar 星星數顯示的 global frame（金星飛入的錨點）
+    @State private var starAnchorFrame: CGRect = .zero
+    /// -screenshotCelebration=fountain 的循環播放旗標
+    @State private var fountainLoopMode = false
+
+    private struct FloatingLabel: Identifiable, Equatable {
+        let id: UUID
+        let text: String
+    }
+
+    /// 任務卡 bounds 的 anchor preference（噴泉的噴出點）
+    private struct TaskCardAnchorsKey: PreferenceKey {
+        static var defaultValue: [UUID: Anchor<CGRect>] { [:] }
+        static func reduce(value: inout [UUID: Anchor<CGRect>],
+                           nextValue: () -> [UUID: Anchor<CGRect>]) {
+            value.merge(nextValue()) { _, new in new }
+        }
+    }
+
     private var child: UserProfile? {
         guard let id = appState.currentProfile?.id else { return nil }
         return allProfiles.first { $0.id == id }
@@ -72,7 +95,25 @@ struct TodayView: View {
                         StarCountView(count: child?.currentStars ?? 0, fontSize: .body)
                     }
                     .buttonStyle(.plain)
+                    // 金星入帳時的彈跳（Reduce Motion 時不觸發，見 handleGoldStarArrival）
+                    .scaleEffect(starBounce ? 1.3 : 1.0)
+                    // toolbar 內容另掛在 UIKit bar 上，preference 不會冒泡到
+                    // NavigationStack —— 用 GeometryReader 直接記下 global frame
+                    // 當作金星飛入的錨點。
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear
+                                .onAppear { starAnchorFrame = geo.frame(in: .global) }
+                                .onChange(of: geo.frame(in: .global)) { _, frame in
+                                    starAnchorFrame = frame
+                                }
+                        }
+                    )
                 }
+            }
+            // 星星噴泉層：覆蓋整頁但不擋操作，位置從任務卡 anchor 解析
+            .overlayPreferenceValue(TaskCardAnchorsKey.self) { anchors in
+                fountainOverlay(anchors: anchors)
             }
             .overlay {
                 if showCelebration {
@@ -92,7 +133,100 @@ struct TodayView: View {
             } message: {
                 Text("儲存資料時發生錯誤，請重試。")
             }
+            .onAppear {
+                #if DEBUG
+                // 慶祝動畫驗證鉤子（比照 -screenshotMode / -screenshotTab）：
+                // fireworks＝直接呈現全完成慶祝 overlay；fountain＝循環播放星星噴泉。
+                let args = ProcessInfo.processInfo.arguments
+                if let arg = args.first(where: { $0.hasPrefix("-screenshotCelebration=") }) {
+                    switch String(arg.dropFirst("-screenshotCelebration=".count)) {
+                    case "fireworks": showCelebration = true
+                    case "fountain": fountainLoopMode = true
+                    default: break
+                    }
+                }
+                #endif
+            }
+            .task(id: fountainLoopMode) {
+                // -screenshotCelebration=fountain：每 2.6s 重發一次噴泉便於截圖。
+                // 取清單第一張卡（未捲動時必在畫面內），噴出點才拍得到。
+                guard fountainLoopMode else { return }
+                try? await Task.sleep(for: .seconds(0.8))   // 等首幀 layout 拿到卡片 anchor
+                while !Task.isCancelled {
+                    if let task = todaysTasks.first {
+                        spawnFountain(for: task)
+                    }
+                    try? await Task.sleep(for: .seconds(2.6))
+                }
+            }
         }
+    }
+
+    // MARK: - 星星噴泉
+
+    /// 噴泉覆蓋層：解析任務卡 anchor 與 toolbar 星星數 frame，
+    /// 逐一渲染進行中的噴泉與「+N ⭐️ 待確認」浮字。不攔截任何觸控。
+    private func fountainOverlay(anchors: [UUID: Anchor<CGRect>]) -> some View {
+        GeometryReader { proxy in
+            let globalOrigin = proxy.frame(in: .global).origin
+            let target: CGPoint = starAnchorFrame == .zero
+                // 找不到錨點：飛向右上角固定點
+                ? CGPoint(x: proxy.size.width - 56, y: 30)
+                : CGPoint(x: starAnchorFrame.midX - globalOrigin.x,
+                          y: starAnchorFrame.midY - globalOrigin.y)
+
+            ZStack {
+                ForEach(fountains) { event in
+                    let origin: CGPoint = {
+                        if let anchor = anchors[event.taskID] {
+                            let rect = proxy[anchor]
+                            // 勾勾按鈕在卡片右緣內側
+                            return CGPoint(x: rect.maxX - 38, y: rect.midY)
+                        }
+                        return CGPoint(x: proxy.size.width / 2, y: proxy.size.height * 0.6)
+                    }()
+                    StarFountain(
+                        event: event,
+                        origin: origin,
+                        target: target,
+                        onGoldStarArrived: { handleGoldStarArrival(event) },
+                        onFinished: { fountains.removeAll { $0.id == event.id } }
+                    )
+                }
+
+                if let label = floatingLabel {
+                    PendingStarsFloatLabel(text: label.text) {
+                        if floatingLabel?.id == label.id { floatingLabel = nil }
+                    }
+                    .position(x: min(target.x, proxy.size.width - 64), y: target.y + 36)
+                    .id(label.id)
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    /// 提交成功後發射一次噴泉（覆蓋層不擋操作、絕不彈窗）。
+    private func spawnFountain(for task: TaskInstance) {
+        fountains.append(FountainEvent(
+            id: UUID(), taskID: task.id, points: task.maxPoints, startDate: Date()
+        ))
+    }
+
+    /// 金星到達：星星數顯示彈跳一下＋浮出「+N ⭐️ 待確認」。
+    /// 半透明金星與「待確認」字樣＝提交待審、家長核可才入帳。
+    private func handleGoldStarArrival(_ event: FountainEvent) {
+        if !UIAccessibility.isReduceMotionEnabled {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.48)) {
+                starBounce = true
+            } completion: {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) {
+                    starBounce = false
+                }
+            }
+        }
+        floatingLabel = FloatingLabel(id: UUID(), text: "+\(event.points) ⭐️ 待確認")
     }
 
     private var headerSection: some View {
@@ -160,6 +294,10 @@ struct TodayView: View {
                     TaskCardView(task: task) {
                         submitTask(task)
                     }
+                    // 卡片位置錨點：星星噴泉的噴出座標
+                    .anchorPreference(key: TaskCardAnchorsKey.self, value: .bounds) {
+                        [task.id: $0]
+                    }
                 }
             }
         }
@@ -191,6 +329,9 @@ struct TodayView: View {
         // Trigger haptic
         let impact = UIImpactFeedbackGenerator(style: .medium)
         impact.impactOccurred()
+
+        // 星星噴泉入帳：多彩小星星從卡片噴出，半透明金星飛向星星數顯示
+        spawnFountain(for: task)
 
         // Show celebration if all submitted/approved
         let allDone = todaysTasks.allSatisfy { $0.status == .submitted || $0.status == .approved }
@@ -340,11 +481,27 @@ struct CelebrationView: View {
     let onDismiss: () -> Void
     @Environment(\.doodleTheme) private var theme
 
+    /// Reduce Motion：煙火退化為靜態 ScatteredStars＋卡片
+    private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+
     var body: some View {
         ZStack {
-            theme.ink.opacity(0.35)
+            // 夜空 ink 遮罩：慶典固定深紫夜空（深色底煙火才有發光感）
+            CelebrationFX.nightSky
+                .opacity(0.94)
                 .ignoresSafeArea()
                 .onTapGesture { onDismiss() }
+
+            // 煙火層（遮罩與卡片之間）：四發交錯連放循環
+            Group {
+                if reduceMotion {
+                    ScatteredStars(count: 14)
+                } else {
+                    DoodleFireworksView()
+                }
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
 
             DoodleCard(background: theme.paper, tilt: -2.5, shadowLarge: true) {
                 VStack(spacing: 14) {

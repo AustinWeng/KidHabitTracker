@@ -74,6 +74,7 @@
 		E6329F5902105D6295A6988A /* AvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC3EF2D9D456DE26E6187116 /* AvatarView.swift */; };
 		EA69A4F7D69FE5037DA7BA93 /* CloudKitSharingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63604058AFF4BF67610A89E /* CloudKitSharingService.swift */; };
 		EA8B75262B6EEE78E30230AA /* Reward.swift in Sources */ = {isa = PBXBuildFile; fileRef = 265F6D3F8C32DC6AA97AC30E /* Reward.swift */; };
+		EB77ADC0472D72C6B1B53A5B /* CelebrationEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E8BF394307DB857E4F918D /* CelebrationEffects.swift */; };
 		ECCD7C8CCD7F0E888766A153 /* SnapshotMergeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1375B7740BF250140E62E165 /* SnapshotMergeService.swift */; };
 		F07FB3E2F9D34B13CFCE48EA /* GrowthStandardsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D066EEE35878F1E5B97A7DFC /* GrowthStandardsTests.swift */; };
 		F185C1630F7DA084DBDC2946 /* WeekdayPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97EFB139FFB0C760024C7C2B /* WeekdayPickerView.swift */; };
@@ -174,6 +175,7 @@
 		EC3EF2D9D456DE26E6187116 /* AvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarView.swift; sourceTree = "<group>"; };
 		EFC41B5B7D6B07FB57FADE7F /* AvatarPickerGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarPickerGrid.swift; sourceTree = "<group>"; };
 		F012ED77065EC1185DCA8D4C /* ScribbleUnderline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScribbleUnderline.swift; sourceTree = "<group>"; };
+		F1E8BF394307DB857E4F918D /* CelebrationEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CelebrationEffects.swift; sourceTree = "<group>"; };
 		F2435B12C8221FA3B0F56394 /* GrowthRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GrowthRecord.swift; sourceTree = "<group>"; };
 		F63397AFBD3BD51DA96D7D8F /* TaskInstance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskInstance.swift; sourceTree = "<group>"; };
 		F8088B66DE814AA720625EC0 /* UserProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserProfile.swift; sourceTree = "<group>"; };
@@ -348,6 +350,7 @@
 		D15871FBD1614BCF5A773ED0 /* Doodle */ = {
 			isa = PBXGroup;
 			children = (
+				F1E8BF394307DB857E4F918D /* CelebrationEffects.swift */,
 				32C55914B26A32582884FC8F /* DoodleBackground.swift */,
 				350FF9F289D3B2CE1FFA9151 /* DoodleButton.swift */,
 				3F52AA8E580D662A3571452F /* DoodleCard.swift */,
@@ -507,6 +510,7 @@
 				AD545CAE5BE66735DD7DD8EC /* ArchivedItemsView.swift in Sources */,
 				7772E09786B813F0093EEEAC /* AvatarPickerGrid.swift in Sources */,
 				E6329F5902105D6295A6988A /* AvatarView.swift in Sources */,
+				EB77ADC0472D72C6B1B53A5B /* CelebrationEffects.swift in Sources */,
 				35C0010ED83EEBD321C00741 /* ChildTabView.swift in Sources */,
 				EA69A4F7D69FE5037DA7BA93 /* CloudKitSharingService.swift in Sources */,
 				A6713C648FAC22F5B208976B /* CloudKitSyncService.swift in Sources */,

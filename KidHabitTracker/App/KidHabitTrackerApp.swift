@@ -249,6 +249,15 @@ struct ContentView: View {
                         appState.switchToChild(child)
                     }
                 }
+                // 慶祝動畫驗證鉤子：-screenshotCelebration=… 若未指定角色，
+                // 自動以小孩身分進入（TodayView 端會呈現對應的慶祝動畫）。
+                if args.contains(where: { $0.hasPrefix("-screenshotCelebration=") }),
+                   appState.currentProfile == nil {
+                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    if let child = children.first(where: { $0.name == "阿倢" }) ?? children.first {
+                        appState.switchToChild(child)
+                    }
+                }
             }
             #endif
             // Cold start: first check for a remote-delete tombstone
