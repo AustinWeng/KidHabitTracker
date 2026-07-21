@@ -58,6 +58,13 @@ struct TodayView: View {
         return Double(completedCount) / Double(totalCount)
     }
 
+    /// 全完成判定：今天有任務，且每一個都已提交或已核可。
+    /// 與 submitTask 首播慶祝的條件同源 —— 首播看得到煙火的狀態，
+    /// 點進度卡就能再看一次。
+    private var allTasksDone: Bool {
+        totalCount > 0 && todaysTasks.allSatisfy { $0.status == .submitted || $0.status == .approved }
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -136,12 +143,15 @@ struct TodayView: View {
             .onAppear {
                 #if DEBUG
                 // 慶祝動畫驗證鉤子（比照 -screenshotMode / -screenshotTab）：
-                // fireworks＝直接呈現全完成慶祝 overlay；fountain＝循環播放星星噴泉。
+                // fireworks＝直接呈現全完成慶祝 overlay；fountain＝循環播放星星噴泉；
+                // complete＝今日任務全數改為已核可（不自動彈慶祝），
+                // 驗 100% 進度卡＋「點我再看煙火」提示的靜態樣式。
                 let args = ProcessInfo.processInfo.arguments
                 if let arg = args.first(where: { $0.hasPrefix("-screenshotCelebration=") }) {
                     switch String(arg.dropFirst("-screenshotCelebration=".count)) {
                     case "fireworks": showCelebration = true
                     case "fountain": fountainLoopMode = true
+                    case "complete": approveAllTodaysTasks()
                     default: break
                     }
                 }
@@ -249,7 +259,32 @@ struct TodayView: View {
         }
     }
 
+    /// 全完成時進度卡可點 —— 重播煙火大秀；輕微脈動暗示可點
+    /// （Reduce Motion 停用脈動）。未全完成不掛手勢，點按無反應。
+    @ViewBuilder
     private var progressSection: some View {
+        if allTasksDone {
+            Group {
+                if UIAccessibility.isReduceMotionEnabled {
+                    progressCard
+                } else {
+                    progressCard
+                        .phaseAnimator([false, true]) { view, pulsing in
+                            view.scaleEffect(pulsing ? 1.02 : 0.98)
+                        } animation: { _ in
+                            .easeInOut(duration: 1.1)
+                        }
+                }
+            }
+            .onTapGesture { replayCelebration() }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("再看一次煙火慶祝")
+        } else {
+            progressCard
+        }
+    }
+
+    private var progressCard: some View {
         DoodleCard(tilt: -1.5) {
             HStack(spacing: 18) {
                 DoodleProgressRing(progress: progress, size: 110, lineWidth: 12)
@@ -264,6 +299,11 @@ struct TodayView: View {
                     if completedCount == totalCount && totalCount > 0 {
                         WigglyText(text: "全部完成！", font: .doodleScribble(22), color: Color.appSuccess)
                     }
+                    if allTasksDone {
+                        Text("點我再看煙火 🎆")
+                            .font(.doodleHandwrite(13))
+                            .foregroundStyle(Color.doodleInkSoft)
+                    }
                 }
                 Spacer()
             }
@@ -271,9 +311,16 @@ struct TodayView: View {
         }
     }
 
+    /// 點進度卡重播全完成慶祝：輕 haptic ＋ 重新蓋上 CelebrationView。
+    private func replayCelebration() {
+        let impact = UIImpactFeedbackGenerator(style: .light)
+        impact.impactOccurred()
+        showCelebration = true
+    }
+
     private var progressMessage: String {
         if totalCount == 0 { return "今天沒有任務" }
-        if completedCount == totalCount { return "全部完成！" }
+        if completedCount == totalCount { return "今天太棒了！" }
         if completedCount == 0 { return "加油，開始做任務吧！" }
         return "繼續加油，還剩 \(totalCount - completedCount) 個！"
     }
@@ -333,12 +380,27 @@ struct TodayView: View {
         // 星星噴泉入帳：多彩小星星從卡片噴出，半透明金星飛向星星數顯示
         spawnFountain(for: task)
 
-        // Show celebration if all submitted/approved
-        let allDone = todaysTasks.allSatisfy { $0.status == .submitted || $0.status == .approved }
-        if allDone {
+        // Show celebration if all submitted/approved（與進度卡重播用同一判定）
+        if allTasksDone {
             showCelebration = true
         }
     }
+
+    #if DEBUG
+    /// -screenshotCelebration=complete：把今日任務全部改為已核可
+    /// （比照 DataSeeder demo 口徑補 reviewedAt / pointsAwarded），
+    /// 讓進度卡的 100% 態＋「點我再看煙火」提示入鏡。
+    /// 只改資料、不自動彈慶祝 —— overlay 本身由 fireworks 鉤子驗。
+    private func approveAllTodaysTasks() {
+        for task in todaysTasks where task.status != .approved {
+            task.status = .approved
+            task.reviewedAt = Date()
+            task.pointsAwarded = task.maxPoints
+            task.updatedAt = Date()
+        }
+        try? modelContext.save()
+    }
+    #endif
 }
 
 struct TaskCardView: View {
