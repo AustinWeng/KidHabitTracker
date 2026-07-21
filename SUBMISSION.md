@@ -28,9 +28,14 @@
   3. `xcrun devicectl device process launch --device <udid> com.austinweng.KidHabitTracker -- -initializeCloudKitSchema`（注意 `--` 分隔）
   4. CloudKit Console → Development → 確認新 record types/欄位 → Deploy Schema Changes to Production → 檢查 diff（應全為 Create/Modify 無刪除）→ Deploy
   5. 跑完把手機上的 debug build 換回 TestFlight 版
-- [ ] App Store 行銷截圖重拍（1.7 舊截圖不符 1.8 UI：新成長頁/慶祝動畫/雙風格）：iPhone 6.9" 或 6.7"＋iPad 13"
-- [ ] ASC 該 build 勾 Export Compliance（project.yml 已帶 ITSAppUsesNonExemptEncryption=false，通常自動帶過）
-- [ ] ASC → App Store → 1.8.0 → 填 What's New＋截圖 → Submit for Review
+- [x] App Store 行銷截圖重拍：16 張（iPhone 6.9" 1320×2868×8＋iPad 13" 2064×2752×8），存 `build/appstore_screenshots_1.8/`
+- [x] **ASC 1.8.0 版本已建好草稿**（2026-07-21）：What's New 貼上、16 張截圖換新（順序 01→08）、build 6 綁定、審核備註更新（PIN 0000/1.8 功能/權限說明）、Release 設定＝過審自動釋出——**只剩「Add for Review」由 Austin 按**
+- [ ] Austin：ASC → 點點任務 → 1.8.0 → **Add for Review → Submit**（Export Compliance 由 build 的 ITSAppUsesNonExemptEncryption=false 自動帶過）
+
+備忘（ASC 網頁自動化三坑，下次照抄）：
+1. API key CW4SRXXJ36 是 Developer 角色——能傳 build 不能建版本/編 metadata（fastlane deliver 會 403 forbidden），版本操作走網頁。
+2. 截圖上傳：CDP/JS 合成點擊開不了原生 file picker——用 CDP `cf.focus()` ＋ osascript 實體 `keystroke return` 開 picker（picker 屬 openAndSavePanelService 獨立行程，偵測不到 Chrome sheet 是正常的）；選檔用 Cmd+Shift+G 貼**檔案完整路徑**（pbcopy＋Cmd+V）→ return 選中 → return 打開；多檔全選上傳順序不可控，**要順序就逐張傳**。
+3. 座標點擊陷阱：javascript_tool 使用時 Chrome 頂部會出現「已開始偵錯」橫幅，把頁面推移 ~45pt——座標換算是移動靶，一律用 focus＋鍵盤或 CDP ref 點擊。
 
 ---
 
