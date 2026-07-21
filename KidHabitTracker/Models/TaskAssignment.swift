@@ -13,6 +13,9 @@ final class TaskAssignment {
     var endDate: Date?
     var isActive: Bool = true
     var createdAt: Date = Date()
+    /// Last local mutation time — merge arbiter (newer wins). Bumped on
+    /// schedule edits and activate/deactivate flips.
+    var updatedAt: Date = Date()
 
     @Relationship(deleteRule: .cascade, inverse: \TaskInstance.assignment)
     var instances: [TaskInstance]? = nil

@@ -16,6 +16,9 @@ final class Reward {
     /// stable before the user ever reorders anything.
     var sortOrder: Int = 0
     var createdAt: Date = Date()
+    /// Last local mutation time — merge arbiter (newer wins). See
+    /// SnapshotMergeService. Every write path must bump this.
+    var updatedAt: Date = Date()
 
     @Relationship(deleteRule: .cascade, inverse: \RewardRedemption.reward)
     var redemptions: [RewardRedemption]? = nil

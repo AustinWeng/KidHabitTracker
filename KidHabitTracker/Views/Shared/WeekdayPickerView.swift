@@ -12,11 +12,12 @@ struct WeekdayPickerView: View {
 
     private static let dayNames = ["日", "一", "二", "三", "四", "五", "六"]
 
-    /// Canonical day sets shared with the schedule-type mapping so 平日/週末
-    /// mean the same thing everywhere.
-    static let everydayDays: Set<Int> = [1, 2, 3, 4, 5, 6, 7]
-    static let weekdayDays: Set<Int> = [2, 3, 4, 5, 6]
-    static let weekendDays: Set<Int> = [1, 7]
+    /// Canonical day sets — forwarded from `RecurrenceRule`, the single
+    /// source of truth (S2.2.8), so the picker's shortcut chips and the
+    /// rule's displayName/includesDay can never drift apart.
+    static let everydayDays = RecurrenceRule.everydayDaySet
+    static let weekdayDays  = RecurrenceRule.weekdayDaySet
+    static let weekendDays  = RecurrenceRule.weekendDaySet
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

@@ -17,9 +17,12 @@ struct TaskManagementView: View {
     @State private var pendingAssignmentDeletion: PendingAssignmentDeletion?
 
     /// Swipe-to-delete target held while the confirmation dialog is up.
+    /// Stores entity ids, not the IndexSet (S2.2.9): a background snapshot
+    /// merge can reorder/shrink the @Query rows while the dialog sits open,
+    /// and stale offsets would then delete the wrong task.
     private struct PendingAssignmentDeletion {
         let child: UserProfile
-        let offsets: IndexSet
+        let assignmentIds: [UUID]
     }
 
     var body: some View {
@@ -37,7 +40,11 @@ struct TaskManagementView: View {
                         }
                         .onDelete { offsets in
                             // Ask before removing the child's task (B1).
-                            pendingAssignmentDeletion = PendingAssignmentDeletion(child: child, offsets: offsets)
+                            // Resolve offsets → ids NOW, while they still
+                            // match the rows the user swiped (S2.2.9).
+                            let active = (child.assignments ?? []).filter { $0.isActive }
+                            let ids = offsets.compactMap { active.indices.contains($0) ? active[$0].id : nil }
+                            pendingAssignmentDeletion = PendingAssignmentDeletion(child: child, assignmentIds: ids)
                         }
                     }
                 }
@@ -77,7 +84,7 @@ struct TaskManagementView: View {
             ) {
                 Button("移除任務", role: .destructive) {
                     if let pending = pendingAssignmentDeletion {
-                        deleteAssignments(for: pending.child, at: pending.offsets)
+                        deleteAssignments(for: pending.child, ids: pending.assignmentIds)
                     }
                     pendingAssignmentDeletion = nil
                 }
@@ -90,10 +97,9 @@ struct TaskManagementView: View {
 
     private var assignmentDeletionMessage: String {
         guard let pending = pendingAssignmentDeletion else { return "" }
-        let activeAssignments = (pending.child.assignments ?? []).filter { $0.isActive }
-        let titles = pending.offsets
-            .filter { activeAssignments.indices.contains($0) }
-            .compactMap { activeAssignments[$0].template?.title }
+        let titles = (pending.child.assignments ?? [])
+            .filter { pending.assignmentIds.contains($0.id) }
+            .compactMap { $0.template?.title }
             .joined(separator: "、")
         if titles.isEmpty {
             return "將移除 \(pending.child.name) 的這項任務。"
@@ -101,12 +107,17 @@ struct TaskManagementView: View {
         return "將移除 \(pending.child.name) 的「\(titles)」任務。"
     }
 
-    private func deleteAssignments(for child: UserProfile, at offsets: IndexSet) {
+    private func deleteAssignments(for child: UserProfile, ids: [UUID]) {
         let today = Date().startOfDay
-        let activeAssignments = (child.assignments ?? []).filter { $0.isActive }
-        for index in offsets where activeAssignments.indices.contains(index) {
-            let assignment = activeAssignments[index]
+        // Look up by id (S2.2.9) — immune to reordering between the swipe
+        // and the confirmation tap.
+        let victims = (child.assignments ?? []).filter { ids.contains($0.id) && $0.isActive }
+        for assignment in victims {
             assignment.isActive = false
+            assignment.updatedAt = Date()
+            // Tombstone so the other parent's device retires it too instead
+            // of merging it back to life.
+            families.first?.appendTombstone(id: assignment.id, kind: .assignment)
             // Also drop today's not-yet-started instance — the child list
             // only filters on template.isActive, so without this the task
             // would keep showing until tomorrow (B3).
@@ -117,7 +128,7 @@ struct TaskManagementView: View {
         }
         try? modelContext.save()
         if let fam = families.first {
-            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+            CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
 }
@@ -181,7 +192,9 @@ struct TaskCreationView: View {
     @State private var useExistingTemplate = true
     @State private var selectedTemplate: TaskTemplate?
     @State private var editingTemplate: TaskTemplate?
-    @State private var pendingTemplateDeletion: IndexSet?
+    /// Ids of templates awaiting delete confirmation (S2.2.9: ids, not
+    /// offsets — the @Query can shift under an open dialog).
+    @State private var pendingTemplateDeletion: [UUID]?
 
     var body: some View {
         NavigationStack {
@@ -216,8 +229,8 @@ struct TaskCreationView: View {
                 titleVisibility: .visible
             ) {
                 Button("刪除範本", role: .destructive) {
-                    if let offsets = pendingTemplateDeletion {
-                        deleteTemplates(at: offsets)
+                    if let ids = pendingTemplateDeletion {
+                        deleteTemplates(ids: ids)
                     }
                     pendingTemplateDeletion = nil
                 }
@@ -232,8 +245,8 @@ struct TaskCreationView: View {
     /// currently have this template assigned (their task + today's unfinished
     /// record disappear together with it).
     private var templateDeletionMessage: String {
-        guard let offsets = pendingTemplateDeletion else { return "" }
-        let victims = offsets.filter { templates.indices.contains($0) }.map { templates[$0] }
+        guard let ids = pendingTemplateDeletion else { return "" }
+        let victims = templates.filter { ids.contains($0.id) }
         let childCount = Set(
             victims.flatMap { template in
                 (template.assignments ?? [])
@@ -279,7 +292,10 @@ struct TaskCreationView: View {
             .onDelete { offsets in
                 // Ask before retiring — deletion also strips the template's
                 // active assignments and today's pending instances (B1).
-                pendingTemplateDeletion = offsets
+                // Offsets are resolved to ids immediately (S2.2.9).
+                pendingTemplateDeletion = offsets.compactMap {
+                    templates.indices.contains($0) ? templates[$0].id : nil
+                }
             }
             .onMove(perform: moveTemplates)
         }
@@ -292,22 +308,25 @@ struct TaskCreationView: View {
         var reordered = templates
         reordered.move(fromOffsets: source, toOffset: destination)
         for (index, template) in reordered.enumerated() {
-            template.sortOrder = index + 1
+            if template.sortOrder != index + 1 {
+                template.sortOrder = index + 1
+                template.updatedAt = Date()
+            }
         }
         try? modelContext.save()
         if let fam = families.first {
-            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+            CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
 
-    private func deleteTemplates(at offsets: IndexSet) {
+    private func deleteTemplates(ids: [UUID]) {
         let today = Date().startOfDay
-        for index in offsets {
-            // The confirmation dialog keeps this IndexSet alive while a
-            // background snapshot apply may shrink the @Query results.
-            guard templates.indices.contains(index) else { continue }
-            let template = templates[index]
+        // Id lookup (S2.2.9): a background snapshot apply reordering the
+        // @Query between swipe and confirm can no longer retire the wrong row.
+        for template in templates where ids.contains(template.id) {
             template.isActive = false
+            template.updatedAt = Date()
+            families.first?.appendTombstone(id: template.id, kind: .template)
             // Retire every active assignment still pointing at this template
             // and drop today's not-yet-started instances, so the task
             // disappears from the child's list immediately. Submitted /
@@ -315,6 +334,8 @@ struct TaskCreationView: View {
             // history survive.
             for assignment in (template.assignments ?? []) where assignment.isActive {
                 assignment.isActive = false
+                assignment.updatedAt = Date()
+                families.first?.appendTombstone(id: assignment.id, kind: .assignment)
                 for instance in (assignment.instances ?? [])
                 where instance.status == .pending && instance.date.isSameDay(as: today) {
                     modelContext.delete(instance)
@@ -324,7 +345,7 @@ struct TaskCreationView: View {
         }
         try? modelContext.save()
         if let fam = families.first {
-            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+            CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
 
@@ -414,7 +435,7 @@ struct TaskCreationView: View {
         // Generate today's instance if applicable
         TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
         TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
-        CloudKitSyncService.shared.syncNow(family: family, profiles: allProfiles)
+        CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
         dismiss()
     }
 }
@@ -566,12 +587,14 @@ struct EditAssignmentView: View {
             } else {
                 tmpl.difficulty = selectedDifficulty
                 tmpl.pointValue = selectedDifficulty.pointValue
+                tmpl.updatedAt = Date()
             }
         }
         guard let newRule = scheduleType.recurrenceRule(customDays: customDays, onceDate: onceDate) else {
             return  // empty 自訂 selection; 儲存 is disabled so this is unreachable
         }
         assignment.recurrenceRule = newRule
+        assignment.updatedAt = Date()
         try? modelContext.save()
         if let fam = families.first {
             // Make the schedule change take effect the same day: reconcile
@@ -579,7 +602,7 @@ struct EditAssignmentView: View {
             // generate creates one if today is newly included.
             TaskSchedulerService.reconcileAssignments(in: modelContext, for: fam)
             TaskSchedulerService.generateTodaysTasks(in: modelContext, for: fam)
-            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+            CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
         dismiss()
     }
@@ -742,6 +765,7 @@ struct TaskTemplateEditView: View {
             template.pointValue = selectedDifficulty.pointValue
         }
         template.requiresProof = requiresProof
+        template.updatedAt = Date()
         do {
             try modelContext.save()
         } catch {
@@ -749,7 +773,7 @@ struct TaskTemplateEditView: View {
             return
         }
         if let fam = families.first {
-            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+            CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
         dismiss()
     }

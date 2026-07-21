@@ -14,9 +14,26 @@ final class UserProfile {
     /// this image clipped to a circle in place of the SF Symbol avatar.
     @Attribute(.externalStorage) var avatarImageData: Data?
     var birthDate: Date?
+    /// "male"/"female"; nil = 未設定. Drives which WHO LMS table the growth
+    /// percentile math uses (S3). Stored as a raw string (not an enum) so a
+    /// future value never breaks SwiftData/CloudKit decoding of old rows.
+    var gender: String?
     var totalStarsEarned: Int = 0
     var currentStars: Int = 0
     var createdAt: Date = Date()
+    /// Last local mutation time — merge arbiter (newer wins). Bumped on
+    /// profile edits AND on star-count changes (award/redeem/bonus), so the
+    /// device that last touched the stars wins the currentStars group.
+    var updatedAt: Date = Date()
+    /// Arbitrates ONLY the stars group (currentStars + totalStarsEarned) in
+    /// merge. Bumped exclusively by real star mutations (award / redeem /
+    /// daily bonus / deny-refund) — NEVER by profile edits (avatar, name,
+    /// birthday, gender), so a child changing their doodle avatar can't make
+    /// this device "win" the stars group and clobber a fresh star award from
+    /// the other device (B1). Optional with nil default so CloudKit schema
+    /// migration is safe; nil falls back to `updatedAt` in merge, which is
+    /// exactly the pre-1.8 arbitration behaviour.
+    var starsUpdatedAt: Date? = nil
 
     @Relationship(deleteRule: .cascade, inverse: \TaskAssignment.assignedTo)
     var assignments: [TaskAssignment]? = nil
@@ -29,6 +46,9 @@ final class UserProfile {
 
     @Relationship(deleteRule: .cascade, inverse: \RewardRedemption.redeemedBy)
     var redemptions: [RewardRedemption]? = nil
+
+    @Relationship(deleteRule: .cascade, inverse: \GrowthRecord.child)
+    var growthRecords: [GrowthRecord]? = nil
 
     init(family: Family, name: String, role: UserRole, avatarName: String, birthDate: Date? = nil) {
         self.id = UUID()
@@ -96,6 +116,18 @@ final class UserProfile {
         guard range > 0 else { return 1.0 }
         let progress = Double(totalStarsEarned - current.required) / range
         return min(max(progress, 0), 1)
+    }
+
+    /// Typed view over the raw `gender` string; unknown values read as nil.
+    var genderEnum: Gender? {
+        get { gender.flatMap(Gender.init(rawValue:)) }
+        set { gender = newValue?.rawValue }
+    }
+
+    /// Growth records sorted oldest → newest (charts and deltas want
+    /// chronological order).
+    var sortedGrowthRecords: [GrowthRecord] {
+        (growthRecords ?? []).sorted { $0.date < $1.date }
     }
 
     var age: Int? {

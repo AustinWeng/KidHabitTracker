@@ -21,6 +21,9 @@ final class StreakRecord {
     /// Written by PointsService.checkDailyBonus; read by RewardShopView
     /// to display an accurate history rather than a task-completion estimate.
     var bonusHistory: String = ""
+    /// Last local mutation time — merge arbiter for the streak field group
+    /// (newer wins whole group; longestStreak additionally max-protected).
+    var updatedAt: Date = Date()
 
     init(child: UserProfile) {
         self.id = UUID()

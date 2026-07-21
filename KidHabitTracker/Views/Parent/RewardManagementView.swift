@@ -17,7 +17,9 @@ struct RewardManagementView: View {
     @State private var showCreateSheet = false
     @State private var editingReward: Reward?
     @State private var saveError: String?
-    @State private var pendingRewardDeletion: IndexSet?
+    /// Ids of rewards awaiting delete confirmation (S2.2.9: ids, not
+    /// offsets — a background sync can reorder rows under the open dialog).
+    @State private var pendingRewardDeletion: [UUID]?
 
     var body: some View {
         NavigationStack {
@@ -42,7 +44,11 @@ struct RewardManagementView: View {
                     }
                     .onDelete { offsets in
                         // Ask before removing from the catalog (B1).
-                        pendingRewardDeletion = offsets
+                        // Offsets are resolved to ids immediately (S2.2.9).
+                        let active = rewards.filter { $0.isActive }
+                        pendingRewardDeletion = offsets.compactMap {
+                            active.indices.contains($0) ? active[$0].id : nil
+                        }
                     }
                     .onMove(perform: moveRewards)
                 }
@@ -84,8 +90,8 @@ struct RewardManagementView: View {
                 titleVisibility: .visible
             ) {
                 Button("刪除獎勵", role: .destructive) {
-                    if let offsets = pendingRewardDeletion {
-                        deleteRewards(at: offsets)
+                    if let ids = pendingRewardDeletion {
+                        deleteRewards(ids: ids)
                     }
                     pendingRewardDeletion = nil
                 }
@@ -118,22 +124,24 @@ struct RewardManagementView: View {
             redemption.status = .denied
             if let child = redemption.redeemedBy {
                 child.currentStars += redemption.pointsSpent
+                child.updatedAt = Date()
+                child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
             }
         }
         redemption.resolvedAt = Date()
+        redemption.updatedAt = Date()
         NotificationService.notifyChildRewardResult(rewardTitle: redemption.rewardTitle, approved: approved)
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
         if let fam = families.first {
-            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+            CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
 
     private var rewardDeletionMessage: String {
-        guard let offsets = pendingRewardDeletion else { return "" }
-        let active = rewards.filter { $0.isActive }
-        let titles = offsets
-            .filter { active.indices.contains($0) }
-            .map { active[$0].title }
+        guard let ids = pendingRewardDeletion else { return "" }
+        let titles = rewards
+            .filter { ids.contains($0.id) }
+            .map { $0.title }
             .joined(separator: "、")
         if titles.isEmpty {
             return "將從獎勵目錄移除此獎勵，小孩將無法再兌換。"
@@ -141,14 +149,16 @@ struct RewardManagementView: View {
         return "將從獎勵目錄移除「\(titles)」，小孩將無法再兌換。"
     }
 
-    private func deleteRewards(at offsets: IndexSet) {
-        let active = rewards.filter { $0.isActive }
-        for index in offsets where active.indices.contains(index) {
-            active[index].isActive = false
+    private func deleteRewards(ids: [UUID]) {
+        // Id lookup (S2.2.9) — stale offsets can't retire the wrong reward.
+        for reward in rewards where ids.contains(reward.id) && reward.isActive {
+            reward.isActive = false
+            reward.updatedAt = Date()
+            families.first?.appendTombstone(id: reward.id, kind: .reward)
         }
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
         if let fam = families.first {
-            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+            CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
 
@@ -159,11 +169,14 @@ struct RewardManagementView: View {
         var active = rewards.filter { $0.isActive }
         active.move(fromOffsets: source, toOffset: destination)
         for (index, reward) in active.enumerated() {
-            reward.sortOrder = index + 1
+            if reward.sortOrder != index + 1 {
+                reward.sortOrder = index + 1
+                reward.updatedAt = Date()
+            }
         }
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
         if let fam = families.first {
-            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+            CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
 }
@@ -360,7 +373,7 @@ struct RewardCreationView: View {
         do {
             try modelContext.save()
             // Push right away, same as every other mutation in this file.
-            CloudKitSyncService.shared.syncNow(family: family, profiles: allProfiles)
+            CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
             dismiss()
         } catch {
             saveError = error.localizedDescription
@@ -481,6 +494,7 @@ struct RewardEditView: View {
         // would be redeemable for free.
         reward.cost = max(cost, 1)
         reward.tier = tier
+        reward.updatedAt = Date()
         do {
             try modelContext.save()
         } catch {
@@ -488,7 +502,7 @@ struct RewardEditView: View {
             return
         }
         if let fam = families.first {
-            CloudKitSyncService.shared.syncNow(family: fam, profiles: allProfiles)
+            CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
         dismiss()
     }

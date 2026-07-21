@@ -28,6 +28,12 @@ final class Family {
     /// Only used when `dailyCompletionBonusEnabled` is true.
     var dailyCompletionBonusStars: Int = 1
 
+    /// JSON-encoded `[Tombstone]` — deletion markers consumed by the v4
+    /// snapshot merge so a delete on this device also deletes on others
+    /// instead of being resurrected by their next upload. Optional so
+    /// pre-1.8 CloudKit-mirrored records stay schema-compatible.
+    var tombstonesData: Data?
+
     // CloudKit requires toMany relationships to be Optional arrays so the
     // schema validator sees them as nullable. `.automatic` CloudKit mode
     // rejects non-optional `[Model] = []` declarations.
@@ -96,6 +102,20 @@ final class Family {
         self.parentPINSalt = salt
     }
 
+    /// True when the parent PIN is unset or still the well-known default
+    /// "0000" (every fresh family and every S2 join starts there). Pure
+    /// check — unlike `verifyAndMigratePIN` it never mutates the record.
+    /// The join flow uses this to force a "set your parent PIN" step, since
+    /// snapshots no longer carry the PIN (S2.1.1).
+    var isUsingDefaultPIN: Bool {
+        if parentPIN.isEmpty { return true }
+        if !parentPINSalt.isEmpty, let saltData = Data(base64Encoded: parentPINSalt) {
+            return Family.pbkdf2(pin: "0000", salt: saltData) == parentPIN
+        }
+        // Legacy records: unsalted SHA-256 hex, or v0.x plaintext.
+        return parentPIN == Family.legacyHash("0000") || parentPIN == "0000"
+    }
+
     /// Verifies `input` against the stored PIN. Accepts legacy formats
     /// (plaintext from v0.x, unsalted SHA-256 from v1–v1.5(3)) and, on
     /// success, transparently upgrades the stored record to PBKDF2+salt.
@@ -120,5 +140,112 @@ final class Family {
         }
 
         return false
+    }
+}
+
+// MARK: - Deletion tombstones (v4 sync)
+
+/// A deletion marker recorded the moment the user deletes/retires an entity.
+/// Carried inside every v4 snapshot so other devices apply the delete instead
+/// of resurrecting the entity from their own (stale) full snapshot.
+///
+/// Arbitration (see SnapshotMergeService): an entity that matches a tombstone
+/// is deleted only when `deletedAt > entity.updatedAt`; an entity edited
+/// *after* the tombstone wins ("deleted then re-created" semantics) and the
+/// tombstone is dropped.
+struct Tombstone: Codable, Equatable {
+    let id: UUID
+    /// One of `Tombstone.Kind` — stored as a raw string so future kinds
+    /// decode without breaking older clients.
+    let kind: String
+    let deletedAt: Date
+
+    enum Kind: String {
+        case template
+        case reward
+        case profile
+        case assignment
+        case level
+        case growth
+    }
+
+    init(id: UUID, kind: Kind, deletedAt: Date = Date()) {
+        self.id = id
+        self.kind = kind.rawValue
+        self.deletedAt = deletedAt
+    }
+
+    init(id: UUID, kind: String, deletedAt: Date) {
+        self.id = id
+        self.kind = kind
+        self.deletedAt = deletedAt
+    }
+
+    /// How long a tombstone is kept before pruning. Long enough for any
+    /// realistically-offline second device to catch up.
+    static let retentionDays = 180
+}
+
+extension Family {
+    /// Decoded tombstone list (empty when none recorded yet).
+    var tombstones: [Tombstone] {
+        guard let data = tombstonesData else { return [] }
+        return (try? JSONDecoder.snapshotDecoder.decode([Tombstone].self, from: data)) ?? []
+    }
+
+    /// Records that `id`/`kind` was deleted now. De-duplicates (same id+kind
+    /// keeps the newest deletedAt) and prunes entries older than 180 days.
+    func appendTombstone(id: UUID, kind: Tombstone.Kind, deletedAt: Date = Date()) {
+        var list = tombstones
+        list.append(Tombstone(id: id, kind: kind, deletedAt: deletedAt))
+        setTombstones(list)
+    }
+
+    /// Replaces the stored list wholesale (used by the merge engine after it
+    /// unions local+remote tombstones). Also de-duplicates and prunes.
+    func setTombstones(_ list: [Tombstone]) {
+        let cleaned = Tombstone.normalized(list)
+        tombstonesData = cleaned.isEmpty ? nil : try? JSONEncoder.snapshotEncoder.encode(cleaned)
+    }
+
+    /// Removes the tombstone for `id`+`kind` (entity was re-created/revived).
+    func removeTombstone(id: UUID, kind: Tombstone.Kind) {
+        setTombstones(tombstones.filter { !($0.id == id && $0.kind == kind.rawValue) })
+    }
+}
+
+extension Tombstone {
+    /// De-duplicates by (id, kind) keeping the newest `deletedAt`, and drops
+    /// entries older than `retentionDays`.
+    static func normalized(_ list: [Tombstone], now: Date = Date()) -> [Tombstone] {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -retentionDays, to: now)
+            ?? now.addingTimeInterval(-Double(retentionDays) * 86_400)
+        var newest: [String: Tombstone] = [:]
+        for t in list where t.deletedAt >= cutoff {
+            let key = "\(t.id.uuidString)|\(t.kind)"
+            if let existing = newest[key], existing.deletedAt >= t.deletedAt { continue }
+            newest[key] = t
+        }
+        return newest.values.sorted { $0.deletedAt < $1.deletedAt }
+    }
+}
+
+// MARK: - Shared snapshot JSON coders
+
+extension JSONEncoder {
+    /// Encoder every snapshot/tombstone payload uses — ISO8601 dates, same
+    /// convention as the CloudKit `dataJSON` field since 1.2.
+    static var snapshotEncoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+}
+
+extension JSONDecoder {
+    static var snapshotDecoder: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
     }
 }

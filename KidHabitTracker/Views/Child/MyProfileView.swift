@@ -8,6 +8,9 @@ struct MyProfileView: View {
     @Query private var allProfiles: [UserProfile]
     @State private var showAvatarPicker = false
     @State private var showBirthDateEditor = false
+    /// S2.1.4: editing the birth date from the child side goes through a
+    /// parent-PIN gate first.
+    @State private var showBirthDateGate = false
     @State private var saveError: String?
 
     private var child: UserProfile? {
@@ -65,6 +68,20 @@ struct MyProfileView: View {
                     ChildAvatarPickerSheet(child: child)
                 }
             }
+            .sheet(isPresented: $showBirthDateGate) {
+                if let family = child?.family {
+                    ParentPINGateSheet(
+                        family: family,
+                        subtitle: "修改生日需要家長同意，請輸入家長 PIN。"
+                    ) {
+                        // Defer past the gate's dismissal animation so
+                        // SwiftUI doesn't swallow the follow-up sheet.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            showBirthDateEditor = true
+                        }
+                    }
+                }
+            }
             .sheet(isPresented: $showBirthDateEditor) {
                 if let child {
                     ChildBirthDateSheet(child: child)
@@ -110,9 +127,15 @@ struct MyProfileView: View {
                 .font(.headline)
                 .foregroundStyle(Color.appPrimary)
 
-            // Birthdate / age row
+            // Birthdate / age row — parent-PIN gated on the child side
+            // (S2.1.4); falls through directly only if the family link is
+            // somehow broken (never expected in practice).
             Button {
-                showBirthDateEditor = true
+                if child?.family != nil {
+                    showBirthDateGate = true
+                } else {
+                    showBirthDateEditor = true
+                }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "gift.circle.fill")
@@ -306,6 +329,11 @@ struct ChildAvatarPickerSheet: View {
     @State private var loadingPhoto = false
     /// When non-nil, presents the crop sheet on top of this picker.
     @State private var cropSourceImage: UIImage?
+    /// S2.1.4: choosing a REAL photo needs a parent's PIN once per visit to
+    /// this sheet; the built-in doodle icons below stay freely switchable.
+    @State private var showPhotoGate = false
+    @State private var photoPickerPresented = false
+    @State private var pinVerifiedThisSession = false
 
     var body: some View {
         NavigationStack {
@@ -320,11 +348,9 @@ struct ChildAvatarPickerSheet: View {
                 }
 
                 Section("從相簿選擇") {
-                    PhotosPicker(
-                        selection: $photoItem,
-                        matching: .images,
-                        photoLibrary: .shared()
-                    ) {
+                    Button {
+                        requestPhotoPicker()
+                    } label: {
                         Label(pickedImageData != nil ? "更換照片" : "選擇照片",
                               systemImage: "photo.on.rectangle.angled")
                     }
@@ -375,6 +401,25 @@ struct ChildAvatarPickerSheet: View {
                 selection = child.avatarName
                 pickedImageData = child.avatarImageData
             }
+            .photosPicker(
+                isPresented: $photoPickerPresented,
+                selection: $photoItem,
+                matching: .images,
+                photoLibrary: .shared()
+            )
+            .sheet(isPresented: $showPhotoGate) {
+                if let family = child.family {
+                    ParentPINGateSheet(
+                        family: family,
+                        subtitle: "用相簿照片當頭像需要家長同意，請輸入家長 PIN。"
+                    ) {
+                        pinVerifiedThisSession = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            photoPickerPresented = true
+                        }
+                    }
+                }
+            }
             .onChange(of: photoItem) { _, newValue in
                 loadPhoto(newValue)
             }
@@ -393,6 +438,17 @@ struct ChildAvatarPickerSheet: View {
                     }
                 )
             }
+        }
+    }
+
+    /// S2.1.4 gate: the system photo picker opens only after a parent PIN
+    /// (verified once per presentation of this sheet). Falls through when
+    /// the family link is missing — never lock a child out on broken data.
+    private func requestPhotoPicker() {
+        if pinVerifiedThisSession || child.family == nil {
+            photoPickerPresented = true
+        } else {
+            showPhotoGate = true
         }
     }
 
@@ -438,6 +494,7 @@ struct ChildAvatarPickerSheet: View {
         if pickedImageData == nil {
             child.avatarName = selection
         }
+        child.updatedAt = Date()
         do {
             try modelContext.save()
             dismiss()
@@ -496,6 +553,7 @@ struct ChildBirthDateSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("儲存") {
                         child.birthDate = hasBirthDate ? birthDate : nil
+                        child.updatedAt = Date()
                         do {
                             try modelContext.save()
                             dismiss()

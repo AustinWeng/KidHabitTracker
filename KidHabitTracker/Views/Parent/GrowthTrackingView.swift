@@ -1,0 +1,861 @@
+import SwiftUI
+import SwiftData
+import Charts
+
+// MARK: - Metric picker model
+
+enum GrowthMetric: String, CaseIterable, Identifiable {
+    case height
+    case weight
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .height: return "身高"
+        case .weight: return "體重"
+        }
+    }
+
+    var unit: String {
+        switch self {
+        case .height: return "cm"
+        case .weight: return "kg"
+        }
+    }
+
+    var kind: GrowthStandardsService.Kind {
+        switch self {
+        case .height: return .height
+        case .weight: return .weight
+        }
+    }
+}
+
+// MARK: - GrowthTrackingView (S3.4.2)
+
+/// Parent-side growth tracking: per-child measurements, WHO percentile
+/// summary, Swift Charts curve over the WHO P3–P97 reference band, and the
+/// record list with add/edit/delete (tombstoned + synced).
+struct GrowthTrackingView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Query private var allProfiles: [UserProfile]
+    @Query private var families: [Family]
+
+    @State private var selectedChildId: UUID?
+    @State private var metric: GrowthMetric = .height
+    @State private var showAddSheet = false
+    @State private var editingRecord: GrowthRecord?
+    @State private var showChildEditor = false
+    @State private var pendingDeleteIds: [UUID] = []
+    @State private var showDeleteConfirm = false
+
+    init(initialChild: UserProfile? = nil) {
+        _selectedChildId = State(initialValue: initialChild?.id)
+    }
+
+    private var children: [UserProfile] {
+        allProfiles.filter { $0.role == .child }
+    }
+
+    private var selectedChild: UserProfile? {
+        children.first { $0.id == selectedChildId } ?? children.first
+    }
+
+    private var records: [GrowthRecord] {
+        selectedChild?.sortedGrowthRecords ?? []
+    }
+
+    /// Newest first, for the list section.
+    private var recordsNewestFirst: [GrowthRecord] {
+        Array(records.reversed())
+    }
+
+    private var needsProfileSetup: Bool {
+        guard let child = selectedChild else { return false }
+        return child.genderEnum == nil || child.birthDate == nil
+    }
+
+    var body: some View {
+        List {
+            if children.count > 1 {
+                Section {
+                    childPicker
+                }
+            }
+            if needsProfileSetup {
+                Section {
+                    setupPromptCard
+                }
+            }
+            if let child = selectedChild {
+                if records.isEmpty {
+                    Section {
+                        emptyStateCard
+                    }
+                } else {
+                    Section {
+                        GrowthSummaryCard(
+                            records: records,
+                            gender: child.genderEnum,
+                            birthDate: child.birthDate
+                        )
+                    }
+                    Section {
+                        GrowthChartCard(
+                            records: records,
+                            gender: child.genderEnum,
+                            birthDate: child.birthDate,
+                            metric: $metric
+                        )
+                    }
+                    recordListSection
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("成長紀錄")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showAddSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .disabled(selectedChild == nil)
+                .accessibilityLabel("新增成長紀錄")
+            }
+        }
+        .sheet(isPresented: $showAddSheet) {
+            if let child = selectedChild {
+                GrowthRecordFormSheet(child: child, record: nil, onSaved: syncNow)
+            }
+        }
+        .sheet(item: $editingRecord) { record in
+            if let child = selectedChild {
+                GrowthRecordFormSheet(child: child, record: record, onSaved: syncNow)
+            }
+        }
+        .sheet(isPresented: $showChildEditor) {
+            if let child = selectedChild {
+                EditChildView(child: child)
+            }
+        }
+        .confirmationDialog(
+            "刪除這筆成長紀錄？",
+            isPresented: $showDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("刪除", role: .destructive) {
+                deleteRecords(ids: pendingDeleteIds)
+            }
+            Button("取消", role: .cancel) {
+                pendingDeleteIds = []
+            }
+        } message: {
+            Text("刪除後，其他裝置同步時也會一併移除。")
+        }
+    }
+
+    // MARK: Sub-views
+
+    private var childPicker: some View {
+        Picker("小孩", selection: childSelectionBinding) {
+            ForEach(children, id: \.id) { child in
+                Text(child.name).tag(child.id)
+            }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    private var childSelectionBinding: Binding<UUID> {
+        Binding(
+            get: { selectedChild?.id ?? UUID() },
+            set: { selectedChildId = $0 }
+        )
+    }
+
+    private var setupPromptCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("設定性別與生日後可顯示 WHO 百分位", systemImage: "info.circle.fill")
+                .font(.subheadline)
+                .fontWeight(.medium)
+                .foregroundStyle(Color.appSecondary)
+            Text("紀錄照常保存；補上資料後就能看到 \(selectedChild?.name ?? "")的生長曲線落在同齡孩子的哪個位置。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button {
+                showChildEditor = true
+            } label: {
+                Text("前往設定")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color.appPrimary)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var emptyStateCard: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "chart.line.uptrend.xyaxis")
+                .font(.largeTitle)
+                .foregroundStyle(Color.appPrimary.opacity(0.6))
+            Text("還沒有成長紀錄")
+                .font(.headline)
+            Text("記下第一筆身高體重，開始追蹤\(selectedChild?.name ?? "孩子")的成長吧！")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                showAddSheet = true
+            } label: {
+                Label("新增紀錄", systemImage: "plus")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color.appPrimary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+    }
+
+    private var recordListSection: some View {
+        Section("所有紀錄") {
+            ForEach(recordsNewestFirst, id: \.id) { record in
+                Button {
+                    editingRecord = record
+                } label: {
+                    GrowthRecordRow(record: record)
+                }
+                .buttonStyle(.plain)
+            }
+            .onDelete { offsets in
+                // Stash ids, not offsets (S2.2.9 pattern) — a background
+                // sync can reorder the array between swipe and confirm.
+                pendingDeleteIds = offsets.map { recordsNewestFirst[$0].id }
+                showDeleteConfirm = true
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    private func deleteRecords(ids: [UUID]) {
+        guard let child = selectedChild, let family = families.first else { return }
+        for id in ids {
+            guard let victim = (child.growthRecords ?? []).first(where: { $0.id == id }) else { continue }
+            // Tombstone BEFORE deleting so other devices delete instead of
+            // resurrecting the record from their own snapshot.
+            family.appendTombstone(id: victim.id, kind: .growth)
+            modelContext.delete(victim)
+        }
+        pendingDeleteIds = []
+        try? modelContext.save()
+        syncNow()
+    }
+
+    private func syncNow() {
+        guard let family = families.first else { return }
+        CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
+    }
+}
+
+// MARK: - Summary card (最新狀態 + Δ + WHO 百分位)
+
+private struct GrowthSummaryCard: View {
+    let records: [GrowthRecord]   // ascending by date
+    let gender: Gender?
+    let birthDate: Date?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            deltaRows
+            if gender != nil && birthDate != nil {
+                Divider()
+                percentileBlock
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    // MARK: Latest values
+
+    private var latestHeight: (value: Double, date: Date)? {
+        records.last(where: { $0.heightCm != nil }).map { ($0.heightCm!, $0.date) }
+    }
+
+    private var latestWeight: (value: Double, date: Date)? {
+        records.last(where: { $0.weightKg != nil }).map { ($0.weightKg!, $0.date) }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("最新狀態")
+                    .font(.headline)
+                Spacer()
+                if let latest = records.last {
+                    Text(latest.date.formatted(date: .abbreviated, time: .omitted))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 16) {
+                if let h = latestHeight {
+                    measurementBadge(icon: "ruler", text: String(format: "%.1f cm", h.value))
+                }
+                if let w = latestWeight {
+                    measurementBadge(icon: "scalemass", text: String(format: "%.1f kg", w.value))
+                }
+            }
+        }
+    }
+
+    private func measurementBadge(icon: String, text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.subheadline)
+                .foregroundStyle(Color.appPrimary)
+            Text(text)
+                .font(.title3)
+                .fontWeight(.bold)
+        }
+    }
+
+    // MARK: Deltas
+
+    private var deltaRows: some View {
+        Group {
+            if records.count < 2 {
+                Text("再多記錄幾次就能比較成長變化")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let d = GrowthMath.delta(records: records, monthsBack: 1) {
+                        deltaLine(title: "與上月相比", delta: d)
+                    }
+                    if let d = GrowthMath.delta(records: records, monthsBack: 6) {
+                        deltaLine(title: "近半年成長", delta: d)
+                    }
+                }
+            }
+        }
+    }
+
+    private func deltaLine(title: String, delta: GrowthMath.Delta) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(deltaText(delta))
+                .font(.caption)
+                .fontWeight(.medium)
+        }
+    }
+
+    private func deltaText(_ delta: GrowthMath.Delta) -> String {
+        var parts: [String] = []
+        if let dh = delta.height { parts.append(String(format: "身高 %+.1f cm", dh)) }
+        if let dw = delta.weight { parts.append(String(format: "體重 %+.1f kg", dw)) }
+        return parts.isEmpty ? "—" : parts.joined(separator: "・")
+    }
+
+    // MARK: WHO percentiles
+
+    private struct Percentiles {
+        var height: Double?
+        var weight: Double?
+        var weightBeyondWHOAge = false
+        var bmi: Double?
+    }
+
+    private var percentiles: Percentiles {
+        var result = Percentiles()
+        guard let gender, let birthDate else { return result }
+        if let h = records.last(where: { $0.heightCm != nil }),
+           let ageDays = h.ageDays(birthDate: birthDate) {
+            result.height = GrowthStandardsService.percentile(
+                kind: .height, value: h.heightCm!, ageDays: ageDays, gender: gender
+            )
+        }
+        if let w = records.last(where: { $0.weightKg != nil }),
+           let ageDays = w.ageDays(birthDate: birthDate) {
+            result.weight = GrowthStandardsService.percentile(
+                kind: .weight, value: w.weightKg!, ageDays: ageDays, gender: gender
+            )
+            if result.weight == nil,
+               let maxAge = GrowthStandardsService.maxAgeDays(for: .weight, gender: gender),
+               Double(ageDays) > maxAge {
+                result.weightBeyondWHOAge = true
+            }
+        }
+        if let b = records.last(where: { $0.bmi != nil }),
+           let ageDays = b.ageDays(birthDate: birthDate),
+           let bmi = b.bmi {
+            result.bmi = GrowthStandardsService.percentile(
+                kind: .bmi, value: bmi, ageDays: ageDays, gender: gender
+            )
+        }
+        return result
+    }
+
+    private var percentileBlock: some View {
+        let p = percentiles
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("WHO 生長百分位")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                percentileChip(title: "身高", p: p.height)
+                percentileChip(title: "體重", p: p.weight)
+                percentileChip(title: "BMI", p: p.bmi)
+            }
+            if let hp = p.height {
+                Text("身高贏過約 \(GrowthMath.percentileInt(hp))% 的同齡孩子")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if p.weightBeyondWHOAge {
+                Text("10 歲後 WHO 改以 BMI 評估體位")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func percentileChip(title: String, p: Double?) -> some View {
+        Text(p.map { "\(title) \(GrowthMath.percentileLabel($0))" } ?? "\(title) —")
+            .font(.caption)
+            .fontWeight(.semibold)
+            .foregroundStyle(p == nil ? Color.secondary : Color.appPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Capsule().fill(
+                    p == nil ? Color.secondary.opacity(0.1) : Color.appPrimary.opacity(0.12)
+                )
+            )
+    }
+}
+
+// MARK: - Chart card (Swift Charts + WHO reference band)
+
+private struct GrowthChartCard: View {
+    let records: [GrowthRecord]   // ascending
+    let gender: Gender?
+    let birthDate: Date?
+    @Binding var metric: GrowthMetric
+
+    private struct Measurement: Identifiable {
+        let id: UUID
+        let ageYears: Double
+        let date: Date
+        let value: Double
+    }
+
+    private static let daysPerYear = 365.2425
+
+    /// Points of the child's own measurements for the current metric.
+    /// `ageYears` is only meaningful when `birthDate` is set.
+    private var measurements: [Measurement] {
+        records.compactMap { record in
+            let value: Double? = metric == .height ? record.heightCm : record.weightKg
+            guard let value else { return nil }
+            let age: Double
+            if let birthDate, let days = record.ageDays(birthDate: birthDate) {
+                age = Double(days) / Self.daysPerYear
+            } else {
+                age = 0
+            }
+            return Measurement(id: record.id, ageYears: age, date: record.date, value: value)
+        }
+    }
+
+    /// Age mode (X = 年齡) needs a birth date; otherwise fall back to dates.
+    private var usesAgeAxis: Bool { birthDate != nil }
+
+    private var xDomain: ClosedRange<Double> {
+        let xs = measurements.map(\.ageYears)
+        guard let lo = xs.min(), let hi = xs.max() else { return 0...1 }
+        let pad = max(0.25, (hi - lo) * 0.15)
+        return max(0, lo - pad)...(hi + pad)
+    }
+
+    private struct ReferenceSeries: Identifiable {
+        let percentile: Double
+        let points: [GrowthStandardsService.CurvePoint]
+        var id: Double { percentile }
+    }
+
+    private var referenceSeries: [ReferenceSeries] {
+        guard usesAgeAxis, let gender else { return [] }
+        let range = (xDomain.lowerBound * Self.daysPerYear)...(xDomain.upperBound * Self.daysPerYear)
+        let points = GrowthStandardsService.referenceCurve(
+            kind: metric.kind, gender: gender, ageDaysRange: range
+        )
+        return Dictionary(grouping: points, by: \.percentile)
+            .map { ReferenceSeries(percentile: $0.key, points: $0.value.sorted { $0.ageDays < $1.ageDays }) }
+            .sorted { $0.percentile < $1.percentile }
+    }
+
+    private var yDomain: ClosedRange<Double> {
+        var values = measurements.map(\.value)
+        values.append(contentsOf: referenceSeries.flatMap { $0.points.map(\.value) })
+        guard let lo = values.min(), let hi = values.max() else { return 0...1 }
+        let pad = max(1, (hi - lo) * 0.08)
+        return max(0, lo - pad)...(hi + pad)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("項目", selection: $metric) {
+                ForEach(GrowthMetric.allCases) { m in
+                    Text(m.displayName).tag(m)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Text("\(metric.displayName)（\(metric.unit)）")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if measurements.isEmpty {
+                Text("這個項目還沒有紀錄")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 40)
+            } else if usesAgeAxis {
+                ageChart
+                    .frame(height: 260)
+            } else {
+                dateChart
+                    .frame(height: 260)
+            }
+
+            captionText
+        }
+        .padding(.vertical, 4)
+    }
+
+    // MARK: Charts
+
+    private var ageChart: some View {
+        Chart {
+            referenceContent
+            measurementContentByAge
+        }
+        .chartXScale(domain: xDomain)
+        .chartYScale(domain: yDomain)
+        .chartXAxis {
+            AxisMarks { value in
+                AxisGridLine()
+                AxisValueLabel {
+                    if let v = value.as(Double.self) {
+                        Text(Self.ageLabel(v, span: xDomain.upperBound - xDomain.lowerBound))
+                    }
+                }
+            }
+        }
+    }
+
+    private var dateChart: some View {
+        Chart {
+            ForEach(measurements) { m in
+                LineMark(
+                    x: .value("日期", m.date),
+                    y: .value(metric.displayName, m.value)
+                )
+                .foregroundStyle(Color.appPrimary)
+                .lineStyle(StrokeStyle(lineWidth: 2.5))
+                .interpolationMethod(.monotone)
+                PointMark(
+                    x: .value("日期", m.date),
+                    y: .value(metric.displayName, m.value)
+                )
+                .foregroundStyle(Color.appPrimary)
+            }
+        }
+        .chartYScale(domain: yDomain)
+    }
+
+    @ChartContentBuilder
+    private var referenceContent: some ChartContent {
+        ForEach(referenceSeries) { series in
+            ForEach(series.points) { pt in
+                LineMark(
+                    x: .value("年齡", pt.ageDays / Self.daysPerYear),
+                    y: .value(metric.displayName, pt.value),
+                    series: .value("線", "P\(Int(series.percentile))")
+                )
+                .foregroundStyle(Self.referenceColor(series.percentile))
+                .lineStyle(StrokeStyle(lineWidth: 1))
+            }
+        }
+    }
+
+    @ChartContentBuilder
+    private var measurementContentByAge: some ChartContent {
+        ForEach(measurements) { m in
+            LineMark(
+                x: .value("年齡", m.ageYears),
+                y: .value(metric.displayName, m.value),
+                series: .value("線", "實測")
+            )
+            .foregroundStyle(Color.appPrimary)
+            .lineStyle(StrokeStyle(lineWidth: 2.5))
+            .interpolationMethod(.monotone)
+            PointMark(
+                x: .value("年齡", m.ageYears),
+                y: .value(metric.displayName, m.value)
+            )
+            .foregroundStyle(Color.appPrimary)
+        }
+    }
+
+    // MARK: Captions & helpers
+
+    @ViewBuilder
+    private var captionText: some View {
+        if !referenceSeries.isEmpty, let gender {
+            Text("灰色曲線為 WHO \(gender.displayName)參考帶（P3／P15／P50／P85／P97）")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        } else if usesAgeAxis, gender != nil, metric == .weight {
+            Text("10 歲後 WHO 不再提供體重參考曲線，改以 BMI 評估")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        } else if gender == nil || birthDate == nil {
+            Text("設定性別與生日後會顯示 WHO 參考帶")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private static func referenceColor(_ percentile: Double) -> Color {
+        percentile == 50
+            ? Color.secondary.opacity(0.55)
+            : Color.secondary.opacity(0.28)
+    }
+
+    private static func ageLabel(_ value: Double, span: Double) -> String {
+        span > 3 ? String(format: "%.0f 歲", value) : String(format: "%.1f 歲", value)
+    }
+}
+
+// MARK: - Record row
+
+private struct GrowthRecordRow: View {
+    let record: GrowthRecord
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(record.date.formatted(date: .abbreviated, time: .omitted))
+                    .font(.subheadline)
+                    .fontWeight(.medium)
+                if let note = record.note, !note.isEmpty {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                if let h = record.heightCm {
+                    Text(String(format: "%.1f cm", h))
+                        .font(.subheadline)
+                }
+                if let w = record.weightKg {
+                    Text(String(format: "%.1f kg", w))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+// MARK: - Add/Edit sheet
+
+struct GrowthRecordFormSheet: View {
+    let child: UserProfile
+    /// nil = 新增
+    let record: GrowthRecord?
+    var onSaved: () -> Void
+
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var date = Date()
+    @State private var heightText = ""
+    @State private var weightText = ""
+    @State private var note = ""
+    @State private var showRangeConfirm = false
+
+    private var parsedHeight: Double? {
+        Double(heightText.replacingOccurrences(of: ",", with: "."))
+    }
+
+    private var parsedWeight: Double? {
+        Double(weightText.replacingOccurrences(of: ",", with: "."))
+    }
+
+    /// 至少填一項有效數值才可儲存。
+    private var canSave: Bool {
+        if !heightText.isEmpty && parsedHeight == nil { return false }
+        if !weightText.isEmpty && parsedWeight == nil { return false }
+        return parsedHeight != nil || parsedWeight != nil
+    }
+
+    /// 身高 30–220 cm、體重 1–150 kg 之外視為不尋常，先確認再存。
+    private var valuesLookUnusual: Bool {
+        if let h = parsedHeight, !(30...220).contains(h) { return true }
+        if let w = parsedWeight, !(1...150).contains(w) { return true }
+        return false
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("量測日期") {
+                    DatePicker(
+                        "日期",
+                        selection: $date,
+                        in: ...Date(),
+                        displayedComponents: .date
+                    )
+                }
+                Section("數值（至少填一項）") {
+                    HStack {
+                        Text("身高")
+                        TextField("cm", text: $heightText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                        Text("cm").foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text("體重")
+                        TextField("kg", text: $weightText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                        Text("kg").foregroundStyle(.secondary)
+                    }
+                }
+                Section("備註") {
+                    TextField("例如：學校健康檢查", text: $note)
+                }
+            }
+            .navigationTitle(record == nil ? "新增紀錄" : "編輯紀錄")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("儲存") {
+                        if valuesLookUnusual {
+                            showRangeConfirm = true
+                        } else {
+                            save()
+                        }
+                    }
+                    .disabled(!canSave)
+                }
+            }
+            .alert("數值看起來不太尋常", isPresented: $showRangeConfirm) {
+                Button("仍要儲存") { save() }
+                Button("再檢查一下", role: .cancel) {}
+            } message: {
+                Text("身高通常在 30–220 cm、體重在 1–150 kg 之間，請確認輸入是否正確。")
+            }
+            .onAppear {
+                if let record {
+                    date = record.date
+                    if let h = record.heightCm { heightText = Self.trimmed(h) }
+                    if let w = record.weightKg { weightText = Self.trimmed(w) }
+                    note = record.note ?? ""
+                }
+            }
+        }
+    }
+
+    private static func trimmed(_ value: Double) -> String {
+        String(format: "%.1f", value)
+    }
+
+    private func save() {
+        let day = Calendar.current.startOfDay(for: date)
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let record {
+            record.date = day
+            record.heightCm = parsedHeight
+            record.weightKg = parsedWeight
+            record.note = trimmedNote.isEmpty ? nil : trimmedNote
+            record.updatedAt = Date()
+        } else {
+            let newRecord = GrowthRecord(
+                child: child,
+                date: day,
+                heightCm: parsedHeight,
+                weightKg: parsedWeight,
+                note: trimmedNote.isEmpty ? nil : trimmedNote
+            )
+            modelContext.insert(newRecord)
+        }
+        try? modelContext.save()
+        onSaved()
+        dismiss()
+    }
+}
+
+// MARK: - Shared growth math helpers
+
+enum GrowthMath {
+    struct Delta {
+        let height: Double?
+        let weight: Double?
+        let baselineDate: Date
+    }
+
+    /// Latest record vs. the older record closest to (latest.date − N months)
+    /// — spec S3.4.2 摘要卡. nil when fewer than two records exist.
+    static func delta(records: [GrowthRecord], monthsBack: Int) -> Delta? {
+        guard records.count >= 2, let latest = records.last else { return nil }
+        guard let target = Calendar.current.date(
+            byAdding: .month, value: -monthsBack, to: latest.date
+        ) else { return nil }
+        let earlier = records.dropLast()
+        guard let baseline = earlier.min(by: {
+            abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target))
+        }) else { return nil }
+        let dh: Double? = {
+            guard let a = latest.heightCm, let b = baseline.heightCm else { return nil }
+            return a - b
+        }()
+        let dw: Double? = {
+            guard let a = latest.weightKg, let b = baseline.weightKg else { return nil }
+            return a - b
+        }()
+        return Delta(height: dh, weight: dw, baselineDate: baseline.date)
+    }
+
+    static func percentileInt(_ p: Double) -> Int {
+        min(max(Int(p.rounded()), 1), 99)
+    }
+
+    /// "P62"; extremes clamp to P<1 / P>99 so we never print P0/P100.
+    static func percentileLabel(_ p: Double) -> String {
+        if p < 1 { return "P<1" }
+        if p > 99 { return "P>99" }
+        return "P\(Int(p.rounded()))"
+    }
+}
