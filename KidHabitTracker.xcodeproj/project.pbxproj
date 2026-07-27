@@ -23,6 +23,7 @@
 		37EA339DCF3A292667213D2C /* DoodleButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 350FF9F289D3B2CE1FFA9151 /* DoodleButton.swift */; };
 		3E0DACD31375C6C9EB897396 /* DoodleBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32C55914B26A32582884FC8F /* DoodleBackground.swift */; };
 		413DAC14155D093B6EB295AD /* RedemptionHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3982C722613152A9D114B29F /* RedemptionHistoryView.swift */; };
+		52D3A26E17ABFD11A4043898 /* PenaltyRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 925A745917AC502E8C487D73 /* PenaltyRecord.swift */; };
 		57C4E5F367000AD66E09D0B3 /* DateExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ABCD17840A6628265C5A633 /* DateExtensions.swift */; };
 		58C3E94FA297B0A90E1467E4 /* RewardManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 466C6A1F11F0537E8B5D4690 /* RewardManagementView.swift */; };
 		5C9355F5BB5257925B31C4FE /* ParentPINGateSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E28BB3A95100304FF58D8B /* ParentPINGateSheet.swift */; };
@@ -143,6 +144,7 @@
 		73C06B8FCA231F634CE0B9A1 /* Family.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Family.swift; sourceTree = "<group>"; };
 		8F6DF6DDB2F1989A3ADAF469 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
 		90407475CD167AAF2BD4C963 /* StarBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StarBadge.swift; sourceTree = "<group>"; };
+		925A745917AC502E8C487D73 /* PenaltyRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PenaltyRecord.swift; sourceTree = "<group>"; };
 		9326AD4F161010AA14FBCC85 /* Achievement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Achievement.swift; sourceTree = "<group>"; };
 		93281A4673D739BEFF60DB31 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		97EFB139FFB0C760024C7C2B /* WeekdayPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeekdayPickerView.swift; sourceTree = "<group>"; };
@@ -341,6 +343,7 @@
 				73C06B8FCA231F634CE0B9A1 /* Family.swift */,
 				F2435B12C8221FA3B0F56394 /* GrowthRecord.swift */,
 				14FEE585742D4D2BC632C44D /* LevelDefinition.swift */,
+				925A745917AC502E8C487D73 /* PenaltyRecord.swift */,
 				265F6D3F8C32DC6AA97AC30E /* Reward.swift */,
 				DF3C9744B22B0D9BFBDE00B6 /* RewardRedemption.swift */,
 				A1B6010871FF3A2614299C6B /* StreakRecord.swift */,
@@ -550,6 +553,7 @@
 				5C9355F5BB5257925B31C4FE /* ParentPINGateSheet.swift in Sources */,
 				AE51869901E7D64321F4310D /* ParentTabView.swift in Sources */,
 				94591B5D312550FAE09EB14D /* ParentUIStyle.swift in Sources */,
+				52D3A26E17ABFD11A4043898 /* PenaltyRecord.swift in Sources */,
 				8756F204ACE04A361D711B4E /* PhotoCropSheet.swift in Sources */,
 				BA198A09CE850160D961C94A /* PointsService.swift in Sources */,
 				D07C2B515D7676D591C67E7A /* ProfilePickerView.swift in Sources */,

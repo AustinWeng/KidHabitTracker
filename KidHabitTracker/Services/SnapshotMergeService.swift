@@ -27,6 +27,8 @@ struct MergeResolution {
     var deleteLevelIds: Set<UUID>
     /// Local growth records that lost to a tombstone → hard delete.
     var deleteGrowthRecordIds: Set<UUID>
+    /// Local penalty records that lost to a tombstone → hard delete (1.9 撤銷).
+    var deletePenaltyIds: Set<UUID>
 }
 
 // MARK: - SnapshotMergeService
@@ -114,6 +116,7 @@ struct SnapshotMergeService {
         var deleteProfileIds: Set<UUID> = []
         var deleteLevelIds: Set<UUID> = []
         var deleteGrowthRecordIds: Set<UUID> = []
+        var deletePenaltyIds: Set<UUID> = []
 
         // -- Levels ---------------------------------------------------------
         // v3 snapshots have no level ids; fall back to `order` so two devices
@@ -306,7 +309,9 @@ struct SnapshotMergeService {
         // -- Task instances (statusRank arbitration, never dropped) ----------
         var mergedInstances: [FamilySnapshotData.InstanceSnap] = []
         do {
-            let localInstances = (local.instances ?? []).map { remapInstance($0, assignmentIdRemap: assignmentIdRemap) }
+            let localInstances = (local.instances ?? []).map {
+                remapInstance($0, assignmentIdRemap: assignmentIdRemap, childIdRemap: childIdRemap)
+            }
             let remoteInstances = remote.instances ?? []
             let pairing = pairEntities(
                 local: localInstances, remote: remoteInstances,
@@ -379,6 +384,70 @@ struct SnapshotMergeService {
             }
         }
 
+        // -- Penalties (1.9 約定: rank-first arbitration + tombstones) --------
+        // status is one-way (active → redeemed): higher mergeRank wins even
+        // against a newer updatedAt (same idea as TaskStatus.mergeRank), so
+        // a redeemed record can never fall back to active. Equal rank →
+        // newer updatedAt wins; ties keep local.
+        var mergedPenalties: [FamilySnapshotData.PenaltySnap] = []
+        do {
+            func rank(_ p: FamilySnapshotData.PenaltySnap) -> Int {
+                (PenaltyStatus(rawValue: p.status) ?? .active).mergeRank
+            }
+            let localPenalties = (local.penalties ?? []).map { remapPenalty($0, childIdRemap: childIdRemap) }
+            let pairing = pairEntities(
+                local: localPenalties, remote: remote.penalties ?? [],
+                idOf: { $0.id }, fallbackKeyOf: { _ in nil }
+            )
+            for (l, r) in pairing.both {
+                let winner: FamilySnapshotData.PenaltySnap
+                if rank(l) != rank(r) {
+                    winner = rank(r) > rank(l) ? r : l
+                } else {
+                    winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
+                }
+                if killingTombstone(id: winner.id, kind: .penalty, updatedAt: winner.updatedAt) != nil {
+                    deletePenaltyIds.insert(l.id)
+                } else {
+                    mergedPenalties.append(winner)
+                }
+            }
+            for r in pairing.remoteOnly {
+                if killingTombstone(id: r.id, kind: .penalty, updatedAt: r.updatedAt) != nil { continue }
+                mergedPenalties.append(r)
+            }
+            for l in pairing.localOnly {
+                if killingTombstone(id: l.id, kind: .penalty, updatedAt: l.updatedAt) != nil {
+                    deletePenaltyIds.insert(l.id)
+                    continue
+                }
+                mergedPenalties.append(l)
+                hasLocalOnly = true
+            }
+        }
+
+        // -- Family agreement settings (1.9): dedicated clock, newer wins ----
+        // nil clock (= never touched / pre-1.9 snapshot) loses to any set
+        // value; both nil keeps local's values (which are the defaults).
+        let penaltySettingsWinner: (enabled: Bool?, cap: Int?, clock: Date?)
+        do {
+            let lClock = local.penaltySettingsUpdatedAt
+            let rClock = remote.penaltySettingsUpdatedAt
+            let remoteWins: Bool
+            switch (lClock, rClock) {
+            case (nil, nil):          remoteWins = false
+            case (nil, .some):        remoteWins = true
+            case (.some, nil):        remoteWins = false
+            case let (.some(l), .some(r)): remoteWins = r > l
+            }
+            let source = remoteWins ? remote : local
+            penaltySettingsWinner = (source.penaltyCapEnabled, source.penaltyCap, source.penaltySettingsUpdatedAt)
+            if !remoteWins, lClock != nil, rClock == nil || rClock! < lClock! {
+                // Local carries settings the remote hasn't seen — push back.
+                hasLocalOnly = true
+            }
+        }
+
         // -- Final tombstone list: union − resurrected ------------------------
         let finalTombstones = unionTombstones
             .filter { !resurrectedKeys.contains("\($0.id.uuidString)|\($0.kind)") }
@@ -401,7 +470,11 @@ struct SnapshotMergeService {
             tombstones: finalTombstones,
             instances: mergedInstances,
             redemptions: mergedRedemptions,
-            achievements: mergedAchievements
+            achievements: mergedAchievements,
+            penalties: mergedPenalties,
+            penaltyCapEnabled: penaltySettingsWinner.enabled,
+            penaltyCap: penaltySettingsWinner.cap,
+            penaltySettingsUpdatedAt: penaltySettingsWinner.clock
         )
 
         return MergeResolution(
@@ -412,7 +485,8 @@ struct SnapshotMergeService {
             deactivateAssignmentIds: deactivateAssignmentIds,
             deleteProfileIds: deleteProfileIds,
             deleteLevelIds: deleteLevelIds,
-            deleteGrowthRecordIds: deleteGrowthRecordIds
+            deleteGrowthRecordIds: deleteGrowthRecordIds,
+            deletePenaltyIds: deletePenaltyIds
         )
     }
 
@@ -557,13 +631,31 @@ struct SnapshotMergeService {
     }
 
     private static func remapInstance(
-        _ i: FamilySnapshotData.InstanceSnap, assignmentIdRemap: [UUID: UUID]
+        _ i: FamilySnapshotData.InstanceSnap,
+        assignmentIdRemap: [UUID: UUID],
+        childIdRemap: [UUID: UUID] = [:]
     ) -> FamilySnapshotData.InstanceSnap {
-        guard let aid = i.assignmentId, let mapped = assignmentIdRemap[aid] else { return i }
+        let mappedAssignment = i.assignmentId.map { assignmentIdRemap[$0] ?? $0 }
+        let mappedChild = i.childId.map { childIdRemap[$0] ?? $0 }
+        if mappedAssignment == i.assignmentId && mappedChild == i.childId { return i }
         return FamilySnapshotData.InstanceSnap(
-            id: i.id, assignmentId: mapped, date: i.date, status: i.status,
+            id: i.id, assignmentId: mappedAssignment, date: i.date, status: i.status,
             pointsAwarded: i.pointsAwarded, submittedAt: i.submittedAt,
-            reviewedAt: i.reviewedAt, updatedAt: i.updatedAt
+            reviewedAt: i.reviewedAt, updatedAt: i.updatedAt,
+            isMakeup: i.isMakeup, makeupTitle: i.makeupTitle,
+            makeupPointValue: i.makeupPointValue, childId: mappedChild
+        )
+    }
+
+    private static func remapPenalty(
+        _ p: FamilySnapshotData.PenaltySnap, childIdRemap: [UUID: UUID]
+    ) -> FamilySnapshotData.PenaltySnap {
+        guard let cid = p.childId, let mapped = childIdRemap[cid] else { return p }
+        return FamilySnapshotData.PenaltySnap(
+            id: p.id, childId: mapped, reason: p.reason, stars: p.stars,
+            redeemedStars: p.redeemedStars, makeupInstanceId: p.makeupInstanceId,
+            makeupTitle: p.makeupTitle, status: p.status,
+            createdAt: p.createdAt, updatedAt: p.updatedAt
         )
     }
 
@@ -692,6 +784,15 @@ extension SnapshotMergeService {
         // NOTE: the parent PIN is deliberately never applied from a snapshot
         // (and since S2.1.1 the wire format doesn't even carry it — PIN
         // fields in old v2/v3 snapshots are dropped at decode).
+
+        // 1.9 agreement settings — only when the merged snapshot carries a
+        // decided value (nil = no device ever touched them; keep local
+        // defaults untouched).
+        if let clock = merged.penaltySettingsUpdatedAt {
+            if let enabled = merged.penaltyCapEnabled { family.dailyPenaltyCapEnabled = enabled }
+            if let cap = merged.penaltyCap { family.dailyPenaltyCap = cap }
+            family.penaltySettingsUpdatedAt = clock
+        }
 
         family.setTombstones((merged.tombstones ?? []).map {
             Tombstone(id: $0.id, kind: $0.kind, deletedAt: $0.deletedAt)
@@ -961,6 +1062,12 @@ extension SnapshotMergeService {
             for assignment in assignmentsById.values {
                 for instance in (assignment.instances ?? []) { instancesById[instance.id] = instance }
             }
+            // Standalone makeup instances (1.9) live on the child, not on an
+            // assignment — collect them too so cross-device status updates
+            // hit the existing row instead of being skipped.
+            for child in childrenById.values {
+                for instance in (child.makeupInstances ?? []) { instancesById[instance.id] = instance }
+            }
             for snap in merged.instances ?? [] {
                 if let existing = instancesById[snap.id] {
                     existing.status = TaskStatus(rawValue: snap.status) ?? existing.status
@@ -968,6 +1075,28 @@ extension SnapshotMergeService {
                     existing.submittedAt = snap.submittedAt
                     existing.reviewedAt = snap.reviewedAt
                     existing.updatedAt = snap.updatedAt ?? .distantPast
+                    if snap.isMakeup == true {
+                        if let title = snap.makeupTitle { existing.makeupTitle = title }
+                        if let points = snap.makeupPointValue { existing.makeupPointValue = points }
+                    }
+                } else if snap.isMakeup == true {
+                    // Makeup instance from the other device: anchor on the
+                    // owning child. Unresolvable child → skip; the next sync
+                    // round (after profiles land) picks it up.
+                    guard let cid = snap.childId, let child = childrenById[cid] else { continue }
+                    let instance = TaskInstance(
+                        makeupFor: child,
+                        title: snap.makeupTitle ?? "補救任務",
+                        pointValue: snap.makeupPointValue ?? 0,
+                        date: snap.date
+                    )
+                    instance.id = snap.id
+                    instance.status = TaskStatus(rawValue: snap.status) ?? .pending
+                    instance.pointsAwarded = snap.pointsAwarded
+                    instance.submittedAt = snap.submittedAt
+                    instance.reviewedAt = snap.reviewedAt
+                    instance.updatedAt = snap.updatedAt ?? .distantPast
+                    context.insert(instance)
                 } else {
                     guard let aid = snap.assignmentId, let assignment = assignmentsById[aid] else { continue }
                     let instance = TaskInstance(assignment: assignment, date: snap.date)
@@ -1038,6 +1167,48 @@ extension SnapshotMergeService {
                 achievement.earnedAt = snap.earnedAt
                 context.insert(achievement)
                 childBadgeKeys.insert("\(cid.uuidString)|\(snap.badgeId)")
+            }
+        }
+
+        // ---- Penalty records (1.9 約定) ----------------------------------------
+        do {
+            var penaltiesById: [UUID: PenaltyRecord] = [:]
+            for child in childrenById.values {
+                for record in (child.penaltyRecords ?? []) { penaltiesById[record.id] = record }
+            }
+            // Tombstone victims first (撤銷 on the other device).
+            for pid in resolution.deletePenaltyIds {
+                if let victim = penaltiesById[pid] {
+                    context.delete(victim)
+                    penaltiesById[pid] = nil
+                }
+            }
+            for snap in merged.penalties ?? [] {
+                if let existing = penaltiesById[snap.id] {
+                    existing.reason = snap.reason
+                    existing.stars = snap.stars
+                    existing.redeemedStars = snap.redeemedStars
+                    existing.makeupInstanceId = snap.makeupInstanceId
+                    existing.makeupTitle = snap.makeupTitle ?? existing.makeupTitle
+                    existing.status = snap.status
+                    existing.createdAt = snap.createdAt
+                    existing.updatedAt = snap.updatedAt ?? .distantPast
+                } else {
+                    guard let cid = snap.childId, let child = childrenById[cid] else { continue }
+                    let record = PenaltyRecord(
+                        child: child,
+                        reason: snap.reason,
+                        stars: snap.stars,
+                        makeupInstanceId: snap.makeupInstanceId,
+                        makeupTitle: snap.makeupTitle ?? ""
+                    )
+                    record.id = snap.id
+                    record.redeemedStars = snap.redeemedStars
+                    record.status = snap.status
+                    record.createdAt = snap.createdAt
+                    record.updatedAt = snap.updatedAt ?? .distantPast
+                    context.insert(record)
+                }
             }
         }
 

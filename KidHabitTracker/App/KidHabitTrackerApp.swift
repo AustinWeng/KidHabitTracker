@@ -42,6 +42,7 @@ struct KidHabitTrackerApp: App {
             Achievement.self,
             LevelDefinition.self,
             GrowthRecord.self,
+            PenaltyRecord.self,
         ]
         guard let mom = NSManagedObjectModel.makeManagedObjectModel(for: modelTypes) else {
             print("❌ initializeCloudKitSchema: makeManagedObjectModel 失敗")
@@ -93,6 +94,7 @@ struct KidHabitTrackerApp: App {
             Achievement.self,
             LevelDefinition.self,
             GrowthRecord.self,
+            PenaltyRecord.self,
         ])
 
         // Read persisted iCloud sync preference. Defaults to true when the key is absent.
