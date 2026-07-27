@@ -370,7 +370,10 @@ struct TodayView: View {
     }
 
     private func submitTask(_ task: TaskInstance) {
-        guard task.status == .pending else { return }
+        // Makeup tasks (1.9) can be re-submitted after a rejection — the
+        // agreement stays open until the child earns the stars back.
+        let resubmittableMakeup = task.isMakeup && task.status == .rejected
+        guard task.status == .pending || resubmittableMakeup else { return }
         task.status = .submitted
         task.submittedAt = Date()
         task.updatedAt = Date()
@@ -464,7 +467,8 @@ struct TaskCardView: View {
 
                 // Task info
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(task.taskTitle)
+                    // 補救任務（1.9 約定）帶 🤝 前綴，其餘外觀同一般任務卡。
+                    Text(task.isMakeup ? "🤝 \(task.taskTitle)" : task.taskTitle)
                         .font(.doodleDisplay(19))
                         .foregroundStyle(theme.ink)
                         .strikethrough(task.status == .approved)
@@ -552,12 +556,26 @@ struct TaskCardView: View {
                 .overlay(Circle().stroke(theme.ink, lineWidth: 3))
 
         case .rejected:
-            Image(systemName: "arrow.uturn.left")
-                .font(.system(size: 20, weight: .heavy))
-                .foregroundStyle(theme.ink)
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(theme.red))
-                .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+            if task.isMakeup {
+                // 補救任務被退回可直接重做（1.9）——按鈕重新提交。
+                Button(action: onComplete) {
+                    Image(systemName: "arrow.uturn.left")
+                        .font(.system(size: 20, weight: .heavy))
+                        .foregroundStyle(theme.ink)
+                        .frame(width: 48, height: 48)
+                        .background(Circle().fill(theme.red))
+                        .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+                        .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
+                }
+                .buttonStyle(.plain)
+            } else {
+                Image(systemName: "arrow.uturn.left")
+                    .font(.system(size: 20, weight: .heavy))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(theme.red))
+                    .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+            }
 
         case .partial:
             Image(systemName: "questionmark")

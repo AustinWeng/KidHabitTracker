@@ -46,6 +46,9 @@ struct MyProfileView: View {
                         // Stats
                         statsSection
 
+                        // Agreements (1.9 約定機制)
+                        agreementSection
+
                         // Theme picker (doodle palette)
                         DoodlePaletteSwitcher()
 
@@ -287,6 +290,59 @@ struct MyProfileView: View {
         return (child.redemptions ?? [])
             .filter { $0.status == .approved }
             .reduce(0) { $0 + $1.pointsSpent }
+    }
+
+    // MARK: - 和爸媽的約定 (1.9)
+
+    /// Records shown to the child: everything the parent recorded, newest
+    /// first (capped so an old pile of redeemed cards doesn't bury the page).
+    private var agreementRecords: [PenaltyRecord] {
+        (child?.penaltyRecords ?? [])
+            .sorted { $0.createdAt > $1.createdAt }
+            .prefix(10)
+            .map { $0 }
+    }
+
+    private var agreementSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("和爸媽的約定")
+                    .font(.doodleTitle(19))
+                    .foregroundStyle(Color.doodleInk)
+                    .scribbleUnderline()
+                Text("🤝")
+                    .font(.system(size: 18))
+            }
+            Text("說好的事，做到就把星星賺回來！")
+                .font(.doodleBody(13))
+                .foregroundStyle(Color.doodleInkSoft)
+
+            if agreementRecords.isEmpty {
+                VStack(spacing: 6) {
+                    MascotView(mood: .happy, size: 56)
+                    Text("沒有新的約定，你好棒！")
+                        .font(.doodleHandwrite(15))
+                        .foregroundStyle(Color.doodleInkSoft)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+            } else {
+                VStack(spacing: 14) {
+                    ForEach(agreementRecords, id: \.id) { record in
+                        AgreementRecordCard(record: record, style: .child)
+                            .padding(.trailing, DoodleTokens.shadowOffset.width)
+                            .padding(.bottom, DoodleTokens.shadowOffset.height)
+                    }
+                }
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
+        )
     }
 
     private var badgesSection: some View {

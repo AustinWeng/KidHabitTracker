@@ -74,6 +74,7 @@
 		DD4E8544B04E9BDE816CC69B /* SnapshotSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1007A973446CC53C7C11715D /* SnapshotSchema.swift */; };
 		DEB707B151ABA0ABF947119F /* DoodleDecor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41CB8E5B56E658B50C478E5A /* DoodleDecor.swift */; };
 		E147A058067CB33CB5E65B81 /* Caveat-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A482BADFB66ED822525B4BD4 /* Caveat-Bold.ttf */; };
+		E179635011DF0D9C5DB9DDF8 /* AgreementSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63292531F74FFD2F73D0D1E7 /* AgreementSheetView.swift */; };
 		E6329F5902105D6295A6988A /* AvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC3EF2D9D456DE26E6187116 /* AvatarView.swift */; };
 		EA69A4F7D69FE5037DA7BA93 /* CloudKitSharingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63604058AFF4BF67610A89E /* CloudKitSharingService.swift */; };
 		EA8B75262B6EEE78E30230AA /* Reward.swift in Sources */ = {isa = PBXBuildFile; fileRef = 265F6D3F8C32DC6AA97AC30E /* Reward.swift */; };
@@ -138,6 +139,7 @@
 		54946D964B73E1AC53B8362A /* ProfilePickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfilePickerView.swift; sourceTree = "<group>"; };
 		5ABCD17840A6628265C5A633 /* DateExtensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DateExtensions.swift; sourceTree = "<group>"; };
 		60D923379591DC7C5278BD25 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		63292531F74FFD2F73D0D1E7 /* AgreementSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgreementSheetView.swift; sourceTree = "<group>"; };
 		64C5B427079C61852AECC8C6 /* ColorTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorTheme.swift; sourceTree = "<group>"; };
 		65AC923F17972B1CA08BF451 /* Enums.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Enums.swift; sourceTree = "<group>"; };
 		70DB8DFA73A519C2FA2A8FDE /* ApprovalQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalQueueView.swift; sourceTree = "<group>"; };
@@ -231,6 +233,7 @@
 		632959399A2AAA166E8FF357 /* Parent */ = {
 			isa = PBXGroup;
 			children = (
+				63292531F74FFD2F73D0D1E7 /* AgreementSheetView.swift */,
 				70DB8DFA73A519C2FA2A8FDE /* ApprovalQueueView.swift */,
 				B68DE711C00FF380C2393439 /* ArchivedItemsView.swift */,
 				8F6DF6DDB2F1989A3ADAF469 /* DashboardView.swift */,
@@ -514,6 +517,7 @@
 			files = (
 				1FD7F09BF93EE8F189EE84B0 /* Achievement.swift in Sources */,
 				0411F89608D73CEFEAB5B2B1 /* AchievementService.swift in Sources */,
+				E179635011DF0D9C5DB9DDF8 /* AgreementSheetView.swift in Sources */,
 				9424F2278C3865B00757D918 /* AppState.swift in Sources */,
 				CF7AD69AD581562071DBCC6E /* ApprovalQueueView.swift in Sources */,
 				AD545CAE5BE66735DD7DD8EC /* ArchivedItemsView.swift in Sources */,

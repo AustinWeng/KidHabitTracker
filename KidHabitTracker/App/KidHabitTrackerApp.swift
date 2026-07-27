@@ -328,6 +328,22 @@ struct ContentView: View {
                         appState.switchToChild(child)
                     }
                 }
+                // 約定機制驗證鉤子（1.9，比照 -screenshotCelebration）：
+                //   sheet   → 家長身分進總覽，DashboardView 端自動開約定 sheet
+                //   records → 阿倢身分進「我的」頁（約定記錄區入鏡）
+                if let arg = args.first(where: { $0.hasPrefix("-screenshotAgreement=") }),
+                   appState.currentProfile == nil {
+                    let mode = String(arg.dropFirst("-screenshotAgreement=".count))
+                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    if mode == "sheet",
+                       let parent = (family.profiles ?? []).first(where: { $0.role == .parent }) {
+                        appState.switchToParent(parent)
+                    } else if mode == "records",
+                              let child = children.first(where: { $0.name == "阿倢" }) ?? children.first {
+                        appState.switchToChild(child)
+                        appState.selectedChildTab = 2   // 「我的」頁
+                    }
+                }
             }
             #endif
             // Cold start: first check for a remote-delete tombstone
