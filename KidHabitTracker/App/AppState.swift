@@ -12,6 +12,9 @@ final class AppState {
     /// Selected tab for ChildTabView. Lets the Today star button jump to
     /// the reward shop without having to pass bindings through the view tree.
     var selectedChildTab: Int = 0
+    /// 1.9 今日約定卡 → 「我的」頁約定記錄區的捲動訊號：點卡時設新
+    /// token 再切 tab，MyProfileView 消費後清空（nil＝沒有待辦捲動）。
+    var scrollToAgreementsToken: UUID?
 
     var isLoggedIn: Bool {
         currentProfile != nil
@@ -34,5 +37,6 @@ final class AppState {
         isParentMode = false
         selectedParentTab = 0
         selectedChildTab = 0
+        scrollToAgreementsToken = nil
     }
 }

@@ -542,14 +542,9 @@ struct AgreementRecordCard: View {
         .opacity(redeemed ? 0.72 : 1)
         .overlay(alignment: .topTrailing) {
             if redeemed {
-                Text("已賺回 ✓")
-                    .font(.doodleHandwrite(13))
-                    .foregroundStyle(Color(hex: "4C8A4C"))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(.white))
-                    .overlay(Capsule().stroke(Color(hex: "4C8A4C"), lineWidth: 2.5))
-                    .rotationEffect(.degrees(6))
+                // 章樣式抽為共用元件（AgreementNoticeView.swift）—
+                // 今天頁的今日約定卡蓋同一顆章。
+                AgreementRedeemedStamp()
                     .offset(x: 4, y: -10)
             }
         }

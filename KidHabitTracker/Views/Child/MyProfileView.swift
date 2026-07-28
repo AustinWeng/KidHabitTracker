@@ -25,37 +25,51 @@ struct MyProfileView: View {
         NavigationStack {
             ZStack {
                 DoodleAtmosphere()
-                ScrollView {
-                    VStack(spacing: 24) {
-                        // Avatar and level
-                        profileHeader
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 24) {
+                            // Avatar and level
+                            profileHeader
 
-                        // Weekly summary link
-                        if let child {
-                            NavigationLink {
-                                WeeklySummaryView(childFilter: child)
-                            } label: {
-                                weeklySummaryCard
+                            // Weekly summary link
+                            if let child {
+                                NavigationLink {
+                                    WeeklySummaryView(childFilter: child)
+                                } label: {
+                                    weeklySummaryCard
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+
+                            // Level progress
+                            levelSection
+
+                            // Stats
+                            statsSection
+
+                            // Agreements (1.9 約定機制)
+                            agreementSection
+                                .id(Self.agreementSectionAnchor)
+
+                            // Theme picker (doodle palette)
+                            DoodlePaletteSwitcher()
+
+                            // Badges
+                            badgesSection
                         }
-
-                        // Level progress
-                        levelSection
-
-                        // Stats
-                        statsSection
-
-                        // Agreements (1.9 約定機制)
-                        agreementSection
-
-                        // Theme picker (doodle palette)
-                        DoodlePaletteSwitcher()
-
-                        // Badges
-                        badgesSection
+                        .padding()
                     }
-                    .padding()
+                    // 今天頁的今日約定卡點擊 → 切到本 tab 並捲至約定記錄區。
+                    // token 在切 tab 前就設好：本頁已載入時走 onChange，
+                    // 首次載入／重新出現時走 onAppear，兩邊都消費同一 token。
+                    .onChange(of: appState.scrollToAgreementsToken) { _, token in
+                        if token != nil { scrollToAgreements(proxy) }
+                    }
+                    .onAppear {
+                        if appState.scrollToAgreementsToken != nil {
+                            scrollToAgreements(proxy)
+                        }
+                    }
                 }
             }
             .navigationTitle("我的")
@@ -293,6 +307,19 @@ struct MyProfileView: View {
     }
 
     // MARK: - 和爸媽的約定 (1.9)
+
+    /// ScrollViewReader 錨點：今天頁的今日約定卡跳轉目的地。
+    private static let agreementSectionAnchor = "agreementSection"
+
+    /// 消費 scrollToAgreementsToken：等 tab 切換動畫落定再捲到約定記錄區。
+    private func scrollToAgreements(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            withAnimation(.easeInOut(duration: 0.5)) {
+                proxy.scrollTo(Self.agreementSectionAnchor, anchor: .top)
+            }
+            appState.scrollToAgreementsToken = nil
+        }
+    }
 
     /// Records shown to the child: everything the parent recorded, newest
     /// first (capped so an old pile of redeemed cards doesn't bury the page).

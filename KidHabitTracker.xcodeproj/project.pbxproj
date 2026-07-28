@@ -50,6 +50,7 @@
 		999EE744C6F88B7D38B6A0D4 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1C47A6B411FC4DECC0FDFEB8 /* PrivacyInfo.xcprivacy */; };
 		A1CC2C1CFE71FEE61022153C /* SnapshotMergeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13715332535D315A15B502DC /* SnapshotMergeTests.swift */; };
 		A6713C648FAC22F5B208976B /* CloudKitSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A76AF0B3116DF6100A03E49B /* CloudKitSyncService.swift */; };
+		A7165F5C69C1A015251B464C /* AgreementNoticeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7706999C35ECA528D0F4097 /* AgreementNoticeView.swift */; };
 		A90D83985308B95C2194340F /* RewardShopView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 253150C85F8C3076BF8109F4 /* RewardShopView.swift */; };
 		ACBD34DA44EF55BB58B6541B /* who_lms_girls.json in Resources */ = {isa = PBXBuildFile; fileRef = B1195641CF12D3BD3C9CB9AF /* who_lms_girls.json */; };
 		AD037BC720531E234D190CA4 /* MascotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA447AD63D0CCC5F52501C29 /* MascotView.swift */; };
@@ -85,6 +86,7 @@
 		F185C1630F7DA084DBDC2946 /* WeekdayPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97EFB139FFB0C760024C7C2B /* WeekdayPickerView.swift */; };
 		F551223CBFA58928F721EDDC /* TaskInstance.swift in Sources */ = {isa = PBXBuildFile; fileRef = F63397AFBD3BD51DA96D7D8F /* TaskInstance.swift */; };
 		F58028017750ABC565FFBF72 /* DoodleTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13F5DEF3F03E6D0444C4F7F2 /* DoodleTheme.swift */; };
+		F72E8A336791C42E33931E76 /* AgreementNoticeTrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DC077CD1D4588C84DC1C913 /* AgreementNoticeTrackerTests.swift */; };
 		F827289849D2C33ACEF2FD8F /* GrowthStandardsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEB35A8E90D8F75331939FDA /* GrowthStandardsService.swift */; };
 		F9BBF3574340B09585AFA5A5 /* FontTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D154CB1B7138DD19A29D3BD0 /* FontTheme.swift */; };
 		FBFD06C8C14CC2BBB1F38BC1 /* ZenMaruGothic-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = E6567DCBCC610BD433083B7F /* ZenMaruGothic-Bold.ttf */; };
@@ -121,6 +123,7 @@
 		2AC2A413A7A7DCE3B6761CFC /* KidHabitTracker.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KidHabitTracker.entitlements; sourceTree = "<group>"; };
 		2BA8B3A36FA7AB5CC9D6C210 /* DoodleProgressRing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoodleProgressRing.swift; sourceTree = "<group>"; };
 		2BECA333DB87A45C56B78C20 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		2DC077CD1D4588C84DC1C913 /* AgreementNoticeTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgreementNoticeTrackerTests.swift; sourceTree = "<group>"; };
 		32C55914B26A32582884FC8F /* DoodleBackground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoodleBackground.swift; sourceTree = "<group>"; };
 		33BED95DF1CE37AEF5C1F9D9 /* TaskTemplate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskTemplate.swift; sourceTree = "<group>"; };
 		350FF9F289D3B2CE1FFA9151 /* DoodleButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoodleButton.swift; sourceTree = "<group>"; };
@@ -167,6 +170,7 @@
 		C1B329FE1D00547626FB793B /* WigglyText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WigglyText.swift; sourceTree = "<group>"; };
 		C3D9EBC08817C55B7847EE80 /* ParentDoodleComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParentDoodleComponents.swift; sourceTree = "<group>"; };
 		C4158BF10B921A029959066D /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
+		C7706999C35ECA528D0F4097 /* AgreementNoticeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgreementNoticeView.swift; sourceTree = "<group>"; };
 		C9A83C12745764743C26C519 /* DataSeeder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataSeeder.swift; sourceTree = "<group>"; };
 		CB8720505CCB5B0F14821321 /* Gaegu-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Gaegu-Bold.ttf"; sourceTree = "<group>"; };
 		CEB35A8E90D8F75331939FDA /* GrowthStandardsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GrowthStandardsService.swift; sourceTree = "<group>"; };
@@ -196,6 +200,7 @@
 		30F44393D035E489266E8967 /* Child */ = {
 			isa = PBXGroup;
 			children = (
+				C7706999C35ECA528D0F4097 /* AgreementNoticeView.swift */,
 				061777F508BA84CA7EE687F4 /* ChildTabView.swift */,
 				A869BAC2AAD534605DF122BD /* MyProfileView.swift */,
 				253150C85F8C3076BF8109F4 /* RewardShopView.swift */,
@@ -207,6 +212,7 @@
 		34A564BA2DDA158F8D58B9DE /* KidHabitTrackerTests */ = {
 			isa = PBXGroup;
 			children = (
+				2DC077CD1D4588C84DC1C913 /* AgreementNoticeTrackerTests.swift */,
 				4ECB5DE6C0F553824BFC398D /* DataSeederRestoreTests.swift */,
 				D066EEE35878F1E5B97A7DFC /* GrowthStandardsTests.swift */,
 				ACA3D972F81A9632B83A31CE /* PenaltyServiceTests.swift */,
@@ -520,6 +526,7 @@
 			files = (
 				1FD7F09BF93EE8F189EE84B0 /* Achievement.swift in Sources */,
 				0411F89608D73CEFEAB5B2B1 /* AchievementService.swift in Sources */,
+				A7165F5C69C1A015251B464C /* AgreementNoticeView.swift in Sources */,
 				E179635011DF0D9C5DB9DDF8 /* AgreementSheetView.swift in Sources */,
 				9424F2278C3865B00757D918 /* AppState.swift in Sources */,
 				CF7AD69AD581562071DBCC6E /* ApprovalQueueView.swift in Sources */,
@@ -592,6 +599,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F72E8A336791C42E33931E76 /* AgreementNoticeTrackerTests.swift in Sources */,
 				8E050B95DDD4B50A0F4A8231 /* DataSeederRestoreTests.swift in Sources */,
 				F07FB3E2F9D34B13CFCE48EA /* GrowthStandardsTests.swift in Sources */,
 				6F3027ED5BC57A37BE8C849E /* PenaltyServiceTests.swift in Sources */,
