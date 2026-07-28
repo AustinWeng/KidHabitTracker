@@ -1,10 +1,26 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-07-21
-> 目前版本：**1.8.0 (Build 6)** — 同步 v4＋隱私強化＋成長追蹤＋慶祝動畫＋家長雙風格
+> 上次更新：2026-07-29
+> 目前版本：**1.9.0 (Build 1)** — 約定機制（扣星＋補救任務＋小孩端全螢幕提示）
 > 下次打開時請說：「**繼續上架點點任務**」
 
 ---
+
+## 🆕 1.9.0 正式送審（2026-07-29 已 Submit）
+
+- **狀態：Waiting for Review**（2026-07-29 00:39 送出，「1 Item Submitted」確認畫面已見；過審自動上架）
+- 前情：1.8.0 已由 Austin 送審並過審上架（ASC 顯示 Ready for Distribution），故 1.9.0 為全新版本（非改草稿）。
+- ASC 1.9.0 版本內容（全部網頁自動化完成）：
+  - What's New＝1.9 聚焦版（約定機制六點＋配色/雙風格一句＋收尾）
+  - Build 綁 **1.9.0 (1)**（TestFlight processing 完成後由 Add Build 選入）
+  - 審核備註全文更新：新增【1.9 版新增：約定機制】段（含建議測試流程：記約定→小孩端提示→補救→審核通過星星加回）
+  - 截圖：繼承 1.8 的 16 張＋**補 4 張約定機制**（iPhone 6.9" 與 iPad 13" 各 2 張，位置 9=家長記約定 sheet、10=小孩全螢幕提示；一張一張傳保順序）
+  - Release 設定＝過審自動釋出（沿用）
+- 截圖上傳實戰補充（Media Manager 版，2026-07-29）：
+  1. 版本頁的截圖區在「沿用 6.9"」狀態下 Choose File 是 **disabled**，別點 Edit（那是 6.5" 專屬編輯、規格不合）——走「**View All Sizes in Media Manager**」，6.9"/13" 區的 Choose File 才可用。
+  2. 開原生 picker 仍要**實體點擊**（cliclick）；Chrome 偵錯橫幅會自己出現/消失造成座標上移下移 ~34pt，**每次點擊前重拍全螢幕讀當下座標**，並把「activate Chrome→點擊→後續鍵鼠」塞進同一條指令避免 Claude 視窗搶前景。
+  3. picker 的 Go to（Cmd+Shift+G）在 picker 沒開時會變成 Chrome 頁內搜尋（find bar）——先確認 picker 真的開了；Go to 面板按 Enter 不可靠，**雙擊建議列**再點「打開」最穩；picker 會記住上次資料夾，第二張起直接雙擊檔名即可。
+- 送審後待辦：過審信件後確認上架；Austin 的 iPhone 從 TestFlight/App Store 更新掉 debug build。
 
 ## 🆕 1.8.0 正式上架準備（2026-07-21）
 
@@ -30,7 +46,7 @@
   5. 跑完把手機上的 debug build 換回 TestFlight 版
 - [x] App Store 行銷截圖重拍：16 張（iPhone 6.9" 1320×2868×8＋iPad 13" 2064×2752×8），存 `build/appstore_screenshots_1.8/`
 - [x] **ASC 1.8.0 版本已建好草稿**（2026-07-21）：What's New 貼上、16 張截圖換新（順序 01→08）、build 6 綁定、審核備註更新（PIN 0000/1.8 功能/權限說明）、Release 設定＝過審自動釋出——**只剩「Add for Review」由 Austin 按**
-- [ ] Austin：ASC → 點點任務 → 1.8.0 → **Add for Review → Submit**（Export Compliance 由 build 的 ITSAppUsesNonExemptEncryption=false 自動帶過）
+- [x] Austin 已送審且過審上架（ASC 顯示 1.8.0 Ready for Distribution，2026-07-29 確認）
 
 備忘（ASC 網頁自動化三坑，下次照抄）：
 1. API key CW4SRXXJ36 是 Developer 角色——能傳 build 不能建版本/編 metadata（fastlane deliver 會 403 forbidden），版本操作走網頁。
