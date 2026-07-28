@@ -379,6 +379,28 @@ struct DataSeeder {
             context.insert(denied)
         }
 
+        // 1.9 約定機制 demo rows（-screenshotAgreement 驗證／行銷截圖用）：
+        // 阿倢 1 筆進行中（帶補救任務，今天頁出現 🤝 卡）＋ 1 筆已賺回。
+        let makeup = TaskInstance(
+            makeupFor: jie, title: "幫忙擦桌子", pointValue: 2, date: today
+        )
+        context.insert(makeup)
+        let activePenalty = PenaltyRecord(
+            child: jie, reason: "沒收拾玩具", stars: 2,
+            makeupInstanceId: makeup.id, makeupTitle: makeup.makeupTitle
+        )
+        activePenalty.createdAt = Calendar.current.date(byAdding: .hour, value: -1, to: Date()) ?? Date()
+        context.insert(activePenalty)
+
+        let redeemedPenalty = PenaltyRecord(
+            child: jie, reason: "賴皮不睡覺", stars: 1,
+            makeupInstanceId: UUID(), makeupTitle: "自己收玩具"
+        )
+        redeemedPenalty.redeemedStars = 1
+        redeemedPenalty.statusEnum = .redeemed
+        redeemedPenalty.createdAt = Calendar.current.date(byAdding: .day, value: -6, to: Date()) ?? Date()
+        context.insert(redeemedPenalty)
+
         try? context.save()
     }
     #endif

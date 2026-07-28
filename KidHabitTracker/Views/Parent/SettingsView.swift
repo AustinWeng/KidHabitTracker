@@ -730,16 +730,73 @@ struct SettingsView: View {
                     }
                 }
                 .settingsCardRow(background: theme.paper)
+
+                // 1.9 約定機制：每日扣星上限（比照每日完成獎勵的 UI 模式）
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(isOn: Binding(
+                        get: { family.dailyPenaltyCapEnabled },
+                        set: {
+                            family.dailyPenaltyCapEnabled = $0
+                            family.penaltySettingsUpdatedAt = Date()
+                        }
+                    )) {
+                        DoodleSettingsRow(
+                            icon: "hand.raised.fill",
+                            iconFill: theme.orange.opacity(0.6),
+                            title: "每日扣星上限"
+                        ) {
+                            EmptyView()
+                        }
+                    }
+                    .tint(theme.primary)
+                    .onChange(of: family.dailyPenaltyCapEnabled) { _, _ in
+                        try? modelContext.save()
+                        syncService.sync(family: family, profiles: allProfiles, context: modelContext)
+                    }
+
+                    if family.dailyPenaltyCapEnabled {
+                        DoodleDashedLine()
+                        Stepper(value: Binding(
+                            get: { family.dailyPenaltyCap },
+                            set: {
+                                family.dailyPenaltyCap = $0
+                                family.penaltySettingsUpdatedAt = Date()
+                            }
+                        ), in: 1...10) {
+                            HStack {
+                                Text("每天最多扣")
+                                    .parentFont(.doodleHandwrite(15))
+                                    .parentInk()
+                                Spacer()
+                                HStack(spacing: 3) {
+                                    Text("\(family.dailyPenaltyCap)")
+                                        .parentFont(.doodleHandwrite(16))
+                                        .parentInk()
+                                    Image(systemName: "star.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(theme.gold)
+                                }
+                            }
+                        }
+                        .onChange(of: family.dailyPenaltyCap) { _, _ in
+                            try? modelContext.save()
+                            syncService.sync(family: family, profiles: allProfiles, context: modelContext)
+                        }
+                    }
+                }
+                .settingsCardRow(background: theme.paper)
             }
         } header: {
             DoodleSectionHeader(text: "獎勵設定")
         } footer: {
             if let family {
-                if family.dailyCompletionBonusEnabled {
-                    DoodleSectionFooter(text: "小孩完成當日所有任務後，額外獲得 \(family.dailyCompletionBonusStars) 顆星。")
-                } else {
-                    DoodleSectionFooter(text: "開啟後，小孩完成當日所有任務可獲得額外星星獎勵。")
-                }
+                let bonusText = family.dailyCompletionBonusEnabled
+                    ? "小孩完成當日所有任務後，額外獲得 \(family.dailyCompletionBonusStars) 顆星。"
+                    : "開啟後，小孩完成當日所有任務可獲得額外星星獎勵。"
+                let capText = family.dailyPenaltyCapEnabled
+                    ? "約定扣星每天全家最多 \(family.dailyPenaltyCap) 顆；達上限後仍可記錄約定與指派補救任務。"
+                    : "每日扣星上限已關閉——約定扣星不設每日總量限制。"
+                DoodleSectionFooter(text: bonusText + "\n" + capText)
             }
         }
     }

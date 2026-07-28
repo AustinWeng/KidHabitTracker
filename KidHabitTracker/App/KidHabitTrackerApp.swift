@@ -42,6 +42,7 @@ struct KidHabitTrackerApp: App {
             Achievement.self,
             LevelDefinition.self,
             GrowthRecord.self,
+            PenaltyRecord.self,
         ]
         guard let mom = NSManagedObjectModel.makeManagedObjectModel(for: modelTypes) else {
             print("❌ initializeCloudKitSchema: makeManagedObjectModel 失敗")
@@ -93,6 +94,7 @@ struct KidHabitTrackerApp: App {
             Achievement.self,
             LevelDefinition.self,
             GrowthRecord.self,
+            PenaltyRecord.self,
         ])
 
         // Read persisted iCloud sync preference. Defaults to true when the key is absent.
@@ -324,6 +326,25 @@ struct ContentView: View {
                     let children = (family.profiles ?? []).filter { $0.role == .child }
                     if let child = children.first(where: { $0.name == "阿倢" }) ?? children.first {
                         appState.switchToChild(child)
+                    }
+                }
+                // 約定機制驗證鉤子（1.9，比照 -screenshotCelebration）：
+                //   sheet   → 家長身分進總覽，DashboardView 端自動開約定 sheet
+                //   records → 阿倢身分進「我的」頁（約定記錄區入鏡）
+                //   notice  → 阿倢身分進今天頁（TodayView 端彈全螢幕扣星提示）
+                if let arg = args.first(where: { $0.hasPrefix("-screenshotAgreement=") }),
+                   appState.currentProfile == nil {
+                    let mode = String(arg.dropFirst("-screenshotAgreement=".count))
+                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    if mode == "sheet",
+                       let parent = (family.profiles ?? []).first(where: { $0.role == .parent }) {
+                        appState.switchToParent(parent)
+                    } else if mode == "records" || mode == "notice",
+                              let child = children.first(where: { $0.name == "阿倢" }) ?? children.first {
+                        appState.switchToChild(child)
+                        if mode == "records" {
+                            appState.selectedChildTab = 2   // 「我的」頁
+                        }
                     }
                 }
             }

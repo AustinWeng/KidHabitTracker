@@ -200,7 +200,26 @@ struct ApprovalQueueView: View {
         task.status = .approved
         task.reviewedAt = Date()
         task.updatedAt = Date()
-        if let child = task.assignment?.assignedTo {
+        if task.isMakeup {
+            // 補救任務（1.9 約定）：通過＝觸發賺回，不走 awardPoints
+            // （賺回只補 currentStars、totalStarsEarned 不動，等級不因
+            // 補救而虛增）。redeemPenalty 冪等且 clamp 到剩餘扣數。
+            if let child = task.makeupChild {
+                if let record = (child.penaltyRecords ?? [])
+                    .first(where: { $0.makeupInstanceId == task.id }) {
+                    let giveBack = PointsService.redeemPenalty(
+                        record: record, child: child,
+                        makeupPointValue: task.makeupPointValue
+                    )
+                    task.pointsAwarded = giveBack
+                }
+                // 補救任務也是「今天的任務」：完成後照常檢查全完成。
+                if TaskSchedulerService.allTasksCompletedToday(for: child) {
+                    PointsService.updateStreak(for: child)
+                    _ = PointsService.checkDailyBonus(for: child, family: families.first)
+                }
+            }
+        } else if let child = task.assignment?.assignedTo {
             PointsService.awardPoints(for: task, child: child)
             if TaskSchedulerService.allTasksCompletedToday(for: child) {
                 PointsService.updateStreak(for: child)
@@ -275,7 +294,7 @@ struct ReviewedTaskRow: View {
             )
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(task.taskTitle)
+                Text(task.isMakeup ? "🤝 \(task.taskTitle)" : task.taskTitle)
                     .parentFont(.doodleHandwrite(16))
                     .parentInk()
                 HStack(spacing: 6) {
@@ -350,13 +369,19 @@ struct ApprovalRow: View {
                 )
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(task.taskTitle)
+                    // 補救任務（1.9 約定）帶 🤝 前綴。
+                    Text(task.isMakeup ? "🤝 \(task.taskTitle)" : task.taskTitle)
                         .parentFont(.doodleHandwrite(17))
                         .parentInk()
                     HStack(spacing: 8) {
                         Text(task.childName)
                             .parentFont(.doodleBody(13))
                             .parentInkSoft()
+                        if task.isMakeup {
+                            Text("補救任務・通過後賺回星星")
+                                .parentFont(.doodleBody(12))
+                                .parentInkSoft(0.8)
+                        }
                         if let time = task.submittedAt {
                             Text(time.timeString)
                                 .parentFont(.doodleBody(13))
@@ -369,7 +394,12 @@ struct ApprovalRow: View {
 
                 // Point value
                 HStack(spacing: 2) {
-                    ForEach(0..<task.maxPoints, id: \.self) { _ in
+                    if task.isMakeup {
+                        Text("+\(task.maxPoints)")
+                            .parentFont(.doodleHandwrite(14))
+                            .parentInk()
+                    }
+                    ForEach(0..<min(task.maxPoints, 5), id: \.self) { _ in
                         Image(systemName: "star.fill")
                             .font(.caption2)
                             .foregroundStyle(theme.gold)
@@ -383,6 +413,8 @@ struct ApprovalRow: View {
             // face lives in the label (DoodleActionLabel), not a ButtonStyle,
             // to keep that hit-target behaviour intact. Semantic hues stay:
             // reject red / partial orange / approve green.
+            // 補救任務只有 退回／通過 —— 「部分」對賺回語意不成立
+            // （賺回數已在記約定時定案，不做部分折半）。
             HStack(spacing: 12) {
                 Button {
                     onAction(.reject)
@@ -391,12 +423,14 @@ struct ApprovalRow: View {
                 }
                 .buttonStyle(.borderless)
 
-                Button {
-                    onAction(.partial)
-                } label: {
-                    DoodleActionLabel(text: "部分", fill: theme.orange)
+                if !task.isMakeup {
+                    Button {
+                        onAction(.partial)
+                    } label: {
+                        DoodleActionLabel(text: "部分", fill: theme.orange)
+                    }
+                    .buttonStyle(.borderless)
                 }
-                .buttonStyle(.borderless)
 
                 Button {
                     onAction(.approve)

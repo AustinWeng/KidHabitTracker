@@ -9,8 +9,19 @@ struct TodayView: View {
     @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
+    /// 1.9 約定：今日約定卡＋扣星提示的資料源。直查 PenaltyRecord —
+    /// 撤銷（delete）時 @Query 立即重發，今日卡即時消失。
+    @Query(sort: \PenaltyRecord.createdAt) private var allPenalties: [PenaltyRecord]
     @State private var showCelebration = false
     @State private var saveError: String?
+
+    // 扣星提示（1.9 約定）：非 nil＝全螢幕 AgreementNoticeView 顯示中。
+    // 持值快照不持 @Model 參照（顯示期間記錄可能被跨裝置撤銷刪除）。
+    @State private var agreementNotice: [AgreementNoticeItem]?
+    /// -screenshotAgreement=notice 的強制彈出旗標（等 @Query 資料到位）
+    @State private var forceAgreementNotice = false
+    /// 非 nil＝下一幀把任務清單捲到這張任務卡（notice 的補救 CTA 用）
+    @State private var pendingScrollTaskId: UUID?
 
     // 星星噴泉入帳（單一任務完成的慶祝動畫）
     @State private var fountains: [FountainEvent] = []
@@ -71,22 +82,45 @@ struct TodayView: View {
         totalCount > 0 && todaysTasks.allSatisfy { $0.status == .submitted || $0.status == .approved }
     }
 
+    /// 當日建立的約定（1.9）：今日約定卡逐筆顯示（建立序），也是扣星
+    /// 提示的偵測範圍。active 或 redeemed 皆算 — 已賺回但沒看過也要告知；
+    /// 隔日自動退出此清單（歷史留在「我的」頁）。
+    private var todaysAgreements: [PenaltyRecord] {
+        guard let childId = child?.id else { return [] }
+        return allPenalties.filter {
+            $0.child?.id == childId && AgreementNoticeTracker.isCreatedToday($0.createdAt)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 DoodleAtmosphere()
-                ScrollView {
-                    VStack(spacing: 20) {
-                        // Header
-                        headerSection
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 20) {
+                            // Header
+                            headerSection
 
-                        // Progress
-                        progressSection
+                            // Progress
+                            progressSection
 
-                        // Task list
-                        taskListSection
+                            // 今日約定卡（1.9）：進度卡下方、任務清單上方
+                            todayAgreementSection
+
+                            // Task list
+                            taskListSection
+                        }
+                        .padding()
                     }
-                    .padding()
+                    // 扣星提示 CTA「去做補救任務」→ 捲到該 🤝 補救卡
+                    .onChange(of: pendingScrollTaskId) { _, target in
+                        guard let target else { return }
+                        withAnimation(.easeInOut(duration: 0.55)) {
+                            proxy.scrollTo(target, anchor: .center)
+                        }
+                        pendingScrollTaskId = nil
+                    }
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -132,7 +166,27 @@ struct TodayView: View {
                 if showCelebration {
                     CelebrationView {
                         showCelebration = false
+                        // 互斥順延的另一半：煙火收場後補查是否有還沒
+                        // 告知的約定（正常順序是約定先講，這裡保底）。
+                        presentAgreementNoticeIfNeeded()
                     }
+                }
+            }
+            // 扣星提示（1.9）：蓋在最上層；與煙火互斥（見
+            // presentAgreementNoticeIfNeeded / autoCelebrateIfNeeded）
+            .overlay {
+                if let items = agreementNotice {
+                    AgreementNoticeView(
+                        items: items,
+                        onGoMakeup: { makeupId in
+                            dismissAgreementNotice()
+                            // 等 overlay 淡出後再捲到該 🤝 補救卡
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                pendingScrollTaskId = makeupId
+                            }
+                        },
+                        onDismiss: { dismissAgreementNotice() }
+                    )
                 }
             }
             .alert("儲存失敗", isPresented: Binding(
@@ -162,10 +216,24 @@ struct TodayView: View {
                     default: break
                     }
                 }
+                // 約定提示驗證鉤子：-screenshotAgreement=notice 直接呈現
+                // 當日約定的全螢幕扣星提示（不寫已提示帳本，可重複截圖）。
+                if args.contains(where: { $0.hasPrefix("-screenshotAgreement=notice") }) {
+                    forceAgreementNotice = true
+                    presentForcedAgreementNoticeIfNeeded()
+                }
                 #endif
-                // 進頁保底檢查：家長在別的畫面審完、或跨裝置 sync 已入庫時，
-                // 小孩切回今天頁就補放當日首播煙火。
+                // 進頁保底檢查（順序＝約定先講再慶祝）：先偵測「當日建立、
+                // 本機尚未提示過」的約定彈告知，再看是否補放當日首播煙火
+                // （約定提示顯示中 autoCelebrateIfNeeded 會讓路）。
+                presentAgreementNoticeIfNeeded()
                 autoCelebrateIfNeeded()
+            }
+            // 當日約定集合變化（家長剛記一筆／跨裝置 sync 進來／撤銷）→
+            // 檢查是否要彈扣星提示；撤銷的即時消失由 @Query 重發 body 承接。
+            .onChange(of: todaysAgreements.map(\.id)) { _, _ in
+                presentForcedAgreementNoticeIfNeeded()
+                presentAgreementNoticeIfNeeded()
             }
             // 任務狀態變化（@Query reactive）→ 今日「變成」全 approved 的當下
             // 自動放一次煙火。涵蓋：(a) 同機家長審完切回小孩端
@@ -344,6 +412,24 @@ struct TodayView: View {
         return "繼續加油，還剩 \(totalCount - completedCount) 個！"
     }
 
+    // MARK: - 今日約定卡（1.9）
+
+    /// 當日約定逐筆各一張（通常 1-2 筆）；隔日自動消失、撤銷即時消失。
+    /// 點卡＝切到「我的」tab 並捲至約定記錄區（token 由 MyProfileView 消費）。
+    @ViewBuilder
+    private var todayAgreementSection: some View {
+        if !todaysAgreements.isEmpty {
+            VStack(spacing: 12) {
+                ForEach(todaysAgreements, id: \.id) { record in
+                    TodayAgreementCard(record: record) {
+                        appState.scrollToAgreementsToken = UUID()
+                        appState.selectedChildTab = 2
+                    }
+                }
+            }
+        }
+    }
+
     private var taskListSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
@@ -364,13 +450,18 @@ struct TodayView: View {
                     .anchorPreference(key: TaskCardAnchorsKey.self, value: .bounds) {
                         [task.id: $0]
                     }
+                    // 捲動錨點：扣星提示 CTA「去做補救任務」的目的地
+                    .id(task.id)
                 }
             }
         }
     }
 
     private func submitTask(_ task: TaskInstance) {
-        guard task.status == .pending else { return }
+        // Makeup tasks (1.9) can be re-submitted after a rejection — the
+        // agreement stays open until the child earns the stars back.
+        let resubmittableMakeup = task.isMakeup && task.status == .rejected
+        guard task.status == .pending || resubmittableMakeup else { return }
         task.status = .submitted
         task.submittedAt = Date()
         task.updatedAt = Date()
@@ -407,12 +498,66 @@ struct TodayView: View {
     /// 每個小孩每天只自動放一次（UserDefaults 記當日日期防重複）；
     /// 手動點 100% 進度卡重播（replayCelebration)不受此限制。
     private func autoCelebrateIfNeeded() {
+        // 與扣星提示互斥：提示顯示中不搶戲（此時當日日期還沒寫入，
+        // 提示 dismiss 後補呼叫本函數，煙火只是順延不會消失）。
+        guard agreementNotice == nil else { return }
         guard allTasksDone, let childId = child?.id else { return }
         let key = "fireworksCelebratedDate-\(childId.uuidString)"
         let today = Self.celebrationDayFormatter.string(from: Date())
         guard UserDefaults.standard.string(forKey: key) != today else { return }
         UserDefaults.standard.set(today, forKey: key)
         showCelebration = true
+    }
+
+    // MARK: - 扣星提示（1.9 約定）
+
+    /// 偵測「當日建立、本機尚未提示過」的約定（active 或 redeemed 皆算 —
+    /// 已賺回但沒看過也要告知）→ 彈全螢幕 AgreementNoticeView。
+    /// 防重複＝UserDefaults 本機帳本（per child 單一 key、跨日重置 ids、
+    /// 不同步 — 比照煙火 fireworksCelebratedDate 慣例）。
+    /// 與煙火互斥：煙火放映中先不彈（煙火收場時補查）；反向由
+    /// autoCelebrateIfNeeded 讓路 — 同時滿足時永遠是約定先講。
+    private func presentAgreementNoticeIfNeeded() {
+        guard !showCelebration, agreementNotice == nil,
+              let childId = child?.id else { return }
+        let todays = todaysAgreements
+        guard !todays.isEmpty else { return }
+
+        let today = AgreementNoticeTracker.dayString()
+        let ledger = AgreementNoticeTracker.loadLedger(childId: childId)
+        let pendingIds = AgreementNoticeTracker.unnotifiedIds(
+            todaysRecordIds: todays.map(\.id), ledger: ledger, today: today
+        )
+        guard !pendingIds.isEmpty else { return }
+
+        // 彈出當下即標記（同煙火慣例：先記帳再放），app 中途被殺也不重複轟炸
+        AgreementNoticeTracker.save(
+            AgreementNoticeTracker.marking(ids: pendingIds, into: ledger, today: today),
+            childId: childId
+        )
+        let pendingSet = Set(pendingIds)
+        withAnimation(.easeOut(duration: 0.3)) {
+            agreementNotice = todays.filter { pendingSet.contains($0.id) }
+                .map(AgreementNoticeItem.init)
+        }
+    }
+
+    /// -screenshotAgreement=notice：@Query 資料到位後強制彈出當日全部約定
+    /// （不寫帳本、不受防重複限制，可重複截圖）。release build 恆為 no-op。
+    private func presentForcedAgreementNoticeIfNeeded() {
+        guard forceAgreementNotice, agreementNotice == nil else { return }
+        let todays = todaysAgreements
+        guard !todays.isEmpty else { return }
+        forceAgreementNotice = false
+        agreementNotice = todays.map(AgreementNoticeItem.init)
+    }
+
+    /// 收掉扣星提示，並補查被讓路的當日首播煙火（互斥順延的正向半邊）。
+    private func dismissAgreementNotice() {
+        withAnimation(.easeOut(duration: 0.25)) {
+            agreementNotice = nil
+        }
+        autoCelebrateIfNeeded()
     }
 
     /// 自動慶祝防重複用的「當日」簽名（per child 單一 key 存日期字串，
@@ -464,7 +609,8 @@ struct TaskCardView: View {
 
                 // Task info
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(task.taskTitle)
+                    // 補救任務（1.9 約定）帶 🤝 前綴，其餘外觀同一般任務卡。
+                    Text(task.isMakeup ? "🤝 \(task.taskTitle)" : task.taskTitle)
                         .font(.doodleDisplay(19))
                         .foregroundStyle(theme.ink)
                         .strikethrough(task.status == .approved)
@@ -552,12 +698,26 @@ struct TaskCardView: View {
                 .overlay(Circle().stroke(theme.ink, lineWidth: 3))
 
         case .rejected:
-            Image(systemName: "arrow.uturn.left")
-                .font(.system(size: 20, weight: .heavy))
-                .foregroundStyle(theme.ink)
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(theme.red))
-                .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+            if task.isMakeup {
+                // 補救任務被退回可直接重做（1.9）——按鈕重新提交。
+                Button(action: onComplete) {
+                    Image(systemName: "arrow.uturn.left")
+                        .font(.system(size: 20, weight: .heavy))
+                        .foregroundStyle(theme.ink)
+                        .frame(width: 48, height: 48)
+                        .background(Circle().fill(theme.red))
+                        .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+                        .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
+                }
+                .buttonStyle(.plain)
+            } else {
+                Image(systemName: "arrow.uturn.left")
+                    .font(.system(size: 20, weight: .heavy))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(theme.red))
+                    .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+            }
 
         case .partial:
             Image(systemName: "questionmark")

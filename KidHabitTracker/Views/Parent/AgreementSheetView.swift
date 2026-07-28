@@ -1,0 +1,675 @@
+import SwiftUI
+import SwiftData
+
+// MARK: - Agreement sheet (1.9 約定機制 — 家長端)
+//
+// Design source: agreement-page.html (ds/screens). The sheet is presented
+// from the dashboard's agreement card and is themed with the RECORDED
+// child's palette (the caller injects \.doodleTheme for that child), so
+// chip selection / scribble underline / CTA / makeup accents all follow the
+// kid's personal colors. Two tabs: 記約定 (new record) and 記錄 (history +
+// revoke). Style-aware throughout (doodle / classic via parentUIStyle).
+
+struct AgreementSheetView: View {
+    let child: UserProfile
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Query private var families: [Family]
+    @Query private var allProfiles: [UserProfile]
+
+    // MARK: Form state
+
+    /// 0 = 記約定, 1 = 記錄
+    @State private var tab = 0
+    @State private var selectedReason: String?
+    @State private var customReason = ""
+    @State private var useCustomReason = false
+    @FocusState private var customReasonFocused: Bool
+    @State private var starsToDeduct = 1
+    @State private var makeupEnabled = true
+    @State private var makeupTitle = "幫忙做家事"
+    @State private var makeupPoints = 1
+    /// Once the parent adjusts the earn-back stepper by hand it stops
+    /// following the deduction amount.
+    @State private var makeupPointsCustomized = false
+    @State private var saveError: String?
+
+    /// Reason chip templates (agreement-page.html).
+    private static let reasonTemplates = ["沒收拾玩具", "動手推人", "說謊", "賴皮拖延"]
+
+    /// The deduction warm accent from the design card (starval/neg color).
+    static let deductionWarm = Color(hex: "C77B3F")
+
+    private var family: Family? { families.first }
+
+    /// Stars still deductible today under the family cap (Int.max = no cap).
+    private var remainingAllowance: Int {
+        guard let family else { return .max }
+        return PointsService.remainingPenaltyAllowanceToday(for: family)
+    }
+
+    private var capLocked: Bool { remainingAllowance <= 0 }
+
+    private var maxDeductible: Int {
+        capLocked ? 0 : min(20, remainingAllowance)
+    }
+
+    private var finalReason: String {
+        useCustomReason ? customReason.trimmingCharacters(in: .whitespacesAndNewlines)
+                        : (selectedReason ?? "")
+    }
+
+    private var canRecord: Bool {
+        !finalReason.isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                DoodlePaperBackground()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        DoodleSegmentedPicker(
+                            options: [(0, "記約定"), (1, "約定記錄")],
+                            selection: $tab
+                        )
+                        if tab == 0 {
+                            newAgreementForm
+                        } else {
+                            AgreementHistoryView(child: child)
+                        }
+                    }
+                    .padding(20)
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .parentToolbarBackground()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    DoodleNavCircleButton(systemName: "xmark", accessibility: "關閉") {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("約定 🤝")
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
+                }
+            }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("確定", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
+            }
+            .onAppear {
+                // Cap already reached → the stepper opens locked at 0
+                // (recording the behaviour + assigning makeup stays allowed).
+                starsToDeduct = min(1, maxDeductible)
+                makeupPoints = max(1, starsToDeduct)
+            }
+        }
+    }
+
+    // MARK: - New agreement form
+
+    private var newAgreementForm: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            header
+            reasonCard
+            deductionCard
+            makeupCard
+            Button {
+                record()
+            } label: {
+                Text("記錄這個約定")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.doodle(.darkInk, fullWidth: true))
+            .disabled(!canRecord)
+            Text("\(child.name)會在「我的」頁看到這筆記錄和理由")
+                .parentFont(.doodleBody(12))
+                .parentInkSoft()
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("和\(child.name)的約定")
+                    .parentFont(.doodleDisplay(24))
+                    .parentInk()
+                    .scribbleUnderline(theme.gold)
+                Text("🤝")
+                    .font(.system(size: 22))
+            }
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    Text("目前 \(child.currentStars)")
+                        .parentFont(.doodleHandwrite(15))
+                        .parentInk()
+                    Image(systemName: "star.fill")
+                        .font(.footnote)
+                        .foregroundStyle(theme.gold)
+                }
+                if let family, family.dailyPenaltyCapEnabled {
+                    DoodlePill(
+                        label: "今日已扣 \(PointsService.todaysPenaltyTotal(for: family)) / \(family.dailyPenaltyCap)",
+                        fill: theme.paper,
+                        font: .doodleHandwrite(13)
+                    )
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private var reasonCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("為什麼呢？（必選）")
+                .parentFont(.doodleHandwrite(15))
+                .parentInk()
+            WrapChipsLayout(spacing: 8) {
+                ForEach(Self.reasonTemplates, id: \.self) { reason in
+                    reasonChip(reason)
+                }
+                customReasonChip
+            }
+            if useCustomReason {
+                TextField("寫下這次的約定原因…", text: $customReason)
+                    .focused($customReasonFocused)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
+                    .doodleFieldBox(fill: theme.paper)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.cream)
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        .padding(.bottom, DoodleTokens.shadowOffset.height)
+    }
+
+    private func reasonChip(_ reason: String) -> some View {
+        let selected = !useCustomReason && selectedReason == reason
+        return Button {
+            selectedReason = reason
+            useCustomReason = false
+            customReasonFocused = false
+        } label: {
+            DoodleStickerChip(
+                text: reason,
+                fill: selected ? theme.primary : theme.paper,
+                textColor: selected ? .white : theme.ink,
+                tilt: selected ? -1.5 : 0,
+                font: .doodleHandwrite(14)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// "＋ 自己寫" ghost chip (dashed border in doodle mode).
+    private var customReasonChip: some View {
+        Button {
+            useCustomReason = true
+            selectedReason = nil
+            customReasonFocused = true
+        } label: {
+            if parentStyle == .classic {
+                Text("＋ 自己寫")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(useCustomReason ? .white : .secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule().fill(useCustomReason ? theme.primary : ParentClassicColors.fieldFill)
+                    )
+            } else {
+                Text("＋ 自己寫")
+                    .font(.doodleHandwrite(14))
+                    .foregroundStyle(useCustomReason ? .white : theme.inkSoft)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(useCustomReason ? theme.primary : theme.paper.opacity(0.6))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(
+                                useCustomReason ? theme.ink : theme.inkSoft,
+                                style: StrokeStyle(lineWidth: 2, dash: useCustomReason ? [] : [4, 4])
+                            )
+                    )
+                    .rotationEffect(.degrees(useCustomReason ? -1.5 : 0))
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var deductionCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("扣幾顆星星")
+                .parentFont(.doodleHandwrite(15))
+                .parentInk()
+            HStack(spacing: 16) {
+                AgreementStepButton(systemName: "minus") {
+                    starsToDeduct = max(capLocked ? 0 : 1, starsToDeduct - 1)
+                    syncMakeupPoints()
+                }
+                .disabled(starsToDeduct <= (capLocked ? 0 : 1))
+                HStack(spacing: 6) {
+                    Text("−\(starsToDeduct)")
+                        .font(parentStyle == .classic ? .title.bold() : .doodleDisplay(28))
+                        .foregroundStyle(Self.deductionWarm)
+                    Image(systemName: "star.fill")
+                        .font(.title3)
+                        .foregroundStyle(theme.gold)
+                }
+                .frame(minWidth: 74)
+                AgreementStepButton(systemName: "plus") {
+                    starsToDeduct = min(maxDeductible, starsToDeduct + 1)
+                    syncMakeupPoints()
+                }
+                .disabled(starsToDeduct >= maxDeductible)
+                Spacer()
+            }
+            if capLocked {
+                Text("今天已達每日扣星上限，這筆約定不再扣星星（仍會記錄，也可以指派補救任務）")
+                    .parentFont(.doodleBody(12))
+                    .foregroundStyle(Self.deductionWarm)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("最多扣到 0 為止・每日上限可在設定調整")
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.paper)
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        .padding(.bottom, DoodleTokens.shadowOffset.height)
+    }
+
+    private var makeupCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: $makeupEnabled.animation(.easeInOut(duration: 0.15))) {
+                Text("🌱 給一個賺回來的機會")
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
+            }
+            .tint(theme.primary)
+            if makeupEnabled {
+                TextField("補救任務名稱", text: $makeupTitle)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
+                    .doodleFieldBox(fill: theme.paper)
+                HStack(spacing: 12) {
+                    Text("賺回")
+                        .parentFont(.doodleHandwrite(15))
+                        .parentInk()
+                    AgreementStepButton(systemName: "minus", size: 28) {
+                        makeupPoints = max(1, makeupPoints - 1)
+                        makeupPointsCustomized = true
+                    }
+                    .disabled(makeupPoints <= 1)
+                    HStack(spacing: 4) {
+                        Text("+\(makeupPoints)")
+                            .font(parentStyle == .classic ? .title3.bold() : .doodleDisplay(20))
+                            .parentInk()
+                        Image(systemName: "star.fill")
+                            .font(.footnote)
+                            .foregroundStyle(theme.gold)
+                    }
+                    .frame(minWidth: 52)
+                    AgreementStepButton(systemName: "plus", size: 28) {
+                        makeupPoints = min(20, makeupPoints + 1)
+                        makeupPointsCustomized = true
+                    }
+                    .disabled(makeupPoints >= 20)
+                    Spacer()
+                }
+                Text("完成「\(makeupTitle.isEmpty ? "補救任務" : makeupTitle)」並通過審核後賺回 +\(makeupPoints) ⭐")
+                    .parentFont(.doodleBody(12))
+                    .foregroundStyle(parentStyle == .classic ? Color.secondary : Color(hex: "3D5226"))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("這次不指派補救任務")
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.lime, tilt: 0.4, classicBackground: theme.lime.opacity(0.45))
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        .padding(.bottom, DoodleTokens.shadowOffset.height)
+    }
+
+    /// Earn-back follows the deduction amount until customized by hand.
+    private func syncMakeupPoints() {
+        if !makeupPointsCustomized {
+            makeupPoints = max(1, starsToDeduct)
+        }
+    }
+
+    // MARK: - Record action
+
+    private func record() {
+        guard canRecord, let family else { return }
+        // Re-clamp against the cap at commit time — another parent may have
+        // recorded an agreement while this sheet was open.
+        let requested = min(starsToDeduct, PointsService.remainingPenaltyAllowanceToday(for: family))
+        let actual = PointsService.applyPenalty(child: child, stars: max(0, requested))
+        let record = PenaltyRecord(child: child, reason: finalReason, stars: actual)
+        if makeupEnabled {
+            let title = makeupTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let instance = TaskInstance(
+                makeupFor: child,
+                title: title.isEmpty ? "補救任務" : title,
+                pointValue: makeupPoints,
+                date: Date().startOfDay
+            )
+            modelContext.insert(instance)
+            record.makeupInstanceId = instance.id
+            record.makeupTitle = instance.makeupTitle
+        }
+        modelContext.insert(record)
+        do {
+            try modelContext.save()
+        } catch {
+            saveError = error.localizedDescription
+            return
+        }
+        CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
+        dismiss()
+    }
+}
+
+// MARK: - History tab (記錄＋撤銷)
+
+/// The recorded child's agreement history. Long-press (context menu) a
+/// record to revoke it — confirmationDialog confirms, stars come back, the
+/// record is tombstoned + deleted, and an unfinished makeup task retires.
+struct AgreementHistoryView: View {
+    let child: UserProfile
+
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Query private var families: [Family]
+    @Query private var allProfiles: [UserProfile]
+
+    @State private var pendingRevokeId: UUID?
+    @State private var showRevokeConfirm = false
+
+    private var records: [PenaltyRecord] {
+        (child.penaltyRecords ?? []).sorted { $0.createdAt > $1.createdAt }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if records.isEmpty {
+                VStack(spacing: 10) {
+                    Text("還沒有任何約定記錄")
+                        .parentFont(.doodleHandwrite(16))
+                        .parentInk()
+                    Text("在「記約定」分頁記下第一筆吧")
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft()
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+                .doodleCardStyle(background: theme.cream)
+                .padding(.trailing, DoodleTokens.shadowOffset.width)
+                .padding(.bottom, DoodleTokens.shadowOffset.height)
+            } else {
+                Text("長按記錄可撤銷（星星會退回）")
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+                ForEach(records, id: \.id) { record in
+                    AgreementRecordCard(record: record, style: .parent)
+                        .padding(.trailing, DoodleTokens.shadowOffset.width)
+                        .padding(.bottom, DoodleTokens.shadowOffset.height)
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                pendingRevokeId = record.id
+                                showRevokeConfirm = true
+                            } label: {
+                                Label("撤銷這筆約定", systemImage: "arrow.uturn.backward")
+                            }
+                        }
+                }
+            }
+        }
+        .confirmationDialog(
+            "撤銷這筆約定？",
+            isPresented: $showRevokeConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("撤銷並退回星星", role: .destructive) {
+                revoke(id: pendingRevokeId)
+            }
+            Button("取消", role: .cancel) {
+                pendingRevokeId = nil
+            }
+        } message: {
+            Text("扣掉的星星會退回給\(child.name)，記錄將被刪除（其他裝置同步時也會一併移除）。")
+        }
+    }
+
+    private func revoke(id: UUID?) {
+        guard let id,
+              let record = (child.penaltyRecords ?? []).first(where: { $0.id == id }),
+              let family = families.first else { return }
+        // Refund the net deduction, then tombstone + delete so other devices
+        // apply the revoke instead of resurrecting the record.
+        _ = PointsService.revokePenalty(record: record, child: child)
+        family.appendTombstone(id: record.id, kind: .penalty)
+        // An unfinished makeup task loses its purpose: mark it expired
+        // (never hard-delete a TaskInstance — history is sacred, and the
+        // statusRank merge propagates the retirement to other devices).
+        if let mid = record.makeupInstanceId,
+           let instance = (child.makeupInstances ?? []).first(where: { $0.id == mid }),
+           instance.status == .pending || instance.status == .submitted || instance.status == .rejected {
+            instance.status = .expired
+            instance.updatedAt = Date()
+        }
+        modelContext.delete(record)
+        pendingRevokeId = nil
+        do {
+            try modelContext.save()
+        } catch {
+            print("[Agreement] revoke save failed: \(error)")
+            return
+        }
+        CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
+    }
+}
+
+// MARK: - Shared record card (parent history + child "我的" page)
+
+/// One agreement record card — the `.rec` element from agreement-page.html.
+/// `style: .parent` renders style-aware (doodle/classic); `.child` always
+/// renders the doodle face (child screens never see classic).
+struct AgreementRecordCard: View {
+    enum Style { case parent, child }
+
+    let record: PenaltyRecord
+    var style: Style = .child
+
+    @Environment(\.doodleTheme) private var theme
+
+    private var redeemed: Bool { record.statusEnum == .redeemed }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                text(record.reason, handwrite: 16)
+                Spacer()
+                HStack(spacing: 3) {
+                    Text("−\(record.stars)")
+                        .font(.doodleDisplay(18))
+                        .foregroundStyle(AgreementSheetView.deductionWarm)
+                    Image(systemName: "star.fill")
+                        .font(.footnote)
+                        .foregroundStyle(theme.gold)
+                }
+            }
+            text(timeLine, body: 12, soft: true)
+            if !redeemed, record.makeupInstanceId != nil {
+                HStack {
+                    text("做「\(record.makeupTitle)」賺回", body: 12, makeupInk: true)
+                    Spacer()
+                    text("+\(record.remainingStars) ⭐", handwrite: 14, makeupInk: true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(theme.lime))
+                .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.cream, cornerRadius: 16)
+        .opacity(redeemed ? 0.72 : 1)
+        .overlay(alignment: .topTrailing) {
+            if redeemed {
+                // 章樣式抽為共用元件（AgreementNoticeView.swift）—
+                // 今天頁的今日約定卡蓋同一顆章。
+                AgreementRedeemedStamp()
+                    .offset(x: 4, y: -10)
+            }
+        }
+    }
+
+    private var timeLine: String {
+        let base = "\(record.createdAt.relativeString) \(record.createdAt.timeString)"
+        if redeemed {
+            return "\(base)・補救完成，星星已加回"
+        }
+        return base
+    }
+
+    /// Text helper: parent style renders style-aware fonts, child style
+    /// keeps the doodle face unconditionally.
+    @ViewBuilder
+    private func text(
+        _ string: String,
+        handwrite: CGFloat? = nil,
+        body bodySize: CGFloat? = nil,
+        soft: Bool = false,
+        makeupInk: Bool = false
+    ) -> some View {
+        let font: Font = handwrite != nil ? .doodleHandwrite(handwrite!) : .doodleBody(bodySize ?? 14)
+        let color: Color = makeupInk ? Color(hex: "3D5226") : (soft ? theme.inkSoft : theme.ink)
+        if style == .parent {
+            Text(string)
+                .parentFont(handwrite != nil ? .doodleHandwrite(handwrite!) : .doodleBody(bodySize ?? 14))
+                .foregroundStyle(color)
+        } else {
+            Text(string)
+                .font(font)
+                .foregroundStyle(color)
+        }
+    }
+}
+
+// MARK: - Step button (stepper − / ＋)
+
+/// Square doodle step button (34pt, ink border, hard mini-shadow) — the
+/// `.stepbtn` element from the design card. Classic: tinted circle button.
+struct AgreementStepButton: View {
+    let systemName: String
+    var size: CGFloat = 34
+    var action: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            if parentStyle == .classic {
+                Image(systemName: systemName)
+                    .font(.system(size: size * 0.42, weight: .bold))
+                    .foregroundStyle(theme.primary)
+                    .frame(width: size, height: size)
+                    .background(Circle().fill(theme.primary.opacity(0.15)))
+            } else {
+                Image(systemName: systemName)
+                    .font(.system(size: size * 0.42, weight: .heavy))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: size, height: size)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(theme.paper)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(theme.ink, lineWidth: 2.5)
+                    )
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(theme.ink)
+                            .offset(x: 2, y: 2)
+                    )
+            }
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.35)
+    }
+}
+
+// MARK: - Wrapping chips layout
+
+/// Minimal flow layout for the reason chips — wraps to the next row when a
+/// chip would overflow the proposed width.
+struct WrapChipsLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxX: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            maxX = max(maxX, x - spacing)
+            rowHeight = max(rowHeight, size.height)
+        }
+        let width = maxWidth == .infinity ? maxX : maxWidth
+        return CGSize(width: width, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: .unspecified)
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}

@@ -50,6 +50,15 @@ final class UserProfile {
     @Relationship(deleteRule: .cascade, inverse: \GrowthRecord.child)
     var growthRecords: [GrowthRecord]? = nil
 
+    /// 1.9 agreement records (扣星＋補救). Optional array per CloudKit rules.
+    @Relationship(deleteRule: .cascade, inverse: \PenaltyRecord.child)
+    var penaltyRecords: [PenaltyRecord]? = nil
+
+    /// Standalone makeup TaskInstances (1.9) — instances with no assignment,
+    /// anchored directly on the child. Optional array per CloudKit rules.
+    @Relationship(deleteRule: .cascade, inverse: \TaskInstance.makeupChild)
+    var makeupInstances: [TaskInstance]? = nil
+
     init(family: Family, name: String, role: UserRole, avatarName: String, birthDate: Date? = nil) {
         self.id = UUID()
         self.family = family

@@ -215,6 +215,16 @@ final class ThemeManager {
     private static func storageKey(for ownerID: String) -> String {
         "doodlePalette.\(ownerID)"
     }
+
+    /// The palette a given profile has picked (without re-binding the
+    /// manager). Used by parent-side sheets that must render in the
+    /// RECORDED child's colors (1.9 agreement sheet) while the parent's
+    /// own palette stays active elsewhere.
+    static func storedPalette(forOwnerID ownerID: String) -> DoodlePalette {
+        let raw = UserDefaults.standard.string(forKey: storageKey(for: ownerID))
+            ?? DoodlePalette.pink.rawValue
+        return DoodlePalette(rawValue: raw) ?? .pink
+    }
 }
 
 // MARK: - Active-theme snapshot (for Color alias lookup outside Views)

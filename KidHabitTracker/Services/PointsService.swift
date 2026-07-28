@@ -144,6 +144,82 @@ struct PointsService {
         }
     }
 
+    // MARK: - 1.9 Agreement (約定) — penalty / redeem / revoke
+
+    /// Deducts stars for an agreement record. Floor is 0 — stars never go
+    /// negative (protective design: no "反正都沒了" giving-up spiral), and
+    /// `totalStarsEarned` is untouched so the level never regresses.
+    /// Returns the number of stars ACTUALLY deducted (may be less than
+    /// `stars` when the balance hits the floor).
+    @discardableResult
+    static func applyPenalty(child: UserProfile, stars: Int) -> Int {
+        guard stars > 0 else { return 0 }
+        let actual = min(stars, max(0, child.currentStars))
+        guard actual > 0 else { return 0 }
+        child.currentStars -= actual
+        child.updatedAt = Date()
+        child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
+        return actual
+    }
+
+    /// Earns back the stars of a completed+approved makeup task. Adds back
+    /// at most the record's remaining (un-redeemed) deduction — a makeup
+    /// task can never mint more stars than the agreement removed.
+    /// `totalStarsEarned` stays untouched (the give-back restores balance,
+    /// it is not new earning). Idempotent: an already-redeemed record
+    /// returns 0. Returns the stars actually given back.
+    @discardableResult
+    static func redeemPenalty(record: PenaltyRecord, child: UserProfile, makeupPointValue: Int) -> Int {
+        guard record.statusEnum == .active else { return 0 }
+        let giveBack = min(record.remainingStars, max(0, makeupPointValue))
+        if giveBack > 0 {
+            child.currentStars += giveBack
+            child.updatedAt = Date()
+            child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
+        }
+        record.redeemedStars += giveBack
+        record.statusEnum = .redeemed
+        record.updatedAt = Date()
+        return giveBack
+    }
+
+    /// Revokes (撤銷) an agreement record: refunds the NET deduction that is
+    /// still outstanding (actually-deducted stars minus anything already
+    /// earned back), so a revoke after redemption doesn't double-refund.
+    /// The caller is responsible for tombstoning + deleting the record and
+    /// removing its makeup instance. Returns the stars refunded.
+    @discardableResult
+    static func revokePenalty(record: PenaltyRecord, child: UserProfile) -> Int {
+        let refund = record.remainingStars
+        if refund > 0 {
+            child.currentStars += refund
+            child.updatedAt = Date()
+            child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
+        }
+        record.statusEnum = .revoked
+        record.updatedAt = Date()
+        return refund
+    }
+
+    /// Sum of stars deducted today across the WHOLE family — the value the
+    /// daily cap compares against. Counts what was actually deducted
+    /// (`stars`), including records later redeemed; revoked records are
+    /// deleted so they naturally drop out.
+    static func todaysPenaltyTotal(for family: Family) -> Int {
+        let today = Calendar.current.startOfDay(for: Date())
+        return (family.profiles ?? [])
+            .flatMap { $0.penaltyRecords ?? [] }
+            .filter { Calendar.current.isDate($0.createdAt, inSameDayAs: today) }
+            .reduce(0) { $0 + $1.stars }
+    }
+
+    /// Stars still deductible today under the family's cap.
+    /// Returns Int.max when the cap is disabled.
+    static func remainingPenaltyAllowanceToday(for family: Family) -> Int {
+        guard family.dailyPenaltyCapEnabled else { return .max }
+        return max(0, family.dailyPenaltyCap - todaysPenaltyTotal(for: family))
+    }
+
     /// Update streak after all daily tasks are approved.
     static func updateStreak(for child: UserProfile) {
         guard let streak = child.streakRecord else { return }

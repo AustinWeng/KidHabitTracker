@@ -16,6 +16,9 @@ struct DashboardView: View {
     @State private var screenshotPushGrowth = false
     #endif
 
+    /// Non-nil presents the agreement sheet for that child (1.9 約定).
+    @State private var agreementChild: UserProfile?
+
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }
     }
@@ -73,6 +76,9 @@ struct DashboardView: View {
                     // Growth tracking (S3.4.1)
                     growthCard
 
+                    // Agreements (1.9 約定機制)
+                    agreementCard
+
                     // Monthly history (with year+month picker)
                     monthlyHistoryCard
 
@@ -98,6 +104,21 @@ struct DashboardView: View {
                         .parentInk()
                 }
             }
+            // Agreement sheet (1.9): themed with the RECORDED child's palette
+            // so chips/CTA/makeup accents follow the kid's personal colors —
+            // the parent's own palette elsewhere is untouched.
+            .sheet(item: $agreementChild) { child in
+                AgreementSheetView(child: child)
+                    .environment(
+                        \.doodleTheme,
+                        DoodleTheme.forPalette(
+                            ThemeManager.storedPalette(forOwnerID: child.id.uuidString))
+                    )
+                    .environment(
+                        \.doodlePalette,
+                        ThemeManager.storedPalette(forOwnerID: child.id.uuidString)
+                    )
+            }
             #if DEBUG
             // S4 smoke-test hook (an extension of -screenshotMode):
             // launching with "-screenshotTab=growth" lands directly on
@@ -110,6 +131,13 @@ struct DashboardView: View {
                 if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
                    ProcessInfo.processInfo.arguments.contains("-screenshotTab=growth") {
                     screenshotPushGrowth = true
+                }
+                // 約定 sheet 驗證鉤子：-screenshotAgreement=sheet 直接打開
+                // 第一位小孩的約定 sheet（simctl 可截圖但不能點）。
+                if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-screenshotAgreement=sheet") }) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        agreementChild = children.first
+                    }
                 }
                 // Same family of hooks: "-screenshotScroll=bottom" scrolls to
                 // the last dashboard card so captures can verify the lower
@@ -310,6 +338,45 @@ struct DashboardView: View {
         }
     }
 
+    /// 1.9 約定機制 entry: one row per child (same pattern as the growth
+    /// card) opening the agreement sheet in that child's palette.
+    private var agreementCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                if parentStyle == .classic {
+                    Image(systemName: "hands.clap.fill")
+                        .font(.headline)
+                        .foregroundStyle(theme.primary)
+                } else {
+                    Text("🤝")
+                        .font(.system(size: 22))
+                        .rotationEffect(.degrees(-6))
+                }
+                Text("約定")
+                    .parentFont(.doodleTitle(18))
+                    .parentInk()
+                Spacer()
+            }
+            VStack(spacing: 10) {
+                ForEach(children, id: \.id) { child in
+                    Button {
+                        agreementChild = child
+                    } label: {
+                        AgreementDashboardRow(child: child)
+                    }
+                    .buttonStyle(.plain)
+                    if child.id != children.last?.id {
+                        growthRowDivider
+                    }
+                }
+            }
+        }
+        .padding()
+        .doodleCardStyle(background: theme.cream)
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        .padding(.bottom, DoodleTokens.shadowOffset.height)
+    }
+
     private var monthlyHistoryCard: some View {
         NavigationLink {
             MonthlySummaryView(childFilter: nil)
@@ -441,6 +508,61 @@ private struct GrowthDashDividerLine: Shape {
         p.move(to: CGPoint(x: 0, y: rect.midY))
         p.addLine(to: CGPoint(x: rect.width, y: rect.midY))
         return p
+    }
+}
+
+/// One child's line inside the dashboard agreement card (1.9): pending
+/// agreement count / redeemed summary, plus a chip when a makeup task is
+/// still open.
+private struct AgreementDashboardRow: View {
+    let child: UserProfile
+
+    @Environment(\.doodleTheme) private var theme
+
+    private var records: [PenaltyRecord] { child.penaltyRecords ?? [] }
+
+    private var activeRecords: [PenaltyRecord] {
+        records.filter { $0.statusEnum == .active }
+    }
+
+    private var pendingMakeupCount: Int {
+        activeRecords.filter { $0.makeupInstanceId != nil }.count
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            AvatarView(
+                name: child.name, iconName: child.avatarName,
+                size: 32, showLabel: false, imageData: child.avatarImageData
+            )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(child.name)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
+                Text(subtitle)
+                    .parentFont(.doodleBody(13))
+                    .parentInkSoft()
+            }
+            Spacer()
+            if pendingMakeupCount > 0 {
+                DoodleStickerChip(
+                    text: "補救中 \(pendingMakeupCount)",
+                    fill: theme.lime,
+                    textColor: theme.ink,
+                    tilt: -1.2,
+                    font: .doodleHandwrite(13)
+                )
+            }
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.bold))
+                .parentInkSoft(0.7)
+        }
+    }
+
+    private var subtitle: String {
+        if records.isEmpty { return "記錄一個新約定" }
+        if activeRecords.isEmpty { return "沒有進行中的約定" }
+        return "進行中的約定 \(activeRecords.count) 筆"
     }
 }
 
