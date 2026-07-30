@@ -37,7 +37,7 @@ struct RewardManagementView: View {
                             .doodleListRow()
                         }
                     } header: {
-                        DoodleSectionHeader(text: "待處理兌換請求")
+                        DoodleSectionHeader(text: String(localized: "待處理兌換請求"))
                     }
                 }
 
@@ -68,7 +68,7 @@ struct RewardManagementView: View {
                     }
                     .onMove(perform: moveRewards)
                 } header: {
-                    DoodleSectionHeader(text: "獎勵目錄")
+                    DoodleSectionHeader(text: String(localized: "獎勵目錄"))
                 }
             }
             .listStyle(.insetGrouped)
@@ -79,7 +79,7 @@ struct RewardManagementView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    DoodleNavCircleButton(systemName: "house.fill", accessibility: "回總覽") {
+                    DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
                         appState.selectedParentTab = 0
                     }
                 }
@@ -92,7 +92,7 @@ struct RewardManagementView: View {
                     EditButton()
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    DoodleNavCircleButton(systemName: "plus", accessibility: "新增獎勵") {
+                    DoodleNavCircleButton(systemName: "plus", accessibility: String(localized: "新增獎勵")) {
                         showCreateSheet = true
                     }
                 }
@@ -165,11 +165,11 @@ struct RewardManagementView: View {
         let titles = rewards
             .filter { ids.contains($0.id) }
             .map { $0.title }
-            .joined(separator: "、")
+            .joined(separator: String(localized: "、"))
         if titles.isEmpty {
-            return "將從獎勵目錄移除此獎勵，小孩將無法再兌換。"
+            return String(localized: "將從獎勵目錄移除此獎勵，小孩將無法再兌換。")
         }
-        return "將從獎勵目錄移除「\(titles)」，小孩將無法再兌換。"
+        return String(localized: "將從獎勵目錄移除「\(titles)」，小孩將無法再兌換。")
     }
 
     private func deleteRewards(ids: [UUID]) {
@@ -238,14 +238,14 @@ struct RedemptionRequestRow: View {
                 Button {
                     onDecision(false)
                 } label: {
-                    DoodleActionLabel(text: "拒絕", fill: theme.red)
+                    DoodleActionLabel(text: String(localized: "拒絕"), fill: theme.red)
                 }
                 .buttonStyle(.borderless)
 
                 Button {
                     onDecision(true)
                 } label: {
-                    DoodleActionLabel(text: "同意", fill: theme.green)
+                    DoodleActionLabel(text: String(localized: "同意"), fill: theme.green)
                 }
                 .buttonStyle(.borderless)
             }
@@ -344,7 +344,7 @@ struct RewardCreationView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: "取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("新增獎勵")
@@ -352,7 +352,7 @@ struct RewardCreationView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: "建立", fill: theme.gold) { createReward() }
+                    DoodleToolbarTextButton(text: String(localized: "建立"), fill: theme.gold) { createReward() }
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -412,13 +412,13 @@ private struct RewardFormFieldsCard: View {
     @Environment(\.doodleTheme) private var theme
 
     var body: some View {
-        DoodleFormCard(title: "獎勵資訊") {
+        DoodleFormCard(title: String(localized: "獎勵資訊")) {
             TextField("獎勵名稱", text: $title)
                 .parentFont(.doodleHandwrite(16))
                 .parentInk()
                 .doodleFieldBox(fill: theme.paper)
 
-            DoodleMenuPickerRow(label: "等級") {
+            DoodleMenuPickerRow(label: String(localized: "等級")) {
                 Picker("等級", selection: $tier) {
                     ForEach(RewardTier.allCases, id: \.self) { t in
                         Text(t.displayName).tag(t)
@@ -460,7 +460,7 @@ private struct RewardIconGridCard: View {
     @Environment(\.doodleTheme) private var theme
 
     var body: some View {
-        DoodleFormCard(title: "圖示", background: theme.paper) {
+        DoodleFormCard(title: String(localized: "圖示"), background: theme.paper) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 12) {
                 ForEach(iconChoices, id: \.self) { icon in
                     Button {
@@ -532,7 +532,7 @@ struct RewardEditView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: "取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("編輯獎勵")
@@ -540,7 +540,7 @@ struct RewardEditView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: "儲存", fill: theme.gold) { save() }
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) { save() }
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

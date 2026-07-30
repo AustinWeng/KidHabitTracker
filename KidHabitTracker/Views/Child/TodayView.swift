@@ -320,7 +320,7 @@ struct TodayView: View {
                 }
             }
         }
-        floatingLabel = FloatingLabel(id: UUID(), text: "+\(event.points) ⭐️ 待確認")
+        floatingLabel = FloatingLabel(id: UUID(), text: String(localized: "+\(event.points) ⭐️ 待確認"))
     }
 
     private var headerSection: some View {
@@ -381,7 +381,7 @@ struct TodayView: View {
                         .font(.doodleBody(14))
                         .foregroundStyle(Color.doodleInkSoft)
                     if completedCount == totalCount && totalCount > 0 {
-                        WigglyText(text: "全部完成！", font: .doodleScribble(22), color: Color.appSuccess)
+                        WigglyText(text: String(localized: "全部完成！"), font: .doodleScribble(22), color: Color.appSuccess)
                     }
                     if allTasksDone {
                         Text("點我再看煙火 🎆")
@@ -403,13 +403,13 @@ struct TodayView: View {
     }
 
     private var progressMessage: String {
-        if totalCount == 0 { return "今天沒有任務" }
-        if completedCount == totalCount { return "今天太棒了！" }
+        if totalCount == 0 { return String(localized: "今天沒有任務") }
+        if completedCount == totalCount { return String(localized: "今天太棒了！") }
         // 全部交卷、還在等家長檢查：溫和告知（取代誤導的「還剩 N 個」），
         // 也是提交最後一項當下的即時回饋（不彈窗、不放煙火）。
-        if allSubmitted { return "都交出去了！等家長檢查～" }
-        if completedCount == 0 { return "加油，開始做任務吧！" }
-        return "繼續加油，還剩 \(totalCount - completedCount) 個！"
+        if allSubmitted { return String(localized: "都交出去了！等家長檢查～") }
+        if completedCount == 0 { return String(localized: "加油，開始做任務吧！") }
+        return String(localized: "繼續加油，還剩 \(totalCount - completedCount) 個！")
     }
 
     // MARK: - 今日約定卡（1.9）
@@ -767,7 +767,7 @@ struct CelebrationView: View {
             DoodleCard(background: theme.paper, tilt: -2.5, shadowLarge: true) {
                 VStack(spacing: 14) {
                     MascotView(mood: .cheer, size: 96, accent: theme.yellow)
-                    WigglyText(text: "太棒了！", font: .doodleDisplay(36))
+                    WigglyText(text: String(localized: "太棒了！"), font: .doodleDisplay(36))
                     Text("全部任務都完成了！")
                         .font(.doodleHandwrite(18))
                         .foregroundStyle(theme.inkSoft)

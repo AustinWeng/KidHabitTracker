@@ -13,7 +13,7 @@ import SwiftUI
 /// low-stakes edit rather than full parent mode.
 struct ParentPINGateSheet: View {
     let family: Family
-    var subtitle: String = "這個動作需要家長同意，請輸入家長 PIN。"
+    var subtitle: String = String(localized: "這個動作需要家長同意，請輸入家長 PIN。")
     let onVerified: () -> Void
     @Environment(\.dismiss) private var dismiss
 

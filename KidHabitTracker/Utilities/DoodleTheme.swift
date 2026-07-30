@@ -8,10 +8,10 @@ enum DoodlePalette: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .pink:   return "粉紅"
-        case .blue:   return "粉藍"
-        case .green:  return "粉綠"
-        case .purple: return "粉紫"
+        case .pink:   return String(localized: "粉紅")
+        case .blue:   return String(localized: "粉藍")
+        case .green:  return String(localized: "粉綠")
+        case .purple: return String(localized: "粉紫")
         }
     }
 

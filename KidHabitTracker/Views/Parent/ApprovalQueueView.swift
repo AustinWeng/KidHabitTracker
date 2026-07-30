@@ -50,7 +50,7 @@ struct ApprovalQueueView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    DoodleNavCircleButton(systemName: "house.fill", accessibility: "回總覽") {
+                    DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
                         appState.selectedParentTab = 0
                     }
                 }
@@ -112,7 +112,7 @@ struct ApprovalQueueView: View {
                         .doodleListRow()
                     }
                 } header: {
-                    DoodleSectionHeader(text: "待審核")
+                    DoodleSectionHeader(text: String(localized: "待審核"))
                 }
             }
 
@@ -129,7 +129,7 @@ struct ApprovalQueueView: View {
                             .doodleListRow(vertical: 3)
                     }
                 } header: {
-                    DoodleSectionHeader(text: "本週已審核")
+                    DoodleSectionHeader(text: String(localized: "本週已審核"))
                 }
             }
         }
@@ -142,7 +142,7 @@ struct ApprovalQueueView: View {
             ZStack {
                 DoodlePaperBackground()
                 VStack(spacing: 16) {
-                    DoodleFormCard(title: "退回原因") {
+                    DoodleFormCard(title: String(localized: "退回原因")) {
                         TextField("告訴小朋友哪裡需要改進...", text: $rejectionReason)
                             .parentFont(.doodleHandwrite(16))
                             .parentInk()
@@ -159,7 +159,7 @@ struct ApprovalQueueView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: "取消") {
+                    DoodleToolbarTextButton(text: String(localized: "取消")) {
                         showRejectSheet = false
                         rejectionReason = ""
                     }
@@ -170,7 +170,7 @@ struct ApprovalQueueView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: "確定退回", fill: theme.red) {
+                    DoodleToolbarTextButton(text: String(localized: "確定退回"), fill: theme.red) {
                         if let task = rejectingTask {
                             rejectTask(task)
                         }
@@ -326,9 +326,9 @@ struct ReviewedTaskRow: View {
 
     private var statusLabel: String {
         switch task.status {
-        case .approved: return "通過"
-        case .rejected: return "退回"
-        case .partial: return "部分"
+        case .approved: return String(localized: "通過")
+        case .rejected: return String(localized: "退回")
+        case .partial: return String(localized: "部分")
         default: return ""
         }
     }
@@ -343,10 +343,11 @@ struct ReviewedTaskRow: View {
     }
 
     private func reviewLabel(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh-Hant_TW")
-        formatter.dateFormat = "M/d HH:mm"
-        return formatter.string(from: date)
+        // Locale-aware month/day + time (1.10): follows the user's locale
+        // and 12/24-hour preference instead of the old zh-locked "M/d HH:mm".
+        date.formatted(
+            .dateTime.month(.defaultDigits).day().hour().minute()
+        )
     }
 }
 
@@ -419,7 +420,7 @@ struct ApprovalRow: View {
                 Button {
                     onAction(.reject)
                 } label: {
-                    DoodleActionLabel(text: "退回", fill: theme.red)
+                    DoodleActionLabel(text: String(localized: "退回"), fill: theme.red)
                 }
                 .buttonStyle(.borderless)
 
@@ -427,7 +428,7 @@ struct ApprovalRow: View {
                     Button {
                         onAction(.partial)
                     } label: {
-                        DoodleActionLabel(text: "部分", fill: theme.orange)
+                        DoodleActionLabel(text: String(localized: "部分"), fill: theme.orange)
                     }
                     .buttonStyle(.borderless)
                 }
@@ -435,7 +436,7 @@ struct ApprovalRow: View {
                 Button {
                     onAction(.approve)
                 } label: {
-                    DoodleActionLabel(text: "通過", fill: theme.green)
+                    DoodleActionLabel(text: String(localized: "通過"), fill: theme.green)
                 }
                 .buttonStyle(.borderless)
             }

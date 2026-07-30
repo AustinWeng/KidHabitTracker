@@ -13,13 +13,16 @@ struct DataSeeder {
 
     /// Ensure a family has the default level ladder. Idempotent — safe to
     /// call on existing installs that predate the LevelDefinition feature.
+    /// 1.10: names are seeded through the String Catalog (localizedSeedTitle)
+    /// so a new family gets tier names in its own language; identity across
+    /// languages is the builtinKey, never the name.
     static func ensureLevelDefinitions(for family: Family, in context: ModelContext) {
         guard ((family.levelDefinitions ?? []).isEmpty) else { return }
         for entry in LevelDefinition.defaults {
             context.insert(LevelDefinition(
                 family: family,
                 order: entry.order,
-                name: entry.name,
+                name: localizedSeedTitle(entry.name),
                 requiredStars: entry.required,
                 iconName: entry.icon,
                 builtinKey: entry.key
@@ -27,19 +30,27 @@ struct DataSeeder {
         }
     }
 
+    /// Runs a catalog constant through the String Catalog at seed time (the
+    /// zh-Hant constant IS the key, so an untranslated key falls back to the
+    /// original). ONLY for seeding new rows — `backfillBuiltinKeys` must keep
+    /// matching on the raw 1.9-era constants and never localizes.
+    private static func localizedSeedTitle(_ zhHantKey: String) -> String {
+        String(localized: String.LocalizationValue(zhHantKey))
+    }
+
     /// Built-in templates auto-assigned to every new child (first-run seed
     /// and Settings "新增小孩"). Keys into `defaultTemplates`.
     static let defaultChildTaskKeys = ["brush_teeth", "tidy_room"]
 
     /// Seed initial data with user-provided child names and optional parent name.
-    static func seedInitialData(in context: ModelContext, childNames: [String], parentName: String = "家長") {
-        let family = Family(name: "我的家庭", parentPIN: "0000")
+    static func seedInitialData(in context: ModelContext, childNames: [String], parentName: String = String(localized: "家長")) {
+        let family = Family(name: String(localized: "我的家庭"), parentPIN: "0000")
         context.insert(family)
         ensureLevelDefinitions(for: family, in: context)
 
         let parent = UserProfile(
             family: family,
-            name: parentName.isEmpty ? "家長" : parentName,
+            name: parentName.isEmpty ? String(localized: "家長") : parentName,
             role: .parent,
             avatarName: "person.fill"
         )
@@ -87,8 +98,11 @@ struct DataSeeder {
 
     /// Built-in template catalog — single source of truth shared by first-run
     /// seeding, the Settings "restore defaults" action AND the 1.10 upgrade
-    /// backfill. `key` is the stable builtinKey (identity across languages);
-    /// `title` stays the zh-Hant constant for now (batch 0 — no extraction).
+    /// backfill. `key` is the stable builtinKey (identity across languages).
+    /// `title` MUST stay the raw zh-Hant constant forever: it doubles as the
+    /// String Catalog key (seed paths localize via localizedSeedTitle) AND as
+    /// the exact-match needle backfillBuiltinKeys uses to claim pre-1.10 rows
+    /// — localizing it here would break that claim pass.
     /// NEVER change a shipped key: it is the cross-device merge identity.
     static let defaultTemplates: [(key: String, title: String, icon: String, category: TaskCategory, difficulty: Difficulty)] = [
         // 課業
@@ -132,7 +146,7 @@ struct DataSeeder {
         for entry in defaultTemplates {
             let template = TaskTemplate(
                 family: family,
-                title: entry.title,
+                title: localizedSeedTitle(entry.title),
                 iconName: entry.icon,
                 category: entry.category,
                 difficulty: entry.difficulty,
@@ -146,7 +160,7 @@ struct DataSeeder {
         for entry in defaultRewards {
             let reward = Reward(
                 family: family,
-                title: entry.title,
+                title: localizedSeedTitle(entry.title),
                 iconName: entry.icon,
                 cost: entry.cost,
                 tier: entry.tier,
@@ -234,7 +248,7 @@ struct DataSeeder {
             } else {
                 let template = TaskTemplate(
                     family: family,
-                    title: entry.title,
+                    title: localizedSeedTitle(entry.title),
                     iconName: entry.icon,
                     category: entry.category,
                     difficulty: entry.difficulty,
@@ -263,7 +277,7 @@ struct DataSeeder {
             } else {
                 let reward = Reward(
                     family: family,
-                    title: entry.title,
+                    title: localizedSeedTitle(entry.title),
                     iconName: entry.icon,
                     cost: entry.cost,
                     tier: entry.tier,

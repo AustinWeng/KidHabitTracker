@@ -92,7 +92,7 @@ struct MyProfileView: View {
                 if let family = child?.family {
                     ParentPINGateSheet(
                         family: family,
-                        subtitle: "修改生日需要家長同意，請輸入家長 PIN。"
+                        subtitle: String(localized: "修改生日需要家長同意，請輸入家長 PIN。")
                     ) {
                         // Defer past the gate's dismissal animation so
                         // SwiftUI doesn't swallow the follow-up sheet.
@@ -262,19 +262,19 @@ struct MyProfileView: View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 StatCard(
-                    title: "目前星星",
+                    title: String(localized: "目前星星"),
                     value: "\(child?.currentStars ?? 0)",
                     icon: "star.fill",
                     color: .starGold
                 )
                 StatCard(
-                    title: "累積已獲得",
+                    title: String(localized: "累積已獲得"),
                     value: "\(child?.totalStarsEarned ?? 0)",
                     icon: "star.circle.fill",
                     color: .appSuccess
                 )
                 StatCard(
-                    title: "累積已兌換",
+                    title: String(localized: "累積已兌換"),
                     value: "\(totalStarsSpent)",
                     icon: "gift.fill",
                     color: .appPrimary
@@ -282,13 +282,13 @@ struct MyProfileView: View {
             }
             HStack(spacing: 12) {
                 StatCard(
-                    title: "連續天數",
+                    title: String(localized: "連續天數"),
                     value: "\(child?.streakRecord?.currentStreak ?? 0)",
                     icon: "flame.fill",
                     color: .appSecondary
                 )
                 StatCard(
-                    title: "最長紀錄",
+                    title: String(localized: "最長紀錄"),
                     value: "\(child?.streakRecord?.longestStreak ?? 0)",
                     icon: "trophy.fill",
                     color: .appPrimary
@@ -440,7 +440,9 @@ struct ChildAvatarPickerSheet: View {
                     Button {
                         requestPhotoPicker()
                     } label: {
-                        Label(pickedImageData != nil ? "更換照片" : "選擇照片",
+                        Label(pickedImageData != nil
+                              ? String(localized: "更換照片")
+                              : String(localized: "選擇照片"),
                               systemImage: "photo.on.rectangle.angled")
                     }
                     if pickedImageData != nil {
@@ -500,7 +502,7 @@ struct ChildAvatarPickerSheet: View {
                 if let family = child.family {
                     ParentPINGateSheet(
                         family: family,
-                        subtitle: "用相簿照片當頭像需要家長同意，請輸入家長 PIN。"
+                        subtitle: String(localized: "用相簿照片當頭像需要家長同意，請輸入家長 PIN。")
                     ) {
                         pinVerifiedThisSession = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -623,13 +625,11 @@ struct ChildBirthDateSheet: View {
                 }
                 if hasBirthDate {
                     Section {
-                        let components = Calendar.current.dateComponents([.year, .month], from: birthDate, to: Date())
-                        let years = max(components.year ?? 0, 0)
-                        let months = max(components.month ?? 0, 0)
                         HStack {
                             Text("現在")
                             Spacer()
-                            Text(years == 0 ? "\(months) 個月" : (months == 0 ? "\(years) 歲" : "\(years) 歲 \(months) 個月"))
+                            // Single source of truth for the age label (1.10)
+                            Text(UserProfile.ageYearsMonthsString(from: birthDate))
                                 .foregroundStyle(Color.appPrimary)
                                 .fontWeight(.medium)
                         }

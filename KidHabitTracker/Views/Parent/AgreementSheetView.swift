@@ -30,15 +30,24 @@ struct AgreementSheetView: View {
     @FocusState private var customReasonFocused: Bool
     @State private var starsToDeduct = 1
     @State private var makeupEnabled = true
-    @State private var makeupTitle = "幫忙做家事"
+    @State private var makeupTitle = String(localized: "幫忙做家事")
     @State private var makeupPoints = 1
     /// Once the parent adjusts the earn-back stepper by hand it stops
     /// following the deduction amount.
     @State private var makeupPointsCustomized = false
     @State private var saveError: String?
 
-    /// Reason chip templates (agreement-page.html).
-    private static let reasonTemplates = ["沒收拾玩具", "動手推人", "說謊", "賴皮拖延"]
+    /// Reason chip templates (agreement-page.html). Localized at display
+    /// time; the picked chip is snapshotted into PenaltyRecord.reason in the
+    /// current UI language (1.10 預期行為).
+    private static var reasonTemplates: [String] {
+        [
+            String(localized: "沒收拾玩具"),
+            String(localized: "動手推人"),
+            String(localized: "說謊"),
+            String(localized: "賴皮拖延")
+        ]
+    }
 
     /// The deduction warm accent from the design card (starval/neg color).
     static let deductionWarm = Color(hex: "C77B3F")
@@ -73,7 +82,10 @@ struct AgreementSheetView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         DoodleSegmentedPicker(
-                            options: [(0, "記約定"), (1, "約定記錄")],
+                            options: [
+                                (0, String(localized: "記約定")),
+                                (1, String(localized: "約定記錄"))
+                            ],
                             selection: $tab
                         )
                         if tab == 0 {
@@ -89,7 +101,7 @@ struct AgreementSheetView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleNavCircleButton(systemName: "xmark", accessibility: "關閉") {
+                    DoodleNavCircleButton(systemName: "xmark", accessibility: String(localized: "關閉")) {
                         dismiss()
                     }
                 }
@@ -160,7 +172,7 @@ struct AgreementSheetView: View {
                 }
                 if let family, family.dailyPenaltyCapEnabled {
                     DoodlePill(
-                        label: "今日已扣 \(PointsService.todaysPenaltyTotal(for: family)) / \(family.dailyPenaltyCap)",
+                        label: String(localized: "今日已扣 \(PointsService.todaysPenaltyTotal(for: family)) / \(family.dailyPenaltyCap)"),
                         fill: theme.paper,
                         font: .doodleHandwrite(13)
                     )
@@ -336,7 +348,7 @@ struct AgreementSheetView: View {
                     .disabled(makeupPoints >= 20)
                     Spacer()
                 }
-                Text("完成「\(makeupTitle.isEmpty ? "補救任務" : makeupTitle)」並通過審核後賺回 +\(makeupPoints) ⭐")
+                Text("完成「\(makeupTitle.isEmpty ? String(localized: "補救任務") : makeupTitle)」並通過審核後賺回 +\(makeupPoints) ⭐")
                     .parentFont(.doodleBody(12))
                     .foregroundStyle(parentStyle == .classic ? Color.secondary : Color(hex: "3D5226"))
                     .fixedSize(horizontal: false, vertical: true)
@@ -373,7 +385,7 @@ struct AgreementSheetView: View {
             let title = makeupTitle.trimmingCharacters(in: .whitespacesAndNewlines)
             let instance = TaskInstance(
                 makeupFor: child,
-                title: title.isEmpty ? "補救任務" : title,
+                title: title.isEmpty ? String(localized: "補救任務") : title,
                 pointValue: makeupPoints,
                 date: Date().startOfDay
             )
@@ -526,7 +538,7 @@ struct AgreementRecordCard: View {
             text(timeLine, body: 12, soft: true)
             if !redeemed, record.makeupInstanceId != nil {
                 HStack {
-                    text("做「\(record.makeupTitle)」賺回", body: 12, makeupInk: true)
+                    text(String(localized: "做「\(record.makeupTitle)」賺回"), body: 12, makeupInk: true)
                     Spacer()
                     text("+\(record.remainingStars) ⭐", handwrite: 14, makeupInk: true)
                 }
@@ -553,7 +565,7 @@ struct AgreementRecordCard: View {
     private var timeLine: String {
         let base = "\(record.createdAt.relativeString) \(record.createdAt.timeString)"
         if redeemed {
-            return "\(base)・補救完成，星星已加回"
+            return String(localized: "\(base)・補救完成，星星已加回")
         }
         return base
     }

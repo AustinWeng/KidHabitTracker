@@ -60,8 +60,8 @@ final class TaskInstance {
     }
 
     var taskTitle: String {
-        if isMakeup { return makeupTitle.isEmpty ? "補救任務" : makeupTitle }
-        return assignment?.template?.title ?? "未知任務"
+        if isMakeup { return makeupTitle.isEmpty ? String(localized: "補救任務") : makeupTitle }
+        return assignment?.template?.title ?? String(localized: "未知任務")
     }
 
     var taskIcon: String {
@@ -86,7 +86,7 @@ final class TaskInstance {
     }
 
     var childName: String {
-        owningChild?.name ?? "未知"
+        owningChild?.name ?? String(localized: "未知")
     }
 
     var childAvatar: String {

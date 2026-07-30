@@ -34,8 +34,10 @@ final class LevelDefinition {
 
     /// Default ladder used on first-run seeding and as a fallback when a
     /// family has no levels yet (e.g. installs from before this feature).
-    /// `key` is the stable builtinKey; `name` stays the zh-Hant constant for
-    /// now (batch 0 adds keys only — no string extraction yet).
+    /// `key` is the stable builtinKey. `name` MUST stay the raw zh-Hant
+    /// constant: it doubles as the String Catalog key (seed/display paths
+    /// localize on use) AND as the exact-match needle for
+    /// DataSeeder.backfillBuiltinKeys — never localize it here.
     static let defaults: [(key: String, order: Int, name: String, required: Int, icon: String)] = [
         ("seed_1", 0, "小種子", 0, "leaf"),
         ("sprout_2", 1, "小幼苗", 50, "leaf.fill"),

@@ -18,7 +18,11 @@ struct WeekdayPickerView: View {
     /// handwritten face.
     @Environment(\.parentUIStyle) private var parentStyle
 
-    private static let dayNames = ["日", "一", "二", "三", "四", "五", "六"]
+    /// Locale-aware chip faces (was a hardcoded zh array). Index 0 = Sunday,
+    /// matching the RecurrenceRule 1=Sun…7=Sat convention — callers index
+    /// with `day - 1`. Computed so a language change is picked up on the
+    /// next render.
+    private static var dayNames: [String] { Calendar.current.veryShortWeekdaySymbols }
 
     /// Canonical day sets — forwarded from `RecurrenceRule`, the single
     /// source of truth (S2.2.8), so the picker's shortcut chips and the
@@ -36,9 +40,9 @@ struct WeekdayPickerView: View {
             }
 
             HStack(spacing: 8) {
-                shortcutChip("每天", days: Self.everydayDays)
-                shortcutChip("平日", days: Self.weekdayDays)
-                shortcutChip("週末", days: Self.weekendDays)
+                shortcutChip(String(localized: "每天"), days: Self.everydayDays)
+                shortcutChip(String(localized: "平日"), days: Self.weekdayDays)
+                shortcutChip(String(localized: "週末"), days: Self.weekendDays)
             }
 
             if selectedDays.isEmpty {

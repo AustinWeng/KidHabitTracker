@@ -70,7 +70,7 @@ struct TaskManagementView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    DoodleNavCircleButton(systemName: "house.fill", accessibility: "回總覽") {
+                    DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
                         appState.selectedParentTab = 0
                     }
                 }
@@ -80,7 +80,7 @@ struct TaskManagementView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    DoodleNavCircleButton(systemName: "plus", accessibility: "新增任務") {
+                    DoodleNavCircleButton(systemName: "plus", accessibility: String(localized: "新增任務")) {
                         showCreateSheet = true
                     }
                 }
@@ -117,11 +117,11 @@ struct TaskManagementView: View {
         let titles = (pending.child.assignments ?? [])
             .filter { pending.assignmentIds.contains($0.id) }
             .compactMap { $0.template?.title }
-            .joined(separator: "、")
+            .joined(separator: String(localized: "、"))
         if titles.isEmpty {
-            return "將移除 \(pending.child.name) 的這項任務。"
+            return String(localized: "將移除 \(pending.child.name) 的這項任務。")
         }
-        return "將移除 \(pending.child.name) 的「\(titles)」任務。"
+        return String(localized: "將移除 \(pending.child.name) 的「\(titles)」任務。")
     }
 
     private func deleteAssignments(for child: UserProfile, ids: [UUID]) {
@@ -236,7 +236,7 @@ struct TaskCreationView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: "取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("新增任務")
@@ -247,7 +247,7 @@ struct TaskCreationView: View {
                     if useExistingTemplate { EditButton() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: "建立", fill: theme.gold) { createTask() }
+                    DoodleToolbarTextButton(text: String(localized: "建立"), fill: theme.gold) { createTask() }
                         .disabled(!canCreate)
                 }
             }
@@ -290,15 +290,18 @@ struct TaskCreationView: View {
             }
         ).count
         if childCount == 0 {
-            return "此範本目前沒有指派給任何小孩，刪除後不再出現在範本清單。"
+            return String(localized: "此範本目前沒有指派給任何小孩，刪除後不再出現在範本清單。")
         }
-        return "將同時移除 \(childCount) 位小孩的這項任務與今日尚未完成的紀錄。"
+        return String(localized: "將同時移除 \(childCount) 位小孩的這項任務與今日尚未完成的紀錄。")
     }
 
     private var modeSection: some View {
         Section {
             DoodleSegmentedPicker(
-                options: [(true, "選用範本"), (false, "自訂任務")],
+                options: [
+                    (true, String(localized: "選用範本")),
+                    (false, String(localized: "自訂任務"))
+                ],
                 selection: $useExistingTemplate
             )
             .doodleListRow()
@@ -341,7 +344,7 @@ struct TaskCreationView: View {
             }
             .onMove(perform: moveTemplates)
         } header: {
-            DoodleSectionHeader(text: "選擇範本")
+            DoodleSectionHeader(text: String(localized: "選擇範本"))
         }
     }
 
@@ -395,19 +398,19 @@ struct TaskCreationView: View {
 
     private var customTaskSection: some View {
         Section {
-            DoodleFormCard(title: "任務資訊") {
+            DoodleFormCard(title: String(localized: "任務資訊")) {
                 TextField("任務名稱", text: $title)
                     .parentFont(.doodleHandwrite(16))
                     .parentInk()
                     .doodleFieldBox(fill: theme.paper)
-                DoodleMenuPickerRow(label: "類別") {
+                DoodleMenuPickerRow(label: String(localized: "類別")) {
                     Picker("類別", selection: $selectedCategory) {
                         ForEach(TaskCategory.allCases, id: \.self) { cat in
                             Text(cat.displayName).tag(cat)
                         }
                     }
                 }
-                DoodleMenuPickerRow(label: "難度") {
+                DoodleMenuPickerRow(label: String(localized: "難度")) {
                     Picker("難度", selection: $selectedDifficulty) {
                         ForEach(Difficulty.allCases, id: \.self) { diff in
                             Text("\(diff.displayName) (\(diff.pointValue)星)").tag(diff)
@@ -421,8 +424,8 @@ struct TaskCreationView: View {
 
     private var assignmentSection: some View {
         Section {
-            DoodleFormCard(title: "指派設定", background: theme.paper) {
-                DoodleMenuPickerRow(label: "指派給") {
+            DoodleFormCard(title: String(localized: "指派設定"), background: theme.paper) {
+                DoodleMenuPickerRow(label: String(localized: "指派給")) {
                     Picker("指派給", selection: $selectedChild) {
                         Text("請選擇").tag(nil as UserProfile?)
                         ForEach(children, id: \.id) { child in
@@ -436,7 +439,7 @@ struct TaskCreationView: View {
                         .parentFont(.doodleHandwrite(16))
                         .parentInk()
                     DoodleSegmentedPicker(
-                        options: ScheduleType.allCases.map { ($0, $0.rawValue) },
+                        options: ScheduleType.allCases.map { ($0, $0.displayName) },
                         selection: $scheduleType
                     )
                 }
@@ -508,11 +511,25 @@ struct TaskCreationView: View {
 // MARK: - Schedule picker state helper (shared by Create & Edit sheets)
 
 enum ScheduleType: String, CaseIterable {
-    case daily    = "每天"
-    case weekdays = "平日"
-    case weekends = "週末"
-    case custom   = "自訂"
-    case once     = "單次"
+    case daily
+    case weekdays
+    case weekends
+    case custom
+    case once
+
+    /// UI label (1.10): the enum used to carry Chinese rawValues that the
+    /// pickers displayed directly. Nothing ever persisted the rawValue (the
+    /// stored form is RecurrenceRule), so the cases are now plain English
+    /// identifiers and the display string is localized here.
+    var displayName: String {
+        switch self {
+        case .daily:    return String(localized: "每天")
+        case .weekdays: return String(localized: "平日")
+        case .weekends: return String(localized: "週末")
+        case .custom:   return String(localized: "自訂")
+        case .once:     return String(localized: "單次")
+        }
+    }
 
     /// Build the rule to persist. 平日/週末 are stored as their canonical
     /// custom day sets (the enum's .weekdays/.weekends cases are legacy,
@@ -587,7 +604,7 @@ struct EditAssignmentView: View {
         NavigationStack {
             Form {
                 Section {
-                    DoodleFormCard(title: "難度") {
+                    DoodleFormCard(title: String(localized: "難度")) {
                         DoodleSegmentedPicker(
                             options: Difficulty.allCases.map { ($0, $0.displayName) },
                             selection: $selectedDifficulty
@@ -601,9 +618,9 @@ struct EditAssignmentView: View {
                 }
 
                 Section {
-                    DoodleFormCard(title: "排程", background: theme.paper) {
+                    DoodleFormCard(title: String(localized: "排程"), background: theme.paper) {
                         DoodleSegmentedPicker(
-                            options: ScheduleType.allCases.map { ($0, $0.rawValue) },
+                            options: ScheduleType.allCases.map { ($0, $0.displayName) },
                             selection: $scheduleType
                         )
 
@@ -623,21 +640,21 @@ struct EditAssignmentView: View {
             }
             .scrollContentBackground(.hidden)
             .background { DoodlePaperBackground() }
-            .navigationTitle(assignment.template?.title ?? "編輯任務")
+            .navigationTitle(assignment.template?.title ?? String(localized: "編輯任務"))
             .navigationBarTitleDisplayMode(.inline)
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: "取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
-                    Text(assignment.template?.title ?? "編輯任務")
+                    Text(assignment.template?.title ?? String(localized: "編輯任務"))
                         .parentFont(.doodleTitle(18))
                         .parentInk()
                         .lineLimit(1)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: "儲存", fill: theme.gold) { save() }
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) { save() }
                         .disabled(scheduleType == .custom && customDays.isEmpty)
                 }
             }
@@ -795,7 +812,7 @@ struct TaskTemplateEditView: View {
         NavigationStack {
             Form {
                 Section {
-                    DoodleFormCard(title: "任務資訊") {
+                    DoodleFormCard(title: String(localized: "任務資訊")) {
                         TextField("任務名稱", text: $title)
                             .parentFont(.doodleHandwrite(16))
                             .parentInk()
@@ -804,14 +821,14 @@ struct TaskTemplateEditView: View {
                             .parentFont(.doodleHandwrite(16))
                             .parentInk()
                             .doodleFieldBox(fill: theme.paper)
-                        DoodleMenuPickerRow(label: "類別") {
+                        DoodleMenuPickerRow(label: String(localized: "類別")) {
                             Picker("類別", selection: $selectedCategory) {
                                 ForEach(TaskCategory.allCases, id: \.self) { cat in
                                     Text(cat.displayName).tag(cat)
                                 }
                             }
                         }
-                        DoodleMenuPickerRow(label: "難度") {
+                        DoodleMenuPickerRow(label: String(localized: "難度")) {
                             Picker("難度", selection: $selectedDifficulty) {
                                 ForEach(Difficulty.allCases, id: \.self) { diff in
                                     Text("\(diff.displayName) (\(diff.pointValue)星)").tag(diff)
@@ -829,7 +846,7 @@ struct TaskTemplateEditView: View {
                 }
 
                 Section {
-                    DoodleFormCard(title: "圖示", background: theme.paper) {
+                    DoodleFormCard(title: String(localized: "圖示"), background: theme.paper) {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 12) {
                             ForEach(iconChoices, id: \.self) { icon in
                                 Button {
@@ -851,7 +868,7 @@ struct TaskTemplateEditView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: "取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("編輯範本")
@@ -859,7 +876,7 @@ struct TaskTemplateEditView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: "儲存", fill: theme.gold) { save() }
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) { save() }
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

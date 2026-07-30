@@ -35,8 +35,8 @@ enum ParentUIStyle: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .doodle:  return "手繪塗鴉"
-        case .classic: return "經典簡約"
+        case .doodle:  return String(localized: "手繪塗鴉")
+        case .classic: return String(localized: "經典簡約")
         }
     }
 
@@ -49,8 +49,8 @@ enum ParentUIStyle: String, CaseIterable, Identifiable {
 
     var caption: String {
         switch self {
-        case .doodle:  return "格線紙與手寫感"
-        case .classic: return "原生 iOS 樣式"
+        case .doodle:  return String(localized: "格線紙與手寫感")
+        case .classic: return String(localized: "原生 iOS 樣式")
         }
     }
 }

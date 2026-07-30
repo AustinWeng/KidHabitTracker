@@ -98,9 +98,47 @@ final class RecurrenceRuleTests: XCTestCase {
         XCTAssertEqual(WeekdayPickerView.weekendDays, RecurrenceRule.weekendDaySet)
 
         // displayName recognizes the canonical sets emitted by the picker.
-        XCTAssertEqual(RecurrenceRule.custom(Array(RecurrenceRule.everydayDaySet)).displayName, "每天")
-        XCTAssertEqual(RecurrenceRule.custom(Array(RecurrenceRule.weekdayDaySet)).displayName, "平日")
-        XCTAssertEqual(RecurrenceRule.custom(Array(RecurrenceRule.weekendDaySet)).displayName, "週末")
-        XCTAssertEqual(RecurrenceRule.custom([2, 4]).displayName, "每週一、三")
+        // 1.10: labels go through the String Catalog, so assert structurally
+        // (canonical custom sets collapse onto the fixed cases' labels) —
+        // this holds in ANY app language, unlike a hardcoded zh literal.
+        XCTAssertEqual(RecurrenceRule.custom(Array(RecurrenceRule.everydayDaySet)).displayName,
+                       RecurrenceRule.daily.displayName)
+        XCTAssertEqual(RecurrenceRule.custom(Array(RecurrenceRule.weekdayDaySet)).displayName,
+                       RecurrenceRule.weekdays.displayName)
+        XCTAssertEqual(RecurrenceRule.custom(Array(RecurrenceRule.weekendDaySet)).displayName,
+                       RecurrenceRule.weekends.displayName)
+        // Non-canonical sets render as the "每週…" list — the displayName
+        // must embed the locale-aware weekday list for the current locale.
+        XCTAssertTrue(
+            RecurrenceRule.custom([2, 4]).displayName
+                .contains(RecurrenceRule.weekdayListLabel(for: [2, 4]))
+        )
+    }
+
+    // MARK: Locale-aware weekday list (1.10 — replaces the hardcoded zh array)
+
+    func testWeekdayListLabelPerLocale() {
+        let cal = Calendar(identifier: .gregorian)
+        // zh-Hant: veryShort symbols 日一二三四五六, narrow list joins 一/三
+        // with the ICU zh pattern ("和" for a two-item list).
+        XCTAssertEqual(
+            RecurrenceRule.weekdayListLabel(for: [2, 4], calendar: cal, locale: Locale(identifier: "zh_TW")),
+            "一和三"
+        )
+        // Days are sorted regardless of input order, Sunday(1) sorts first.
+        XCTAssertEqual(
+            RecurrenceRule.weekdayListLabel(for: [7, 1], calendar: cal, locale: Locale(identifier: "zh_TW")),
+            "日和六"
+        )
+        // ja: 月/水 joined with the Japanese narrow pattern (、).
+        XCTAssertEqual(
+            RecurrenceRule.weekdayListLabel(for: [2, 4], calendar: cal, locale: Locale(identifier: "ja_JP")),
+            "月、水"
+        )
+        // en: veryShort single-letter symbols with the narrow comma pattern.
+        XCTAssertEqual(
+            RecurrenceRule.weekdayListLabel(for: [2, 4], calendar: cal, locale: Locale(identifier: "en_US")),
+            "M, W"
+        )
     }
 }

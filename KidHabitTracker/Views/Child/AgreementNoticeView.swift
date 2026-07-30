@@ -103,7 +103,9 @@ struct AgreementNoticeView: View {
         VStack(spacing: 14) {
             MascotView(mood: .thinking, size: 64)
 
-            Text(items.count > 1 ? "今天有 \(items.count) 個約定" : "和爸媽有個約定")
+            Text(items.count > 1
+                 ? String(localized: "今天有 \(items.count) 個約定")
+                 : String(localized: "和爸媽有個約定"))
                 .font(.doodleDisplay(24))
                 .foregroundStyle(theme.ink)
 

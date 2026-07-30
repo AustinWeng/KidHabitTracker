@@ -107,7 +107,7 @@ struct KidHabitTrackerApp: App {
         let cloudKitSkippedReason = "Running on simulator (CloudKit disabled for stability)."
         #else
         let cloudKitMode: ModelConfiguration.CloudKitDatabase = iCloudEnabled ? .automatic : .none
-        let cloudKitSkippedReason: String? = iCloudEnabled ? nil : "iCloud 同步在設定中已被關閉。"
+        let cloudKitSkippedReason: String? = iCloudEnabled ? nil : String(localized: "iCloud 同步在設定中已被關閉。")
         #endif
 
         let primary = ModelConfiguration(
@@ -126,11 +126,11 @@ struct KidHabitTrackerApp: App {
             let modeDescription = String(describing: cloudKitMode)
             let status: String
             if modeDescription.contains("automatic") {
-                status = "CloudKit 已啟用 (.automatic)"
+                status = String(localized: "CloudKit 已啟用 (.automatic)")
             } else if modeDescription.contains("none") {
-                status = "CloudKit 未啟用: \(cloudKitSkippedReason ?? "未知原因")"
+                status = String(localized: "CloudKit 未啟用: \(cloudKitSkippedReason ?? String(localized: "未知原因"))")
             } else {
-                status = "CloudKit 模式: \(modeDescription)"
+                status = String(localized: "CloudKit 模式: \(modeDescription)")
             }
             UserDefaults.standard.set(status, forKey: Self.cloudKitStatusKey)
             UserDefaults.standard.removeObject(forKey: Self.cloudKitInitErrorKey)
@@ -155,7 +155,7 @@ struct KidHabitTrackerApp: App {
             details.append("userInfo: \(nsError.userInfo)")
             let fullError = details.joined(separator: "\n")
             UserDefaults.standard.set(
-                "CloudKit 初始化失敗，已切回本機模式",
+                String(localized: "CloudKit 初始化失敗，已切回本機模式"),
                 forKey: Self.cloudKitStatusKey
             )
             UserDefaults.standard.set(fullError, forKey: Self.cloudKitInitErrorKey)

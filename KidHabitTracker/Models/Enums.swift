@@ -14,8 +14,8 @@ enum Gender: String, Codable, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .male: return "男生"
-        case .female: return "女生"
+        case .male: return String(localized: "男生")
+        case .female: return String(localized: "女生")
         }
     }
 }
@@ -29,11 +29,11 @@ enum TaskCategory: String, Codable, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .academics: return "課業"
-        case .chores: return "家事"
-        case .hygiene: return "衛生"
-        case .exercise: return "運動"
-        case .character: return "品格"
+        case .academics: return String(localized: "課業")
+        case .chores: return String(localized: "家事")
+        case .hygiene: return String(localized: "衛生")
+        case .exercise: return String(localized: "運動")
+        case .character: return String(localized: "品格")
         }
     }
 
@@ -65,9 +65,9 @@ enum Difficulty: String, Codable, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .easy: return "簡單"
-        case .medium: return "普通"
-        case .hard: return "困難"
+        case .easy: return String(localized: "簡單")
+        case .medium: return String(localized: "普通")
+        case .hard: return String(localized: "困難")
         }
     }
 
@@ -111,10 +111,10 @@ enum RewardTier: String, Codable, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .small: return "小獎勵"
-        case .medium: return "中獎勵"
-        case .large: return "大獎勵"
-        case .epic: return "超級大獎"
+        case .small: return String(localized: "小獎勵")
+        case .medium: return String(localized: "中獎勵")
+        case .large: return String(localized: "大獎勵")
+        case .epic: return String(localized: "超級大獎")
         }
     }
 
@@ -161,26 +161,41 @@ enum RecurrenceRule: Equatable, Hashable {
 
     var displayName: String {
         switch self {
-        case .daily: return "每天"
-        case .weekdays: return "平日"
-        case .weekends: return "週末"
+        case .daily: return String(localized: "每天")
+        case .weekdays: return String(localized: "平日")
+        case .weekends: return String(localized: "週末")
         case .custom(let days):
             // Recognize the canonical sets the weekday picker emits so the
             // list shows "平日" instead of the verbose "每週一、二、三、四、五".
             let daySet = Set(days)
-            if daySet == Self.everydayDaySet { return "每天" }
-            if daySet == Self.weekdayDaySet { return "平日" }
-            if daySet == Self.weekendDaySet { return "週末" }
-            let dayNames = ["日", "一", "二", "三", "四", "五", "六"]
-            let selected = days.sorted().map { dayNames[$0 - 1] }.joined(separator: "、")
-            return "每週\(selected)"
+            if daySet == Self.everydayDaySet { return String(localized: "每天") }
+            if daySet == Self.weekdayDaySet { return String(localized: "平日") }
+            if daySet == Self.weekendDaySet { return String(localized: "週末") }
+            return String(localized: "每週\(Self.weekdayListLabel(for: days))")
         case .once(let date):
-            let formatter = DateFormatter()
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .none
-            formatter.locale = Locale(identifier: "zh_TW")
-            return formatter.string(from: date)
+            // Locale-aware (was hardcoded zh_TW dateStyle .medium — same
+            // rendering for zh-Hant, natural formats everywhere else).
+            return date.formatted(date: .abbreviated, time: .omitted)
         }
+    }
+
+    /// Locale-aware weekday list for the "每週…" label, e.g. zh "一和三",
+    /// en "M, W", ja "月、水". Symbols come from the calendar (index 0 =
+    /// Sunday — matches this enum's 1=Sun…7=Sat convention) and are joined
+    /// with the locale's narrow list pattern. Calendar/locale are injectable
+    /// so unit tests can pin zh_TW deterministically.
+    static func weekdayListLabel(
+        for days: [Int],
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        var cal = calendar
+        cal.locale = locale
+        let symbols = cal.veryShortWeekdaySymbols
+        let names = days.sorted().compactMap { day in
+            symbols.indices.contains(day - 1) ? symbols[day - 1] : nil
+        }
+        return names.formatted(.list(type: .and, width: .narrow).locale(locale))
     }
 
     func includesDay(_ weekday: Int) -> Bool {

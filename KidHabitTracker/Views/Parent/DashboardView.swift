@@ -94,7 +94,7 @@ struct DashboardView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    DoodleNavCircleButton(systemName: "arrow.left", accessibility: "離開家長模式") {
+                    DoodleNavCircleButton(systemName: "arrow.left", accessibility: String(localized: "離開家長模式")) {
                         appState.logout()
                     }
                 }
@@ -161,8 +161,8 @@ struct DashboardView: View {
         } label: {
             bannerContent(
                 icon: "icloud.slash.fill",
-                title: "iCloud 同步未啟用",
-                subtitle: "資料目前僅存在本機——點我看原因",
+                title: String(localized: "iCloud 同步未啟用"),
+                subtitle: String(localized: "資料目前僅存在本機——點我看原因"),
                 tint: theme.red
             )
         }
@@ -175,8 +175,8 @@ struct DashboardView: View {
         } label: {
             bannerContent(
                 icon: "bell.badge.fill",
-                title: "\(pendingApprovals.count) 個任務等待審核",
-                subtitle: "點擊前往審核頁面",
+                title: String(localized: "\(pendingApprovals.count) 個任務等待審核"),
+                subtitle: String(localized: "點擊前往審核頁面"),
                 tint: theme.orange
             )
         }
@@ -190,8 +190,8 @@ struct DashboardView: View {
         } label: {
             bannerContent(
                 icon: "gift.fill",
-                title: "\(pendingRedemptions.count) 個獎勵兌換待處理",
-                subtitle: "點擊前往獎勵管理",
+                title: String(localized: "\(pendingRedemptions.count) 個獎勵兌換待處理"),
+                subtitle: String(localized: "點擊前往獎勵管理"),
                 tint: theme.primary
             )
         }
@@ -422,13 +422,13 @@ struct DashboardView: View {
 
                 HStack(spacing: 16) {
                     SummaryStatView(
-                        label: "總完成",
+                        label: String(localized: "總完成"),
                         value: "\(weeklyCompletedCount)",
                         icon: "checkmark.circle.fill",
                         color: theme.green
                     )
                     SummaryStatView(
-                        label: "總兌換",
+                        label: String(localized: "總兌換"),
                         value: "\(weeklyRedemptionCount)",
                         icon: "gift.fill",
                         color: theme.primary
@@ -455,7 +455,7 @@ struct DashboardView: View {
                     NavigationLink {
                         RedemptionHistoryView(childFilter: nil)
                     } label: {
-                        DoodlePill(label: "全部", fill: theme.creamDeep, font: .doodleHandwrite(13))
+                        DoodlePill(label: String(localized: "全部"), fill: theme.creamDeep, font: .doodleHandwrite(13))
                     }
                     .buttonStyle(.plain)
                 }
@@ -546,7 +546,7 @@ private struct AgreementDashboardRow: View {
             Spacer()
             if pendingMakeupCount > 0 {
                 DoodleStickerChip(
-                    text: "補救中 \(pendingMakeupCount)",
+                    text: String(localized: "補救中 \(pendingMakeupCount)"),
                     fill: theme.lime,
                     textColor: theme.ink,
                     tilt: -1.2,
@@ -560,9 +560,9 @@ private struct AgreementDashboardRow: View {
     }
 
     private var subtitle: String {
-        if records.isEmpty { return "記錄一個新約定" }
-        if activeRecords.isEmpty { return "沒有進行中的約定" }
-        return "進行中的約定 \(activeRecords.count) 筆"
+        if records.isEmpty { return String(localized: "記錄一個新約定") }
+        if activeRecords.isEmpty { return String(localized: "沒有進行中的約定") }
+        return String(localized: "進行中的約定 \(activeRecords.count) 筆")
     }
 }
 
@@ -612,7 +612,7 @@ private struct GrowthDashboardRow: View {
             Spacer()
             if let p = heightPercentile {
                 DoodleStickerChip(
-                    text: "身高 \(GrowthMath.percentileLabel(p))",
+                    text: String(localized: "身高 \(GrowthMath.percentileLabel(p))"),
                     tilt: -1.2,
                     font: .doodleHandwrite(13)
                 )
@@ -642,7 +642,7 @@ private struct GrowthDashboardRow: View {
         if let w = latestWeight?.weightKg { parts.append(String(format: "%.1f kg", w)) }
         let values = parts.joined(separator: "・")
         if let date = latestRecord?.date {
-            return "\(values)（\(date.formatted(date: .abbreviated, time: .omitted))）"
+            return String(localized: "\(values)（\(date.formatted(date: .abbreviated, time: .omitted))）")
         }
         return values
     }
@@ -720,9 +720,9 @@ private struct DoodleRedemptionRow: View {
 
     private var statusLabel: String {
         switch redemption.status {
-        case .requested: return "待處理"
-        case .approved: return "已兌換"
-        case .denied: return "已拒絕"
+        case .requested: return String(localized: "待處理")
+        case .approved: return String(localized: "已兌換")
+        case .denied: return String(localized: "已拒絕")
         }
     }
 
@@ -736,9 +736,11 @@ private struct DoodleRedemptionRow: View {
     }
 
     private var dateLabel: String {
+        // Locale-aware month/day + time (1.10): follows the user's locale
+        // and 12/24-hour preference instead of the hard-coded "M/d HH:mm".
         let date = redemption.resolvedAt ?? redemption.requestedAt
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M/d HH:mm"
-        return formatter.string(from: date)
+        return date.formatted(
+            .dateTime.month(.defaultDigits).day().hour().minute()
+        )
     }
 }

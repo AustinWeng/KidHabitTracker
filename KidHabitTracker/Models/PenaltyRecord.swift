@@ -101,9 +101,9 @@ enum PenaltyStatus: String, Codable, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .active:   return "進行中"
-        case .redeemed: return "已賺回"
-        case .revoked:  return "已撤銷"
+        case .active:   return String(localized: "進行中")
+        case .redeemed: return String(localized: "已賺回")
+        case .revoked:  return String(localized: "已撤銷")
         }
     }
 }

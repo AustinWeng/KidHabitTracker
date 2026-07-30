@@ -98,18 +98,18 @@ struct ArchivedItemsView: View {
                     icon: template.iconName,
                     iconFill: Color.forCategory(template.category).opacity(0.6),
                     title: template.title,
-                    subtitle: "\(template.category.displayName) · \(template.pointValue) 星"
+                    subtitle: String(localized: "\(template.category.displayName) · \(template.pointValue) 星")
                 ) {
-                    DoodleToolbarTextButton(text: "重新上架", fill: theme.green) {
+                    DoodleToolbarTextButton(text: String(localized: "重新上架"), fill: theme.green) {
                         restore(template: template)
                     }
                 }
                 .archivedNoteCard(index: index, theme: theme)
             }
         } header: {
-            DoodleSectionHeader(text: "任務範本")
+            DoodleSectionHeader(text: String(localized: "任務範本"))
         } footer: {
-            DoodleSectionFooter(text: "重新上架後範本會回到「新增任務」的範本清單；先前的指派需要重新建立。")
+            DoodleSectionFooter(text: String(localized: "重新上架後範本會回到「新增任務」的範本清單；先前的指派需要重新建立。"))
         }
     }
 
@@ -120,18 +120,18 @@ struct ArchivedItemsView: View {
                     icon: reward.iconName,
                     iconFill: theme.primary.opacity(0.45),
                     title: reward.title,
-                    subtitle: "\(reward.tier.displayName) · \(reward.cost) 星"
+                    subtitle: String(localized: "\(reward.tier.displayName) · \(reward.cost) 星")
                 ) {
-                    DoodleToolbarTextButton(text: "重新上架", fill: theme.green) {
+                    DoodleToolbarTextButton(text: String(localized: "重新上架"), fill: theme.green) {
                         restore(reward: reward)
                     }
                 }
                 .archivedNoteCard(index: index, theme: theme)
             }
         } header: {
-            DoodleSectionHeader(text: "獎勵")
+            DoodleSectionHeader(text: String(localized: "獎勵"))
         } footer: {
-            DoodleSectionFooter(text: "重新上架後獎勵會立即回到小孩的獎勵商店。")
+            DoodleSectionFooter(text: String(localized: "重新上架後獎勵會立即回到小孩的獎勵商店。"))
         }
     }
 

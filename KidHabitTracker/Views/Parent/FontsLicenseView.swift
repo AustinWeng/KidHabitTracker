@@ -89,7 +89,7 @@ struct FontsLicenseView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: "完成", fill: theme.gold) { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "完成"), fill: theme.gold) { dismiss() }
                 }
             }
         }

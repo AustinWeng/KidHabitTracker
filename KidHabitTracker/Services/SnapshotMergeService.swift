@@ -1158,7 +1158,7 @@ extension SnapshotMergeService {
                     guard let cid = snap.childId, let child = childrenById[cid] else { continue }
                     let instance = TaskInstance(
                         makeupFor: child,
-                        title: snap.makeupTitle ?? "補救任務",
+                        title: snap.makeupTitle ?? String(localized: "補救任務"),
                         pointValue: snap.makeupPointValue ?? 0,
                         date: snap.date
                     )

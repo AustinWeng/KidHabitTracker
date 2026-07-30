@@ -183,7 +183,7 @@ final class CloudKitSyncService {
                         // Unparseable/corrupt payload of a version we should
                         // understand: don't apply, and don't overwrite either —
                         // keep it for diagnosis rather than destroy evidence.
-                        syncError = "雲端資料無法解析，已暫停同步（版本 \((try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data))?.version ?? -1)）"
+                        syncError = String(localized: "雲端資料無法解析，已暫停同步（版本 \((try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data))?.version ?? -1)）")
                         return
                     }
                     // ---- 3. Merge into local store (silent) --------------
@@ -223,9 +223,9 @@ final class CloudKitSyncService {
             }
         } catch let ckError as CKError where ckError.code == .serverRejectedRequest {
             // CloudKit Production schema not yet deployed — developer action needed.
-            syncError = "雲端服務設定中，請稍後再試或聯絡開發者"
+            syncError = String(localized: "雲端服務設定中，請稍後再試或聯絡開發者")
         } catch {
-            syncError = "同步失敗：\(error.localizedDescription)"
+            syncError = String(localized: "同步失敗：\(error.localizedDescription)")
         }
     }
 
@@ -302,7 +302,7 @@ final class CloudKitSyncService {
             lastSyncTime = Date()
             return true
         } catch {
-            syncError = "刪除雲端資料失敗：\(error.localizedDescription)"
+            syncError = String(localized: "刪除雲端資料失敗：\(error.localizedDescription)")
             return false
         }
     }
@@ -344,7 +344,7 @@ final class CloudKitSyncService {
         } catch let ckError as CKError where ckError.code == .zoneNotFound {
             return true   // already gone — fine
         } catch {
-            syncError = "清除雲端私有區失敗：\(error.localizedDescription)"
+            syncError = String(localized: "清除雲端私有區失敗：\(error.localizedDescription)")
             return false
         }
     }

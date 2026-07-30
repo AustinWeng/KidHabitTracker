@@ -12,8 +12,8 @@ enum GrowthMetric: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .height: return "身高"
-        case .weight: return "體重"
+        case .height: return String(localized: "身高")
+        case .weight: return String(localized: "體重")
         }
     }
 
@@ -129,7 +129,7 @@ struct GrowthTrackingView: View {
         .parentToolbarBackground()
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                DoodleNavCircleButton(systemName: "chevron.left", accessibility: "返回") {
+                DoodleNavCircleButton(systemName: "chevron.left", accessibility: String(localized: "返回")) {
                     dismiss()
                 }
             }
@@ -139,7 +139,7 @@ struct GrowthTrackingView: View {
                     .parentInk()
             }
             ToolbarItem(placement: .primaryAction) {
-                DoodleNavCircleButton(systemName: "plus", accessibility: "新增成長紀錄") {
+                DoodleNavCircleButton(systemName: "plus", accessibility: String(localized: "新增成長紀錄")) {
                     showAddSheet = true
                 }
                 .disabled(selectedChild == nil)
@@ -256,7 +256,7 @@ struct GrowthTrackingView: View {
                     .parentFont(.doodleHandwrite(17))
                     .parentInk()
             }
-            Text("記下第一筆身高體重，開始追蹤\(selectedChild?.name ?? "孩子")的成長吧！")
+            Text("記下第一筆身高體重，開始追蹤\(selectedChild?.name ?? String(localized: "孩子"))的成長吧！")
                 .parentFont(.doodleBody(14))
                 .parentInkSoft()
                 .multilineTextAlignment(.center)
@@ -298,7 +298,7 @@ struct GrowthTrackingView: View {
                 showDeleteConfirm = true
             }
         } header: {
-            DoodleSectionHeader(text: "所有紀錄", font: .doodleTitle(17))
+            DoodleSectionHeader(text: String(localized: "所有紀錄"), font: .doodleTitle(17))
         }
     }
 
@@ -564,10 +564,10 @@ private struct GrowthSummaryCard: View {
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     if let d = GrowthMath.delta(records: records, monthsBack: 1) {
-                        deltaLine(title: "與上月相比", delta: d)
+                        deltaLine(title: String(localized: "與上月相比"), delta: d)
                     }
                     if let d = GrowthMath.delta(records: records, monthsBack: 6) {
-                        deltaLine(title: "近半年成長", delta: d)
+                        deltaLine(title: String(localized: "近半年成長"), delta: d)
                     }
                 }
             }
@@ -587,8 +587,12 @@ private struct GrowthSummaryCard: View {
 
     private func deltaText(_ delta: GrowthMath.Delta) -> String {
         var parts: [String] = []
-        if let dh = delta.height { parts.append(String(format: "身高 %+.1f cm", dh)) }
-        if let dw = delta.weight { parts.append(String(format: "體重 %+.1f kg", dw)) }
+        if let dh = delta.height {
+            parts.append(String(format: String(localized: "身高 %+.1f cm"), dh))
+        }
+        if let dw = delta.weight {
+            parts.append(String(format: String(localized: "體重 %+.1f kg"), dw))
+        }
         return parts.isEmpty ? "—" : parts.joined(separator: "・")
     }
 
@@ -638,8 +642,8 @@ private struct GrowthSummaryCard: View {
                 .parentFont(.doodleHandwrite(14))
                 .parentInkSoft()
             HStack(spacing: 10) {
-                percentileChip(title: "身高", p: p.height, tilt: -1.2)
-                percentileChip(title: "體重", p: p.weight, tilt: 1.0)
+                percentileChip(title: String(localized: "身高"), p: p.height, tilt: -1.2)
+                percentileChip(title: String(localized: "體重"), p: p.weight, tilt: 1.0)
                 percentileChip(title: "BMI", p: p.bmi, tilt: -0.8)
             }
             if let hp = p.height {
@@ -971,7 +975,9 @@ private struct GrowthChartCard: View {
     }
 
     private static func ageLabel(_ value: Double, span: Double) -> String {
-        span > 3 ? String(format: "%.0f 歲", value) : String(format: "%.1f 歲", value)
+        span > 3
+            ? String(format: String(localized: "%.0f 歲"), value)
+            : String(format: String(localized: "%.1f 歲"), value)
     }
 }
 
@@ -1085,12 +1091,12 @@ struct GrowthRecordFormSheet: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleNavCircleButton(systemName: "xmark", accessibility: "取消") {
+                    DoodleNavCircleButton(systemName: "xmark", accessibility: String(localized: "取消")) {
                         dismiss()
                     }
                 }
                 ToolbarItem(placement: .principal) {
-                    Text(record == nil ? "新增紀錄" : "編輯紀錄")
+                    Text(record == nil ? String(localized: "新增紀錄") : String(localized: "編輯紀錄"))
                         .parentFont(.doodleTitle(20))
                         .parentInk()
                 }
@@ -1122,7 +1128,7 @@ struct GrowthRecordFormSheet: View {
 
     private var dateCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("量測日期")
+            sectionTitle(String(localized: "量測日期"))
             DatePicker(
                 "日期",
                 selection: $date,
@@ -1140,9 +1146,9 @@ struct GrowthRecordFormSheet: View {
 
     private var valuesCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("數值（至少填一項）")
-            measurementField(label: "身高", unit: "cm", text: $heightText)
-            measurementField(label: "體重", unit: "kg", text: $weightText)
+            sectionTitle(String(localized: "數值（至少填一項）"))
+            measurementField(label: String(localized: "身高"), unit: "cm", text: $heightText)
+            measurementField(label: String(localized: "體重"), unit: "kg", text: $weightText)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1168,7 +1174,7 @@ struct GrowthRecordFormSheet: View {
 
     private var noteCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("備註")
+            sectionTitle(String(localized: "備註"))
             TextField("例如：學校健康檢查", text: $note)
                 .parentFont(.doodleHandwrite(16))
                 .parentInk()

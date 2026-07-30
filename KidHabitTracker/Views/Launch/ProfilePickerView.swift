@@ -246,11 +246,12 @@ private struct ChildPickerCard: View {
     }
 
     private var ageLabel: String {
-        if let bd = child.birthDate {
-            let years = Calendar.current.dateComponents([.year], from: bd, to: Date()).year ?? 0
-            if years > 0 { return "\(years) 歲" }
+        // Age math lives on UserProfile (1.10 收斂) — the pill shows whole
+        // years only, so it reads the shared `age` property.
+        if let years = child.age, years > 0 {
+            return String(localized: "\(years) 歲")
         }
-        return "小朋友"
+        return String(localized: "小朋友")
     }
 }
 
@@ -292,7 +293,7 @@ struct OnboardingView: View {
     }
     private var resolvedParentName: String {
         let t = parentName.trimmingCharacters(in: .whitespaces)
-        return t.isEmpty ? "家長" : t
+        return t.isEmpty ? String(localized: "家長") : t
     }
 
     // MARK: Body
@@ -469,7 +470,9 @@ struct OnboardingView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Label("找到家庭：\(snap.familyName)", systemImage: "house.fill")
                             .font(.headline)
-                        let names = snap.children.map { $0.name }.joined(separator: "、")
+                        // Locale-aware name list (was a hardcoded "、" join)
+                        let names = snap.children.map { $0.name }
+                            .formatted(.list(type: .and, width: .standard))
                         Text("共 \(snap.children.count) 位小孩：\(names)")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -539,10 +542,10 @@ struct OnboardingView: View {
                 foundSnapshot = snap
             } catch let ckError as CKError where ckError.code == .serverRejectedRequest {
                 isSearching = false
-                joinError   = "雲端服務設定中，請稍後再試"
+                joinError   = String(localized: "雲端服務設定中，請稍後再試")
             } catch {
                 isSearching = false
-                joinError   = "找不到此家庭代碼，請確認代碼是否正確"
+                joinError   = String(localized: "找不到此家庭代碼，請確認代碼是否正確")
             }
         }
     }
@@ -564,7 +567,7 @@ struct OnboardingView: View {
         // 2. Create the joining parent (they can change the PIN in Settings)
         let parent = UserProfile(
             family: family,
-            name: name.isEmpty ? "家長" : name,
+            name: name.isEmpty ? String(localized: "家長") : name,
             role: .parent,
             avatarName: "person.fill"
         )
@@ -578,7 +581,7 @@ struct OnboardingView: View {
             try SnapshotMergeService.mergeRemote(snapshot, into: family, context: modelContext)
         } catch {
             isJoining = false
-            joinError = "套用家庭資料時發生錯誤，請重試"
+            joinError = String(localized: "套用家庭資料時發生錯誤，請重試")
             modelContext.delete(family)
             return
         }

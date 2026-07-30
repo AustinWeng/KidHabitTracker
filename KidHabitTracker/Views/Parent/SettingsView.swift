@@ -131,7 +131,7 @@ struct SettingsView: View {
                 isPresented: $showExporter,
                 document: exportData.map { FamilyExportDocument(data: $0) },
                 contentType: .json,
-                defaultFilename: "點點任務匯出"
+                defaultFilename: String(localized: "點點任務匯出")
             ) { _ in
                 exportData = nil
             }
@@ -144,7 +144,7 @@ struct SettingsView: View {
                 case .success(let urls):
                     if let url = urls.first { importFamilyData(from: url) }
                 case .failure(let error):
-                    importError = "無法開啟檔案：\(error.localizedDescription)"
+                    importError = String(localized: "無法開啟檔案：\(error.localizedDescription)")
                 }
             }
             .alert("確認匯入", isPresented: $showImportConfirm) {
@@ -206,7 +206,7 @@ struct SettingsView: View {
                 Button("重試") { runCloudDeletionThenLocal() }
                 Button("仍要刪除本機", role: .destructive) { deleteLocalData() }
             } message: {
-                Text("無法刪除雲端上的家庭資料（\(syncService.syncError ?? "網路或 iCloud 暫時無法連線")）。你可以重試，或先刪除本機資料——但雲端副本會保留，直到之後成功刪除為止。")
+                Text("無法刪除雲端上的家庭資料（\(syncService.syncError ?? String(localized: "網路或 iCloud 暫時無法連線"))）。你可以重試，或先刪除本機資料——但雲端副本會保留，直到之後成功刪除為止。")
             }
             .alert("儲存失敗", isPresented: saveErrorAlertBinding) {
                 Button("重試") {
@@ -246,7 +246,7 @@ struct SettingsView: View {
         .parentToolbarBackground()
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                DoodleNavCircleButton(systemName: "house.fill", accessibility: "回總覽") {
+                DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
                     appState.selectedParentTab = 0
                 }
             }
@@ -374,7 +374,7 @@ struct SettingsView: View {
             ParentStyleSwitcher()
                 .doodleListRow()
         } header: {
-            DoodleSectionHeader(text: "外觀")
+            DoodleSectionHeader(text: String(localized: "外觀"))
         }
     }
 
@@ -388,7 +388,7 @@ struct SettingsView: View {
                 DoodleSettingsRow(
                     icon: "lock.rotation",
                     iconFill: theme.purple.opacity(0.55),
-                    title: "變更 PIN 碼"
+                    title: String(localized: "變更 PIN 碼")
                 ) {
                     rowChevron
                 }
@@ -397,7 +397,7 @@ struct SettingsView: View {
             .buttonStyle(.plain)
             .settingsCardRow(background: theme.paper)
         } header: {
-            DoodleSectionHeader(text: "家長 PIN 碼")
+            DoodleSectionHeader(text: String(localized: "家長 PIN 碼"))
         }
     }
 
@@ -473,7 +473,7 @@ struct SettingsView: View {
                     DoodleSettingsRow(
                         icon: "plus",
                         iconFill: theme.gold,
-                        title: "新增小孩"
+                        title: String(localized: "新增小孩")
                     ) {
                         EmptyView()
                     }
@@ -483,7 +483,7 @@ struct SettingsView: View {
                 .settingsCardRow(background: theme.paper)
             }
         } header: {
-            DoodleSectionHeader(text: "小孩管理")
+            DoodleSectionHeader(text: String(localized: "小孩管理"))
         }
     }
 
@@ -503,7 +503,7 @@ struct SettingsView: View {
                         icon: level.iconName,
                         iconFill: theme.lime.opacity(0.6),
                         title: level.name,
-                        subtitle: "\(level.requiredStars) 星升級"
+                        subtitle: String(localized: "\(level.requiredStars) 星升級")
                     ) {
                         Image(systemName: "pencil.circle")
                             .font(.title3)
@@ -515,9 +515,9 @@ struct SettingsView: View {
                 .settingsCardRow(background: index.isMultiple(of: 2) ? theme.paper : theme.cream)
             }
         } header: {
-            DoodleSectionHeader(text: "成長等級")
+            DoodleSectionHeader(text: String(localized: "成長等級"))
         } footer: {
-            DoodleSectionFooter(text: "調整小孩成長樹等級的名稱和升級所需累積星數。")
+            DoodleSectionFooter(text: String(localized: "調整小孩成長樹等級的名稱和升級所需累積星數。"))
         }
     }
 
@@ -530,9 +530,9 @@ struct SettingsView: View {
             syncStatusCard
             parentRows
         } header: {
-            DoodleSectionHeader(text: "家長帳號共享")
+            DoodleSectionHeader(text: String(localized: "家長帳號共享"))
         } footer: {
-            DoodleSectionFooter(text: "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可即時同步家庭資料。兩台裝置使用相同代碼後，任何資料變更都會自動推送。")
+            DoodleSectionFooter(text: String(localized: "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可即時同步家庭資料。兩台裝置使用相同代碼後，任何資料變更都會自動推送。"))
         }
     }
 
@@ -541,7 +541,7 @@ struct SettingsView: View {
         DoodleSettingsRow(
             icon: "person.2.fill",
             iconFill: theme.blue.opacity(0.55),
-            title: "家庭代碼"
+            title: String(localized: "家庭代碼")
         ) {
             if familyCode.isEmpty {
                 Text("生成中…")
@@ -572,13 +572,13 @@ struct SettingsView: View {
         // Invite via share sheet
         if !familyCode.isEmpty {
             ShareLink(
-                item: "使用點點任務 App 加入我們的家庭！代碼：\(familyCode)",
+                item: String(localized: "使用點點任務 App 加入我們的家庭！代碼：\(familyCode)"),
                 subject: Text("點點任務家庭邀請")
             ) {
                 DoodleSettingsRow(
                     icon: "square.and.arrow.up",
                     iconFill: theme.blue.opacity(0.55),
-                    title: "邀請另一位家長"
+                    title: String(localized: "邀請另一位家長")
                 ) {
                     rowChevron
                 }
@@ -595,7 +595,7 @@ struct SettingsView: View {
             DoodleSettingsRow(
                 icon: "link.badge.plus",
                 iconFill: theme.blue.opacity(0.55),
-                title: "加入其他家庭代碼"
+                title: String(localized: "加入其他家庭代碼")
             ) {
                 rowChevron
             }
@@ -614,7 +614,7 @@ struct SettingsView: View {
                 iconFill: syncService.syncError != nil
                     ? theme.red.opacity(0.7)
                     : theme.green.opacity(0.6),
-                title: syncService.isSyncing ? "同步中…" : "雲端共享"
+                title: syncService.isSyncing ? String(localized: "同步中…") : String(localized: "雲端共享")
             ) {
                 if syncService.isSyncing {
                     ProgressView().controlSize(.small).tint(theme.inkSoft)
@@ -675,7 +675,7 @@ struct SettingsView: View {
                         DoodleSettingsRow(
                             icon: "checkmark.seal.fill",
                             iconFill: theme.gold.opacity(0.7),
-                            title: "每日完成獎勵"
+                            title: String(localized: "每日完成獎勵")
                         ) {
                             EmptyView()
                         }
@@ -743,7 +743,7 @@ struct SettingsView: View {
                         DoodleSettingsRow(
                             icon: "hand.raised.fill",
                             iconFill: theme.orange.opacity(0.6),
-                            title: "每日扣星上限"
+                            title: String(localized: "每日扣星上限")
                         ) {
                             EmptyView()
                         }
@@ -787,15 +787,15 @@ struct SettingsView: View {
                 .settingsCardRow(background: theme.paper)
             }
         } header: {
-            DoodleSectionHeader(text: "獎勵設定")
+            DoodleSectionHeader(text: String(localized: "獎勵設定"))
         } footer: {
             if let family {
                 let bonusText = family.dailyCompletionBonusEnabled
-                    ? "小孩完成當日所有任務後，額外獲得 \(family.dailyCompletionBonusStars) 顆星。"
-                    : "開啟後，小孩完成當日所有任務可獲得額外星星獎勵。"
+                    ? String(localized: "小孩完成當日所有任務後，額外獲得 \(family.dailyCompletionBonusStars) 顆星。")
+                    : String(localized: "開啟後，小孩完成當日所有任務可獲得額外星星獎勵。")
                 let capText = family.dailyPenaltyCapEnabled
-                    ? "約定扣星每天全家最多 \(family.dailyPenaltyCap) 顆；達上限後仍可記錄約定與指派補救任務。"
-                    : "每日扣星上限已關閉——約定扣星不設每日總量限制。"
+                    ? String(localized: "約定扣星每天全家最多 \(family.dailyPenaltyCap) 顆；達上限後仍可記錄約定與指派補救任務。")
+                    : String(localized: "每日扣星上限已關閉——約定扣星不設每日總量限制。")
                 DoodleSectionFooter(text: bonusText + "\n" + capText)
             }
         }
@@ -815,7 +815,7 @@ struct SettingsView: View {
                     DoodleSettingsRow(
                         icon: "bell.fill",
                         iconFill: theme.yellow.opacity(0.7),
-                        title: "每日任務提醒"
+                        title: String(localized: "每日任務提醒")
                     ) {
                         EmptyView()
                     }
@@ -874,7 +874,7 @@ struct SettingsView: View {
             }
             .settingsCardRow(background: theme.paper)
         } header: {
-            DoodleSectionHeader(text: "通知設定")
+            DoodleSectionHeader(text: String(localized: "通知設定"))
         }
     }
 
@@ -887,7 +887,7 @@ struct SettingsView: View {
                     DoodleSettingsRow(
                         icon: "icloud.fill",
                         iconFill: theme.blue.opacity(0.55),
-                        title: "啟用 iCloud 同步"
+                        title: String(localized: "啟用 iCloud 同步")
                     ) {
                         EmptyView()
                     }
@@ -909,7 +909,7 @@ struct SettingsView: View {
                             .fill(iCloudAvailable ? theme.green : theme.orange)
                             .frame(width: 10, height: 10)
                             .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 1.5))
-                        Text(iCloudAvailable ? "已登入" : "未登入")
+                        Text(iCloudAvailable ? String(localized: "已登入") : String(localized: "未登入"))
                             .parentFont(.doodleBody(14))
                             .parentInkSoft()
                     }
@@ -924,7 +924,7 @@ struct SettingsView: View {
                 DoodleSettingsRow(
                     icon: "arrow.triangle.2.circlepath.icloud",
                     iconFill: theme.blue.opacity(0.55),
-                    title: isCheckingSync ? "檢查中…" : "立即同步並檢查狀態"
+                    title: isCheckingSync ? String(localized: "檢查中…") : String(localized: "立即同步並檢查狀態")
                 ) {
                     if isCheckingSync {
                         ProgressView().controlSize(.small).tint(theme.inkSoft)
@@ -940,11 +940,11 @@ struct SettingsView: View {
 
             syncDiagnosticsCard
         } header: {
-            DoodleSectionHeader(text: "iCloud 同步")
+            DoodleSectionHeader(text: String(localized: "iCloud 同步"))
         } footer: {
             DoodleSectionFooter(text: iCloudSyncEnabled
-                 ? "資料會自動透過 iCloud 在你的所有裝置間同步。停用後需重啟 App 才能生效。"
-                 : "iCloud 同步已停用，資料僅儲存於本機。重新啟用後需重啟 App 才能生效。")
+                 ? String(localized: "資料會自動透過 iCloud 在你的所有裝置間同步。停用後需重啟 App 才能生效。")
+                 : String(localized: "iCloud 同步已停用，資料僅儲存於本機。重新啟用後需重啟 App 才能生效。"))
         }
     }
 
@@ -1039,7 +1039,7 @@ struct SettingsView: View {
                 DoodleSettingsRow(
                     icon: "square.and.arrow.up",
                     iconFill: theme.green.opacity(0.6),
-                    title: "匯出家庭資料"
+                    title: String(localized: "匯出家庭資料")
                 ) {
                     rowChevron
                 }
@@ -1054,7 +1054,7 @@ struct SettingsView: View {
                 DoodleSettingsRow(
                     icon: "square.and.arrow.down",
                     iconFill: theme.green.opacity(0.6),
-                    title: "匯入家庭資料"
+                    title: String(localized: "匯入家庭資料")
                 ) {
                     rowChevron
                 }
@@ -1077,7 +1077,7 @@ struct SettingsView: View {
                 DoodleSettingsRow(
                     icon: "arrow.counterclockwise.circle",
                     iconFill: theme.orange.opacity(0.55),
-                    title: "恢復預設任務範本與獎勵"
+                    title: String(localized: "恢復預設任務範本與獎勵")
                 ) {
                     rowChevron
                 }
@@ -1094,7 +1094,7 @@ struct SettingsView: View {
                 DoodleSettingsRow(
                     icon: "archivebox",
                     iconFill: theme.orange.opacity(0.55),
-                    title: "已封存的任務與獎勵"
+                    title: String(localized: "已封存的任務與獎勵")
                 ) {
                     rowChevron
                 }
@@ -1103,9 +1103,9 @@ struct SettingsView: View {
             .buttonStyle(.plain)
             .settingsCardRow(background: theme.paper)
         } header: {
-            DoodleSectionHeader(text: "資料管理")
+            DoodleSectionHeader(text: String(localized: "資料管理"))
         } footer: {
-            DoodleSectionFooter(text: "匯出：將完整家庭資料存為 JSON 檔，可透過 AirDrop 或訊息傳給另一位家長。\n匯入：將另一位家長的匯出檔與現有資料合併，較新的變更會被保留，不會整批覆蓋。\n恢復預設：把誤刪的內建任務範本與獎勵補回來，已有的項目不會重複。")
+            DoodleSectionFooter(text: String(localized: "匯出：將完整家庭資料存為 JSON 檔，可透過 AirDrop 或訊息傳給另一位家長。\n匯入：將另一位家長的匯出檔與現有資料合併，較新的變更會被保留，不會整批覆蓋。\n恢復預設：把誤刪的內建任務範本與獎勵補回來，已有的項目不會重複。"))
         }
     }
 
@@ -1117,7 +1117,7 @@ struct SettingsView: View {
                 DoodleSettingsRow(
                     icon: "hand.raised.fill",
                     iconFill: theme.purple.opacity(0.55),
-                    title: "隱私權政策"
+                    title: String(localized: "隱私權政策")
                 ) {
                     Image(systemName: "arrow.up.right.square")
                         .font(.caption.weight(.bold))
@@ -1134,7 +1134,7 @@ struct SettingsView: View {
                 DoodleSettingsRow(
                     icon: "doc.text.fill",
                     iconFill: theme.purple.opacity(0.55),
-                    title: "使用條款"
+                    title: String(localized: "使用條款")
                 ) {
                     rowChevron
                 }
@@ -1149,7 +1149,7 @@ struct SettingsView: View {
                 DoodleSettingsRow(
                     icon: "textformat",
                     iconFill: theme.purple.opacity(0.55),
-                    title: "字型授權"
+                    title: String(localized: "字型授權")
                 ) {
                     rowChevron
                 }
@@ -1160,7 +1160,7 @@ struct SettingsView: View {
 
             DoodleSettingsRow(
                 icon: "app.badge",
-                title: "版本"
+                title: String(localized: "版本")
             ) {
                 Text(appVersion)
                     .parentFont(.doodleBody(14))
@@ -1175,7 +1175,7 @@ struct SettingsView: View {
                 DoodleSettingsRow(
                     icon: "trash.fill",
                     iconFill: parentStyle == .classic ? Color.appDanger.opacity(0.35) : .white.opacity(0.75),
-                    title: "刪除所有家庭資料",
+                    title: String(localized: "刪除所有家庭資料"),
                     isDestructive: true
                 ) {
                     rowChevron
@@ -1186,7 +1186,7 @@ struct SettingsView: View {
             .settingsCardRow(background: Color.appDanger)
             .id("settingsBottom")
         } header: {
-            DoodleSectionHeader(text: "關於與隱私")
+            DoodleSectionHeader(text: String(localized: "關於與隱私"))
         }
     }
 
@@ -1290,7 +1290,7 @@ struct SettingsView: View {
 
     private func importFamilyData(from url: URL) {
         guard url.startAccessingSecurityScopedResource() else {
-            importError = "無法存取檔案，請重試。"
+            importError = String(localized: "無法存取檔案，請重試。")
             return
         }
         defer { url.stopAccessingSecurityScopedResource() }
@@ -1306,7 +1306,7 @@ struct SettingsView: View {
             importError = nil
             showImportConfirm = true
         } catch {
-            importError = "無法解析匯入檔案，請確認格式正確。"
+            importError = String(localized: "無法解析匯入檔案，請確認格式正確。")
         }
     }
 
@@ -1355,7 +1355,7 @@ struct SettingsView: View {
         joinCode = ""
         // 6-char legacy codes and 10-char (1.8+) codes are both valid.
         guard CloudKitSyncService.familyCodeAcceptedLengths.contains(code.count) else {
-            importError = "家庭代碼長度不正確（應為 6–12 碼），請再確認。"
+            importError = String(localized: "家庭代碼長度不正確（應為 6–12 碼），請再確認。")
             return
         }
         Task {
@@ -1366,9 +1366,9 @@ struct SettingsView: View {
                 pendingImportSnapshot = snapshot
                 showImportConfirm = true
             } catch CloudKitSyncService.SyncError.needsUpgrade {
-                importError = "對方的資料由較新版本的點點任務建立，請先更新 App 再加入。"
+                importError = String(localized: "對方的資料由較新版本的點點任務建立，請先更新 App 再加入。")
             } catch {
-                importError = "找不到代碼「\(code)」的家庭資料，請確認代碼正確。"
+                importError = String(localized: "找不到代碼「\(code)」的家庭資料，請確認代碼正確。")
             }
         }
     }
@@ -1385,9 +1385,9 @@ struct SettingsView: View {
         }
         syncService.sync(family: family, profiles: allProfiles, context: modelContext)
         if result.templates == 0 && result.rewards == 0 {
-            restoreResultMessage = "內建項目都在，沒有需要恢復的項目。"
+            restoreResultMessage = String(localized: "內建項目都在，沒有需要恢復的項目。")
         } else {
-            restoreResultMessage = "已恢復 \(result.templates) 項範本、\(result.rewards) 項獎勵。"
+            restoreResultMessage = String(localized: "已恢復 \(result.templates) 項範本、\(result.rewards) 項獎勵。")
         }
     }
 
@@ -1524,7 +1524,7 @@ struct ChangePINView: View {
             .toolbar {
                 if !isForcedSetup {
                     ToolbarItem(placement: .cancellationAction) {
-                        DoodleToolbarTextButton(text: "取消") { dismiss() }
+                        DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                     }
                 }
             }
@@ -1534,9 +1534,9 @@ struct ChangePINView: View {
 
     private var stepTitle: String {
         switch step {
-        case 0: return "輸入目前 PIN"
-        case 1: return isForcedSetup ? "設定家長 PIN" : "輸入新 PIN"
-        case 2: return "再次確認新 PIN"
+        case 0: return String(localized: "輸入目前 PIN")
+        case 1: return isForcedSetup ? String(localized: "設定家長 PIN") : String(localized: "輸入新 PIN")
+        case 2: return String(localized: "再次確認新 PIN")
         default: return ""
         }
     }
@@ -1561,7 +1561,7 @@ struct ChangePINView: View {
                     step = 1
                 } else {
                     showError = true
-                    errorMessage = "目前 PIN 碼錯誤"
+                    errorMessage = String(localized: "目前 PIN 碼錯誤")
                     currentPIN = ""
                 }
             }
@@ -1578,7 +1578,7 @@ struct ChangePINView: View {
                         // Forced setup exists to get OFF the default PIN —
                         // re-entering it would defeat the whole point.
                         showError = true
-                        errorMessage = "請設定 0000 以外的 PIN"
+                        errorMessage = String(localized: "請設定 0000 以外的 PIN")
                         newPIN = ""
                         confirmPIN = ""
                         step = 1
@@ -1589,7 +1589,7 @@ struct ChangePINView: View {
                     }
                 } else {
                     showError = true
-                    errorMessage = "兩次輸入不一致"
+                    errorMessage = String(localized: "兩次輸入不一致")
                     confirmPIN = ""
                 }
             }
@@ -1633,7 +1633,7 @@ struct EditLevelView: View {
         NavigationStack {
             Form {
                 Section {
-                    DoodleFormCard(title: "等級名稱") {
+                    DoodleFormCard(title: String(localized: "等級名稱")) {
                         TextField("例如：小種子", text: $name)
                             .parentFont(.doodleHandwrite(16))
                             .parentInk()
@@ -1643,7 +1643,7 @@ struct EditLevelView: View {
                 }
 
                 Section {
-                    DoodleFormCard(title: "升級所需累積星數", background: theme.paper) {
+                    DoodleFormCard(title: String(localized: "升級所需累積星數"), background: theme.paper) {
                         HStack(spacing: 10) {
                             TextField("星數", value: $requiredStars, format: .number)
                                 .keyboardType(.numberPad)
@@ -1670,7 +1670,7 @@ struct EditLevelView: View {
                 }
 
                 Section {
-                    DoodleFormCard(title: "圖示", background: theme.paper) {
+                    DoodleFormCard(title: String(localized: "圖示"), background: theme.paper) {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 12) {
                             ForEach(iconOptions, id: \.self) { option in
                                 Button {
@@ -1693,7 +1693,7 @@ struct EditLevelView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: "取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("編輯等級")
@@ -1701,7 +1701,7 @@ struct EditLevelView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: "儲存", fill: theme.gold) { save() }
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) { save() }
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -1754,7 +1754,7 @@ struct EditParentView: View {
         NavigationStack {
             Form {
                 Section {
-                    DoodleFormCard(title: "家長名稱") {
+                    DoodleFormCard(title: String(localized: "家長名稱")) {
                         TextField("名字", text: $name)
                             .parentFont(.doodleHandwrite(16))
                             .parentInk()
@@ -1770,7 +1770,7 @@ struct EditParentView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: "取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("編輯家長")
@@ -1778,7 +1778,7 @@ struct EditParentView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: "儲存", fill: theme.gold) {
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) {
                         let trimmed = name.trimmingCharacters(in: .whitespaces)
                         if !trimmed.isEmpty {
                             parent.name = trimmed
@@ -1814,7 +1814,7 @@ struct EditChildView: View {
         NavigationStack {
             Form {
                 Section {
-                    DoodleFormCard(title: "名字") {
+                    DoodleFormCard(title: String(localized: "名字")) {
                         TextField("小孩名字", text: $name)
                             .parentFont(.doodleHandwrite(16))
                             .parentInk()
@@ -1823,7 +1823,7 @@ struct EditChildView: View {
                     .doodleListRow()
                 }
                 Section {
-                    DoodleFormCard(title: "頭像", background: theme.paper) {
+                    DoodleFormCard(title: String(localized: "頭像"), background: theme.paper) {
                         AvatarPickerGrid(
                             options: avatarOptions,
                             selection: $selectedAvatar
@@ -1841,7 +1841,7 @@ struct EditChildView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: "取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("編輯小孩")
@@ -1849,7 +1849,7 @@ struct EditChildView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: "儲存", fill: theme.gold) {
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) {
                         let trimmed = name.trimmingCharacters(in: .whitespaces)
                         if !trimmed.isEmpty {
                             child.name = trimmed
@@ -1885,7 +1885,7 @@ struct ChildBirthdayFormSection: View {
 
     var body: some View {
         Section {
-            DoodleFormCard(title: "生日") {
+            DoodleFormCard(title: String(localized: "生日")) {
                 Toggle(isOn: $hasBirthDate) {
                     Text("設定出生年月日")
                         .parentFont(.doodleHandwrite(16))
@@ -1919,10 +1919,10 @@ struct GenderPickerSection: View {
 
     var body: some View {
         Section {
-            DoodleFormCard(title: "性別", background: theme.paper) {
+            DoodleFormCard(title: String(localized: "性別"), background: theme.paper) {
                 DoodleSegmentedPicker(
                     options: [
-                        (Gender?.none, "未設定"),
+                        (Gender?.none, String(localized: "未設定")),
                         (Gender?.some(.female), Gender.female.displayName),
                         (Gender?.some(.male), Gender.male.displayName)
                     ],
@@ -1959,7 +1959,7 @@ struct AddChildView: View {
         NavigationStack {
             Form {
                 Section {
-                    DoodleFormCard(title: "名字") {
+                    DoodleFormCard(title: String(localized: "名字")) {
                         TextField("小孩名字", text: $name)
                             .parentFont(.doodleHandwrite(16))
                             .parentInk()
@@ -1968,7 +1968,7 @@ struct AddChildView: View {
                     .doodleListRow()
                 }
                 Section {
-                    DoodleFormCard(title: "頭像", background: theme.paper) {
+                    DoodleFormCard(title: String(localized: "頭像"), background: theme.paper) {
                         AvatarPickerGrid(
                             options: avatarOptions,
                             selection: $selectedAvatar
@@ -1986,7 +1986,7 @@ struct AddChildView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: "取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                 }
                 ToolbarItem(placement: .principal) {
                     Text("新增小孩")
@@ -1994,7 +1994,7 @@ struct AddChildView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: "新增", fill: theme.gold) {
+                    DoodleToolbarTextButton(text: String(localized: "新增"), fill: theme.gold) {
                         addChild()
                     }
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -2077,28 +2077,28 @@ struct TermsOfUseView: View {
 
                     VStack(alignment: .leading, spacing: 16) {
                         termsSection(
-                            title: "1. 接受條款",
-                            body: "使用本 App 即表示你同意遵守以下條款。若不同意，請停止使用本 App。"
+                            title: String(localized: "1. 接受條款"),
+                            body: String(localized: "使用本 App 即表示你同意遵守以下條款。若不同意，請停止使用本 App。")
                         )
 
                         termsSection(
-                            title: "2. 使用範圍",
-                            body: "本 App 為家庭內部使用的任務管理工具。請家長負責設定 PIN 碼並妥善保管，避免兒童在未經允許下變更設定或兌換獎勵。"
+                            title: String(localized: "2. 使用範圍"),
+                            body: String(localized: "本 App 為家庭內部使用的任務管理工具。請家長負責設定 PIN 碼並妥善保管，避免兒童在未經允許下變更設定或兌換獎勵。")
                         )
 
                         termsSection(
-                            title: "3. 資料責任",
-                            body: "你需自行負責備份重要資料。我們不保證 iCloud 同步或資料持久儲存，建議定期在家長裝置上確認資料完整性。"
+                            title: String(localized: "3. 資料責任"),
+                            body: String(localized: "你需自行負責備份重要資料。我們不保證 iCloud 同步或資料持久儲存，建議定期在家長裝置上確認資料完整性。")
                         )
 
                         termsSection(
-                            title: "4. 免責聲明",
-                            body: "本 App 依「現狀」提供，不提供任何明示或暗示的保證。在法律允許的最大範圍內，開發者不對任何直接或間接損失負責。"
+                            title: String(localized: "4. 免責聲明"),
+                            body: String(localized: "本 App 依「現狀」提供，不提供任何明示或暗示的保證。在法律允許的最大範圍內，開發者不對任何直接或間接損失負責。")
                         )
 
                         termsSection(
-                            title: "5. 條款變更",
-                            body: "我們可能會不定期更新本條款。變更後繼續使用 App 即表示你接受新條款。"
+                            title: String(localized: "5. 條款變更"),
+                            body: String(localized: "我們可能會不定期更新本條款。變更後繼續使用 App 即表示你接受新條款。")
                         )
                     }
                     .padding(16)
@@ -2119,7 +2119,7 @@ struct TermsOfUseView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: "完成", fill: theme.gold) { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "完成"), fill: theme.gold) { dismiss() }
                 }
             }
         }
@@ -2248,7 +2248,7 @@ struct VerifyDeletePINView: View {
             .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: "取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                 }
             }
             .onReceive(cooldownTimer) { _ in
