@@ -300,25 +300,31 @@ struct DataSeeder {
     }
 
     #if DEBUG
+    // Demo identities are matched by name in the -screenshotAgreement hooks
+    // (KidHabitTrackerApp), so they live in shared constants. Localized so
+    // en/ja marketing screenshots read natively.
+    static var demoElderChildName: String { String(localized: "阿倢") }
+    static var demoYoungerChildName: String { String(localized: "沛沛") }
+
     /// Seeds rich demo data for App Store screenshot generation. Only compiled in DEBUG.
     /// Trigger via launch argument "-screenshotMode" in App entry point.
     static func seedScreenshotDemoData(in context: ModelContext) {
-        let family = Family(name: "我的家庭", parentPIN: "0000")
+        let family = Family(name: String(localized: "我的家庭"), parentPIN: "0000")
         context.insert(family)
         ensureLevelDefinitions(for: family, in: context)
 
-        let parent = UserProfile(family: family, name: "爸爸", role: .parent, avatarName: "person.fill")
+        let parent = UserProfile(family: family, name: String(localized: "爸爸"), role: .parent, avatarName: "person.fill")
         context.insert(parent)
 
-        // Two children with rich state (阿倢 8yo, 沛沛 4.5yo)
-        let jie = UserProfile(family: family, name: "阿倢", role: .child, avatarName: "face.smiling.inverse")
+        // Two children with rich state (elder 8yo, younger 4.5yo)
+        let jie = UserProfile(family: family, name: demoElderChildName, role: .child, avatarName: "face.smiling.inverse")
         jie.totalStarsEarned = 127
         jie.currentStars = 42
         jie.gender = Gender.female.rawValue
         jie.birthDate = Calendar.current.date(byAdding: .month, value: -(8 * 12 + 2), to: Date())
         context.insert(jie)
 
-        let pei = UserProfile(family: family, name: "沛沛", role: .child, avatarName: "star.circle.fill")
+        let pei = UserProfile(family: family, name: demoYoungerChildName, role: .child, avatarName: "star.circle.fill")
         pei.totalStarsEarned = 58
         pei.currentStars = 18
         pei.gender = Gender.female.rawValue
@@ -329,26 +335,26 @@ struct DataSeeder {
         // last year each, tracking just above the WHO girls median (P50–P60)
         // so the chart shows a natural, believable curve.
         let jieGrowth: [(daysAgo: Int, ht: Double, wt: Double, note: String?)] = [
-            (330, 122.1, 23.6, "學校健康檢查"),
+            (330, 122.1, 23.6, String(localized: "學校健康檢查")),
             (290, 122.8, 24.0, nil),
             (250, 123.6, 24.3, nil),
             (210, 124.3, 24.7, nil),
-            (170, 125.0, 25.0, "回診順便量的"),
+            (170, 125.0, 25.0, String(localized: "回診順便量的")),
             (130, 125.8, 25.4, nil),
             (90, 126.5, 25.8, nil),
             (50, 127.2, 26.1, nil),
-            (10, 127.9, 26.5, "在家量"),
+            (10, 127.9, 26.5, String(localized: "在家量")),
         ]
         let peiGrowth: [(daysAgo: Int, ht: Double, wt: Double, note: String?)] = [
-            (330, 99.8, 14.9, "幼兒園量的"),
+            (330, 99.8, 14.9, String(localized: "幼兒園量的")),
             (290, 100.6, 15.2, nil),
             (250, 101.4, 15.4, nil),
             (210, 102.1, 15.7, nil),
             (170, 102.9, 16.0, nil),
-            (130, 103.6, 16.2, "健兒門診"),
+            (130, 103.6, 16.2, String(localized: "健兒門診")),
             (90, 104.3, 16.5, nil),
             (50, 105.0, 16.8, nil),
-            (10, 105.7, 17.0, "在家量"),
+            (10, 105.7, 17.0, String(localized: "在家量")),
         ]
         for (child, rows) in [(jie, jieGrowth), (pei, peiGrowth)] {
             for row in rows {
@@ -379,16 +385,18 @@ struct DataSeeder {
         let templates = family.taskTemplates ?? []
         let today = Calendar.current.startOfDay(for: Date())
 
-        // 阿倢's tasks: 2 approved (with stars), 1 submitted (awaiting review), 2 pending
+        // Elder child's tasks: 2 approved (with stars), 1 submitted (awaiting review), 2 pending.
+        // Looked up by builtinKey — template titles are seeded in the current
+        // UI language, so a zh title match would come up empty on en/ja.
         let jieTasks: [(String, TaskStatus)] = [
-            ("寫作業", .approved),
-            ("閱讀 30 分鐘", .approved),
-            ("洗碗", .submitted),
-            ("刷牙", .pending),
-            ("整理房間", .pending),
+            ("do_homework", .approved),
+            ("read_30min", .approved),
+            ("wash_dishes", .submitted),
+            ("brush_teeth", .pending),
+            ("tidy_room", .pending),
         ]
-        for (title, status) in jieTasks {
-            guard let template = templates.first(where: { $0.title == title }) else { continue }
+        for (key, status) in jieTasks {
+            guard let template = templates.first(where: { $0.builtinKey == key }) else { continue }
             let assignment = TaskAssignment(template: template, assignedTo: jie, recurrenceRule: .daily)
             context.insert(assignment)
             let instance = TaskInstance(assignment: assignment, date: today)
@@ -402,14 +410,14 @@ struct DataSeeder {
             context.insert(instance)
         }
 
-        // 沛沛's tasks: 1 approved, 1 submitted, 1 pending
+        // Younger child's tasks: 1 approved, 1 submitted, 1 pending
         let peiTasks: [(String, TaskStatus)] = [
-            ("刷牙", .approved),
-            ("整理房間", .submitted),
-            ("幫助弟弟妹妹", .pending),
+            ("brush_teeth", .approved),
+            ("tidy_room", .submitted),
+            ("help_siblings", .pending),
         ]
-        for (title, status) in peiTasks {
-            guard let template = templates.first(where: { $0.title == title }) else { continue }
+        for (key, status) in peiTasks {
+            guard let template = templates.first(where: { $0.builtinKey == key }) else { continue }
             let assignment = TaskAssignment(template: template, assignedTo: pei, recurrenceRule: .daily)
             context.insert(assignment)
             let instance = TaskInstance(assignment: assignment, date: today)
@@ -455,19 +463,19 @@ struct DataSeeder {
         // 1.9 約定機制 demo rows（-screenshotAgreement 驗證／行銷截圖用）：
         // 阿倢 1 筆進行中（帶補救任務，今天頁出現 🤝 卡）＋ 1 筆已賺回。
         let makeup = TaskInstance(
-            makeupFor: jie, title: "幫忙擦桌子", pointValue: 2, date: today
+            makeupFor: jie, title: String(localized: "幫忙擦桌子"), pointValue: 2, date: today
         )
         context.insert(makeup)
         let activePenalty = PenaltyRecord(
-            child: jie, reason: "沒收拾玩具", stars: 2,
+            child: jie, reason: String(localized: "沒收拾玩具"), stars: 2,
             makeupInstanceId: makeup.id, makeupTitle: makeup.makeupTitle
         )
         activePenalty.createdAt = Calendar.current.date(byAdding: .hour, value: -1, to: Date()) ?? Date()
         context.insert(activePenalty)
 
         let redeemedPenalty = PenaltyRecord(
-            child: jie, reason: "賴皮不睡覺", stars: 1,
-            makeupInstanceId: UUID(), makeupTitle: "自己收玩具"
+            child: jie, reason: String(localized: "賴皮不睡覺"), stars: 1,
+            makeupInstanceId: UUID(), makeupTitle: String(localized: "自己收玩具")
         )
         redeemedPenalty.redeemedStars = 1
         redeemedPenalty.statusEnum = .redeemed

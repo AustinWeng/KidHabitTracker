@@ -317,9 +317,9 @@ struct ContentView: View {
                     let value = String(mode.dropFirst("-screenshotRole=".count))
                     if value == "parent", let parent = (family.profiles ?? []).first(where: { $0.role == .parent }) {
                         appState.switchToParent(parent)
-                    } else if value == "child", let child = (family.profiles ?? []).first(where: { $0.role == .child && $0.name == "阿倢" }) {
+                    } else if value == "child", let child = (family.profiles ?? []).first(where: { $0.role == .child && $0.name == DataSeeder.demoElderChildName }) {
                         appState.switchToChild(child)
-                    } else if value == "child_young", let child = (family.profiles ?? []).first(where: { $0.role == .child && $0.name == "沛沛" }) {
+                    } else if value == "child_young", let child = (family.profiles ?? []).first(where: { $0.role == .child && $0.name == DataSeeder.demoYoungerChildName }) {
                         appState.switchToChild(child)
                     }
                 }
@@ -328,7 +328,7 @@ struct ContentView: View {
                 if args.contains(where: { $0.hasPrefix("-screenshotCelebration=") }),
                    appState.currentProfile == nil {
                     let children = (family.profiles ?? []).filter { $0.role == .child }
-                    if let child = children.first(where: { $0.name == "阿倢" }) ?? children.first {
+                    if let child = children.first(where: { $0.name == DataSeeder.demoElderChildName }) ?? children.first {
                         appState.switchToChild(child)
                     }
                 }
@@ -344,7 +344,7 @@ struct ContentView: View {
                        let parent = (family.profiles ?? []).first(where: { $0.role == .parent }) {
                         appState.switchToParent(parent)
                     } else if mode == "records" || mode == "notice",
-                              let child = children.first(where: { $0.name == "阿倢" }) ?? children.first {
+                              let child = children.first(where: { $0.name == DataSeeder.demoElderChildName }) ?? children.first {
                         appState.switchToChild(child)
                         if mode == "records" {
                             appState.selectedChildTab = 2   // 「我的」頁
