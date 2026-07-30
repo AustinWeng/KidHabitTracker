@@ -664,7 +664,11 @@ struct EditAssignmentView: View {
                     requiresProof: tmpl.requiresProof,
                     // Inherit the original position so the task doesn't jump
                     // to the end of the child's list after a difficulty edit.
-                    sortOrder: tmpl.sortOrder
+                    sortOrder: tmpl.sortOrder,
+                    // A difficulty-variant clone keeps its built-in lineage:
+                    // restore must keep treating this built-in as present
+                    // (same as the pre-1.10 title-based check did).
+                    builtinKey: tmpl.builtinKey
                 )
                 modelContext.insert(clone)
                 assignment.template = clone

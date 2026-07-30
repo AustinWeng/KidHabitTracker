@@ -54,11 +54,13 @@ final class SnapshotMergeTests: XCTestCase {
     }
 
     private func template(
-        _ id: UUID, _ title: String, points: Int = 1, updatedAt: Date?
+        _ id: UUID, _ title: String, points: Int = 1, updatedAt: Date?,
+        builtinKey: String? = nil
     ) -> FamilySnapshotData.TemplateSnap {
         .init(id: id, title: title, taskDescription: nil, iconName: "circle",
               category: "chores", difficulty: "easy", pointValue: points,
-              requiresProof: false, sortOrder: 0, updatedAt: updatedAt)
+              requiresProof: false, sortOrder: 0, updatedAt: updatedAt,
+              builtinKey: builtinKey)
     }
 
     private func child(
@@ -502,6 +504,84 @@ final class SnapshotMergeTests: XCTestCase {
         let res3 = SnapshotMergeService.merge(local: localSnap, remote: untouched)
         XCTAssertEqual(res3.merged.penaltyCap, 5)
         XCTAssertTrue(res3.hasLocalOnlyContent)
+    }
+
+    // MARK: 14. builtinKey identity (1.10 batch 0)
+
+    func testBuiltinKeyAlignsSeedsAcrossLanguagesWithoutSplitting() {
+        // Two devices seeded the SAME built-in under different UUIDs and
+        // different (localized) titles. The stable key must pair them into
+        // one entity — the exact split the 1.10 migration exists to prevent.
+        let localSeed = template(UUID(), "刷牙", updatedAt: t0, builtinKey: "brush_teeth")
+        let remoteSeed = template(UUID(), "Brush teeth", updatedAt: t1, builtinKey: "brush_teeth")
+        let res = SnapshotMergeService.merge(
+            local: makeSnap(templates: [localSeed]),
+            remote: makeSnap(templates: [remoteSeed]))
+
+        XCTAssertEqual(res.merged.taskTemplates.count, 1, "same key must never split")
+        // Canonical identity converges on the cloud's (remote) id; the
+        // newer side's title wins the LWW field arbitration.
+        XCTAssertEqual(res.merged.taskTemplates.first?.id, remoteSeed.id)
+        XCTAssertEqual(res.merged.taskTemplates.first?.title, "Brush teeth")
+        XCTAssertEqual(res.merged.taskTemplates.first?.builtinKey, "brush_teeth")
+    }
+
+    func testKeylessLegacySideStillPairsByTitleWithKeyedSide() {
+        // Transition window: this device runs 1.10 (key backfilled), the
+        // other still runs 1.8/1.9 (its snapshot has no builtinKey), and
+        // both seeded the zh-Hant title. They must STILL pair by title —
+        // this is why builtinKey is a separate pairing pass and not a
+        // combined "key ?? title" fallback key (which would compare
+        // "brush_teeth" against "刷牙" and split).
+        let localSeed = template(UUID(), "刷牙", updatedAt: t1, builtinKey: "brush_teeth")
+        let remoteSeed = template(UUID(), "刷牙", updatedAt: t0)   // pre-1.10 side
+        let res = SnapshotMergeService.merge(
+            local: makeSnap(templates: [localSeed]),
+            remote: makeSnap(templates: [remoteSeed]))
+
+        XCTAssertEqual(res.merged.taskTemplates.count, 1)
+        // And the key survives the pairing even though the LWW winner (the
+        // key-less remote id is canonical) never carried one.
+        XCTAssertEqual(res.merged.taskTemplates.first?.builtinKey, "brush_teeth")
+    }
+
+    func testBuiltinKeyIsNeverStrippedByKeylessLWWWinner() {
+        // Same entity id on both sides; the other (pre-1.10) device edited
+        // it more recently, so it wins every LWW field — but builtinKey is
+        // identity metadata merged by "non-nil wins", not LWW, so the local
+        // backfilled key must survive into the merged snapshot.
+        let id = UUID()
+        let local = template(id, "刷牙", updatedAt: t0, builtinKey: "brush_teeth")
+        let remote = template(id, "刷牙加漱口", updatedAt: t1)   // key-less winner
+        let res = SnapshotMergeService.merge(
+            local: makeSnap(templates: [local]),
+            remote: makeSnap(templates: [remote]))
+
+        XCTAssertEqual(res.merged.taskTemplates.first?.title, "刷牙加漱口")
+        XCTAssertEqual(res.merged.taskTemplates.first?.builtinKey, "brush_teeth")
+    }
+
+    func testSnapshotWithBuiltinKeyRoundTripsAndLegacyDecodesToNil() throws {
+        // Encode → decode keeps the key.
+        let snap = makeSnap(templates: [
+            template(UUID(), "刷牙", updatedAt: t0, builtinKey: "brush_teeth")
+        ])
+        let data = try JSONEncoder.snapshotEncoder.encode(snap)
+        let decoded = try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data)
+        XCTAssertEqual(decoded.taskTemplates.first?.builtinKey, "brush_teeth")
+
+        // Pre-1.10 JSON (no builtinKey anywhere) decodes with nil keys —
+        // additive-field rule, same as the penalties fields.
+        let legacyJSON = """
+        {"version":4,"exportedAt":"2026-07-01T00:00:00Z","familyName":"舊家庭",
+         "levelDefinitions":[{"order":0,"name":"小種子","requiredStars":0,"iconName":"leaf"}],
+         "taskTemplates":[{"title":"刷牙","iconName":"circle","category":"chores",
+           "difficulty":"easy","pointValue":1,"requiresProof":false}],
+         "rewards":[],"children":[]}
+        """.data(using: .utf8)!
+        let legacy = try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: legacyJSON)
+        XCTAssertNil(legacy.taskTemplates.first?.builtinKey)
+        XCTAssertNil(legacy.levelDefinitions.first?.builtinKey)
     }
 
     // MARK: 13. Makeup instances travel through the standard instance rules

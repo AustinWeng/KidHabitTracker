@@ -5,6 +5,9 @@ options:
     iOS: "17.0"
   xcodeVersion: "26.4"
   createIntermediateGroups: true
+  # 1.10 localization: development (source) language is Traditional Chinese;
+  # en/ja live in the String Catalogs under KidHabitTracker/Resources/.
+  developmentLanguage: zh-Hant
 
 settings:
   base:
@@ -32,7 +35,9 @@ targets:
     info:
       path: KidHabitTracker/Info.plist
       properties:
-        CFBundleDisplayName: 點點任務
+        # CFBundleDisplayName deliberately NOT set here — it is localized via
+        # Resources/InfoPlist.xcstrings (zh-Hant 點點任務 / en DotDot Tasks /
+        # ja ポチポチクエスト). A value in Info.plist would shadow the catalog.
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # CFBundleIconName is required at top-level for App Store Connect to

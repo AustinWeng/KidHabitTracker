@@ -296,6 +296,10 @@ struct ContentView: View {
                 // feature so UserProfile.levelName has something to return
                 // from the database instead of the hardcoded fallback.
                 DataSeeder.ensureLevelDefinitions(for: family, in: modelContext)
+                // 1.10: claim stable builtinKeys on pre-1.10 rows (idempotent;
+                // matches by exact original zh-Hant title, leaves renamed /
+                // parent-created rows nil, never bumps updatedAt).
+                DataSeeder.backfillBuiltinKeys(for: family, in: modelContext)
             }
             // S2.1.5: the cold-start notification permission prompt is gone.
             // The system dialog is now requested once, in context, when the

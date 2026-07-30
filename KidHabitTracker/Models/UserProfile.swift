@@ -80,7 +80,7 @@ final class UserProfile {
                 .sorted { $0.order < $1.order }
                 .map { ($0.order, $0.name, $0.requiredStars, $0.iconName) }
         }
-        return LevelDefinition.defaults
+        return LevelDefinition.defaults.map { ($0.order, $0.name, $0.required, $0.icon) }
     }
 
     var currentLevelIndex: Int {

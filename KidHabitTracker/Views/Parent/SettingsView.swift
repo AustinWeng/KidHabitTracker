@@ -2030,10 +2030,10 @@ struct AddChildView: View {
         let streak = StreakRecord(child: child)
         modelContext.insert(streak)
 
-        // Assign default tasks
-        let defaultTasks = ["刷牙", "整理房間"]
-        for title in defaultTasks {
-            if let template = (family.taskTemplates ?? []).first(where: { $0.title == title }) {
+        // Assign default tasks (stable keys, not titles — titles become
+        // locale-dependent in 1.10; a renamed built-in still matches).
+        for key in DataSeeder.defaultChildTaskKeys {
+            if let template = (family.taskTemplates ?? []).first(where: { $0.builtinKey == key }) {
                 let assignment = TaskAssignment(
                     template: template,
                     assignedTo: child,

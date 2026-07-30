@@ -6,6 +6,10 @@ final class Reward {
     var id: UUID = UUID()
     var family: Family?
     var title: String = ""
+    /// Stable English identity key for built-in rewards (e.g. "small_toy").
+    /// nil = parent-created. See TaskTemplate.builtinKey — same contract:
+    /// optional + default keeps the CloudKit schema mirror happy.
+    var builtinKey: String? = nil
     var rewardDescription: String?
     var iconName: String = "gift.fill"
     var cost: Int = 10
@@ -30,11 +34,13 @@ final class Reward {
         iconName: String,
         cost: Int,
         tier: RewardTier,
-        sortOrder: Int = 0
+        sortOrder: Int = 0,
+        builtinKey: String? = nil
     ) {
         self.id = UUID()
         self.family = family
         self.title = title
+        self.builtinKey = builtinKey
         self.rewardDescription = rewardDescription
         self.iconName = iconName
         self.cost = cost

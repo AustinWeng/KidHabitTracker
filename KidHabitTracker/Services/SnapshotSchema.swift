@@ -74,6 +74,23 @@ struct FamilySnapshotData: Codable {
         let requiredStars: Int
         let iconName: String
         let updatedAt: Date?
+        /// 1.10: stable built-in identity key. Optional + defaulted init so
+        /// pre-1.10 snapshots decode (missing key → nil) and 1.8/1.9 clients
+        /// ignore the unknown key — same additive pattern as `penalties`.
+        let builtinKey: String?
+
+        init(
+            id: UUID?, order: Int, name: String, requiredStars: Int,
+            iconName: String, updatedAt: Date?, builtinKey: String? = nil
+        ) {
+            self.id = id
+            self.order = order
+            self.name = name
+            self.requiredStars = requiredStars
+            self.iconName = iconName
+            self.updatedAt = updatedAt
+            self.builtinKey = builtinKey
+        }
     }
 
     // v3 fields (`id`, `templateId`, `taskDescription`, `sortOrder`) are all
@@ -93,6 +110,27 @@ struct FamilySnapshotData: Codable {
         let requiresProof: Bool
         let sortOrder: Int?
         let updatedAt: Date?
+        /// 1.10: stable built-in identity key — see LevelSnap.builtinKey.
+        let builtinKey: String?
+
+        init(
+            id: UUID?, title: String, taskDescription: String?,
+            iconName: String, category: String, difficulty: String,
+            pointValue: Int, requiresProof: Bool, sortOrder: Int?,
+            updatedAt: Date?, builtinKey: String? = nil
+        ) {
+            self.id = id
+            self.title = title
+            self.taskDescription = taskDescription
+            self.iconName = iconName
+            self.category = category
+            self.difficulty = difficulty
+            self.pointValue = pointValue
+            self.requiresProof = requiresProof
+            self.sortOrder = sortOrder
+            self.updatedAt = updatedAt
+            self.builtinKey = builtinKey
+        }
     }
 
     struct RewardSnap: Codable {
@@ -104,6 +142,24 @@ struct FamilySnapshotData: Codable {
         let rewardDescription: String?
         let sortOrder: Int?
         let updatedAt: Date?
+        /// 1.10: stable built-in identity key — see LevelSnap.builtinKey.
+        let builtinKey: String?
+
+        init(
+            id: UUID?, title: String, iconName: String, cost: Int,
+            tier: String, rewardDescription: String?, sortOrder: Int?,
+            updatedAt: Date?, builtinKey: String? = nil
+        ) {
+            self.id = id
+            self.title = title
+            self.iconName = iconName
+            self.cost = cost
+            self.tier = tier
+            self.rewardDescription = rewardDescription
+            self.sortOrder = sortOrder
+            self.updatedAt = updatedAt
+            self.builtinKey = builtinKey
+        }
     }
 
     struct ChildSnap: Codable {
@@ -271,7 +327,7 @@ extension FamilySnapshotData {
                 LevelSnap(
                     id: $0.id, order: $0.order, name: $0.name,
                     requiredStars: $0.requiredStars, iconName: $0.iconName,
-                    updatedAt: $0.updatedAt
+                    updatedAt: $0.updatedAt, builtinKey: $0.builtinKey
                 )
             }
 
@@ -285,7 +341,7 @@ extension FamilySnapshotData {
                     iconName: $0.iconName, category: $0.category.rawValue,
                     difficulty: $0.difficulty.rawValue, pointValue: $0.pointValue,
                     requiresProof: $0.requiresProof, sortOrder: $0.sortOrder,
-                    updatedAt: $0.updatedAt
+                    updatedAt: $0.updatedAt, builtinKey: $0.builtinKey
                 )
             }
 
@@ -296,7 +352,7 @@ extension FamilySnapshotData {
                     id: $0.id, title: $0.title, iconName: $0.iconName,
                     cost: $0.cost, tier: $0.tier.rawValue,
                     rewardDescription: $0.rewardDescription, sortOrder: $0.sortOrder,
-                    updatedAt: $0.updatedAt
+                    updatedAt: $0.updatedAt, builtinKey: $0.builtinKey
                 )
             }
 

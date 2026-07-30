@@ -125,7 +125,9 @@ struct SnapshotMergeService {
         do {
             let pairing = pairEntities(
                 local: local.levelDefinitions, remote: remote.levelDefinitions,
-                idOf: { $0.id }, fallbackKeyOf: { "order:\($0.order)" }
+                idOf: { $0.id },
+                builtinKeyOf: { $0.builtinKey },
+                fallbackKeyOf: { "order:\($0.order)" }
             )
             for (l, r) in pairing.both {
                 let winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
@@ -133,7 +135,11 @@ struct SnapshotMergeService {
                 let snap = FamilySnapshotData.LevelSnap(
                     id: canonicalId, order: winner.order, name: winner.name,
                     requiredStars: winner.requiredStars, iconName: winner.iconName,
-                    updatedAt: winner.updatedAt
+                    updatedAt: winner.updatedAt,
+                    // builtinKey is identity metadata, not user state: adopt
+                    // any non-nil side (remote preferred) instead of LWW, so
+                    // a pre-1.10 device's key-less copy can't strip the key.
+                    builtinKey: r.builtinKey ?? l.builtinKey
                 )
                 if killingTombstone(id: canonicalId, kind: .level, updatedAt: winner.updatedAt) != nil {
                     if let localId = l.id { deleteLevelIds.insert(localId) }
@@ -157,17 +163,20 @@ struct SnapshotMergeService {
         }
 
         // -- Templates -------------------------------------------------------
-        // Fallback alignment by title covers (a) pre-v3 snaps without ids and
-        // (b) two devices that seeded identical built-in templates under
-        // different UUIDs (join-merge would otherwise duplicate 刷牙 etc).
-        // Canonical id prefers the remote side so every device converges on
-        // the cloud's identity.
+        // Alignment beyond ids: builtinKey pairs two seeds of the same
+        // built-in across languages (1.10 — titles diverge once seeding is
+        // localized); the title fallback still covers (a) pre-v3 snaps
+        // without ids and (b) pre-1.10 seeds without keys (join-merge would
+        // otherwise duplicate 刷牙 etc). Canonical id prefers the remote
+        // side so every device converges on the cloud's identity.
         var templateIdRemap: [UUID: UUID] = [:]   // local id → canonical id
         var mergedTemplates: [FamilySnapshotData.TemplateSnap] = []
         do {
             let pairing = pairEntities(
                 local: local.taskTemplates, remote: remote.taskTemplates,
-                idOf: { $0.id }, fallbackKeyOf: { $0.title }
+                idOf: { $0.id },
+                builtinKeyOf: { $0.builtinKey },
+                fallbackKeyOf: { $0.title }
             )
             for (l, r) in pairing.both {
                 let winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
@@ -178,7 +187,9 @@ struct SnapshotMergeService {
                     iconName: winner.iconName, category: winner.category,
                     difficulty: winner.difficulty, pointValue: winner.pointValue,
                     requiresProof: winner.requiresProof, sortOrder: winner.sortOrder,
-                    updatedAt: winner.updatedAt
+                    updatedAt: winner.updatedAt,
+                    // Non-nil wins (see LevelSnap note) — never LWW'd away.
+                    builtinKey: r.builtinKey ?? l.builtinKey
                 )
                 if killingTombstone(id: canonicalId, kind: .template, updatedAt: winner.updatedAt) != nil {
                     if let localId = l.id { deactivateTemplateIds.insert(localId) }
@@ -206,7 +217,9 @@ struct SnapshotMergeService {
         do {
             let pairing = pairEntities(
                 local: local.rewards, remote: remote.rewards,
-                idOf: { $0.id }, fallbackKeyOf: { $0.title }
+                idOf: { $0.id },
+                builtinKeyOf: { $0.builtinKey },
+                fallbackKeyOf: { $0.title }
             )
             for (l, r) in pairing.both {
                 let winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
@@ -216,7 +229,9 @@ struct SnapshotMergeService {
                     id: canonicalId, title: winner.title, iconName: winner.iconName,
                     cost: winner.cost, tier: winner.tier,
                     rewardDescription: winner.rewardDescription, sortOrder: winner.sortOrder,
-                    updatedAt: winner.updatedAt
+                    updatedAt: winner.updatedAt,
+                    // Non-nil wins (see LevelSnap note) — never LWW'd away.
+                    builtinKey: r.builtinKey ?? l.builtinKey
                 )
                 if killingTombstone(id: canonicalId, kind: .reward, updatedAt: winner.updatedAt) != nil {
                     if let localId = l.id { deactivateRewardIds.insert(localId) }
@@ -694,11 +709,13 @@ struct SnapshotMergeService {
         )
     }
 
-    // MARK: Generic two-pass pairing (id first, then fallback key)
+    // MARK: Generic multi-pass pairing (id, then builtinKey, then fallback)
 
     private static func pairEntities<S>(
         local: [S], remote: [S],
-        idOf: (S) -> UUID?, fallbackKeyOf: (S) -> String?
+        idOf: (S) -> UUID?,
+        builtinKeyOf: (S) -> String? = { _ in nil },
+        fallbackKeyOf: (S) -> String?
     ) -> (both: [(local: S, remote: S)], localOnly: [S], remoteOnly: [S]) {
         var localUsed = [Bool](repeating: false, count: local.count)
         var remoteUsed = [Bool](repeating: false, count: remote.count)
@@ -716,25 +733,38 @@ struct SnapshotMergeService {
             both.append((l, remote[ri]))
         }
 
-        // Pass 2: fallback key (title/name/order/template-ref) for the rest —
-        // one-to-one in encounter order.
-        var remoteIndexByKey: [String: [Int]] = [:]
-        for (i, r) in remote.enumerated() where !remoteUsed[i] {
-            if let key = fallbackKeyOf(r) { remoteIndexByKey[key, default: []].append(i) }
-        }
-        for (li, l) in local.enumerated() where !localUsed[li] {
-            guard let key = fallbackKeyOf(l), var queue = remoteIndexByKey[key] else { continue }
-            while let ri = queue.first {
-                queue.removeFirst()
-                if !remoteUsed[ri] {
-                    localUsed[li] = true
-                    remoteUsed[ri] = true
-                    both.append((l, remote[ri]))
-                    break
-                }
+        // One-to-one key pairing in encounter order, shared by passes 2–3.
+        func pairRemaining(byKey keyOf: (S) -> String?) {
+            var remoteIndexByKey: [String: [Int]] = [:]
+            for (i, r) in remote.enumerated() where !remoteUsed[i] {
+                if let key = keyOf(r) { remoteIndexByKey[key, default: []].append(i) }
             }
-            remoteIndexByKey[key] = queue
+            for (li, l) in local.enumerated() where !localUsed[li] {
+                guard let key = keyOf(l), var queue = remoteIndexByKey[key] else { continue }
+                while let ri = queue.first {
+                    queue.removeFirst()
+                    if !remoteUsed[ri] {
+                        localUsed[li] = true
+                        remoteUsed[ri] = true
+                        both.append((l, remote[ri]))
+                        break
+                    }
+                }
+                remoteIndexByKey[key] = queue
+            }
         }
+
+        // Pass 2 (1.10): stable builtinKey — two seeds of the same built-in
+        // align even when their titles differ (localized seeding). Runs as
+        // its OWN pass, not folded into the fallback key: a pre-1.10 side
+        // (nil keys throughout) must still title-match a 1.10 side during
+        // the zh-only transition window — a combined "key ?? title" key
+        // would break exactly that pairing.
+        pairRemaining(byKey: builtinKeyOf)
+
+        // Pass 3: fallback key (title/name/order/template-ref) for the rest —
+        // parent-created items (builtinKey == nil) behave exactly as before.
+        pairRemaining(byKey: fallbackKeyOf)
 
         let localOnly = local.indices.filter { !localUsed[$0] }.map { local[$0] }
         let remoteOnly = remote.indices.filter { !remoteUsed[$0] }.map { remote[$0] }
@@ -812,6 +842,10 @@ extension SnapshotMergeService {
             for snap in merged.levelDefinitions {
                 let target = localLevels.first(where: { snap.id != nil && $0.id == snap.id })
                     ?? localLevels.first(where: {
+                        !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id)
+                            && $0.builtinKey != nil && $0.builtinKey == snap.builtinKey
+                    })
+                    ?? localLevels.first(where: {
                         !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id) && $0.order == snap.order
                     })
                 let level: LevelDefinition
@@ -820,7 +854,8 @@ extension SnapshotMergeService {
                 } else {
                     level = LevelDefinition(
                         family: family, order: snap.order, name: snap.name,
-                        requiredStars: snap.requiredStars, iconName: snap.iconName
+                        requiredStars: snap.requiredStars, iconName: snap.iconName,
+                        builtinKey: snap.builtinKey
                     )
                     context.insert(level)
                     localLevels.append(level)
@@ -831,6 +866,9 @@ extension SnapshotMergeService {
                 level.name = snap.name
                 level.requiredStars = snap.requiredStars
                 level.iconName = snap.iconName
+                // Non-nil wins: a key-less snap (pre-1.10 device) must not
+                // strip a locally backfilled key.
+                if let key = snap.builtinKey { level.builtinKey = key }
                 level.updatedAt = snap.updatedAt ?? .distantPast
             }
         }
@@ -847,7 +885,13 @@ extension SnapshotMergeService {
             let claimedIds = Set(merged.taskTemplates.compactMap(\.id))
             var claimed = Set<ObjectIdentifier>()
             for snap in merged.taskTemplates {
+                // Claim order mirrors the merge pairing: id, then stable
+                // builtinKey (cross-language), then title (pre-1.10 rows).
                 let target = localTemplates.first(where: { snap.id != nil && $0.id == snap.id })
+                    ?? localTemplates.first(where: {
+                        !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id)
+                            && $0.builtinKey != nil && $0.builtinKey == snap.builtinKey
+                    })
                     ?? localTemplates.first(where: {
                         !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id) && $0.title == snap.title
                     })
@@ -861,7 +905,8 @@ extension SnapshotMergeService {
                         category: TaskCategory(rawValue: snap.category) ?? .chores,
                         difficulty: Difficulty(rawValue: snap.difficulty) ?? .easy,
                         requiresProof: snap.requiresProof,
-                        sortOrder: snap.sortOrder ?? 0
+                        sortOrder: snap.sortOrder ?? 0,
+                        builtinKey: snap.builtinKey
                     )
                     context.insert(template)
                     localTemplates.append(template)
@@ -877,6 +922,9 @@ extension SnapshotMergeService {
                 template.requiresProof = snap.requiresProof
                 template.sortOrder = snap.sortOrder ?? 0
                 template.isActive = true
+                // Non-nil wins: a key-less snap (pre-1.10 device) must not
+                // strip a locally backfilled key.
+                if let key = snap.builtinKey { template.builtinKey = key }
                 template.updatedAt = snap.updatedAt ?? .distantPast
                 templatesById[template.id] = template
             }
@@ -894,7 +942,13 @@ extension SnapshotMergeService {
             let claimedIds = Set(merged.rewards.compactMap(\.id))
             var claimed = Set<ObjectIdentifier>()
             for snap in merged.rewards {
+                // Claim order mirrors the merge pairing: id → builtinKey →
+                // title (see the templates block above).
                 let target = localRewards.first(where: { snap.id != nil && $0.id == snap.id })
+                    ?? localRewards.first(where: {
+                        !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id)
+                            && $0.builtinKey != nil && $0.builtinKey == snap.builtinKey
+                    })
                     ?? localRewards.first(where: {
                         !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id) && $0.title == snap.title
                     })
@@ -906,7 +960,8 @@ extension SnapshotMergeService {
                         family: family, title: snap.title,
                         rewardDescription: snap.rewardDescription, iconName: snap.iconName,
                         cost: snap.cost, tier: RewardTier(rawValue: snap.tier) ?? .small,
-                        sortOrder: snap.sortOrder ?? 0
+                        sortOrder: snap.sortOrder ?? 0,
+                        builtinKey: snap.builtinKey
                     )
                     context.insert(reward)
                     localRewards.append(reward)
@@ -920,12 +975,22 @@ extension SnapshotMergeService {
                 reward.tier = RewardTier(rawValue: snap.tier) ?? .small
                 reward.sortOrder = snap.sortOrder ?? 0
                 reward.isActive = true
+                // Non-nil wins — see the templates block above.
+                if let key = snap.builtinKey { reward.builtinKey = key }
                 reward.updatedAt = snap.updatedAt ?? .distantPast
                 rewardsById[reward.id] = reward
             }
         }
 
         // ---- Children + streaks + assignments --------------------------------
+        // Assignment snaps carry only templateTitle (wire format predates
+        // builtinKey); map the merged snapshot's titles onto keys so the
+        // template-resolution fallbacks below can align by builtinKey when
+        // local titles are in a different language.
+        let mergedTemplateKeyByTitle: [String: String] = Dictionary(
+            merged.taskTemplates.compactMap { snap in snap.builtinKey.map { (snap.title, $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
         var localChildren = (family.profiles ?? []).filter { $0.role == .child }
         for id in resolution.deleteProfileIds {
             if let victim = localChildren.first(where: { $0.id == id }) {
@@ -1022,14 +1087,21 @@ extension SnapshotMergeService {
                 let claimedAssignmentIds = Set(snap.assignments.compactMap(\.id))
                 var claimedAssignments = Set<ObjectIdentifier>()
                 for asnSnap in snap.assignments {
+                    // builtinKey of the template this assignment refers to,
+                    // resolved via the merged snapshot's title→key map.
+                    let snapTemplateKey = mergedTemplateKeyByTitle[asnSnap.templateTitle]
                     let templateRef: TaskTemplate? = asnSnap.templateId.flatMap { templatesById[$0] }
-                        ?? localTemplates.first(where: { $0.title == asnSnap.templateTitle && $0.isActive })
+                        ?? localTemplates.first(where: {
+                            $0.isActive && ($0.title == asnSnap.templateTitle
+                                || (snapTemplateKey != nil && $0.builtinKey == snapTemplateKey))
+                        })
                     let targetAssignment = localAssignments.first(where: { asnSnap.id != nil && $0.id == asnSnap.id })
                         ?? localAssignments.first(where: { candidate in
                             guard !claimedAssignments.contains(ObjectIdentifier(candidate)),
                                   !claimedAssignmentIds.contains(candidate.id) else { return false }
                             if let tid = asnSnap.templateId { return candidate.template?.id == tid }
                             return candidate.template?.title == asnSnap.templateTitle
+                                || (snapTemplateKey != nil && candidate.template?.builtinKey == snapTemplateKey)
                         })
                     let assignment: TaskAssignment
                     if let targetAssignment {

@@ -21,10 +21,15 @@ struct DataSeeder {
                 order: entry.order,
                 name: entry.name,
                 requiredStars: entry.required,
-                iconName: entry.icon
+                iconName: entry.icon,
+                builtinKey: entry.key
             ))
         }
     }
+
+    /// Built-in templates auto-assigned to every new child (first-run seed
+    /// and Settings "新增小孩"). Keys into `defaultTemplates`.
+    static let defaultChildTaskKeys = ["brush_teeth", "tidy_room"]
 
     /// Seed initial data with user-provided child names and optional parent name.
     static func seedInitialData(in context: ModelContext, childNames: [String], parentName: String = "家長") {
@@ -59,12 +64,12 @@ struct DataSeeder {
         seedTaskTemplates(family: family, in: context)
         seedDefaultRewards(family: family, in: context)
 
-        // Assign default tasks to each child
+        // Assign default tasks to each child (stable keys, not titles —
+        // titles become locale-dependent in 1.10).
         let templates = family.taskTemplates ?? []
-        let defaultTasks = ["刷牙", "整理房間"]
         for child in children {
-            for title in defaultTasks {
-                if let template = templates.first(where: { $0.title == title }) {
+            for key in defaultChildTaskKeys {
+                if let template = templates.first(where: { $0.builtinKey == key }) {
                     let assignment = TaskAssignment(
                         template: template,
                         assignedTo: child,
@@ -81,78 +86,130 @@ struct DataSeeder {
     }
 
     /// Built-in template catalog — single source of truth shared by first-run
-    /// seeding and the Settings "restore defaults" action.
-    private static let defaultTemplates: [(String, String, TaskCategory, Difficulty)] = [
+    /// seeding, the Settings "restore defaults" action AND the 1.10 upgrade
+    /// backfill. `key` is the stable builtinKey (identity across languages);
+    /// `title` stays the zh-Hant constant for now (batch 0 — no extraction).
+    /// NEVER change a shipped key: it is the cross-device merge identity.
+    static let defaultTemplates: [(key: String, title: String, icon: String, category: TaskCategory, difficulty: Difficulty)] = [
         // 課業
-        ("寫作業", "list.bullet.clipboard.fill", .academics, .medium),
-        ("閱讀 30 分鐘", "book.fill", .academics, .medium),
-        ("練習注音", "character.textbox", .academics, .easy),
-        ("練習英文", "a.circle.fill", .academics, .medium),
+        ("do_homework", "寫作業", "list.bullet.clipboard.fill", .academics, .medium),
+        ("read_30min", "閱讀 30 分鐘", "book.fill", .academics, .medium),
+        ("practice_zhuyin", "練習注音", "character.textbox", .academics, .easy),
+        ("practice_english", "練習英文", "a.circle.fill", .academics, .medium),
         // 家事
-        ("洗碗", "sink.fill", .chores, .medium),
-        ("倒垃圾", "trash.fill", .chores, .easy),
-        ("擦桌子", "tablecells", .chores, .easy),
-        ("整理房間", "bed.double.fill", .chores, .medium),
-        ("摺衣服", "tshirt.fill", .chores, .easy),
-        ("掃地拖地", "sparkles", .chores, .hard),
+        ("wash_dishes", "洗碗", "sink.fill", .chores, .medium),
+        ("take_out_trash", "倒垃圾", "trash.fill", .chores, .easy),
+        ("wipe_table", "擦桌子", "tablecells", .chores, .easy),
+        ("tidy_room", "整理房間", "bed.double.fill", .chores, .medium),
+        ("fold_clothes", "摺衣服", "tshirt.fill", .chores, .easy),
+        ("sweep_mop", "掃地拖地", "sparkles", .chores, .hard),
         // 衛生
-        ("刷牙", "mouth.fill", .hygiene, .easy),
-        ("洗澡", "shower.fill", .hygiene, .easy),
-        ("整理書包", "backpack.fill", .hygiene, .easy),
+        ("brush_teeth", "刷牙", "mouth.fill", .hygiene, .easy),
+        ("take_shower", "洗澡", "shower.fill", .hygiene, .easy),
+        ("pack_schoolbag", "整理書包", "backpack.fill", .hygiene, .easy),
         // 運動
-        ("戶外運動 30 分鐘", "figure.run", .exercise, .medium),
-        ("跳繩", "figure.jumprope", .exercise, .medium),
+        ("outdoor_30min", "戶外運動 30 分鐘", "figure.run", .exercise, .medium),
+        ("jump_rope", "跳繩", "figure.jumprope", .exercise, .medium),
         // 品格
-        ("幫助弟弟妹妹", "heart.fill", .character, .easy),
-        ("主動打招呼", "hand.wave.fill", .character, .easy),
+        ("help_siblings", "幫助弟弟妹妹", "heart.fill", .character, .easy),
+        ("greet_actively", "主動打招呼", "hand.wave.fill", .character, .easy),
     ]
 
     /// Built-in reward catalog — see `defaultTemplates`.
-    private static let defaultRewards: [(String, String, Int, RewardTier)] = [
-        ("多看 15 分鐘電視", "tv.fill", 10, .small),
-        ("選晚餐菜色", "fork.knife", 15, .small),
-        ("晚睡 15 分鐘", "moon.stars.fill", 15, .small),
-        ("買一本新書", "book.closed.fill", 30, .medium),
-        ("選週末活動", "figure.hiking", 40, .medium),
-        ("小玩具", "teddybear.fill", 50, .medium),
-        ("遊樂園一日遊", "ferriswheel", 100, .large),
-        ("新遊戲", "gamecontroller.fill", 120, .large),
-        ("許願清單大獎", "star.fill", 250, .epic),
+    static let defaultRewards: [(key: String, title: String, icon: String, cost: Int, tier: RewardTier)] = [
+        ("tv_15min", "多看 15 分鐘電視", "tv.fill", 10, .small),
+        ("choose_dinner", "選晚餐菜色", "fork.knife", 15, .small),
+        ("stay_up_15min", "晚睡 15 分鐘", "moon.stars.fill", 15, .small),
+        ("new_book", "買一本新書", "book.closed.fill", 30, .medium),
+        ("choose_weekend", "選週末活動", "figure.hiking", 40, .medium),
+        ("small_toy", "小玩具", "teddybear.fill", 50, .medium),
+        ("theme_park_day", "遊樂園一日遊", "ferriswheel", 100, .large),
+        ("new_game", "新遊戲", "gamecontroller.fill", 120, .large),
+        ("wish_grand_prize", "許願清單大獎", "star.fill", 250, .epic),
     ]
 
     private static func seedTaskTemplates(family: Family, in context: ModelContext) {
-        for (title, icon, category, difficulty) in defaultTemplates {
+        for entry in defaultTemplates {
             let template = TaskTemplate(
                 family: family,
-                title: title,
-                iconName: icon,
-                category: category,
-                difficulty: difficulty
+                title: entry.title,
+                iconName: entry.icon,
+                category: entry.category,
+                difficulty: entry.difficulty,
+                builtinKey: entry.key
             )
             context.insert(template)
         }
     }
 
     private static func seedDefaultRewards(family: Family, in context: ModelContext) {
-        for (title, icon, cost, tier) in defaultRewards {
+        for entry in defaultRewards {
             let reward = Reward(
                 family: family,
-                title: title,
-                iconName: icon,
-                cost: cost,
-                tier: tier
+                title: entry.title,
+                iconName: entry.icon,
+                cost: entry.cost,
+                tier: entry.tier,
+                builtinKey: entry.key
             )
             context.insert(reward)
         }
     }
 
+    // MARK: - 1.10 upgrade backfill
+
+    /// One-shot (but idempotent) claim pass for installs that predate
+    /// builtinKey: any template/reward/level whose builtinKey is nil and
+    /// whose title/name EXACTLY equals the original zh-Hant catalog constant
+    /// is claimed as that built-in. Renamed or parent-created items stay nil.
+    ///
+    /// Deliberately does NOT touch updatedAt: this is local metadata
+    /// completion, not a user edit — bumping the merge clock here would make
+    /// every device's untouched copy "newer" and steal group arbitration
+    /// from real edits on other devices. The key still propagates without a
+    /// bump: snapshots always carry builtinKey once set, and merge adopts it
+    /// via "non-nil wins" (not last-writer-wins), so it rides along with the
+    /// next natural sync regardless of clocks.
+    static func backfillBuiltinKeys(for family: Family, in context: ModelContext) {
+        let templateKeyByTitle = Dictionary(
+            uniqueKeysWithValues: defaultTemplates.map { ($0.title, $0.key) }
+        )
+        for template in (family.taskTemplates ?? []) where template.builtinKey == nil {
+            if let key = templateKeyByTitle[template.title] {
+                template.builtinKey = key
+            }
+        }
+
+        let rewardKeyByTitle = Dictionary(
+            uniqueKeysWithValues: defaultRewards.map { ($0.title, $0.key) }
+        )
+        for reward in (family.rewards ?? []) where reward.builtinKey == nil {
+            if let key = rewardKeyByTitle[reward.title] {
+                reward.builtinKey = key
+            }
+        }
+
+        let levelKeyByName = Dictionary(
+            uniqueKeysWithValues: LevelDefinition.defaults.map { ($0.name, $0.key) }
+        )
+        for level in (family.levelDefinitions ?? []) where level.builtinKey == nil {
+            if let key = levelKeyByName[level.name] {
+                level.builtinKey = key
+            }
+        }
+    }
+
     /// Restores the built-in templates & rewards that the user has deleted
     /// (or that never existed on this install). Idempotent — running it when
-    /// everything is present is a no-op. For each built-in item, by title:
+    /// everything is present is a no-op. For each built-in item, by
+    /// builtinKey (stable across renames AND languages — a renamed built-in
+    /// still counts as present, so restore no longer duplicates it):
     /// - an active item already exists → skip
     /// - an inactive item exists → reactivate it (keeps its id; assignments
     ///   that were retired on deletion stay retired — parents re-assign)
     /// - nothing exists → create it, appended after the current max sortOrder
+    /// Callers run after the launch backfill has claimed legacy rows, so a
+    /// nil builtinKey here really means "not this built-in".
     /// Caller is responsible for save + sync().
     static func restoreDefaultTemplatesAndRewards(
         for family: Family,
@@ -163,8 +220,8 @@ struct DataSeeder {
 
         let existingTemplates = family.taskTemplates ?? []
         var nextTemplateOrder = (existingTemplates.map(\.sortOrder).max() ?? 0) + 1
-        for (title, icon, category, difficulty) in defaultTemplates {
-            let matches = existingTemplates.filter { $0.title == title }
+        for entry in defaultTemplates {
+            let matches = existingTemplates.filter { $0.builtinKey == entry.key }
             if matches.contains(where: { $0.isActive }) {
                 continue  // already present and active
             }
@@ -177,11 +234,12 @@ struct DataSeeder {
             } else {
                 let template = TaskTemplate(
                     family: family,
-                    title: title,
-                    iconName: icon,
-                    category: category,
-                    difficulty: difficulty,
-                    sortOrder: nextTemplateOrder
+                    title: entry.title,
+                    iconName: entry.icon,
+                    category: entry.category,
+                    difficulty: entry.difficulty,
+                    sortOrder: nextTemplateOrder,
+                    builtinKey: entry.key
                 )
                 context.insert(template)
                 nextTemplateOrder += 1
@@ -191,8 +249,8 @@ struct DataSeeder {
 
         let existingRewards = family.rewards ?? []
         var nextRewardOrder = (existingRewards.map(\.sortOrder).max() ?? 0) + 1
-        for (title, icon, cost, tier) in defaultRewards {
-            let matches = existingRewards.filter { $0.title == title }
+        for entry in defaultRewards {
+            let matches = existingRewards.filter { $0.builtinKey == entry.key }
             if matches.contains(where: { $0.isActive }) {
                 continue  // already present and active
             }
@@ -205,11 +263,12 @@ struct DataSeeder {
             } else {
                 let reward = Reward(
                     family: family,
-                    title: title,
-                    iconName: icon,
-                    cost: cost,
-                    tier: tier,
-                    sortOrder: nextRewardOrder
+                    title: entry.title,
+                    iconName: entry.icon,
+                    cost: entry.cost,
+                    tier: entry.tier,
+                    sortOrder: nextRewardOrder,
+                    builtinKey: entry.key
                 )
                 context.insert(reward)
                 nextRewardOrder += 1

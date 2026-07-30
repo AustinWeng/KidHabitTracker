@@ -32,8 +32,11 @@ extension Date {
     }
 
     var relativeString: String {
-        if isToday { return "今天" }
-        if isYesterday { return "昨天" }
+        // 1.10 smoke-test strings for the String Catalog pipeline — the keys
+        // are the zh-Hant source strings (sourceLanguage: zh-Hant), with
+        // en/ja values in Resources/Localizable.xcstrings.
+        if isToday { return String(localized: "今天") }
+        if isYesterday { return String(localized: "昨天") }
         return shortDateString
     }
 

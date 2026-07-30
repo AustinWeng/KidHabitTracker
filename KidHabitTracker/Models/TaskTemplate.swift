@@ -6,6 +6,12 @@ final class TaskTemplate {
     var id: UUID = UUID()
     var family: Family?
     var title: String = ""
+    /// Stable English identity key for built-in templates (e.g.
+    /// "brush_teeth"). nil = parent-created. Introduced in 1.10 so merge /
+    /// restore / badge logic no longer treats the (soon-to-be-localized)
+    /// Chinese `title` as an identity key. Optional with a default so the
+    /// CloudKit schema mirror accepts pre-1.10 records unchanged.
+    var builtinKey: String? = nil
     var taskDescription: String?
     var iconName: String = "circle"
     var category: TaskCategory = TaskCategory.chores
@@ -35,11 +41,13 @@ final class TaskTemplate {
         category: TaskCategory,
         difficulty: Difficulty,
         requiresProof: Bool = false,
-        sortOrder: Int = 0
+        sortOrder: Int = 0,
+        builtinKey: String? = nil
     ) {
         self.id = UUID()
         self.family = family
         self.title = title
+        self.builtinKey = builtinKey
         self.taskDescription = taskDescription
         self.iconName = iconName
         self.category = category
