@@ -119,26 +119,28 @@ final class RecurrenceRuleTests: XCTestCase {
 
     func testWeekdayListLabelPerLocale() {
         let cal = Calendar(identifier: .gregorian)
-        // zh-Hant: veryShort symbols 日一二三四五六, narrow list joins 一/三
-        // with the ICU zh pattern ("和" for a two-item list).
+        // zh-Hant: veryShort symbols 日一二三四五六 joined with 頓號 —
+        // 1.10 review ruling (ICU narrow list gave "一和三", a regression
+        // from the original "每週一、三" rendering).
         XCTAssertEqual(
             RecurrenceRule.weekdayListLabel(for: [2, 4], calendar: cal, locale: Locale(identifier: "zh_TW")),
-            "一和三"
+            "一、三"
         )
         // Days are sorted regardless of input order, Sunday(1) sorts first.
         XCTAssertEqual(
             RecurrenceRule.weekdayListLabel(for: [7, 1], calendar: cal, locale: Locale(identifier: "zh_TW")),
-            "日和六"
+            "日、六"
         )
-        // ja: 月/水 joined with the Japanese narrow pattern (、).
+        // ja: veryShort 月/水 joined with the nakaguro (毎週火・木 style).
         XCTAssertEqual(
             RecurrenceRule.weekdayListLabel(for: [2, 4], calendar: cal, locale: Locale(identifier: "ja_JP")),
-            "月、水"
+            "月・水"
         )
-        // en: veryShort single-letter symbols with the narrow comma pattern.
+        // en: short symbols ("Mon"/"Wed" — single letters were ambiguous),
+        // comma-joined per the review ruling ("Every Tue, Thu").
         XCTAssertEqual(
             RecurrenceRule.weekdayListLabel(for: [2, 4], calendar: cal, locale: Locale(identifier: "en_US")),
-            "M, W"
+            "Mon, Wed"
         )
     }
 }

@@ -179,11 +179,14 @@ enum RecurrenceRule: Equatable, Hashable {
         }
     }
 
-    /// Locale-aware weekday list for the "每週…" label, e.g. zh "一和三",
-    /// en "M, W", ja "月、水". Symbols come from the calendar (index 0 =
-    /// Sunday — matches this enum's 1=Sun…7=Sat convention) and are joined
-    /// with the locale's narrow list pattern. Calendar/locale are injectable
-    /// so unit tests can pin zh_TW deterministically.
+    /// Locale-aware weekday list for the "每週…" label — zh "二、四",
+    /// en "Tue, Thu", ja "火・木". Symbols come from the calendar (index 0 =
+    /// Sunday — matches this enum's 1=Sun…7=Sat convention). Per the 1.10
+    /// review ruling: en uses shortWeekdaySymbols (single letters like
+    /// "T, T" are ambiguous), zh/ja keep veryShort; the shipped locales get
+    /// deterministic separators (ICU's zh narrow list rendered "一和三",
+    /// a regression from the original 頓號 join). Calendar/locale are
+    /// injectable so unit tests can pin each locale deterministically.
     static func weekdayListLabel(
         for days: [Int],
         calendar: Calendar = .current,
@@ -191,11 +194,20 @@ enum RecurrenceRule: Equatable, Hashable {
     ) -> String {
         var cal = calendar
         cal.locale = locale
-        let symbols = cal.veryShortWeekdaySymbols
+        let language = locale.language.languageCode?.identifier ?? ""
+        let symbols = language == "en"
+            ? cal.shortWeekdaySymbols
+            : cal.veryShortWeekdaySymbols
         let names = days.sorted().compactMap { day in
             symbols.indices.contains(day - 1) ? symbols[day - 1] : nil
         }
-        return names.formatted(.list(type: .and, width: .narrow).locale(locale))
+        switch language {
+        case "zh": return names.joined(separator: "、")
+        case "ja": return names.joined(separator: "・")
+        case "en": return names.joined(separator: ", ")
+        default:
+            return names.formatted(.list(type: .and, width: .narrow).locale(locale))
+        }
     }
 
     func includesDay(_ weekday: Int) -> Bool {
