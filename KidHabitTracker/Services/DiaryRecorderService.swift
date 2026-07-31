@@ -56,13 +56,20 @@ final class DiaryRecognitionBox: @unchecked Sendable {
     init(request: SFSpeechAudioBufferRecognitionRequest?) { self.request = request }
 }
 
-/// 跨「停頓換手」的字幕累積器（純邏輯，單元測試直測）。
+/// 跨「停頓」的字幕累積器（純邏輯，單元測試直測）。
 ///
-/// 這裡是 1.11 兩次字幕 bug 的交會點，規則只有兩條、都是實測換來的：
-/// 1. **空結果永遠不覆蓋已經聽到的字**——on-device 在句尾／靜默時偶爾
-///    回空的最終結果，直接覆蓋在使用者眼中就是「剛講的話被刪掉了」。
-/// 2. **收段只收非空**——靜默期間的空回呼不能塞進 finalized，否則接字
-///    會冒出多餘標點。
+/// **這裡是 1.11 字幕 bug 的真正戰場，機制由實機錄影確認：**
+/// on-device 辨識在小孩講完一句、停頓之後，**任務不會結束**（沒有
+/// isFinal、沒有 error），而是把自己的 transcript 歸零、從下一句重新
+/// 開始算。所以回呼送來的 `bestTranscription` 只涵蓋「當前這一句」。
+/// 若照單全收地覆蓋顯示，使用者看到的就是「前面講的話被刪掉了」
+/// （實測序列：今天 → 上 → 上直排輪課的 → 有 → 欺負，每句都覆蓋前句）。
+///
+/// 因此累積規則是**比對前後文字自己判斷句子邊界**，不能只等 isFinal：
+/// 1. 新文字延長舊文字／只是小幅修訂 → 同一句，覆蓋當前段落。
+/// 2. 新文字與舊文字從很前面就分岔（含大幅變短）→ 辨識器重設了，
+///    把舊的收起來成為獨立一句，再開始記新的。
+/// 3. 空結果永遠不覆蓋已經聽到的字，也不收成空段。
 struct DiaryTranscriptAccumulator {
     /// 已收段的句子（每次停頓收一段）。
     private(set) var finalized: [String] = []
@@ -77,10 +84,32 @@ struct DiaryTranscriptAccumulator {
         DiaryRecorderService.joinTranscript(segments: finalized + [current], language: language)
     }
 
-    /// 套用一次辨識回呼；回傳 true 代表這段已收尾、該換新的辨識任務。
+    /// 新來的文字是否屬於「新的一句」（辨識器把 transcript 歸零了）。
+    ///
+    /// 判準：延長算同一句；否則看共同前綴佔舊句多少——修訂（「今天去」→
+    /// 「今天七」）共同前綴仍高，重設（「今天」→「上」、「上直排輪課的」
+    /// →「上」）則從很前面就分岔或大幅變短。
+    static func isNewUtterance(previous: String, incoming: String) -> Bool {
+        guard !previous.isEmpty else { return false }
+        if incoming.hasPrefix(previous) { return false }   // 延長＝同一句
+        let common = previous.commonPrefix(with: incoming).count
+        return Double(common) / Double(previous.count) < 0.6
+    }
+
+    /// 套用一次辨識回呼；回傳 true 代表辨識任務已結束、該換新任務。
+    ///
+    /// 注意：句子邊界**不是**靠 isFinal 判斷（實機上停頓時它根本不會來），
+    /// 而是靠 isNewUtterance 比對前後文字，見型別註解。
     mutating func apply(text: String?, isFinal: Bool, failed: Bool) -> Bool {
-        if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            current = text
+        if let text {
+            let incoming = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 空結果不覆蓋已聽到的字（on-device 句尾偶爾回空）。
+            if !incoming.isEmpty {
+                if Self.isNewUtterance(previous: current, incoming: incoming) {
+                    finalized.append(current)   // 舊句收好，別被新句蓋掉
+                }
+                current = incoming
+            }
         }
         guard isFinal || failed else { return false }
         let segment = current.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -119,7 +119,60 @@ final class DiaryRecorderServiceTests: XCTestCase {
         )
     }
 
-    // MARK: 跨停頓的字幕累積（1.11 兩次實機 bug 的回歸測試）
+    // MARK: 跨停頓的字幕累積（1.11 實機 bug 的回歸測試）
+
+    /// **實機錄影還原（2026-07-31，Austin 的 iPhone）**：on-device 辨識
+    /// 在停頓後不會送 isFinal，而是把 transcript 歸零重新算，於是每句
+    /// 都覆蓋前句。影片實測序列：今天 → 上 → 上直排輪課的 → 有 → 欺負。
+    /// 修好後五句都必須留著。
+    func testAccumulatorRealDeviceSequenceFromScreenRecording() {
+        var acc = DiaryTranscriptAccumulator(language: "zh-Hant")
+        // 這些回呼全部 isFinal=false、failed=false —— 正是實機的樣子
+        for text in ["今", "今天"] {
+            _ = acc.apply(text: text, isFinal: false, failed: false)
+        }
+        XCTAssertEqual(acc.transcript, "今天")
+
+        // 停頓 → 辨識器重設，下一句從「上」開始
+        _ = acc.apply(text: "上", isFinal: false, failed: false)
+        XCTAssertEqual(acc.transcript, "今天，上", "前一句不可以被新句蓋掉")
+
+        for text in ["上直排", "上直排輪課的"] {
+            _ = acc.apply(text: text, isFinal: false, failed: false)
+        }
+        XCTAssertEqual(acc.transcript, "今天，上直排輪課的")
+
+        _ = acc.apply(text: "有", isFinal: false, failed: false)
+        _ = acc.apply(text: "欺負", isFinal: false, failed: false)
+        XCTAssertEqual(acc.transcript, "今天，上直排輪課的，有，欺負")
+    }
+
+    /// 句子邊界判定：延長／修訂算同一句，分岔或大幅變短算新的一句。
+    func testIsNewUtterance() {
+        // 延長 → 同一句
+        XCTAssertFalse(DiaryTranscriptAccumulator.isNewUtterance(previous: "今天", incoming: "今天去公園"))
+        XCTAssertFalse(DiaryTranscriptAccumulator.isNewUtterance(previous: "有", incoming: "有人"))
+        // 小幅修訂（同音錯字）→ 同一句
+        XCTAssertFalse(DiaryTranscriptAccumulator.isNewUtterance(previous: "今天去", incoming: "今天七"))
+        XCTAssertFalse(DiaryTranscriptAccumulator.isNewUtterance(previous: "我畫恐龍", incoming: "我畫恐"))
+        // 完全分岔 → 新的一句
+        XCTAssertTrue(DiaryTranscriptAccumulator.isNewUtterance(previous: "今天", incoming: "上"))
+        XCTAssertTrue(DiaryTranscriptAccumulator.isNewUtterance(previous: "有", incoming: "欺負"))
+        // 大幅變短但首字剛好相同 → 仍是新的一句（不可誤判為修訂而蓋掉舊句）
+        XCTAssertTrue(DiaryTranscriptAccumulator.isNewUtterance(previous: "上直排輪課的", incoming: "上"))
+        // 還沒有任何文字 → 不算新句
+        XCTAssertFalse(DiaryTranscriptAccumulator.isNewUtterance(previous: "", incoming: "今天"))
+    }
+
+    /// 兩種機制並存不重複收段：偵測到新句收一次，之後 isFinal 不再收第二次。
+    func testAccumulatorNoDoubleAppendWhenFinalArrivesAfterBoundary() {
+        var acc = DiaryTranscriptAccumulator(language: "zh-Hant")
+        _ = acc.apply(text: "第一句", isFinal: false, failed: false)
+        _ = acc.apply(text: "第二句", isFinal: false, failed: false)   // 邊界：收第一句
+        XCTAssertTrue(acc.apply(text: "第二句", isFinal: true, failed: false))
+        XCTAssertEqual(acc.transcript, "第一句，第二句")
+    }
+
 
     /// 正常情境：講一句 → 停頓收段 → 再講一句，兩句都要在。
     func testAccumulatorKeepsTextAcrossPause() {
