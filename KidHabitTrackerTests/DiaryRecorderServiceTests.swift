@@ -45,14 +45,89 @@ final class DiaryRecorderServiceTests: XCTestCase {
         XCTAssertEqual(DiaryRecorderService.normalizedLevel(fromPower: .infinity), 0)
     }
 
-    // MARK: 3 分鐘上限
+    // MARK: 5 分鐘上限（小孩停頓多，1.11 由 3 分鐘放寬）
 
     func testRecordingCap() {
-        XCTAssertEqual(DiaryRecorderService.maxDuration, 180)
+        XCTAssertEqual(DiaryRecorderService.maxDuration, 300)
         XCTAssertFalse(DiaryRecorderService.hasReachedCap(elapsed: 0))
-        XCTAssertFalse(DiaryRecorderService.hasReachedCap(elapsed: 179.9))
-        XCTAssertTrue(DiaryRecorderService.hasReachedCap(elapsed: 180))
-        XCTAssertTrue(DiaryRecorderService.hasReachedCap(elapsed: 200))
+        XCTAssertFalse(DiaryRecorderService.hasReachedCap(elapsed: 200))
+        XCTAssertFalse(DiaryRecorderService.hasReachedCap(elapsed: 299.9))
+        XCTAssertTrue(DiaryRecorderService.hasReachedCap(elapsed: 300))
+        XCTAssertTrue(DiaryRecorderService.hasReachedCap(elapsed: 400))
+    }
+
+    // MARK: 停頓分段的接字（連續聽寫）
+
+    /// 停頓一次＝辨識收一段；中文段落之間要補「，」才不會糊成一串。
+    func testJoinTranscriptChinese() {
+        let joined = DiaryRecorderService.joinTranscript(
+            segments: ["今天在學校跟小美玩溜滑梯", "後來下雨了", "我畫了一隻大恐龍"],
+            language: "zh-Hant"
+        )
+        XCTAssertEqual(joined, "今天在學校跟小美玩溜滑梯，後來下雨了，我畫了一隻大恐龍")
+    }
+
+    /// addsPunctuation 讓段落自帶句號時，不再重複補「，」。
+    func testJoinTranscriptKeepsExistingPunctuation() {
+        let joined = DiaryRecorderService.joinTranscript(
+            segments: ["今天好開心。", "明天還要去。"], language: "zh-Hant"
+        )
+        XCTAssertEqual(joined, "今天好開心。明天還要去。")
+    }
+
+    func testJoinTranscriptJapanese() {
+        let joined = DiaryRecorderService.joinTranscript(
+            segments: ["きょうはプールにいったよ", "とてもたのしかった"], language: "ja"
+        )
+        XCTAssertEqual(joined, "きょうはプールにいったよ、とてもたのしかった")
+    }
+
+    /// 英文一律以空格相接（不插中日文標點）。
+    func testJoinTranscriptEnglish() {
+        let joined = DiaryRecorderService.joinTranscript(
+            segments: ["I played on the slide.", "Then it rained"], language: "en"
+        )
+        XCTAssertEqual(joined, "I played on the slide. Then it rained")
+    }
+
+    /// 尚未開口／中間空段不該產生多餘標點。
+    func testJoinTranscriptSkipsEmptySegments() {
+        XCTAssertEqual(
+            DiaryRecorderService.joinTranscript(segments: [], language: "zh-Hant"), ""
+        )
+        XCTAssertEqual(
+            DiaryRecorderService.joinTranscript(segments: ["", "  "], language: "zh-Hant"), ""
+        )
+        XCTAssertEqual(
+            DiaryRecorderService.joinTranscript(
+                segments: ["說完了", "", "  ", "又想到一件事"], language: "zh-Hant"
+            ),
+            "說完了，又想到一件事"
+        )
+        // 只有一段時不加任何東西
+        XCTAssertEqual(
+            DiaryRecorderService.joinTranscript(segments: ["只講一句"], language: "zh-Hant"),
+            "只講一句"
+        )
+    }
+
+    /// 未知語言（catch-all）比照中文處理。
+    func testJoinTranscriptUnknownLanguageFallsBackToChinese() {
+        XCTAssertEqual(
+            DiaryRecorderService.joinTranscript(segments: ["前段", "後段"], language: "ko"),
+            "前段，後段"
+        )
+    }
+
+    /// 換手失控保護：連續三次空手急換就停止重試（降級純錄音），
+    /// 正常說話的換手（有辨識到字／間隔以秒計）永遠不該觸發。
+    func testDegradeToRecordingOnlyThreshold() {
+        XCTAssertFalse(DiaryRecorderService.shouldDegradeToRecordingOnly(emptyRapidRotations: 0))
+        XCTAssertFalse(DiaryRecorderService.shouldDegradeToRecordingOnly(emptyRapidRotations: 2))
+        XCTAssertTrue(DiaryRecorderService.shouldDegradeToRecordingOnly(emptyRapidRotations: 3))
+        XCTAssertTrue(DiaryRecorderService.shouldDegradeToRecordingOnly(emptyRapidRotations: 9))
+        // 門檻遠小於人說話的停頓（秒級），不會把正常換手誤判為失控
+        XCTAssertLessThan(DiaryRecorderService.rapidRotationInterval, 1.0)
     }
 
     // MARK: mm:ss 時鐘
@@ -64,6 +139,7 @@ final class DiaryRecorderServiceTests: XCTestCase {
         XCTAssertEqual(TimeInterval(60).diaryClockString, "1:00")
         XCTAssertEqual(TimeInterval(127).diaryClockString, "2:07")
         XCTAssertEqual(TimeInterval(180).diaryClockString, "3:00")
+        XCTAssertEqual(TimeInterval(300).diaryClockString, "5:00")
     }
 
     // MARK: state machine（不碰引擎的轉換）

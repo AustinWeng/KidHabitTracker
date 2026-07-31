@@ -5,7 +5,7 @@ import Observation
 
 // MARK: - 1.11 語音日記錄音＋即時辨識
 
-/// 錄音狀態機：idle →（startRecording）→ recording →（stop / 3 分鐘自動停）
+/// 錄音狀態機：idle →（startRecording）→ recording →（stop / 5 分鐘自動停）
 /// → finished(result) 或 finalizeFailed；「先不要記」= cancel → idle 並丟棄檔案。
 enum DiaryRecorderState: Equatable {
     case idle
@@ -41,6 +41,21 @@ final class DiaryTapWriterBox: @unchecked Sendable {
     init(file: AVAudioFile) { self.file = file }
 }
 
+/// tap block 與 main actor 之間共享的辨識 request 持有盒。
+///
+/// 為什麼要盒子：SFSpeechRecognizer 聽到一段靜默就判定「這句說完了」，
+/// 送出 isFinal 後**任務直接結束**——之後往同一個 request 餵 buffer 全部
+/// 石沉大海。小孩邊想邊說、停頓頻繁，這是必然會踩到的路徑，症狀是
+/// 字幕停在停頓前那句、後面說什麼都不再出現（錄音本身不受影響）。
+/// 修法是停頓後換一個新的 request 接著聽；tap 只 capture 這顆盒子，
+/// 才能在不重裝 tap（會漏音）的前提下換掉 request。
+final class DiaryRecognitionBox: @unchecked Sendable {
+    /// render thread 讀（append）、main actor 換手；換手時 append 到舊
+    /// request 只是 no-op，不會壞資料，故無需鎖。
+    var request: SFSpeechAudioBufferRecognitionRequest?
+    init(request: SFSpeechAudioBufferRecognitionRequest?) { self.request = request }
+}
+
 /// AVAudioEngine 錄音（AAC .m4a 直寫）＋ SFSpeechRecognizer on-device
 /// 即時字幕。設計要點：
 /// * 單一 inputNode tap 同時餵 (a) AVAudioFile —— `AVAudioFile(forWriting:
@@ -50,7 +65,8 @@ final class DiaryTapWriterBox: @unchecked Sendable {
 /// * on-device only：`requiresOnDeviceRecognition = true`，語音不出裝置。
 ///   裝置／語言不支援 on-device 就完全不辨識 —— **錄音照常**，UI 顯示
 ///   「錄好也聽得到喔」。
-/// * 上限 3 分鐘自動停；audio level（RMS→dB 正規化）供波形動畫。
+/// * 上限 5 分鐘自動停；audio level（RMS→dB 正規化）供波形動畫。
+/// * 停頓不中斷：辨識任務被靜默結束後自動換手接著聽（見 DiaryRecognitionBox）。
 @MainActor
 @Observable
 final class DiaryRecorderService {
@@ -62,13 +78,13 @@ final class DiaryRecorderService {
     private(set) var elapsed: TimeInterval = 0
     /// 0…1 正規化音量（波形動畫）。
     private(set) var level: Float = 0
-    /// 即時字幕（partial results 滾動更新）。
+    /// 即時字幕：已收段的句子＋當前這段的 partial，接成一整段。
     private(set) var partialText: String = ""
     /// 本次錄音是否有 on-device 辨識在跑（false → UI 顯示「錄好也聽得到喔」）。
     private(set) var speechActive: Bool = false
 
-    /// 錄音上限（秒）。
-    static let maxDuration: TimeInterval = 180
+    /// 錄音上限（秒）。小孩邊想邊說停頓多，5 分鐘留足餘裕。
+    static let maxDuration: TimeInterval = 300
 
     // MARK: 內部
 
@@ -81,6 +97,19 @@ final class DiaryRecorderService {
     private var recognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+    /// tap 餵音訊的目標（換 request 時只換盒內容，不重裝 tap）。
+    private var recognitionBox: DiaryRecognitionBox?
+    /// 停頓收下的完整句子（依序）。
+    private var finalizedSegments: [String] = []
+    /// 當前這段辨識中的文字（尚未收段）。
+    private var currentSegment: String = ""
+    /// 任務世代：換手後舊任務仍可能吐 callback，用它擋掉。
+    private var recognitionGeneration: Int = 0
+    /// 本次錄音的 app 語言（決定接字方式），開錄時定下。
+    private var transcriptLanguage: String = "zh-Hant"
+    /// 上次換手時間與「空手且極短間隔」的連續次數（換手失控保護）。
+    private var lastRotationAt: Date?
+    private var emptyRapidRotations: Int = 0
     private var timer: Timer?
     private var startDate: Date?
     private var fileURL: URL?
@@ -124,9 +153,48 @@ final class DiaryRecorderService {
         return min(max((power - floor) / -floor, 0), 1)
     }
 
-    /// 是否已達 3 分鐘上限（自動停判定）。
+    /// 是否已達 5 分鐘上限（自動停判定）。
     static func hasReachedCap(elapsed: TimeInterval) -> Bool {
         elapsed >= maxDuration
+    }
+
+    /// 句末標點集合（中英日通用）——已經以標點收尾的段落不再補接續符號。
+    private static let sentenceTerminators: Set<Character> = [
+        "。", "．", "！", "？", "、", "，", "…", ".", "!", "?", ",",
+    ]
+
+    /// 換手失控保護：連續 N 次「一個字都沒辨識到、而且間隔極短」的換手，
+    /// 視為辨識端持續出錯（例如 iOS 對辨識請求的頻率上限被打到），
+    /// 再重試也只是空轉耗電 —— 就此降級純錄音，聲音照錄、已有文字保留。
+    /// 正常說話的換手間隔以秒計，不會誤觸。
+    static func shouldDegradeToRecordingOnly(emptyRapidRotations: Int) -> Bool {
+        emptyRapidRotations >= 3
+    }
+
+    /// 判定為「極短間隔」的門檻（秒）。
+    static let rapidRotationInterval: TimeInterval = 0.5
+
+    /// 把「停頓分段」的句子接回一整段日記文字。
+    ///
+    /// 每次停頓都會讓辨識收一段，直接首尾相連在中日文會變成沒有斷句的
+    /// 長串（「今天在學校玩後來下雨了」）。故：英文以空格相接；中日文
+    /// 補上「，」／「、」，但若前段已自帶標點就不重複補。
+    static func joinTranscript(segments: [String], language: String) -> String {
+        let parts = segments
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard var joined = parts.first else { return "" }
+        let isLatin = language.hasPrefix("en")
+        for part in parts.dropFirst() {
+            let endsWithPunctuation = joined.last.map { sentenceTerminators.contains($0) } ?? false
+            if isLatin {
+                joined += " "
+            } else if !endsWithPunctuation {
+                joined += language.hasPrefix("ja") ? "、" : "，"
+            }
+            joined += part
+        }
+        return joined
     }
 
     // MARK: 錄音生命週期
@@ -169,7 +237,7 @@ final class DiaryRecorderService {
         engine.connect(mixer, to: engine.mainMixerNode, format: monoFormat)
         engine.mainMixerNode.outputVolume = 0
 
-        // AAC .m4a 直寫：單聲道 32 kbps —— 3 分鐘 ≈ 720 KB。
+        // AAC .m4a 直寫：單聲道 32 kbps —— 5 分鐘 ≈ 1.2 MB。
         // AVAudioFile 的 processingFormat（mono float32）＝tap buffer
         // format，write(from:) 內建編碼，不繞 AVAudioConverter。
         let url = FileManager.default.temporaryDirectory
@@ -184,18 +252,14 @@ final class DiaryRecorderService {
 
         // on-device 語音辨識：語言跟 app 語言；不支援 on-device（模擬器的
         // zh/ja 常見）→ 完全不辨識，speechActive = false。
+        let language = Bundle.main.preferredLocalizations.first ?? "zh-Hant"
         var request: SFSpeechAudioBufferRecognitionRequest?
         if speechAuthorized {
-            let localeID = Self.recognizerLocaleIdentifier(
-                forAppLanguage: Bundle.main.preferredLocalizations.first ?? "zh-Hant"
-            )
+            let localeID = Self.recognizerLocaleIdentifier(forAppLanguage: language)
             if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeID)),
                recognizer.isAvailable, recognizer.supportsOnDeviceRecognition {
-                let req = SFSpeechAudioBufferRecognitionRequest()
-                req.requiresOnDeviceRecognition = true
-                req.shouldReportPartialResults = true
                 self.recognizer = recognizer
-                request = req
+                request = Self.makeRecognitionRequest()
             }
         }
 
@@ -206,7 +270,11 @@ final class DiaryRecorderService {
         // 1.11 修復批：file 進 writerBox，tap 只 capture 盒子——teardown
         // 置 nil 時 AVAudioFile 才 dealloc 得掉（flush moov 的唯一時機）。
         let writerBox = DiaryTapWriterBox(file: file)
-        Self.installRecordingTap(on: mixer, format: monoFormat, writerBox: writerBox, request: request, service: self)
+        let recognitionBox = DiaryRecognitionBox(request: request)
+        Self.installRecordingTap(
+            on: mixer, format: monoFormat,
+            writerBox: writerBox, recognitionBox: recognitionBox, service: self
+        )
 
         engine.prepare()
         do {
@@ -221,7 +289,14 @@ final class DiaryRecorderService {
         self.writerBox = writerBox
         self.fileURL = url
         self.recognitionRequest = request
+        self.recognitionBox = recognitionBox
         self.speechActive = request != nil
+        self.transcriptLanguage = language
+        self.finalizedSegments = []
+        self.currentSegment = ""
+        self.recognitionGeneration &+= 1
+        self.lastRotationAt = nil
+        self.emptyRapidRotations = 0
         self.partialText = ""
         self.elapsed = 0
         self.level = 0
@@ -232,7 +307,8 @@ final class DiaryRecorderService {
             // 同 tap：resultHandler 在背景 queue 回呼，closure 必須在
             // nonisolated context 形成。
             recognitionTask = Self.startRecognitionTask(
-                recognizer: recognizer, request: request, service: self
+                recognizer: recognizer, request: request,
+                generation: recognitionGeneration, service: self
             )
         }
 
@@ -245,6 +321,83 @@ final class DiaryRecorderService {
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.tick() }
         }
+    }
+
+    // MARK: 連續聽寫（停頓不中斷）
+
+    /// 建一個新的 on-device 辨識 request。`addsPunctuation` 讓每段自帶
+    /// 句末標點，接段時才不會糊成一串。
+    private static func makeRecognitionRequest() -> SFSpeechAudioBufferRecognitionRequest {
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.requiresOnDeviceRecognition = true
+        req.shouldReportPartialResults = true
+        req.addsPunctuation = true
+        return req
+    }
+
+    /// 辨識回呼統一入口（已 hop 回 main actor）。
+    /// `generation` 不符＝舊任務的遲到回呼，直接丟棄。
+    fileprivate func handleRecognition(
+        generation: Int, text: String?, isFinal: Bool, failed: Bool
+    ) {
+        guard case .recording = state, generation == recognitionGeneration else { return }
+        if let text {
+            currentSegment = text
+            refreshPartialText()
+        }
+        // isFinal＝辨識判定「這句說完了」，任務隨即結束；failed＝辨識端
+        // 出錯（靜默逾時也走這裡）。兩者都要換手，否則後面說的話全丟。
+        if isFinal || failed { rotateRecognition() }
+    }
+
+    /// 收下當前這段、換一個新的 request／task 繼續聽。
+    /// 錄音與寫檔完全不受影響（tap 沒動過），使用者只會看到字幕繼續長。
+    private func rotateRecognition() {
+        let segment = currentSegment.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !segment.isEmpty { finalizedSegments.append(segment) }
+        currentSegment = ""
+        recognitionGeneration &+= 1
+
+        // 失控保護：有辨識到字＝正常換手，計數歸零；空手且緊接著上一次
+        // 換手才累計。連續三次就不再重試（見 shouldDegradeToRecordingOnly）。
+        let now = Date()
+        if !segment.isEmpty {
+            emptyRapidRotations = 0
+        } else if let last = lastRotationAt,
+                  now.timeIntervalSince(last) < Self.rapidRotationInterval {
+            emptyRapidRotations += 1
+        } else {
+            emptyRapidRotations = 0
+        }
+        lastRotationAt = now
+
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest = nil
+        recognitionBox?.request = nil
+
+        guard case .recording = state, let recognizer, recognizer.isAvailable,
+              !Self.shouldDegradeToRecordingOnly(emptyRapidRotations: emptyRapidRotations) else {
+            // 換不回來就降級成純錄音：已辨識的文字保留，聲音照錄。
+            speechActive = false
+            refreshPartialText()
+            return
+        }
+        let request = Self.makeRecognitionRequest()
+        recognitionRequest = request
+        recognitionBox?.request = request
+        recognitionTask = Self.startRecognitionTask(
+            recognizer: recognizer, request: request,
+            generation: recognitionGeneration, service: self
+        )
+        refreshPartialText()
+    }
+
+    private func refreshPartialText() {
+        partialText = Self.joinTranscript(
+            segments: finalizedSegments + [currentSegment], language: transcriptLanguage
+        )
     }
 
     private func tick() {
@@ -275,7 +428,7 @@ final class DiaryRecorderService {
         let url: URL?
     }
 
-    /// 停止並產出結果（大圓停止鈕／3 分鐘自動停）。
+    /// 停止並產出結果（大圓停止鈕／5 分鐘自動停）。
     /// audio teardown（removeTap/engine.stop/setActive(false)）全部丟背景：
     /// 模擬器的 audio server RPC 每步可 timeout 30 秒（實測），真機偶爾
     /// 也有百毫秒級阻塞 —— 不能掛在 main thread 上。
@@ -335,6 +488,8 @@ final class DiaryRecorderService {
     func cancelRecording() {
         let box = detachForTeardown()
         partialText = ""
+        finalizedSegments = []
+        currentSegment = ""
         elapsed = 0
         level = 0
         isFinishing = false
@@ -361,10 +516,13 @@ final class DiaryRecorderService {
         NotificationCenter.default.removeObserver(
             self, name: AVAudioSession.interruptionNotification, object: nil
         )
+        recognitionGeneration &+= 1   // 擋掉 teardown 後遲到的辨識回呼
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
         recognitionTask = nil
         recognitionRequest = nil
+        recognitionBox?.request = nil
+        recognitionBox = nil
         recognizer = nil
         let box = AudioTeardownBox(
             engine: engine, tapNode: tapNode, writerBox: writerBox, url: fileURL
@@ -389,29 +547,37 @@ final class DiaryRecorderService {
         on node: AVAudioNode,
         format: AVAudioFormat,
         writerBox: DiaryTapWriterBox,
-        request: SFSpeechAudioBufferRecognitionRequest?,
+        recognitionBox: DiaryRecognitionBox,
         service: DiaryRecorderService
     ) {
         node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             try? writerBox.file?.write(from: buffer)
-            request?.append(buffer)
+            // 盒內 request 會在停頓換手時被替換 —— tap 本身不重裝，
+            // 換手瞬間不會漏音（寫檔那條路更完全不受影響）。
+            recognitionBox.request?.append(buffer)
             service.latestPower = averagePower(of: buffer)
         }
     }
 
     /// 在 nonisolated context 啟動辨識任務：resultHandler 不綁 actor，
-    /// partial results 經 Task hop 回 main actor 更新字幕。
+    /// 結果經 Task hop 回 main actor 交給 `handleRecognition`。
+    ///
+    /// 注意 error 不能再吞掉：靜默逾時會走 error 分支，吞掉就等於
+    /// 字幕無聲凍住（1.11 TestFlight 實測回報的症狀）。
     private nonisolated static func startRecognitionTask(
         recognizer: SFSpeechRecognizer,
         request: SFSpeechAudioBufferRecognitionRequest,
+        generation: Int,
         service: DiaryRecorderService
     ) -> SFSpeechRecognitionTask {
-        recognizer.recognitionTask(with: request) { result, _ in
-            guard let result else { return }
-            let text = result.bestTranscription.formattedString
+        recognizer.recognitionTask(with: request) { result, error in
+            let text = result?.bestTranscription.formattedString
+            let isFinal = result?.isFinal ?? false
+            let failed = error != nil
             Task { @MainActor in
-                guard case .recording = service.state else { return }
-                service.partialText = text
+                service.handleRecognition(
+                    generation: generation, text: text, isFinal: isFinal, failed: failed
+                )
             }
         }
     }
