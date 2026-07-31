@@ -348,6 +348,12 @@ struct ContentView: View {
                         appState.selectedChildTab = 2   // 日記 tab
                     }
                 }
+                // 日記備份頁截圖（1.11 匯出批）：-screenshotPush=diaryExport
+                // 需要家長身分＋設定 tab（SettingsView 端讀同引數自行 push）。
+                // 搭配 -screenshotRole=parent 時上面已切好身分，這裡只補 tab。
+                if args.contains("-screenshotPush=diaryExport"), appState.isParentMode {
+                    appState.selectedParentTab = 4
+                }
                 // 約定機制驗證鉤子（1.9，比照 -screenshotCelebration）：
                 //   sheet   → 家長身分進總覽，DashboardView 端自動開約定 sheet
                 //   records → 阿倢身分進「我的」頁（約定記錄區入鏡）

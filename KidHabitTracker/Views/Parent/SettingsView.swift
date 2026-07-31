@@ -49,6 +49,8 @@ struct SettingsView: View {
     /// Drives the 已封存 push (replaces the plain NavigationLink row so the
     /// row itself can be a doodle card).
     @State private var showArchivedItems = false
+    /// 1.11 匯出批：日記備份頁的 push（同 showArchivedItems 的 state-driven hop）。
+    @State private var showDiaryExport = false
     @State private var notificationsEnabled = false
     // Persisted (S2.2.5) so the picker reflects the actually-scheduled time
     // across launches, and so the one-day suppression can restore the
@@ -262,6 +264,10 @@ struct SettingsView: View {
         .navigationDestination(isPresented: $showArchivedItems) {
             ArchivedItemsView()
         }
+        // 1.11 匯出批：日記備份頁。
+        .navigationDestination(isPresented: $showDiaryExport) {
+            DiaryExportView()
+        }
         #if DEBUG
         // Same hook family as DashboardView: "-screenshotScroll=bottom"
         // scrolls to the last settings card so simulator captures can verify
@@ -285,6 +291,12 @@ struct SettingsView: View {
             if args.contains("-screenshotPush=archived") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     showArchivedItems = true
+                }
+            }
+            // 1.11 匯出批：日記備份頁截圖（simctl 可截圖但不能點）。
+            if args.contains("-screenshotPush=diaryExport") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    showDiaryExport = true
                 }
             }
             if args.contains("-screenshotPush=fonts") {
@@ -1070,6 +1082,22 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .settingsCardRow(background: theme.red)
             }
+
+            // 1.11 匯出批：小孩日記備份（zip＝離線 HTML 相簿＋原聲＋照片）。
+            Button {
+                showDiaryExport = true
+            } label: {
+                DoodleSettingsRow(
+                    icon: "book.closed.fill",
+                    iconFill: theme.blue.opacity(0.6),
+                    title: String(localized: "日記備份")
+                ) {
+                    rowChevron
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
 
             Button {
                 restoreDefaultItems()

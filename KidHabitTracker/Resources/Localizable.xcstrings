@@ -237,6 +237,30 @@
         }
       }
     },
+    "%@的日記": {
+      "comment": "備份資料夾名／zip 名／index.html 標題；%@=小孩名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@'s Diary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@の日記"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@的日記"
+          }
+        }
+      }
+    },
     "%@（%@）": {
       "comment": "兩用：Dashboard 成長列摘要「數值（日期）」＋Growth 圖表標題「指標（單位）」；en 用半形括號",
       "extractionState": "manual",
@@ -2556,6 +2580,30 @@
         }
       }
     },
+    "備份檔是通用的 zip：內含每篇日記的原聲錄音（m4a）、照片（jpg）、可離線瀏覽的相簿網頁（index.html）與結構化備份（日記.json）。": {
+      "comment": "日記備份頁 footer",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The backup is a standard zip file containing each entry's voice recording (m4a), photos (jpg), an offline album page (index.html), and a structured backup (日記.json)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックアップは標準の zip ファイルです。各日記の音声（m4a）、写真（jpg）、オフラインで見られるアルバムページ（index.html）、構造化バックアップ（日記.json）が含まれます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "備份檔是通用的 zip：內含每篇日記的原聲錄音（m4a）、照片（jpg）、可離線瀏覽的相簿網頁（index.html）與結構化備份（日記.json）。"
+          }
+        }
+      }
+    },
     "備註": {
       "comment": "新增/編輯 sheet 備註卡標題",
       "extractionState": "manual",
@@ -3082,6 +3130,52 @@
         }
       }
     },
+    "共 %lld 篇": {
+      "comment": "index.html 標頭小計；%lld=篇數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg entry"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg entries"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全%lld件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共 %lld 篇"
+          }
+        }
+      }
+    },
     "再多記錄幾次就能比較成長變化": {
       "comment": "摘要卡（紀錄<2 筆時）",
       "extractionState": "manual",
@@ -3340,6 +3434,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "出生日期"
+          }
+        }
+      }
+    },
+    "分享備份檔": {
+      "comment": "匯出完成卡 ShareLink 按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share Backup File"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックアップを共有"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享備份檔"
           }
         }
       }
@@ -4040,6 +4158,78 @@
         }
       }
     },
+    "匯出 %@ 的日記": {
+      "comment": "日記備份 CTA；%@=小孩名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export %@'s Diary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@の日記を書き出す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出 %@ 的日記"
+          }
+        }
+      }
+    },
+    "匯出失敗": {
+      "comment": "匯出錯誤 alert 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Failed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き出しに失敗しました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出失敗"
+          }
+        }
+      }
+    },
+    "匯出完成！": {
+      "comment": "匯出完成卡標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export complete!"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き出しが完了しました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出完成！"
+          }
+        }
+      }
+    },
     "匯出家庭資料": {
       "comment": "匯出列標題",
       "extractionState": "manual",
@@ -4060,6 +4250,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "匯出家庭資料"
+          }
+        }
+      }
+    },
+    "匯出於 %@": {
+      "comment": "index.html 頁尾；%@=匯出日期",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exported on %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き出し日：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出於 %@"
+          }
+        }
+      }
+    },
+    "匯出日記": {
+      "comment": "日記備份 CTA（尚未選小孩時的中性標籤）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Diary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日記を書き出す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出日記"
           }
         }
       }
@@ -7557,6 +7795,30 @@
         }
       }
     },
+    "把小孩的日記（原聲、照片、文字）打包成一個備份檔：解壓縮後打開 index.html，就是一本可以離線翻閱的日記相簿。備份檔可存到「檔案」、AirDrop 或雲端硬碟。": {
+      "comment": "日記備份頁說明卡",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pack your child's diary (voice recordings, photos, and text) into a single backup file. Unzip it and open index.html to browse the diary as an offline album. You can save the file to Files, AirDrop it, or upload it to cloud storage."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お子さまの日記（音声・写真・テキスト）をひとつのバックアップファイルにまとめます。解凍して index.html を開くと、オフラインで読める日記アルバムになります。「ファイル」App や AirDrop、クラウドストレージに保存できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把小孩的日記（原聲、照片、文字）打包成一個備份檔：解壓縮後打開 index.html，就是一本可以離線翻閱的日記相簿。備份檔可存到「檔案」、AirDrop 或雲端硬碟。"
+          }
+        }
+      }
+    },
     "拒絕": {
       "comment": "兌換請求列按鈕",
       "extractionState": "manual",
@@ -8249,6 +8511,76 @@
           "stringUnit": {
             "state": "translated",
             "value": "日記"
+          }
+        }
+      }
+    },
+    "日記 %lld 篇": {
+      "comment": "Dashboard 小孩卡 pill＋日記備份列統計；%lld=篇數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@entries@"
+          },
+          "substitutions": {
+            "entries": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg diary entry"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg diary entries"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日記%lld件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日記 %lld 篇"
+          }
+        }
+      }
+    },
+    "日記備份": {
+      "comment": "設定→資料管理 row＋日記備份頁標題（1.11 匯出批）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diary Backup"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日記のバックアップ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日記備份"
           }
         }
       }
@@ -9380,6 +9712,54 @@
         }
       }
     },
+    "正在打包 %lld / %lld…": {
+      "comment": "匯出進度；%1$lld=已完成篇數、%2$lld=總篇數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Packing %1$lld of %2$lld…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き出し中 %1$lld / %2$lld…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在打包 %lld / %lld…"
+          }
+        }
+      }
+    },
+    "正在準備日記…": {
+      "comment": "匯出進度（讀取資料階段）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing diary…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日記を準備しています…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在準備日記…"
+          }
+        }
+      }
+    },
     "此範本目前沒有指派給任何小孩，刪除後不再出現在範本清單。": {
       "comment": "範本刪除訊息（無指派）",
       "extractionState": "manual",
@@ -9592,6 +9972,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "沒收拾玩具"
+          }
+        }
+      }
+    },
+    "沒有可匯出的日記。": {
+      "comment": "DiaryExportError.noEntries 錯誤文案",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no diary entries to export."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き出せる日記がありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有可匯出的日記。"
           }
         }
       }
@@ -10938,6 +11342,30 @@
         }
       }
     },
+    "等小孩在日記本錄下第一篇日記，就可以在這裡備份。": {
+      "comment": "日記備份頁空狀態副文案",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once your child records their first diary entry, you can back it up here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お子さまが最初の日記を録音すると、ここでバックアップできるようになります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等小孩在日記本錄下第一篇日記，就可以在這裡備份。"
+          }
+        }
+      }
+    },
     "等級": {
       "comment": "獎勵等級（大中小）picker 標籤",
       "extractionState": "manual",
@@ -11750,6 +12178,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "總覽"
+          }
+        }
+      }
+    },
+    "總長 %@ · 佔用 %@": {
+      "comment": "日記備份列統計後半；%1$@=總時長 mm:ss、%2$@=檔案大小",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total %1$@ · %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合計 %1$@・容量 %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "總長 %@ · 佔用 %@"
           }
         }
       }
@@ -14116,6 +14568,30 @@
         }
       }
     },
+    "選一個小孩": {
+      "comment": "日記備份頁 section header",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a child"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お子さまを選択"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選一個小孩"
+          }
+        }
+      }
+    },
     "選一個頭像開始玩吧！": {
       "comment": "選人頁引導小字（👇 emoji 在旁）",
       "extractionState": "manual",
@@ -14446,6 +14922,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "還沒有成長紀錄！"
+          }
+        }
+      }
+    },
+    "還沒有日記": {
+      "comment": "日記備份頁空狀態標題（沒有任何小孩有日記）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No diary entries yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ日記がありません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還沒有日記"
           }
         }
       }

@@ -232,6 +232,8 @@ struct DashboardView: View {
         let total = tasks.count
         let progress = total > 0 ? Double(completed) / Double(total) : 0
         let streak = child.streakRecord?.currentStreak ?? 0
+        // 1.11 匯出批：日記篇數小計數（有日記才顯示；點擊不做事 V1）。
+        let diaryCount = child.diaryEntries?.count ?? 0
 
         return VStack(spacing: 12) {
             HStack(spacing: 12) {
@@ -245,6 +247,16 @@ struct DashboardView: View {
                         .parentInkSoft()
                 }
                 Spacer()
+                if diaryCount > 0 {
+                    // fixedSize：兩個 pill 並排時 HStack 壓縮的是這顆
+                    // （streak pill 文字短壓不到），別讓「日記 N 篇」折行。
+                    DoodlePill(
+                        label: String(localized: "日記 \(diaryCount) 篇"),
+                        icon: "book.fill",
+                        fill: theme.blue
+                    )
+                    .fixedSize()
+                }
                 if streak > 0 {
                     // 連續天數：7 天以上升級成紅色火焰（同舊版語意）
                     DoodlePill(
