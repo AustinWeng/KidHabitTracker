@@ -267,7 +267,10 @@ struct DiaryRecordView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
 
             Group {
-                if !speechActive {
+                // 已經聽到的字永遠優先顯示 —— 辨識中途出狀況時
+                // 絕不能把累積的字幕換成提示語（那在使用者眼中
+                // 等同「剛剛講的話被刪掉了」）。
+                if !speechActive && captionText.isEmpty {
                     // on-device 辨識不可用：純錄音照樣成立
                     VStack(spacing: 8) {
                         Text("錄好也聽得到喔")

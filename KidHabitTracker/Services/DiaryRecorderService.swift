@@ -56,6 +56,45 @@ final class DiaryRecognitionBox: @unchecked Sendable {
     init(request: SFSpeechAudioBufferRecognitionRequest?) { self.request = request }
 }
 
+/// 跨「停頓換手」的字幕累積器（純邏輯，單元測試直測）。
+///
+/// 這裡是 1.11 兩次字幕 bug 的交會點，規則只有兩條、都是實測換來的：
+/// 1. **空結果永遠不覆蓋已經聽到的字**——on-device 在句尾／靜默時偶爾
+///    回空的最終結果，直接覆蓋在使用者眼中就是「剛講的話被刪掉了」。
+/// 2. **收段只收非空**——靜默期間的空回呼不能塞進 finalized，否則接字
+///    會冒出多餘標點。
+struct DiaryTranscriptAccumulator {
+    /// 已收段的句子（每次停頓收一段）。
+    private(set) var finalized: [String] = []
+    /// 當前這段辨識中的文字。
+    private(set) var current: String = ""
+    let language: String
+
+    init(language: String) { self.language = language }
+
+    /// 顯示用的完整字幕。
+    var transcript: String {
+        DiaryRecorderService.joinTranscript(segments: finalized + [current], language: language)
+    }
+
+    /// 套用一次辨識回呼；回傳 true 代表這段已收尾、該換新的辨識任務。
+    mutating func apply(text: String?, isFinal: Bool, failed: Bool) -> Bool {
+        if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            current = text
+        }
+        guard isFinal || failed else { return false }
+        let segment = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !segment.isEmpty { finalized.append(segment) }
+        current = ""
+        return true
+    }
+
+    mutating func reset() {
+        finalized = []
+        current = ""
+    }
+}
+
 /// AVAudioEngine 錄音（AAC .m4a 直寫）＋ SFSpeechRecognizer on-device
 /// 即時字幕。設計要點：
 /// * 單一 inputNode tap 同時餵 (a) AVAudioFile —— `AVAudioFile(forWriting:
@@ -99,17 +138,14 @@ final class DiaryRecorderService {
     private var recognitionTask: SFSpeechRecognitionTask?
     /// tap 餵音訊的目標（換 request 時只換盒內容，不重裝 tap）。
     private var recognitionBox: DiaryRecognitionBox?
-    /// 停頓收下的完整句子（依序）。
-    private var finalizedSegments: [String] = []
-    /// 當前這段辨識中的文字（尚未收段）。
-    private var currentSegment: String = ""
+    /// 跨換手的字幕累積（收段規則見 DiaryTranscriptAccumulator）。
+    private var transcript = DiaryTranscriptAccumulator(language: "zh-Hant")
     /// 任務世代：換手後舊任務仍可能吐 callback，用它擋掉。
     private var recognitionGeneration: Int = 0
-    /// 本次錄音的 app 語言（決定接字方式），開錄時定下。
-    private var transcriptLanguage: String = "zh-Hant"
-    /// 上次換手時間與「空手且極短間隔」的連續次數（換手失控保護）。
+    /// 上次換手時間；與 pendingRestart 一起決定何時開下一個辨識任務。
     private var lastRotationAt: Date?
-    private var emptyRapidRotations: Int = 0
+    /// 已收段、等著開下一個辨識任務（等說話或等逾時，見 tick）。
+    private var pendingRecognitionRestart = false
     private var timer: Timer?
     private var startDate: Date?
     private var fileURL: URL?
@@ -159,27 +195,34 @@ final class DiaryRecorderService {
     }
 
     /// 句末標點集合（中英日通用）——已經以標點收尾的段落不再補接續符號。
-    private static let sentenceTerminators: Set<Character> = [
+    nonisolated private static let sentenceTerminators: Set<Character> = [
         "。", "．", "！", "？", "、", "，", "…", ".", "!", "?", ",",
     ]
 
-    /// 換手失控保護：連續 N 次「一個字都沒辨識到、而且間隔極短」的換手，
-    /// 視為辨識端持續出錯（例如 iOS 對辨識請求的頻率上限被打到），
-    /// 再重試也只是空轉耗電 —— 就此降級純錄音，聲音照錄、已有文字保留。
-    /// 正常說話的換手間隔以秒計，不會誤觸。
-    static func shouldDegradeToRecordingOnly(emptyRapidRotations: Int) -> Bool {
-        emptyRapidRotations >= 3
-    }
+    /// 視為「開始說話」的音量門檻（normalizedLevel）。
+    static let speechOnsetLevel: Float = 0.05
 
-    /// 判定為「極短間隔」的門檻（秒）。
-    static let rapidRotationInterval: TimeInterval = 0.5
+    /// 靜默時最久多久補開一次辨識任務（秒）——避免完全不聽。
+    static let maxRecognitionRestartWait: TimeInterval = 2
+
+    /// 換手後何時開下一個辨識任務。
+    ///
+    /// 靜默中的辨識任務會「一開就結束」（沒東西可聽），若無條件立刻重開
+    /// 就會空轉狂發請求（iOS 對辨識請求有頻率上限，打到就整個不能辨識）。
+    /// 但**絕不能因此放棄字幕**——那會讓小孩停頓一下就再也沒有字。
+    /// 折衷：靜默就等，一聽到聲音立刻開；最久 2 秒也會補開一次。
+    static func shouldStartNextRecognition(
+        level: Float, secondsSinceRotation: TimeInterval
+    ) -> Bool {
+        level >= speechOnsetLevel || secondsSinceRotation >= maxRecognitionRestartWait
+    }
 
     /// 把「停頓分段」的句子接回一整段日記文字。
     ///
     /// 每次停頓都會讓辨識收一段，直接首尾相連在中日文會變成沒有斷句的
     /// 長串（「今天在學校玩後來下雨了」）。故：英文以空格相接；中日文
     /// 補上「，」／「、」，但若前段已自帶標點就不重複補。
-    static func joinTranscript(segments: [String], language: String) -> String {
+    nonisolated static func joinTranscript(segments: [String], language: String) -> String {
         let parts = segments
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -291,12 +334,10 @@ final class DiaryRecorderService {
         self.recognitionRequest = request
         self.recognitionBox = recognitionBox
         self.speechActive = request != nil
-        self.transcriptLanguage = language
-        self.finalizedSegments = []
-        self.currentSegment = ""
+        self.transcript = DiaryTranscriptAccumulator(language: language)
         self.recognitionGeneration &+= 1
         self.lastRotationAt = nil
-        self.emptyRapidRotations = 0
+        self.pendingRecognitionRestart = false
         self.partialText = ""
         self.elapsed = 0
         self.level = 0
@@ -341,35 +382,18 @@ final class DiaryRecorderService {
         generation: Int, text: String?, isFinal: Bool, failed: Bool
     ) {
         guard case .recording = state, generation == recognitionGeneration else { return }
-        if let text {
-            currentSegment = text
-            refreshPartialText()
-        }
         // isFinal＝辨識判定「這句說完了」，任務隨即結束；failed＝辨識端
         // 出錯（靜默逾時也走這裡）。兩者都要換手，否則後面說的話全丟。
-        if isFinal || failed { rotateRecognition() }
+        let needsRotation = transcript.apply(text: text, isFinal: isFinal, failed: failed)
+        partialText = transcript.transcript
+        if needsRotation { rotateRecognition() }
     }
 
     /// 收下當前這段、換一個新的 request／task 繼續聽。
     /// 錄音與寫檔完全不受影響（tap 沒動過），使用者只會看到字幕繼續長。
     private func rotateRecognition() {
-        let segment = currentSegment.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !segment.isEmpty { finalizedSegments.append(segment) }
-        currentSegment = ""
         recognitionGeneration &+= 1
-
-        // 失控保護：有辨識到字＝正常換手，計數歸零；空手且緊接著上一次
-        // 換手才累計。連續三次就不再重試（見 shouldDegradeToRecordingOnly）。
-        let now = Date()
-        if !segment.isEmpty {
-            emptyRapidRotations = 0
-        } else if let last = lastRotationAt,
-                  now.timeIntervalSince(last) < Self.rapidRotationInterval {
-            emptyRapidRotations += 1
-        } else {
-            emptyRapidRotations = 0
-        }
-        lastRotationAt = now
+        lastRotationAt = Date()
 
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
@@ -377,13 +401,24 @@ final class DiaryRecorderService {
         recognitionRequest = nil
         recognitionBox?.request = nil
 
-        guard case .recording = state, let recognizer, recognizer.isAvailable,
-              !Self.shouldDegradeToRecordingOnly(emptyRapidRotations: emptyRapidRotations) else {
-            // 換不回來就降級成純錄音：已辨識的文字保留，聲音照錄。
-            speechActive = false
-            refreshPartialText()
+        partialText = transcript.transcript
+
+        // 不在這裡直接開新任務：停頓期間開了也只會立刻結束，變成空轉
+        // 狂發請求。改成掛起，由 tick 在「聽到聲音」或「等滿 2 秒」時開。
+        guard case .recording = state, recognizer != nil else { return }
+        pendingRecognitionRestart = true
+    }
+
+    /// 開下一個辨識任務（由 tick 依 shouldStartNextRecognition 觸發）。
+    private func startPendingRecognitionIfNeeded() {
+        guard pendingRecognitionRestart, case .recording = state,
+              let recognizer, recognizer.isAvailable else { return }
+        let waited = lastRotationAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        guard Self.shouldStartNextRecognition(level: level, secondsSinceRotation: waited) else {
             return
         }
+        pendingRecognitionRestart = false
+        lastRotationAt = Date()
         let request = Self.makeRecognitionRequest()
         recognitionRequest = request
         recognitionBox?.request = request
@@ -391,19 +426,13 @@ final class DiaryRecorderService {
             recognizer: recognizer, request: request,
             generation: recognitionGeneration, service: self
         )
-        refreshPartialText()
-    }
-
-    private func refreshPartialText() {
-        partialText = Self.joinTranscript(
-            segments: finalizedSegments + [currentSegment], language: transcriptLanguage
-        )
     }
 
     private func tick() {
         guard case .recording = state, let startDate else { return }
         elapsed = Date().timeIntervalSince(startDate)
         level = Self.normalizedLevel(fromPower: latestPower)
+        startPendingRecognitionIfNeeded()
         if Self.hasReachedCap(elapsed: elapsed) {
             stopRecording()
         }
@@ -488,8 +517,7 @@ final class DiaryRecorderService {
     func cancelRecording() {
         let box = detachForTeardown()
         partialText = ""
-        finalizedSegments = []
-        currentSegment = ""
+        transcript.reset()
         elapsed = 0
         level = 0
         isFinishing = false

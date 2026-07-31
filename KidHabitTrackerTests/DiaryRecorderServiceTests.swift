@@ -119,15 +119,102 @@ final class DiaryRecorderServiceTests: XCTestCase {
         )
     }
 
-    /// 換手失控保護：連續三次空手急換就停止重試（降級純錄音），
-    /// 正常說話的換手（有辨識到字／間隔以秒計）永遠不該觸發。
-    func testDegradeToRecordingOnlyThreshold() {
-        XCTAssertFalse(DiaryRecorderService.shouldDegradeToRecordingOnly(emptyRapidRotations: 0))
-        XCTAssertFalse(DiaryRecorderService.shouldDegradeToRecordingOnly(emptyRapidRotations: 2))
-        XCTAssertTrue(DiaryRecorderService.shouldDegradeToRecordingOnly(emptyRapidRotations: 3))
-        XCTAssertTrue(DiaryRecorderService.shouldDegradeToRecordingOnly(emptyRapidRotations: 9))
-        // 門檻遠小於人說話的停頓（秒級），不會把正常換手誤判為失控
-        XCTAssertLessThan(DiaryRecorderService.rapidRotationInterval, 1.0)
+    // MARK: 跨停頓的字幕累積（1.11 兩次實機 bug 的回歸測試）
+
+    /// 正常情境：講一句 → 停頓收段 → 再講一句，兩句都要在。
+    func testAccumulatorKeepsTextAcrossPause() {
+        var acc = DiaryTranscriptAccumulator(language: "zh-Hant")
+        _ = acc.apply(text: "今天", isFinal: false, failed: false)
+        _ = acc.apply(text: "今天去公園", isFinal: false, failed: false)
+        XCTAssertEqual(acc.transcript, "今天去公園")
+
+        // 停頓 → 辨識判定這句結束
+        XCTAssertTrue(acc.apply(text: "今天去公園。", isFinal: true, failed: false))
+        XCTAssertEqual(acc.transcript, "今天去公園。")
+
+        // 換新任務後繼續說
+        _ = acc.apply(text: "然後吃冰淇淋", isFinal: false, failed: false)
+        XCTAssertEqual(acc.transcript, "今天去公園。然後吃冰淇淋")
+    }
+
+    /// **Austin 實機回報**：停頓後「前一句講的話被刪除了」。
+    /// 成因＝on-device 在句尾／靜默回了空的最終結果，覆蓋掉已聽到的字。
+    /// 空結果永遠不得覆蓋、也不得收成空段。
+    func testAccumulatorEmptyFinalNeverErasesText() {
+        var acc = DiaryTranscriptAccumulator(language: "zh-Hant")
+        _ = acc.apply(text: "我畫了一隻大恐龍", isFinal: false, failed: false)
+        XCTAssertEqual(acc.transcript, "我畫了一隻大恐龍")
+
+        // 空的最終結果：仍要收段，但字不能消失
+        XCTAssertTrue(acc.apply(text: "", isFinal: true, failed: false))
+        XCTAssertEqual(acc.transcript, "我畫了一隻大恐龍")
+
+        // nil（純錯誤回呼）同理
+        XCTAssertTrue(acc.apply(text: nil, isFinal: false, failed: true))
+        XCTAssertEqual(acc.transcript, "我畫了一隻大恐龍")
+    }
+
+    /// 靜默期間辨識任務會反覆「一開就結束」——不能因此冒出空段與多餘標點。
+    func testAccumulatorSilentRotationsProduceNoJunk() {
+        var acc = DiaryTranscriptAccumulator(language: "zh-Hant")
+        _ = acc.apply(text: "第一句", isFinal: true, failed: false)
+        for _ in 0..<5 {
+            XCTAssertTrue(acc.apply(text: nil, isFinal: true, failed: false))
+        }
+        XCTAssertEqual(acc.transcript, "第一句")
+        _ = acc.apply(text: "第二句", isFinal: true, failed: false)
+        XCTAssertEqual(acc.transcript, "第一句，第二句")
+        XCTAssertFalse(acc.transcript.contains("，，"))
+    }
+
+    /// 靜默逾時（error 分支）也要收段，後面說的話才接得上。
+    func testAccumulatorErrorAlsoClosesSegment() {
+        var acc = DiaryTranscriptAccumulator(language: "zh-Hant")
+        _ = acc.apply(text: "早上去游泳", isFinal: false, failed: false)
+        XCTAssertTrue(acc.apply(text: nil, isFinal: false, failed: true))
+        _ = acc.apply(text: "下午睡午覺", isFinal: false, failed: false)
+        XCTAssertEqual(acc.transcript, "早上去游泳，下午睡午覺")
+    }
+
+    /// 多次停頓的長日記（英文以空格接字）。
+    func testAccumulatorEnglishMultiplePauses() {
+        var acc = DiaryTranscriptAccumulator(language: "en")
+        _ = acc.apply(text: "I went to the park.", isFinal: true, failed: false)
+        _ = acc.apply(text: "I saw a dog.", isFinal: true, failed: false)
+        _ = acc.apply(text: "It was fun", isFinal: false, failed: false)
+        XCTAssertEqual(acc.transcript, "I went to the park. I saw a dog. It was fun")
+    }
+
+    func testAccumulatorReset() {
+        var acc = DiaryTranscriptAccumulator(language: "zh-Hant")
+        _ = acc.apply(text: "要丟掉的內容", isFinal: true, failed: false)
+        acc.reset()
+        XCTAssertEqual(acc.transcript, "")
+    }
+
+    /// 換手後何時開下一個辨識任務：聽到聲音立刻開；靜默就等，
+    /// 但最久 2 秒一定補開一次 —— **任何情況都不會放棄字幕**。
+    func testShouldStartNextRecognition() {
+        // 剛換手就聽到聲音 → 立刻開（不能讓小孩開口的第一句漏掉）
+        XCTAssertTrue(
+            DiaryRecorderService.shouldStartNextRecognition(level: 0.4, secondsSinceRotation: 0.05)
+        )
+        // 靜默中 → 先等，不空轉狂發辨識請求
+        XCTAssertFalse(
+            DiaryRecorderService.shouldStartNextRecognition(level: 0, secondsSinceRotation: 0.05)
+        )
+        XCTAssertFalse(
+            DiaryRecorderService.shouldStartNextRecognition(level: 0.01, secondsSinceRotation: 1.5)
+        )
+        // 靜默滿 2 秒 → 還是補開一次，確保隨時聽得到
+        XCTAssertTrue(
+            DiaryRecorderService.shouldStartNextRecognition(level: 0, secondsSinceRotation: 2)
+        )
+        XCTAssertTrue(
+            DiaryRecorderService.shouldStartNextRecognition(level: 0, secondsSinceRotation: 30)
+        )
+        // 門檻低到連小聲說話都算數
+        XCTAssertLessThanOrEqual(DiaryRecorderService.speechOnsetLevel, 0.1)
     }
 
     // MARK: mm:ss 時鐘
