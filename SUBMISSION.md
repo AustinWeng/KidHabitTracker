@@ -1,8 +1,25 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-07-29
-> 目前版本：**1.9.0 (Build 1)** — 約定機制（扣星＋補救任務＋小孩端全螢幕提示）
+> 上次更新：2026-07-31
+> 目前版本：**1.10.0 (Build 1)** 送審中 — 多語系 en/ja＋美日上架｜**1.11.0 (1)** 在 TestFlight — 語音日記
 > 下次打開時請說：「**繼續上架點點任務**」
+
+---
+
+## 🌏 1.10.0 多語系版送審（2026-07-31 已 Submit）
+
+- **狀態：Waiting for Review**（2026-07-31 20:36 送出，「1 Item Submitted」確認畫面已見；過審自動上架）
+- 綁定 build **1.10.0 (1)**（ASC 曾提示「Newer Build Available」＝1.11.0(1)，刻意不選——1.11 尚未真機驗證與部署 schema）
+- **首次美日雙市場**：Pricing and Availability 已加開 **Japan**（原：台灣／美國／中國大陸；「Processing to Available」24 小時內生效）
+- ASC 三語商店頁（全部網頁自動化完成）：
+  - App 名稱／副標：zh 點點任務・讓孩子養成好習慣的星星獎勵 App／en **DotDot Tasks**・Kids' chores & star rewards／ja **ポチポチクエスト**・おてつだい×ほし×ごほうび
+  - en-US：描述 1190 字元、關鍵字 82、What's New、Promotional Text
+  - ja：描述 527 字元、關鍵字 43、What's New、Promotional Text（丁寧語）
+  - zh What's New：「點點任務會說英文和日文了！」
+  - 審核備註：前置補「1.10 多語言」段
+  - 行銷截圖：en/ja × (iPhone 6.9" 8 張＋iPad 13" 8 張)＝**32 張**（用 1.10.0(1) 的碼拍，無日記 tab；zh 原 20 張未動）
+- **ASC 加語言的坑**：新增 localization 時 ASC 會把主語言（zh）內容**預填**進新語言欄位，不是空的——必須逐欄覆蓋，否則會把中文送上美日商店。
+- **en/ja 截圖上傳實戰**（Media Manager）：新語言初始為「Using Chinese (Traditional)」fallback，要先點該尺寸區的 **Edit** 建立自己的截圖集才會出現 Choose File；原生 picker 對合成鍵盤事件完全無效（Cmd+Shift+G 手法失效），改「把檔案複製到 picker 當前資料夾的子目錄→純滑鼠雙擊選檔」＋用名稱欄排序切換讓目標檔都在可視範圍。
 
 ---
 
