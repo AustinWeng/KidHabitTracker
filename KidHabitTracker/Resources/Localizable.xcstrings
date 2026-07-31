@@ -1431,6 +1431,30 @@
         }
       }
     },
+    "不用，繼續寫": {
+      "comment": "重錄確認：取消",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No, keep this"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ううん、このままでいい"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不用，繼續寫"
+          }
+        }
+      }
+    },
     "中獎勵": {
       "comment": "RewardTier.displayName——獎勵層級",
       "extractionState": "manual",
@@ -1551,6 +1575,54 @@
         }
       }
     },
+    "今天在學校跟小美一起玩溜滑梯，後來下雨了我們就去教室畫畫，我畫了一隻大恐龍": {
+      "comment": "demo 錄音中字幕（無尾標點＝還在說）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today I played on the slide with Mei at school. Then it rained, so we drew in the classroom. I drew a big dinosaur"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "きょうはがっこうでメイちゃんとすべりだいであそんだよ。あめがふってきたから、きょうしつでおえかきしたの。おおきなきょうりゅうをかいたよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天在學校跟小美一起玩溜滑梯，後來下雨了我們就去教室畫畫，我畫了一隻大恐龍"
+          }
+        }
+      }
+    },
+    "今天在學校跟小美一起玩溜滑梯，後來下雨了我們就去教室畫畫，我畫了一隻大恐龍。": {
+      "comment": "demo 日記全文（截圖種子＋compose 展示）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today I played on the slide with Mei at school. Then it rained, so we drew in the classroom. I drew a big dinosaur!"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "きょうはがっこうでメイちゃんとすべりだいであそんだよ。あめがふってきたから、きょうしつでおえかきしたの。おおきなきょうりゅうをかいたよ！"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天在學校跟小美一起玩溜滑梯，後來下雨了我們就去教室畫畫，我畫了一隻大恐龍。"
+          }
+        }
+      }
+    },
     "今天太棒了！": {
       "comment": "進度卡文案——全部核可（100%）",
       "extractionState": "manual",
@@ -1571,6 +1643,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "今天太棒了！"
+          }
+        }
+      }
+    },
+    "今天好累，游泳課游了好多趟，晚上想早點睡覺。": {
+      "comment": "demo 日記 2（sleepy）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I'm so tired today. We swam lots of laps in swim class. I want to sleep early tonight."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "きょうはつかれたー。すいえいでいっぱいおよいだから、よるははやくねるんだ。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天好累，游泳課游了好多趟，晚上想早點睡覺。"
           }
         }
       }
@@ -1695,6 +1791,30 @@
         }
       }
     },
+    "今天發生了什麼有趣的事？": {
+      "comment": "日記空狀態標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What fun thing happened today?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "きょうはどんなたのしいことがあった？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天發生了什麼有趣的事？"
+          }
+        }
+      }
+    },
     "今天的任務": {
       "comment": "今天頁任務清單的區段標題（手寫底線裝飾）",
       "extractionState": "manual",
@@ -1739,6 +1859,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "今天的任務還沒完成喔！快來看看有哪些任務吧 ⭐"
+          }
+        }
+      }
+    },
+    "今天的心情": {
+      "comment": "編輯頁心情區標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today's mood"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "きょうのきもち"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天的心情"
+          }
+        }
+      }
+    },
+    "今天的日記": {
+      "comment": "完成編輯頁大標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today's Diary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "きょうのにっき"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天的日記"
           }
         }
       }
@@ -2484,6 +2652,78 @@
         }
       }
     },
+    "先不要記": {
+      "comment": "錄音頁底部丟棄入口",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not this time"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "いまはやめておく"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先不要記"
+          }
+        }
+      }
+    },
+    "先不要記嗎？": {
+      "comment": "錄音頁丟棄確認標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop without saving?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "きろくしないでやめる？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先不要記嗎？"
+          }
+        }
+      }
+    },
+    "先回去": {
+      "comment": "權限提示卡：關閉",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もどる"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先回去"
+          }
+        }
+      }
+    },
     "兌換": {
       "comment": "兌換確認 alert 的確認按鈕",
       "extractionState": "manual",
@@ -3008,6 +3248,54 @@
         }
       }
     },
+    "再說一次": {
+      "comment": "編輯頁重錄 pill",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Say it again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もういちどいう"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再說一次"
+          }
+        }
+      }
+    },
+    "再說一次嗎？": {
+      "comment": "重錄確認標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Say it again?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もういちどいう？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再說一次嗎？"
+          }
+        }
+      }
+    },
     "出生年月日": {
       "comment": "生日 sheet 的 Section 標題",
       "extractionState": "manual",
@@ -3076,6 +3364,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "分鐘"
+          }
+        }
+      }
+    },
+    "刪掉就找不回來了喔。": {
+      "comment": "刪除確認說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once it's gone, it can't come back."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "けしたら、もうもどってこないよ。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪掉就找不回來了喔。"
+          }
+        }
+      }
+    },
+    "刪掉這篇": {
+      "comment": "詳情選單刪除／確認刪除鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this one"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このにっきをけす"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪掉這篇"
           }
         }
       }
@@ -3412,6 +3748,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "前往設定"
+          }
+        }
+      }
+    },
+    "剛剛說的話不會留下來喔。": {
+      "comment": "丟棄確認說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What you just said won't be saved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "いまはなしたことは、のこらないよ。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剛剛說的話不會留下來喔。"
+          }
+        }
+      }
+    },
+    "剛剛錄的聲音和文字會換成新的喔。": {
+      "comment": "重錄確認說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your last voice and words will be replaced with new ones."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "さっきのこえともじは、あたらしいのにかわるよ。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剛剛錄的聲音和文字會換成新的喔。"
           }
         }
       }
@@ -3772,6 +4156,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "去做補救任務"
+          }
+        }
+      }
+    },
+    "去設定": {
+      "comment": "權限提示卡：開設定",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "せっていをひらく"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去設定"
           }
         }
       }
@@ -6071,6 +6479,30 @@
         }
       }
     },
+    "已經錄了 %@": {
+      "comment": "錄音計時 a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recorded %@ so far"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "いま %@ までろくおんしたよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已經錄了 %@"
+          }
+        }
+      }
+    },
     "已賺回": {
       "comment": "PenaltyStatus.displayName——補救完成、星星已加回",
       "extractionState": "manual",
@@ -6573,6 +7005,54 @@
         }
       }
     },
+    "想哭": {
+      "comment": "日記心情：sad",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sad"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "なきそう"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "想哭"
+          }
+        }
+      }
+    },
+    "想睡": {
+      "comment": "日記心情：sleepy",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sleepy"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ねむい"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "想睡"
+          }
+        }
+      }
+    },
     "愛乾淨": {
       "comment": "成就徽章名（衛生類連續 14 天）",
       "extractionState": "manual",
@@ -6741,6 +7221,30 @@
         }
       }
     },
+    "我的日記": {
+      "comment": "日記 tab 頁面大標（蠟筆底線）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My Diary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "わたしのにっき"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的日記"
+          }
+        }
+      }
+    },
     "我的星星": {
       "comment": "商店頁頂部餘額卡標籤（旁邊是大星星數字）",
       "extractionState": "manual",
@@ -6761,6 +7265,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "我的星星"
+          }
+        }
+      }
+    },
+    "我的聲音": {
+      "comment": "播放 pill 標籤／詳情播放列標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My voice"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "わたしのこえ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的聲音"
           }
         }
       }
@@ -7053,6 +7581,30 @@
         }
       }
     },
+    "拿掉這張照片": {
+      "comment": "拍立得刪除鈕 a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this photo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このしゃしんをはずす"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拿掉這張照片"
+          }
+        }
+      }
+    },
     "指派給": {
       "comment": "指派對象 picker 標籤",
       "extractionState": "manual",
@@ -7293,6 +7845,30 @@
         }
       }
     },
+    "播放我的聲音": {
+      "comment": "播放 pill／詳情播放鈕 a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play my voice"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "わたしのこえをきく"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放我的聲音"
+          }
+        }
+      }
+    },
     "擦桌子": {
       "comment": "內建任務範本 title",
       "extractionState": "manual",
@@ -7313,6 +7889,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "擦桌子"
+          }
+        }
+      }
+    },
+    "收進日記本": {
+      "comment": "編輯頁存檔 CTA（darkInk）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put it in my diary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "にっきちょうにしまう"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收進日記本"
+          }
+        }
+      }
+    },
+    "放大看照片": {
+      "comment": "詳情照片 a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See the photo up close"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "しゃしんをおおきくみる"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放大看照片"
           }
         }
       }
@@ -7605,6 +8229,30 @@
         }
       }
     },
+    "日記": {
+      "comment": "小孩端第 4 個 tab 標籤（1.11）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "にっき"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日記"
+          }
+        }
+      }
+    },
     "早起鳥": {
       "comment": "成就徽章名——小孩端「我的」頁徽章格顯示",
       "extractionState": "manual",
@@ -7697,6 +8345,78 @@
           "stringUnit": {
             "state": "translated",
             "value": "星寶"
+          }
+        }
+      }
+    },
+    "星寶在聽…": {
+      "comment": "辨識中、字還沒出來的占位",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Twinkle is listening…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしまるがきいてるよ…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星寶在聽…"
+          }
+        }
+      }
+    },
+    "星寶正在用心聽": {
+      "comment": "辨識不可用時的字幕卡副文案",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Twinkle is listening closely"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしまるがしっかりきいてるよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星寶正在用心聽"
+          }
+        }
+      }
+    },
+    "星寶聽不到你的聲音": {
+      "comment": "麥克風權限被拒的提示卡標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Twinkle can't hear you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしまるにこえがきこえないよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星寶聽不到你的聲音"
           }
         }
       }
@@ -7816,6 +8536,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "普通"
+          }
+        }
+      }
+    },
+    "暫停": {
+      "comment": "播放 pill a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "とめる"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫停"
           }
         }
       }
@@ -8852,6 +9596,30 @@
         }
       }
     },
+    "沒有字也沒關係，聲音都幫你留著": {
+      "comment": "編輯頁文字卡空白占位",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No words? That's okay — your voice is saved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もじがなくてもだいじょうぶ、こえはのこってるよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有字也沒關係，聲音都幫你留著"
+          }
+        }
+      }
+    },
     "沒有待審核的任務": {
       "comment": "審核頁空狀態標題",
       "extractionState": "manual",
@@ -9546,6 +10314,30 @@
         }
       }
     },
+    "生氣": {
+      "comment": "日記心情：angry",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angry"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ぷんぷん"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "生氣"
+          }
+        }
+      }
+    },
     "用於成長紀錄的 WHO 生長百分位比對。": {
       "comment": "性別卡說明",
       "extractionState": "manual",
@@ -9594,6 +10386,30 @@
         }
       }
     },
+    "用聽的日記": {
+      "comment": "純錄音日記（無文字）的列表卡 fallback",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A diary you listen to"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "きくにっき"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用聽的日記"
+          }
+        }
+      }
+    },
     "男生": {
       "comment": "Gender.displayName——家長端小孩資料/成長紀錄的性別選項",
       "extractionState": "manual",
@@ -9614,6 +10430,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "男生"
+          }
+        }
+      }
+    },
+    "留著": {
+      "comment": "刪除確認：取消",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "のこしておく"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "留著"
           }
         }
       }
@@ -9758,6 +10598,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "看看本週的任務和獎勵"
+          }
+        }
+      }
+    },
+    "看這篇日記": {
+      "comment": "列表卡 a11y hint",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read this diary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このにっきをみる"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "看這篇日記"
           }
         }
       }
@@ -10950,6 +11814,30 @@
         }
       }
     },
+    "繼續說": {
+      "comment": "丟棄確認：取消",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep talking"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "つづけてはなす"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續說"
+          }
+        }
+      }
+    },
     "自己收玩具": {
       "comment": "DEBUG screenshot demo seed (not shipped to users)",
       "localizations": {
@@ -11261,6 +12149,30 @@
         }
       }
     },
+    "要刪掉這篇日記嗎？": {
+      "comment": "刪除確認標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this diary?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このにっきをけしちゃう？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要刪掉這篇日記嗎？"
+          }
+        }
+      }
+    },
     "記下第一筆身高體重，開始追蹤%@的成長吧！": {
       "comment": "成長頁空狀態說明；%@=小孩名（fallback=「孩子」另 key）",
       "extractionState": "manual",
@@ -11525,6 +12437,30 @@
         }
       }
     },
+    "說今天的日記": {
+      "comment": "日記空狀態 CTA／FAB a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Talk about my day"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "きょうのにっきをはなす"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "說今天的日記"
+          }
+        }
+      }
+    },
     "說好的事，做到就把星星賺回來！": {
       "comment": "約定記錄區副標——說明約定機制的正向框架",
       "extractionState": "manual",
@@ -11549,6 +12485,54 @@
         }
       }
     },
+    "說完了就按一下": {
+      "comment": "停止鈕下方提示",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap when you're done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "いいおわったら、ポンとおしてね"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "說完了就按一下"
+          }
+        }
+      }
+    },
+    "說完了，停止錄音": {
+      "comment": "停止鈕 a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All done, stop recording"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "おしまい、ろくおんをとめる"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "說完了，停止錄音"
+          }
+        }
+      }
+    },
     "說明（選填）": {
       "comment": "範本說明輸入框 placeholder",
       "extractionState": "manual",
@@ -11569,6 +12553,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "說明（選填）"
+          }
+        }
+      }
+    },
+    "說給星寶聽，星寶幫你記下來": {
+      "comment": "日記空狀態副標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tell Twinkle and I'll write it down for you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしまるにはなしてね、ほしまるがかいておくよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "說給星寶聽，星寶幫你記下來"
           }
         }
       }
@@ -11689,6 +12697,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "請到「系統設定 → Apple ID → iCloud」確認已登入並啟用此 App。"
+          }
+        }
+      }
+    },
+    "請大人到「設定」裡打開麥克風，\n星寶才能幫你記日記喔。": {
+      "comment": "麥克風權限被拒的提示卡說明（含換行）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask a grown-up to turn on the microphone in Settings, so Twinkle can hear your diary."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "せっていでマイクをオンにしてもらってね。\nそうしたらほしまるがにっきをきけるよ。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請大人到「設定」裡打開麥克風，\n星寶才能幫你記日記喔。"
           }
         }
       }
@@ -11965,6 +12997,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "買一本新書"
+          }
+        }
+      }
+    },
+    "貼上照片": {
+      "comment": "編輯頁照片區標題／PhotosPicker a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add photos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "しゃしんをはる"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "貼上照片"
           }
         }
       }
@@ -12664,6 +13720,54 @@
         }
       }
     },
+    "這次先不要記": {
+      "comment": "丟棄確認：確定丟棄",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don't save this time"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "こんかいはやめておく"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這次先不要記"
+          }
+        }
+      }
+    },
+    "這篇日記是用聽的——按播放聽我說": {
+      "comment": "詳情頁純錄音（無文字）fallback",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This diary is for listening — press play to hear me"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このにっきは「きくにっき」だよ。さいせいしてきいてね"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這篇日記是用聽的——按播放聽我說"
+          }
+        }
+      }
+    },
     "通知設定": {
       "comment": "通知區段標題",
       "extractionState": "manual",
@@ -13204,6 +14308,30 @@
         }
       }
     },
+    "還好": {
+      "comment": "日記心情：okay（星寶臉譜選擇器 a11y／詳情頁標籤）——與任務難度「普通/Normal」分 key",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Okay"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ふつう"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還好"
+          }
+        }
+      }
+    },
     "還差 %lld 星升級為「%@」": {
       "comment": "等級進度條下方——n=還差星數、%@=下一級名稱（如「小樹」）",
       "extractionState": "manual",
@@ -13466,6 +14594,30 @@
         }
       }
     },
+    "重新說": {
+      "comment": "重錄確認：確定",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start over"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "いいなおす"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新說"
+          }
+        }
+      }
+    },
     "重設": {
       "comment": "裁切 sheet 的重設按鈕（回到未縮放狀態）",
       "extractionState": "manual",
@@ -13534,6 +14686,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "量測日期"
+          }
+        }
+      }
+    },
+    "錄好也聽得到喔": {
+      "comment": "on-device 辨識不可用時的字幕卡主文案（純錄音照常）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can still listen later!"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ろくおんはあとからきけるよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄好也聽得到喔"
+          }
+        }
+      }
+    },
+    "錄音器啟動失敗，請再試一次。": {
+      "comment": "錄音引擎啟動失敗 alert",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording couldn't start. Please try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ろくおんがはじめられなかったよ。もういちどためしてね。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄音器啟動失敗，請再試一次。"
           }
         }
       }
@@ -13630,6 +14830,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "開始使用"
+          }
+        }
+      }
+    },
+    "開心": {
+      "comment": "日記心情：happy（星寶臉譜選擇器 a11y／詳情頁標籤）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Happy"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "うれしい"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開心"
           }
         }
       }

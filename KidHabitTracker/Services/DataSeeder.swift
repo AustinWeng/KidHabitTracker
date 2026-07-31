@@ -1,5 +1,8 @@
 import Foundation
 import SwiftData
+#if DEBUG
+import AVFoundation
+#endif
 
 struct DataSeeder {
 
@@ -482,7 +485,75 @@ struct DataSeeder {
         redeemedPenalty.createdAt = Calendar.current.date(byAdding: .day, value: -6, to: Date()) ?? Date()
         context.insert(redeemedPenalty)
 
+        // 1.11 語音日記 demo（-screenshotDiary 驗證／行銷截圖用）：
+        // 阿倢 2 篇 —— 溜滑梯畫恐龍（happy＋照片）＋游泳好累（sleepy）。
+        // 音檔＝程式生成 1.2 秒的柔和嗶聲 m4a（不放大檔）；audioDuration
+        // 欄位存設計卡的展示時長（0:41／0:18），驅動清單播放 pill 的顯示。
+        let demoTone = makeDemoToneM4A()
+        let diary1 = DiaryEntry(
+            child: jie,
+            text: String(localized: "今天在學校跟小美一起玩溜滑梯，後來下雨了我們就去教室畫畫，我畫了一隻大恐龍。"),
+            mood: .happy,
+            audioData: demoTone,
+            audioDuration: 41
+        )
+        diary1.photos = [DiaryComposeView.demoGradientPhotoData()].compactMap { $0 }
+        context.insert(diary1)
+
+        let diary2 = DiaryEntry(
+            child: jie,
+            text: String(localized: "今天好累，游泳課游了好多趟，晚上想早點睡覺。"),
+            mood: .sleepy,
+            audioData: demoTone,
+            audioDuration: 18
+        )
+        let diary2Date = Calendar.current.date(byAdding: .day, value: -2, to: Date()) ?? Date()
+        diary2.date = diary2Date
+        diary2.createdAt = diary2Date
+        context.insert(diary2)
+
         try? context.save()
+    }
+
+    /// 程式生成 1.2 秒 660Hz 柔和嗶聲的 m4a（AAC 32kbps 單聲道）——
+    /// demo 日記的可播放音檔。走與 DiaryRecorderService 相同的
+    /// AVAudioFile(forWriting: settings AAC) 直寫路線。
+    static func makeDemoToneM4A(duration: TimeInterval = 1.2, frequency: Double = 660) -> Data? {
+        let sampleRate = 44_100.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else {
+            return nil
+        }
+        let frames = AVAudioFrameCount(duration * sampleRate)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else {
+            return nil
+        }
+        buffer.frameLength = frames
+        if let samples = buffer.floatChannelData?[0] {
+            for i in 0..<Int(frames) {
+                let t = Double(i) / sampleRate
+                // 淡入淡出包絡，音量壓低（demo 音不刺耳）
+                let envelope = min(1, min(t / 0.05, (duration - t) / 0.2)) * 0.22
+                samples[i] = Float(sin(2 * .pi * frequency * t) * envelope)
+            }
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("demo-diary-\(UUID().uuidString).m4a")
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 32_000,
+        ]
+        do {
+            // 寫檔包在獨立 scope：AVAudioFile 釋放時才 flush header。
+            let file = try AVAudioFile(forWriting: url, settings: settings)
+            try file.write(from: buffer)
+        } catch {
+            return nil
+        }
+        let data = try? Data(contentsOf: url)
+        try? FileManager.default.removeItem(at: url)
+        return data
     }
     #endif
 }

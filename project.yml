@@ -78,6 +78,10 @@ targets:
           - Caveat-Bold.ttf
           - ZenMaruGothic-Medium.ttf
           - ZenMaruGothic-Bold.ttf
+        # 1.11 語音日記：麥克風（錄原聲）＋語音辨識（on-device 即時字幕）。
+        # 文案三語在 Resources/InfoPlist.xcstrings（zh-Hant/en/ja）。
+        NSMicrophoneUsageDescription: 錄日記的聲音需要用到麥克風。
+        NSSpeechRecognitionUsageDescription: 把你說的話變成日記文字需要用到語音辨識，辨識只在這台裝置上進行。
         # CloudKit push notifications require this background mode; without
         # it NSPersistentCloudKitContainer logs "BUG IN CLIENT OF CLOUDKIT".
         UIBackgroundModes:

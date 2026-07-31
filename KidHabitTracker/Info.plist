@@ -24,6 +24,10 @@
 	<false/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.lifestyle</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>錄日記的聲音需要用到麥克風。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>把你說的話變成日記文字需要用到語音辨識，辨識只在這台裝置上進行。</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Fredoka-Medium.ttf</string>

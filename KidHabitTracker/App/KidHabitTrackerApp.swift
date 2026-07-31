@@ -43,6 +43,7 @@ struct KidHabitTrackerApp: App {
             LevelDefinition.self,
             GrowthRecord.self,
             PenaltyRecord.self,
+            DiaryEntry.self,
         ]
         guard let mom = NSManagedObjectModel.makeManagedObjectModel(for: modelTypes) else {
             print("❌ initializeCloudKitSchema: makeManagedObjectModel 失敗")
@@ -95,6 +96,7 @@ struct KidHabitTrackerApp: App {
             LevelDefinition.self,
             GrowthRecord.self,
             PenaltyRecord.self,
+            DiaryEntry.self,
         ])
 
         // Read persisted iCloud sync preference. Defaults to true when the key is absent.
@@ -332,6 +334,20 @@ struct ContentView: View {
                         appState.switchToChild(child)
                     }
                 }
+                // 語音日記驗證鉤子（1.11，比照 -screenshotAgreement）：
+                //   list    → 阿倢身分進日記 tab（demo 日記時間軸入鏡）
+                //   record  → 日記 tab＋直接呈現錄音頁（展示模式不碰麥克風）
+                //   compose → 日記 tab＋直接呈現完成編輯頁（demo 文字/照片/心情）
+                // record/compose 的畫面切換由 DiaryListView / DiaryCaptureFlowView
+                // 讀同一個引數自行呈現，這裡只負責身分＋tab。
+                if args.contains(where: { $0.hasPrefix("-screenshotDiary=") }),
+                   appState.currentProfile == nil {
+                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    if let child = children.first(where: { $0.name == DataSeeder.demoElderChildName }) ?? children.first {
+                        appState.switchToChild(child)
+                        appState.selectedChildTab = 2   // 日記 tab
+                    }
+                }
                 // 約定機制驗證鉤子（1.9，比照 -screenshotCelebration）：
                 //   sheet   → 家長身分進總覽，DashboardView 端自動開約定 sheet
                 //   records → 阿倢身分進「我的」頁（約定記錄區入鏡）
@@ -347,7 +363,7 @@ struct ContentView: View {
                               let child = children.first(where: { $0.name == DataSeeder.demoElderChildName }) ?? children.first {
                         appState.switchToChild(child)
                         if mode == "records" {
-                            appState.selectedChildTab = 2   // 「我的」頁
+                            appState.selectedChildTab = 3   // 「我的」頁（1.11 日記 tab 插在 2）
                         }
                     }
                 }

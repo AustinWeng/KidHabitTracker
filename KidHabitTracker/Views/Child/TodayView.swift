@@ -423,7 +423,7 @@ struct TodayView: View {
                 ForEach(todaysAgreements, id: \.id) { record in
                     TodayAgreementCard(record: record) {
                         appState.scrollToAgreementsToken = UUID()
-                        appState.selectedChildTab = 2
+                        appState.selectedChildTab = 3   // 「我的」頁（1.11 日記 tab 插在 2）
                     }
                 }
             }

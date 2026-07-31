@@ -59,6 +59,11 @@ final class UserProfile {
     @Relationship(deleteRule: .cascade, inverse: \TaskInstance.makeupChild)
     var makeupInstances: [TaskInstance]? = nil
 
+    /// 1.11 語音日記。Optional array per CloudKit rules；只走本機＋私有庫，
+    /// 絕不進家庭公有快照（SnapshotSchema 不認識 DiaryEntry）。
+    @Relationship(deleteRule: .cascade, inverse: \DiaryEntry.child)
+    var diaryEntries: [DiaryEntry]? = nil
+
     init(family: Family, name: String, role: UserRole, avatarName: String, birthDate: Date? = nil) {
         self.id = UUID()
         self.family = family

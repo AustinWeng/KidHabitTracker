@@ -33,11 +33,20 @@ struct ChildTabView: View {
                 }
                 .tag(1)
 
+            // 1.11 語音日記：第 4 個 tab（今天/獎勵/日記/我的）。
+            // 「我的」順移到 tag 3 —— 跳「我的」的呼叫端
+            // （TodayAgreementCard、-screenshotAgreement=records）已同步改 3。
+            DiaryListView()
+                .tabItem {
+                    Label("日記", systemImage: "book.fill")
+                }
+                .tag(2)
+
             MyProfileView()
                 .tabItem {
                     Label("我的", systemImage: "person.fill")
                 }
-                .tag(2)
+                .tag(3)
         }
         .tint(Color.doodleInk)
         .onAppear { DoodleTabBarStyler.apply() }
