@@ -46,11 +46,13 @@ struct DiaryCaptureFlowView: View {
                     recorder: recorder,
                     screenshotDemo: screenshotDemo,
                     onStop: {
+                        #if DEBUG
                         if screenshotDemo {
                             phase = .compose(DiaryScreenshotDemo.result)
-                        } else {
-                            recorder.stopRecording()
+                            return
                         }
+                        #endif
+                        recorder.stopRecording()
                     },
                     onCancel: {
                         recorder.cancelRecording()
