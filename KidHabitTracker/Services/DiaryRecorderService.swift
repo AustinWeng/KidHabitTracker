@@ -6,11 +6,14 @@ import Observation
 // MARK: - 1.11 語音日記錄音＋即時辨識
 
 /// 錄音狀態機：idle →（startRecording）→ recording →（stop / 3 分鐘自動停）
-/// → finished(result)；「先不要記」= cancel → idle 並丟棄檔案。
+/// → finished(result) 或 finalizeFailed；「先不要記」= cancel → idle 並丟棄檔案。
 enum DiaryRecorderState: Equatable {
     case idle
     case recording
     case finished(DiaryRecordingResult)
+    /// 1.11 修復批：停止後音檔驗證（moov＋可解碼＋時長>0）超時仍不過
+    /// ——**沒有入庫**、暫存檔保留在 tmp 供診斷；UI 顯示星寶重錄提示。
+    case finalizeFailed
 }
 
 /// 一次錄音的完整產出：m4a 音檔＋實際時長＋辨識文字（不可辨識時為空）。
@@ -18,6 +21,24 @@ struct DiaryRecordingResult: Equatable {
     let audioData: Data
     let duration: TimeInterval
     let text: String
+}
+
+/// tap block 與 teardown 之間共享的 AVAudioFile 持有盒（1.11 修復批）。
+///
+/// 1.10 bug 根因：tap closure 直接 strong capture AVAudioFile——
+/// `removeTap` 之後 AVAudioEngine 內部何時釋放 closure **沒有保證**
+/// （實測 moov 遲遲不落盤），AVAudioFile 因此不 dealloc、moov header
+/// 不寫出，stopRecording 讀到的永遠是 `ftyp`＋全零佔位的壞檔。
+/// 修法：tap 只 capture 這顆盒子，不 capture 檔案本體。teardown
+/// （removeTap→engine.stop 之後，render 回呼已不可能再來）把 `file`
+/// 置 nil——此刻盒子是唯一持有者，AVAudioFile 立即 dealloc 並同步
+/// 寫出 moov，之後的「重讀→驗證」才有東西可驗。
+final class DiaryTapWriterBox: @unchecked Sendable {
+    /// render thread 讀（write(from:)）、teardown thread 置 nil；
+    /// 兩者由「removeTap→engine.stop 之後才置 nil」的順序隔開，
+    /// 無並行視窗。
+    var file: AVAudioFile?
+    init(file: AVAudioFile) { self.file = file }
 }
 
 /// AVAudioEngine 錄音（AAC .m4a 直寫）＋ SFSpeechRecognizer on-device
@@ -54,7 +75,9 @@ final class DiaryRecorderService {
     private var engine: AVAudioEngine?
     /// 下混 mono 的 mixer（tap 掛在它身上，teardown 時要 removeTap）。
     private var tapNode: AVAudioMixerNode?
-    private var audioFile: AVAudioFile?
+    /// AVAudioFile 的唯一持有路徑（tap block 也只透過它寫檔）——
+    /// teardown 置 nil 才能觸發 dealloc/flush moov，見 DiaryTapWriterBox。
+    private var writerBox: DiaryTapWriterBox?
     private var recognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
@@ -180,7 +203,10 @@ final class DiaryRecorderService {
         // 函數裡直接寫 closure 會繼承 MainActor isolation，audio render
         // thread 回呼時 Swift 6 runtime 直接 SIGTRAP（同 requestPermissions
         // 的教訓）。tap 裝在 mixer 出口（mono）。
-        Self.installRecordingTap(on: mixer, format: monoFormat, file: file, request: request, service: self)
+        // 1.11 修復批：file 進 writerBox，tap 只 capture 盒子——teardown
+        // 置 nil 時 AVAudioFile 才 dealloc 得掉（flush moov 的唯一時機）。
+        let writerBox = DiaryTapWriterBox(file: file)
+        Self.installRecordingTap(on: mixer, format: monoFormat, writerBox: writerBox, request: request, service: self)
 
         engine.prepare()
         do {
@@ -192,7 +218,7 @@ final class DiaryRecorderService {
 
         self.engine = engine
         self.tapNode = mixer
-        self.audioFile = file
+        self.writerBox = writerBox
         self.fileURL = url
         self.recognitionRequest = request
         self.speechActive = request != nil
@@ -245,7 +271,7 @@ final class DiaryRecorderService {
     private struct AudioTeardownBox: @unchecked Sendable {
         let engine: AVAudioEngine?
         let tapNode: AVAudioMixerNode?
-        var file: AVAudioFile?
+        let writerBox: DiaryTapWriterBox?
         let url: URL?
     }
 
@@ -253,6 +279,16 @@ final class DiaryRecorderService {
     /// audio teardown（removeTap/engine.stop/setActive(false)）全部丟背景：
     /// 模擬器的 audio server RPC 每步可 timeout 30 秒（實測），真機偶爾
     /// 也有百毫秒級阻塞 —— 不能掛在 main thread 上。
+    ///
+    /// 1.11 修復批（blocker）：入庫前必過 DiaryAudioValidator。
+    /// 釋放順序（順序即正確性）：
+    /// 1. removeTap —— 不再有新的 render 回呼進 tap block；
+    /// 2. engine.stop —— render thread 停下，in-flight 回呼結束；
+    /// 3. writerBox.file = nil —— 此刻盒子是 AVAudioFile 唯一持有者
+    ///    （tap block 只 capture 盒子），dealloc 同步發生、moov 落盤；
+    /// 4. 之後才開始「重讀→驗證」輪詢（100ms 一輪、上限 3 秒）。
+    /// 驗證**通過才入庫、才刪暫存檔**；超時仍不過 → 不入庫、原檔留在
+    /// tmp 供診斷，state = .finalizeFailed（UI 給星寶重錄提示）。
     func stopRecording() {
         guard case .recording = state, !isFinishing else { return }
         isFinishing = true
@@ -261,26 +297,41 @@ final class DiaryRecorderService {
         let box = detachForTeardown()
 
         Task.detached(priority: .userInitiated) {
-            var box = box
             box.tapNode?.removeTap(onBus: 0)
             box.engine?.stop()
-            box.file = nil   // AVAudioFile 釋放時 flush header
-            var data = Data()
-            if let url = box.url {
-                data = (try? Data(contentsOf: url)) ?? Data()
-                try? FileManager.default.removeItem(at: url)
-            }
+            box.writerBox?.file = nil   // 唯一持有者釋放 → dealloc → flush moov
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            let result = DiaryRecordingResult(audioData: data, duration: duration, text: text)
+
+            var validated: Data?
+            if let url = box.url {
+                validated = await DiaryAudioValidator.awaitValidatedAudio(at: url)
+                if validated != nil {
+                    // 只有驗證通過才刪原檔；反向永不成立。
+                    try? FileManager.default.removeItem(at: url)
+                } else {
+                    // 原檔留在 tmp 供診斷／救援，僅記 log。
+                    print("[DiaryRecorder] 音檔 finalize 驗證超時未過，原檔保留：\(url.lastPathComponent)")
+                }
+            }
+
+            let result = validated.map {
+                DiaryRecordingResult(audioData: $0, duration: duration, text: text)
+            }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isFinishing = false
-                self.state = .finished(result)
+                if let result {
+                    self.state = .finished(result)
+                } else {
+                    self.state = .finalizeFailed
+                }
             }
         }
     }
 
     /// 「先不要記」——丟棄本次錄音回 idle（teardown 一樣走背景）。
+    /// 刪檔是本意（用戶明說不要）；釋放順序仍照規矩走，檔案先正常
+    /// 關閉（dealloc）再刪，不對開著的檔案動手。
     func cancelRecording() {
         let box = detachForTeardown()
         partialText = ""
@@ -289,10 +340,9 @@ final class DiaryRecorderService {
         isFinishing = false
         state = .idle
         Task.detached(priority: .utility) {
-            var box = box
             box.tapNode?.removeTap(onBus: 0)
             box.engine?.stop()
-            box.file = nil
+            box.writerBox?.file = nil
             if let url = box.url { try? FileManager.default.removeItem(at: url) }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
@@ -317,11 +367,11 @@ final class DiaryRecorderService {
         recognitionRequest = nil
         recognizer = nil
         let box = AudioTeardownBox(
-            engine: engine, tapNode: tapNode, file: audioFile, url: fileURL
+            engine: engine, tapNode: tapNode, writerBox: writerBox, url: fileURL
         )
         engine = nil
         tapNode = nil
-        audioFile = nil
+        writerBox = nil
         fileURL = nil
         latestPower = 0
         return box
@@ -330,15 +380,20 @@ final class DiaryRecorderService {
     /// 在 nonisolated context 安裝 inputNode tap：block 不綁任何 actor，
     /// realtime thread 回呼安全。只做寫檔＋餵辨識＋算音量三件事；
     /// `latestPower` 是 nonisolated(unsafe) 暫存，main 端 tick 讀取。
+    ///
+    /// 1.11 修復批：block **只 capture writerBox（盒），絕不 capture
+    /// AVAudioFile 本體**——engine 對 tap block 的釋放時機沒有保證，
+    /// 直接 capture 會讓 file 永不 dealloc、moov 永不落盤（1.10 壞檔
+    /// 根因）。teardown 置 box.file = nil 才是 flush 的觸發點。
     private nonisolated static func installRecordingTap(
         on node: AVAudioNode,
         format: AVAudioFormat,
-        file: AVAudioFile,
+        writerBox: DiaryTapWriterBox,
         request: SFSpeechAudioBufferRecognitionRequest?,
         service: DiaryRecorderService
     ) {
         node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            try? file.write(from: buffer)
+            try? writerBox.file?.write(from: buffer)
             request?.append(buffer)
             service.latestPower = averagePower(of: buffer)
         }
@@ -382,6 +437,10 @@ final class DiaryAudioPlayer: NSObject, AVAudioPlayerDelegate {
     private(set) var isPlaying = false
     private(set) var progress: Double = 0
     private(set) var currentTime: TimeInterval = 0
+    /// 1.11 修復批：音檔打不開（資料損毀／解碼失敗／播放啟動失敗）。
+    /// UI 據此顯示溫和錯誤卡（.diaryPlaybackErrorPresenter）——**不再
+    /// 靜默吞掉**；1.10 finalize bug 留下的壞資料就是走到這裡。
+    private(set) var loadFailed = false
 
     private var player: AVAudioPlayer?
     private var timer: Timer?
@@ -398,19 +457,35 @@ final class DiaryAudioPlayer: NSObject, AVAudioPlayerDelegate {
             // 續播
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
             try? AVAudioSession.sharedInstance().setActive(true)
-            player.play()
-            isPlaying = true
-            startTimer()
+            if player.play() {
+                isPlaying = true
+                startTimer()
+            } else {
+                loadFailed = true
+            }
             return
         }
-        guard let newPlayer = try? AVAudioPlayer(data: data) else { return }
+        // init 失敗（kAudioFileUnsupportedDataFormat 等）或空殼＝資料
+        // 受傷——亮錯誤卡，不靜默。
+        guard let newPlayer = try? AVAudioPlayer(data: data), newPlayer.duration > 0 else {
+            loadFailed = true
+            return
+        }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         newPlayer.delegate = self
-        newPlayer.play()
+        guard newPlayer.play() else {
+            loadFailed = true
+            return
+        }
         player = newPlayer
         isPlaying = true
         startTimer()
+    }
+
+    /// 錯誤卡「好」按鈕／點背景關閉。
+    func dismissLoadFailure() {
+        loadFailed = false
     }
 
     func stop() {

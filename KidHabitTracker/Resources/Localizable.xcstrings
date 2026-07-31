@@ -4782,6 +4782,54 @@
         }
       }
     },
+    "咦，剛剛的聲音沒有收好": {
+      "comment": "1.11 修復批：錄音 finalize 驗證失敗卡標題（DiaryFinalizeFailedView）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oops, your voice didn't get saved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あれ、こえがうまくはいらなかった"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "咦，剛剛的聲音沒有收好"
+          }
+        }
+      }
+    },
+    "咦，這段聲音好像受傷了": {
+      "comment": "1.11 修復批：播放失敗錯誤卡標題（DiaryPlaybackErrorCard，三播放入口共用）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oops, this voice clip got hurt"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あれ、このこえはケガをしちゃったみたい"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "咦，這段聲音好像受傷了"
+          }
+        }
+      }
+    },
     "品格": {
       "comment": "TaskCategory.displayName——任務分類標籤（幫助手足、打招呼類，翻譯取 kindness 語意）",
       "extractionState": "manual",
@@ -8681,6 +8729,30 @@
         }
       }
     },
+    "星寶不小心沒把錄音收進口袋，\n再說一次給星寶聽好嗎？": {
+      "comment": "1.11 修復批：錄音 finalize 驗證失敗卡說明——原檔留 tmp、請小孩重錄",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Twinkle couldn't tuck your recording away.\nCould you say it one more time?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしまるがろくおんをしまいそこねちゃった。\nもういちどおはなししてくれる？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星寶不小心沒把錄音收進口袋，\n再說一次給星寶聽好嗎？"
+          }
+        }
+      }
+    },
     "星寶在聽…": {
       "comment": "辨識中、字還沒出來的占位",
       "extractionState": "manual",
@@ -8701,6 +8773,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "星寶在聽…"
+          }
+        }
+      }
+    },
+    "星寶打不開這段錄音，聽不了了。\n日記的字和照片都還在喔。": {
+      "comment": "1.11 修復批：播放失敗錯誤卡說明——資料損毀不可播，但文字/照片不受影響",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Twinkle can't open this recording, so it can't be played.\nYour words and photos are still safe."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしまるがこのろくおんをひらけなくて、きけないの。\nにっきのことばとしゃしんはちゃんとあるよ。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星寶打不開這段錄音，聽不了了。\n日記的字和照片都還在喔。"
           }
         }
       }

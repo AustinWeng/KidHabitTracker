@@ -22,6 +22,9 @@ struct DiaryCaptureFlowView: View {
         case micDenied
         case recording
         case compose(DiaryRecordingResult)
+        /// 1.11 修復批：停止後音檔驗證不過（沒入庫、原檔留 tmp）——
+        /// 星寶溫和提示重錄。
+        case finalizeFailed
     }
 
     @State private var phase: Phase = .requestingPermission
@@ -62,12 +65,25 @@ struct DiaryCaptureFlowView: View {
                     onRetake: { retake() },
                     onDone: { dismiss() }
                 )
+            case .finalizeFailed:
+                DiaryFinalizeFailedView(
+                    onRetry: { retake() },
+                    onClose: {
+                        recorder.reset()
+                        dismiss()
+                    }
+                )
             }
         }
         .onChange(of: recorder.state) { _, newState in
             if case .finished(let result) = newState {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     phase = .compose(result)
+                }
+            } else if case .finalizeFailed = newState {
+                // 1.11 修復批：驗證不過→不入庫、原檔留 tmp，給重錄提示。
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    phase = .finalizeFailed
                 }
             }
         }
@@ -415,6 +431,45 @@ struct DiaryMicDeniedView: View {
     }
 }
 
+// MARK: - 錄音沒收好的溫和提示卡（1.11 修復批）
+
+/// 停止後音檔驗證不過（DiaryAudioValidator 超時仍失敗）：沒有入庫、
+/// 原檔留在 tmp。星寶溫和請小孩再說一次——不責備、無技術字眼
+/// （同 DiaryMicDeniedView 的紙卡語彙）。
+struct DiaryFinalizeFailedView: View {
+    let onRetry: () -> Void
+    let onClose: () -> Void
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        ZStack {
+            theme.bgBase.ignoresSafeArea()
+            DoodleCard(tilt: -1.2) {
+                VStack(spacing: 14) {
+                    MascotView(mood: .thinking, size: 72)
+                    Text("咦，剛剛的聲音沒有收好")
+                        .font(.doodleDisplay(21))
+                        .foregroundStyle(theme.ink)
+                    Text("星寶不小心沒把錄音收進口袋，\n再說一次給星寶聽好嗎？")
+                        .font(.doodleHandwrite(16))
+                        .foregroundStyle(theme.inkSoft)
+                        .multilineTextAlignment(.center)
+
+                    Button("再說一次") { onRetry() }
+                        .buttonStyle(.doodle(.primary, fullWidth: true))
+
+                    Button("先回去") { onClose() }
+                        .font(.doodleHandwrite(15))
+                        .foregroundStyle(theme.inkSoft)
+                        .buttonStyle(.plain)
+                }
+                .padding(24)
+            }
+            .padding(28)
+        }
+    }
+}
+
 // MARK: - Previews
 
 #Preview("錄音中") {
@@ -428,4 +483,8 @@ struct DiaryMicDeniedView: View {
 
 #Preview("麥克風被拒") {
     DiaryMicDeniedView(onClose: {})
+}
+
+#Preview("錄音沒收好") {
+    DiaryFinalizeFailedView(onRetry: {}, onClose: {})
 }

@@ -64,6 +64,8 @@ struct DiaryListView: View {
                 player.stop()
                 playingEntryID = nil
             }
+            // 1.11 修復批：播放失敗不再靜默——溫和錯誤卡（三入口一致）。
+            .diaryPlaybackErrorPresenter(player)
             .onAppear {
                 #if DEBUG
                 // -screenshotDiary=record/compose：list 模式只需要人在日記

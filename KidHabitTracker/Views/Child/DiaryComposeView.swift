@@ -378,6 +378,8 @@ struct DiaryPlaybackPill: View {
         .buttonStyle(.plain)
         .disabled(audioData == nil)
         .onDisappear { player.stop() }
+        // 1.11 修復批：播放失敗不再靜默——溫和錯誤卡（三入口一致）。
+        .diaryPlaybackErrorPresenter(player)
         .accessibilityLabel(player.isPlaying ? String(localized: "暫停") : String(localized: "播放我的聲音"))
     }
 }

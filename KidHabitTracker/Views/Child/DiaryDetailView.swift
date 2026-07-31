@@ -93,6 +93,8 @@ struct DiaryDetailView: View {
             DiaryPhotoZoomView(image: photo.image) { zoomedPhoto = nil }
         }
         .onDisappear { player.stop() }
+        // 1.11 修復批：播放失敗不再靜默——溫和錯誤卡（三入口一致）。
+        .diaryPlaybackErrorPresenter(player)
     }
 
     // MARK: 播放列
