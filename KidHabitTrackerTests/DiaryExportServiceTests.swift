@@ -158,9 +158,9 @@ final class DiaryExportServiceTests: XCTestCase {
         XCTAssertTrue(zipURL.lastPathComponent == "\(folder).zip")
         let names = Set(records.map(\.name))
         let expectedAudio1 = "\(folder)/media/" + DiaryExportService.audioFileName(
-            index: 0, date: items[0].date)
+            index: 0, date: items[0].date, text: items[0].text)
         let expectedAudio2 = "\(folder)/media/" + DiaryExportService.audioFileName(
-            index: 1, date: items[1].date)
+            index: 1, date: items[1].date, text: items[1].text)
         XCTAssertEqual(names, Set([
             "\(folder)/index.html",
             "\(folder)/日記.json",
@@ -256,7 +256,7 @@ final class DiaryExportServiceTests: XCTestCase {
         XCTAssertEqual(entry.text, "存起來的日記")
         XCTAssertEqual(entry.mood, "sad")
         XCTAssertEqual(entry.audioDuration, 41)
-        XCTAssertEqual(entry.audioFile, "media/" + DiaryExportService.audioFileName(index: 0, date: item.date))
+        XCTAssertEqual(entry.audioFile, "media/" + DiaryExportService.audioFileName(index: 0, date: item.date, text: item.text))
         XCTAssertEqual(entry.photoFiles, ["media/001_p1.jpg"])
         // ISO8601（秒精度）內的日期 roundtrip。
         XCTAssertEqual(
@@ -330,6 +330,50 @@ final class DiaryExportServiceTests: XCTestCase {
             DiaryExportService.audioFileName(index: 11, date: date),
             "012_" + formatter.string(from: date) + ".m4a"
         )
+    }
+
+    // MARK: - 音檔名帶日記開頭（手機上要能一眼認出哪篇）
+
+    /// iOS「檔案」App 預覽 HTML 不播放媒體，家長只能進 media 資料夾點檔案聽，
+    /// 所以檔名要看得懂：序號_日期_日記開頭。
+    func testAudioFileNameIncludesTextHint() {
+        let date = Date(timeIntervalSince1970: 1_785_000_000)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let day = formatter.string(from: date)
+
+        XCTAssertEqual(
+            DiaryExportService.audioFileName(
+                index: 0, date: date, text: "今天上直排輪課，有人欺負我。"),
+            "001_\(day)_今天上直排輪課有人欺負我.m4a"
+        )
+        // 純錄音（沒有文字）→ 維持「序號_日期」
+        XCTAssertEqual(
+            DiaryExportService.audioFileName(index: 0, date: date, text: ""),
+            "001_\(day).m4a"
+        )
+        XCTAssertEqual(
+            DiaryExportService.audioFileName(index: 0, date: date, text: "   \n  "),
+            "001_\(day).m4a"
+        )
+    }
+
+    func testAudioNameHint() {
+        // 標點與空白去掉、限 12 字
+        XCTAssertEqual(
+            DiaryExportService.audioNameHint(from: "今天，好開心！我去了公園玩溜滑梯還吃冰"),
+            "今天好開心我去了公園玩溜滑"
+                .prefix(12).description
+        )
+        // 換行不進檔名
+        XCTAssertEqual(DiaryExportService.audioNameHint(from: "第一行\n第二行"), "第一行第二行")
+        // 路徑非法字元被淨化，不會做出壞檔名
+        XCTAssertFalse(DiaryExportService.audioNameHint(from: "a/b:c\\d").contains("/"))
+        XCTAssertFalse(DiaryExportService.audioNameHint(from: "a/b:c\\d").contains(":"))
+        // 英文日記也可用
+        XCTAssertEqual(DiaryExportService.audioNameHint(from: "I went to the park."), "Iwenttothepa")
+        XCTAssertEqual(DiaryExportService.audioNameHint(from: ""), "")
     }
 
     // MARK: - StoreZipWriter 低階（中文檔名＋空檔案）

@@ -114,7 +114,7 @@ enum DiaryExportService {
         for (index, item) in items.enumerated() {
             var audioPath: String? = nil
             if let audioData = item.audioData {
-                let name = "media/\(audioFileName(index: index, date: item.date))"
+                let name = "media/\(audioFileName(index: index, date: item.date, text: item.text))"
                 try audioData.write(to: stagingDir.appendingPathComponent(name))
                 audioPath = name
             }
@@ -189,13 +189,36 @@ enum DiaryExportService {
         return cleaned.isEmpty ? "-" : cleaned
     }
 
-    /// 「001_2026-07-31.m4a」——序號 1 起（舊→新），日期固定 en_US_POSIX
-    /// （檔名要跨 locale 穩定）。
-    static func audioFileName(index: Int, date: Date) -> String {
+    /// 「001_2026-07-31_今天上直排輪課.m4a」——序號 1 起（舊→新）＋日期
+    /// （固定 en_US_POSIX，檔名要跨 locale 穩定）＋日記開頭幾個字。
+    ///
+    /// 為什麼要塞日記開頭：**iOS「檔案」App 預覽 HTML 時不播放媒體**
+    /// （實測 QuickLook 限制，改成 data URI 內嵌也一樣），所以家長在手機上
+    /// 只能進 media 資料夾一個一個點來聽。檔名帶上開頭幾個字，才能一眼
+    /// 認出哪篇是哪篇；在電腦上打開 index.html 則可直接播放。
+    static func audioFileName(index: Int, date: Date, text: String = "") -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
-        return String(format: "%03d", index + 1) + "_\(formatter.string(from: date)).m4a"
+        var name = String(format: "%03d", index + 1) + "_\(formatter.string(from: date))"
+        let hint = audioNameHint(from: text)
+        if !hint.isEmpty { name += "_\(hint)" }
+        return name + ".m4a"
+    }
+
+    /// 取日記開頭當檔名提示：去換行、砍標點、限 12 個字元。
+    /// 空日記（純錄音）回空字串——檔名就維持「序號_日期」。
+    static func audioNameHint(from text: String) -> String {
+        let stripped = text
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stripped.isEmpty else { return "" }
+        let dropped = CharacterSet.punctuationCharacters
+            .union(.symbols)
+            .union(CharacterSet(charactersIn: "，。、！？；：「」『』（）…—"))
+        let cleaned = String(stripped.unicodeScalars.filter { !dropped.contains($0) })
+            .replacingOccurrences(of: " ", with: "")
+        return String(sanitizeFileName(cleaned).prefix(12))
     }
 
     // MARK: - index.html
@@ -213,6 +236,10 @@ enum DiaryExportService {
         let exportedLabel = escapeHTML(String(localized:
             "匯出於 \(exportedAt.formatted(date: .long, time: .omitted))"))
         let appName = escapeHTML(String(localized: "點點任務"))
+        // iPhone／iPad 的「檔案」App 預覽 HTML 時不播放媒體（QuickLook 限制，
+        // 實測改成 data URI 內嵌也一樣），所以要告訴家長手機上去哪聽。
+        let audioHint = escapeHTML(String(localized:
+            "在電腦上打開這一頁，錄音可以直接播放。在 iPhone、iPad 上請打開 media 資料夾，點錄音檔就能聽（檔名是日期＋日記開頭）。"))
 
         var cards: [String] = []
         for (index, entry) in entries.enumerated() {
@@ -332,6 +359,15 @@ enum DiaryExportService {
           .photos img:nth-child(even) { transform: rotate(1.2deg); }
           .photos img:nth-child(odd) { transform: rotate(-1.2deg); }
           audio { width: 100%; margin-top: 12px; }
+          .hint {
+            background: rgba(255, 213, 79, 0.28);
+            border: 1.5px solid rgba(74, 59, 42, 0.35);
+            border-radius: 10px;
+            padding: 10px 14px;
+            font-size: 14px;
+            line-height: 1.6;
+            margin: 0 0 22px;
+          }
           footer.page {
             text-align: center;
             color: var(--ink-soft);
@@ -344,6 +380,7 @@ enum DiaryExportService {
         <div class="book">
           <h1>\(title)</h1>
           <p class="meta">\(countLabel)</p>
+          <p class="hint">\(audioHint)</p>
         \(cards.joined(separator: "\n"))
           <footer class="page">\(appName) · \(exportedLabel)</footer>
         </div>
