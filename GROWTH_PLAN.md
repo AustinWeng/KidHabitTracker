@@ -31,10 +31,20 @@
 ### 5. 零行銷活動
 沒有任何主動曝光動作（媒體、社群、自薦）。
 
-### 數據缺口（需 Austin 親自解鎖，各 5 分鐘）
-ASC API key（CW4SRXXJ36）權限受限，拿不到下載數字：
-1. **查 vendor number**：登入 App Store Connect → 付款與財務報告 → 右上角（通常 8 開頭 8 位數）。有了它才能拉每月下載報表。
-2. **建一把 Admin 角色的新 API key**（使用者與存取 → 整合），然後即可建立 Analytics 報告請求（ONGOING），1–2 天後有下載、留存、轉換率完整基線。
+### 數據基線（2026-08-10 已解鎖：Admin key `AX4U24N8CU`＋vendor `86289821`）
+
+實測每月下載（App Store Connect salesReports，App 下載 units）：
+
+| 月份 | 下載 | 分佈 |
+|---|---|---|
+| 2026-04（4/16 上架） | 11 | TW 10、US 1 |
+| 2026-05 | 10 | TW 7、CN 2、US 1 |
+| 2026-06 | 8 | TW 6、US 1、CN 1 |
+| 2026-07 | 16 | TW 13、CN 2、US 1 |
+| 2026-08/1–9 | 3 | — |
+| **累計** | **≈48** | TW 佔 ~75% |
+
+判讀：月均約 11 次、幾乎全靠台灣自然搜尋（僅有的 4 個排名詞），7 月因密集出版本微升——**與診斷完全一致：問題在曝光，不在產品**。日本 0 下載（有日文在地化但零曝光）。Analytics 報告請求（ONGOING，id `22ee2ed0`）已建立，1–2 天後可拉留存/轉換率/商店頁瀏覽數。
 
 ---
 
@@ -112,10 +122,12 @@ ASC API key（CW4SRXXJ36）權限受限，拿不到下載數字：
 ## 四、30 天行動排程
 
 ### 第 1 週（解鎖數據＋準備 1.12）
-- [ ] ASC 查 vendor number；建 Admin API key → 立即建 Analytics 報告請求（1–2 天後有下載基線）
-- [ ] ASC 開放 HK/MO/SG/MY；主分類改 Education（不需送版，隨下次審核生效）
+- [x] ASC 查 vendor number — **86289821**（2026-08-10 確認）
+- [ ] 建 Admin API key（僅剩此步，需 Austin 親手：ASC 對話框已開好，Name=`Claude Analytics Admin`、Access=Admin、Generate→Download）→ 之後立即建 Analytics 報告請求
+- [x] ASC 開放 HK/MO/SG/MY — 已完成（2026-08-10，Availability 4→8 國，Processing to Available）
+- [x] 主分類改 Education（副分類 Lifestyle）— 已存檔（2026-08-10；隨 1.12.0 發布生效；ASC 已建 1.12.0 Prepare for Submission 版本）
 - [x] 開發 **1.12**：B1 評分請求＋B2 邀請連結 — 已完成（2026-08-10：ReviewPromptService＋4 個單元測試全綠；模擬器實測第 5 次核准評分框彈出、邀請文字含下載連結）
-- [ ] **提交 Featuring Nomination**（對準 9 月開學季：8/10 送出＋3 週前置＝8/31，剛好趕上）
+- [x] **提交 Featuring Nomination** — 已送出（2026-08-10：「DotDot Tasks 1.12 - Back to School」，App Enhancements，預計發布 2026-09-01，附語音日記/生長曲線/隱私差異化與爸爸開發者故事）
 
 ### 第 2 週（轉換資產＋媒體）
 - [ ] A4 重做截圖（fastlane pipeline 已就緒）
@@ -142,7 +154,7 @@ ASC API key（CW4SRXXJ36）權限受限，拿不到下載數字：
 | 台灣評分數 | 1 | **50+**（stretch goal；以常見索評轉換率 1–5% 推算需數千下載，前提是 Featuring 或媒體報導至少命中一項；保守目標 15–20 則） | 利基第一名「家事圖表」僅 59 則——50–100 則即可當類別聲量第一 |
 | 關鍵字排名 | 4/17 進前 50 | 兒童獎勵/親子任務/獎勵表 進前 3；12 個主攻詞全部進前 10 | 前 10 名最強者僅 59 評分的真空市場 |
 | 上架地區 | 4 國 | 8+ 國（含 HK/MO/SG/MY） | 零成本 |
-| 每月下載 | 未知（待解鎖） | 解鎖後第 1 個月設基線，之後月增 50% | Analytics 報告 |
+| 每月下載 | **11/月**（4–7 月均，TW 佔 75%） | 90 天內單月 100+（約 9 倍，靠 metadata 換血＋評分請求＋通路啟動） | salesReports 實測；Analytics 報告補留存/轉換 |
 | 媒體/社群 | 0 | 至少 1 篇媒體報導＋Threads 500 追蹤＋Featuring 提名送出 | C 線 |
 
 ---
