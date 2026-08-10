@@ -3,7 +3,7 @@
 
 app_identifier("com.austinweng.KidHabitTracker")
 team_id("4LBU4C8HPU")
-api_key_path("./fastlane/api_key.json")
+# api_key 不入 repo：跑 deliver 時用 --api_key_path 指到本機檔（含 key 內容的 JSON）
 app_version("1.12.0")
 
 screenshots_path("./fastlane/screenshots")
