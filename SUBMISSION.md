@@ -1,12 +1,117 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-04-22 晚間
-> 目前版本：**1.7.0 (Build 1)** — 手繪塗鴉風大改版,資料層零改動
+> 上次更新：2026-08-01
+> 目前版本：**1.11.0 (Build 5)** 送審中 — 語音日記｜**1.10.0** 已上架（多語系＋美日雙市場）
 > 下次打開時請說：「**繼續上架點點任務**」
 
 ---
 
-## 🆕 1.7.0 發布準備(2026-04-22)
+## 🎙️ 1.11.0 語音日記（2026-08-01 已 Submit）
+
+- **狀態：Waiting for Review**（2026-08-01 23:22 送出，「1 Item Submitted」確認畫面已見；過審自動上架）
+- 送審內容：build 1.11.0 (5)＋三語描述/關鍵字/What's New/宣傳文字＋三語副標換新
+  （任務、獎勵、日記，陪孩子長大／Chores, stars & kids' diary／おてつだい・ごほうび・にっき）
+  ＋審核備註 1.11 段＋六組截圖各 10/10（繁中兩尺寸換掉 1.9 的約定兩張，en/ja 直接補位）
+
+- **build 1.11.0 (5)**：核心（1）→ 錄音檔 finalize 修復（2）→ 停頓字幕連續聽寫（3）
+  → **字幕真兇：辨識器每句歸零**（4）→ 匯出手機動線改善（5）
+- **CloudKit production schema 已部署**（2026-08-01）：Create CD_DiaryEntry（27 欄，
+  含 audioData/photo1~3Data 及各自 _ckAsset）＋33 索引＋3 個 security role Modify，
+  **零刪除**；Production 環境已驗證。日記＝本機＋自己 iCloud 私有庫，不進家庭共享快照。
+- ASC 1.11.0：三語描述／關鍵字／What's New／宣傳文字全部更新（繁中補上先前漏寫的
+  約定機制與成長追蹤）、審核備註加語音日記段、綁 build 5、12 張日記行銷截圖
+  （中英日 × iPhone 6.9"/iPad 13" × 列表＋錄音頁；繁中位置已滿故換掉 1.9 的兩張約定截圖）
+
+### 1.11 開發期間的三個關鍵教訓（下次照抄）
+
+1. **媒體管線一定要驗「親手錄的檔」**，不能只驗 demo 種子——1.10 的壞檔 bug 就是
+   demo 走另一條路所以沒抓到（tap closure strong capture AVAudioFile → moov 永不落盤
+   → 入庫壞檔且原檔已刪＝原聲永久遺失）。修法＝box 間接持有＋removeTap→stop→釋放
+   順序＋入庫前 DiaryAudioValidator 三道閘門，驗不過絕不刪原檔。
+2. **行為型 bug 第一時間要實機錄影，不要靠 API 心智模型推理**。「停頓後字幕消失」
+   連兩次診斷錯誤（先猜任務結束要重啟、再猜是自己加的降級防護），都是 Austin 給的
+   17 秒錄影一次定案：**on-device 辨識停頓後任務不會結束，而是把 transcript 歸零
+   從下一句重算**；照單覆蓋顯示＝前句被刪。真修＝isNewUtterance 自行比對前後文字
+   判句子邊界（延長／共同前綴≥60% 視為同句修訂；分岔或大幅變短＝新句先收舊句）。
+3. **「保護機制」可能比它要防的問題更糟**。build 2 我加的「連續失敗就降級」把靜默
+   時的正常「沒聽到語音」誤判成故障，1.5 秒就關掉字幕、把畫面上的字整段換成提示語。
+   現在的原則：UI 永遠優先顯示已經取得的內容，降級路徑不得抹掉既有資料。
+
+### 匯出備份在 iPhone 上的限制（實測）
+iOS「檔案」App 預覽 HTML **不播放媒體**（QuickLook 限制；改成 data URI 內嵌也一樣），
+但**照片會顯示**、直接點 media 裡的 .m4a 也能正常播。故 1.11 的作法：錄音檔名帶上
+日期＋日記開頭 12 字（手機上一眼可辨、點了就聽），HTML 頂端加提示卡說明
+「電腦上可直接播放；iPhone/iPad 請進 media 資料夾」。電腦上開 index.html 一切正常。
+
+---
+
+## 🌏 1.10.0 多語系版送審（2026-07-31 已 Submit）
+
+- **狀態：Waiting for Review**（2026-07-31 20:36 送出，「1 Item Submitted」確認畫面已見；過審自動上架）
+- 綁定 build **1.10.0 (1)**（ASC 曾提示「Newer Build Available」＝1.11.0(1)，刻意不選——1.11 尚未真機驗證與部署 schema）
+- **首次美日雙市場**：Pricing and Availability 已加開 **Japan**（原：台灣／美國／中國大陸；「Processing to Available」24 小時內生效）
+- ASC 三語商店頁（全部網頁自動化完成）：
+  - App 名稱／副標：zh 點點任務・讓孩子養成好習慣的星星獎勵 App／en **DotDot Tasks**・Kids' chores & star rewards／ja **ポチポチクエスト**・おてつだい×ほし×ごほうび
+  - en-US：描述 1190 字元、關鍵字 82、What's New、Promotional Text
+  - ja：描述 527 字元、關鍵字 43、What's New、Promotional Text（丁寧語）
+  - zh What's New：「點點任務會說英文和日文了！」
+  - 審核備註：前置補「1.10 多語言」段
+  - 行銷截圖：en/ja × (iPhone 6.9" 8 張＋iPad 13" 8 張)＝**32 張**（用 1.10.0(1) 的碼拍，無日記 tab；zh 原 20 張未動）
+- **ASC 加語言的坑**：新增 localization 時 ASC 會把主語言（zh）內容**預填**進新語言欄位，不是空的——必須逐欄覆蓋，否則會把中文送上美日商店。
+- **en/ja 截圖上傳實戰**（Media Manager）：新語言初始為「Using Chinese (Traditional)」fallback，要先點該尺寸區的 **Edit** 建立自己的截圖集才會出現 Choose File；原生 picker 對合成鍵盤事件完全無效（Cmd+Shift+G 手法失效），改「把檔案複製到 picker 當前資料夾的子目錄→純滑鼠雙擊選檔」＋用名稱欄排序切換讓目標檔都在可視範圍。
+
+---
+
+## 🆕 1.9.0 正式送審（2026-07-29 已 Submit）
+
+- **狀態：Waiting for Review**（2026-07-29 00:39 送出，「1 Item Submitted」確認畫面已見；過審自動上架）
+- 前情：1.8.0 已由 Austin 送審並過審上架（ASC 顯示 Ready for Distribution），故 1.9.0 為全新版本（非改草稿）。
+- ASC 1.9.0 版本內容（全部網頁自動化完成）：
+  - What's New＝1.9 聚焦版（約定機制六點＋配色/雙風格一句＋收尾）
+  - Build 綁 **1.9.0 (1)**（TestFlight processing 完成後由 Add Build 選入）
+  - 審核備註全文更新：新增【1.9 版新增：約定機制】段（含建議測試流程：記約定→小孩端提示→補救→審核通過星星加回）
+  - 截圖：繼承 1.8 的 16 張＋**補 4 張約定機制**（iPhone 6.9" 與 iPad 13" 各 2 張，位置 9=家長記約定 sheet、10=小孩全螢幕提示；一張一張傳保順序）
+  - Release 設定＝過審自動釋出（沿用）
+- 截圖上傳實戰補充（Media Manager 版，2026-07-29）：
+  1. 版本頁的截圖區在「沿用 6.9"」狀態下 Choose File 是 **disabled**，別點 Edit（那是 6.5" 專屬編輯、規格不合）——走「**View All Sizes in Media Manager**」，6.9"/13" 區的 Choose File 才可用。
+  2. 開原生 picker 仍要**實體點擊**（cliclick）；Chrome 偵錯橫幅會自己出現/消失造成座標上移下移 ~34pt，**每次點擊前重拍全螢幕讀當下座標**，並把「activate Chrome→點擊→後續鍵鼠」塞進同一條指令避免 Claude 視窗搶前景。
+  3. picker 的 Go to（Cmd+Shift+G）在 picker 沒開時會變成 Chrome 頁內搜尋（find bar）——先確認 picker 真的開了；Go to 面板按 Enter 不可靠，**雙擊建議列**再點「打開」最穩；picker 會記住上次資料夾，第二張起直接雙擊檔名即可。
+- 送審後待辦：過審信件後確認上架；Austin 的 iPhone 從 TestFlight/App Store 更新掉 debug build。
+
+## 🆕 1.8.0 正式上架準備（2026-07-21）
+
+### 版本內容
+完整功能清單與消費者文案見 [WHATS_NEW_1.8.md](WHATS_NEW_1.8.md)；審核備註見 [APPSTORE_REVIEW_NOTES.md](APPSTORE_REVIEW_NOTES.md)。
+**有 schema 變更**（新 model GrowthRecord＋新欄位），上架前必部署 CloudKit production schema。
+
+### TestFlight 歷程（1.8.0）
+- Build 1–5：開發疊代（同步 v4 → 隱私 → 成長追蹤 → 慶祝動畫/成長頁 Doodle → 家長雙風格＋新 icon）
+- **Build 6（送審候選）**：煙火改家長審核完 100% 才觸發＋移除切換卡頓動畫；iPhone＋iPad 全面驗證 PASS（32 unit tests 綠）
+- Build 6 上傳記錄：2026-07-21 18:59 `xcodebuild -exportArchive` 直傳 **Upload succeeded**（archive：`build/KidHabitTracker_v1.8.0_b6.xcarchive`）
+
+### 正式送審 checklist
+- [x] What's New 文案（WHATS_NEW_1.8.md，<400 字純文字可直貼）
+- [x] 審核備註更新（PIN 0000 流程、1.8 功能摘要）
+- [x] iPad 全頁面驗證（13"＋mini、直＋橫、兩種家長風格、煙火）
+- [x] **CloudKit production schema 已部署**（2026-07-21）：Create CD_GrowthRecord/CD_Achievement/CD_RewardRedemption＋8 個既有 type 補欄位＋11 組索引，Console 顯示「Changes Deployed」、Production 環境已驗證 CD_GrowthRecord (18 fields) 存在。
+  做法備忘（下次改 schema 照抄）：模擬器鎖 CloudKit `.none`＋真機 just-in-time 導致新 model 上不了 development schema——用 DEBUG 鉤子 `-initializeCloudKitSchema`（KidHabitTrackerApp.swift，官方 initializeCloudKitSchema API 一次推齊）：
+  1. `xcodebuild -configuration Debug -destination 'platform=iOS,id=<device-udid>' -allowProvisioningUpdates build`（真機需登入 iCloud）
+  2. `xcrun devicectl device install app --device <udid> <path>/KidHabitTracker.app`
+  3. `xcrun devicectl device process launch --device <udid> com.austinweng.KidHabitTracker -- -initializeCloudKitSchema`（注意 `--` 分隔）
+  4. CloudKit Console → Development → 確認新 record types/欄位 → Deploy Schema Changes to Production → 檢查 diff（應全為 Create/Modify 無刪除）→ Deploy
+  5. 跑完把手機上的 debug build 換回 TestFlight 版
+- [x] App Store 行銷截圖重拍：16 張（iPhone 6.9" 1320×2868×8＋iPad 13" 2064×2752×8），存 `build/appstore_screenshots_1.8/`
+- [x] **ASC 1.8.0 版本已建好草稿**（2026-07-21）：What's New 貼上、16 張截圖換新（順序 01→08）、build 6 綁定、審核備註更新（PIN 0000/1.8 功能/權限說明）、Release 設定＝過審自動釋出——**只剩「Add for Review」由 Austin 按**
+- [x] Austin 已送審且過審上架（ASC 顯示 1.8.0 Ready for Distribution，2026-07-29 確認）
+
+備忘（ASC 網頁自動化三坑，下次照抄）：
+1. API key CW4SRXXJ36 是 Developer 角色——能傳 build 不能建版本/編 metadata（fastlane deliver 會 403 forbidden），版本操作走網頁。
+2. 截圖上傳：CDP/JS 合成點擊開不了原生 file picker——用 CDP `cf.focus()` ＋ osascript 實體 `keystroke return` 開 picker（picker 屬 openAndSavePanelService 獨立行程，偵測不到 Chrome sheet 是正常的）；選檔用 Cmd+Shift+G 貼**檔案完整路徑**（pbcopy＋Cmd+V）→ return 選中 → return 打開；多檔全選上傳順序不可控，**要順序就逐張傳**。
+3. 座標點擊陷阱：javascript_tool 使用時 Chrome 頂部會出現「已開始偵錯」橫幅，把頁面推移 ~45pt——座標換算是移動靶，一律用 focus＋鍵盤或 CDP ref 點擊。
+
+---
+
+## 1.7.0 發布準備(2026-04-22)
 
 ### 改動範圍
 **純 UI 改版,資料層零改動。** 從 1.6 升級到 1.7 的用戶**不會遺失任何資料**。

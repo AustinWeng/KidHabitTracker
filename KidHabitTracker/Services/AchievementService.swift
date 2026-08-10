@@ -35,10 +35,19 @@ struct AchievementService {
             awardBadge("busy_bee", to: child, in: context)
         }
 
-        // bookworm: 20 reading tasks
+        // bookworm: 20 reading tasks. Primary signal is the stable
+        // builtinKey (survives renames and, from 1.10 on, localized titles).
+        // The title.contains("閱讀") fallback is kept ON PURPOSE: before
+        // 1.10, parent-created tasks whose title mentions 閱讀 also counted
+        // toward this badge — dropping the substring check would silently
+        // roll back those children's progress on upgrade. Accepted cost:
+        // zh-titled custom reading tasks keep counting, en/ja ones don't
+        // (they never did).
         if !earnedIds.contains("bookworm") {
             let readingCount = approvedInstances.filter {
-                $0.assignment?.template?.title.contains("閱讀") ?? false
+                let template = $0.assignment?.template
+                return template?.builtinKey == "read_30min"
+                    || (template?.title.contains("閱讀") ?? false)
             }.count
             if readingCount >= 20 {
                 awardBadge("bookworm", to: child, in: context)

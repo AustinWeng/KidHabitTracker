@@ -3,11 +3,48 @@ import SwiftData
 
 struct TodayView: View {
     @Environment(AppState.self) private var appState
+    /// Subscribes this view to palette switches so the Color.doodle*
+    /// snapshot aliases below re-resolve (see the note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
+    /// 1.9 約定：今日約定卡＋扣星提示的資料源。直查 PenaltyRecord —
+    /// 撤銷（delete）時 @Query 立即重發，今日卡即時消失。
+    @Query(sort: \PenaltyRecord.createdAt) private var allPenalties: [PenaltyRecord]
     @State private var showCelebration = false
     @State private var saveError: String?
+
+    // 扣星提示（1.9 約定）：非 nil＝全螢幕 AgreementNoticeView 顯示中。
+    // 持值快照不持 @Model 參照（顯示期間記錄可能被跨裝置撤銷刪除）。
+    @State private var agreementNotice: [AgreementNoticeItem]?
+    /// -screenshotAgreement=notice 的強制彈出旗標（等 @Query 資料到位）
+    @State private var forceAgreementNotice = false
+    /// 非 nil＝下一幀把任務清單捲到這張任務卡（notice 的補救 CTA 用）
+    @State private var pendingScrollTaskId: UUID?
+
+    // 星星噴泉入帳（單一任務完成的慶祝動畫）
+    @State private var fountains: [FountainEvent] = []
+    @State private var floatingLabel: FloatingLabel?
+    @State private var starBounce = false
+    /// toolbar 星星數顯示的 global frame（金星飛入的錨點）
+    @State private var starAnchorFrame: CGRect = .zero
+    /// -screenshotCelebration=fountain 的循環播放旗標
+    @State private var fountainLoopMode = false
+
+    private struct FloatingLabel: Identifiable, Equatable {
+        let id: UUID
+        let text: String
+    }
+
+    /// 任務卡 bounds 的 anchor preference（噴泉的噴出點）
+    private struct TaskCardAnchorsKey: PreferenceKey {
+        static var defaultValue: [UUID: Anchor<CGRect>] { [:] }
+        static func reduce(value: inout [UUID: Anchor<CGRect>],
+                           nextValue: () -> [UUID: Anchor<CGRect>]) {
+            value.merge(nextValue()) { _, new in new }
+        }
+    }
 
     private var child: UserProfile? {
         guard let id = appState.currentProfile?.id else { return nil }
@@ -32,22 +69,58 @@ struct TodayView: View {
         return Double(completedCount) / Double(totalCount)
     }
 
+    /// 全完成判定：今天有任務，且每一個都經家長核可（approved）。
+    /// 煙火大秀等「真正的 100%」—— 小孩提交完只是交卷，家長檢查完
+    /// 才慶祝。自動首播（autoCelebrateIfNeeded）與進度卡重播共用此判定。
+    private var allTasksDone: Bool {
+        totalCount > 0 && todaysTasks.allSatisfy { $0.status == .approved }
+    }
+
+    /// 全部交卷判定：每一個任務都已提交或已核可（沒有還能動手做的）。
+    /// 用來在小孩交出最後一項時給溫和回饋（進度卡文案），不放煙火。
+    private var allSubmitted: Bool {
+        totalCount > 0 && todaysTasks.allSatisfy { $0.status == .submitted || $0.status == .approved }
+    }
+
+    /// 當日建立的約定（1.9）：今日約定卡逐筆顯示（建立序），也是扣星
+    /// 提示的偵測範圍。active 或 redeemed 皆算 — 已賺回但沒看過也要告知；
+    /// 隔日自動退出此清單（歷史留在「我的」頁）。
+    private var todaysAgreements: [PenaltyRecord] {
+        guard let childId = child?.id else { return [] }
+        return allPenalties.filter {
+            $0.child?.id == childId && AgreementNoticeTracker.isCreatedToday($0.createdAt)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 DoodleAtmosphere()
-                ScrollView {
-                    VStack(spacing: 20) {
-                        // Header
-                        headerSection
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 20) {
+                            // Header
+                            headerSection
 
-                        // Progress
-                        progressSection
+                            // Progress
+                            progressSection
 
-                        // Task list
-                        taskListSection
+                            // 今日約定卡（1.9）：進度卡下方、任務清單上方
+                            todayAgreementSection
+
+                            // Task list
+                            taskListSection
+                        }
+                        .padding()
                     }
-                    .padding()
+                    // 扣星提示 CTA「去做補救任務」→ 捲到該 🤝 補救卡
+                    .onChange(of: pendingScrollTaskId) { _, target in
+                        guard let target else { return }
+                        withAnimation(.easeInOut(duration: 0.55)) {
+                            proxy.scrollTo(target, anchor: .center)
+                        }
+                        pendingScrollTaskId = nil
+                    }
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -69,13 +142,51 @@ struct TodayView: View {
                         StarCountView(count: child?.currentStars ?? 0, fontSize: .body)
                     }
                     .buttonStyle(.plain)
+                    // 金星入帳時的彈跳（Reduce Motion 時不觸發，見 handleGoldStarArrival）
+                    .scaleEffect(starBounce ? 1.3 : 1.0)
+                    // toolbar 內容另掛在 UIKit bar 上，preference 不會冒泡到
+                    // NavigationStack —— 用 GeometryReader 直接記下 global frame
+                    // 當作金星飛入的錨點。
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear
+                                .onAppear { starAnchorFrame = geo.frame(in: .global) }
+                                .onChange(of: geo.frame(in: .global)) { _, frame in
+                                    starAnchorFrame = frame
+                                }
+                        }
+                    )
                 }
+            }
+            // 星星噴泉層：覆蓋整頁但不擋操作，位置從任務卡 anchor 解析
+            .overlayPreferenceValue(TaskCardAnchorsKey.self) { anchors in
+                fountainOverlay(anchors: anchors)
             }
             .overlay {
                 if showCelebration {
                     CelebrationView {
                         showCelebration = false
+                        // 互斥順延的另一半：煙火收場後補查是否有還沒
+                        // 告知的約定（正常順序是約定先講，這裡保底）。
+                        presentAgreementNoticeIfNeeded()
                     }
+                }
+            }
+            // 扣星提示（1.9）：蓋在最上層；與煙火互斥（見
+            // presentAgreementNoticeIfNeeded / autoCelebrateIfNeeded）
+            .overlay {
+                if let items = agreementNotice {
+                    AgreementNoticeView(
+                        items: items,
+                        onGoMakeup: { makeupId in
+                            dismissAgreementNotice()
+                            // 等 overlay 淡出後再捲到該 🤝 補救卡
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                pendingScrollTaskId = makeupId
+                            }
+                        },
+                        onDismiss: { dismissAgreementNotice() }
+                    )
                 }
             }
             .alert("儲存失敗", isPresented: Binding(
@@ -89,7 +200,127 @@ struct TodayView: View {
             } message: {
                 Text("儲存資料時發生錯誤，請重試。")
             }
+            .onAppear {
+                #if DEBUG
+                // 慶祝動畫驗證鉤子（比照 -screenshotMode / -screenshotTab）：
+                // fireworks＝直接呈現全完成慶祝 overlay；fountain＝循環播放星星噴泉；
+                // complete＝今日任務全數改為已核可 —— 資料變成全 approved 後
+                // 會經 autoCelebrateIfNeeded 自動放一次煙火（同正式邏輯），
+                // dismiss 後可驗 100% 進度卡＋「點我再看煙火」提示。
+                let args = ProcessInfo.processInfo.arguments
+                if let arg = args.first(where: { $0.hasPrefix("-screenshotCelebration=") }) {
+                    switch String(arg.dropFirst("-screenshotCelebration=".count)) {
+                    case "fireworks": showCelebration = true
+                    case "fountain": fountainLoopMode = true
+                    case "complete": approveAllTodaysTasks()
+                    default: break
+                    }
+                }
+                // 約定提示驗證鉤子：-screenshotAgreement=notice 直接呈現
+                // 當日約定的全螢幕扣星提示（不寫已提示帳本，可重複截圖）。
+                if args.contains(where: { $0.hasPrefix("-screenshotAgreement=notice") }) {
+                    forceAgreementNotice = true
+                    presentForcedAgreementNoticeIfNeeded()
+                }
+                #endif
+                // 進頁保底檢查（順序＝約定先講再慶祝）：先偵測「當日建立、
+                // 本機尚未提示過」的約定彈告知，再看是否補放當日首播煙火
+                // （約定提示顯示中 autoCelebrateIfNeeded 會讓路）。
+                presentAgreementNoticeIfNeeded()
+                autoCelebrateIfNeeded()
+            }
+            // 當日約定集合變化（家長剛記一筆／跨裝置 sync 進來／撤銷）→
+            // 檢查是否要彈扣星提示；撤銷的即時消失由 @Query 重發 body 承接。
+            .onChange(of: todaysAgreements.map(\.id)) { _, _ in
+                presentForcedAgreementNoticeIfNeeded()
+                presentAgreementNoticeIfNeeded()
+            }
+            // 任務狀態變化（@Query reactive）→ 今日「變成」全 approved 的當下
+            // 自動放一次煙火。涵蓋：(a) 同機家長審完切回小孩端
+            // (b) 跨裝置 sync 拉到 approved 更新。
+            .onChange(of: allTasksDone) { _, isDone in
+                if isDone { autoCelebrateIfNeeded() }
+            }
+            .task(id: fountainLoopMode) {
+                // -screenshotCelebration=fountain：每 2.6s 重發一次噴泉便於截圖。
+                // 取清單第一張卡（未捲動時必在畫面內），噴出點才拍得到。
+                guard fountainLoopMode else { return }
+                try? await Task.sleep(for: .seconds(0.8))   // 等首幀 layout 拿到卡片 anchor
+                while !Task.isCancelled {
+                    if let task = todaysTasks.first {
+                        spawnFountain(for: task)
+                    }
+                    try? await Task.sleep(for: .seconds(2.6))
+                }
+            }
         }
+    }
+
+    // MARK: - 星星噴泉
+
+    /// 噴泉覆蓋層：解析任務卡 anchor 與 toolbar 星星數 frame，
+    /// 逐一渲染進行中的噴泉與「+N ⭐️ 待確認」浮字。不攔截任何觸控。
+    private func fountainOverlay(anchors: [UUID: Anchor<CGRect>]) -> some View {
+        GeometryReader { proxy in
+            let globalOrigin = proxy.frame(in: .global).origin
+            let target: CGPoint = starAnchorFrame == .zero
+                // 找不到錨點：飛向右上角固定點
+                ? CGPoint(x: proxy.size.width - 56, y: 30)
+                : CGPoint(x: starAnchorFrame.midX - globalOrigin.x,
+                          y: starAnchorFrame.midY - globalOrigin.y)
+
+            ZStack {
+                ForEach(fountains) { event in
+                    let origin: CGPoint = {
+                        if let anchor = anchors[event.taskID] {
+                            let rect = proxy[anchor]
+                            // 勾勾按鈕在卡片右緣內側
+                            return CGPoint(x: rect.maxX - 38, y: rect.midY)
+                        }
+                        return CGPoint(x: proxy.size.width / 2, y: proxy.size.height * 0.6)
+                    }()
+                    StarFountain(
+                        event: event,
+                        origin: origin,
+                        target: target,
+                        onGoldStarArrived: { handleGoldStarArrival(event) },
+                        onFinished: { fountains.removeAll { $0.id == event.id } }
+                    )
+                }
+
+                if let label = floatingLabel {
+                    PendingStarsFloatLabel(text: label.text) {
+                        if floatingLabel?.id == label.id { floatingLabel = nil }
+                    }
+                    .position(x: min(target.x, proxy.size.width - 64), y: target.y + 36)
+                    .id(label.id)
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    /// 提交成功後發射一次噴泉（覆蓋層不擋操作、絕不彈窗）。
+    private func spawnFountain(for task: TaskInstance) {
+        fountains.append(FountainEvent(
+            id: UUID(), taskID: task.id, points: task.maxPoints, startDate: Date()
+        ))
+    }
+
+    /// 金星到達：星星數顯示彈跳一下＋浮出「+N ⭐️ 待確認」。
+    /// 半透明金星與「待確認」字樣＝提交待審、家長核可才入帳。
+    private func handleGoldStarArrival(_ event: FountainEvent) {
+        if !UIAccessibility.isReduceMotionEnabled {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.48)) {
+                starBounce = true
+            } completion: {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) {
+                    starBounce = false
+                }
+            }
+        }
+        floatingLabel = FloatingLabel(id: UUID(), text: String(localized: "+\(event.points) ⭐️ 待確認"))
     }
 
     private var headerSection: some View {
@@ -112,7 +343,32 @@ struct TodayView: View {
         }
     }
 
+    /// 全完成時進度卡可點 —— 重播煙火大秀；輕微脈動暗示可點
+    /// （Reduce Motion 停用脈動）。未全完成不掛手勢，點按無反應。
+    @ViewBuilder
     private var progressSection: some View {
+        if allTasksDone {
+            Group {
+                if UIAccessibility.isReduceMotionEnabled {
+                    progressCard
+                } else {
+                    progressCard
+                        .phaseAnimator([false, true]) { view, pulsing in
+                            view.scaleEffect(pulsing ? 1.02 : 0.98)
+                        } animation: { _ in
+                            .easeInOut(duration: 1.1)
+                        }
+                }
+            }
+            .onTapGesture { replayCelebration() }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("再看一次煙火慶祝")
+        } else {
+            progressCard
+        }
+    }
+
+    private var progressCard: some View {
         DoodleCard(tilt: -1.5) {
             HStack(spacing: 18) {
                 DoodleProgressRing(progress: progress, size: 110, lineWidth: 12)
@@ -125,7 +381,12 @@ struct TodayView: View {
                         .font(.doodleBody(14))
                         .foregroundStyle(Color.doodleInkSoft)
                     if completedCount == totalCount && totalCount > 0 {
-                        WigglyText(text: "全部完成！", font: .doodleScribble(22), color: Color.appSuccess)
+                        WigglyText(text: String(localized: "全部完成！"), font: .doodleScribble(22), color: Color.appSuccess)
+                    }
+                    if allTasksDone {
+                        Text("點我再看煙火 🎆")
+                            .font(.doodleHandwrite(13))
+                            .foregroundStyle(Color.doodleInkSoft)
                     }
                 }
                 Spacer()
@@ -134,11 +395,39 @@ struct TodayView: View {
         }
     }
 
+    /// 點進度卡重播全完成慶祝：輕 haptic ＋ 重新蓋上 CelebrationView。
+    private func replayCelebration() {
+        let impact = UIImpactFeedbackGenerator(style: .light)
+        impact.impactOccurred()
+        showCelebration = true
+    }
+
     private var progressMessage: String {
-        if totalCount == 0 { return "今天沒有任務" }
-        if completedCount == totalCount { return "全部完成！" }
-        if completedCount == 0 { return "加油，開始做任務吧！" }
-        return "繼續加油，還剩 \(totalCount - completedCount) 個！"
+        if totalCount == 0 { return String(localized: "今天沒有任務") }
+        if completedCount == totalCount { return String(localized: "今天太棒了！") }
+        // 全部交卷、還在等家長檢查：溫和告知（取代誤導的「還剩 N 個」），
+        // 也是提交最後一項當下的即時回饋（不彈窗、不放煙火）。
+        if allSubmitted { return String(localized: "都交出去了！等家長檢查～") }
+        if completedCount == 0 { return String(localized: "加油，開始做任務吧！") }
+        return String(localized: "繼續加油，還剩 \(totalCount - completedCount) 個！")
+    }
+
+    // MARK: - 今日約定卡（1.9）
+
+    /// 當日約定逐筆各一張（通常 1-2 筆）；隔日自動消失、撤銷即時消失。
+    /// 點卡＝切到「我的」tab 並捲至約定記錄區（token 由 MyProfileView 消費）。
+    @ViewBuilder
+    private var todayAgreementSection: some View {
+        if !todaysAgreements.isEmpty {
+            VStack(spacing: 12) {
+                ForEach(todaysAgreements, id: \.id) { record in
+                    TodayAgreementCard(record: record) {
+                        appState.scrollToAgreementsToken = UUID()
+                        appState.selectedChildTab = 3   // 「我的」頁（1.11 日記 tab 插在 2）
+                    }
+                }
+            }
+        }
     }
 
     private var taskListSection: some View {
@@ -157,13 +446,22 @@ struct TodayView: View {
                     TaskCardView(task: task) {
                         submitTask(task)
                     }
+                    // 卡片位置錨點：星星噴泉的噴出座標
+                    .anchorPreference(key: TaskCardAnchorsKey.self, value: .bounds) {
+                        [task.id: $0]
+                    }
+                    // 捲動錨點：扣星提示 CTA「去做補救任務」的目的地
+                    .id(task.id)
                 }
             }
         }
     }
 
     private func submitTask(_ task: TaskInstance) {
-        guard task.status == .pending else { return }
+        // Makeup tasks (1.9) can be re-submitted after a rejection — the
+        // agreement stays open until the child earns the stars back.
+        let resubmittableMakeup = task.isMakeup && task.status == .rejected
+        guard task.status == .pending || resubmittableMakeup else { return }
         task.status = .submitted
         task.submittedAt = Date()
         task.updatedAt = Date()
@@ -189,12 +487,104 @@ struct TodayView: View {
         let impact = UIImpactFeedbackGenerator(style: .medium)
         impact.impactOccurred()
 
-        // Show celebration if all submitted/approved
-        let allDone = todaysTasks.allSatisfy { $0.status == .submitted || $0.status == .approved }
-        if allDone {
-            showCelebration = true
+        // 星星噴泉入帳：多彩小星星從卡片噴出，半透明金星飛向星星數顯示。
+        // 提交最後一項不再放煙火 —— 煙火留給家長審核完的「真正 100%」
+        // （autoCelebrateIfNeeded 自動觸發）；交完卷的溫和回饋由進度卡
+        // 文案「都交出去了！等家長檢查～」承接（progressMessage）。
+        spawnFountain(for: task)
+    }
+
+    /// 今日任務「變成」全 approved 時的自動首播煙火。
+    /// 每個小孩每天只自動放一次（UserDefaults 記當日日期防重複）；
+    /// 手動點 100% 進度卡重播（replayCelebration)不受此限制。
+    private func autoCelebrateIfNeeded() {
+        // 與扣星提示互斥：提示顯示中不搶戲（此時當日日期還沒寫入，
+        // 提示 dismiss 後補呼叫本函數，煙火只是順延不會消失）。
+        guard agreementNotice == nil else { return }
+        guard allTasksDone, let childId = child?.id else { return }
+        let key = "fireworksCelebratedDate-\(childId.uuidString)"
+        let today = Self.celebrationDayFormatter.string(from: Date())
+        guard UserDefaults.standard.string(forKey: key) != today else { return }
+        UserDefaults.standard.set(today, forKey: key)
+        showCelebration = true
+    }
+
+    // MARK: - 扣星提示（1.9 約定）
+
+    /// 偵測「當日建立、本機尚未提示過」的約定（active 或 redeemed 皆算 —
+    /// 已賺回但沒看過也要告知）→ 彈全螢幕 AgreementNoticeView。
+    /// 防重複＝UserDefaults 本機帳本（per child 單一 key、跨日重置 ids、
+    /// 不同步 — 比照煙火 fireworksCelebratedDate 慣例）。
+    /// 與煙火互斥：煙火放映中先不彈（煙火收場時補查）；反向由
+    /// autoCelebrateIfNeeded 讓路 — 同時滿足時永遠是約定先講。
+    private func presentAgreementNoticeIfNeeded() {
+        guard !showCelebration, agreementNotice == nil,
+              let childId = child?.id else { return }
+        let todays = todaysAgreements
+        guard !todays.isEmpty else { return }
+
+        let today = AgreementNoticeTracker.dayString()
+        let ledger = AgreementNoticeTracker.loadLedger(childId: childId)
+        let pendingIds = AgreementNoticeTracker.unnotifiedIds(
+            todaysRecordIds: todays.map(\.id), ledger: ledger, today: today
+        )
+        guard !pendingIds.isEmpty else { return }
+
+        // 彈出當下即標記（同煙火慣例：先記帳再放），app 中途被殺也不重複轟炸
+        AgreementNoticeTracker.save(
+            AgreementNoticeTracker.marking(ids: pendingIds, into: ledger, today: today),
+            childId: childId
+        )
+        let pendingSet = Set(pendingIds)
+        withAnimation(.easeOut(duration: 0.3)) {
+            agreementNotice = todays.filter { pendingSet.contains($0.id) }
+                .map(AgreementNoticeItem.init)
         }
     }
+
+    /// -screenshotAgreement=notice：@Query 資料到位後強制彈出當日全部約定
+    /// （不寫帳本、不受防重複限制，可重複截圖）。release build 恆為 no-op。
+    private func presentForcedAgreementNoticeIfNeeded() {
+        guard forceAgreementNotice, agreementNotice == nil else { return }
+        let todays = todaysAgreements
+        guard !todays.isEmpty else { return }
+        forceAgreementNotice = false
+        agreementNotice = todays.map(AgreementNoticeItem.init)
+    }
+
+    /// 收掉扣星提示，並補查被讓路的當日首播煙火（互斥順延的正向半邊）。
+    private func dismissAgreementNotice() {
+        withAnimation(.easeOut(duration: 0.25)) {
+            agreementNotice = nil
+        }
+        autoCelebrateIfNeeded()
+    }
+
+    /// 自動慶祝防重複用的「當日」簽名（per child 單一 key 存日期字串，
+    /// 不隨日子累積 key）。
+    private static let celebrationDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd"
+        f.calendar = Calendar.current
+        f.timeZone = .current
+        return f
+    }()
+
+    #if DEBUG
+    /// -screenshotCelebration=complete：把今日任務全部改為已核可
+    /// （比照 DataSeeder demo 口徑補 reviewedAt / pointsAwarded），
+    /// 讓進度卡的 100% 態＋「點我再看煙火」提示入鏡。
+    /// 只改資料、不自動彈慶祝 —— overlay 本身由 fireworks 鉤子驗。
+    private func approveAllTodaysTasks() {
+        for task in todaysTasks where task.status != .approved {
+            task.status = .approved
+            task.reviewedAt = Date()
+            task.pointsAwarded = task.maxPoints
+            task.updatedAt = Date()
+        }
+        try? modelContext.save()
+    }
+    #endif
 }
 
 struct TaskCardView: View {
@@ -219,7 +609,8 @@ struct TaskCardView: View {
 
                 // Task info
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(task.taskTitle)
+                    // 補救任務（1.9 約定）帶 🤝 前綴，其餘外觀同一般任務卡。
+                    Text(task.isMakeup ? "🤝 \(task.taskTitle)" : task.taskTitle)
                         .font(.doodleDisplay(19))
                         .foregroundStyle(theme.ink)
                         .strikethrough(task.status == .approved)
@@ -307,12 +698,26 @@ struct TaskCardView: View {
                 .overlay(Circle().stroke(theme.ink, lineWidth: 3))
 
         case .rejected:
-            Image(systemName: "arrow.uturn.left")
-                .font(.system(size: 20, weight: .heavy))
-                .foregroundStyle(theme.ink)
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(theme.red))
-                .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+            if task.isMakeup {
+                // 補救任務被退回可直接重做（1.9）——按鈕重新提交。
+                Button(action: onComplete) {
+                    Image(systemName: "arrow.uturn.left")
+                        .font(.system(size: 20, weight: .heavy))
+                        .foregroundStyle(theme.ink)
+                        .frame(width: 48, height: 48)
+                        .background(Circle().fill(theme.red))
+                        .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+                        .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
+                }
+                .buttonStyle(.plain)
+            } else {
+                Image(systemName: "arrow.uturn.left")
+                    .font(.system(size: 20, weight: .heavy))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(theme.red))
+                    .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+            }
 
         case .partial:
             Image(systemName: "questionmark")
@@ -337,16 +742,32 @@ struct CelebrationView: View {
     let onDismiss: () -> Void
     @Environment(\.doodleTheme) private var theme
 
+    /// Reduce Motion：煙火退化為靜態 ScatteredStars＋卡片
+    private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+
     var body: some View {
         ZStack {
-            theme.ink.opacity(0.35)
+            // 夜空 ink 遮罩：慶典固定深紫夜空（深色底煙火才有發光感）
+            CelebrationFX.nightSky
+                .opacity(0.94)
                 .ignoresSafeArea()
                 .onTapGesture { onDismiss() }
+
+            // 煙火層（遮罩與卡片之間）：四發交錯連放循環
+            Group {
+                if reduceMotion {
+                    ScatteredStars(count: 14)
+                } else {
+                    DoodleFireworksView()
+                }
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
 
             DoodleCard(background: theme.paper, tilt: -2.5, shadowLarge: true) {
                 VStack(spacing: 14) {
                     MascotView(mood: .cheer, size: 96, accent: theme.yellow)
-                    WigglyText(text: "太棒了！", font: .doodleDisplay(36))
+                    WigglyText(text: String(localized: "太棒了！"), font: .doodleDisplay(36))
                     Text("全部任務都完成了！")
                         .font(.doodleHandwrite(18))
                         .foregroundStyle(theme.inkSoft)

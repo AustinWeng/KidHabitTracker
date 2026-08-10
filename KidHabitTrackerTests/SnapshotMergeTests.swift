@@ -23,22 +23,44 @@ final class SnapshotMergeTests: XCTestCase {
         children: [FamilySnapshotData.ChildSnap] = [],
         tombstones: [FamilySnapshotData.TombstoneSnap]? = nil,
         instances: [FamilySnapshotData.InstanceSnap]? = nil,
-        redemptions: [FamilySnapshotData.RedemptionSnap]? = nil
+        redemptions: [FamilySnapshotData.RedemptionSnap]? = nil,
+        penalties: [FamilySnapshotData.PenaltySnap]? = nil,
+        penaltyCapEnabled: Bool? = nil,
+        penaltyCap: Int? = nil,
+        penaltySettingsUpdatedAt: Date? = nil
     ) -> FamilySnapshotData {
         FamilySnapshotData(
             version: 4, exportedAt: Date(), familyName: "測試家庭",
             levelDefinitions: [], taskTemplates: templates, rewards: rewards,
             children: children, tombstones: tombstones, instances: instances,
-            redemptions: redemptions, achievements: nil
+            redemptions: redemptions, achievements: nil,
+            penalties: penalties,
+            penaltyCapEnabled: penaltyCapEnabled,
+            penaltyCap: penaltyCap,
+            penaltySettingsUpdatedAt: penaltySettingsUpdatedAt
         )
     }
 
+    private func penalty(
+        _ id: UUID, childId: UUID? = nil, reason: String = "沒收拾玩具",
+        stars: Int = 2, redeemedStars: Int = 0,
+        makeupInstanceId: UUID? = nil, makeupTitle: String? = nil,
+        status: String = "active", updatedAt: Date?
+    ) -> FamilySnapshotData.PenaltySnap {
+        .init(id: id, childId: childId, reason: reason, stars: stars,
+              redeemedStars: redeemedStars, makeupInstanceId: makeupInstanceId,
+              makeupTitle: makeupTitle, status: status,
+              createdAt: t0, updatedAt: updatedAt)
+    }
+
     private func template(
-        _ id: UUID, _ title: String, points: Int = 1, updatedAt: Date?
+        _ id: UUID, _ title: String, points: Int = 1, updatedAt: Date?,
+        builtinKey: String? = nil
     ) -> FamilySnapshotData.TemplateSnap {
         .init(id: id, title: title, taskDescription: nil, iconName: "circle",
               category: "chores", difficulty: "easy", pointValue: points,
-              requiresProof: false, sortOrder: 0, updatedAt: updatedAt)
+              requiresProof: false, sortOrder: 0, updatedAt: updatedAt,
+              builtinKey: builtinKey)
     }
 
     private func child(
@@ -375,5 +397,214 @@ final class SnapshotMergeTests: XCTestCase {
 
         XCTAssertEqual(res.merged.children.first?.growthRecords?.count, 1)
         XCTAssertTrue(res.hasLocalOnlyContent)
+    }
+
+    // MARK: 11. Penalties (1.9 約定 — id pairing, rank-first, tombstones)
+
+    func testPenaltyRemoteOnlyLandsAndLocalOnlyPushesBack() {
+        let cid = UUID()
+        // 11a a record the other device created lands in merged.
+        let remoteOnly = makeSnap(penalties: [penalty(UUID(), childId: cid, updatedAt: t1)])
+        let res = SnapshotMergeService.merge(local: makeSnap(), remote: remoteOnly)
+        XCTAssertEqual(res.merged.penalties?.count, 1)
+
+        // 11b a local-only record survives and flips hasLocalOnlyContent.
+        let localOnly = makeSnap(penalties: [penalty(UUID(), childId: cid, updatedAt: t1)])
+        let res2 = SnapshotMergeService.merge(local: localOnly, remote: makeSnap())
+        XCTAssertEqual(res2.merged.penalties?.count, 1)
+        XCTAssertTrue(res2.hasLocalOnlyContent)
+    }
+
+    func testPenaltyEqualRankNewerUpdatedAtWins() {
+        let pid = UUID(); let cid = UUID()
+        // Same rank (both active): the reason edit with the newer clock wins.
+        let localSnap = makeSnap(penalties: [
+            penalty(pid, childId: cid, reason: "沒收拾玩具", updatedAt: t0)
+        ])
+        let remoteSnap = makeSnap(penalties: [
+            penalty(pid, childId: cid, reason: "動手推人", updatedAt: t1)
+        ])
+        let res = SnapshotMergeService.merge(local: localSnap, remote: remoteSnap)
+        XCTAssertEqual(res.merged.penalties?.first?.reason, "動手推人")
+    }
+
+    func testPenaltyStatusNeverDowngrades() {
+        let pid = UUID(); let cid = UUID()
+        // Local already redeemed (older clock) vs remote still active
+        // (NEWER clock) — rank must beat updatedAt so the redemption and its
+        // given-back stars can't be re-armed by a stale device.
+        let localSnap = makeSnap(penalties: [
+            penalty(pid, childId: cid, redeemedStars: 2, status: "redeemed", updatedAt: t0)
+        ])
+        let remoteSnap = makeSnap(penalties: [
+            penalty(pid, childId: cid, status: "active", updatedAt: t2)
+        ])
+        let res = SnapshotMergeService.merge(local: localSnap, remote: remoteSnap)
+        XCTAssertEqual(res.merged.penalties?.first?.status, "redeemed")
+        XCTAssertEqual(res.merged.penalties?.first?.redeemedStars, 2)
+
+        // Mirrored direction: remote redeemed beats a newer local active.
+        let res2 = SnapshotMergeService.merge(local: remoteSnap, remote: localSnap)
+        XCTAssertEqual(res2.merged.penalties?.first?.status, "redeemed")
+    }
+
+    func testPenaltyTombstoneDeletesAndBlocksResurrection() {
+        let pid = UUID(); let cid = UUID()
+        // Local revoked (tombstoned) at t1; remote still holds the record
+        // (last touched t0). It must die on both sides.
+        let localSnap = makeSnap(
+            tombstones: [.init(id: pid, kind: "penalty", deletedAt: t1)],
+            penalties: [penalty(pid, childId: cid, updatedAt: t0)]
+        )
+        let remoteSnap = makeSnap(penalties: [penalty(pid, childId: cid, updatedAt: t0)])
+        let res = SnapshotMergeService.merge(local: localSnap, remote: remoteSnap)
+
+        XCTAssertEqual(res.merged.penalties?.isEmpty, true)
+        XCTAssertTrue(res.deletePenaltyIds.contains(pid))
+        XCTAssertTrue(res.merged.tombstones?.contains { $0.id == pid && $0.kind == "penalty" } == true)
+    }
+
+    func testSnapshotWithoutPenaltiesDecodesAndMerges() throws {
+        // A 1.8-era v4 snapshot has no penalties / cap keys at all — it must
+        // decode with nils and merge cleanly against a local that has both.
+        let v4JSON = """
+        {"version":4,"exportedAt":"2026-07-01T00:00:00Z","familyName":"舊家庭",
+         "levelDefinitions":[],"taskTemplates":[],"rewards":[],"children":[]}
+        """.data(using: .utf8)!
+        let remote = try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: v4JSON)
+        XCTAssertNil(remote.penalties)
+        XCTAssertNil(remote.penaltyCapEnabled)
+
+        let localSnap = makeSnap(
+            penalties: [penalty(UUID(), childId: UUID(), updatedAt: t1)],
+            penaltyCapEnabled: true, penaltyCap: 5, penaltySettingsUpdatedAt: t1
+        )
+        let res = SnapshotMergeService.merge(local: localSnap, remote: remote)
+        XCTAssertEqual(res.merged.penalties?.count, 1)
+        XCTAssertEqual(res.merged.penaltyCap, 5)
+        XCTAssertTrue(res.hasLocalOnlyContent)
+    }
+
+    // MARK: 12. Penalty settings clock
+
+    func testPenaltySettingsNewerClockWinsAndNilLoses() {
+        // Remote adjusted the cap later → remote's settings win.
+        let localSnap = makeSnap(penaltyCapEnabled: true, penaltyCap: 5, penaltySettingsUpdatedAt: t0)
+        let remoteSnap = makeSnap(penaltyCapEnabled: false, penaltyCap: 3, penaltySettingsUpdatedAt: t1)
+        let res = SnapshotMergeService.merge(local: localSnap, remote: remoteSnap)
+        XCTAssertEqual(res.merged.penaltyCapEnabled, false)
+        XCTAssertEqual(res.merged.penaltyCap, 3)
+        XCTAssertEqual(res.merged.penaltySettingsUpdatedAt, t1)
+
+        // A nil clock (device that never touched the settings) loses to any
+        // set value.
+        let untouched = makeSnap()
+        let res2 = SnapshotMergeService.merge(local: untouched, remote: localSnap)
+        XCTAssertEqual(res2.merged.penaltyCap, 5)
+        let res3 = SnapshotMergeService.merge(local: localSnap, remote: untouched)
+        XCTAssertEqual(res3.merged.penaltyCap, 5)
+        XCTAssertTrue(res3.hasLocalOnlyContent)
+    }
+
+    // MARK: 14. builtinKey identity (1.10 batch 0)
+
+    func testBuiltinKeyAlignsSeedsAcrossLanguagesWithoutSplitting() {
+        // Two devices seeded the SAME built-in under different UUIDs and
+        // different (localized) titles. The stable key must pair them into
+        // one entity — the exact split the 1.10 migration exists to prevent.
+        let localSeed = template(UUID(), "刷牙", updatedAt: t0, builtinKey: "brush_teeth")
+        let remoteSeed = template(UUID(), "Brush teeth", updatedAt: t1, builtinKey: "brush_teeth")
+        let res = SnapshotMergeService.merge(
+            local: makeSnap(templates: [localSeed]),
+            remote: makeSnap(templates: [remoteSeed]))
+
+        XCTAssertEqual(res.merged.taskTemplates.count, 1, "same key must never split")
+        // Canonical identity converges on the cloud's (remote) id; the
+        // newer side's title wins the LWW field arbitration.
+        XCTAssertEqual(res.merged.taskTemplates.first?.id, remoteSeed.id)
+        XCTAssertEqual(res.merged.taskTemplates.first?.title, "Brush teeth")
+        XCTAssertEqual(res.merged.taskTemplates.first?.builtinKey, "brush_teeth")
+    }
+
+    func testKeylessLegacySideStillPairsByTitleWithKeyedSide() {
+        // Transition window: this device runs 1.10 (key backfilled), the
+        // other still runs 1.8/1.9 (its snapshot has no builtinKey), and
+        // both seeded the zh-Hant title. They must STILL pair by title —
+        // this is why builtinKey is a separate pairing pass and not a
+        // combined "key ?? title" fallback key (which would compare
+        // "brush_teeth" against "刷牙" and split).
+        let localSeed = template(UUID(), "刷牙", updatedAt: t1, builtinKey: "brush_teeth")
+        let remoteSeed = template(UUID(), "刷牙", updatedAt: t0)   // pre-1.10 side
+        let res = SnapshotMergeService.merge(
+            local: makeSnap(templates: [localSeed]),
+            remote: makeSnap(templates: [remoteSeed]))
+
+        XCTAssertEqual(res.merged.taskTemplates.count, 1)
+        // And the key survives the pairing even though the LWW winner (the
+        // key-less remote id is canonical) never carried one.
+        XCTAssertEqual(res.merged.taskTemplates.first?.builtinKey, "brush_teeth")
+    }
+
+    func testBuiltinKeyIsNeverStrippedByKeylessLWWWinner() {
+        // Same entity id on both sides; the other (pre-1.10) device edited
+        // it more recently, so it wins every LWW field — but builtinKey is
+        // identity metadata merged by "non-nil wins", not LWW, so the local
+        // backfilled key must survive into the merged snapshot.
+        let id = UUID()
+        let local = template(id, "刷牙", updatedAt: t0, builtinKey: "brush_teeth")
+        let remote = template(id, "刷牙加漱口", updatedAt: t1)   // key-less winner
+        let res = SnapshotMergeService.merge(
+            local: makeSnap(templates: [local]),
+            remote: makeSnap(templates: [remote]))
+
+        XCTAssertEqual(res.merged.taskTemplates.first?.title, "刷牙加漱口")
+        XCTAssertEqual(res.merged.taskTemplates.first?.builtinKey, "brush_teeth")
+    }
+
+    func testSnapshotWithBuiltinKeyRoundTripsAndLegacyDecodesToNil() throws {
+        // Encode → decode keeps the key.
+        let snap = makeSnap(templates: [
+            template(UUID(), "刷牙", updatedAt: t0, builtinKey: "brush_teeth")
+        ])
+        let data = try JSONEncoder.snapshotEncoder.encode(snap)
+        let decoded = try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data)
+        XCTAssertEqual(decoded.taskTemplates.first?.builtinKey, "brush_teeth")
+
+        // Pre-1.10 JSON (no builtinKey anywhere) decodes with nil keys —
+        // additive-field rule, same as the penalties fields.
+        let legacyJSON = """
+        {"version":4,"exportedAt":"2026-07-01T00:00:00Z","familyName":"舊家庭",
+         "levelDefinitions":[{"order":0,"name":"小種子","requiredStars":0,"iconName":"leaf"}],
+         "taskTemplates":[{"title":"刷牙","iconName":"circle","category":"chores",
+           "difficulty":"easy","pointValue":1,"requiresProof":false}],
+         "rewards":[],"children":[]}
+        """.data(using: .utf8)!
+        let legacy = try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: legacyJSON)
+        XCTAssertNil(legacy.taskTemplates.first?.builtinKey)
+        XCTAssertNil(legacy.levelDefinitions.first?.builtinKey)
+    }
+
+    // MARK: 13. Makeup instances travel through the standard instance rules
+
+    func testMakeupInstanceRankWinsAndFieldsSurvive() {
+        let iid = UUID(); let cid = UUID()
+        let localPending = FamilySnapshotData.InstanceSnap(
+            id: iid, assignmentId: nil, date: t0, status: "pending",
+            pointsAwarded: 0, submittedAt: nil, reviewedAt: nil, updatedAt: t2,
+            isMakeup: true, makeupTitle: "幫忙擦桌子", makeupPointValue: 2, childId: cid)
+        // Older clock but deeper progress — must win, keeping makeup fields.
+        let remoteSubmitted = FamilySnapshotData.InstanceSnap(
+            id: iid, assignmentId: nil, date: t0, status: "submitted",
+            pointsAwarded: 0, submittedAt: t1, reviewedAt: nil, updatedAt: t1,
+            isMakeup: true, makeupTitle: "幫忙擦桌子", makeupPointValue: 2, childId: cid)
+
+        let res = SnapshotMergeService.merge(
+            local: makeSnap(instances: [localPending]),
+            remote: makeSnap(instances: [remoteSubmitted]))
+        let winner = res.merged.instances?.first { $0.id == iid }
+        XCTAssertEqual(winner?.status, "submitted")
+        XCTAssertEqual(winner?.isMakeup, true)
+        XCTAssertEqual(winner?.makeupPointValue, 2)
+        XCTAssertEqual(winner?.childId, cid)
     }
 }

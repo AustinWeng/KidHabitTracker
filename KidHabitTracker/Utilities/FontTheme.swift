@@ -30,15 +30,34 @@ enum DoodleFontFamily: String {
         return false
         #endif
     }
+
+    // ja UI: the Latin handwriting fonts have zero kana/kanji coverage, so
+    // Japanese text would silently fall back to Hiragino. Swap to the bundled
+    // Zen Maru Gothic to keep the rounded doodle feel. zh-Hant/en unchanged
+    // (their CJK fallback behavior predates 1.10 and Zen Maru lacks 35
+    // Traditional-Chinese-only glyphs, so it must not become the zh font).
+    var japaneseCounterpart: DoodleFontFamily {
+        switch self {
+        case .fredoka, .gaeguBold, .caveat: return .zenMaruBold
+        case .fredokaMedium, .gaegu: return .zenMaru
+        case .zenMaru, .zenMaruBold, .notoTC: return self
+        }
+    }
 }
+
+// App UI language, resolved once per launch (matches iOS convention that a
+// language change relaunches the app).
+private let isJapaneseUI: Bool =
+    Bundle.main.preferredLocalizations.first?.hasPrefix("ja") ?? false
 
 private func doodleFont(
     primary: DoodleFontFamily,
     fallbackWeight: Font.Weight,
     size: CGFloat
 ) -> Font {
-    if DoodleFontFamily.isRegistered(primary.rawValue) {
-        return .custom(primary.rawValue, size: size)
+    let resolved = isJapaneseUI ? primary.japaneseCounterpart : primary
+    if DoodleFontFamily.isRegistered(resolved.rawValue) {
+        return .custom(resolved.rawValue, size: size)
     }
     return .system(size: size, weight: fallbackWeight, design: .rounded)
 }

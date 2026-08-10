@@ -54,6 +54,17 @@ struct FamilySnapshotData: Codable {
     let redemptions: [RedemptionSnap]?
     /// Earned badges (small, unbounded set — synced whole).
     let achievements: [AchievementSnap]?
+    /// 1.9 agreement records (扣星＋補救), synced whole (a family logs a
+    /// few dozen a year; revocations travel as `penalty` tombstones).
+    /// Optional so 1.8-era v4 snapshots still decode (missing key → nil)
+    /// and 1.8 clients ignore the unknown key.
+    let penalties: [PenaltySnap]?
+    /// 1.9 family agreement settings (每日扣星上限). All optional — see
+    /// compatibility rules above. Arbitrated by `penaltySettingsUpdatedAt`
+    /// (newer wins; nil loses to any set value).
+    let penaltyCapEnabled: Bool?
+    let penaltyCap: Int?
+    let penaltySettingsUpdatedAt: Date?
 
     struct LevelSnap: Codable {
         /// v4; v3 and earlier levels have no id — merge falls back to `order`.
@@ -63,6 +74,23 @@ struct FamilySnapshotData: Codable {
         let requiredStars: Int
         let iconName: String
         let updatedAt: Date?
+        /// 1.10: stable built-in identity key. Optional + defaulted init so
+        /// pre-1.10 snapshots decode (missing key → nil) and 1.8/1.9 clients
+        /// ignore the unknown key — same additive pattern as `penalties`.
+        let builtinKey: String?
+
+        init(
+            id: UUID?, order: Int, name: String, requiredStars: Int,
+            iconName: String, updatedAt: Date?, builtinKey: String? = nil
+        ) {
+            self.id = id
+            self.order = order
+            self.name = name
+            self.requiredStars = requiredStars
+            self.iconName = iconName
+            self.updatedAt = updatedAt
+            self.builtinKey = builtinKey
+        }
     }
 
     // v3 fields (`id`, `templateId`, `taskDescription`, `sortOrder`) are all
@@ -82,6 +110,27 @@ struct FamilySnapshotData: Codable {
         let requiresProof: Bool
         let sortOrder: Int?
         let updatedAt: Date?
+        /// 1.10: stable built-in identity key — see LevelSnap.builtinKey.
+        let builtinKey: String?
+
+        init(
+            id: UUID?, title: String, taskDescription: String?,
+            iconName: String, category: String, difficulty: String,
+            pointValue: Int, requiresProof: Bool, sortOrder: Int?,
+            updatedAt: Date?, builtinKey: String? = nil
+        ) {
+            self.id = id
+            self.title = title
+            self.taskDescription = taskDescription
+            self.iconName = iconName
+            self.category = category
+            self.difficulty = difficulty
+            self.pointValue = pointValue
+            self.requiresProof = requiresProof
+            self.sortOrder = sortOrder
+            self.updatedAt = updatedAt
+            self.builtinKey = builtinKey
+        }
     }
 
     struct RewardSnap: Codable {
@@ -93,6 +142,24 @@ struct FamilySnapshotData: Codable {
         let rewardDescription: String?
         let sortOrder: Int?
         let updatedAt: Date?
+        /// 1.10: stable built-in identity key — see LevelSnap.builtinKey.
+        let builtinKey: String?
+
+        init(
+            id: UUID?, title: String, iconName: String, cost: Int,
+            tier: String, rewardDescription: String?, sortOrder: Int?,
+            updatedAt: Date?, builtinKey: String? = nil
+        ) {
+            self.id = id
+            self.title = title
+            self.iconName = iconName
+            self.cost = cost
+            self.tier = tier
+            self.rewardDescription = rewardDescription
+            self.sortOrder = sortOrder
+            self.updatedAt = updatedAt
+            self.builtinKey = builtinKey
+        }
     }
 
     struct ChildSnap: Codable {
@@ -153,6 +220,36 @@ struct FamilySnapshotData: Codable {
         let submittedAt: Date?
         let reviewedAt: Date?
         let updatedAt: Date?
+        // 1.9 makeup-task fields — all optional so pre-1.9 snapshots decode
+        // (missing key → nil) and 1.8 clients skip these instances entirely
+        // (their apply guards on a resolvable assignmentId, which is nil
+        // for a makeup instance).
+        let isMakeup: Bool?
+        let makeupTitle: String?
+        let makeupPointValue: Int?
+        /// Owning child for a standalone makeup instance.
+        let childId: UUID?
+
+        init(
+            id: UUID, assignmentId: UUID?, date: Date, status: String,
+            pointsAwarded: Int, submittedAt: Date?, reviewedAt: Date?,
+            updatedAt: Date?,
+            isMakeup: Bool? = nil, makeupTitle: String? = nil,
+            makeupPointValue: Int? = nil, childId: UUID? = nil
+        ) {
+            self.id = id
+            self.assignmentId = assignmentId
+            self.date = date
+            self.status = status
+            self.pointsAwarded = pointsAwarded
+            self.submittedAt = submittedAt
+            self.reviewedAt = reviewedAt
+            self.updatedAt = updatedAt
+            self.isMakeup = isMakeup
+            self.makeupTitle = makeupTitle
+            self.makeupPointValue = makeupPointValue
+            self.childId = childId
+        }
     }
 
     struct RedemptionSnap: Codable {
@@ -187,6 +284,24 @@ struct FamilySnapshotData: Codable {
         let note: String?
         let updatedAt: Date?
     }
+
+    /// 1.9 agreement record (PenaltyRecord wire form).
+    struct PenaltySnap: Codable {
+        let id: UUID
+        let childId: UUID?
+        let reason: String
+        /// Stars actually deducted.
+        let stars: Int
+        /// Stars already earned back (≤ stars).
+        let redeemedStars: Int
+        /// Standalone makeup TaskInstance id; nil = no makeup assigned.
+        let makeupInstanceId: UUID?
+        let makeupTitle: String?
+        /// PenaltyStatus rawValue (active/redeemed/revoked).
+        let status: String
+        let createdAt: Date
+        let updatedAt: Date?
+    }
 }
 
 // MARK: - Export (model → snapshot)
@@ -212,7 +327,7 @@ extension FamilySnapshotData {
                 LevelSnap(
                     id: $0.id, order: $0.order, name: $0.name,
                     requiredStars: $0.requiredStars, iconName: $0.iconName,
-                    updatedAt: $0.updatedAt
+                    updatedAt: $0.updatedAt, builtinKey: $0.builtinKey
                 )
             }
 
@@ -226,7 +341,7 @@ extension FamilySnapshotData {
                     iconName: $0.iconName, category: $0.category.rawValue,
                     difficulty: $0.difficulty.rawValue, pointValue: $0.pointValue,
                     requiresProof: $0.requiresProof, sortOrder: $0.sortOrder,
-                    updatedAt: $0.updatedAt
+                    updatedAt: $0.updatedAt, builtinKey: $0.builtinKey
                 )
             }
 
@@ -237,7 +352,7 @@ extension FamilySnapshotData {
                     id: $0.id, title: $0.title, iconName: $0.iconName,
                     cost: $0.cost, tier: $0.tier.rawValue,
                     rewardDescription: $0.rewardDescription, sortOrder: $0.sortOrder,
-                    updatedAt: $0.updatedAt
+                    updatedAt: $0.updatedAt, builtinKey: $0.builtinKey
                 )
             }
 
@@ -293,7 +408,7 @@ extension FamilySnapshotData {
         let instanceCutoff = Calendar.current.date(
             byAdding: .day, value: -Self.instanceWindowDays, to: now.startOfDay
         ) ?? now
-        self.instances = children
+        let regularInstances = children
             .flatMap { $0.assignments ?? [] }
             .flatMap { assignment in
                 (assignment.instances ?? [])
@@ -311,6 +426,35 @@ extension FamilySnapshotData {
                         )
                     }
             }
+        // Makeup instances (1.9): unresolved ones travel regardless of age
+        // (they carry over until done); resolved ones follow the normal
+        // 30-day window like any other instance.
+        let makeupInstances = children.flatMap { child in
+            (child.makeupInstances ?? [])
+                .filter { instance in
+                    switch instance.status {
+                    case .pending, .submitted, .rejected: return true
+                    default: return instance.date >= instanceCutoff
+                    }
+                }
+                .map {
+                    InstanceSnap(
+                        id: $0.id,
+                        assignmentId: nil,
+                        date: $0.date,
+                        status: $0.status.rawValue,
+                        pointsAwarded: $0.pointsAwarded,
+                        submittedAt: $0.submittedAt,
+                        reviewedAt: $0.reviewedAt,
+                        updatedAt: $0.updatedAt,
+                        isMakeup: true,
+                        makeupTitle: $0.makeupTitle,
+                        makeupPointValue: $0.makeupPointValue,
+                        childId: child.id
+                    )
+                }
+        }
+        self.instances = regularInstances + makeupInstances
 
         let redemptionCutoff = Calendar.current.date(
             byAdding: .day, value: -Self.redemptionWindowDays, to: now.startOfDay
@@ -340,5 +484,30 @@ extension FamilySnapshotData {
                     AchievementSnap(id: $0.id, childId: child.id, badgeId: $0.badgeId, earnedAt: $0.earnedAt)
                 }
             }
+
+        // 1.9 agreement records — synced whole (small set; deletions travel
+        // via `penalty` tombstones).
+        self.penalties = children
+            .flatMap { child in
+                (child.penaltyRecords ?? []).map {
+                    PenaltySnap(
+                        id: $0.id,
+                        childId: child.id,
+                        reason: $0.reason,
+                        stars: $0.stars,
+                        redeemedStars: $0.redeemedStars,
+                        makeupInstanceId: $0.makeupInstanceId,
+                        makeupTitle: $0.makeupTitle,
+                        status: $0.status,
+                        createdAt: $0.createdAt,
+                        updatedAt: $0.updatedAt
+                    )
+                }
+            }
+
+        // 1.9 family agreement settings.
+        self.penaltyCapEnabled = family.dailyPenaltyCapEnabled
+        self.penaltyCap = family.dailyPenaltyCap
+        self.penaltySettingsUpdatedAt = family.penaltySettingsUpdatedAt
     }
 }

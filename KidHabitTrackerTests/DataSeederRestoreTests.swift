@@ -62,8 +62,9 @@ final class DataSeederRestoreTests: XCTestCase {
         try context.save()
 
         // Soft-delete one built-in template and one built-in reward.
-        let template = try XCTUnwrap((family.taskTemplates ?? []).first { $0.title == "刷牙" })
-        let reward = try XCTUnwrap((family.rewards ?? []).first { $0.title == "小玩具" })
+        // Built-ins are identified by builtinKey (1.10) — titles are data.
+        let template = try XCTUnwrap((family.taskTemplates ?? []).first { $0.builtinKey == "brush_teeth" })
+        let reward = try XCTUnwrap((family.rewards ?? []).first { $0.builtinKey == "small_toy" })
         template.isActive = false
         reward.isActive = false
         let templateId = template.id
@@ -81,13 +82,13 @@ final class DataSeederRestoreTests: XCTestCase {
         XCTAssertEqual(restored.rewards, 1)
         // Reactivated in place: same identity, no duplicate row.
         XCTAssertEqual((family.taskTemplates ?? []).count, countBefore)
-        let revived = try XCTUnwrap((family.taskTemplates ?? []).first { $0.title == "刷牙" })
+        let revived = try XCTUnwrap((family.taskTemplates ?? []).first { $0.builtinKey == "brush_teeth" })
         XCTAssertEqual(revived.id, templateId)
         XCTAssertTrue(revived.isActive)
         // updatedAt is refreshed so the revival beats any deletion tombstone
         // in the cross-device merge.
         XCTAssertGreaterThan(revived.updatedAt, staleDate)
-        let revivedReward = try XCTUnwrap((family.rewards ?? []).first { $0.title == "小玩具" })
+        let revivedReward = try XCTUnwrap((family.rewards ?? []).first { $0.builtinKey == "small_toy" })
         XCTAssertEqual(revivedReward.id, rewardId)
         XCTAssertTrue(revivedReward.isActive)
     }
@@ -101,7 +102,7 @@ final class DataSeederRestoreTests: XCTestCase {
         _ = DataSeeder.restoreDefaultTemplatesAndRewards(for: family, in: context)
         try context.save()
 
-        let victim = try XCTUnwrap((family.taskTemplates ?? []).first { $0.title == "洗碗" })
+        let victim = try XCTUnwrap((family.taskTemplates ?? []).first { $0.builtinKey == "wash_dishes" })
         let oldId = victim.id
         context.delete(victim)
         try context.save()
@@ -112,7 +113,7 @@ final class DataSeederRestoreTests: XCTestCase {
 
         XCTAssertEqual(restored.templates, 1)
         XCTAssertEqual(restored.rewards, 0)
-        let recreated = try XCTUnwrap((family.taskTemplates ?? []).first { $0.title == "洗碗" })
+        let recreated = try XCTUnwrap((family.taskTemplates ?? []).first { $0.builtinKey == "wash_dishes" })
         XCTAssertNotEqual(recreated.id, oldId, "hard-deleted item is recreated as a new entity")
         XCTAssertTrue(recreated.isActive)
         XCTAssertGreaterThan(recreated.sortOrder, maxOrderAfterDelete,

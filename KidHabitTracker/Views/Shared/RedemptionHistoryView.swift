@@ -116,9 +116,9 @@ struct RedemptionHistoryRow: View {
 
     private var statusLabel: String {
         switch redemption.status {
-        case .requested: return "待處理"
-        case .approved: return "已兌換"
-        case .denied: return "已拒絕"
+        case .requested: return String(localized: "待處理")
+        case .approved: return String(localized: "已兌換")
+        case .denied: return String(localized: "已拒絕")
         }
     }
 
@@ -131,9 +131,9 @@ struct RedemptionHistoryRow: View {
     }
 
     private var dateLabel: String {
+        // Locale-aware month/day + clock (was a fixed "M/d HH:mm" pattern):
+        // zh "7/30 下午3:05", en "7/30, 3:05 PM"; follows the 12/24h setting.
         let date = redemption.resolvedAt ?? redemption.requestedAt
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M/d HH:mm"
-        return formatter.string(from: date)
+        return date.formatted(.dateTime.month(.defaultDigits).day().hour().minute())
     }
 }

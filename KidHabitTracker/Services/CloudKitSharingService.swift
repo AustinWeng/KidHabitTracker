@@ -41,11 +41,11 @@ final class CloudKitSharingService {
             accountStatusText = Self.accountStatusDescription(status)
         } catch {
             return SyncDiagnostics(
-                accountStatusText: "讀取失敗",
+                accountStatusText: String(localized: "讀取失敗"),
                 isAccountAvailable: false,
                 zoneExists: false,
-                summary: "無法聯繫 iCloud：\(error.localizedDescription)",
-                hint: "請檢查網路連線，並確認 iCloud 已在系統設定中登入。"
+                summary: String(localized: "無法聯繫 iCloud：\(error.localizedDescription)"),
+                hint: String(localized: "請檢查網路連線，並確認 iCloud 已在系統設定中登入。")
             )
         }
 
@@ -54,8 +54,8 @@ final class CloudKitSharingService {
                 accountStatusText: accountStatusText,
                 isAccountAvailable: false,
                 zoneExists: false,
-                summary: "iCloud 帳號未就緒",
-                hint: "請到「系統設定 → Apple ID → iCloud」確認已登入並啟用此 App。"
+                summary: String(localized: "iCloud 帳號未就緒"),
+                hint: String(localized: "請到「系統設定 → Apple ID → iCloud」確認已登入並啟用此 App。")
             )
         }
 
@@ -71,8 +71,8 @@ final class CloudKitSharingService {
                 accountStatusText: accountStatusText,
                 isAccountAvailable: true,
                 zoneExists: false,
-                summary: "無法讀取 iCloud 資料庫：\(error.localizedDescription)",
-                hint: "可能是首次同步還在進行中，請等 1–2 分鐘後再試。"
+                summary: String(localized: "無法讀取 iCloud 資料庫：\(error.localizedDescription)"),
+                hint: String(localized: "可能是首次同步還在進行中，請等 1–2 分鐘後再試。")
             )
         }
 
@@ -81,13 +81,13 @@ final class CloudKitSharingService {
                 accountStatusText: accountStatusText,
                 isAccountAvailable: true,
                 zoneExists: false,
-                summary: "iCloud 尚未建立同步區域",
-                hint: """
+                summary: String(localized: "iCloud 尚未建立同步區域"),
+                hint: String(localized: """
                 可能原因：
                 1. 這是 TestFlight/App Store 版本，但 CloudKit Schema 尚未部署到 Production 環境
                 2. 或是初次同步還在進行中，請稍候 1–2 分鐘再檢查
                 3. 確認上一步「啟用 iCloud 同步」已開啟並重開 App
-                """
+                """)
             )
         }
 
@@ -95,19 +95,19 @@ final class CloudKitSharingService {
             accountStatusText: accountStatusText,
             isAccountAvailable: true,
             zoneExists: true,
-            summary: "iCloud 已連線，同步區域已建立",
-            hint: "本機已儲存的資料會在數秒到數分鐘內推送到其他裝置。"
+            summary: String(localized: "iCloud 已連線，同步區域已建立"),
+            hint: String(localized: "本機已儲存的資料會在數秒到數分鐘內推送到其他裝置。")
         )
     }
 
     private static func accountStatusDescription(_ status: CKAccountStatus) -> String {
         switch status {
-        case .available: return "已登入"
-        case .noAccount: return "未登入"
-        case .restricted: return "受限制"
-        case .couldNotDetermine: return "無法判斷"
-        case .temporarilyUnavailable: return "暫時無法使用"
-        @unknown default: return "未知 (\(status.rawValue))"
+        case .available: return String(localized: "已登入")
+        case .noAccount: return String(localized: "未登入")
+        case .restricted: return String(localized: "受限制")
+        case .couldNotDetermine: return String(localized: "無法判斷")
+        case .temporarilyUnavailable: return String(localized: "暫時無法使用")
+        @unknown default: return String(localized: "未知 (\(status.rawValue))")
         }
     }
 }

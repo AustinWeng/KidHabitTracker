@@ -20,14 +20,21 @@ struct NotificationService {
     }
 
     /// Reminder copy, personalised with the children's names when available.
+    /// Strings resolve to the app language AT SCHEDULING TIME — a later
+    /// language switch keeps already-scheduled reminders in the old language
+    /// until the next (re)schedule. Accepted for 1.10 (no pending-request
+    /// re-localization pass).
     private static func dailyReminderContent(childNames: [String]) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
-        content.title = "點點任務"
+        content.title = String(localized: "點點任務")
         let names = childNames.filter { !$0.isEmpty }
         if names.isEmpty {
-            content.body = "今天的任務還沒完成喔！快來看看有哪些任務吧 ⭐"
+            content.body = String(localized: "今天的任務還沒完成喔！快來看看有哪些任務吧 ⭐")
         } else {
-            content.body = "\(names.joined(separator: "、"))，今天的任務還沒完成喔！快來看看有哪些任務吧 ⭐"
+            // Locale-aware name list (was a hardcoded "、" join): zh
+            // "阿倢和沛沛", en "Emma and Liam", ja "アンと リン".
+            let nameList = names.formatted(.list(type: .and, width: .standard))
+            content.body = String(localized: "\(nameList)，今天的任務還沒完成喔！快來看看有哪些任務吧 ⭐")
         }
         content.sound = .default
         return content
@@ -100,8 +107,8 @@ struct NotificationService {
     /// Notify parent that a child submitted a task for review
     static func notifyParentTaskSubmitted(childName: String, taskTitle: String) {
         let content = UNMutableNotificationContent()
-        content.title = "有新的待審核任務"
-        content.body = "\(childName) 完成了「\(taskTitle)」，等待你的審核！"
+        content.title = String(localized: "有新的待審核任務")
+        content.body = String(localized: "\(childName) 完成了「\(taskTitle)」，等待你的審核！")
         content.sound = .default
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
@@ -116,10 +123,10 @@ struct NotificationService {
     /// Notify child that their task was reviewed
     static func notifyChildTaskReviewed(taskTitle: String, approved: Bool) {
         let content = UNMutableNotificationContent()
-        content.title = approved ? "任務通過！" : "任務被退回"
+        content.title = approved ? String(localized: "任務通過！") : String(localized: "任務被退回")
         content.body = approved
-            ? "「\(taskTitle)」已通過審核，星星已入帳！"
-            : "「\(taskTitle)」被退回了，再試一次吧！"
+            ? String(localized: "「\(taskTitle)」已通過審核，星星已入帳！")
+            : String(localized: "「\(taskTitle)」被退回了，再試一次吧！")
         content.sound = .default
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
@@ -134,10 +141,10 @@ struct NotificationService {
     /// Notify child about reward redemption result
     static func notifyChildRewardResult(rewardTitle: String, approved: Bool) {
         let content = UNMutableNotificationContent()
-        content.title = approved ? "獎勵已兌換！" : "獎勵兌換被拒絕"
+        content.title = approved ? String(localized: "獎勵已兌換！") : String(localized: "獎勵兌換被拒絕")
         content.body = approved
-            ? "「\(rewardTitle)」已經獲得同意囉！"
-            : "「\(rewardTitle)」的兌換被拒絕了。"
+            ? String(localized: "「\(rewardTitle)」已經獲得同意囉！")
+            : String(localized: "「\(rewardTitle)」的兌換被拒絕了。")
         content.sound = .default
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)

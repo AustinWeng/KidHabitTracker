@@ -4,6 +4,9 @@ import PhotosUI
 
 struct MyProfileView: View {
     @Environment(AppState.self) private var appState
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
     @State private var showAvatarPicker = false
@@ -22,34 +25,51 @@ struct MyProfileView: View {
         NavigationStack {
             ZStack {
                 DoodleAtmosphere()
-                ScrollView {
-                    VStack(spacing: 24) {
-                        // Avatar and level
-                        profileHeader
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 24) {
+                            // Avatar and level
+                            profileHeader
 
-                        // Weekly summary link
-                        if let child {
-                            NavigationLink {
-                                WeeklySummaryView(childFilter: child)
-                            } label: {
-                                weeklySummaryCard
+                            // Weekly summary link
+                            if let child {
+                                NavigationLink {
+                                    WeeklySummaryView(childFilter: child)
+                                } label: {
+                                    weeklySummaryCard
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+
+                            // Level progress
+                            levelSection
+
+                            // Stats
+                            statsSection
+
+                            // Agreements (1.9 約定機制)
+                            agreementSection
+                                .id(Self.agreementSectionAnchor)
+
+                            // Theme picker (doodle palette)
+                            DoodlePaletteSwitcher()
+
+                            // Badges
+                            badgesSection
                         }
-
-                        // Level progress
-                        levelSection
-
-                        // Stats
-                        statsSection
-
-                        // Theme picker (doodle palette)
-                        DoodlePaletteSwitcher()
-
-                        // Badges
-                        badgesSection
+                        .padding()
                     }
-                    .padding()
+                    // 今天頁的今日約定卡點擊 → 切到本 tab 並捲至約定記錄區。
+                    // token 在切 tab 前就設好：本頁已載入時走 onChange，
+                    // 首次載入／重新出現時走 onAppear，兩邊都消費同一 token。
+                    .onChange(of: appState.scrollToAgreementsToken) { _, token in
+                        if token != nil { scrollToAgreements(proxy) }
+                    }
+                    .onAppear {
+                        if appState.scrollToAgreementsToken != nil {
+                            scrollToAgreements(proxy)
+                        }
+                    }
                 }
             }
             .navigationTitle("我的")
@@ -72,7 +92,7 @@ struct MyProfileView: View {
                 if let family = child?.family {
                     ParentPINGateSheet(
                         family: family,
-                        subtitle: "修改生日需要家長同意，請輸入家長 PIN。"
+                        subtitle: String(localized: "修改生日需要家長同意，請輸入家長 PIN。")
                     ) {
                         // Defer past the gate's dismissal animation so
                         // SwiftUI doesn't swallow the follow-up sheet.
@@ -242,19 +262,19 @@ struct MyProfileView: View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 StatCard(
-                    title: "目前星星",
+                    title: String(localized: "目前星星"),
                     value: "\(child?.currentStars ?? 0)",
                     icon: "star.fill",
                     color: .starGold
                 )
                 StatCard(
-                    title: "累積已獲得",
+                    title: String(localized: "累積已獲得"),
                     value: "\(child?.totalStarsEarned ?? 0)",
                     icon: "star.circle.fill",
                     color: .appSuccess
                 )
                 StatCard(
-                    title: "累積已兌換",
+                    title: String(localized: "累積已兌換"),
                     value: "\(totalStarsSpent)",
                     icon: "gift.fill",
                     color: .appPrimary
@@ -262,13 +282,13 @@ struct MyProfileView: View {
             }
             HStack(spacing: 12) {
                 StatCard(
-                    title: "連續天數",
+                    title: String(localized: "連續天數"),
                     value: "\(child?.streakRecord?.currentStreak ?? 0)",
                     icon: "flame.fill",
                     color: .appSecondary
                 )
                 StatCard(
-                    title: "最長紀錄",
+                    title: String(localized: "最長紀錄"),
                     value: "\(child?.streakRecord?.longestStreak ?? 0)",
                     icon: "trophy.fill",
                     color: .appPrimary
@@ -284,6 +304,72 @@ struct MyProfileView: View {
         return (child.redemptions ?? [])
             .filter { $0.status == .approved }
             .reduce(0) { $0 + $1.pointsSpent }
+    }
+
+    // MARK: - 和爸媽的約定 (1.9)
+
+    /// ScrollViewReader 錨點：今天頁的今日約定卡跳轉目的地。
+    private static let agreementSectionAnchor = "agreementSection"
+
+    /// 消費 scrollToAgreementsToken：等 tab 切換動畫落定再捲到約定記錄區。
+    private func scrollToAgreements(_ proxy: ScrollViewProxy) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            withAnimation(.easeInOut(duration: 0.5)) {
+                proxy.scrollTo(Self.agreementSectionAnchor, anchor: .top)
+            }
+            appState.scrollToAgreementsToken = nil
+        }
+    }
+
+    /// Records shown to the child: everything the parent recorded, newest
+    /// first (capped so an old pile of redeemed cards doesn't bury the page).
+    private var agreementRecords: [PenaltyRecord] {
+        (child?.penaltyRecords ?? [])
+            .sorted { $0.createdAt > $1.createdAt }
+            .prefix(10)
+            .map { $0 }
+    }
+
+    private var agreementSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("和爸媽的約定")
+                    .font(.doodleTitle(19))
+                    .foregroundStyle(Color.doodleInk)
+                    .scribbleUnderline()
+                Text("🤝")
+                    .font(.system(size: 18))
+            }
+            Text("說好的事，做到就把星星賺回來！")
+                .font(.doodleBody(13))
+                .foregroundStyle(Color.doodleInkSoft)
+
+            if agreementRecords.isEmpty {
+                VStack(spacing: 6) {
+                    MascotView(mood: .happy, size: 56)
+                    Text("沒有新的約定，你好棒！")
+                        .font(.doodleHandwrite(15))
+                        .foregroundStyle(Color.doodleInkSoft)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+            } else {
+                VStack(spacing: 14) {
+                    ForEach(agreementRecords, id: \.id) { record in
+                        AgreementRecordCard(record: record, style: .child)
+                            .padding(.trailing, DoodleTokens.shadowOffset.width)
+                            .padding(.bottom, DoodleTokens.shadowOffset.height)
+                    }
+                }
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
+        )
     }
 
     private var badgesSection: some View {
@@ -320,6 +406,9 @@ struct MyProfileView: View {
 
 struct ChildAvatarPickerSheet: View {
     let child: UserProfile
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @State private var selection: String = ""
@@ -351,7 +440,9 @@ struct ChildAvatarPickerSheet: View {
                     Button {
                         requestPhotoPicker()
                     } label: {
-                        Label(pickedImageData != nil ? "更換照片" : "選擇照片",
+                        Label(pickedImageData != nil
+                              ? String(localized: "更換照片")
+                              : String(localized: "選擇照片"),
                               systemImage: "photo.on.rectangle.angled")
                     }
                     if pickedImageData != nil {
@@ -411,7 +502,7 @@ struct ChildAvatarPickerSheet: View {
                 if let family = child.family {
                     ParentPINGateSheet(
                         family: family,
-                        subtitle: "用相簿照片當頭像需要家長同意，請輸入家長 PIN。"
+                        subtitle: String(localized: "用相簿照片當頭像需要家長同意，請輸入家長 PIN。")
                     ) {
                         pinVerifiedThisSession = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -508,6 +599,9 @@ struct ChildAvatarPickerSheet: View {
 
 struct ChildBirthDateSheet: View {
     let child: UserProfile
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @State private var hasBirthDate: Bool = false
@@ -531,13 +625,11 @@ struct ChildBirthDateSheet: View {
                 }
                 if hasBirthDate {
                     Section {
-                        let components = Calendar.current.dateComponents([.year, .month], from: birthDate, to: Date())
-                        let years = max(components.year ?? 0, 0)
-                        let months = max(components.month ?? 0, 0)
                         HStack {
                             Text("現在")
                             Spacer()
-                            Text(years == 0 ? "\(months) 個月" : (months == 0 ? "\(years) 歲" : "\(years) 歲 \(months) 個月"))
+                            // Single source of truth for the age label (1.10)
+                            Text(UserProfile.ageYearsMonthsString(from: birthDate))
                                 .foregroundStyle(Color.appPrimary)
                                 .fontWeight(.medium)
                         }

@@ -1,6 +1,9 @@
 import SwiftUI
 import SwiftData
 import CloudKit
+#if DEBUG
+import CoreData
+#endif
 
 @main
 struct KidHabitTrackerApp: App {
@@ -8,6 +11,69 @@ struct KidHabitTrackerApp: App {
     @State private var appState = AppState()
 
     static let iCloudContainerID = "iCloud.com.austinweng.KidHabitTracker"
+
+    init() {
+        #if DEBUG
+        // CloudKit development schema 初始化鉤子：
+        //   xcrun simctl launch <UDID> com.austinweng.KidHabitTracker -initializeCloudKitSchema
+        // 用 NSPersistentCloudKitContainer.initializeCloudKitSchema 把完整
+        // SwiftData schema（含新 model／新欄位）推上 CloudKit *development*
+        // 環境，供 Console「Deploy Schema Changes to Production」使用。
+        // 平常 app 在模擬器鎖 cloudKitDatabase: .none、真機又只在使用者操作到
+        // 的 model 上 just-in-time 建 schema，新 model 永遠到不了 development
+        // ——這個鉤子一次補齊。印出結果後直接結束程序，不進 UI。
+        if ProcessInfo.processInfo.arguments.contains("-initializeCloudKitSchema") {
+            Self.pushSchemaToCloudKitDevelopment()
+        }
+        #endif
+    }
+
+    #if DEBUG
+    private static func pushSchemaToCloudKitDevelopment() -> Never {
+        let modelTypes: [any PersistentModel.Type] = [
+            Family.self,
+            UserProfile.self,
+            TaskTemplate.self,
+            TaskAssignment.self,
+            TaskInstance.self,
+            Reward.self,
+            RewardRedemption.self,
+            StreakRecord.self,
+            Achievement.self,
+            LevelDefinition.self,
+            GrowthRecord.self,
+            PenaltyRecord.self,
+            DiaryEntry.self,
+        ]
+        guard let mom = NSManagedObjectModel.makeManagedObjectModel(for: modelTypes) else {
+            print("❌ initializeCloudKitSchema: makeManagedObjectModel 失敗")
+            exit(1)
+        }
+        // 用暫存 store，絕不碰 app 正式資料庫。
+        let tmpStore = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CKSchemaInit-\(UUID().uuidString).sqlite")
+        let description = NSPersistentStoreDescription(url: tmpStore)
+        description.cloudKitContainerOptions =
+            NSPersistentCloudKitContainerOptions(containerIdentifier: iCloudContainerID)
+        let container = NSPersistentCloudKitContainer(
+            name: "KidHabitTracker", managedObjectModel: mom)
+        container.persistentStoreDescriptions = [description]
+        var loadError: Error?
+        container.loadPersistentStores { _, error in loadError = error }
+        if let loadError {
+            print("❌ initializeCloudKitSchema: loadPersistentStores 失敗: \(String(reflecting: loadError))")
+            exit(1)
+        }
+        do {
+            try container.initializeCloudKitSchema(options: [])
+            print("✅ initializeCloudKitSchema: 完整 schema 已推上 development 環境")
+            exit(0)
+        } catch {
+            print("❌ initializeCloudKitSchema 失敗: \(String(reflecting: error))")
+            exit(1)
+        }
+    }
+    #endif
 
     /// UserDefaults key the diagnostics UI reads to show the last init result.
     /// Written in a single place (the ModelContainer factory below) so it
@@ -29,6 +95,8 @@ struct KidHabitTrackerApp: App {
             Achievement.self,
             LevelDefinition.self,
             GrowthRecord.self,
+            PenaltyRecord.self,
+            DiaryEntry.self,
         ])
 
         // Read persisted iCloud sync preference. Defaults to true when the key is absent.
@@ -41,7 +109,7 @@ struct KidHabitTrackerApp: App {
         let cloudKitSkippedReason = "Running on simulator (CloudKit disabled for stability)."
         #else
         let cloudKitMode: ModelConfiguration.CloudKitDatabase = iCloudEnabled ? .automatic : .none
-        let cloudKitSkippedReason: String? = iCloudEnabled ? nil : "iCloud 同步在設定中已被關閉。"
+        let cloudKitSkippedReason: String? = iCloudEnabled ? nil : String(localized: "iCloud 同步在設定中已被關閉。")
         #endif
 
         let primary = ModelConfiguration(
@@ -60,11 +128,11 @@ struct KidHabitTrackerApp: App {
             let modeDescription = String(describing: cloudKitMode)
             let status: String
             if modeDescription.contains("automatic") {
-                status = "CloudKit 已啟用 (.automatic)"
+                status = String(localized: "CloudKit 已啟用 (.automatic)")
             } else if modeDescription.contains("none") {
-                status = "CloudKit 未啟用: \(cloudKitSkippedReason ?? "未知原因")"
+                status = String(localized: "CloudKit 未啟用: \(cloudKitSkippedReason ?? String(localized: "未知原因"))")
             } else {
-                status = "CloudKit 模式: \(modeDescription)"
+                status = String(localized: "CloudKit 模式: \(modeDescription)")
             }
             UserDefaults.standard.set(status, forKey: Self.cloudKitStatusKey)
             UserDefaults.standard.removeObject(forKey: Self.cloudKitInitErrorKey)
@@ -89,7 +157,7 @@ struct KidHabitTrackerApp: App {
             details.append("userInfo: \(nsError.userInfo)")
             let fullError = details.joined(separator: "\n")
             UserDefaults.standard.set(
-                "CloudKit 初始化失敗，已切回本機模式",
+                String(localized: "CloudKit 初始化失敗，已切回本機模式"),
                 forKey: Self.cloudKitStatusKey
             )
             UserDefaults.standard.set(fullError, forKey: Self.cloudKitInitErrorKey)
@@ -149,7 +217,11 @@ struct ContentView: View {
                 ChildTabView()
             }
         }
-        .animation(.easeInOut, value: appState.currentProfile?.id)
+        // 這裡刻意「不」掛 .animation(value: currentProfile?.id)：
+        // 整樹隱式動畫會把剛插入頁面（ChildTabView→TodayView 等）的
+        // 首幀佈局一起動畫化 —— 進度卡等內容從 navbar/tab bar 尚未定位的
+        // 偏下位置「滑上來」，切換身分時整棵樹跟著動畫也造成卡頓。
+        // 移除後切換直接呈現最終佈局（TabView 切 tab 本來就是硬切，一致）。
         .alert("家庭已被刪除", isPresented: $showRemoteDeletedAlert) {
             Button("好", role: .cancel) {}
         } message: {
@@ -226,6 +298,10 @@ struct ContentView: View {
                 // feature so UserProfile.levelName has something to return
                 // from the database instead of the hardcoded fallback.
                 DataSeeder.ensureLevelDefinitions(for: family, in: modelContext)
+                // 1.10: claim stable builtinKeys on pre-1.10 rows (idempotent;
+                // matches by exact original zh-Hant title, leaves renamed /
+                // parent-created rows nil, never bumps updatedAt).
+                DataSeeder.backfillBuiltinKeys(for: family, in: modelContext)
             }
             // S2.1.5: the cold-start notification permission prompt is gone.
             // The system dialog is now requested once, in context, when the
@@ -243,10 +319,58 @@ struct ContentView: View {
                     let value = String(mode.dropFirst("-screenshotRole=".count))
                     if value == "parent", let parent = (family.profiles ?? []).first(where: { $0.role == .parent }) {
                         appState.switchToParent(parent)
-                    } else if value == "child", let child = (family.profiles ?? []).first(where: { $0.role == .child && $0.name == "阿倢" }) {
+                    } else if value == "child", let child = (family.profiles ?? []).first(where: { $0.role == .child && $0.name == DataSeeder.demoElderChildName }) {
                         appState.switchToChild(child)
-                    } else if value == "child_young", let child = (family.profiles ?? []).first(where: { $0.role == .child && $0.name == "沛沛" }) {
+                    } else if value == "child_young", let child = (family.profiles ?? []).first(where: { $0.role == .child && $0.name == DataSeeder.demoYoungerChildName }) {
                         appState.switchToChild(child)
+                    }
+                }
+                // 慶祝動畫驗證鉤子：-screenshotCelebration=… 若未指定角色，
+                // 自動以小孩身分進入（TodayView 端會呈現對應的慶祝動畫）。
+                if args.contains(where: { $0.hasPrefix("-screenshotCelebration=") }),
+                   appState.currentProfile == nil {
+                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    if let child = children.first(where: { $0.name == DataSeeder.demoElderChildName }) ?? children.first {
+                        appState.switchToChild(child)
+                    }
+                }
+                // 語音日記驗證鉤子（1.11，比照 -screenshotAgreement）：
+                //   list    → 阿倢身分進日記 tab（demo 日記時間軸入鏡）
+                //   record  → 日記 tab＋直接呈現錄音頁（展示模式不碰麥克風）
+                //   compose → 日記 tab＋直接呈現完成編輯頁（demo 文字/照片/心情）
+                // record/compose 的畫面切換由 DiaryListView / DiaryCaptureFlowView
+                // 讀同一個引數自行呈現，這裡只負責身分＋tab。
+                if args.contains(where: { $0.hasPrefix("-screenshotDiary=") }),
+                   appState.currentProfile == nil {
+                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    if let child = children.first(where: { $0.name == DataSeeder.demoElderChildName }) ?? children.first {
+                        appState.switchToChild(child)
+                        appState.selectedChildTab = 2   // 日記 tab
+                    }
+                }
+                // 日記備份頁截圖（1.11 匯出批）：-screenshotPush=diaryExport
+                // 需要家長身分＋設定 tab（SettingsView 端讀同引數自行 push）。
+                // 搭配 -screenshotRole=parent 時上面已切好身分，這裡只補 tab。
+                if args.contains("-screenshotPush=diaryExport"), appState.isParentMode {
+                    appState.selectedParentTab = 4
+                }
+                // 約定機制驗證鉤子（1.9，比照 -screenshotCelebration）：
+                //   sheet   → 家長身分進總覽，DashboardView 端自動開約定 sheet
+                //   records → 阿倢身分進「我的」頁（約定記錄區入鏡）
+                //   notice  → 阿倢身分進今天頁（TodayView 端彈全螢幕扣星提示）
+                if let arg = args.first(where: { $0.hasPrefix("-screenshotAgreement=") }),
+                   appState.currentProfile == nil {
+                    let mode = String(arg.dropFirst("-screenshotAgreement=".count))
+                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    if mode == "sheet",
+                       let parent = (family.profiles ?? []).first(where: { $0.role == .parent }) {
+                        appState.switchToParent(parent)
+                    } else if mode == "records" || mode == "notice",
+                              let child = children.first(where: { $0.name == DataSeeder.demoElderChildName }) ?? children.first {
+                        appState.switchToChild(child)
+                        if mode == "records" {
+                            appState.selectedChildTab = 3   // 「我的」頁（1.11 日記 tab 插在 2）
+                        }
                     }
                 }
             }

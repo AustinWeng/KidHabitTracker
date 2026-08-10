@@ -43,7 +43,7 @@ final class RewardRedemption {
     }
 
     var rewardTitle: String {
-        reward?.title ?? rewardTitleSnapshot ?? "未知獎勵"
+        reward?.title ?? rewardTitleSnapshot ?? String(localized: "未知獎勵")
     }
 
     var rewardIcon: String {
@@ -51,6 +51,6 @@ final class RewardRedemption {
     }
 
     var childName: String {
-        redeemedBy?.name ?? "未知"
+        redeemedBy?.name ?? String(localized: "未知")
     }
 }

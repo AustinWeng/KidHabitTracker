@@ -17,23 +17,24 @@ extension Date {
         Calendar.current.component(.weekday, from: self)
     }
 
+    /// Locale-aware "M/d (weekday)" — zh-Hant "7/30（週四）", en "Thu, 7/30",
+    /// ja "7/30(木)". Was a hardcoded zh formatter pre-1.10.
     var shortDateString: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh-Hant_TW")
-        formatter.dateFormat = "M/d (E)"
-        return formatter.string(from: self)
+        formatted(.dateTime.month(.defaultDigits).day().weekday(.abbreviated))
     }
 
+    /// Locale-aware clock time that follows the system 12/24-hour setting
+    /// (was a hardcoded zh "HH:mm" formatter pre-1.10).
     var timeString: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh-Hant_TW")
-        formatter.dateFormat = "HH:mm"
-        return formatter.string(from: self)
+        formatted(date: .omitted, time: .shortened)
     }
 
     var relativeString: String {
-        if isToday { return "今天" }
-        if isYesterday { return "昨天" }
+        // 1.10 smoke-test strings for the String Catalog pipeline — the keys
+        // are the zh-Hant source strings (sourceLanguage: zh-Hant), with
+        // en/ja values in Resources/Localizable.xcstrings.
+        if isToday { return String(localized: "今天") }
+        if isYesterday { return String(localized: "昨天") }
         return shortDateString
     }
 

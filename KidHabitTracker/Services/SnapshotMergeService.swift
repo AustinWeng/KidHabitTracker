@@ -27,6 +27,8 @@ struct MergeResolution {
     var deleteLevelIds: Set<UUID>
     /// Local growth records that lost to a tombstone → hard delete.
     var deleteGrowthRecordIds: Set<UUID>
+    /// Local penalty records that lost to a tombstone → hard delete (1.9 撤銷).
+    var deletePenaltyIds: Set<UUID>
 }
 
 // MARK: - SnapshotMergeService
@@ -114,6 +116,7 @@ struct SnapshotMergeService {
         var deleteProfileIds: Set<UUID> = []
         var deleteLevelIds: Set<UUID> = []
         var deleteGrowthRecordIds: Set<UUID> = []
+        var deletePenaltyIds: Set<UUID> = []
 
         // -- Levels ---------------------------------------------------------
         // v3 snapshots have no level ids; fall back to `order` so two devices
@@ -122,7 +125,9 @@ struct SnapshotMergeService {
         do {
             let pairing = pairEntities(
                 local: local.levelDefinitions, remote: remote.levelDefinitions,
-                idOf: { $0.id }, fallbackKeyOf: { "order:\($0.order)" }
+                idOf: { $0.id },
+                builtinKeyOf: { $0.builtinKey },
+                fallbackKeyOf: { "order:\($0.order)" }
             )
             for (l, r) in pairing.both {
                 let winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
@@ -130,7 +135,11 @@ struct SnapshotMergeService {
                 let snap = FamilySnapshotData.LevelSnap(
                     id: canonicalId, order: winner.order, name: winner.name,
                     requiredStars: winner.requiredStars, iconName: winner.iconName,
-                    updatedAt: winner.updatedAt
+                    updatedAt: winner.updatedAt,
+                    // builtinKey is identity metadata, not user state: adopt
+                    // any non-nil side (remote preferred) instead of LWW, so
+                    // a pre-1.10 device's key-less copy can't strip the key.
+                    builtinKey: r.builtinKey ?? l.builtinKey
                 )
                 if killingTombstone(id: canonicalId, kind: .level, updatedAt: winner.updatedAt) != nil {
                     if let localId = l.id { deleteLevelIds.insert(localId) }
@@ -154,17 +163,20 @@ struct SnapshotMergeService {
         }
 
         // -- Templates -------------------------------------------------------
-        // Fallback alignment by title covers (a) pre-v3 snaps without ids and
-        // (b) two devices that seeded identical built-in templates under
-        // different UUIDs (join-merge would otherwise duplicate 刷牙 etc).
-        // Canonical id prefers the remote side so every device converges on
-        // the cloud's identity.
+        // Alignment beyond ids: builtinKey pairs two seeds of the same
+        // built-in across languages (1.10 — titles diverge once seeding is
+        // localized); the title fallback still covers (a) pre-v3 snaps
+        // without ids and (b) pre-1.10 seeds without keys (join-merge would
+        // otherwise duplicate 刷牙 etc). Canonical id prefers the remote
+        // side so every device converges on the cloud's identity.
         var templateIdRemap: [UUID: UUID] = [:]   // local id → canonical id
         var mergedTemplates: [FamilySnapshotData.TemplateSnap] = []
         do {
             let pairing = pairEntities(
                 local: local.taskTemplates, remote: remote.taskTemplates,
-                idOf: { $0.id }, fallbackKeyOf: { $0.title }
+                idOf: { $0.id },
+                builtinKeyOf: { $0.builtinKey },
+                fallbackKeyOf: { $0.title }
             )
             for (l, r) in pairing.both {
                 let winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
@@ -175,7 +187,9 @@ struct SnapshotMergeService {
                     iconName: winner.iconName, category: winner.category,
                     difficulty: winner.difficulty, pointValue: winner.pointValue,
                     requiresProof: winner.requiresProof, sortOrder: winner.sortOrder,
-                    updatedAt: winner.updatedAt
+                    updatedAt: winner.updatedAt,
+                    // Non-nil wins (see LevelSnap note) — never LWW'd away.
+                    builtinKey: r.builtinKey ?? l.builtinKey
                 )
                 if killingTombstone(id: canonicalId, kind: .template, updatedAt: winner.updatedAt) != nil {
                     if let localId = l.id { deactivateTemplateIds.insert(localId) }
@@ -203,7 +217,9 @@ struct SnapshotMergeService {
         do {
             let pairing = pairEntities(
                 local: local.rewards, remote: remote.rewards,
-                idOf: { $0.id }, fallbackKeyOf: { $0.title }
+                idOf: { $0.id },
+                builtinKeyOf: { $0.builtinKey },
+                fallbackKeyOf: { $0.title }
             )
             for (l, r) in pairing.both {
                 let winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
@@ -213,7 +229,9 @@ struct SnapshotMergeService {
                     id: canonicalId, title: winner.title, iconName: winner.iconName,
                     cost: winner.cost, tier: winner.tier,
                     rewardDescription: winner.rewardDescription, sortOrder: winner.sortOrder,
-                    updatedAt: winner.updatedAt
+                    updatedAt: winner.updatedAt,
+                    // Non-nil wins (see LevelSnap note) — never LWW'd away.
+                    builtinKey: r.builtinKey ?? l.builtinKey
                 )
                 if killingTombstone(id: canonicalId, kind: .reward, updatedAt: winner.updatedAt) != nil {
                     if let localId = l.id { deactivateRewardIds.insert(localId) }
@@ -306,7 +324,9 @@ struct SnapshotMergeService {
         // -- Task instances (statusRank arbitration, never dropped) ----------
         var mergedInstances: [FamilySnapshotData.InstanceSnap] = []
         do {
-            let localInstances = (local.instances ?? []).map { remapInstance($0, assignmentIdRemap: assignmentIdRemap) }
+            let localInstances = (local.instances ?? []).map {
+                remapInstance($0, assignmentIdRemap: assignmentIdRemap, childIdRemap: childIdRemap)
+            }
             let remoteInstances = remote.instances ?? []
             let pairing = pairEntities(
                 local: localInstances, remote: remoteInstances,
@@ -379,6 +399,70 @@ struct SnapshotMergeService {
             }
         }
 
+        // -- Penalties (1.9 約定: rank-first arbitration + tombstones) --------
+        // status is one-way (active → redeemed): higher mergeRank wins even
+        // against a newer updatedAt (same idea as TaskStatus.mergeRank), so
+        // a redeemed record can never fall back to active. Equal rank →
+        // newer updatedAt wins; ties keep local.
+        var mergedPenalties: [FamilySnapshotData.PenaltySnap] = []
+        do {
+            func rank(_ p: FamilySnapshotData.PenaltySnap) -> Int {
+                (PenaltyStatus(rawValue: p.status) ?? .active).mergeRank
+            }
+            let localPenalties = (local.penalties ?? []).map { remapPenalty($0, childIdRemap: childIdRemap) }
+            let pairing = pairEntities(
+                local: localPenalties, remote: remote.penalties ?? [],
+                idOf: { $0.id }, fallbackKeyOf: { _ in nil }
+            )
+            for (l, r) in pairing.both {
+                let winner: FamilySnapshotData.PenaltySnap
+                if rank(l) != rank(r) {
+                    winner = rank(r) > rank(l) ? r : l
+                } else {
+                    winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
+                }
+                if killingTombstone(id: winner.id, kind: .penalty, updatedAt: winner.updatedAt) != nil {
+                    deletePenaltyIds.insert(l.id)
+                } else {
+                    mergedPenalties.append(winner)
+                }
+            }
+            for r in pairing.remoteOnly {
+                if killingTombstone(id: r.id, kind: .penalty, updatedAt: r.updatedAt) != nil { continue }
+                mergedPenalties.append(r)
+            }
+            for l in pairing.localOnly {
+                if killingTombstone(id: l.id, kind: .penalty, updatedAt: l.updatedAt) != nil {
+                    deletePenaltyIds.insert(l.id)
+                    continue
+                }
+                mergedPenalties.append(l)
+                hasLocalOnly = true
+            }
+        }
+
+        // -- Family agreement settings (1.9): dedicated clock, newer wins ----
+        // nil clock (= never touched / pre-1.9 snapshot) loses to any set
+        // value; both nil keeps local's values (which are the defaults).
+        let penaltySettingsWinner: (enabled: Bool?, cap: Int?, clock: Date?)
+        do {
+            let lClock = local.penaltySettingsUpdatedAt
+            let rClock = remote.penaltySettingsUpdatedAt
+            let remoteWins: Bool
+            switch (lClock, rClock) {
+            case (nil, nil):          remoteWins = false
+            case (nil, .some):        remoteWins = true
+            case (.some, nil):        remoteWins = false
+            case let (.some(l), .some(r)): remoteWins = r > l
+            }
+            let source = remoteWins ? remote : local
+            penaltySettingsWinner = (source.penaltyCapEnabled, source.penaltyCap, source.penaltySettingsUpdatedAt)
+            if !remoteWins, lClock != nil, rClock == nil || rClock! < lClock! {
+                // Local carries settings the remote hasn't seen — push back.
+                hasLocalOnly = true
+            }
+        }
+
         // -- Final tombstone list: union − resurrected ------------------------
         let finalTombstones = unionTombstones
             .filter { !resurrectedKeys.contains("\($0.id.uuidString)|\($0.kind)") }
@@ -401,7 +485,11 @@ struct SnapshotMergeService {
             tombstones: finalTombstones,
             instances: mergedInstances,
             redemptions: mergedRedemptions,
-            achievements: mergedAchievements
+            achievements: mergedAchievements,
+            penalties: mergedPenalties,
+            penaltyCapEnabled: penaltySettingsWinner.enabled,
+            penaltyCap: penaltySettingsWinner.cap,
+            penaltySettingsUpdatedAt: penaltySettingsWinner.clock
         )
 
         return MergeResolution(
@@ -412,7 +500,8 @@ struct SnapshotMergeService {
             deactivateAssignmentIds: deactivateAssignmentIds,
             deleteProfileIds: deleteProfileIds,
             deleteLevelIds: deleteLevelIds,
-            deleteGrowthRecordIds: deleteGrowthRecordIds
+            deleteGrowthRecordIds: deleteGrowthRecordIds,
+            deletePenaltyIds: deletePenaltyIds
         )
     }
 
@@ -557,13 +646,31 @@ struct SnapshotMergeService {
     }
 
     private static func remapInstance(
-        _ i: FamilySnapshotData.InstanceSnap, assignmentIdRemap: [UUID: UUID]
+        _ i: FamilySnapshotData.InstanceSnap,
+        assignmentIdRemap: [UUID: UUID],
+        childIdRemap: [UUID: UUID] = [:]
     ) -> FamilySnapshotData.InstanceSnap {
-        guard let aid = i.assignmentId, let mapped = assignmentIdRemap[aid] else { return i }
+        let mappedAssignment = i.assignmentId.map { assignmentIdRemap[$0] ?? $0 }
+        let mappedChild = i.childId.map { childIdRemap[$0] ?? $0 }
+        if mappedAssignment == i.assignmentId && mappedChild == i.childId { return i }
         return FamilySnapshotData.InstanceSnap(
-            id: i.id, assignmentId: mapped, date: i.date, status: i.status,
+            id: i.id, assignmentId: mappedAssignment, date: i.date, status: i.status,
             pointsAwarded: i.pointsAwarded, submittedAt: i.submittedAt,
-            reviewedAt: i.reviewedAt, updatedAt: i.updatedAt
+            reviewedAt: i.reviewedAt, updatedAt: i.updatedAt,
+            isMakeup: i.isMakeup, makeupTitle: i.makeupTitle,
+            makeupPointValue: i.makeupPointValue, childId: mappedChild
+        )
+    }
+
+    private static func remapPenalty(
+        _ p: FamilySnapshotData.PenaltySnap, childIdRemap: [UUID: UUID]
+    ) -> FamilySnapshotData.PenaltySnap {
+        guard let cid = p.childId, let mapped = childIdRemap[cid] else { return p }
+        return FamilySnapshotData.PenaltySnap(
+            id: p.id, childId: mapped, reason: p.reason, stars: p.stars,
+            redeemedStars: p.redeemedStars, makeupInstanceId: p.makeupInstanceId,
+            makeupTitle: p.makeupTitle, status: p.status,
+            createdAt: p.createdAt, updatedAt: p.updatedAt
         )
     }
 
@@ -602,11 +709,13 @@ struct SnapshotMergeService {
         )
     }
 
-    // MARK: Generic two-pass pairing (id first, then fallback key)
+    // MARK: Generic multi-pass pairing (id, then builtinKey, then fallback)
 
     private static func pairEntities<S>(
         local: [S], remote: [S],
-        idOf: (S) -> UUID?, fallbackKeyOf: (S) -> String?
+        idOf: (S) -> UUID?,
+        builtinKeyOf: (S) -> String? = { _ in nil },
+        fallbackKeyOf: (S) -> String?
     ) -> (both: [(local: S, remote: S)], localOnly: [S], remoteOnly: [S]) {
         var localUsed = [Bool](repeating: false, count: local.count)
         var remoteUsed = [Bool](repeating: false, count: remote.count)
@@ -624,25 +733,38 @@ struct SnapshotMergeService {
             both.append((l, remote[ri]))
         }
 
-        // Pass 2: fallback key (title/name/order/template-ref) for the rest —
-        // one-to-one in encounter order.
-        var remoteIndexByKey: [String: [Int]] = [:]
-        for (i, r) in remote.enumerated() where !remoteUsed[i] {
-            if let key = fallbackKeyOf(r) { remoteIndexByKey[key, default: []].append(i) }
-        }
-        for (li, l) in local.enumerated() where !localUsed[li] {
-            guard let key = fallbackKeyOf(l), var queue = remoteIndexByKey[key] else { continue }
-            while let ri = queue.first {
-                queue.removeFirst()
-                if !remoteUsed[ri] {
-                    localUsed[li] = true
-                    remoteUsed[ri] = true
-                    both.append((l, remote[ri]))
-                    break
-                }
+        // One-to-one key pairing in encounter order, shared by passes 2–3.
+        func pairRemaining(byKey keyOf: (S) -> String?) {
+            var remoteIndexByKey: [String: [Int]] = [:]
+            for (i, r) in remote.enumerated() where !remoteUsed[i] {
+                if let key = keyOf(r) { remoteIndexByKey[key, default: []].append(i) }
             }
-            remoteIndexByKey[key] = queue
+            for (li, l) in local.enumerated() where !localUsed[li] {
+                guard let key = keyOf(l), var queue = remoteIndexByKey[key] else { continue }
+                while let ri = queue.first {
+                    queue.removeFirst()
+                    if !remoteUsed[ri] {
+                        localUsed[li] = true
+                        remoteUsed[ri] = true
+                        both.append((l, remote[ri]))
+                        break
+                    }
+                }
+                remoteIndexByKey[key] = queue
+            }
         }
+
+        // Pass 2 (1.10): stable builtinKey — two seeds of the same built-in
+        // align even when their titles differ (localized seeding). Runs as
+        // its OWN pass, not folded into the fallback key: a pre-1.10 side
+        // (nil keys throughout) must still title-match a 1.10 side during
+        // the zh-only transition window — a combined "key ?? title" key
+        // would break exactly that pairing.
+        pairRemaining(byKey: builtinKeyOf)
+
+        // Pass 3: fallback key (title/name/order/template-ref) for the rest —
+        // parent-created items (builtinKey == nil) behave exactly as before.
+        pairRemaining(byKey: fallbackKeyOf)
 
         let localOnly = local.indices.filter { !localUsed[$0] }.map { local[$0] }
         let remoteOnly = remote.indices.filter { !remoteUsed[$0] }.map { remote[$0] }
@@ -693,6 +815,15 @@ extension SnapshotMergeService {
         // (and since S2.1.1 the wire format doesn't even carry it — PIN
         // fields in old v2/v3 snapshots are dropped at decode).
 
+        // 1.9 agreement settings — only when the merged snapshot carries a
+        // decided value (nil = no device ever touched them; keep local
+        // defaults untouched).
+        if let clock = merged.penaltySettingsUpdatedAt {
+            if let enabled = merged.penaltyCapEnabled { family.dailyPenaltyCapEnabled = enabled }
+            if let cap = merged.penaltyCap { family.dailyPenaltyCap = cap }
+            family.penaltySettingsUpdatedAt = clock
+        }
+
         family.setTombstones((merged.tombstones ?? []).map {
             Tombstone(id: $0.id, kind: $0.kind, deletedAt: $0.deletedAt)
         })
@@ -711,6 +842,10 @@ extension SnapshotMergeService {
             for snap in merged.levelDefinitions {
                 let target = localLevels.first(where: { snap.id != nil && $0.id == snap.id })
                     ?? localLevels.first(where: {
+                        !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id)
+                            && $0.builtinKey != nil && $0.builtinKey == snap.builtinKey
+                    })
+                    ?? localLevels.first(where: {
                         !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id) && $0.order == snap.order
                     })
                 let level: LevelDefinition
@@ -719,7 +854,8 @@ extension SnapshotMergeService {
                 } else {
                     level = LevelDefinition(
                         family: family, order: snap.order, name: snap.name,
-                        requiredStars: snap.requiredStars, iconName: snap.iconName
+                        requiredStars: snap.requiredStars, iconName: snap.iconName,
+                        builtinKey: snap.builtinKey
                     )
                     context.insert(level)
                     localLevels.append(level)
@@ -730,6 +866,9 @@ extension SnapshotMergeService {
                 level.name = snap.name
                 level.requiredStars = snap.requiredStars
                 level.iconName = snap.iconName
+                // Non-nil wins: a key-less snap (pre-1.10 device) must not
+                // strip a locally backfilled key.
+                if let key = snap.builtinKey { level.builtinKey = key }
                 level.updatedAt = snap.updatedAt ?? .distantPast
             }
         }
@@ -746,7 +885,13 @@ extension SnapshotMergeService {
             let claimedIds = Set(merged.taskTemplates.compactMap(\.id))
             var claimed = Set<ObjectIdentifier>()
             for snap in merged.taskTemplates {
+                // Claim order mirrors the merge pairing: id, then stable
+                // builtinKey (cross-language), then title (pre-1.10 rows).
                 let target = localTemplates.first(where: { snap.id != nil && $0.id == snap.id })
+                    ?? localTemplates.first(where: {
+                        !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id)
+                            && $0.builtinKey != nil && $0.builtinKey == snap.builtinKey
+                    })
                     ?? localTemplates.first(where: {
                         !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id) && $0.title == snap.title
                     })
@@ -760,7 +905,8 @@ extension SnapshotMergeService {
                         category: TaskCategory(rawValue: snap.category) ?? .chores,
                         difficulty: Difficulty(rawValue: snap.difficulty) ?? .easy,
                         requiresProof: snap.requiresProof,
-                        sortOrder: snap.sortOrder ?? 0
+                        sortOrder: snap.sortOrder ?? 0,
+                        builtinKey: snap.builtinKey
                     )
                     context.insert(template)
                     localTemplates.append(template)
@@ -776,6 +922,9 @@ extension SnapshotMergeService {
                 template.requiresProof = snap.requiresProof
                 template.sortOrder = snap.sortOrder ?? 0
                 template.isActive = true
+                // Non-nil wins: a key-less snap (pre-1.10 device) must not
+                // strip a locally backfilled key.
+                if let key = snap.builtinKey { template.builtinKey = key }
                 template.updatedAt = snap.updatedAt ?? .distantPast
                 templatesById[template.id] = template
             }
@@ -793,7 +942,13 @@ extension SnapshotMergeService {
             let claimedIds = Set(merged.rewards.compactMap(\.id))
             var claimed = Set<ObjectIdentifier>()
             for snap in merged.rewards {
+                // Claim order mirrors the merge pairing: id → builtinKey →
+                // title (see the templates block above).
                 let target = localRewards.first(where: { snap.id != nil && $0.id == snap.id })
+                    ?? localRewards.first(where: {
+                        !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id)
+                            && $0.builtinKey != nil && $0.builtinKey == snap.builtinKey
+                    })
                     ?? localRewards.first(where: {
                         !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id) && $0.title == snap.title
                     })
@@ -805,7 +960,8 @@ extension SnapshotMergeService {
                         family: family, title: snap.title,
                         rewardDescription: snap.rewardDescription, iconName: snap.iconName,
                         cost: snap.cost, tier: RewardTier(rawValue: snap.tier) ?? .small,
-                        sortOrder: snap.sortOrder ?? 0
+                        sortOrder: snap.sortOrder ?? 0,
+                        builtinKey: snap.builtinKey
                     )
                     context.insert(reward)
                     localRewards.append(reward)
@@ -819,12 +975,22 @@ extension SnapshotMergeService {
                 reward.tier = RewardTier(rawValue: snap.tier) ?? .small
                 reward.sortOrder = snap.sortOrder ?? 0
                 reward.isActive = true
+                // Non-nil wins — see the templates block above.
+                if let key = snap.builtinKey { reward.builtinKey = key }
                 reward.updatedAt = snap.updatedAt ?? .distantPast
                 rewardsById[reward.id] = reward
             }
         }
 
         // ---- Children + streaks + assignments --------------------------------
+        // Assignment snaps carry only templateTitle (wire format predates
+        // builtinKey); map the merged snapshot's titles onto keys so the
+        // template-resolution fallbacks below can align by builtinKey when
+        // local titles are in a different language.
+        let mergedTemplateKeyByTitle: [String: String] = Dictionary(
+            merged.taskTemplates.compactMap { snap in snap.builtinKey.map { (snap.title, $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
         var localChildren = (family.profiles ?? []).filter { $0.role == .child }
         for id in resolution.deleteProfileIds {
             if let victim = localChildren.first(where: { $0.id == id }) {
@@ -921,14 +1087,21 @@ extension SnapshotMergeService {
                 let claimedAssignmentIds = Set(snap.assignments.compactMap(\.id))
                 var claimedAssignments = Set<ObjectIdentifier>()
                 for asnSnap in snap.assignments {
+                    // builtinKey of the template this assignment refers to,
+                    // resolved via the merged snapshot's title→key map.
+                    let snapTemplateKey = mergedTemplateKeyByTitle[asnSnap.templateTitle]
                     let templateRef: TaskTemplate? = asnSnap.templateId.flatMap { templatesById[$0] }
-                        ?? localTemplates.first(where: { $0.title == asnSnap.templateTitle && $0.isActive })
+                        ?? localTemplates.first(where: {
+                            $0.isActive && ($0.title == asnSnap.templateTitle
+                                || (snapTemplateKey != nil && $0.builtinKey == snapTemplateKey))
+                        })
                     let targetAssignment = localAssignments.first(where: { asnSnap.id != nil && $0.id == asnSnap.id })
                         ?? localAssignments.first(where: { candidate in
                             guard !claimedAssignments.contains(ObjectIdentifier(candidate)),
                                   !claimedAssignmentIds.contains(candidate.id) else { return false }
                             if let tid = asnSnap.templateId { return candidate.template?.id == tid }
                             return candidate.template?.title == asnSnap.templateTitle
+                                || (snapTemplateKey != nil && candidate.template?.builtinKey == snapTemplateKey)
                         })
                     let assignment: TaskAssignment
                     if let targetAssignment {
@@ -961,6 +1134,12 @@ extension SnapshotMergeService {
             for assignment in assignmentsById.values {
                 for instance in (assignment.instances ?? []) { instancesById[instance.id] = instance }
             }
+            // Standalone makeup instances (1.9) live on the child, not on an
+            // assignment — collect them too so cross-device status updates
+            // hit the existing row instead of being skipped.
+            for child in childrenById.values {
+                for instance in (child.makeupInstances ?? []) { instancesById[instance.id] = instance }
+            }
             for snap in merged.instances ?? [] {
                 if let existing = instancesById[snap.id] {
                     existing.status = TaskStatus(rawValue: snap.status) ?? existing.status
@@ -968,6 +1147,28 @@ extension SnapshotMergeService {
                     existing.submittedAt = snap.submittedAt
                     existing.reviewedAt = snap.reviewedAt
                     existing.updatedAt = snap.updatedAt ?? .distantPast
+                    if snap.isMakeup == true {
+                        if let title = snap.makeupTitle { existing.makeupTitle = title }
+                        if let points = snap.makeupPointValue { existing.makeupPointValue = points }
+                    }
+                } else if snap.isMakeup == true {
+                    // Makeup instance from the other device: anchor on the
+                    // owning child. Unresolvable child → skip; the next sync
+                    // round (after profiles land) picks it up.
+                    guard let cid = snap.childId, let child = childrenById[cid] else { continue }
+                    let instance = TaskInstance(
+                        makeupFor: child,
+                        title: snap.makeupTitle ?? String(localized: "補救任務"),
+                        pointValue: snap.makeupPointValue ?? 0,
+                        date: snap.date
+                    )
+                    instance.id = snap.id
+                    instance.status = TaskStatus(rawValue: snap.status) ?? .pending
+                    instance.pointsAwarded = snap.pointsAwarded
+                    instance.submittedAt = snap.submittedAt
+                    instance.reviewedAt = snap.reviewedAt
+                    instance.updatedAt = snap.updatedAt ?? .distantPast
+                    context.insert(instance)
                 } else {
                     guard let aid = snap.assignmentId, let assignment = assignmentsById[aid] else { continue }
                     let instance = TaskInstance(assignment: assignment, date: snap.date)
@@ -1038,6 +1239,48 @@ extension SnapshotMergeService {
                 achievement.earnedAt = snap.earnedAt
                 context.insert(achievement)
                 childBadgeKeys.insert("\(cid.uuidString)|\(snap.badgeId)")
+            }
+        }
+
+        // ---- Penalty records (1.9 約定) ----------------------------------------
+        do {
+            var penaltiesById: [UUID: PenaltyRecord] = [:]
+            for child in childrenById.values {
+                for record in (child.penaltyRecords ?? []) { penaltiesById[record.id] = record }
+            }
+            // Tombstone victims first (撤銷 on the other device).
+            for pid in resolution.deletePenaltyIds {
+                if let victim = penaltiesById[pid] {
+                    context.delete(victim)
+                    penaltiesById[pid] = nil
+                }
+            }
+            for snap in merged.penalties ?? [] {
+                if let existing = penaltiesById[snap.id] {
+                    existing.reason = snap.reason
+                    existing.stars = snap.stars
+                    existing.redeemedStars = snap.redeemedStars
+                    existing.makeupInstanceId = snap.makeupInstanceId
+                    existing.makeupTitle = snap.makeupTitle ?? existing.makeupTitle
+                    existing.status = snap.status
+                    existing.createdAt = snap.createdAt
+                    existing.updatedAt = snap.updatedAt ?? .distantPast
+                } else {
+                    guard let cid = snap.childId, let child = childrenById[cid] else { continue }
+                    let record = PenaltyRecord(
+                        child: child,
+                        reason: snap.reason,
+                        stars: snap.stars,
+                        makeupInstanceId: snap.makeupInstanceId,
+                        makeupTitle: snap.makeupTitle ?? ""
+                    )
+                    record.id = snap.id
+                    record.redeemedStars = snap.redeemedStars
+                    record.status = snap.status
+                    record.createdAt = snap.createdAt
+                    record.updatedAt = snap.updatedAt ?? .distantPast
+                    context.insert(record)
+                }
             }
         }
 

@@ -35,6 +35,10 @@ struct SettingsView: View {
     static let privacyPolicyURL = URL(string: "https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0")!
 
     @Environment(AppState.self) private var appState
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
@@ -42,6 +46,11 @@ struct SettingsView: View {
     @State private var activeSheet: ActiveSheet?
     @State private var showDeleteConfirm = false
     @State private var childToDelete: UserProfile?
+    /// Drives the 已封存 push (replaces the plain NavigationLink row so the
+    /// row itself can be a doodle card).
+    @State private var showArchivedItems = false
+    /// 1.11 匯出批：日記備份頁的 push（同 showArchivedItems 的 state-driven hop）。
+    @State private var showDiaryExport = false
     @State private var notificationsEnabled = false
     // Persisted (S2.2.5) so the picker reflects the actually-scheduled time
     // across launches, and so the one-day suppression can restore the
@@ -124,7 +133,7 @@ struct SettingsView: View {
                 isPresented: $showExporter,
                 document: exportData.map { FamilyExportDocument(data: $0) },
                 contentType: .json,
-                defaultFilename: "點點任務匯出"
+                defaultFilename: String(localized: "點點任務匯出")
             ) { _ in
                 exportData = nil
             }
@@ -137,7 +146,7 @@ struct SettingsView: View {
                 case .success(let urls):
                     if let url = urls.first { importFamilyData(from: url) }
                 case .failure(let error):
-                    importError = "無法開啟檔案：\(error.localizedDescription)"
+                    importError = String(localized: "無法開啟檔案：\(error.localizedDescription)")
                 }
             }
             .alert("確認匯入", isPresented: $showImportConfirm) {
@@ -199,7 +208,7 @@ struct SettingsView: View {
                 Button("重試") { runCloudDeletionThenLocal() }
                 Button("仍要刪除本機", role: .destructive) { deleteLocalData() }
             } message: {
-                Text("無法刪除雲端上的家庭資料（\(syncService.syncError ?? "網路或 iCloud 暫時無法連線")）。你可以重試，或先刪除本機資料——但雲端副本會保留，直到之後成功刪除為止。")
+                Text("無法刪除雲端上的家庭資料（\(syncService.syncError ?? String(localized: "網路或 iCloud 暫時無法連線"))）。你可以重試，或先刪除本機資料——但雲端副本會保留，直到之後成功刪除為止。")
             }
             .alert("儲存失敗", isPresented: saveErrorAlertBinding) {
                 Button("重試") {
@@ -218,6 +227,7 @@ struct SettingsView: View {
 
     /// Layer 1: the settings list itself + navigation chrome + sheet host.
     private var listWithSheet: some View {
+        ScrollViewReader { scrollProxy in
         List {
             appearanceSection
             pinSection
@@ -230,17 +240,72 @@ struct SettingsView: View {
             dataSection
             aboutSection
         }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background { DoodlePaperBackground() }
         .navigationTitle("設定")
+        .navigationBarTitleDisplayMode(.inline)
+        .parentToolbarBackground()
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button {
+                DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
                     appState.selectedParentTab = 0
-                } label: {
-                    Image(systemName: "house.fill")
-                        .foregroundStyle(.secondary)
+                }
+            }
+            ToolbarItem(placement: .principal) {
+                Text("設定")
+                    .parentFont(.doodleTitle(20))
+                    .parentInk()
+            }
+        }
+        .parentTint()
+        // S2.2.3 push destination (was a bare NavigationLink row; the doodle
+        // card row keeps the same push behaviour via this state-driven hop).
+        .navigationDestination(isPresented: $showArchivedItems) {
+            ArchivedItemsView()
+        }
+        // 1.11 匯出批：日記備份頁。
+        .navigationDestination(isPresented: $showDiaryExport) {
+            DiaryExportView()
+        }
+        #if DEBUG
+        // Same hook family as DashboardView: "-screenshotScroll=bottom"
+        // scrolls to the last settings card so simulator captures can verify
+        // the lower half (simctl can screenshot but not scroll); "=sync"
+        // centers the iCloud card (middle third). "-screenshotPush=archived"
+        // / "=fonts" land on the archive page / fonts-license sheet, because
+        // simctl can screenshot but not tap.
+        .onAppear {
+            let args = ProcessInfo.processInfo.arguments
+            guard args.contains("-screenshotMode") else { return }
+            if args.contains("-screenshotScroll=bottom") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    scrollProxy.scrollTo("settingsBottom", anchor: .bottom)
+                }
+            }
+            if args.contains("-screenshotScroll=sync") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    scrollProxy.scrollTo("settingsSync", anchor: .center)
+                }
+            }
+            if args.contains("-screenshotPush=archived") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    showArchivedItems = true
+                }
+            }
+            // 1.11 匯出批：日記備份頁截圖（simctl 可截圖但不能點）。
+            if args.contains("-screenshotPush=diaryExport") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    showDiaryExport = true
+                }
+            }
+            if args.contains("-screenshotPush=fonts") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    activeSheet = .fontsLicense
                 }
             }
         }
+        #endif
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .changePIN:
@@ -278,6 +343,7 @@ struct SettingsView: View {
                 }
             }
         }
+        }
     }
 
     /// Hoisted out of `body` — the inline closure pushed the modifier chain
@@ -308,33 +374,50 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Appearance Section (doodle theme palette)
+    // MARK: - Appearance Section (doodle theme palette + parent UI style)
 
     private var appearanceSection: some View {
-        Section("外觀") {
+        Section {
+            // The switchers already carry their own doodle card; the
+            // list-row treatment just floats them on the ruled paper.
+            // (In classic mode both fall back to plain grouped rows.)
             DoodlePaletteSwitcher()
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .listRowBackground(Color.clear)
+                .doodleListRow()
+            ParentStyleSwitcher()
+                .doodleListRow()
+        } header: {
+            DoodleSectionHeader(text: String(localized: "外觀"))
         }
     }
 
     // MARK: - PIN Section
 
     private var pinSection: some View {
-        Section("家長 PIN 碼") {
+        Section {
             Button {
                 activeSheet = .changePIN
             } label: {
-                HStack {
-                    Label("變更 PIN 碼", systemImage: "lock.rotation")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
+                DoodleSettingsRow(
+                    icon: "lock.rotation",
+                    iconFill: theme.purple.opacity(0.55),
+                    title: String(localized: "變更 PIN 碼")
+                ) {
+                    rowChevron
                 }
+                .contentShape(Rectangle())
             }
-            .tint(.primary)
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+        } header: {
+            DoodleSectionHeader(text: String(localized: "家長 PIN 碼"))
         }
+    }
+
+    /// Soft trailing chevron for tappable settings rows.
+    private var rowChevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.caption.weight(.bold))
+            .parentInkSoft(0.7)
     }
 
     // MARK: - Children Section
@@ -355,24 +438,28 @@ struct SettingsView: View {
     }
 
     private var childrenSection: some View {
-        Section("小孩管理") {
-            ForEach(children, id: \.id) { child in
-                HStack {
+        Section {
+            ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
+                HStack(spacing: 12) {
                     childAvatarThumb(child)
-                        .frame(width: 30, height: 30)
-                    VStack(alignment: .leading) {
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(parentStyle == .classic ? ParentClassicColors.fieldFill : .white))
+                        .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(child.name)
-                            .font(.body)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
                         Text("\(child.levelName) · \(child.currentStars) 星")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
                     }
                     Spacer()
                     Button {
                         activeSheet = .editChild(child)
                     } label: {
                         Image(systemName: "pencil.circle")
-                            .foregroundStyle(Color.appPrimary)
+                            .font(.title3)
+                            .parentInkSoft()
                     }
                     .buttonStyle(.plain)
 
@@ -382,21 +469,33 @@ struct SettingsView: View {
                             showDeleteConfirm = true
                         } label: {
                             Image(systemName: "trash.circle")
+                                .font(.title3)
                                 .foregroundStyle(Color.appDanger)
                         }
                         .buttonStyle(.plain)
                     }
                 }
+                .settingsCardRow(background: index.isMultiple(of: 2) ? theme.paper : theme.cream)
             }
 
             if children.count < 4 {
                 Button {
                     activeSheet = .addChild
                 } label: {
-                    Label("新增小孩", systemImage: "plus.circle.fill")
-                        .foregroundStyle(Color.appPrimary)
+                    DoodleSettingsRow(
+                        icon: "plus",
+                        iconFill: theme.gold,
+                        title: String(localized: "新增小孩")
+                    ) {
+                        EmptyView()
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .settingsCardRow(background: theme.paper)
             }
+        } header: {
+            DoodleSectionHeader(text: String(localized: "小孩管理"))
         }
     }
 
@@ -408,131 +507,170 @@ struct SettingsView: View {
 
     private var levelSection: some View {
         Section {
-            ForEach(sortedLevels, id: \.id) { level in
+            ForEach(Array(sortedLevels.enumerated()), id: \.element.id) { index, level in
                 Button {
                     activeSheet = .editLevel(level)
                 } label: {
-                    HStack {
-                        Image(systemName: level.iconName)
-                            .foregroundStyle(Color.appSuccess)
-                            .frame(width: 30)
-                        VStack(alignment: .leading) {
-                            Text(level.name)
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                            Text("\(level.requiredStars) 星升級")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
+                    DoodleSettingsRow(
+                        icon: level.iconName,
+                        iconFill: theme.lime.opacity(0.6),
+                        title: level.name,
+                        subtitle: String(localized: "\(level.requiredStars) 星升級")
+                    ) {
                         Image(systemName: "pencil.circle")
-                            .foregroundStyle(Color.appPrimary)
+                            .font(.title3)
+                            .parentInkSoft()
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .settingsCardRow(background: index.isMultiple(of: 2) ? theme.paper : theme.cream)
             }
         } header: {
-            Text("成長等級")
+            DoodleSectionHeader(text: String(localized: "成長等級"))
         } footer: {
-            Text("調整小孩成長樹等級的名稱和升級所需累積星數。")
-                .font(.caption)
+            DoodleSectionFooter(text: String(localized: "調整小孩成長樹等級的名稱和升級所需累積星數。"))
         }
     }
 
     // MARK: - Parent / Sharing Section
 
     private var parentSection: some View {
-        Section("家長帳號共享") {
-            // Family code — display and copy
-            HStack {
-                Label("家庭代碼", systemImage: "person.2.fill")
-                Spacer()
-                if familyCode.isEmpty {
-                    Text("生成中…")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text(familyCode)
-                        .font(.system(.body, design: .monospaced))
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Color.appPrimary)
-                    Button {
-                        UIPasteboard.general.string = familyCode
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .foregroundStyle(Color.appPrimary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+        Section {
+            familyCodeRow
+            inviteAndJoinRows
+            syncStatusCard
+            parentRows
+        } header: {
+            DoodleSectionHeader(text: String(localized: "家長帳號共享"))
+        } footer: {
+            DoodleSectionFooter(text: String(localized: "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可即時同步家庭資料。兩台裝置使用相同代碼後，任何資料變更都會自動推送。"))
+        }
+    }
 
-            // Invite via share sheet
-            if !familyCode.isEmpty {
-                ShareLink(
-                    item: "使用點點任務 App 加入我們的家庭！代碼：\(familyCode)",
-                    subject: Text("點點任務家庭邀請")
+    /// Family code — display and copy.
+    private var familyCodeRow: some View {
+        DoodleSettingsRow(
+            icon: "person.2.fill",
+            iconFill: theme.blue.opacity(0.55),
+            title: String(localized: "家庭代碼")
+        ) {
+            if familyCode.isEmpty {
+                Text("生成中…")
+                    .parentFont(.doodleBody(14))
+                    .parentInkSoft()
+            } else {
+                Text(familyCode)
+                    .font(.system(.subheadline, design: .monospaced))
+                    .fontWeight(.semibold)
+                    .parentInk()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Button {
+                    UIPasteboard.general.string = familyCode
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.subheadline.weight(.semibold))
+                        .parentInkSoft()
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .settingsCardRow(background: theme.cream)
+    }
+
+    @ViewBuilder
+    private var inviteAndJoinRows: some View {
+        // Invite via share sheet
+        if !familyCode.isEmpty {
+            ShareLink(
+                item: String(localized: "使用點點任務 App 加入我們的家庭！代碼：\(familyCode)"),
+                subject: Text("點點任務家庭邀請")
+            ) {
+                DoodleSettingsRow(
+                    icon: "square.and.arrow.up",
+                    iconFill: theme.blue.opacity(0.55),
+                    title: String(localized: "邀請另一位家長")
                 ) {
-                    Label("邀請另一位家長", systemImage: "square.and.arrow.up")
+                    rowChevron
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+        }
 
-            // Join a different family
-            Button {
-                showJoinAlert = true
-            } label: {
-                Label("加入其他家庭代碼", systemImage: "link.badge.plus")
+        // Join a different family
+        Button {
+            showJoinAlert = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "link.badge.plus",
+                iconFill: theme.blue.opacity(0.55),
+                title: String(localized: "加入其他家庭代碼")
+            ) {
+                rowChevron
             }
-            .disabled(syncService.isSyncing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(syncService.isSyncing)
+        .settingsCardRow(background: theme.paper)
+    }
 
-            // Public-DB sync status
-            HStack {
-                Label(
-                    syncService.isSyncing ? "同步中…" : "雲端共享",
-                    systemImage: syncService.isSyncing ? "icloud.fill" : "checkmark.icloud"
-                )
-                .foregroundStyle(syncService.syncError != nil ? Color.appDanger : .primary)
-                Spacer()
+    /// Public-DB sync status (+ error / needs-upgrade notes on the same card).
+    private var syncStatusCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DoodleSettingsRow(
+                icon: syncService.isSyncing ? "icloud.fill" : "checkmark.icloud",
+                iconFill: syncService.syncError != nil
+                    ? theme.red.opacity(0.7)
+                    : theme.green.opacity(0.6),
+                title: syncService.isSyncing ? String(localized: "同步中…") : String(localized: "雲端共享")
+            ) {
                 if syncService.isSyncing {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.small).tint(theme.inkSoft)
                 } else if let t = syncService.lastSyncTime {
                     Text(t.formatted(date: .omitted, time: .shortened))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft()
                 }
             }
 
             if let err = syncService.syncError {
                 Text(err)
-                    .font(.caption)
+                    .parentFont(.doodleBody(12))
                     .foregroundStyle(Color.appDanger)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if syncService.syncBlockedNeedsUpgrade {
                 Label("另一台裝置使用較新版本的點點任務，請先更新 App 才能繼續同步。", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
-                    .font(.caption)
+                    .parentFont(.doodleBody(12))
                     .foregroundStyle(Color.appDanger)
             }
+        }
+        .settingsCardRow(background: theme.cream)
+    }
 
-            // Parents list (editable)
-            ForEach(parents, id: \.id) { parent in
-                HStack {
-                    Image(systemName: "person.fill")
-                        .foregroundStyle(Color.appPrimary)
-                        .frame(width: 30)
-                    Text(parent.name)
-                    Spacer()
-                    Button {
-                        activeSheet = .editParent(parent)
-                    } label: {
-                        Image(systemName: "pencil.circle")
-                            .foregroundStyle(Color.appPrimary)
-                    }
-                    .buttonStyle(.plain)
+    /// Parents list (editable).
+    private var parentRows: some View {
+        ForEach(parents, id: \.id) { parent in
+            DoodleSettingsRow(
+                icon: "person.fill",
+                iconFill: theme.orange.opacity(0.55),
+                title: parent.name
+            ) {
+                Button {
+                    activeSheet = .editParent(parent)
+                } label: {
+                    Image(systemName: "pencil.circle")
+                        .font(.title3)
+                        .parentInkSoft()
                 }
+                .buttonStyle(.plain)
             }
-
-            Text("將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可即時同步家庭資料。兩台裝置使用相同代碼後，任何資料變更都會自動推送。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .settingsCardRow(background: theme.paper)
         }
     }
 
@@ -541,66 +679,136 @@ struct SettingsView: View {
     private var rewardSettingsSection: some View {
         Section {
             if let family {
-                Toggle(isOn: Binding(
-                    get: { family.dailyCompletionBonusEnabled },
-                    set: { family.dailyCompletionBonusEnabled = $0 }
-                )) {
-                    Label("每日完成獎勵", systemImage: "checkmark.seal.fill")
-                }
-                .onChange(of: family.dailyCompletionBonusEnabled) { _, newValue in
-                    // Revoke or restore today's bonus for every child so
-                    // currentStars is immediately correct in all child views.
-                    for child in children {
-                        PointsService.revokeOrAdjustTodayBonus(for: child, family: family)
-                    }
-                    if newValue {
-                        // Feature just re-enabled: proactively award the bonus
-                        // to any child who completed all tasks today but hadn't
-                        // received it yet (e.g., feature was off at approval time).
-                        for child in children {
-                            _ = PointsService.checkDailyBonus(for: child, family: family)
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(isOn: Binding(
+                        get: { family.dailyCompletionBonusEnabled },
+                        set: { family.dailyCompletionBonusEnabled = $0 }
+                    )) {
+                        DoodleSettingsRow(
+                            icon: "checkmark.seal.fill",
+                            iconFill: theme.gold.opacity(0.7),
+                            title: String(localized: "每日完成獎勵")
+                        ) {
+                            EmptyView()
                         }
                     }
-                    try? modelContext.save()
-                    syncService.sync(family: family, profiles: allProfiles, context: modelContext)
-                }
-
-                if family.dailyCompletionBonusEnabled {
-                    Stepper(value: Binding(
-                        get: { family.dailyCompletionBonusStars },
-                        set: { family.dailyCompletionBonusStars = $0 }
-                    ), in: 1...5) {
-                        HStack {
-                            Text("額外獎勵星數")
-                            Spacer()
-                            HStack(spacing: 2) {
-                                ForEach(0..<family.dailyCompletionBonusStars, id: \.self) { _ in
-                                    Image(systemName: "star.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(Color.starGold)
-                                }
-                            }
-                        }
-                    }
-                    .onChange(of: family.dailyCompletionBonusStars) { _, _ in
-                        // Adjust today's bonus amount for every child.
+                    .tint(theme.primary)
+                    .onChange(of: family.dailyCompletionBonusEnabled) { _, newValue in
+                        // Revoke or restore today's bonus for every child so
+                        // currentStars is immediately correct in all child views.
                         for child in children {
                             PointsService.revokeOrAdjustTodayBonus(for: child, family: family)
+                        }
+                        if newValue {
+                            // Feature just re-enabled: proactively award the bonus
+                            // to any child who completed all tasks today but hadn't
+                            // received it yet (e.g., feature was off at approval time).
+                            for child in children {
+                                _ = PointsService.checkDailyBonus(for: child, family: family)
+                            }
                         }
                         try? modelContext.save()
                         syncService.sync(family: family, profiles: allProfiles, context: modelContext)
                     }
+
+                    if family.dailyCompletionBonusEnabled {
+                        DoodleDashedLine()
+                        Stepper(value: Binding(
+                            get: { family.dailyCompletionBonusStars },
+                            set: { family.dailyCompletionBonusStars = $0 }
+                        ), in: 1...5) {
+                            HStack {
+                                Text("額外獎勵星數")
+                                    .parentFont(.doodleHandwrite(15))
+                                    .parentInk()
+                                Spacer()
+                                HStack(spacing: 2) {
+                                    ForEach(0..<family.dailyCompletionBonusStars, id: \.self) { _ in
+                                        Image(systemName: "star.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(theme.gold)
+                                    }
+                                }
+                            }
+                        }
+                        .onChange(of: family.dailyCompletionBonusStars) { _, _ in
+                            // Adjust today's bonus amount for every child.
+                            for child in children {
+                                PointsService.revokeOrAdjustTodayBonus(for: child, family: family)
+                            }
+                            try? modelContext.save()
+                            syncService.sync(family: family, profiles: allProfiles, context: modelContext)
+                        }
+                    }
                 }
+                .settingsCardRow(background: theme.paper)
+
+                // 1.9 約定機制：每日扣星上限（比照每日完成獎勵的 UI 模式）
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(isOn: Binding(
+                        get: { family.dailyPenaltyCapEnabled },
+                        set: {
+                            family.dailyPenaltyCapEnabled = $0
+                            family.penaltySettingsUpdatedAt = Date()
+                        }
+                    )) {
+                        DoodleSettingsRow(
+                            icon: "hand.raised.fill",
+                            iconFill: theme.orange.opacity(0.6),
+                            title: String(localized: "每日扣星上限")
+                        ) {
+                            EmptyView()
+                        }
+                    }
+                    .tint(theme.primary)
+                    .onChange(of: family.dailyPenaltyCapEnabled) { _, _ in
+                        try? modelContext.save()
+                        syncService.sync(family: family, profiles: allProfiles, context: modelContext)
+                    }
+
+                    if family.dailyPenaltyCapEnabled {
+                        DoodleDashedLine()
+                        Stepper(value: Binding(
+                            get: { family.dailyPenaltyCap },
+                            set: {
+                                family.dailyPenaltyCap = $0
+                                family.penaltySettingsUpdatedAt = Date()
+                            }
+                        ), in: 1...10) {
+                            HStack {
+                                Text("每天最多扣")
+                                    .parentFont(.doodleHandwrite(15))
+                                    .parentInk()
+                                Spacer()
+                                HStack(spacing: 3) {
+                                    Text("\(family.dailyPenaltyCap)")
+                                        .parentFont(.doodleHandwrite(16))
+                                        .parentInk()
+                                    Image(systemName: "star.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(theme.gold)
+                                }
+                            }
+                        }
+                        .onChange(of: family.dailyPenaltyCap) { _, _ in
+                            try? modelContext.save()
+                            syncService.sync(family: family, profiles: allProfiles, context: modelContext)
+                        }
+                    }
+                }
+                .settingsCardRow(background: theme.paper)
             }
         } header: {
-            Text("獎勵設定")
+            DoodleSectionHeader(text: String(localized: "獎勵設定"))
         } footer: {
             if let family {
-                if family.dailyCompletionBonusEnabled {
-                    Text("小孩完成當日所有任務後，額外獲得 \(family.dailyCompletionBonusStars) 顆星。")
-                } else {
-                    Text("開啟後，小孩完成當日所有任務可獲得額外星星獎勵。")
-                }
+                let bonusText = family.dailyCompletionBonusEnabled
+                    ? String(localized: "小孩完成當日所有任務後，額外獲得 \(family.dailyCompletionBonusStars) 顆星。")
+                    : String(localized: "開啟後，小孩完成當日所有任務可獲得額外星星獎勵。")
+                let capText = family.dailyPenaltyCapEnabled
+                    ? String(localized: "約定扣星每天全家最多 \(family.dailyPenaltyCap) 顆；達上限後仍可記錄約定與指派補救任務。")
+                    : String(localized: "每日扣星上限已關閉——約定扣星不設每日總量限制。")
+                DoodleSectionFooter(text: bonusText + "\n" + capText)
             }
         }
     }
@@ -613,164 +821,200 @@ struct SettingsView: View {
     }
 
     private var notificationSection: some View {
-        Section("通知設定") {
-            Toggle(isOn: $notificationsEnabled) {
-                Label("每日任務提醒", systemImage: "bell.fill")
-            }
-            .onChange(of: notificationsEnabled) { _, newValue in
-                if newValue {
-                    NotificationService.requestPermission()
-                    NotificationService.scheduleDailyReminder(
-                        hour: reminderHour, minute: reminderMinute,
-                        childNames: reminderChildNames
-                    )
-                } else {
-                    NotificationService.cancelAllNotifications()
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: $notificationsEnabled) {
+                    DoodleSettingsRow(
+                        icon: "bell.fill",
+                        iconFill: theme.yellow.opacity(0.7),
+                        title: String(localized: "每日任務提醒")
+                    ) {
+                        EmptyView()
+                    }
                 }
-            }
+                .tint(theme.primary)
+                .onChange(of: notificationsEnabled) { _, newValue in
+                    if newValue {
+                        NotificationService.requestPermission()
+                        NotificationService.scheduleDailyReminder(
+                            hour: reminderHour, minute: reminderMinute,
+                            childNames: reminderChildNames
+                        )
+                    } else {
+                        NotificationService.cancelAllNotifications()
+                    }
+                }
 
-            if notificationsEnabled {
-                HStack {
-                    Label("提醒時間", systemImage: "clock.fill")
-                    Spacer()
-                    Picker("小時", selection: $reminderHour) {
-                        ForEach(6..<22, id: \.self) { h in
-                            Text(String(format: "%02d", h)).tag(h)
+                if notificationsEnabled {
+                    DoodleDashedLine()
+                    HStack {
+                        Text("提醒時間")
+                            .parentFont(.doodleHandwrite(15))
+                            .parentInk()
+                        Spacer()
+                        Picker("小時", selection: $reminderHour) {
+                            ForEach(6..<22, id: \.self) { h in
+                                Text(String(format: "%02d", h)).tag(h)
+                            }
                         }
-                    }
-                    .pickerStyle(.menu)
-                    Text(":")
-                    Picker("分鐘", selection: $reminderMinute) {
-                        ForEach([0, 15, 30, 45], id: \.self) { m in
-                            Text(String(format: "%02d", m)).tag(m)
+                        .pickerStyle(.menu)
+                        .tint(theme.inkSoft)
+                        Text(":")
+                            .parentFont(.doodleHandwrite(15))
+                            .parentInkSoft()
+                        Picker("分鐘", selection: $reminderMinute) {
+                            ForEach([0, 15, 30, 45], id: \.self) { m in
+                                Text(String(format: "%02d", m)).tag(m)
+                            }
                         }
+                        .pickerStyle(.menu)
+                        .tint(theme.inkSoft)
                     }
-                    .pickerStyle(.menu)
-                }
-                .onChange(of: reminderHour) { _, _ in
-                    NotificationService.scheduleDailyReminder(
-                        hour: reminderHour, minute: reminderMinute,
-                        childNames: reminderChildNames
-                    )
-                }
-                .onChange(of: reminderMinute) { _, _ in
-                    NotificationService.scheduleDailyReminder(
-                        hour: reminderHour, minute: reminderMinute,
-                        childNames: reminderChildNames
-                    )
+                    .onChange(of: reminderHour) { _, _ in
+                        NotificationService.scheduleDailyReminder(
+                            hour: reminderHour, minute: reminderMinute,
+                            childNames: reminderChildNames
+                        )
+                    }
+                    .onChange(of: reminderMinute) { _, _ in
+                        NotificationService.scheduleDailyReminder(
+                            hour: reminderHour, minute: reminderMinute,
+                            childNames: reminderChildNames
+                        )
+                    }
                 }
             }
+            .settingsCardRow(background: theme.paper)
+        } header: {
+            DoodleSectionHeader(text: String(localized: "通知設定"))
         }
     }
 
     // MARK: - Sync Section
 
     private var syncSection: some View {
-        Section("iCloud 同步") {
-            Toggle(isOn: $iCloudSyncEnabled) {
-                Label("啟用 iCloud 同步", systemImage: "icloud.fill")
-            }
-            .onChange(of: iCloudSyncEnabled) { _, _ in
-                showICloudRestartAlert = true
-            }
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: $iCloudSyncEnabled) {
+                    DoodleSettingsRow(
+                        icon: "icloud.fill",
+                        iconFill: theme.blue.opacity(0.55),
+                        title: String(localized: "啟用 iCloud 同步")
+                    ) {
+                        EmptyView()
+                    }
+                }
+                .tint(theme.primary)
+                .onChange(of: iCloudSyncEnabled) { _, _ in
+                    showICloudRestartAlert = true
+                }
 
-            HStack {
-                Label("iCloud 帳號狀態", systemImage: "person.icloud.fill")
-                Spacer()
-                if iCloudAvailable {
-                    Text("已登入")
-                        .font(.subheadline)
-                        .foregroundStyle(.green)
-                } else {
-                    Text("未登入")
-                        .font(.subheadline)
-                        .foregroundStyle(.orange)
+                DoodleDashedLine()
+
+                HStack {
+                    Text("iCloud 帳號狀態")
+                        .parentFont(.doodleHandwrite(15))
+                        .parentInk()
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(iCloudAvailable ? theme.green : theme.orange)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 1.5))
+                        Text(iCloudAvailable ? String(localized: "已登入") : String(localized: "未登入"))
+                            .parentFont(.doodleBody(14))
+                            .parentInkSoft()
+                    }
                 }
             }
+            .settingsCardRow(background: theme.paper)
+            .id("settingsSync")
 
             Button {
                 runSyncCheck()
             } label: {
-                HStack {
-                    Label(
-                        isCheckingSync ? "檢查中…" : "立即同步並檢查狀態",
-                        systemImage: "arrow.triangle.2.circlepath.icloud"
-                    )
-                    Spacer()
+                DoodleSettingsRow(
+                    icon: "arrow.triangle.2.circlepath.icloud",
+                    iconFill: theme.blue.opacity(0.55),
+                    title: isCheckingSync ? String(localized: "檢查中…") : String(localized: "立即同步並檢查狀態")
+                ) {
                     if isCheckingSync {
-                        ProgressView().controlSize(.small)
+                        ProgressView().controlSize(.small).tint(theme.inkSoft)
+                    } else {
+                        rowChevron
                     }
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .disabled(isCheckingSync || !iCloudSyncEnabled)
+            .settingsCardRow(background: theme.paper)
 
-            if let lastSyncCheck {
-                HStack {
-                    Text("上次檢查")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(lastSyncCheck.formatted(date: .abbreviated, time: .shortened))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if let diag = syncDiagnostics {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Image(systemName: diag.zoneExists ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(diag.zoneExists ? Color.appSuccess : Color.appSecondary)
-                        Text(diag.summary)
-                            .font(.subheadline)
-                            .fontWeight(.medium)
-                    }
-                    if let hint = diag.hint {
-                        Text(hint)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-
-            // Local-store diagnostics (S2.2.1): shown unconditionally — the
-            // Dashboard fallback banner deep-links here, so the reason must
-            // be visible without first tapping "立即同步並檢查狀態".
-            storeDiagnosticsBlock
-
-            Text(iCloudSyncEnabled
-                 ? "資料會自動透過 iCloud 在你的所有裝置間同步。停用後需重啟 App 才能生效。"
-                 : "iCloud 同步已停用，資料僅儲存於本機。重新啟用後需重啟 App 才能生效。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            syncDiagnosticsCard
+        } header: {
+            DoodleSectionHeader(text: String(localized: "iCloud 同步"))
+        } footer: {
+            DoodleSectionFooter(text: iCloudSyncEnabled
+                 ? String(localized: "資料會自動透過 iCloud 在你的所有裝置間同步。停用後需重啟 App 才能生效。")
+                 : String(localized: "iCloud 同步已停用，資料僅儲存於本機。重新啟用後需重啟 App 才能生效。"))
         }
     }
 
-    /// ModelContainer init status + error, straight from the UserDefaults
-    /// keys the container factory writes. Hoisted out of `syncSection` (and
-    /// kept as a small standalone view) for type-checker friendliness.
+    /// Sync diagnostics card: last-check time, zone diagnostics and the
+    /// local-store status share one cream card. The store block (S2.2.1)
+    /// stays visible without tapping 立即同步 — the Dashboard fallback
+    /// banner deep-links here expecting the reason to already be on screen.
     @ViewBuilder
-    private var storeDiagnosticsBlock: some View {
+    private var syncDiagnosticsCard: some View {
         let storeStatus = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitStatusKey)
         let initError = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitInitErrorKey)
-        if storeStatus != nil || initError != nil {
-            VStack(alignment: .leading, spacing: 4) {
+        if lastSyncCheck != nil || syncDiagnostics != nil || storeStatus != nil || initError != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                if let lastSyncCheck {
+                    HStack {
+                        Text("上次檢查")
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
+                        Spacer()
+                        Text(lastSyncCheck.formatted(date: .abbreviated, time: .shortened))
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
+                    }
+                }
+
+                if let diag = syncDiagnostics {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: diag.zoneExists ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .foregroundStyle(diag.zoneExists ? Color.appSuccess : Color.appSecondary)
+                            Text(diag.summary)
+                                .parentFont(.doodleHandwrite(15))
+                                .parentInk()
+                        }
+                        if let hint = diag.hint {
+                            Text(hint)
+                                .parentFont(.doodleBody(12))
+                                .parentInkSoft()
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+
+                // Local-store diagnostics (S2.2.1): shown unconditionally.
                 if let storeStatus {
                     Text("本機儲存：\(storeStatus)")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .parentFont(.doodleBody(11))
+                        .parentInkSoft(0.8)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let initError {
                     Text("錯誤詳情：\(initError)")
-                        .font(.caption2)
+                        .parentFont(.doodleBody(11))
                         .foregroundStyle(Color.appDanger)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.vertical, 2)
+            .settingsCardRow(background: theme.cream)
         }
     }
 
@@ -800,99 +1044,177 @@ struct SettingsView: View {
     // MARK: - Data Section
 
     private var dataSection: some View {
-        Section("資料管理") {
+        Section {
             Button {
                 exportFamilyData()
             } label: {
-                Label("匯出家庭資料", systemImage: "square.and.arrow.up")
+                DoodleSettingsRow(
+                    icon: "square.and.arrow.up",
+                    iconFill: theme.green.opacity(0.6),
+                    title: String(localized: "匯出家庭資料")
+                ) {
+                    rowChevron
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
 
             Button {
                 showImporter = true
             } label: {
-                Label("匯入家庭資料", systemImage: "square.and.arrow.down")
+                DoodleSettingsRow(
+                    icon: "square.and.arrow.down",
+                    iconFill: theme.green.opacity(0.6),
+                    title: String(localized: "匯入家庭資料")
+                ) {
+                    rowChevron
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
 
             if let importError {
                 Text(importError)
-                    .font(.caption)
-                    .foregroundStyle(Color.appDanger)
+                    .parentFont(.doodleBody(13))
+                    .parentInk()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .settingsCardRow(background: theme.red)
             }
+
+            // 1.11 匯出批：小孩日記備份（zip＝離線 HTML 相簿＋原聲＋照片）。
+            Button {
+                showDiaryExport = true
+            } label: {
+                DoodleSettingsRow(
+                    icon: "book.closed.fill",
+                    iconFill: theme.blue.opacity(0.6),
+                    title: String(localized: "日記備份")
+                ) {
+                    rowChevron
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
 
             Button {
                 restoreDefaultItems()
             } label: {
-                Label("恢復預設任務範本與獎勵", systemImage: "arrow.counterclockwise.circle")
+                DoodleSettingsRow(
+                    icon: "arrow.counterclockwise.circle",
+                    iconFill: theme.orange.opacity(0.55),
+                    title: String(localized: "恢復預設任務範本與獎勵")
+                ) {
+                    rowChevron
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
 
             // S2.2.3: retired (isActive == false) templates/rewards live on
             // for history — this page lets parents un-archive them singly.
-            NavigationLink {
-                ArchivedItemsView()
+            Button {
+                showArchivedItems = true
             } label: {
-                Label("已封存的任務與獎勵", systemImage: "archivebox")
+                DoodleSettingsRow(
+                    icon: "archivebox",
+                    iconFill: theme.orange.opacity(0.55),
+                    title: String(localized: "已封存的任務與獎勵")
+                ) {
+                    rowChevron
+                }
+                .contentShape(Rectangle())
             }
-
-            Text("匯出：將完整家庭資料存為 JSON 檔，可透過 AirDrop 或訊息傳給另一位家長。\n匯入：將另一位家長的匯出檔與現有資料合併，較新的變更會被保留，不會整批覆蓋。\n恢復預設：把誤刪的內建任務範本與獎勵補回來，已有的項目不會重複。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+        } header: {
+            DoodleSectionHeader(text: String(localized: "資料管理"))
+        } footer: {
+            DoodleSectionFooter(text: String(localized: "匯出：將完整家庭資料存為 JSON 檔，可透過 AirDrop 或訊息傳給另一位家長。\n匯入：將另一位家長的匯出檔與現有資料合併，較新的變更會被保留，不會整批覆蓋。\n恢復預設：把誤刪的內建任務範本與獎勵補回來，已有的項目不會重複。"))
         }
     }
 
     // MARK: - About / Legal Section
 
     private var aboutSection: some View {
-        Section("關於與隱私") {
+        Section {
             Link(destination: Self.privacyPolicyURL) {
-                HStack {
-                    Label("隱私權政策", systemImage: "hand.raised.fill")
-                    Spacer()
+                DoodleSettingsRow(
+                    icon: "hand.raised.fill",
+                    iconFill: theme.purple.opacity(0.55),
+                    title: String(localized: "隱私權政策")
+                ) {
                     Image(systemName: "arrow.up.right.square")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .font(.caption.weight(.bold))
+                        .parentInkSoft(0.7)
                 }
+                .contentShape(Rectangle())
             }
-            .tint(.primary)
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
 
             Button {
                 activeSheet = .termsOfUse
             } label: {
-                HStack {
-                    Label("使用條款", systemImage: "doc.text.fill")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
+                DoodleSettingsRow(
+                    icon: "doc.text.fill",
+                    iconFill: theme.purple.opacity(0.55),
+                    title: String(localized: "使用條款")
+                ) {
+                    rowChevron
                 }
+                .contentShape(Rectangle())
             }
-            .tint(.primary)
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
 
             Button {
                 activeSheet = .fontsLicense
             } label: {
-                HStack {
-                    Label("字型授權", systemImage: "textformat")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
+                DoodleSettingsRow(
+                    icon: "textformat",
+                    iconFill: theme.purple.opacity(0.55),
+                    title: String(localized: "字型授權")
+                ) {
+                    rowChevron
                 }
+                .contentShape(Rectangle())
             }
-            .tint(.primary)
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
 
-            HStack {
-                Label("版本", systemImage: "app.badge")
-                Spacer()
+            DoodleSettingsRow(
+                icon: "app.badge",
+                title: String(localized: "版本")
+            ) {
                 Text(appVersion)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .parentFont(.doodleBody(14))
+                    .parentInkSoft()
             }
+            .settingsCardRow(background: theme.paper)
 
-            Button(role: .destructive) {
+            // 危險動作維持 appDanger 紅（pastel red card, ink text）。
+            Button {
                 activeSheet = .verifyDeletePIN
             } label: {
-                Label("刪除所有家庭資料", systemImage: "trash.fill")
+                DoodleSettingsRow(
+                    icon: "trash.fill",
+                    iconFill: parentStyle == .classic ? Color.appDanger.opacity(0.35) : .white.opacity(0.75),
+                    title: String(localized: "刪除所有家庭資料"),
+                    isDestructive: true
+                ) {
+                    rowChevron
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: Color.appDanger)
+            .id("settingsBottom")
+        } header: {
+            DoodleSectionHeader(text: String(localized: "關於與隱私"))
         }
     }
 
@@ -996,7 +1318,7 @@ struct SettingsView: View {
 
     private func importFamilyData(from url: URL) {
         guard url.startAccessingSecurityScopedResource() else {
-            importError = "無法存取檔案，請重試。"
+            importError = String(localized: "無法存取檔案，請重試。")
             return
         }
         defer { url.stopAccessingSecurityScopedResource() }
@@ -1012,7 +1334,7 @@ struct SettingsView: View {
             importError = nil
             showImportConfirm = true
         } catch {
-            importError = "無法解析匯入檔案，請確認格式正確。"
+            importError = String(localized: "無法解析匯入檔案，請確認格式正確。")
         }
     }
 
@@ -1061,7 +1383,7 @@ struct SettingsView: View {
         joinCode = ""
         // 6-char legacy codes and 10-char (1.8+) codes are both valid.
         guard CloudKitSyncService.familyCodeAcceptedLengths.contains(code.count) else {
-            importError = "家庭代碼長度不正確（應為 6–12 碼），請再確認。"
+            importError = String(localized: "家庭代碼長度不正確（應為 6–12 碼），請再確認。")
             return
         }
         Task {
@@ -1072,9 +1394,9 @@ struct SettingsView: View {
                 pendingImportSnapshot = snapshot
                 showImportConfirm = true
             } catch CloudKitSyncService.SyncError.needsUpgrade {
-                importError = "對方的資料由較新版本的點點任務建立，請先更新 App 再加入。"
+                importError = String(localized: "對方的資料由較新版本的點點任務建立，請先更新 App 再加入。")
             } catch {
-                importError = "找不到代碼「\(code)」的家庭資料，請確認代碼正確。"
+                importError = String(localized: "找不到代碼「\(code)」的家庭資料，請確認代碼正確。")
             }
         }
     }
@@ -1091,9 +1413,9 @@ struct SettingsView: View {
         }
         syncService.sync(family: family, profiles: allProfiles, context: modelContext)
         if result.templates == 0 && result.rewards == 0 {
-            restoreResultMessage = "內建項目都在，沒有需要恢復的項目。"
+            restoreResultMessage = String(localized: "內建項目都在，沒有需要恢復的項目。")
         } else {
-            restoreResultMessage = "已恢復 \(result.templates) 項範本、\(result.rewards) 項獎勵。"
+            restoreResultMessage = String(localized: "已恢復 \(result.templates) 項範本、\(result.rewards) 項獎勵。")
         }
     }
 
@@ -1103,6 +1425,37 @@ struct SettingsView: View {
             await MainActor.run {
                 notificationsEnabled = requests.contains { $0.identifier == "daily-reminder" }
             }
+        }
+    }
+}
+
+// MARK: - Settings card-row treatment
+
+extension View {
+    /// Standard Settings row: inner paddings + doodle card + list-row
+    /// treatment, so every section row floats consistently on the paper.
+    /// Classic (1.8 家長介面風格): a plain insetGrouped system row.
+    fileprivate func settingsCardRow(background: Color, cornerRadius: CGFloat = 16) -> some View {
+        modifier(SettingsCardRowModifier(background: background, cornerRadius: cornerRadius))
+    }
+}
+
+private struct SettingsCardRowModifier: ViewModifier {
+    var background: Color
+    var cornerRadius: CGFloat
+
+    @Environment(\.parentUIStyle) private var parentStyle
+
+    func body(content: Content) -> some View {
+        if parentStyle == .classic {
+            content
+        } else {
+            content
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .doodleCardStyle(background: background, cornerRadius: cornerRadius)
+                .doodleListRow(vertical: 3)
         }
     }
 }
@@ -1118,6 +1471,10 @@ struct ChangePINView: View {
     /// Invoked after the new PIN has been saved (forced mode uses this to
     /// clear the needs-setup flag).
     var onCompleted: (() -> Void)? = nil
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.dismiss) private var dismiss
     @State private var currentPIN = ""
     @State private var newPIN = ""
@@ -1135,21 +1492,24 @@ struct ChangePINView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 32) {
+            VStack(spacing: 28) {
                 Spacer()
 
-                Image(systemName: step == 0 ? "lock.circle.fill" : "lock.open.fill")
-                    .font(.system(size: 60))
-                    .foregroundStyle(Color.appPrimary)
+                DoodleIconBadge(
+                    systemName: step == 0 ? "lock.fill" : "lock.open.fill",
+                    tint: theme.ink,
+                    fill: theme.primary.opacity(0.5),
+                    size: 74
+                )
 
                 Text(stepTitle)
-                    .font(.title2)
-                    .fontWeight(.semibold)
+                    .parentFont(.doodleTitle(24))
+                    .parentInk()
 
                 if isForcedSetup {
                     Text("你剛加入一個家庭。為保護家庭資料，請先設定這台裝置自己的家長 PIN。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .parentFont(.doodleBody(14))
+                        .parentInkSoft()
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 32)
                 }
@@ -1158,37 +1518,41 @@ struct ChangePINView: View {
                 HStack(spacing: 16) {
                     ForEach(0..<4, id: \.self) { index in
                         Circle()
-                            .fill(index < currentInput.count ? Color.appPrimary : Color.gray.opacity(0.3))
+                            .fill(index < currentInput.count
+                                  ? theme.primary
+                                  : (parentStyle == .classic ? ParentClassicColors.fieldFill : theme.paper))
                             .frame(width: 16, height: 16)
+                            .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
                     }
                 }
 
                 if showError {
                     Text(errorMessage)
-                        .font(.subheadline)
+                        .parentFont(.doodleHandwrite(15))
                         .foregroundStyle(Color.appDanger)
                 }
 
                 // Number pad
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 16) {
                     ForEach(1...9, id: \.self) { number in
-                        PINButton(label: "\(number)") { appendDigit("\(number)") }
+                        DoodlePINPadKey(label: "\(number)") { appendDigit("\(number)") }
                     }
-                    PINButton(label: "") { }.hidden()
-                    PINButton(label: "0") { appendDigit("0") }
-                    PINButton(label: "⌫") { deleteDigit() }
+                    DoodlePINPadKey(label: "") { }.hidden()
+                    DoodlePINPadKey(label: "0") { appendDigit("0") }
+                    DoodlePINPadKey(label: "⌫") { deleteDigit() }
                 }
                 .padding(.horizontal, 40)
 
                 Spacer()
             }
             .padding()
-            .background(Color.appBackground)
+            .background { DoodlePaperBackground() }
             .navigationBarTitleDisplayMode(.inline)
+            .parentToolbarBackground()
             .toolbar {
                 if !isForcedSetup {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { dismiss() }
+                        DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                     }
                 }
             }
@@ -1198,9 +1562,9 @@ struct ChangePINView: View {
 
     private var stepTitle: String {
         switch step {
-        case 0: return "輸入目前 PIN"
-        case 1: return isForcedSetup ? "設定家長 PIN" : "輸入新 PIN"
-        case 2: return "再次確認新 PIN"
+        case 0: return String(localized: "輸入目前 PIN")
+        case 1: return isForcedSetup ? String(localized: "設定家長 PIN") : String(localized: "輸入新 PIN")
+        case 2: return String(localized: "再次確認新 PIN")
         default: return ""
         }
     }
@@ -1225,7 +1589,7 @@ struct ChangePINView: View {
                     step = 1
                 } else {
                     showError = true
-                    errorMessage = "目前 PIN 碼錯誤"
+                    errorMessage = String(localized: "目前 PIN 碼錯誤")
                     currentPIN = ""
                 }
             }
@@ -1242,7 +1606,7 @@ struct ChangePINView: View {
                         // Forced setup exists to get OFF the default PIN —
                         // re-entering it would defeat the whole point.
                         showError = true
-                        errorMessage = "請設定 0000 以外的 PIN"
+                        errorMessage = String(localized: "請設定 0000 以外的 PIN")
                         newPIN = ""
                         confirmPIN = ""
                         step = 1
@@ -1253,7 +1617,7 @@ struct ChangePINView: View {
                     }
                 } else {
                     showError = true
-                    errorMessage = "兩次輸入不一致"
+                    errorMessage = String(localized: "兩次輸入不一致")
                     confirmPIN = ""
                 }
             }
@@ -1276,6 +1640,9 @@ struct ChangePINView: View {
 
 struct EditLevelView: View {
     let level: LevelDefinition
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @State private var name: String = ""
@@ -1293,61 +1660,80 @@ struct EditLevelView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("等級名稱") {
-                    TextField("例如：小種子", text: $name)
+                Section {
+                    DoodleFormCard(title: String(localized: "等級名稱")) {
+                        TextField("例如：小種子", text: $name)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                            .doodleFieldBox(fill: theme.paper)
+                    }
+                    .doodleListRow()
                 }
 
-                Section("升級所需累積星數") {
-                    HStack {
-                        TextField("星數", value: $requiredStars, format: .number)
-                            .keyboardType(.numberPad)
-                        Text("星")
-                            .foregroundStyle(.secondary)
-                    }
-                    if level.order == 0 {
-                        Text("最低等級固定從 0 星開始，無法修改。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Stepper("微調 (±1)", value: $requiredStars, in: 1...9999, step: 1)
-                    }
-                }
-
-                Section("圖示") {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 12) {
-                        ForEach(iconOptions, id: \.self) { option in
-                            Button {
-                                iconName = option
-                            } label: {
-                                Image(systemName: option)
-                                    .font(.title3)
-                                    .foregroundStyle(iconName == option ? Color.appPrimary : .gray)
-                                    .frame(width: 44, height: 44)
-                                    .background(
-                                        Circle()
-                                            .fill(iconName == option ? Color.appPrimary.opacity(0.15) : Color.clear)
-                                    )
-                                    .overlay(
-                                        Circle().stroke(iconName == option ? Color.appPrimary : Color.clear, lineWidth: 2)
-                                    )
+                Section {
+                    DoodleFormCard(title: String(localized: "升級所需累積星數"), background: theme.paper) {
+                        HStack(spacing: 10) {
+                            TextField("星數", value: $requiredStars, format: .number)
+                                .keyboardType(.numberPad)
+                                .parentFont(.doodleDisplay(18))
+                                .parentInk()
+                                .doodleFieldBox(fill: theme.cream)
+                            Text("星")
+                                .parentFont(.doodleBody(14))
+                                .parentInkSoft()
+                        }
+                        if level.order == 0 {
+                            Text("最低等級固定從 0 星開始，無法修改。")
+                                .parentFont(.doodleBody(13))
+                                .parentInkSoft()
+                        } else {
+                            Stepper(value: $requiredStars, in: 1...9999, step: 1) {
+                                Text("微調 (±1)")
+                                    .parentFont(.doodleHandwrite(15))
+                                    .parentInk()
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                    .padding(.vertical, 4)
+                    .doodleListRow()
+                }
+
+                Section {
+                    DoodleFormCard(title: String(localized: "圖示"), background: theme.paper) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 12) {
+                            ForEach(iconOptions, id: \.self) { option in
+                                Button {
+                                    iconName = option
+                                } label: {
+                                    DoodleIconPickerCell(systemName: option, isSelected: iconName == option, size: 44)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .doodleListRow()
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background { DoodlePaperBackground() }
             .navigationTitle("編輯等級")
             .navigationBarTitleDisplayMode(.inline)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("編輯等級")
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("儲存") { save() }
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) { save() }
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+            .parentTint()
             .onAppear {
                 name = level.name
                 requiredStars = level.requiredStars
@@ -1386,24 +1772,41 @@ struct EditLevelView: View {
 
 struct EditParentView: View {
     let parent: UserProfile
+    /// Subscribes this view to palette switches so the doodle colors below
+    /// re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var name: String = ""
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("家長名稱") {
-                    TextField("名字", text: $name)
+                Section {
+                    DoodleFormCard(title: String(localized: "家長名稱")) {
+                        TextField("名字", text: $name)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                            .doodleFieldBox(fill: theme.paper)
+                    }
+                    .doodleListRow()
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background { DoodlePaperBackground() }
             .navigationTitle("編輯家長")
             .navigationBarTitleDisplayMode(.inline)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("編輯家長")
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("儲存") {
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) {
                         let trimmed = name.trimmingCharacters(in: .whitespaces)
                         if !trimmed.isEmpty {
                             parent.name = trimmed
@@ -1423,6 +1826,9 @@ struct EditParentView: View {
 
 struct EditChildView: View {
     let child: UserProfile
+    /// Subscribes this view to palette switches so the doodle colors below
+    /// re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var name: String = ""
     @State private var selectedAvatar: String = ""
@@ -1435,36 +1841,43 @@ struct EditChildView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("名字") {
-                    TextField("小孩名字", text: $name)
+                Section {
+                    DoodleFormCard(title: String(localized: "名字")) {
+                        TextField("小孩名字", text: $name)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                            .doodleFieldBox(fill: theme.paper)
+                    }
+                    .doodleListRow()
                 }
-                Section("頭像") {
-                    AvatarPickerGrid(
-                        options: avatarOptions,
-                        selection: $selectedAvatar
-                    )
-                }
-                Section("生日") {
-                    Toggle("設定出生年月日", isOn: $hasBirthDate)
-                    if hasBirthDate {
-                        DatePicker(
-                            "出生日期",
-                            selection: $birthDate,
-                            in: ...Date(),
-                            displayedComponents: .date
+                Section {
+                    DoodleFormCard(title: String(localized: "頭像"), background: theme.paper) {
+                        AvatarPickerGrid(
+                            options: avatarOptions,
+                            selection: $selectedAvatar
                         )
                     }
+                    .doodleListRow()
                 }
+                ChildBirthdayFormSection(hasBirthDate: $hasBirthDate, birthDate: $birthDate)
                 GenderPickerSection(gender: $gender)
             }
+            .scrollContentBackground(.hidden)
+            .background { DoodlePaperBackground() }
             .navigationTitle("編輯小孩")
             .navigationBarTitleDisplayMode(.inline)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("編輯小孩")
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("儲存") {
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) {
                         let trimmed = name.trimmingCharacters(in: .whitespaces)
                         if !trimmed.isEmpty {
                             child.name = trimmed
@@ -1478,6 +1891,7 @@ struct EditChildView: View {
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+            .parentTint()
             .onAppear {
                 name = child.name
                 selectedAvatar = child.avatarName
@@ -1489,24 +1903,64 @@ struct EditChildView: View {
     }
 }
 
+/// Shared 生日 form section — doodle card with the birth-date toggle and
+/// picker, used by both AddChildView and EditChildView.
+struct ChildBirthdayFormSection: View {
+    @Binding var hasBirthDate: Bool
+    @Binding var birthDate: Date
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            DoodleFormCard(title: String(localized: "生日")) {
+                Toggle(isOn: $hasBirthDate) {
+                    Text("設定出生年月日")
+                        .parentFont(.doodleHandwrite(16))
+                        .parentInk()
+                }
+                .tint(theme.primary)
+                if hasBirthDate {
+                    DatePicker(
+                        "出生日期",
+                        selection: $birthDate,
+                        in: ...Date(),
+                        displayedComponents: .date
+                    )
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
+                    .tint(theme.primary)
+                }
+            }
+            .doodleListRow()
+        }
+    }
+}
+
 /// Shared 性別 form section (S3.1.2). Kept as its own small view so the
 /// SettingsView forms stay type-checker friendly. Percentiles in the growth
 /// feature need it; 未設定 keeps working with charts hidden.
 struct GenderPickerSection: View {
     @Binding var gender: Gender?
 
+    @Environment(\.doodleTheme) private var theme
+
     var body: some View {
         Section {
-            Picker("性別", selection: $gender) {
-                Text("未設定").tag(Gender?.none)
-                Text(Gender.female.displayName).tag(Gender?.some(.female))
-                Text(Gender.male.displayName).tag(Gender?.some(.male))
+            DoodleFormCard(title: String(localized: "性別"), background: theme.paper) {
+                DoodleSegmentedPicker(
+                    options: [
+                        (Gender?.none, String(localized: "未設定")),
+                        (Gender?.some(.female), Gender.female.displayName),
+                        (Gender?.some(.male), Gender.male.displayName)
+                    ],
+                    selection: $gender
+                )
+                Text("用於成長紀錄的 WHO 生長百分位比對。")
+                    .parentFont(.doodleBody(13))
+                    .parentInkSoft()
             }
-            .pickerStyle(.segmented)
-        } header: {
-            Text("性別")
-        } footer: {
-            Text("用於成長紀錄的 WHO 生長百分位比對。")
+            .doodleListRow()
         }
     }
 }
@@ -1515,6 +1969,9 @@ struct GenderPickerSection: View {
 
 struct AddChildView: View {
     let family: Family
+    /// Subscribes this view to palette switches so the doodle colors below
+    /// re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
@@ -1529,41 +1986,49 @@ struct AddChildView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("名字") {
-                    TextField("小孩名字", text: $name)
+                Section {
+                    DoodleFormCard(title: String(localized: "名字")) {
+                        TextField("小孩名字", text: $name)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                            .doodleFieldBox(fill: theme.paper)
+                    }
+                    .doodleListRow()
                 }
-                Section("頭像") {
-                    AvatarPickerGrid(
-                        options: avatarOptions,
-                        selection: $selectedAvatar
-                    )
-                }
-                Section("生日") {
-                    Toggle("設定出生年月日", isOn: $hasBirthDate)
-                    if hasBirthDate {
-                        DatePicker(
-                            "出生日期",
-                            selection: $birthDate,
-                            in: ...Date(),
-                            displayedComponents: .date
+                Section {
+                    DoodleFormCard(title: String(localized: "頭像"), background: theme.paper) {
+                        AvatarPickerGrid(
+                            options: avatarOptions,
+                            selection: $selectedAvatar
                         )
                     }
+                    .doodleListRow()
                 }
+                ChildBirthdayFormSection(hasBirthDate: $hasBirthDate, birthDate: $birthDate)
                 GenderPickerSection(gender: $gender)
             }
+            .scrollContentBackground(.hidden)
+            .background { DoodlePaperBackground() }
             .navigationTitle("新增小孩")
             .navigationBarTitleDisplayMode(.inline)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("新增小孩")
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("新增") {
+                    DoodleToolbarTextButton(text: String(localized: "新增"), fill: theme.gold) {
                         addChild()
                     }
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+            .parentTint()
             .alert("儲存失敗", isPresented: Binding(
                 get: { saveError != nil },
                 set: { if !$0 { saveError = nil } }
@@ -1593,10 +2058,10 @@ struct AddChildView: View {
         let streak = StreakRecord(child: child)
         modelContext.insert(streak)
 
-        // Assign default tasks
-        let defaultTasks = ["刷牙", "整理房間"]
-        for title in defaultTasks {
-            if let template = (family.taskTemplates ?? []).first(where: { $0.title == title }) {
+        // Assign default tasks (stable keys, not titles — titles become
+        // locale-dependent in 1.10; a renamed built-in still matches).
+        for key in DataSeeder.defaultChildTaskKeys {
+            if let template = (family.taskTemplates ?? []).first(where: { $0.builtinKey == key }) {
                 let assignment = TaskAssignment(
                     template: template,
                     assignedTo: child,
@@ -1620,51 +2085,69 @@ struct AddChildView: View {
 // MARK: - Terms of Use View
 
 struct TermsOfUseView: View {
+    /// Subscribes this view to palette switches so the doodle colors below
+    /// re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("使用條款")
-                        .font(.largeTitle)
-                        .fontWeight(.bold)
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("使用條款")
+                            .parentFont(.doodleTitle(26))
+                            .parentInk()
+                        Text("最後更新日期：2026 年 4 月")
+                            .parentFont(.doodleBody(13))
+                            .parentInkSoft()
+                    }
 
-                    Text("最後更新日期：2026 年 4 月")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 16) {
+                        termsSection(
+                            title: String(localized: "1. 接受條款"),
+                            body: String(localized: "使用本 App 即表示你同意遵守以下條款。若不同意，請停止使用本 App。")
+                        )
 
-                    termsSection(
-                        title: "1. 接受條款",
-                        body: "使用本 App 即表示你同意遵守以下條款。若不同意，請停止使用本 App。"
-                    )
+                        termsSection(
+                            title: String(localized: "2. 使用範圍"),
+                            body: String(localized: "本 App 為家庭內部使用的任務管理工具。請家長負責設定 PIN 碼並妥善保管，避免兒童在未經允許下變更設定或兌換獎勵。")
+                        )
 
-                    termsSection(
-                        title: "2. 使用範圍",
-                        body: "本 App 為家庭內部使用的任務管理工具。請家長負責設定 PIN 碼並妥善保管，避免兒童在未經允許下變更設定或兌換獎勵。"
-                    )
+                        termsSection(
+                            title: String(localized: "3. 資料責任"),
+                            body: String(localized: "你需自行負責備份重要資料。我們不保證 iCloud 同步或資料持久儲存，建議定期在家長裝置上確認資料完整性。")
+                        )
 
-                    termsSection(
-                        title: "3. 資料責任",
-                        body: "你需自行負責備份重要資料。我們不保證 iCloud 同步或資料持久儲存，建議定期在家長裝置上確認資料完整性。"
-                    )
+                        termsSection(
+                            title: String(localized: "4. 免責聲明"),
+                            body: String(localized: "本 App 依「現狀」提供，不提供任何明示或暗示的保證。在法律允許的最大範圍內，開發者不對任何直接或間接損失負責。")
+                        )
 
-                    termsSection(
-                        title: "4. 免責聲明",
-                        body: "本 App 依「現狀」提供，不提供任何明示或暗示的保證。在法律允許的最大範圍內，開發者不對任何直接或間接損失負責。"
-                    )
-
-                    termsSection(
-                        title: "5. 條款變更",
-                        body: "我們可能會不定期更新本條款。變更後繼續使用 App 即表示你接受新條款。"
-                    )
+                        termsSection(
+                            title: String(localized: "5. 條款變更"),
+                            body: String(localized: "我們可能會不定期更新本條款。變更後繼續使用 App 即表示你接受新條款。")
+                        )
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .doodleCardStyle(background: theme.paper)
+                    .padding(.trailing, DoodleTokens.shadowOffset.width)
+                    .padding(.bottom, DoodleTokens.shadowOffset.height)
                 }
-                .padding()
+                .padding(20)
             }
+            .background { DoodlePaperBackground() }
             .navigationBarTitleDisplayMode(.inline)
+            .parentToolbarBackground()
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text("使用條款")
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "完成"), fill: theme.gold) { dismiss() }
                 }
             }
         }
@@ -1673,10 +2156,11 @@ struct TermsOfUseView: View {
     private func termsSection(title: String, body text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.headline)
+                .parentFont(.doodleHeadline(17))
+                .parentInk()
             Text(text)
-                .font(.body)
-                .foregroundStyle(.primary)
+                .parentFont(.doodleBody(15))
+                .parentInk(0.85)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -1690,6 +2174,10 @@ struct TermsOfUseView: View {
 struct VerifyDeletePINView: View {
     let family: Family
     let onVerified: () -> Void
+    /// Subscribes this view to palette switches so the Color.app* snapshot
+    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.dismiss) private var dismiss
 
     @State private var pin = ""
@@ -1706,20 +2194,23 @@ struct VerifyDeletePINView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
+            VStack(spacing: 22) {
                 Spacer()
 
-                Image(systemName: isPermanentlyLocked ? "lock.slash.fill" : "exclamationmark.shield.fill")
-                    .font(.system(size: 60))
-                    .foregroundStyle(isPermanentlyLocked ? Color.appDanger : Color.appDanger)
+                DoodleIconBadge(
+                    systemName: isPermanentlyLocked ? "lock.slash.fill" : "exclamationmark.shield.fill",
+                    tint: theme.ink,
+                    fill: theme.red.opacity(0.65),
+                    size: 74
+                )
 
                 VStack(spacing: 8) {
                     Text("確認家長身份")
-                        .font(.title2)
-                        .fontWeight(.semibold)
+                        .parentFont(.doodleTitle(24))
+                        .parentInk()
                     Text("刪除所有家庭資料前，請再次輸入家長 PIN。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .parentFont(.doodleBody(14))
+                        .parentInkSoft()
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 32)
                 }
@@ -1727,8 +2218,11 @@ struct VerifyDeletePINView: View {
                 HStack(spacing: 16) {
                     ForEach(0..<4, id: \.self) { index in
                         Circle()
-                            .fill(index < pin.count ? Color.appDanger : Color.gray.opacity(0.3))
+                            .fill(index < pin.count
+                                  ? Color.appDanger
+                                  : (parentStyle == .classic ? ParentClassicColors.fieldFill : theme.paper))
                             .frame(width: 16, height: 16)
+                            .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
                     }
                 }
                 .padding(.vertical, 8)
@@ -1736,55 +2230,53 @@ struct VerifyDeletePINView: View {
                 if isPermanentlyLocked {
                     VStack(spacing: 4) {
                         Text("PIN 已鎖定")
-                            .font(.subheadline)
-                            .fontWeight(.semibold)
+                            .parentFont(.doodleHandwrite(16))
                             .foregroundStyle(Color.appDanger)
                         Text("請關閉後重新開啟以解鎖")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .parentFont(.doodleBody(13))
+                            .parentInkSoft()
                     }
                 } else if let unlockAt = lockedUntil {
                     VStack(spacing: 4) {
                         Text("輸入錯誤次數過多")
-                            .font(.subheadline)
-                            .fontWeight(.semibold)
+                            .parentFont(.doodleHandwrite(16))
                             .foregroundStyle(Color.appDanger)
                         Text("請等待 \(cooldownSecondsLeft) 秒後重試")
-                            .font(.subheadline)
+                            .parentFont(.doodleBody(14))
                             .foregroundStyle(Color.appDanger)
                             .monospacedDigit()
                     }
                     .onAppear { cooldownSecondsLeft = max(0, Int(unlockAt.timeIntervalSinceNow)) }
                 } else if showError {
                     Text("PIN 碼錯誤，請重試（剩餘嘗試：\(5 - attempts)）")
-                        .font(.subheadline)
+                        .parentFont(.doodleHandwrite(15))
                         .foregroundStyle(Color.appDanger)
                 }
 
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 16) {
                     ForEach(1...9, id: \.self) { number in
-                        PINButton(label: "\(number)") {
+                        DoodlePINPadKey(label: "\(number)") {
                             appendDigit("\(number)")
                         }
                         .disabled(isInputDisabled)
                     }
-                    PINButton(label: "") { }.hidden()
-                    PINButton(label: "0") { appendDigit("0") }
+                    DoodlePINPadKey(label: "") { }.hidden()
+                    DoodlePINPadKey(label: "0") { appendDigit("0") }
                         .disabled(isInputDisabled)
-                    PINButton(label: "⌫") { deleteDigit() }
+                    DoodlePINPadKey(label: "⌫") { deleteDigit() }
                         .disabled(isInputDisabled)
                 }
                 .padding(.horizontal, 40)
-                .opacity(isInputDisabled ? 0.4 : 1.0)
 
                 Spacer()
             }
             .padding()
-            .background(Color.appBackground)
+            .background { DoodlePaperBackground() }
             .navigationBarTitleDisplayMode(.inline)
+            .parentToolbarBackground()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                 }
             }
             .onReceive(cooldownTimer) { _ in

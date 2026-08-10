@@ -47,13 +47,13 @@ struct WeeklySummaryView: View {
             Section {
                 HStack(spacing: 16) {
                     statBlock(
-                        label: "完成任務",
+                        label: String(localized: "完成任務"),
                         value: "\(approvedTasks.count)",
                         icon: "checkmark.circle.fill",
                         color: .appSuccess
                     )
                     statBlock(
-                        label: "兌換獎勵",
+                        label: String(localized: "兌換獎勵"),
                         value: "\(redemptions.count)",
                         icon: "gift.fill",
                         color: .appPrimary

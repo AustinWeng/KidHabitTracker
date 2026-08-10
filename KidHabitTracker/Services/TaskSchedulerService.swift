@@ -169,9 +169,13 @@ struct TaskSchedulerService {
     }
 
     /// Get today's task instances for a specific child.
+    /// Includes 1.9 makeup instances (標 🤝): an unfinished makeup task
+    /// carries over day after day until it's approved — "it IS today's
+    /// task" — so it counts toward the progress ring AND the all-done
+    /// (fireworks / daily-bonus) check like any other task.
     static func todaysTasks(for child: UserProfile) -> [TaskInstance] {
         let today = Date().startOfDay
-        return (child.assignments ?? [])
+        let regular = (child.assignments ?? [])
             .flatMap { $0.instances ?? [] }
             .filter { $0.date.isSameDay(as: today) }
             // Hide not-yet-started instances whose template was deleted;
@@ -186,6 +190,23 @@ struct TaskSchedulerService {
                            $1.assignment?.template?.createdAt ?? Date.distantPast)
                 return lhs < rhs
             }
+        // Makeup tasks: unresolved ones show regardless of creation date
+        // (carried over until done — the scheduler never expires/deletes
+        // them, see reconcileAssignments/expireOldPendingTasks which only
+        // walk assignment-backed instances). Resolved ones show on the day
+        // they were reviewed so the child sees the ✓ land, then retire.
+        let makeups = (child.makeupInstances ?? [])
+            .filter { instance in
+                switch instance.status {
+                case .pending, .submitted, .rejected:
+                    return true
+                default:
+                    return instance.reviewedAt?.isSameDay(as: today) ?? false
+                }
+            }
+            .sorted { $0.createdAt < $1.createdAt }
+        // Makeup first — the agreement is the most current "thing to fix".
+        return makeups + regular
     }
 
     /// Count of completed tasks today for a child.

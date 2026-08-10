@@ -13,9 +13,52 @@ struct DoodleButtonStyle: ButtonStyle {
     var variant: DoodleButtonVariant = .primary
     var fullWidth: Bool = false
     @Environment(\.doodleTheme) private var theme
+    /// 1.8 家長介面風格: classic parent mode renders a native-looking
+    /// filled/tinted button instead of the cartoon face. Defaults to .doodle
+    /// outside the parent area, so the child side never changes.
+    @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.isEnabled) private var isEnabled
 
+    @ViewBuilder
     func makeBody(configuration: Configuration) -> some View {
+        if parentStyle == .classic {
+            classicBody(configuration: configuration)
+        } else {
+            doodleBody(configuration: configuration)
+        }
+    }
+
+    /// Native equivalent: primary/danger fill with white text
+    /// (borderedProminent feel), the rest a tinted surface.
+    @ViewBuilder
+    private func classicBody(configuration: Configuration) -> some View {
+        let (fill, fg): (Color, Color) = {
+            switch variant {
+            case .primary:   return (theme.primary, .white)
+            case .secondary: return (theme.primary.opacity(0.15), theme.primary)
+            case .accent:    return (theme.pink, .white)
+            case .danger:    return (Color.appDanger, .white)
+            case .ghost:     return (ParentClassicColors.fieldFill, .primary)
+            case .darkInk:   return (theme.primary, .white)
+            }
+        }()
+
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(fg.opacity(isEnabled ? 1 : 0.4))
+            .padding(.horizontal, 22)
+            .padding(.vertical, 12)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(fill.opacity(isEnabled ? 1 : 0.4))
+            )
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+
+    @ViewBuilder
+    private func doodleBody(configuration: Configuration) -> some View {
         let (fill, fg, borderColor): (Color, Color, Color) = {
             switch variant {
             case .primary:   return (theme.primary, theme.ink, theme.ink)

@@ -8,10 +8,10 @@ enum DoodlePalette: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .pink:   return "粉紅"
-        case .blue:   return "粉藍"
-        case .green:  return "粉綠"
-        case .purple: return "粉紫"
+        case .pink:   return String(localized: "粉紅")
+        case .blue:   return String(localized: "粉藍")
+        case .green:  return String(localized: "粉綠")
+        case .purple: return String(localized: "粉紫")
         }
     }
 
@@ -195,6 +195,17 @@ final class ThemeManager {
     }
 
     private func load(ownerID: String) {
+        #if DEBUG
+        // Screenshot smoke-test hook: "-screenshotPalette=blue" pins the
+        // palette regardless of owner, so simulator captures can verify
+        // palette-linked colors without tapping through Settings.
+        if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("-screenshotPalette=") }),
+           let forced = DoodlePalette(rawValue: String(arg.dropFirst("-screenshotPalette=".count))) {
+            palette = forced
+            ActiveDoodleTheme.set(forced)
+            return
+        }
+        #endif
         let key = Self.storageKey(for: ownerID)
         let raw = UserDefaults.standard.string(forKey: key) ?? DoodlePalette.pink.rawValue
         palette = DoodlePalette(rawValue: raw) ?? .pink
@@ -203,6 +214,16 @@ final class ThemeManager {
 
     private static func storageKey(for ownerID: String) -> String {
         "doodlePalette.\(ownerID)"
+    }
+
+    /// The palette a given profile has picked (without re-binding the
+    /// manager). Used by parent-side sheets that must render in the
+    /// RECORDED child's colors (1.9 agreement sheet) while the parent's
+    /// own palette stays active elsewhere.
+    static func storedPalette(forOwnerID ownerID: String) -> DoodlePalette {
+        let raw = UserDefaults.standard.string(forKey: storageKey(for: ownerID))
+            ?? DoodlePalette.pink.rawValue
+        return DoodlePalette(rawValue: raw) ?? .pink
     }
 }
 

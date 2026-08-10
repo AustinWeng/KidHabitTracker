@@ -28,6 +28,18 @@ final class Family {
     /// Only used when `dailyCompletionBonusEnabled` is true.
     var dailyCompletionBonusStars: Int = 1
 
+    // MARK: - Agreement (約定) Settings — 1.9
+    /// Whether the per-day star-deduction cap is enforced. Defaults to true
+    /// (protective default); existing families upgrade into the same value.
+    var dailyPenaltyCapEnabled: Bool = true
+    /// Max stars deductible per day across the whole family (only used when
+    /// `dailyPenaltyCapEnabled` is true).
+    var dailyPenaltyCap: Int = 5
+    /// Merge arbiter for the two penalty settings above (newer wins). nil =
+    /// never touched — loses to any device that has set them. Optional so
+    /// pre-1.9 CloudKit-mirrored records stay schema-compatible.
+    var penaltySettingsUpdatedAt: Date? = nil
+
     /// JSON-encoded `[Tombstone]` — deletion markers consumed by the v4
     /// snapshot merge so a delete on this device also deletes on others
     /// instead of being resurrected by their next upload. Optional so
@@ -167,6 +179,7 @@ struct Tombstone: Codable, Equatable {
         case assignment
         case level
         case growth
+        case penalty   // 1.9 約定記錄撤銷
     }
 
     init(id: UUID, kind: Kind, deletedAt: Date = Date()) {

@@ -5,6 +5,9 @@ options:
     iOS: "17.0"
   xcodeVersion: "26.4"
   createIntermediateGroups: true
+  # 1.10 localization: development (source) language is Traditional Chinese;
+  # en/ja live in the String Catalogs under KidHabitTracker/Resources/.
+  developmentLanguage: zh-Hant
 
 settings:
   base:
@@ -27,12 +30,14 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: true
         GENERATE_INFOPLIST_FILE: false
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CURRENT_PROJECT_VERSION: "1"
-        MARKETING_VERSION: "1.8.0"
+        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "1.11.0"
     info:
       path: KidHabitTracker/Info.plist
       properties:
-        CFBundleDisplayName: 點點任務
+        # CFBundleDisplayName deliberately NOT set here — it is localized via
+        # Resources/InfoPlist.xcstrings (zh-Hant 點點任務 / en DotDot Tasks /
+        # ja ポチポチクエスト). A value in Info.plist would shadow the catalog.
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # CFBundleIconName is required at top-level for App Store Connect to
@@ -48,6 +53,10 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: ""
+        # Pastel kid-facing palettes are designed for light mode only — in
+        # dark mode the parent-side List/Form surfaces go near-black under
+        # the doodle backgrounds. Pin the whole app to light.
+        UIUserInterfaceStyle: Light
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         UIApplicationSupportsIndirectInputEvents: true
@@ -69,6 +78,10 @@ targets:
           - Caveat-Bold.ttf
           - ZenMaruGothic-Medium.ttf
           - ZenMaruGothic-Bold.ttf
+        # 1.11 語音日記：麥克風（錄原聲）＋語音辨識（on-device 即時字幕）。
+        # 文案三語在 Resources/InfoPlist.xcstrings（zh-Hant/en/ja）。
+        NSMicrophoneUsageDescription: 錄日記的聲音需要用到麥克風。
+        NSSpeechRecognitionUsageDescription: 把你說的話變成日記文字需要用到語音辨識，辨識只在這台裝置上進行。
         # CloudKit push notifications require this background mode; without
         # it NSPersistentCloudKitContainer logs "BUG IN CLIENT OF CLOUDKIT".
         UIBackgroundModes:

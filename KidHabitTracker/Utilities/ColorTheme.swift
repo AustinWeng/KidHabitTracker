@@ -11,17 +11,23 @@ import SwiftUI
 // hosts emit `.environment(\.doodleTheme, ...)` via DoodleThemeHost, so the
 // invalidation cascades down to legacy views through their containers.
 //
-// Most aliases (purple/orange/green/red/gold/category colors) map to byte-
-// identical shared constants across all four palettes, so even stale reads
-// return the right pixels. The aliases that DO differ per palette are
-// `appBackground` and the doodleInk/InkSoft/Cream/CreamDeep/Paper family —
-// if you add a legacy view that uses any of those without also reading
-// `@Environment(\.doodleTheme)`, it may not refresh on palette switch.
+// Most aliases (appSecondary/appSuccess/appDanger/starGold/category colors)
+// map to byte-identical shared constants across all four palettes, so even
+// stale reads return the right pixels. The aliases that DO differ per
+// palette are `appPrimary` (tracks the palette's signature `primary` hue —
+// the most visible one), `appBackground`, and the doodleInk/InkSoft/Cream/
+// CreamDeep/Paper family — if you add a view that uses any of those without
+// also declaring `@Environment(\.doodleTheme)`, it will not refresh on
+// palette switch.
 
 extension Color {
     // Primary palette
-    static var appPrimary: Color    { ActiveDoodleTheme.current.purple }   // accent 1
-    static var appSecondary: Color  { ActiveDoodleTheme.current.orange }   // accent 2
+    // appPrimary must track the palette's saturated signature hue (`primary`),
+    // NOT the shared pastel `purple` — that one is identical across all four
+    // palettes, so mapping it here made appPrimary look washed out and ignore
+    // the palette picker entirely.
+    static var appPrimary: Color    { ActiveDoodleTheme.current.primary }  // signature accent
+    static var appSecondary: Color  { ActiveDoodleTheme.current.orange }   // accent 2 (kept orange: per-palette `secondary` collides with appDanger red in the pink palette)
     static var appSuccess: Color    { ActiveDoodleTheme.current.green }
     static var appDanger: Color     { ActiveDoodleTheme.current.red }
     static var appBackground: Color { ActiveDoodleTheme.current.bgBase }

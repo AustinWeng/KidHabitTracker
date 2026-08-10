@@ -61,13 +61,13 @@ struct MonthlySummaryView: View {
 
                 HStack(spacing: 16) {
                     statBlock(
-                        label: "完成任務",
+                        label: String(localized: "完成任務"),
                         value: "\(approvedTasks.count)",
                         icon: "checkmark.circle.fill",
                         color: .appSuccess
                     )
                     statBlock(
-                        label: "兌換獎勵",
+                        label: String(localized: "兌換獎勵"),
                         value: "\(redemptions.count)",
                         icon: "gift.fill",
                         color: .appPrimary
@@ -176,10 +176,9 @@ struct MonthlySummaryView: View {
     }
 
     private var monthTitle: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh-Hant_TW")
-        formatter.dateFormat = "yyyy 年 M 月"
-        return formatter.string(from: anchor)
+        // Locale-aware year+month (was hardcoded zh "yyyy 年 M 月"):
+        // zh-Hant "2026年7月", en "July 2026", ja "2026年7月".
+        anchor.formatted(.dateTime.year().month(.wide))
     }
 
     private func statBlock(label: String, value: String, icon: String, color: Color) -> some View {

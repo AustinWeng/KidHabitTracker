@@ -50,6 +50,20 @@ final class UserProfile {
     @Relationship(deleteRule: .cascade, inverse: \GrowthRecord.child)
     var growthRecords: [GrowthRecord]? = nil
 
+    /// 1.9 agreement records (扣星＋補救). Optional array per CloudKit rules.
+    @Relationship(deleteRule: .cascade, inverse: \PenaltyRecord.child)
+    var penaltyRecords: [PenaltyRecord]? = nil
+
+    /// Standalone makeup TaskInstances (1.9) — instances with no assignment,
+    /// anchored directly on the child. Optional array per CloudKit rules.
+    @Relationship(deleteRule: .cascade, inverse: \TaskInstance.makeupChild)
+    var makeupInstances: [TaskInstance]? = nil
+
+    /// 1.11 語音日記。Optional array per CloudKit rules；只走本機＋私有庫，
+    /// 絕不進家庭公有快照（SnapshotSchema 不認識 DiaryEntry）。
+    @Relationship(deleteRule: .cascade, inverse: \DiaryEntry.child)
+    var diaryEntries: [DiaryEntry]? = nil
+
     init(family: Family, name: String, role: UserRole, avatarName: String, birthDate: Date? = nil) {
         self.id = UUID()
         self.family = family
@@ -71,7 +85,11 @@ final class UserProfile {
                 .sorted { $0.order < $1.order }
                 .map { ($0.order, $0.name, $0.requiredStars, $0.iconName) }
         }
-        return LevelDefinition.defaults
+        // Display fallback only — run the zh-Hant catalog constants through
+        // the String Catalog so pre-feature installs see localized tier names.
+        return LevelDefinition.defaults.map {
+            ($0.order, String(localized: String.LocalizationValue($0.name)), $0.required, $0.icon)
+        }
     }
 
     var currentLevelIndex: Int {
@@ -139,15 +157,23 @@ final class UserProfile {
     /// Returns nil when no birthdate is set.
     var ageYearsMonthsString: String? {
         guard let birthDate else { return nil }
-        let components = Calendar.current.dateComponents([.year, .month], from: birthDate, to: Date())
+        return Self.ageYearsMonthsString(from: birthDate)
+    }
+
+    /// Single source of truth for the "N 歲 N 個月" age label (1.10) —
+    /// used by `ageYearsMonthsString`, the child-side birth-date sheet's
+    /// live preview and the profile-picker age pill. `now` is injectable
+    /// for tests/previews.
+    static func ageYearsMonthsString(from birthDate: Date, to now: Date = Date()) -> String {
+        let components = Calendar.current.dateComponents([.year, .month], from: birthDate, to: now)
         let years = max(components.year ?? 0, 0)
         let months = max(components.month ?? 0, 0)
         if years == 0 {
-            return "\(months) 個月"
+            return String(localized: "\(months) 個月")
         }
         if months == 0 {
-            return "\(years) 歲"
+            return String(localized: "\(years) 歲")
         }
-        return "\(years) 歲 \(months) 個月"
+        return String(localized: "\(years) 歲 \(months) 個月")
     }
 }
