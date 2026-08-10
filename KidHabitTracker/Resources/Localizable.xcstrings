@@ -2365,26 +2365,26 @@
         }
       }
     },
-    "使用點點任務 App 加入我們的家庭！代碼：%@": {
-      "comment": "ShareLink 邀請文字；%@=家庭代碼；含品牌名",
+    "使用點點任務 App 加入我們的家庭！代碼：%@\n下載 App：https://apps.apple.com/app/id6762136582": {
+      "comment": "ShareLink 邀請文字；%@=家庭代碼；第二行附 App Store 下載連結（id 連結會自動導向各國商店）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Join our family on DotDot Tasks! Code: %@"
+            "value": "Join our family on DotDot Tasks! Code: %@\nGet the app: https://apps.apple.com/app/id6762136582"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ポチポチクエストで私たちの家族に参加しよう！コード：%@"
+            "value": "ポチポチクエストで私たちの家族に参加しよう！コード：%@\nアプリはこちら：https://apps.apple.com/app/id6762136582"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用點點任務 App 加入我們的家庭！代碼：%@"
+            "value": "使用點點任務 App 加入我們的家庭！代碼：%@\n下載 App：https://apps.apple.com/app/id6762136582"
           }
         }
       }

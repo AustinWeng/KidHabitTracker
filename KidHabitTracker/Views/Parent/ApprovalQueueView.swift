@@ -1,8 +1,10 @@
 import SwiftUI
 import SwiftData
+import StoreKit
 
 struct ApprovalQueueView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.requestReview) private var requestReview
     /// Subscribes this view to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
@@ -230,6 +232,14 @@ struct ApprovalQueueView: View {
         NotificationService.notifyChildTaskReviewed(taskTitle: task.taskTitle, approved: true)
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
         if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
+        // 延遲 1.5 秒讓核准的視覺回饋先落定，再讓系統評分框出場，
+        // 避免兩個動作疊在同一瞬間。
+        if ReviewPromptService.recordApprovalAndShouldPrompt() {
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                requestReview()
+            }
+        }
     }
 
     /// S2.2.5: once EVERY child's tasks for today are approved, today's

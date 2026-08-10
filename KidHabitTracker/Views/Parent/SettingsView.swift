@@ -584,7 +584,7 @@ struct SettingsView: View {
         // Invite via share sheet
         if !familyCode.isEmpty {
             ShareLink(
-                item: String(localized: "使用點點任務 App 加入我們的家庭！代碼：\(familyCode)"),
+                item: String(localized: "使用點點任務 App 加入我們的家庭！代碼：\(familyCode)\n下載 App：https://apps.apple.com/app/id6762136582"),
                 subject: Text("點點任務家庭邀請")
             ) {
                 DoodleSettingsRow(
