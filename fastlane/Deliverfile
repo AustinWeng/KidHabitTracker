@@ -4,7 +4,7 @@
 app_identifier("com.austinweng.KidHabitTracker")
 team_id("4LBU4C8HPU")
 api_key_path("./fastlane/api_key.json")
-app_version("1.7.0")
+app_version("1.12.0")
 
 screenshots_path("./fastlane/screenshots")
 
