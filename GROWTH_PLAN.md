@@ -129,11 +129,11 @@
 - [x] 開發 **1.12**：B1 評分請求＋B2 邀請連結 — 已完成（2026-08-10：ReviewPromptService＋4 個單元測試全綠；模擬器實測第 5 次核准評分框彈出、邀請文字含下載連結）
 - [x] **提交 Featuring Nomination** — 已送出（2026-08-10：「DotDot Tasks 1.12 - Back to School」，App Enhancements，預計發布 2026-09-01，附語音日記/生長曲線/隱私差異化與爸爸開發者故事）
 
-### 第 2 週（轉換資產＋媒體）
-- [ ] A4 重做截圖（fastlane pipeline 已就緒）
-- [ ] **週末送審 1.12**：新標題/副標/keywords（A1–A3）＋新截圖（A4）＋B1/B2 同一版上——截圖與 metadata 只能隨版本更新，寧可晚幾天也要同車，避免高影響的截圖再等一個版本週期
-- [ ] 開 Threads 帳號，首篇「為什麼我幫小孩寫了一個 app」
-- [ ] （可滑到第 3 週）寫一頁式媒體資料，寄蘋果仁/重灌狂人/流動日報/13 報
+### 第 2 週（轉換資產＋媒體）— 2026-08-10 深夜一次做完
+- [x] A4 重做截圖 — 42 張全新合成截圖（3 語 × iPhone6.9/iPad13 × 7 張：任務清單/獎勵商店/語音日記/WHO曲線/煙火/家長端/隱私），粉彩底＋大字標語，已上傳 ASC 並清掉重複檔；存檔於 AppStoreScreenshots/v1.12
+- [x] 1.12 送審材料全就位：build 1.12.0(1) 已上傳（processing）、新標題/副標/keywords/新描述/三語 release notes 已寫入 ASC、截圖已上——**僅剩「Submit for Review」一鍵**（待 build processing 完成＋Austin 確認）
+- [ ] 開 Threads 帳號，首篇文案已備好（見對話），建議用專屬新帳號
+- [x] 一頁式媒體資料完成：PRESSKIT.md（含 300 字信件範本）；寄出待 Austin（寄信屬對外行為）
 
 ### 第 3–4 週（社群＋內容）
 - [ ] Threads 持續每週 3–5 則；Dcard 工程師板開發歷程文
