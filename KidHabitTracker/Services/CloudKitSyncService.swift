@@ -129,12 +129,12 @@ final class CloudKitSyncService {
             syncError = nil
             return
         }
+        let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
+        guard !code.isEmpty else { return }
         guard Self.isICloudSignedIn else {
             syncError = String(localized: "尚未登入 iCloud，資料僅保存在本機")
             return
         }
-        let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
-        guard !code.isEmpty else { return }
         guard !syncInFlight else {
             // A pass is already running; make sure this mutation still gets
             // pushed by rerunning once the current pass finishes.
@@ -288,6 +288,9 @@ final class CloudKitSyncService {
     @discardableResult
     func markRemoteAsDeleted(code: String) async -> Bool {
         guard !code.isEmpty else { return true }
+        // 未登入 iCloud：不碰 CKContainer（init 會 trap）。回 false 讓
+        // 呼叫端的「雲端刪除失敗 → 仍刪本機」既有流程接手。
+        guard Self.isICloudSignedIn else { return false }
         isSyncing = true
         syncError = nil
         defer { isSyncing = false }
@@ -324,6 +327,9 @@ final class CloudKitSyncService {
     /// their local SwiftData. Network errors return `false` (fail-safe —
     /// we'd rather keep stale local data than wipe on a flaky connection).
     func isRemotelyDeleted(code: String) async -> Bool {
+        // 未登入 iCloud：cold start / 回前景都會經過這裡，守門避免
+        // 「加入家庭後登出 iCloud」的裝置一開 app 就 trap。
+        guard Self.isICloudSignedIn else { return false }
         guard !code.isEmpty else { return false }
         let tombstoneID = CKRecord.ID(recordName: "family-\(code)-tombstone")
         do {
@@ -347,6 +353,7 @@ final class CloudKitSyncService {
     /// `false` on real failures so the UI can offer retry (S2.1.3).
     @discardableResult
     func wipePrivateZone() async -> Bool {
+        guard Self.isICloudSignedIn else { return false }
         let privateDB = CKContainer(identifier: "iCloud.com.austinweng.KidHabitTracker")
             .privateCloudDatabase
         let zoneID = CKRecordZone.ID(zoneName: "com.apple.coredata.cloudkit.zone")

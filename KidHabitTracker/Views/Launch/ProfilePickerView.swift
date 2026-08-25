@@ -321,7 +321,8 @@ struct OnboardingView: View {
                         }
                     }
                     .onReceive(NotificationCenter.default.publisher(
-                        for: .NSUbiquityIdentityDidChange)) { _ in
+                        for: .NSUbiquityIdentityDidChange)
+                        .receive(on: DispatchQueue.main)) { _ in
                         isICloudSignedIn = CloudKitSyncService.isICloudSignedIn
                     }
 
