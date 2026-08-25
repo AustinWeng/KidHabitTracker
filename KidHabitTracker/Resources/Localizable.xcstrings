@@ -10431,6 +10431,30 @@
         }
       }
     },
+    "無法加入家庭": {
+      "comment": "1.12.1 加入代碼錯誤 alert 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Join Family"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族に参加できません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法加入家庭"
+          }
+        }
+      }
+    },
     "無法存取檔案，請重試。": {
       "comment": "匯入 security-scope 失敗錯誤",
       "extractionState": "manual",

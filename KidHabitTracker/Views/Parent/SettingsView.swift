@@ -69,6 +69,9 @@ struct SettingsView: View {
     @State private var isCheckingSync = false
     @State private var showImporter = false
     @State private var importError: String?
+    /// 1.12.1 (3)：加入代碼的錯誤改用當場 alert 呈現。先前借用 importError
+    /// 顯示在頁面更下方的「資料管理」區塊，使用者看起來就是「沒反應」。
+    @State private var joinErrorAlert: String?
     @State private var pendingImportSnapshot: FamilySnapshotData?
     @State private var showImportConfirm = false
     /// Join flow only: the fetched-but-not-yet-confirmed family code. Written
@@ -178,6 +181,14 @@ struct SettingsView: View {
                 Button("取消", role: .cancel) { joinCode = "" }
             } message: {
                 Text("輸入另一位家長分享的家庭代碼（6–12 碼），即可同步對方的家庭資料。")
+            }
+            .alert("無法加入家庭", isPresented: Binding(
+                get: { joinErrorAlert != nil },
+                set: { if !$0 { joinErrorAlert = nil } }
+            )) {
+                Button("好", role: .cancel) { joinErrorAlert = nil }
+            } message: {
+                Text(joinErrorAlert ?? "")
             }
     }
 
@@ -1383,13 +1394,13 @@ struct SettingsView: View {
         joinCode = ""
         // 6-char legacy codes and 10-char (1.8+) codes are both valid.
         guard CloudKitSyncService.familyCodeAcceptedLengths.contains(code.count) else {
-            importError = String(localized: "家庭代碼長度不正確（應為 6–12 碼），請再確認。")
+            joinErrorAlert = String(localized: "家庭代碼長度不正確（應為 6–12 碼），請再確認。")
             return
         }
         // 1.12.1：與 Onboarding 同一個守門——未登入 iCloud 碰 CloudKit
         // 會在 CKContainer init 直接閃退。
         guard CloudKitSyncService.isICloudSignedIn else {
-            importError = String(localized: "這台裝置還沒登入 iCloud。請先到「設定」App 登入 iCloud，再回來加入家庭")
+            joinErrorAlert = String(localized: "這台裝置還沒登入 iCloud。請先到「設定」App 登入 iCloud，再回來加入家庭")
             return
         }
         Task {
@@ -1400,9 +1411,9 @@ struct SettingsView: View {
                 pendingImportSnapshot = snapshot
                 showImportConfirm = true
             } catch CloudKitSyncService.SyncError.needsUpgrade {
-                importError = String(localized: "對方的資料由較新版本的點點任務建立，請先更新 App 再加入。")
+                joinErrorAlert = String(localized: "對方的資料由較新版本的點點任務建立，請先更新 App 再加入。")
             } catch {
-                importError = String(localized: "找不到代碼「\(code)」的家庭資料，請確認代碼正確。")
+                joinErrorAlert = String(localized: "找不到代碼「\(code)」的家庭資料，請確認代碼正確。")
             }
         }
     }
