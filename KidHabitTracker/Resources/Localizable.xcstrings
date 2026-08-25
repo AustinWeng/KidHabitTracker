@@ -3990,6 +3990,30 @@
         }
       }
     },
+    "加入家庭需要 iCloud": {
+      "comment": "1.12.1 onboarding iCloud 狀態偵測",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Joining a family requires iCloud"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族への参加には iCloud が必要です"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入家庭需要 iCloud"
+          }
+        }
+      }
+    },
     "加入現有家庭": {
       "comment": "onboarding 模式切換 segment 選項 2（用家庭代碼加入）",
       "extractionState": "manual",
@@ -7743,6 +7767,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "手繪塗鴉"
+          }
+        }
+      }
+    },
+    "打開設定": {
+      "comment": "1.12.1 onboarding iCloud 狀態偵測",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定を開く"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開設定"
           }
         }
       }
@@ -13273,6 +13321,30 @@
         }
       }
     },
+    "請到「設定」最上方登入 Apple 帳號並啟用 iCloud，即可跨裝置同步。": {
+      "comment": "1.12.1 onboarding iCloud 狀態偵測：同步診斷 hint",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with your Apple Account at the top of the Settings app and enable iCloud to sync across devices."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「設定」アプリの最上部で Apple アカウントにサインインし、iCloud を有効にすると複数端末で同期できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請到「設定」最上方登入 Apple 帳號並啟用 iCloud，即可跨裝置同步。"
+          }
+        }
+      }
+    },
     "請大人到「設定」裡打開麥克風，\n星寶才能幫你記日記喔。": {
       "comment": "麥克風權限被拒的提示卡說明（含換行）",
       "extractionState": "manual",
@@ -14292,6 +14364,30 @@
         }
       }
     },
+    "這台裝置還沒登入 iCloud。請到「設定」最上方登入 Apple 帳號，登入後回到這裡就能繼續。": {
+      "comment": "1.12.1 onboarding iCloud 狀態偵測",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device isn’t signed in to iCloud. Sign in with your Apple Account at the top of the Settings app, then come back here to continue."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスは iCloud にサインインしていません。「設定」アプリの最上部で Apple アカウントにサインインしてから、ここに戻って続けてください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置還沒登入 iCloud。請到「設定」最上方登入 Apple 帳號，登入後回到這裡就能繼續。"
+          }
+        }
+      }
+    },
     "這次不指派補救任務": {
       "comment": "toggle 關閉時說明",
       "extractionState": "manual",
@@ -15090,6 +15186,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "還沒有日記"
+          }
+        }
+      }
+    },
+    "還沒登入 iCloud 也可以先開始：資料會保存在這台裝置，之後登入 iCloud 即可跨裝置同步。": {
+      "comment": "1.12.1 onboarding iCloud 狀態偵測",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can start without iCloud — data stays on this device. Sign in to iCloud later to sync across devices."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud にサインインしなくても始められます。データはこの端末に保存され、後でサインインすれば複数端末で同期できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還沒登入 iCloud 也可以先開始：資料會保存在這台裝置，之後登入 iCloud 即可跨裝置同步。"
           }
         }
       }

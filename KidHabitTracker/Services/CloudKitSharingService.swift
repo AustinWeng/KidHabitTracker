@@ -5,15 +5,17 @@ import SwiftData
 final class CloudKitSharingService {
     static let shared = CloudKitSharingService()
 
-    private let ckContainer: CKContainer
+    /// Lazy＋前置守門（1.12.1）：未登入 iCloud 的裝置上 CKContainer(identifier:)
+    /// 可能在 init 直接 trap-assert，所以永遠先過 isICloudSignedIn 再碰它。
+    private lazy var ckContainer: CKContainer =
+        CKContainer(identifier: KidHabitTrackerApp.iCloudContainerID)
 
-    private init() {
-        ckContainer = CKContainer(identifier: KidHabitTrackerApp.iCloudContainerID)
-    }
+    private init() {}
 
     // MARK: - Check iCloud Status
 
     func checkAccountStatus() async -> Bool {
+        guard CloudKitSyncService.isICloudSignedIn else { return false }
         do {
             let status = try await ckContainer.accountStatus()
             return status == .available
@@ -32,6 +34,16 @@ final class CloudKitSharingService {
     }
 
     func fetchSyncDiagnostics() async -> SyncDiagnostics {
+        // 0. 未登入 iCloud：不碰 CKContainer（init 會 trap），直接回報狀態。
+        guard CloudKitSyncService.isICloudSignedIn else {
+            return SyncDiagnostics(
+                accountStatusText: String(localized: "未登入"),
+                isAccountAvailable: false,
+                zoneExists: false,
+                summary: String(localized: "尚未登入 iCloud，資料僅保存在本機"),
+                hint: String(localized: "請到「設定」最上方登入 Apple 帳號並啟用 iCloud，即可跨裝置同步。")
+            )
+        }
         // 1. Account status
         let accountStatusText: String
         let isAvailable: Bool

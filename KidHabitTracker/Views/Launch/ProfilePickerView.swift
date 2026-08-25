@@ -287,6 +287,13 @@ struct OnboardingView: View {
     @State private var joinError: String?
     @State private var isJoining       = false
 
+    // MARK: iCloud status（1.12.1 治本：onboarding 即時偵測與顯示）
+    // 加入家庭必須有 iCloud；建立家庭可離線。狀態在回前景與帳號變更
+    // 通知時刷新，使用者去「設定」登入後回來，橫幅即自動消失。
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @State private var isICloudSignedIn = CloudKitSyncService.isICloudSignedIn
+
     // MARK: Helpers (create mode)
     private var validNames: [String] {
         childNames.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -306,6 +313,17 @@ struct OnboardingView: View {
                 Image(systemName: "star.fill")
                     .font(.system(size: 64))
                     .foregroundStyle(Color.starGold)
+                    // iCloud 狀態刷新：回前景（去「設定」登入後返回）與
+                    // 帳號變更通知都重讀一次，橫幅/按鈕即時反應。
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase == .active {
+                            isICloudSignedIn = CloudKitSyncService.isICloudSignedIn
+                        }
+                    }
+                    .onReceive(NotificationCenter.default.publisher(
+                        for: .NSUbiquityIdentityDidChange)) { _ in
+                        isICloudSignedIn = CloudKitSyncService.isICloudSignedIn
+                    }
 
                 Text("點點任務")
                     .font(.largeTitle)
@@ -416,14 +434,61 @@ struct OnboardingView: View {
             }
             .disabled(validNames.isEmpty)
             .padding(.horizontal, 40)
-            .padding(.bottom, 20)
+            .padding(.bottom, 8)
+
+            // 建立家庭不需要 iCloud——未登入時給安心說明而非警示，
+            // 呼應 app 的隱私定位（本機可用、登入才同步）。
+            if !isICloudSignedIn {
+                Label {
+                    Text("還沒登入 iCloud 也可以先開始：資料會保存在這台裝置，之後登入 iCloud 即可跨裝置同步。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } icon: {
+                    Image(systemName: "icloud.slash")
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 40)
+                .padding(.bottom, 20)
+            }
         }
     }
 
     // MARK: - Join content
 
+    /// 加入分頁的 iCloud 警示橫幅：未登入時擋在最前面，附一鍵開設定。
+    private var iCloudWarningBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text("加入家庭需要 iCloud")
+                    .font(.subheadline.bold())
+            } icon: {
+                Image(systemName: "exclamationmark.icloud.fill")
+                    .foregroundStyle(Color.appDanger)
+            }
+            Text("這台裝置還沒登入 iCloud。請到「設定」最上方登入 Apple 帳號，登入後回到這裡就能繼續。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(url)
+                }
+            } label: {
+                Text("打開設定")
+                    .font(.caption.bold())
+            }
+            .buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.appDanger.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 40)
+    }
+
     private var joinContent: some View {
         VStack(spacing: 20) {
+            if !isICloudSignedIn {
+                iCloudWarningBanner
+            }
             // Code input row
             VStack(alignment: .leading, spacing: 8) {
                 Text("家庭代碼")
@@ -445,7 +510,8 @@ struct OnboardingView: View {
 
                     Button("查詢") { searchFamily() }
                         .buttonStyle(.borderedProminent)
-                        .disabled(joinCode.count < CloudKitSyncService.familyCodeAcceptedLengths.lowerBound || isSearching)
+                        .disabled(joinCode.count < CloudKitSyncService.familyCodeAcceptedLengths.lowerBound
+                                  || isSearching || !isICloudSignedIn)
                 }
                 .padding(.horizontal, 40)
             }
