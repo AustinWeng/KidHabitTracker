@@ -116,9 +116,21 @@ final class CloudKitSyncService {
     ///
     /// Short-circuits in App-Store-screenshot mode so simulator runs never
     /// surface CloudKit CREATE/permission errors in marketing shots.
+    /// 未登入 iCloud 的裝置上，CKContainer(identifier:) 可能在 init 就
+    /// trap-assert（publicDB 的 lazy 註解記載的同一行為，實機也會發生，
+    /// Swift catch 接不住）。所以任何要碰 CloudKit 的進入點都必須先過
+    /// 這個檢查——ubiquityIdentityToken 不經過 CKContainer，不會 trap。
+    static var isICloudSignedIn: Bool {
+        FileManager.default.ubiquityIdentityToken != nil
+    }
+
     func sync(family: Family, profiles: [UserProfile], context: ModelContext) {
         if ProcessInfo.processInfo.arguments.contains("-screenshotMode") {
             syncError = nil
+            return
+        }
+        guard Self.isICloudSignedIn else {
+            syncError = String(localized: "尚未登入 iCloud，資料僅保存在本機")
             return
         }
         let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""

@@ -6579,6 +6579,30 @@
         }
       }
     },
+    "尚未登入 iCloud，資料僅保存在本機": {
+      "comment": "1.12.1：未登入 iCloud 時 sync 的狀態訊息",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not signed in to iCloud — data is stored on this device only"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 未サインインのため、データはこの端末にのみ保存されます"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未登入 iCloud，資料僅保存在本機"
+          }
+        }
+      }
+    },
     "已兌換": {
       "comment": "兌換狀態章（approved）",
       "extractionState": "manual",
@@ -14240,6 +14264,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "這個項目還沒有紀錄"
+          }
+        }
+      }
+    },
+    "這台裝置還沒登入 iCloud。請先到「設定」App 登入 iCloud，再回來加入家庭": {
+      "comment": "1.12.1 join 閃退修復：未登入 iCloud 的前置守門訊息（Onboarding 與設定頁共用）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device isn’t signed in to iCloud. Please sign in from the Settings app, then come back to join the family."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスは iCloud にサインインしていません。「設定」アプリでサインインしてから、もう一度家族に参加してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置還沒登入 iCloud。請先到「設定」App 登入 iCloud，再回來加入家庭"
           }
         }
       }

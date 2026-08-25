@@ -532,6 +532,12 @@ struct OnboardingView: View {
     private func searchFamily() {
         let code = joinCode.uppercased().trimmingCharacters(in: .whitespaces)
         guard CloudKitSyncService.familyCodeAcceptedLengths.contains(code.count) else { return }
+        // 1.12.1：未登入 iCloud 就碰 CloudKit 會在 CKContainer init 直接
+        // 閃退（新手機/小孩備用機常見），先擋下並給出可行動的指引。
+        guard CloudKitSyncService.isICloudSignedIn else {
+            joinError = String(localized: "這台裝置還沒登入 iCloud。請先到「設定」App 登入 iCloud，再回來加入家庭")
+            return
+        }
         isSearching   = true
         joinError     = nil
         foundSnapshot = nil
@@ -543,6 +549,9 @@ struct OnboardingView: View {
             } catch let ckError as CKError where ckError.code == .serverRejectedRequest {
                 isSearching = false
                 joinError   = String(localized: "雲端服務設定中，請稍後再試")
+            } catch CloudKitSyncService.SyncError.needsUpgrade {
+                isSearching = false
+                joinError   = String(localized: "對方的資料由較新版本的點點任務建立，請先更新 App 再加入。")
             } catch {
                 isSearching = false
                 joinError   = String(localized: "找不到此家庭代碼，請確認代碼是否正確")
@@ -553,7 +562,9 @@ struct OnboardingView: View {
     private func joinFamily() {
         guard let snapshot = foundSnapshot else { return }
         isJoining = true
-        let code  = joinCode.uppercased()
+        // trim 與 searchFamily 一致：帶空白的代碼（訊息複製貼上常見）若原樣
+        // 入庫，之後每次 sync 會組出不同的 recordID，家庭資料就此分裂。
+        let code  = joinCode.uppercased().trimmingCharacters(in: .whitespaces)
         let name  = joinParentName.trimmingCharacters(in: .whitespaces)
 
         // 1. Create a bare Family. PRIVACY (S2.1.1): snapshots no longer
@@ -582,7 +593,12 @@ struct OnboardingView: View {
         } catch {
             isJoining = false
             joinError = String(localized: "套用家庭資料時發生錯誤，請重試")
-            modelContext.delete(family)
+            // rollback 而非 delete(family)：merge 失敗時 apply 可能已經
+            // rollback 過，family/parent 這兩筆未落盤的 insert 已被銷毀，
+            // 再對失效的 model 呼叫 delete 會直接 fatal。rollback 冪等，
+            // 兩種情況（apply 已回滾／merge 前段就 throw）都安全清乾淨，
+            // 也一併撤銷孤兒 parent。
+            modelContext.rollback()
             return
         }
 

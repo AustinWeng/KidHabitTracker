@@ -1386,6 +1386,12 @@ struct SettingsView: View {
             importError = String(localized: "家庭代碼長度不正確（應為 6–12 碼），請再確認。")
             return
         }
+        // 1.12.1：與 Onboarding 同一個守門——未登入 iCloud 碰 CloudKit
+        // 會在 CKContainer init 直接閃退。
+        guard CloudKitSyncService.isICloudSignedIn else {
+            importError = String(localized: "這台裝置還沒登入 iCloud。請先到「設定」App 登入 iCloud，再回來加入家庭")
+            return
+        }
         Task {
             do {
                 let snapshot = try await CloudKitSyncService.shared.fetchSnapshot(code: code)
