@@ -35,6 +35,7 @@
 		57C4E5F367000AD66E09D0B3 /* DateExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ABCD17840A6628265C5A633 /* DateExtensions.swift */; };
 		58C3E94FA297B0A90E1467E4 /* RewardManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 466C6A1F11F0537E8B5D4690 /* RewardManagementView.swift */; };
 		5A913B0D20A04913E2783CCA /* BuiltinKeyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAD4F65013BB81DF69FA9C89 /* BuiltinKeyTests.swift */; };
+		5C23434B5A4F79ED53BDE038 /* ParentManagementFixTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7287FBE7B3A9C6D1E0CA6547 /* ParentManagementFixTests.swift */; };
 		5C9355F5BB5257925B31C4FE /* ParentPINGateSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E28BB3A95100304FF58D8B /* ParentPINGateSheet.swift */; };
 		5CC87D3FBCBB9EEE57B15722 /* DiaryAudioValidatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F034C5EA6E6C9F76FA3B0EB /* DiaryAudioValidatorTests.swift */; };
 		61234044FCFAA7603328B3AF /* DiaryExportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D65B31DC8496FFDF594E1D5F /* DiaryExportService.swift */; };
@@ -190,6 +191,7 @@
 		65AC923F17972B1CA08BF451 /* Enums.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Enums.swift; sourceTree = "<group>"; };
 		6C67B4FE2924A44075E8C467 /* DiaryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryDetailView.swift; sourceTree = "<group>"; };
 		70DB8DFA73A519C2FA2A8FDE /* ApprovalQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalQueueView.swift; sourceTree = "<group>"; };
+		7287FBE7B3A9C6D1E0CA6547 /* ParentManagementFixTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParentManagementFixTests.swift; sourceTree = "<group>"; };
 		73C06B8FCA231F634CE0B9A1 /* Family.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Family.swift; sourceTree = "<group>"; };
 		8657F27D319D6CAF085AB727 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		8F6DF6DDB2F1989A3ADAF469 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
@@ -287,6 +289,7 @@
 				CCF6A5AF767797BDD16F5D14 /* GrowthMathTests.swift */,
 				D066EEE35878F1E5B97A7DFC /* GrowthStandardsTests.swift */,
 				EE3FAF9B2EEBCBB744854DDE /* MakeupClampTests.swift */,
+				7287FBE7B3A9C6D1E0CA6547 /* ParentManagementFixTests.swift */,
 				D385DC13E5552DCB5DE72A8C /* PartialCompletionTests.swift */,
 				ACA3D972F81A9632B83A31CE /* PenaltyServiceTests.swift */,
 				3750CA235D17929157D0B483 /* RecurrenceRuleTests.swift */,
@@ -712,6 +715,7 @@
 				D2024A1FDEEDCB611A5F0125 /* GrowthMathTests.swift in Sources */,
 				F07FB3E2F9D34B13CFCE48EA /* GrowthStandardsTests.swift in Sources */,
 				D3C8CED5BEB5DCDF68F70009 /* MakeupClampTests.swift in Sources */,
+				5C23434B5A4F79ED53BDE038 /* ParentManagementFixTests.swift in Sources */,
 				6BA1D3BA71CBB14F28642595 /* PartialCompletionTests.swift in Sources */,
 				6F3027ED5BC57A37BE8C849E /* PenaltyServiceTests.swift in Sources */,
 				10BD979942CB3413E3268EE1 /* RecurrenceRuleTests.swift in Sources */,
