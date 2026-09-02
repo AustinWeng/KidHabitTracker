@@ -143,6 +143,10 @@ struct RewardManagementView: View {
         guard redemption.status == .requested else { return }
         if approved {
             redemption.status = .approved
+            // 1.12.2：「第一次兌換」等徽章需要在這裡判定。
+            if let child = redemption.redeemedBy {
+                AchievementService.checkAchievements(for: child, in: modelContext)
+            }
         } else {
             redemption.status = .denied
             if let child = redemption.redeemedBy {

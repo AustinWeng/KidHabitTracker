@@ -338,7 +338,7 @@ struct TodayView: View {
             }
             Spacer()
             if let streak = child?.streakRecord {
-                StreakBadgeView(streak: streak.currentStreak)
+                StreakBadgeView(streak: streak.effectiveStreak)
             }
         }
     }
@@ -460,8 +460,10 @@ struct TodayView: View {
     private func submitTask(_ task: TaskInstance) {
         // Makeup tasks (1.9) can be re-submitted after a rejection — the
         // agreement stays open until the child earns the stars back.
-        let resubmittableMakeup = task.isMakeup && task.status == .rejected
-        guard task.status == .pending || resubmittableMakeup else { return }
+        // 1.12.2：所有被退回的任務都可以重做重交（原本只有補救任務可以，
+        // 一般任務退回後是死路——與設計文件「退回讓孩子再試一次」相違）。
+        guard task.status == .pending || task.status == .rejected else { return }
+        if task.status == .rejected { task.rejectionReason = nil }
         task.status = .submitted
         task.submittedAt = Date()
         task.updatedAt = Date()
@@ -626,6 +628,14 @@ struct TaskCardView: View {
                         }
                         statusBadge
                     }
+
+                    // 家長填的退回理由，原本從未顯示（1.12.2）。
+                    if task.status == .rejected, let reason = task.rejectionReason, !reason.isEmpty {
+                        Text("💬 \(reason)")
+                            .font(.doodleHandwrite(13))
+                            .foregroundStyle(theme.inkSoft)
+                            .lineLimit(2)
+                    }
                 }
 
                 Spacer()
@@ -698,26 +708,17 @@ struct TaskCardView: View {
                 .overlay(Circle().stroke(theme.ink, lineWidth: 3))
 
         case .rejected:
-            if task.isMakeup {
-                // 補救任務被退回可直接重做（1.9）——按鈕重新提交。
-                Button(action: onComplete) {
-                    Image(systemName: "arrow.uturn.left")
-                        .font(.system(size: 20, weight: .heavy))
-                        .foregroundStyle(theme.ink)
-                        .frame(width: 48, height: 48)
-                        .background(Circle().fill(theme.red))
-                        .overlay(Circle().stroke(theme.ink, lineWidth: 3))
-                        .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
-                }
-                .buttonStyle(.plain)
-            } else {
+            // 被退回的任務（一般或補救）都可直接重做——按鈕重新提交（1.12.2）。
+            Button(action: onComplete) {
                 Image(systemName: "arrow.uturn.left")
                     .font(.system(size: 20, weight: .heavy))
                     .foregroundStyle(theme.ink)
                     .frame(width: 48, height: 48)
                     .background(Circle().fill(theme.red))
                     .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+                    .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
             }
+            .buttonStyle(.plain)
 
         case .partial:
             Image(systemName: "questionmark")

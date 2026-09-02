@@ -231,7 +231,7 @@ struct DashboardView: View {
         let submitted = tasks.filter { $0.status == .submitted }.count
         let total = tasks.count
         let progress = total > 0 ? Double(completed) / Double(total) : 0
-        let streak = child.streakRecord?.currentStreak ?? 0
+        let streak = child.streakRecord?.effectiveStreak ?? 0
         // 1.11 匯出批：日記篇數小計數（有日記才顯示；點擊不做事 V1）。
         let diaryCount = child.diaryEntries?.count ?? 0
 

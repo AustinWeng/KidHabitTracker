@@ -225,7 +225,11 @@ struct DiaryComposeView: View {
         let longest = max(image.size.width, image.size.height)
         let scale = longest > photoMaxDimension ? photoMaxDimension / longest : 1
         let target = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let renderer = UIGraphicsImageRenderer(size: target)
+        // scale 固定 1（1.12.2）：預設會用主螢幕 scale（3x）畫出 3 倍像素，
+        // 違反 1600px 口徑、小圖反而被放大，本機/iCloud/匯出/記憶體全部 ×9。
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
         let resized = renderer.image { _ in
             image.draw(in: CGRect(origin: .zero, size: target))
         }

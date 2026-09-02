@@ -1287,6 +1287,13 @@ struct SettingsView: View {
             if cloudOK {
                 deleteLocalData()
             } else {
+                // 1.12.2：雲端刪除失敗且本機資料還在，必須把剛清掉的家庭代碼
+                // 還原——否則 handleOnAppear 會生成新代碼，家庭悄悄分裂，
+                // 原雲端紀錄也永遠 tombstone 不到。
+                familyCode = pendingCloudDeleteCode
+                if !pendingCloudDeleteCode.isEmpty {
+                    UserDefaults.standard.set(pendingCloudDeleteCode, forKey: "familyCode")
+                }
                 showCloudDeleteFailedAlert = true
             }
         }
@@ -1295,6 +1302,9 @@ struct SettingsView: View {
     /// Local phase of delete-all. Runs after the cloud phase succeeded, or
     /// when the user chooses 仍要刪除本機 despite a cloud failure.
     private func deleteLocalData() {
+        // 「仍要刪除本機」路徑可能是在代碼已還原後進來的——這裡再清一次。
+        familyCode = ""
+        UserDefaults.standard.removeObject(forKey: "familyCode")
         for family in families { modelContext.delete(family) }
         for profile in allProfiles { modelContext.delete(profile) }
         do {

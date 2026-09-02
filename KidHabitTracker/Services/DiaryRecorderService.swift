@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import Speech
 import Observation
+import UIKit
 
 // MARK: - 1.11 語音日記錄音＋即時辨識
 
@@ -292,6 +293,9 @@ final class DiaryRecorderService {
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw RecorderError.engineSetupFailed
         }
+        // 1.12.2：小孩講話不碰螢幕，30 秒自動鎖屏會中斷錄音——錄音期間停用
+        // 自動鎖定（stopRecording 恢復）。
+        Task { @MainActor in UIApplication.shared.isIdleTimerDisabled = true }
 
         // 統一過一顆 mixer 下混成單聲道再 tap：模擬器的 host mic 是
         // 3ch aggregate（mono+L+R），AAC encoder 直接吃 3ch 會
@@ -503,6 +507,7 @@ final class DiaryRecorderService {
     func stopRecording() {
         guard case .recording = state, !isFinishing else { return }
         isFinishing = true
+        Task { @MainActor in UIApplication.shared.isIdleTimerDisabled = false }
         let duration = elapsed
         let text = partialText
         let box = detachForTeardown()

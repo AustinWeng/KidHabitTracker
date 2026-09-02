@@ -394,7 +394,10 @@ extension FamilySnapshotData {
                     .map {
                         GrowthSnap(
                             id: $0.id, date: $0.date,
-                            heightCm: $0.heightCm, weightKg: $0.weightKg,
+                            // 1.12.2 第二道防線：非有限值（inf/nan）會讓 JSON 編碼 throw、
+                            // 整個家庭停止上傳——匯出時直接視為未填。
+                            heightCm: $0.heightCm.flatMap { $0.isFinite ? $0 : nil },
+                            weightKg: $0.weightKg.flatMap { $0.isFinite ? $0 : nil },
                             note: $0.note, updatedAt: $0.updatedAt
                         )
                     }

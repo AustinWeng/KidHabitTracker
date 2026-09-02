@@ -8299,6 +8299,30 @@
         }
       }
     },
+    "改判通過": {
+      "comment": "1.12.2 審核頁：退回任務改判通過按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve after all"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "やっぱり承認"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改判通過"
+          }
+        }
+      }
+    },
     "放大看照片": {
       "comment": "詳情照片 a11y",
       "extractionState": "manual",

@@ -30,7 +30,7 @@ struct PointsService {
         guard instance.pointsAwarded == 0 else { return }
 
         let basePoints = instance.maxPoints
-        let streak = child.streakRecord?.currentStreak ?? 0
+        let streak = child.streakRecord?.effectiveStreak ?? 0
         let bonus = streakBonus(for: streak)
 
         let total: Int

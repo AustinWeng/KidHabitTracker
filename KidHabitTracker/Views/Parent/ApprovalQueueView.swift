@@ -121,7 +121,10 @@ struct ApprovalQueueView: View {
             if !weekReviewedTasks.isEmpty {
                 Section {
                     ForEach(Array(weekReviewedTasks.enumerated()), id: \.element.id) { index, task in
-                        ReviewedTaskRow(task: task)
+                        ReviewedTaskRow(
+                            task: task,
+                            onApprove: task.status == .rejected ? { approveTask(task) } : nil
+                        )
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .doodleCardStyle(
@@ -198,8 +201,11 @@ struct ApprovalQueueView: View {
     }
 
     private func approveTask(_ task: TaskInstance) {
-        guard task.status == .submitted else { return }
+        // 1.12.2：退回的任務可由家長改判通過（誤退回不再是死路）。
+        // awardPoints 有 pointsAwarded == 0 守門，不會重複給星。
+        guard task.status == .submitted || task.status == .rejected else { return }
         task.status = .approved
+        task.rejectionReason = nil
         task.reviewedAt = Date()
         task.updatedAt = Date()
         if task.isMakeup {
@@ -227,6 +233,10 @@ struct ApprovalQueueView: View {
                 PointsService.updateStreak(for: child)
                 _ = PointsService.checkDailyBonus(for: child, family: families.first)
             }
+        }
+        // 1.12.2：成就徽章判定原本沒有任何呼叫點，整個徽章功能是死的。
+        if let child = task.makeupChild ?? task.assignment?.assignedTo {
+            AchievementService.checkAchievements(for: child, in: modelContext)
         }
         suppressDailyReminderIfEveryoneDone()
         NotificationService.notifyChildTaskReviewed(taskTitle: task.taskTitle, approved: true)
@@ -277,6 +287,7 @@ struct ApprovalQueueView: View {
         task.updatedAt = Date()
         if let child = task.assignment?.assignedTo {
             PointsService.awardPoints(for: task, child: child, partial: true)
+            AchievementService.checkAchievements(for: child, in: modelContext)
         }
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
         if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
@@ -290,6 +301,8 @@ enum ApprovalAction {
 /// Read-only row used in the "this week reviewed" section.
 struct ReviewedTaskRow: View {
     let task: TaskInstance
+    /// 退回的任務提供「改判通過」（1.12.2）。
+    var onApprove: (() -> Void)? = nil
 
     @Environment(\.doodleTheme) private var theme
 
@@ -325,12 +338,26 @@ struct ReviewedTaskRow: View {
             Spacer()
 
             // 語意色貼紙：通過綠、退回紅、部分橘
-            DoodleStickerChip(
-                text: statusLabel,
-                fill: statusFill,
-                textColor: theme.ink,
-                font: .doodleHandwrite(12)
-            )
+            VStack(alignment: .trailing, spacing: 6) {
+                DoodleStickerChip(
+                    text: statusLabel,
+                    fill: statusFill,
+                    textColor: theme.ink,
+                    font: .doodleHandwrite(12)
+                )
+                if task.status == .rejected, let onApprove {
+                    Button(action: onApprove) {
+                        Text("改判通過")
+                            .font(.doodleHandwrite(12))
+                            .foregroundStyle(theme.ink)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(theme.green))
+                            .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 

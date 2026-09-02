@@ -1052,6 +1052,11 @@ struct GrowthRecordFormSheet: View {
     private var canSave: Bool {
         if !heightText.isEmpty && parsedHeight == nil { return false }
         if !weightText.isEmpty && parsedWeight == nil { return false }
+        // 1.12.2：inf/nan 會讓家庭快照 JSON 編碼失敗、整個家庭停止上傳；
+        // 0 與負數則毀掉圖表與百分位——一律擋在儲存前（貼上「inf」「nan」
+        // 也會被 Double() 接受，所以不能只靠 decimalPad）。
+        if let h = parsedHeight, !h.isFinite || h <= 0 { return false }
+        if let w = parsedWeight, !w.isFinite || w <= 0 { return false }
         return parsedHeight != nil || parsedWeight != nil
     }
 

@@ -13,7 +13,12 @@ struct PINEntryView: View {
     // reset the attempt counter by tapping Cancel and re-entering the sheet.
     @AppStorage("pinAttempts") private var attempts = 0
     @AppStorage("pinLockedUntilEpoch") private var lockedUntilEpoch: Double = 0
+    /// 1.12.1 以前的永久鎖旗標——1.12.2 起不再產生，只在 onAppear 遷移成
+    /// 一次 10 分鐘冷卻，讓已被鎖死的家庭解套（舊版沒有任何解鎖路徑）。
     @AppStorage("pinPermanentLock") private var isPermanentlyLocked = false
+    /// 最後一次輸錯的時間：超過 1 小時沒再嘗試就把錯誤次數歸零，
+    /// 避免日常誤觸跨天累積到鎖定門檻（1.12.2）。
+    @AppStorage("pinLastAttemptEpoch") private var lastAttemptEpoch: Double = 0
 
     @State private var cooldownSecondsLeft = 0
     private let cooldownTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -23,7 +28,7 @@ struct PINEntryView: View {
     }
 
     private var isInputDisabled: Bool {
-        isPermanentlyLocked || lockedUntil != nil
+        lockedUntil != nil
     }
 
     var body: some View {
@@ -31,9 +36,9 @@ struct PINEntryView: View {
             VStack(spacing: 32) {
                 Spacer()
 
-                Image(systemName: isPermanentlyLocked ? "lock.slash.fill" : "lock.circle.fill")
+                Image(systemName: lockedUntil != nil ? "lock.slash.fill" : "lock.circle.fill")
                     .font(.system(size: 60))
-                    .foregroundStyle(isPermanentlyLocked ? Color.appDanger : Color.appPrimary)
+                    .foregroundStyle(lockedUntil != nil ? Color.appDanger : Color.appPrimary)
 
                 Text("輸入家長 PIN")
                     .font(.title2)
@@ -50,17 +55,7 @@ struct PINEntryView: View {
                 .padding(.vertical, 8)
 
                 // Status messages
-                if isPermanentlyLocked {
-                    VStack(spacing: 4) {
-                        Text("PIN 已鎖定")
-                            .font(.subheadline)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Color.appDanger)
-                        Text("請關閉後重新開啟以解鎖")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } else if let unlockAt = lockedUntil {
+                if let unlockAt = lockedUntil {
                     VStack(spacing: 4) {
                         Text("輸入錯誤次數過多")
                             .font(.subheadline)
@@ -114,6 +109,14 @@ struct PINEntryView: View {
                     Button("取消") { dismiss() }
                 }
             }
+            .onAppear {
+                // 遷移 1.12.1 以前的永久鎖：轉成一次 10 分鐘冷卻後自動解除。
+                if isPermanentlyLocked {
+                    isPermanentlyLocked = false
+                    lockedUntilEpoch = Date().addingTimeInterval(600).timeIntervalSince1970
+                    cooldownSecondsLeft = 600
+                }
+            }
             .onReceive(cooldownTimer) { _ in
                 guard let unlockAt = lockedUntil else { return }
                 let remaining = Int(unlockAt.timeIntervalSinceNow)
@@ -150,24 +153,27 @@ struct PINEntryView: View {
             // Success — reset persisted lockout state.
             attempts = 0
             lockedUntilEpoch = 0
+            lastAttemptEpoch = 0
             isPermanentlyLocked = false
             appState.switchToParent(parent)
             dismiss()
         } else {
             showError = true
             pin = ""
+            // 錯誤次數超過 1 小時沒再嘗試就歸零重計（1.12.2）。
+            let now = Date()
+            if lastAttemptEpoch > 0, now.timeIntervalSince1970 - lastAttemptEpoch > 3600 {
+                attempts = 0
+            }
+            lastAttemptEpoch = now.timeIntervalSince1970
             attempts += 1
 
-            if attempts >= 5 {
-                // Permanent lockout. Persisted across sheet re-opens and
-                // app restarts. Cleared by "Reset PIN Lockout" in Settings
-                // or by a successful PIN entry after cooldown.
-                isPermanentlyLocked = true
-            } else if attempts >= 3 {
-                // 30-second cooldown — persisted so closing the sheet
-                // doesn't reset the timer.
-                lockedUntilEpoch = Date().addingTimeInterval(30).timeIntervalSince1970
-                cooldownSecondsLeft = 30
+            // 第 3 次起冷卻，之後每錯一次加倍（30s→60s→…上限 10 分鐘），
+            // 永遠不會永久鎖死。冷卻時間持久化，關掉 sheet 不會重置。
+            if attempts >= 3 {
+                let seconds = min(600, 30 * Int(pow(2.0, Double(attempts - 3))))
+                lockedUntilEpoch = now.addingTimeInterval(TimeInterval(seconds)).timeIntervalSince1970
+                cooldownSecondsLeft = seconds
             }
         }
     }

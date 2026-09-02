@@ -8,6 +8,13 @@ final class StreakRecord {
     var currentStreak: Int = 0
     var longestStreak: Int = 0
     var lastCompletedDate: Date?
+
+    /// 有效連續天數（1.12.2）：最後完成日不是今天或昨天，連續其實已經斷了，
+    /// 顯示與星星加成都不該再用舊數字；`updateStreak` 仍在下次全完成時歸位。
+    var effectiveStreak: Int {
+        guard let last = lastCompletedDate else { return 0 }
+        return Date().startOfDay.daysFrom(last) <= 1 ? currentStreak : 0
+    }
     /// Date the daily-completion bonus was last awarded.
     /// Used to prevent double-awarding when a task is rejected and
     /// re-approved on the same day.

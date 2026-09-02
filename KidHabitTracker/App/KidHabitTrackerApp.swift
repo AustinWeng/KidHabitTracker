@@ -233,6 +233,7 @@ struct ContentView: View {
             // pass so cross-device edits land without any user action.
             // Throttle: skipped when a sync started less than 60s ago.
             if phase == .active {
+                regenerateTodaysTasks()
                 checkForRemoteDeletionAndWipe()
                 if !ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
                    !isRunningUnitTests {
@@ -252,6 +253,10 @@ struct ContentView: View {
                     }
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+            .receive(on: DispatchQueue.main)) { _ in
+            regenerateTodaysTasks()
         }
         .onAppear {
             #if DEBUG
@@ -401,6 +406,16 @@ struct ContentView: View {
     /// Fires on every scene → active transition. Polls CloudKit for the
     /// deletion tombstone and wipes local data if found. Skipped when the
     /// user has no family yet (fresh install / post-wipe onboarding state).
+    /// 1.12.2：跨日後在前景（NSCalendarDayChanged）或回前景時重新生成今日
+    /// 任務。原本只在冷啟動做一次，本機模式的家庭隔天會看到「今天沒有任務」
+    /// 直到殺掉重開。三個呼叫都是冪等的。
+    private func regenerateTodaysTasks() {
+        guard let family = families.first else { return }
+        TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
+        TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
+        TaskSchedulerService.expireOldPendingTasks(in: modelContext, for: family)
+    }
+
     private func checkForRemoteDeletionAndWipe() {
         let code = familyCode
         guard !code.isEmpty, !families.isEmpty else { return }
