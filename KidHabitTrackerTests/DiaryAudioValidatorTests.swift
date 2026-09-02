@@ -101,6 +101,35 @@ final class DiaryAudioValidatorTests: XCTestCase {
         XCTAssertFalse(DiaryAudioValidator.validate(fake))
     }
 
+    // MARK: - validatedAudio（1.13：連實際時長一起回）
+
+    func testValidatedAudioReportsMeasuredDuration() throws {
+        let good = try makeValidM4A()
+        let validated = try XCTUnwrap(DiaryAudioValidator.validatedAudio(good))
+        XCTAssertEqual(validated.data, good)
+        // demo tone 1.2 秒（AAC priming 誤差內）
+        XCTAssertEqual(validated.duration, 1.2, accuracy: 0.15)
+        // 壞檔／空檔 → nil（validate(_:) 只是它的 != nil）
+        XCTAssertNil(DiaryAudioValidator.validatedAudio(Self.makeCorruptedFixture()))
+        XCTAssertNil(DiaryAudioValidator.validatedAudio(Data()))
+    }
+
+    func testAwaitValidatedRecordingReturnsDataAndDuration() async throws {
+        let good = try makeValidM4A()
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("validator-duration-\(UUID().uuidString).m4a")
+        try good.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let awaited = await DiaryAudioValidator.awaitValidatedRecording(at: url, timeout: 3)
+        let result = try XCTUnwrap(awaited)
+        XCTAssertEqual(result.data, good)
+        XCTAssertEqual(result.duration, 1.2, accuracy: 0.15)
+        // 舊 API 仍是同一份資料
+        let legacy = await DiaryAudioValidator.awaitValidatedAudio(at: url, timeout: 3)
+        XCTAssertEqual(legacy, good)
+    }
+
     // MARK: - awaitValidatedAudio（輪詢重讀）
 
     func testAwaitReturnsImmediatelyForValidFile() async throws {

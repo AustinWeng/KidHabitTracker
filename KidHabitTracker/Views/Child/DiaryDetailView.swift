@@ -49,8 +49,9 @@ struct DiaryDetailView: View {
                     }
                     .padding(.top, 6)
 
-                    // 播放列
-                    if entry.audioData != nil {
+                    // 播放列（1.13：用 audioDuration 判斷有無原聲——`audioData != nil`
+                    // 會把整份 externalStorage blob 載進來，點播放時才讀）
+                    if entry.audioDuration > 0 {
                         playbackCard
                     }
 

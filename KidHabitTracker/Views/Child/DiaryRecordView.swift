@@ -133,7 +133,12 @@ struct DiaryCaptureFlowView: View {
         }
         recorder.reset()
         do {
-            try recorder.startRecording(speechAuthorized: true)
+            // 1.13：沿用實際的語音辨識授權狀態。原本寫死 true——語音辨識
+            // 被拒的小孩重錄後字幕卡誤顯「星寶在聽…」、辨識任務每 2 秒
+            // 失敗重開一次（背景 XPC 空轉）。
+            try recorder.startRecording(
+                speechAuthorized: DiaryRecorderService.isSpeechRecognitionAuthorized
+            )
             phase = .recording
         } catch {
             startFailed = true

@@ -77,8 +77,18 @@ struct DiaryTranscriptAccumulator {
     /// 當前這段辨識中的文字。
     private(set) var current: String = ""
     let language: String
+    /// 上一次收到非空 partial 的時間（1.13 時間維度；nil = 沒有時間資訊）。
+    private var lastUpdateAt: Date?
 
     init(language: String) { self.language = language }
+
+    /// 「短假設」上限（字元數）：partial 不超過這麼多字時，辨識器仍可能
+    /// 把它整個改寫（首字同音誤判：進→今天、他→它們）。
+    static let shortHypothesisLength = 3
+
+    /// 「同一口氣的修訂」時間視窗（秒）。辨識器修訂 partial 的節奏是
+    /// 百毫秒級；停頓後才會出現的新句至少隔了端點靜默（≥ 0.5 秒）。
+    static let revisionWindow: TimeInterval = 0.5
 
     /// 顯示用的完整字幕。
     var transcript: String {
@@ -90,38 +100,64 @@ struct DiaryTranscriptAccumulator {
     /// 判準：延長算同一句；否則看共同前綴佔舊句多少——修訂（「今天去」→
     /// 「今天七」）共同前綴仍高，重設（「今天」→「上」、「上直排輪課的」
     /// →「上」）則從很前面就分岔或大幅變短。
-    static func isNewUtterance(previous: String, incoming: String) -> Bool {
+    ///
+    /// 1.13 補上時間維度 `sinceLastUpdate`（距上一個非空 partial 的秒數）：
+    /// 純比字串分不出「進→今天」（首字修訂）和「有→欺負」（停頓後新句）
+    /// ——兩者形狀一模一樣。差別在**時間**：修訂在同一口氣內百毫秒級
+    /// 接連到來，新句則隔著一段靜默。所以只有「舊句是短假設（≤3 字）、
+    /// 新字串不比舊句短、而且是 0.5 秒內接著來的」才視為修訂；沒有時間
+    /// 資訊（`.infinity`）一律照舊判新句——寧可多一個殘字，也絕不把
+    /// 停頓前的句子蓋掉（1.11 實機 bug 的鐵則）。
+    static func isNewUtterance(
+        previous: String, incoming: String, sinceLastUpdate: TimeInterval = .infinity
+    ) -> Bool {
         guard !previous.isEmpty else { return false }
         if incoming.hasPrefix(previous) { return false }   // 延長＝同一句
         let common = previous.commonPrefix(with: incoming).count
-        return Double(common) / Double(previous.count) < 0.6
+        if Double(common) / Double(previous.count) >= 0.6 { return false }   // 小幅修訂
+        if previous.count <= shortHypothesisLength,
+           incoming.count >= previous.count,
+           sinceLastUpdate < revisionWindow {
+            return false   // 短假設在同一口氣內被整個改寫＝首字修訂，不是新句
+        }
+        return true
     }
 
     /// 套用一次辨識回呼；回傳 true 代表辨識任務已結束、該換新任務。
     ///
     /// 注意：句子邊界**不是**靠 isFinal 判斷（實機上停頓時它根本不會來），
     /// 而是靠 isNewUtterance 比對前後文字，見型別註解。
-    mutating func apply(text: String?, isFinal: Bool, failed: Bool) -> Bool {
+    /// `at`：這次回呼的時間（1.13）；nil = 不用時間維度，分岔一律當新句。
+    mutating func apply(text: String?, isFinal: Bool, failed: Bool, at now: Date? = nil) -> Bool {
         if let text {
             let incoming = text.trimmingCharacters(in: .whitespacesAndNewlines)
             // 空結果不覆蓋已聽到的字（on-device 句尾偶爾回空）。
             if !incoming.isEmpty {
-                if Self.isNewUtterance(previous: current, incoming: incoming) {
+                let since: TimeInterval
+                if let now, let lastUpdateAt {
+                    since = now.timeIntervalSince(lastUpdateAt)
+                } else {
+                    since = .infinity
+                }
+                if Self.isNewUtterance(previous: current, incoming: incoming, sinceLastUpdate: since) {
                     finalized.append(current)   // 舊句收好，別被新句蓋掉
                 }
                 current = incoming
+                lastUpdateAt = now
             }
         }
         guard isFinal || failed else { return false }
         let segment = current.trimmingCharacters(in: .whitespacesAndNewlines)
         if !segment.isEmpty { finalized.append(segment) }
         current = ""
+        lastUpdateAt = nil
         return true
     }
 
     mutating func reset() {
         finalized = []
         current = ""
+        lastUpdateAt = nil
     }
 }
 
@@ -190,13 +226,44 @@ final class DiaryRecorderService {
     /// 繼承本 class 的 @MainActor isolation，Swift 6 runtime 的
     /// dispatch_assert_queue 會直接 SIGTRAP（實測）。
     nonisolated static func requestPermissions() async -> (mic: Bool, speech: Bool) {
-        let mic = await AVAudioApplication.requestRecordPermission()
-        let speech = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            SFSpeechRecognizer.requestAuthorization { status in
-                continuation.resume(returning: status == .authorized)
+        await requestPermissions(
+            requestMic: { await AVAudioApplication.requestRecordPermission() },
+            requestSpeech: {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                    SFSpeechRecognizer.requestAuthorization { status in
+                        continuation.resume(returning: status == .authorized)
+                    }
+                }
             }
-        }
-        return (mic, speech)
+        )
+    }
+
+    /// 可注入版（單元測試直測）。1.13：麥克風被拒就**到此為止**——不再緊接
+    /// 著彈第二個「語音辨識」系統對話框（沒有麥克風的辨識毫無意義，兩個
+    /// 對話框連發只讓家長觀感更差）。
+    nonisolated static func requestPermissions(
+        requestMic: @Sendable () async -> Bool,
+        requestSpeech: @Sendable () async -> Bool
+    ) async -> (mic: Bool, speech: Bool) {
+        guard await requestMic() else { return (mic: false, speech: false) }
+        return (mic: true, speech: await requestSpeech())
+    }
+
+    /// 語音辨識目前是否已核准（同步查 TCC，不彈窗）。「再說一次」重錄時
+    /// 用這個，**不再寫死 true**（1.13 修復：被拒者重錄後字幕卡誤顯
+    /// 「星寶在聽…」、辨識任務每 2 秒失敗重開一次）。
+    nonisolated static var isSpeechRecognitionAuthorized: Bool {
+        SFSpeechRecognizer.authorizationStatus() == .authorized
+    }
+
+    /// 是否該啟動 on-device 辨識：呼叫端要求 **且** TCC 實際核准——
+    /// 呼叫端說 true 但授權其實是 denied/notDetermined 時不啟動，
+    /// 否則 recognitionTask 會在 0.01 秒內以 kLSRErrorDomain 300 失敗、
+    /// 進入換手重開的空轉迴圈。
+    nonisolated static func shouldUseSpeechRecognition(
+        requested: Bool, authorization: SFSpeechRecognizerAuthorizationStatus
+    ) -> Bool {
+        requested && authorization == .authorized
     }
 
     // MARK: 純函數（單元測試直測）
@@ -330,7 +397,10 @@ final class DiaryRecorderService {
         // zh/ja 常見）→ 完全不辨識，speechActive = false。
         let language = Bundle.main.preferredLocalizations.first ?? "zh-Hant"
         var request: SFSpeechAudioBufferRecognitionRequest?
-        if speechAuthorized {
+        // 1.13：呼叫端要求之外還要 TCC 真的核准（見 shouldUseSpeechRecognition）。
+        if Self.shouldUseSpeechRecognition(
+            requested: speechAuthorized, authorization: SFSpeechRecognizer.authorizationStatus()
+        ) {
             let localeID = Self.recognizerLocaleIdentifier(forAppLanguage: language)
             if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeID)),
                recognizer.isAvailable, recognizer.supportsOnDeviceRecognition {
@@ -391,6 +461,12 @@ final class DiaryRecorderService {
             self, selector: #selector(handleInterruption),
             name: AVAudioSession.interruptionNotification, object: session
         )
+        // 1.13：輸入硬體取樣率／聲道數改變（插拔有線耳麥等）時 AVAudioEngine
+        // 會**自行停止**並發這個通知——不接就會 UI 計時照走、檔案卻早已停寫。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleEngineConfigurationChange),
+            name: .AVAudioEngineConfigurationChange, object: engine
+        )
 
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.tick() }
@@ -417,7 +493,8 @@ final class DiaryRecorderService {
         guard case .recording = state, generation == recognitionGeneration else { return }
         // isFinal＝辨識判定「這句說完了」，任務隨即結束；failed＝辨識端
         // 出錯（靜默逾時也走這裡）。兩者都要換手，否則後面說的話全丟。
-        let needsRotation = transcript.apply(text: text, isFinal: isFinal, failed: failed)
+        // `at:` 帶回呼時間（1.13）：短 partial 的首字修訂靠時間維度分辨。
+        let needsRotation = transcript.apply(text: text, isFinal: isFinal, failed: failed, at: Date())
         partialText = transcript.transcript
         if needsRotation { rotateRecognition() }
     }
@@ -478,6 +555,25 @@ final class DiaryRecorderService {
         }
     }
 
+    /// 1.13：AVAudioEngineConfigurationChange——引擎已經自己停了（輸入硬體
+    /// 取樣率／聲道數變更），tap 不會再有 render 回呼。處理＝照一般路徑
+    /// 收尾保留已錄內容；時長由 stopRecording 以檔案實際音訊長度計算，
+    /// 不會把引擎停掉之後的牆鐘時間灌進去。internal 供單元測試直呼。
+    @objc nonisolated func handleEngineConfigurationChange(_ note: Notification) {
+        Task { @MainActor in
+            guard case .recording = self.state else { return }
+            self.stopRecording()
+        }
+    }
+
+    /// 入庫時長（1.13）：以驗證器從檔案量到的實際音訊長度為準——引擎中途
+    /// 自停、teardown 延遲都不會灌水；量不到（理論上不會，validator 已保證
+    /// duration > 0）才退回牆鐘 elapsed。
+    nonisolated static func finalDuration(measured: TimeInterval?, elapsed: TimeInterval) -> TimeInterval {
+        if let measured, measured.isFinite, measured > 0 { return measured }
+        return max(elapsed, 0)
+    }
+
     /// 收尾中（audio teardown 在背景跑）——UI 據此顯示停止鈕轉圈。
     private(set) var isFinishing = false
 
@@ -518,9 +614,9 @@ final class DiaryRecorderService {
             box.writerBox?.file = nil   // 唯一持有者釋放 → dealloc → flush moov
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
 
-            var validated: Data?
+            var validated: DiaryValidatedAudio?
             if let url = box.url {
-                validated = await DiaryAudioValidator.awaitValidatedAudio(at: url)
+                validated = await DiaryAudioValidator.awaitValidatedRecording(at: url)
                 if validated != nil {
                     // 只有驗證通過才刪原檔；反向永不成立。
                     try? FileManager.default.removeItem(at: url)
@@ -530,8 +626,14 @@ final class DiaryRecorderService {
                 }
             }
 
+            // 1.13：時長取檔案實際音訊長度（validator 用 AVAudioPlayer 量到的），
+            // 不再直接用牆鐘 elapsed——引擎因硬體變更自停時兩者會差很多。
             let result = validated.map {
-                DiaryRecordingResult(audioData: $0, duration: duration, text: text)
+                DiaryRecordingResult(
+                    audioData: $0.data,
+                    duration: Self.finalDuration(measured: $0.duration, elapsed: duration),
+                    text: text
+                )
             }
             await MainActor.run { [weak self] in
                 guard let self else { return }
@@ -577,6 +679,9 @@ final class DiaryRecorderService {
         timer = nil
         NotificationCenter.default.removeObserver(
             self, name: AVAudioSession.interruptionNotification, object: nil
+        )
+        NotificationCenter.default.removeObserver(
+            self, name: .AVAudioEngineConfigurationChange, object: nil
         )
         recognitionGeneration &+= 1   // 擋掉 teardown 後遲到的辨識回呼
         recognitionRequest?.endAudio()

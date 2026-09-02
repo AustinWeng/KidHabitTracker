@@ -11,16 +11,29 @@ import SwiftData
 //     media/001_p1.jpg           拍立得照片（JPEG，已壓縮）
 //
 // zip 用手寫的 store-only writer（method 0 無壓縮）——m4a / jpg 本來就是
-// 壓縮格式，再 deflate 一次只浪費電；store-only 讓 writer 縮到 ~120 行、
+// 壓縮格式，再 deflate 一次只浪費電；store-only 讓 writer 縮到 ~150 行、
 // 零依賴，產物任何解壓工具（含 iOS 檔案 App、macOS 雙擊）都認得。
+//
+// 1.13 記憶體修復：整條管線改成**串流**——
+//   * 來源逐篇提供（DiaryExportSource），每篇媒體落檔後立刻釋放；
+//     從 SwiftData 讀時每篇開一個用完即丟的 ModelContext（externalStorage
+//     blob 一經存取就常駐在 model 物件上，丟 context 是唯一不累積的辦法）。
+//   * zip 逐檔追加寫進 FileHandle（1 MB 一塊算 CRC、再逐塊拷貝），
+//     記憶體只剩一塊 buffer＋central directory。
+//   峰值 ≈ 一篇日記的媒體量，與日記總量無關（舊版＝items＋entries＋zip
+//   三份並存，100 篇 × 2 MB 實測 Δ400 MB）。
+//   * 失敗＝整個工作目錄清掉；成功的 zip 由備份頁在分享結束（離開頁面）
+//     或下一次匯出時刪除；舊殘留由 removeStaleExports 掃掉。
 //
 // 同步範圍鐵則不變：這裡只「讀」DiaryEntry 落檔，SnapshotSchema／
 // SnapshotMergeService 零接觸。
 
 // MARK: - Sendable payload
 
-/// 匯出用的日記快照（plain struct）。@Model 不可跨 actor，所以在 MainActor
-/// 先把要落檔的欄位抽成 Sendable payload，重活（落檔＋壓 zip）丟背景。
+/// 匯出用的日記快照（plain struct）。@Model 不可跨 actor，所以要落檔的
+/// 欄位抽成 Sendable payload。1.13：`audioData`／`photos` 只在「這一篇
+/// 正在落檔」的瞬間存在——寫進 media/ 之後整個 item 就丟掉，HTML／JSON
+/// 階段用的是去掉媒體的 `withoutMedia` 副本。
 struct DiaryExportItem: Sendable {
     let id: UUID
     let date: Date
@@ -30,6 +43,32 @@ struct DiaryExportItem: Sendable {
     let audioDuration: Double
     let audioData: Data?
     let photos: [Data]
+
+    /// 去掉媒體的 metadata 副本（index.html／日記.json 只需要這些）。
+    var withoutMedia: DiaryExportItem {
+        DiaryExportItem(
+            id: id, date: date, text: text, mood: mood,
+            audioDuration: audioDuration, audioData: nil, photos: []
+        )
+    }
+}
+
+/// 串流來源：逐篇提供 DiaryExportItem（舊→新）。`item(index)` 在匯出
+/// 執行的那條執行緒上被呼叫，回傳的 payload 用完即釋放。
+struct DiaryExportSource: Sendable {
+    let count: Int
+    let item: @Sendable (Int) throws -> DiaryExportItem
+
+    init(count: Int, item: @escaping @Sendable (Int) throws -> DiaryExportItem) {
+        self.count = count
+        self.item = item
+    }
+
+    /// 陣列來源（單元測試／小量）。
+    init(items: [DiaryExportItem]) {
+        self.count = items.count
+        self.item = { items[$0] }
+    }
 }
 
 // MARK: - JSON 備份格式
@@ -60,11 +99,15 @@ struct DiaryBackupEntry: Codable {
 
 enum DiaryExportError: LocalizedError {
     case noEntries
+    /// 串流來源在某一篇讀不到資料（匯出途中日記被刪）。
+    case entryMissing
 
     var errorDescription: String? {
         switch self {
         case .noEntries:
             return String(localized: "沒有可匯出的日記。")
+        case .entryMissing:
+            return String(localized: "日記在匯出途中被更動了，請再試一次。")
         }
     }
 }
@@ -73,13 +116,24 @@ enum DiaryExportError: LocalizedError {
 
 enum DiaryExportService {
 
-    /// MainActor 側：把小孩的全部日記抽成 Sendable payload，舊→新排序。
-    @MainActor
-    static func makeItems(for child: UserProfile) -> [DiaryExportItem] {
-        let entries = (child.diaryEntries ?? [])
-            .sorted { $0.createdAt < $1.createdAt }
-        return entries.map { entry in
-            DiaryExportItem(
+    /// tmp 下匯出工作目錄的前綴（清理時靠它辨認）。
+    static let workDirectoryPrefix = "DiaryExport-"
+
+    // MARK: 來源
+
+    /// 1.13 串流來源：從 ModelContainer 逐篇讀。可在任意執行緒呼叫
+    /// （ModelContainer 是 Sendable；每次 `item(index)` 開一個臨時
+    /// ModelContext，讀完媒體就隨 context 一起釋放）。metadata（id＋舊→新
+    /// 排序）在這裡先用一個 context 抓好，跨 context 只帶 id。
+    nonisolated static func makeSource(childID: UUID, container: ModelContainer) throws -> DiaryExportSource {
+        let ids = try entryIDsOldestFirst(childID: childID, container: container)
+        return DiaryExportSource(count: ids.count) { index in
+            let context = ModelContext(container)
+            context.autosaveEnabled = false
+            guard let entry = try fetchEntry(id: ids[index], in: context) else {
+                throw DiaryExportError.entryMissing
+            }
+            return DiaryExportItem(
                 id: entry.id,
                 date: entry.date,
                 text: entry.text,
@@ -91,41 +145,101 @@ enum DiaryExportService {
         }
     }
 
-    /// 產出備份 zip，回傳 zip URL（在 tmp 下的獨立資料夾，分享完系統回收）。
-    /// 可在任意 executor 上跑（payload 已 Sendable）；`progress(done, total)`
-    /// 每落完一篇日記的檔案回呼一次。
+    /// 小孩的媒體總 byte 數（音檔＋照片）。1.13：備份頁統計改在背景
+    /// 逐篇算——每篇一個臨時 context，主 context 的 model 物件完全不碰
+    /// externalStorage blob。
+    nonisolated static func mediaByteCount(childID: UUID, container: ModelContainer) throws -> Int64 {
+        var total: Int64 = 0
+        for id in try entryIDsOldestFirst(childID: childID, container: container) {
+            let context = ModelContext(container)
+            context.autosaveEnabled = false
+            guard let entry = try fetchEntry(id: id, in: context) else { continue }
+            total += Int64(entry.audioData?.count ?? 0)
+            total += Int64(entry.photos.reduce(0) { $0 + $1.count })
+        }
+        return total
+    }
+
+    /// 小孩的日記 id，舊→新。只讀 metadata（關係＋createdAt），不碰 blob。
+    nonisolated private static func entryIDsOldestFirst(
+        childID: UUID, container: ModelContainer
+    ) throws -> [UUID] {
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        let descriptor = FetchDescriptor<UserProfile>(predicate: #Predicate { $0.id == childID })
+        guard let child = try context.fetch(descriptor).first else { return [] }
+        return (child.diaryEntries ?? [])
+            .sorted { $0.createdAt < $1.createdAt }
+            .map(\.id)
+    }
+
+    nonisolated private static func fetchEntry(id: UUID, in context: ModelContext) throws -> DiaryEntry? {
+        var descriptor = FetchDescriptor<DiaryEntry>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
+    // MARK: 匯出
+
+    /// 陣列版（單元測試／小量）：等同把 items 包成 DiaryExportSource。
     static func export(
         childName: String,
         items: [DiaryExportItem],
         now: Date = Date(),
         progress: (@Sendable (Int, Int) -> Void)? = nil
     ) throws -> URL {
-        guard !items.isEmpty else { throw DiaryExportError.noEntries }
+        try export(childName: childName, source: DiaryExportSource(items: items), now: now, progress: progress)
+    }
+
+    /// 產出備份 zip，回傳 zip URL（在 tmp 下的獨立工作目錄
+    /// `DiaryExport-<uuid>/`）。可在任意 executor 上跑；`progress(done, total)`
+    /// 每落完一篇日記的檔案回呼一次。
+    ///
+    /// 記憶體：串流（見檔頭）。失敗：整個工作目錄清掉再拋錯，不留半成品。
+    static func export(
+        childName: String,
+        source: DiaryExportSource,
+        now: Date = Date(),
+        progress: (@Sendable (Int, Int) -> Void)? = nil
+    ) throws -> URL {
+        guard source.count > 0 else { throw DiaryExportError.noEntries }
 
         let folderName = exportFolderName(childName: childName, date: now)
         let workRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("DiaryExport-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("\(workDirectoryPrefix)\(UUID().uuidString)", isDirectory: true)
+        do {
+            return try writeExport(
+                childName: childName, folderName: folderName, workRoot: workRoot,
+                source: source, now: now, progress: progress
+            )
+        } catch {
+            // 1.13：失敗不留半成品（舊版失敗會留下 media/ 半目錄，重複匯出疊加）。
+            try? FileManager.default.removeItem(at: workRoot)
+            throw error
+        }
+    }
+
+    private static func writeExport(
+        childName: String,
+        folderName: String,
+        workRoot: URL,
+        source: DiaryExportSource,
+        now: Date,
+        progress: (@Sendable (Int, Int) -> Void)?
+    ) throws -> URL {
         let stagingDir = workRoot.appendingPathComponent(folderName, isDirectory: true)
         let mediaDir = stagingDir.appendingPathComponent("media", isDirectory: true)
         try FileManager.default.createDirectory(at: mediaDir, withIntermediateDirectories: true)
 
-        // 1) media 落檔（001 起、舊→新），同步記下每篇的相對路徑。
+        // 1) media 逐篇落檔（001 起、舊→新）——item 用完即丟，只留相對路徑。
         var mediaFiles: [(item: DiaryExportItem, audio: String?, photos: [String])] = []
-        for (index, item) in items.enumerated() {
-            var audioPath: String? = nil
-            if let audioData = item.audioData {
-                let name = "media/\(audioFileName(index: index, date: item.date, text: item.text))"
-                try audioData.write(to: stagingDir.appendingPathComponent(name))
-                audioPath = name
-            }
-            var photoPaths: [String] = []
-            for (photoIndex, photoData) in item.photos.enumerated() {
-                let name = "media/\(String(format: "%03d", index + 1))_p\(photoIndex + 1).jpg"
-                try photoData.write(to: stagingDir.appendingPathComponent(name))
-                photoPaths.append(name)
-            }
-            mediaFiles.append((item, audioPath, photoPaths))
-            progress?(index + 1, items.count)
+        mediaFiles.reserveCapacity(source.count)
+        for index in 0..<source.count {
+            let (meta, audioPath, photoPaths) = try writeMedia(
+                item: source.item(index), index: index, stagingDir: stagingDir
+            )
+            mediaFiles.append((meta, audioPath, photoPaths))
+            progress?(index + 1, source.count)
         }
 
         // 2) index.html：離線相簿（文案取匯出當下 app 語言）。
@@ -157,14 +271,64 @@ enum DiaryExportService {
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(document).write(to: stagingDir.appendingPathComponent("日記.json"))
 
-        // 4) 打包 zip（staging 目錄遞迴收檔 → store-only writer）。
+        // 4) 打包 zip（staging 目錄遞迴收檔 → 串流 store-only writer 直寫檔案）。
         let zipURL = workRoot.appendingPathComponent("\(folderName).zip")
-        let zipData = try StoreZipWriter.archive(directory: stagingDir, rootFolderName: folderName)
-        try zipData.write(to: zipURL)
+        try StoreZipWriter.archive(directory: stagingDir, rootFolderName: folderName, to: zipURL)
 
         // staging 檔案已進 zip，原地清掉省一份空間（zip 留著給分享）。
         try? FileManager.default.removeItem(at: stagingDir)
         return zipURL
+    }
+
+    /// 一篇日記的媒體落檔；回傳去掉媒體的 metadata＋相對路徑。
+    /// 這個函數一 return，item 裡的 blob 就沒有人持有了。
+    private static func writeMedia(
+        item: DiaryExportItem, index: Int, stagingDir: URL
+    ) throws -> (DiaryExportItem, String?, [String]) {
+        var audioPath: String? = nil
+        if let audioData = item.audioData {
+            let name = "media/\(audioFileName(index: index, date: item.date, text: item.text))"
+            try audioData.write(to: stagingDir.appendingPathComponent(name))
+            audioPath = name
+        }
+        var photoPaths: [String] = []
+        for (photoIndex, photoData) in item.photos.enumerated() {
+            let name = "media/\(String(format: "%03d", index + 1))_p\(photoIndex + 1).jpg"
+            try photoData.write(to: stagingDir.appendingPathComponent(name))
+            photoPaths.append(name)
+        }
+        return (item.withoutMedia, audioPath, photoPaths)
+    }
+
+    // MARK: 暫存清理（1.13）
+
+    /// 刪掉某次匯出的整個工作目錄（zip 的上層 `DiaryExport-<uuid>/`）。
+    /// 分享結束（離開備份頁）、換人、重新匯出時呼叫。非本服務的路徑不碰。
+    static func removeExport(at zipURL: URL) {
+        let root = zipURL.deletingLastPathComponent()
+        guard root.lastPathComponent.hasPrefix(workDirectoryPrefix) else { return }
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    /// 掃掉 tmp 下所有殘留的匯出工作目錄（上次沒分享完就關 app、失敗的
+    /// 半成品、連按兩次留下的重複備份…）。`keeping`：目前還在用的那份
+    /// zip（備份頁正顯示分享鈕）不動。回傳刪掉的目錄數。
+    @discardableResult
+    static func removeStaleExports(
+        in directory: URL = FileManager.default.temporaryDirectory,
+        keeping current: URL? = nil
+    ) -> Int {
+        let keepPath = current?.deletingLastPathComponent().standardizedFileURL.path
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
+            return 0
+        }
+        var removed = 0
+        for name in names where name.hasPrefix(workDirectoryPrefix) {
+            let url = directory.appendingPathComponent(name, isDirectory: true)
+            if url.standardizedFileURL.path == keepPath { continue }
+            if (try? FileManager.default.removeItem(at: url)) != nil { removed += 1 }
+        }
+        return removed
     }
 
     // MARK: - 檔名
@@ -407,7 +571,11 @@ enum DiaryExportService {
 /// （m4a/jpg）本來就壓過，store-only 只需要 local file header ＋ central
 /// directory ＋ EOCD 三種記錄，零依賴又能被所有解壓工具開啟。
 /// 中文檔名一律以 UTF-8 寫入並設 general-purpose bit 11（UTF-8 flag）。
-/// 單檔 4GB／65535 個條目的 zip64 門檻遠超日記備份的量級，不處理。
+/// 單檔 4GB／65535 個條目的 zip64 門檻遠超日記備份的量級，超過就明確拋錯。
+///
+/// 1.13：`archive(directory:rootFolderName:to:)` 是串流版——逐檔讀、逐塊
+/// 寫進 FileHandle；`archive(entries:)`（記憶體版）留給小量與單元測試，
+/// 兩者共用同一個 ArchiveBuilder，產物 byte 對 byte 相同。
 enum StoreZipWriter {
 
     struct Entry {
@@ -417,10 +585,75 @@ enum StoreZipWriter {
         let modDate: Date
     }
 
+    enum WriterError: Error {
+        /// 單檔或整個 zip 超過 4 GB（zip64 不支援）。
+        case tooLarge
+        /// 條目數超過 65535。
+        case tooManyEntries
+    }
+
+    /// 串流讀寫的區塊大小（1 MB）。
+    static let chunkSize = 1 << 20
+
     /// 遞迴收整個資料夾（檔案按路徑排序，產物 deterministic），
-    /// zip 內路徑以 `rootFolderName/` 開頭。
+    /// zip 內路徑以 `rootFolderName/` 開頭，**直接寫進 `destination`**。
+    /// 記憶體：一塊 chunk＋central directory，與檔案總量無關。
+    static func archive(directory: URL, rootFolderName: String, to destination: URL) throws {
+        let files = try regularFiles(in: directory, rootFolderName: rootFolderName)
+        guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let handle = try FileHandle(forWritingTo: destination)
+        defer { try? handle.close() }
+        var sink = FileHandleSink(handle: handle)
+        var builder = ArchiveBuilder()
+        for file in files {
+            let size = try fileSize(of: file.url)
+            let crc = try crc32(contentsOf: file.url)
+            try builder.beginEntry(path: file.path, size: size, crc: crc, modDate: file.modDate, into: &sink)
+            try copyContents(of: file.url, into: &sink)
+            if let error = sink.error { throw error }
+        }
+        try builder.finish(into: &sink)
+        if let error = sink.error { throw error }
+        try handle.synchronize()
+    }
+
+    /// 記憶體版（小量／單元測試）。
+    static func archive(entries: [Entry]) throws -> Data {
+        var sink = DataSink()
+        var builder = ArchiveBuilder()
+        for entry in entries {
+            try builder.beginEntry(
+                path: entry.path, size: entry.data.count, crc: crc32(entry.data),
+                modDate: entry.modDate, into: &sink
+            )
+            sink.write(entry.data)
+        }
+        try builder.finish(into: &sink)
+        return sink.data
+    }
+
+    /// 舊簽名相容：遞迴收檔後整份在記憶體組好。**只給小量用**——大量
+    /// 請走 `archive(directory:rootFolderName:to:)`。
     static func archive(directory: URL, rootFolderName: String) throws -> Data {
         var entries: [Entry] = []
+        for file in try regularFiles(in: directory, rootFolderName: rootFolderName) {
+            entries.append(Entry(path: file.path, data: try Data(contentsOf: file.url), modDate: file.modDate))
+        }
+        return try archive(entries: entries)
+    }
+
+    // MARK: internals — 檔案走訪
+
+    private struct FileRecord {
+        let path: String
+        let url: URL
+        let modDate: Date
+    }
+
+    private static func regularFiles(in directory: URL, rootFolderName: String) throws -> [FileRecord] {
+        var files: [FileRecord] = []
         let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey]
         if let enumerator = FileManager.default.enumerator(
             at: directory, includingPropertiesForKeys: keys) {
@@ -429,41 +662,103 @@ enum StoreZipWriter {
                 guard values.isRegularFile == true else { continue }
                 let relative = fileURL.path.replacingOccurrences(
                     of: directory.path + "/", with: "")
-                entries.append(Entry(
+                files.append(FileRecord(
                     path: "\(rootFolderName)/\(relative)",
-                    data: try Data(contentsOf: fileURL),
+                    url: fileURL,
                     modDate: values.contentModificationDate ?? Date()
                 ))
             }
         }
-        entries.sort { $0.path < $1.path }
-        return archive(entries: entries)
+        files.sort { $0.path < $1.path }
+        return files
     }
 
-    static func archive(entries: [Entry]) -> Data {
-        var output = Data()
-        var centralDirectory = Data()
+    private static func fileSize(of url: URL) throws -> Int {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return (attributes[.size] as? NSNumber)?.intValue ?? 0
+    }
 
-        for entry in entries {
-            let nameBytes = Data(entry.path.utf8)
-            let crc = crc32(entry.data)
-            let (dosTime, dosDate) = dosDateTime(from: entry.modDate)
-            let offset = UInt32(output.count)
+    /// 逐塊算檔案 CRC-32（不把整檔讀進記憶體）。
+    static func crc32(contentsOf url: URL) throws -> UInt32 {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var state = crc32Seed
+        while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
+            state = crc32Update(state, chunk)
+        }
+        return crc32Finalize(state)
+    }
+
+    private static func copyContents<S: ZipSink>(of url: URL, into sink: inout S) throws {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
+            sink.write(chunk)
+        }
+    }
+
+    // MARK: internals — 輸出端（ZipSink 協定在檔尾：Swift 不允許巢狀 protocol）
+
+    private struct DataSink: ZipSink {
+        var data = Data()
+        var bytesWritten: Int { data.count }
+        mutating func write(_ chunk: Data) { data.append(chunk) }
+    }
+
+    /// 寫檔失敗記在 `error`（第一個），之後的寫入全部略過；呼叫端在
+    /// 每個條目後與收尾時檢查並拋出。
+    private struct FileHandleSink: ZipSink {
+        let handle: FileHandle
+        private(set) var bytesWritten = 0
+        private(set) var error: Error?
+
+        init(handle: FileHandle) { self.handle = handle }
+
+        mutating func write(_ chunk: Data) {
+            guard error == nil else { return }
+            do {
+                try handle.write(contentsOf: chunk)
+                bytesWritten += chunk.count
+            } catch {
+                self.error = error
+            }
+        }
+    }
+
+    /// local file header／central directory／EOCD 的組裝（兩種輸出端共用）。
+    private struct ArchiveBuilder {
+        private var centralDirectory = Data()
+        private var entryCount = 0
+
+        /// 寫入一個條目的 local file header；呼叫端接著把 `size` bytes 的
+        /// 內容寫進 sink。
+        mutating func beginEntry<S: ZipSink>(
+            path: String, size: Int, crc: UInt32, modDate: Date, into sink: inout S
+        ) throws {
+            guard size <= Int(UInt32.max), sink.bytesWritten <= Int(UInt32.max) else {
+                throw WriterError.tooLarge
+            }
+            guard entryCount < Int(UInt16.max) else { throw WriterError.tooManyEntries }
+            let nameBytes = Data(path.utf8)
+            let (dosTime, dosDate) = dosDateTime(from: modDate)
+            let offset = UInt32(sink.bytesWritten)
+            let size32 = UInt32(size)
 
             // Local file header
-            output.appendLE(UInt32(0x04034b50))
-            output.appendLE(UInt16(20))            // version needed: 2.0
-            output.appendLE(UInt16(0x0800))        // flags: bit 11 = UTF-8 名稱
-            output.appendLE(UInt16(0))             // method 0 = store
-            output.appendLE(dosTime)
-            output.appendLE(dosDate)
-            output.appendLE(crc)
-            output.appendLE(UInt32(entry.data.count))   // compressed = raw
-            output.appendLE(UInt32(entry.data.count))
-            output.appendLE(UInt16(nameBytes.count))
-            output.appendLE(UInt16(0))             // extra len
-            output.append(nameBytes)
-            output.append(entry.data)
+            var header = Data()
+            header.appendLE(UInt32(0x04034b50))
+            header.appendLE(UInt16(20))            // version needed: 2.0
+            header.appendLE(UInt16(0x0800))        // flags: bit 11 = UTF-8 名稱
+            header.appendLE(UInt16(0))             // method 0 = store
+            header.appendLE(dosTime)
+            header.appendLE(dosDate)
+            header.appendLE(crc)
+            header.appendLE(size32)                // compressed = raw
+            header.appendLE(size32)
+            header.appendLE(UInt16(nameBytes.count))
+            header.appendLE(UInt16(0))             // extra len
+            header.append(nameBytes)
+            sink.write(header)
 
             // Central directory record（尾端統一輸出）
             centralDirectory.appendLE(UInt32(0x02014b50))
@@ -474,8 +769,8 @@ enum StoreZipWriter {
             centralDirectory.appendLE(dosTime)
             centralDirectory.appendLE(dosDate)
             centralDirectory.appendLE(crc)
-            centralDirectory.appendLE(UInt32(entry.data.count))
-            centralDirectory.appendLE(UInt32(entry.data.count))
+            centralDirectory.appendLE(size32)
+            centralDirectory.appendLE(size32)
             centralDirectory.appendLE(UInt16(nameBytes.count))
             centralDirectory.appendLE(UInt16(0))   // extra len
             centralDirectory.appendLE(UInt16(0))   // comment len
@@ -484,24 +779,29 @@ enum StoreZipWriter {
             centralDirectory.appendLE(UInt32(0))   // external attrs
             centralDirectory.appendLE(offset)      // local header offset
             centralDirectory.append(nameBytes)
+            entryCount += 1
         }
 
-        let cdOffset = UInt32(output.count)
-        output.append(centralDirectory)
+        /// 輸出 central directory ＋ EOCD。
+        mutating func finish<S: ZipSink>(into sink: inout S) throws {
+            guard sink.bytesWritten <= Int(UInt32.max) else { throw WriterError.tooLarge }
+            let cdOffset = UInt32(sink.bytesWritten)
+            sink.write(centralDirectory)
 
-        // End of central directory
-        output.appendLE(UInt32(0x06054b50))
-        output.appendLE(UInt16(0))                 // this disk
-        output.appendLE(UInt16(0))                 // cd start disk
-        output.appendLE(UInt16(entries.count))
-        output.appendLE(UInt16(entries.count))
-        output.appendLE(UInt32(centralDirectory.count))
-        output.appendLE(cdOffset)
-        output.appendLE(UInt16(0))                 // comment len
-        return output
+            var eocd = Data()
+            eocd.appendLE(UInt32(0x06054b50))
+            eocd.appendLE(UInt16(0))               // this disk
+            eocd.appendLE(UInt16(0))               // cd start disk
+            eocd.appendLE(UInt16(entryCount))
+            eocd.appendLE(UInt16(entryCount))
+            eocd.appendLE(UInt32(centralDirectory.count))
+            eocd.appendLE(cdOffset)
+            eocd.appendLE(UInt16(0))               // comment len
+            sink.write(eocd)
+        }
     }
 
-    // MARK: internals
+    // MARK: internals — CRC / 時間
 
     /// CRC-32（IEEE 802.3，多項式 0xEDB88320）——zip 規格指定的校驗。
     /// Table-driven：音檔動輒數 MB，逐 bit 版本會拖慢匯出。
@@ -513,14 +813,25 @@ enum StoreZipWriter {
         return c
     }
 
-    static func crc32(_ data: Data) -> UInt32 {
-        var crc: UInt32 = 0xFFFFFFFF
+    /// 串流 CRC 的起始狀態；每塊資料餵 `crc32Update`，最後 `crc32Finalize`。
+    static let crc32Seed: UInt32 = 0xFFFFFFFF
+
+    static func crc32Update(_ state: UInt32, _ data: Data) -> UInt32 {
+        var crc = state
         data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
             for byte in buffer {
                 crc = crcTable[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8)
             }
         }
-        return crc ^ 0xFFFFFFFF
+        return crc
+    }
+
+    static func crc32Finalize(_ state: UInt32) -> UInt32 {
+        state ^ 0xFFFFFFFF
+    }
+
+    static func crc32(_ data: Data) -> UInt32 {
+        crc32Finalize(crc32Update(crc32Seed, data))
     }
 
     /// MS-DOS 日期時間（zip header 格式；1980 年以前一律鉗到 1980）。
@@ -534,6 +845,12 @@ enum StoreZipWriter {
         let dosDate = UInt16(year << 9 | (c.month ?? 1) << 5 | (c.day ?? 1))
         return (time, dosDate)
     }
+}
+
+/// StoreZipWriter 的位元組輸出端：記憶體（Data）或檔案（FileHandle）。
+private protocol ZipSink {
+    var bytesWritten: Int { get }
+    mutating func write(_ data: Data)
 }
 
 private extension Data {
