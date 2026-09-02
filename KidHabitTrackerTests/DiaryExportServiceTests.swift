@@ -272,9 +272,9 @@ final class DiaryExportServiceTests: XCTestCase {
         XCTAssertTrue(names.contains("\(folder)/media/001_p1.jpg"))
     }
 
-    // MARK: - makeItems（舊→新排序）
+    // MARK: - 1.13 串流來源（ModelContainer → 逐篇臨時 context）
 
-    func testMakeItemsSortsOldestFirst() throws {
+    private func makeInMemoryContainer() throws -> ModelContainer {
         let schema = Schema([
             Family.self, UserProfile.self, TaskTemplate.self,
             TaskAssignment.self, TaskInstance.self, Reward.self,
@@ -283,25 +283,257 @@ final class DiaryExportServiceTests: XCTestCase {
             DiaryEntry.self,
         ])
         let config = ModelConfiguration(isStoredInMemoryOnly: true)
-        let container = try ModelContainer(for: schema, configurations: [config])
+        return try ModelContainer(for: schema, configurations: [config])
+    }
+
+    /// 舊→新排序、逐篇讀得到媒體、mediaByteCount 與實際 byte 數一致，
+    /// 且整條 export 走 source 版後 zip 裡的 payload 跟資料庫內容 byte 對 byte 相同。
+    func testMakeSourceSortsOldestFirstAndExportsFromContainer() throws {
+        let container = try makeInMemoryContainer()
         let context = ModelContext(container)
 
         let family = Family(name: "測試家庭", parentPIN: "0000")
         context.insert(family)
         let child = UserProfile(family: family, name: "阿倢", role: .child, avatarName: "face.smiling")
         context.insert(child)
+        let bystander = UserProfile(family: family, name: "沛沛", role: .child, avatarName: "face.smiling")
+        context.insert(bystander)
 
         // 亂序 insert：新的先進 context。
-        let newer = DiaryEntry(child: child, text: "新的")
+        let newerAudio = Data(repeating: 0xAA, count: 3_000)
+        let newer = DiaryEntry(child: child, text: "新的", audioData: newerAudio, audioDuration: 5)
         newer.createdAt = Date(timeIntervalSince1970: 2_000_000)
         context.insert(newer)
+        let olderPhoto = Data(repeating: 0xBB, count: 1_500)
         let older = DiaryEntry(child: child, text: "舊的")
         older.createdAt = Date(timeIntervalSince1970: 1_000_000)
+        older.photos = [olderPhoto]
         context.insert(older)
+        // 別的小孩的日記不能混進來
+        context.insert(DiaryEntry(child: bystander, text: "別人的", audioData: Data(repeating: 1, count: 99)))
         try context.save()
 
-        let items = DiaryExportService.makeItems(for: child)
-        XCTAssertEqual(items.map(\.text), ["舊的", "新的"])
+        let source = try DiaryExportService.makeSource(childID: child.id, container: container)
+        XCTAssertEqual(source.count, 2)
+        let first = try source.item(0)
+        let second = try source.item(1)
+        XCTAssertEqual([first.text, second.text], ["舊的", "新的"])
+        XCTAssertEqual(first.photos, [olderPhoto])
+        XCTAssertNil(first.audioData)
+        XCTAssertEqual(second.audioData, newerAudio)
+        XCTAssertTrue(second.photos.isEmpty)
+
+        XCTAssertEqual(
+            try DiaryExportService.mediaByteCount(childID: child.id, container: container),
+            Int64(newerAudio.count + olderPhoto.count)
+        )
+        XCTAssertEqual(try DiaryExportService.mediaByteCount(childID: bystander.id, container: container), 99)
+        // 不存在的小孩 → 空來源
+        XCTAssertEqual(try DiaryExportService.makeSource(childID: UUID(), container: container).count, 0)
+
+        // 端到端：source 版 export → zip 內 payload 與 DB 內容一致
+        let zipURL = try DiaryExportService.export(childName: "阿倢", source: source)
+        defer { DiaryExportService.removeExport(at: zipURL) }
+        let zipData = try Data(contentsOf: zipURL)
+        let (records, count) = try parseZip(zipData)
+        XCTAssertEqual(count, 4)   // 1 照片＋1 音檔＋index.html＋日記.json
+        let photoRecord = try XCTUnwrap(records.first { $0.name.hasSuffix("/media/001_p1.jpg") })
+        XCTAssertEqual(extractPayload(zipData, record: photoRecord), olderPhoto)
+        let audioRecord = try XCTUnwrap(records.first { $0.name.hasSuffix(".m4a") })
+        XCTAssertTrue(audioRecord.name.contains("002_"))
+        XCTAssertEqual(extractPayload(zipData, record: audioRecord), newerAudio)
+    }
+
+    /// 匯出途中日記被刪 → 串流來源明確拋錯，且不留半成品目錄。
+    func testSourceItemMissingThrowsAndExportLeavesNoWorkDirectory() throws {
+        let container = try makeInMemoryContainer()
+        let context = ModelContext(container)
+        let family = Family(name: "測試家庭", parentPIN: "0000")
+        context.insert(family)
+        let child = UserProfile(family: family, name: "阿倢", role: .child, avatarName: "face.smiling")
+        context.insert(child)
+        let entry = DiaryEntry(child: child, text: "會被刪掉")
+        context.insert(entry)
+        try context.save()
+
+        let source = try DiaryExportService.makeSource(childID: child.id, container: container)
+        XCTAssertEqual(source.count, 1)
+        context.delete(entry)
+        try context.save()
+
+        let before = Self.exportWorkDirectories()
+        XCTAssertThrowsError(try DiaryExportService.export(childName: "阿倢", source: source)) { error in
+            guard case DiaryExportError.entryMissing = error else {
+                return XCTFail("應為 entryMissing，實際 \(error)")
+            }
+        }
+        XCTAssertEqual(Self.exportWorkDirectories().subtracting(before), [],
+                       "失敗的匯出不得留下 DiaryExport-* 半成品")
+    }
+
+    // MARK: - 1.13 串流：媒體逐篇釋放，不在記憶體累積
+
+    /// 追蹤「同時活著的媒體 buffer 數」的計數器——Data 以 bytesNoCopy＋
+    /// 自訂 deallocator 建立，被釋放時計數減一。舊版（items＋entries＋zip
+    /// 三份並存）peak＝全部；串流版 peak＝一篇的媒體數。
+    private final class LiveBufferCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var live = 0
+        private(set) var peak = 0
+        private(set) var created = 0
+
+        func makeBuffer(bytes: Int, fill: UInt8) -> Data {
+            let pointer = UnsafeMutableRawPointer.allocate(byteCount: bytes, alignment: 16)
+            pointer.initializeMemory(as: UInt8.self, repeating: fill, count: bytes)
+            lock.lock()
+            live += 1
+            created += 1
+            peak = max(peak, live)
+            lock.unlock()
+            return Data(bytesNoCopy: pointer, count: bytes, deallocator: .custom({ [self] p, _ in
+                p.deallocate()
+                self.lock.lock()
+                self.live -= 1
+                self.lock.unlock()
+            }))
+        }
+
+        var liveCount: Int {
+            lock.lock(); defer { lock.unlock() }
+            return live
+        }
+    }
+
+    func testExportStreamsMediaOneEntryAtATime() throws {
+        let counter = LiveBufferCounter()
+        let entryCount = 12
+        let source = DiaryExportSource(count: entryCount) { index in
+            DiaryExportItem(
+                id: UUID(),
+                date: Date(timeIntervalSince1970: 1_753_000_000 + Double(index) * 86_400),
+                text: "第 \(index + 1) 篇",
+                mood: "happy",
+                audioDuration: 10,
+                audioData: counter.makeBuffer(bytes: 256 * 1024, fill: UInt8(index)),
+                photos: [counter.makeBuffer(bytes: 128 * 1024, fill: UInt8(index &+ 100))]
+            )
+        }
+        let zipURL = try DiaryExportService.export(childName: "阿倢", source: source)
+        defer { DiaryExportService.removeExport(at: zipURL) }
+
+        XCTAssertEqual(counter.created, entryCount * 2)
+        XCTAssertLessThanOrEqual(counter.peak, 2, "同時活著的媒體 buffer 不得超過一篇的量（音檔＋照片）")
+        XCTAssertEqual(counter.liveCount, 0, "匯出結束後所有媒體 buffer 都要已釋放")
+
+        // 產物仍完整：每篇一個音檔＋一張照片＋index.html＋日記.json
+        let zipData = try Data(contentsOf: zipURL)
+        let (records, count) = try parseZip(zipData)
+        XCTAssertEqual(count, entryCount * 2 + 2)
+        let lastPhoto = try XCTUnwrap(records.first { $0.name.hasSuffix("/media/012_p1.jpg") })
+        XCTAssertEqual(lastPhoto.uncompressedSize, 128 * 1024)
+        XCTAssertEqual(extractPayload(zipData, record: lastPhoto).first, UInt8(11 &+ 100))
+    }
+
+    /// 串流 zip writer 與記憶體版產物 byte 對 byte 相同（同一個 ArchiveBuilder）。
+    func testStreamingZipWriterMatchesInMemoryWriter() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("zip-equivalence-\(UUID().uuidString)", isDirectory: true)
+        let staging = root.appendingPathComponent("資料夾", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: staging.appendingPathComponent("media"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // 大於一個 chunk（1 MB）的檔，逼串流版走多塊 CRC／多塊拷貝
+        let big = Data((0..<(StoreZipWriter.chunkSize + 12_345)).map { UInt8(truncatingIfNeeded: $0 &* 7) })
+        try big.write(to: staging.appendingPathComponent("media/big.bin"))
+        try Data("你好".utf8).write(to: staging.appendingPathComponent("index.html"))
+        try Data().write(to: staging.appendingPathComponent("空.txt"))
+
+        let streamed = root.appendingPathComponent("out.zip")
+        try StoreZipWriter.archive(directory: staging, rootFolderName: "資料夾", to: streamed)
+        let inMemory = try StoreZipWriter.archive(directory: staging, rootFolderName: "資料夾")
+        XCTAssertEqual(try Data(contentsOf: streamed), inMemory)
+
+        let (records, count) = try parseZip(inMemory)
+        XCTAssertEqual(count, 3)
+        let bigRecord = try XCTUnwrap(records.first { $0.name == "資料夾/media/big.bin" })
+        XCTAssertEqual(bigRecord.crc, StoreZipWriter.crc32(big))
+        XCTAssertEqual(try StoreZipWriter.crc32(contentsOf: staging.appendingPathComponent("media/big.bin")),
+                       StoreZipWriter.crc32(big))
+        XCTAssertEqual(extractPayload(inMemory, record: bigRecord), big)
+    }
+
+    // MARK: - 1.13 暫存清理
+
+    private static func exportWorkDirectories() -> Set<String> {
+        let tmp = FileManager.default.temporaryDirectory
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: tmp.path)) ?? []
+        return Set(names.filter { $0.hasPrefix(DiaryExportService.workDirectoryPrefix) })
+    }
+
+    func testFailedExportRemovesWorkDirectory() throws {
+        let before = Self.exportWorkDirectories()
+        struct Boom: Error {}
+        let source = DiaryExportSource(count: 3) { index in
+            if index == 1 { throw Boom() }
+            return DiaryExportItem(
+                id: UUID(), date: Date(), text: "ok", mood: "", audioDuration: 1,
+                audioData: Data([1, 2, 3]), photos: []
+            )
+        }
+        XCTAssertThrowsError(try DiaryExportService.export(childName: "阿倢", source: source)) { error in
+            XCTAssertTrue(error is Boom)
+        }
+        XCTAssertEqual(Self.exportWorkDirectories().subtracting(before), [])
+    }
+
+    func testRemoveExportDeletesWholeWorkDirectoryButNothingElse() throws {
+        let zipURL = try DiaryExportService.export(childName: "阿倢", items: [makeItem()])
+        let workRoot = zipURL.deletingLastPathComponent()
+        XCTAssertTrue(workRoot.lastPathComponent.hasPrefix(DiaryExportService.workDirectoryPrefix))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: zipURL.path))
+
+        DiaryExportService.removeExport(at: zipURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: workRoot.path))
+
+        // 不是本服務的路徑：不碰
+        let stranger = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stranger-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: stranger, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: stranger) }
+        let strangerFile = stranger.appendingPathComponent("x.zip")
+        try Data([0]).write(to: strangerFile)
+        DiaryExportService.removeExport(at: strangerFile)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: strangerFile.path))
+    }
+
+    func testRemoveStaleExportsSweepsLeftoversButKeepsCurrent() throws {
+        let sandbox = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stale-sandbox-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+        let prefix = DiaryExportService.workDirectoryPrefix
+        let current = sandbox.appendingPathComponent("\(prefix)current", isDirectory: true)
+        let stale1 = sandbox.appendingPathComponent("\(prefix)stale1", isDirectory: true)
+        let stale2 = sandbox.appendingPathComponent("\(prefix)stale2", isDirectory: true)
+        let other = sandbox.appendingPathComponent("Other-thing", isDirectory: true)
+        for dir in [current, stale1, stale2, other] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data([1]).write(to: dir.appendingPathComponent("a.zip"))
+        }
+
+        let removed = DiaryExportService.removeStaleExports(
+            in: sandbox, keeping: current.appendingPathComponent("a.zip"))
+        XCTAssertEqual(removed, 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: current.path), "正在分享的那份要留著")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale1.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale2.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path), "非匯出目錄不碰")
+
+        // 沒有要保留的 → 全掃
+        XCTAssertEqual(DiaryExportService.removeStaleExports(in: sandbox), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: current.path))
+        // 不存在的目錄 → 0，不炸
+        XCTAssertEqual(DiaryExportService.removeStaleExports(in: sandbox.appendingPathComponent("nope")), 0)
     }
 
     // MARK: - 檔名
@@ -383,7 +615,7 @@ final class DiaryExportServiceTests: XCTestCase {
             StoreZipWriter.Entry(path: "資料夾/空檔.txt", data: Data(), modDate: Date()),
             StoreZipWriter.Entry(path: "資料夾/內容.bin", data: Data([1, 2, 3]), modDate: Date()),
         ]
-        let zip = StoreZipWriter.archive(entries: entries)
+        let zip = try StoreZipWriter.archive(entries: entries)
         let (records, count) = try parseZip(zip)
         XCTAssertEqual(count, 2)
         XCTAssertEqual(Set(records.map(\.name)), Set(["資料夾/空檔.txt", "資料夾/內容.bin"]))

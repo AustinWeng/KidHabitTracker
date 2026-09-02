@@ -1,5 +1,21 @@
 import XCTest
+import AVFoundation
+import Speech
 @testable import KidHabitTracker
+
+/// 執行緒安全的旗標（@Sendable 閉包裡記錄「有沒有被呼叫」）。
+private final class CallFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var called = false
+    var value: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return called
+    }
+    func mark() {
+        lock.lock(); defer { lock.unlock() }
+        called = true
+    }
+}
 
 /// Unit tests for the 1.11 diary recorder's pure logic: the app-language →
 /// SFSpeechRecognizer locale mapping, the audio-level normalization used by
@@ -316,5 +332,198 @@ final class DiaryRecorderServiceTests: XCTestCase {
         XCTAssertEqual(DiaryRecorderState.finished(a), DiaryRecorderState.finished(b))
         XCTAssertNotEqual(DiaryRecorderState.finished(a), DiaryRecorderState.finished(c))
         XCTAssertNotEqual(DiaryRecorderState.idle, DiaryRecorderState.recording)
+    }
+
+    // MARK: 1.13 權限順序（麥克風被拒就不再要語音辨識）
+
+    /// 模擬器重現：拒絕麥克風後立刻彈第二個「語音辨識」對話框。
+    /// 修好後 mic=false 時 requestSpeech **根本不被呼叫**。
+    func testRequestPermissionsSkipsSpeechWhenMicDenied() async {
+        let speechAsked = CallFlag()
+        let result = await DiaryRecorderService.requestPermissions(
+            requestMic: { false },
+            requestSpeech: { speechAsked.mark(); return true }
+        )
+        XCTAssertFalse(result.mic)
+        XCTAssertFalse(result.speech)
+        XCTAssertFalse(speechAsked.value, "麥克風被拒就不該再要語音辨識授權")
+    }
+
+    func testRequestPermissionsAsksSpeechOnlyAfterMicGranted() async {
+        let speechAsked = CallFlag()
+        let granted = await DiaryRecorderService.requestPermissions(
+            requestMic: { true },
+            requestSpeech: { speechAsked.mark(); return true }
+        )
+        XCTAssertTrue(speechAsked.value)
+        XCTAssertTrue(granted.mic)
+        XCTAssertTrue(granted.speech)
+
+        // 語音辨識被拒不擋錄音：mic true、speech false
+        let speechDenied = await DiaryRecorderService.requestPermissions(
+            requestMic: { true },
+            requestSpeech: { false }
+        )
+        XCTAssertTrue(speechDenied.mic)
+        XCTAssertFalse(speechDenied.speech)
+    }
+
+    // MARK: 1.13 語音辨識授權：呼叫端要求之外還要 TCC 真的核准
+
+    /// 「再說一次」原本寫死 speechAuthorized: true——被拒者重錄後仍開辨識
+    /// 任務，0.01 秒內以 kLSRErrorDomain 300 失敗、每 2 秒換手重開。
+    func testShouldUseSpeechRecognitionRequiresActualAuthorization() {
+        XCTAssertTrue(DiaryRecorderService.shouldUseSpeechRecognition(
+            requested: true, authorization: .authorized))
+        XCTAssertFalse(DiaryRecorderService.shouldUseSpeechRecognition(
+            requested: true, authorization: .denied))
+        XCTAssertFalse(DiaryRecorderService.shouldUseSpeechRecognition(
+            requested: true, authorization: .restricted))
+        XCTAssertFalse(DiaryRecorderService.shouldUseSpeechRecognition(
+            requested: true, authorization: .notDetermined))
+        // 呼叫端沒要求（純錄音）→ 即使核准也不開
+        XCTAssertFalse(DiaryRecorderService.shouldUseSpeechRecognition(
+            requested: false, authorization: .authorized))
+        // 便利屬性與系統狀態一致（測試環境通常是 notDetermined → false，不炸即可）
+        XCTAssertEqual(
+            DiaryRecorderService.isSpeechRecognitionAuthorized,
+            SFSpeechRecognizer.authorizationStatus() == .authorized
+        )
+    }
+
+    // MARK: 1.13 短 partial 首字修訂 vs 停頓後新句（時間維度）
+
+    /// 審查重現：進→今天→今天去公園 得「進，今天去公園」；他→它們→他們去游泳
+    /// 得「他，它們，他們去游泳」；我畫了→我話了一隻 得「我畫了，我話了一隻」。
+    /// 這些都是同一口氣內（百毫秒級）的修訂，帶上回呼時間後要判成同一句。
+    func testAccumulatorShortPartialRewriteWithinRevisionWindowIsSameUtterance() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 1_000)
+
+        var park = DiaryTranscriptAccumulator(language: "zh-Hant")
+        _ = park.apply(text: "進", isFinal: false, failed: false, at: t0)
+        _ = park.apply(text: "今天", isFinal: false, failed: false, at: t0.addingTimeInterval(0.15))
+        _ = park.apply(text: "今天去公園", isFinal: false, failed: false, at: t0.addingTimeInterval(0.4))
+        XCTAssertEqual(park.transcript, "今天去公園")
+
+        var swim = DiaryTranscriptAccumulator(language: "zh-Hant")
+        _ = swim.apply(text: "他", isFinal: false, failed: false, at: t0)
+        _ = swim.apply(text: "它們", isFinal: false, failed: false, at: t0.addingTimeInterval(0.12))
+        _ = swim.apply(text: "他們去游泳", isFinal: false, failed: false, at: t0.addingTimeInterval(0.5))
+        XCTAssertEqual(swim.transcript, "他們去游泳")
+
+        var draw = DiaryTranscriptAccumulator(language: "zh-Hant")
+        _ = draw.apply(text: "我畫了", isFinal: false, failed: false, at: t0)
+        _ = draw.apply(text: "我話了一隻", isFinal: false, failed: false, at: t0.addingTimeInterval(0.2))
+        XCTAssertEqual(draw.transcript, "我話了一隻")
+
+        // 修訂完再 isFinal：只收一段、不重複
+        XCTAssertTrue(draw.apply(text: "我話了一隻恐龍。", isFinal: true, failed: false, at: t0.addingTimeInterval(0.6)))
+        XCTAssertEqual(draw.transcript, "我話了一隻恐龍。")
+    }
+
+    /// 同樣形狀（有→欺負）但隔了一段靜默＝停頓後的新句——舊句**絕不能**
+    /// 被蓋掉（1.11 實機 bug 的鐵則），時間維度只放行「同一口氣內」的修訂。
+    func testAccumulatorShortPartialAfterPauseIsStillNewUtterance() {
+        let t0 = Date(timeIntervalSinceReferenceDate: 2_000)
+
+        var acc = DiaryTranscriptAccumulator(language: "zh-Hant")
+        _ = acc.apply(text: "有", isFinal: false, failed: false, at: t0)
+        _ = acc.apply(text: "欺負", isFinal: false, failed: false, at: t0.addingTimeInterval(1.5))
+        XCTAssertEqual(acc.transcript, "有，欺負")
+
+        // 長句被短句取代（上直排輪課的 → 上）即使很快也算新句（辨識器重設）
+        var reset = DiaryTranscriptAccumulator(language: "zh-Hant")
+        _ = reset.apply(text: "上直排輪課的", isFinal: false, failed: false, at: t0)
+        _ = reset.apply(text: "上", isFinal: false, failed: false, at: t0.addingTimeInterval(0.1))
+        XCTAssertEqual(reset.transcript, "上直排輪課的，上")
+
+        // 沒帶時間（舊呼叫方式）→ 行為與 1.11 完全相同：分岔一律新句
+        var legacy = DiaryTranscriptAccumulator(language: "zh-Hant")
+        _ = legacy.apply(text: "進", isFinal: false, failed: false)
+        _ = legacy.apply(text: "今天", isFinal: false, failed: false)
+        XCTAssertEqual(legacy.transcript, "進，今天")
+    }
+
+    func testIsNewUtteranceTimingDimension() {
+        // 沒時間資訊：分岔一律新句（1.11 行為不變）
+        XCTAssertTrue(DiaryTranscriptAccumulator.isNewUtterance(previous: "進", incoming: "今天"))
+        XCTAssertTrue(DiaryTranscriptAccumulator.isNewUtterance(
+            previous: "進", incoming: "今天", sinceLastUpdate: .infinity))
+        // 同一口氣內 → 修訂
+        XCTAssertFalse(DiaryTranscriptAccumulator.isNewUtterance(
+            previous: "進", incoming: "今天", sinceLastUpdate: 0.2))
+        XCTAssertFalse(DiaryTranscriptAccumulator.isNewUtterance(
+            previous: "進", incoming: "今", sinceLastUpdate: 0.1))   // 等長首字換字
+        // 到達視窗邊界 → 新句
+        XCTAssertTrue(DiaryTranscriptAccumulator.isNewUtterance(
+            previous: "進", incoming: "今天", sinceLastUpdate: DiaryTranscriptAccumulator.revisionWindow))
+        // 變短的不算修訂（今天→上），即使很快
+        XCTAssertTrue(DiaryTranscriptAccumulator.isNewUtterance(
+            previous: "今天", incoming: "上", sinceLastUpdate: 0.1))
+        // 舊句超過短假設長度就不套用（4 字分岔＝重設）
+        XCTAssertTrue(DiaryTranscriptAccumulator.isNewUtterance(
+            previous: "今天很開", incoming: "明天要去公園", sinceLastUpdate: 0.1))
+        XCTAssertEqual(DiaryTranscriptAccumulator.shortHypothesisLength, 3)
+        XCTAssertEqual(DiaryTranscriptAccumulator.revisionWindow, 0.5)
+    }
+
+    // MARK: 1.13 入庫時長以檔案實際音訊長度為準
+
+    func testFinalDurationPrefersMeasuredAudioLength() {
+        // 引擎中途自停：牆鐘 5 秒、檔案只有 1.2 秒 → 1.2
+        XCTAssertEqual(DiaryRecorderService.finalDuration(measured: 1.2, elapsed: 5.0), 1.2)
+        // 量不到才退回牆鐘
+        XCTAssertEqual(DiaryRecorderService.finalDuration(measured: nil, elapsed: 5.0), 5.0)
+        XCTAssertEqual(DiaryRecorderService.finalDuration(measured: 0, elapsed: 5.0), 5.0)
+        XCTAssertEqual(DiaryRecorderService.finalDuration(measured: .nan, elapsed: 2.0), 2.0)
+        XCTAssertEqual(DiaryRecorderService.finalDuration(measured: .infinity, elapsed: 2.0), 2.0)
+        XCTAssertEqual(DiaryRecorderService.finalDuration(measured: nil, elapsed: -1), 0)
+    }
+
+    // MARK: 1.13 AVAudioEngineConfigurationChange
+
+    /// 沒在錄音時收到通知是 no-op（不會憑空 finished／finalizeFailed）。
+    func testEngineConfigurationChangeWhenIdleIsNoOp() async {
+        let service = DiaryRecorderService()
+        service.handleEngineConfigurationChange(Notification(name: .AVAudioEngineConfigurationChange))
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(service.state, .idle)
+    }
+
+    /// 真錄 integration（mic 可用時）：錄 1 秒後模擬引擎自停通知 → 應照
+    /// 一般路徑收尾，且入庫時長＝檔案實際長度（與 AVAudioPlayer 一致），
+    /// 不是牆鐘。mic 權限不可用或引擎起不來 → XCTSkip。
+    func testEngineConfigurationChangeStopsRecordingWithMeasuredDuration() async throws {
+        let permissions = await DiaryRecorderService.requestPermissions()
+        try XCTSkipUnless(permissions.mic, "麥克風權限不可用——跳過真錄 integration")
+
+        let service = DiaryRecorderService()
+        do {
+            try service.startRecording(speechAuthorized: false)
+        } catch {
+            throw XCTSkip("無可用音訊輸入裝置（\(error)）——跳過真錄 integration")
+        }
+        try await Task.sleep(for: .seconds(1.0))
+        service.handleEngineConfigurationChange(Notification(name: .AVAudioEngineConfigurationChange))
+
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            if case .finished = service.state { break }
+            if case .finalizeFailed = service.state { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard case .finished(let result) = service.state else {
+            XCTFail("硬體變更通知後應正常收尾，state=\(service.state)")
+            return
+        }
+        let player = try AVAudioPlayer(data: result.audioData)
+        XCTAssertEqual(result.duration, player.duration, accuracy: 0.05, "入庫時長必須等於檔案實際音訊長度")
+        XCTAssertGreaterThan(result.duration, 0.3)
+        XCTAssertLessThan(result.duration, 5)
+        // 再收一次通知（引擎已拆）→ 狀態不變
+        service.handleEngineConfigurationChange(Notification(name: .AVAudioEngineConfigurationChange))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(service.state, .finished(result))
     }
 }

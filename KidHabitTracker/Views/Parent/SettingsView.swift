@@ -204,7 +204,9 @@ struct SettingsView: View {
                 }
             } message: {
                 if let child = childToDelete {
-                    Text("將會刪除「\(child.name)」的所有任務和記錄，此操作無法復原。")
+                    // 1.13：日記只存本機＋私有庫、不進家庭快照——刪小孩會 cascade
+                    // 清光且另一台裝置沒有副本，警語必須點名並引導先備份。
+                    Text("將會刪除「\(child.name)」的所有任務和記錄；這個小孩的日記（含錄音與照片）也會一併刪除，建議先到「日記備份」匯出。此操作無法復原。")
                 }
             }
             .alert("刪除所有家庭資料？", isPresented: $showDeleteAllConfirm) {

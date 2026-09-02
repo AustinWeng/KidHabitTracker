@@ -3,6 +3,12 @@ import AVFoundation
 
 // MARK: - 1.11 修復批：錄音 m4a 入庫前驗證
 
+/// 通過三道閘門的音檔＋CoreAudio 量到的實際時長（秒）。
+struct DiaryValidatedAudio: Sendable, Equatable {
+    let data: Data
+    let duration: TimeInterval
+}
+
 /// 錄音檔入庫前的資料完整性驗證（1.11 blocker 修復）。
 ///
 /// 背景：AVAudioFile 直寫 AAC 的 .m4a 要等「最後一個 strong reference
@@ -60,11 +66,17 @@ enum DiaryAudioValidator {
 
     /// 完整驗證：moov 存在＋AVAudioPlayer 能 init＋時長 > 0。
     static func validate(_ data: Data) -> Bool {
-        guard !data.isEmpty, containsMoovBox(in: data) else { return false }
+        validatedAudio(data) != nil
+    }
+
+    /// 三道閘門全過 → 回傳資料＋CoreAudio 量到的**實際音訊時長**（1.13：
+    /// 入庫時長改以此為準，不再信牆鐘 elapsed）；任一閘門不過回 nil。
+    static func validatedAudio(_ data: Data) -> DiaryValidatedAudio? {
+        guard !data.isEmpty, containsMoovBox(in: data) else { return nil }
         guard let player = try? AVAudioPlayer(data: data), player.duration > 0 else {
-            return false
+            return nil
         }
-        return true
+        return DiaryValidatedAudio(data: data, duration: player.duration)
     }
 
     // MARK: 輪詢重讀（stopRecording 的收尾閘門）
@@ -78,10 +90,19 @@ enum DiaryAudioValidator {
         timeout: TimeInterval = 3.0,
         pollInterval: TimeInterval = 0.1
     ) async -> Data? {
+        await awaitValidatedRecording(at: url, timeout: timeout, pollInterval: pollInterval)?.data
+    }
+
+    /// 同 `awaitValidatedAudio`，但連實際時長一起回（stopRecording 用）。
+    static func awaitValidatedRecording(
+        at url: URL,
+        timeout: TimeInterval = 3.0,
+        pollInterval: TimeInterval = 0.1
+    ) async -> DiaryValidatedAudio? {
         let deadline = Date().addingTimeInterval(timeout)
         while true {
-            if let data = try? Data(contentsOf: url), validate(data) {
-                return data
+            if let data = try? Data(contentsOf: url), let validated = validatedAudio(data) {
+                return validated
             }
             guard Date() < deadline else { return nil }
             try? await Task.sleep(for: .seconds(pollInterval))
