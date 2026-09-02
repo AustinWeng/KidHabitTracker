@@ -165,6 +165,54 @@
         }
       }
     },
+    "%@ 已有一筆紀錄：%@。要改成編輯那一筆嗎？剛輸入的數值會帶入。": {
+      "comment": "同日 alert 訊息（新增時）；%1=日期、%2=該筆數值（127.9 cm・26.5 kg）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ already has a record: %2$@. Edit that one instead? The values you just entered will be carried over."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ にはすでに記録があります：%2$@。その記録を編集しますか？入力した数値は引き継がれます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已有一筆紀錄：%@。要改成編輯那一筆嗎？剛輸入的數值會帶入。"
+          }
+        }
+      }
+    },
+    "%@ 已有另一筆紀錄：%@。仍要儲存嗎？": {
+      "comment": "同日 alert 訊息（編輯時把日期改到已有紀錄的那天）；%1=日期、%2=該筆數值",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ already has another record: %2$@. Save anyway?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ には別の記録があります：%2$@。このまま保存しますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已有另一筆紀錄：%@。仍要儲存嗎？"
+          }
+        }
+      }
+    },
     "%@ 年": {
       "comment": "年輪盤的選項列「2026 年」；%@=年份字串（en 只顯示數字）",
       "extractionState": "manual",
@@ -1215,6 +1263,30 @@
         }
       }
     },
+    "vs %@": {
+      "comment": "摘要卡 delta 行基準日標籤；%@=7/21 之類短日期（跨年時含年）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vs %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vs %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vs %@"
+          }
+        }
+      }
+    },
     "✓ 完成": {
       "comment": "任務卡狀態小字——已核可",
       "extractionState": "manual",
@@ -2027,6 +2099,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "仍要刪除本機"
+          }
+        }
+      }
+    },
+    "仍要新增": {
+      "comment": "同日 alert 按鈕：照樣新增一筆",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Anyway"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このまま追加"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍要新增"
           }
         }
       }
@@ -8323,6 +8419,30 @@
         }
       }
     },
+    "改成編輯": {
+      "comment": "同日 alert 按鈕：改為編輯既有那筆",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Existing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "既存の記録を編集"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改成編輯"
+          }
+        }
+      }
+    },
     "放大看照片": {
       "comment": "詳情照片 a11y",
       "extractionState": "manual",
@@ -8725,6 +8845,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "日記備份"
+          }
+        }
+      }
+    },
+    "早於生日的紀錄（%lld 筆）未畫出": {
+      "comment": "圖表卡註腳：早於生日的紀錄放不上年齡軸；%lld=筆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Records dated before the birthday (%lld) aren't plotted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "誕生日より前の記録（%lld件）は表示していません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "早於生日的紀錄（%lld 筆）未畫出"
           }
         }
       }
@@ -13441,6 +13585,30 @@
         }
       }
     },
+    "請把日期改到 %@ 之後，或到孩子的設定頁確認生日。": {
+      "comment": "日期早於生日 alert 訊息；%@=生日",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move the date to %@ or later, or check the birthday in the child's settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日付を %@ 以降にするか、子どもの設定で誕生日を確認してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請把日期改到 %@ 之後，或到孩子的設定頁確認生日。"
+          }
+        }
+      }
+    },
     "請檢查網路連線，並確認 iCloud 已在系統設定中登入。": {
       "comment": "iCloud 診斷 hint",
       "extractionState": "manual",
@@ -13980,6 +14148,30 @@
         }
       }
     },
+    "身高 —": {
+      "comment": "最新一筆缺身高時的佔位（摘要卡 delta 行／Dashboard 成長列）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Height —"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "身長 —"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "身高 —"
+          }
+        }
+      }
+    },
     "身高贏過約 %lld%% 的同齡孩子": {
       "comment": "百分位敘述；⚠️ key 內 % 緊跟 %lld 之後為字面百分號，en/ja 需 %% 轉義（主線入 xcstrings 時注意）；口吻自然不比較性羞辱",
       "extractionState": "manual",
@@ -14312,6 +14504,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "退回原因"
+          }
+        }
+      }
+    },
+    "這一天已有紀錄": {
+      "comment": "成長紀錄表單：同一天已有紀錄 alert 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Day Already Has a Record"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この日にはすでに記録があります"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這一天已有紀錄"
           }
         }
       }
@@ -15502,6 +15718,30 @@
         }
       }
     },
+    "量測日期不能早於生日": {
+      "comment": "成長紀錄表單：日期早於生日 alert 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Measurement Date Can't Be Before the Birthday"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測定日は誕生日より前にできません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "量測日期不能早於生日"
+          }
+        }
+      }
+    },
     "錄好也聽得到喔": {
       "comment": "on-device 辨識不可用時的字幕卡主文案（純錄音照常）",
       "extractionState": "manual",
@@ -16145,6 +16385,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "體重 %+.1f kg"
+          }
+        }
+      }
+    },
+    "體重 —": {
+      "comment": "最新一筆缺體重時的佔位（摘要卡 delta 行／Dashboard 成長列）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weight —"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "体重 —"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "體重 —"
           }
         }
       }

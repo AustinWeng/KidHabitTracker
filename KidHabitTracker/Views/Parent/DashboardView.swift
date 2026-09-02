@@ -583,22 +583,18 @@ private struct AgreementDashboardRow: View {
 private struct GrowthDashboardRow: View {
     let child: UserProfile
 
+    /// 1.13: deterministic order (date → updatedAt → id, same as the growth
+    /// page), and everything on the row — values, date, percentile — comes
+    /// from this one record, so the date never carries an older record's
+    /// numbers. A value it lacks prints "身高 —" / "體重 —".
     private var latestRecord: GrowthRecord? {
-        child.sortedGrowthRecords.last
-    }
-
-    private var latestHeight: GrowthRecord? {
-        child.sortedGrowthRecords.last(where: { $0.heightCm != nil })
-    }
-
-    private var latestWeight: GrowthRecord? {
-        child.sortedGrowthRecords.last(where: { $0.weightKg != nil })
+        GrowthMath.chronological(child.growthRecords ?? []).last
     }
 
     private var heightPercentile: Double? {
         guard let gender = child.genderEnum,
               let birthDate = child.birthDate,
-              let record = latestHeight,
+              let record = latestRecord,
               let height = record.heightCm,
               let ageDays = record.ageDays(birthDate: birthDate)
         else { return nil }
@@ -649,14 +645,13 @@ private struct GrowthDashboardRow: View {
     }
 
     private var measurementSummary: String {
-        var parts: [String] = []
-        if let h = latestHeight?.heightCm { parts.append(String(format: "%.1f cm", h)) }
-        if let w = latestWeight?.weightKg { parts.append(String(format: "%.1f kg", w)) }
-        let values = parts.joined(separator: "・")
-        if let date = latestRecord?.date {
-            return String(localized: "\(values)（\(date.formatted(date: .abbreviated, time: .omitted))）")
-        }
-        return values
+        guard let record = latestRecord else { return "" }
+        let height = record.heightCm.map { String(format: "%.1f cm", $0) }
+            ?? String(localized: "身高 —")
+        let weight = record.weightKg.map { String(format: "%.1f kg", $0) }
+            ?? String(localized: "體重 —")
+        let values = "\(height)・\(weight)"
+        return String(localized: "\(values)（\(record.date.formatted(date: .abbreviated, time: .omitted))）")
     }
 }
 
