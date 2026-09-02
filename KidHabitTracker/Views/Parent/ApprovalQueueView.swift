@@ -287,8 +287,15 @@ struct ApprovalQueueView: View {
         task.updatedAt = Date()
         if let child = task.assignment?.assignedTo {
             PointsService.awardPoints(for: task, child: child, partial: true)
+            // 1.13：部分通過也算結案——當天其餘都過時照樣更新連續天數、檢查
+            // 每日獎勵（allTasksCompletedToday 已把 partial 視為完成）。
+            if TaskSchedulerService.allTasksCompletedToday(for: child) {
+                PointsService.updateStreak(for: child)
+                _ = PointsService.checkDailyBonus(for: child, family: families.first)
+            }
             AchievementService.checkAchievements(for: child, in: modelContext)
         }
+        suppressDailyReminderIfEveryoneDone()
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
         if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
     }

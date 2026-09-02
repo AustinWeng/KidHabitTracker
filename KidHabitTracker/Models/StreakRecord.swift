@@ -9,11 +9,19 @@ final class StreakRecord {
     var longestStreak: Int = 0
     var lastCompletedDate: Date?
 
-    /// 有效連續天數（1.12.2）：最後完成日不是今天或昨天，連續其實已經斷了，
-    /// 顯示與星星加成都不該再用舊數字；`updateStreak` 仍在下次全完成時歸位。
+    /// 有效連續天數（1.12.2；1.13 改為排程日語意）：上一次全完成之後，只要有
+    /// 一個「有排任務的日子」沒做完，連續其實已經斷了，顯示與星星加成都不該
+    /// 再用舊數字；`updateStreak` 會在下一個全完成日歸位。沒排任務的日子
+    /// （平日限定排程的週末、還沒指派任務的空檔）是中性的，不會讓連續歸零。
     var effectiveStreak: Int {
         guard let last = lastCompletedDate else { return 0 }
-        return Date().startOfDay.daysFrom(last) <= 1 ? currentStreak : 0
+        let today = Date().startOfDay
+        // 昨天或今天完成：中間沒有任何一天可能漏掉，免掃任務資料。
+        if today.daysFrom(last) <= 1 { return currentStreak }
+        // 沒有 child 可查任務（孤兒記錄）：退回 1.12.2 的保守規則。
+        guard let child else { return 0 }
+        return TaskSchedulerService.hasMissedScheduledDay(for: child, after: last, before: today)
+            ? 0 : currentStreak
     }
     /// Date the daily-completion bonus was last awarded.
     /// Used to prevent double-awarding when a task is rejected and
