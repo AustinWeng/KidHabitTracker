@@ -497,18 +497,15 @@ struct DashboardView: View {
         .padding(.bottom, DoodleTokens.shadowOffset.height)
     }
 
+    // 1.13 (#3)：與 WeeklySummaryView 共用同一個計算函式與時間窗（今天 00:00
+    // 往前 7 天）。以前這裡只走 child.assignments→instances 且用 Date()-7 天，
+    // 補救任務（掛在 makeupInstances）被漏掉、起點也和明細頁差一段。
     private var weeklyCompletedCount: Int {
-        let weekAgo = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        return children.flatMap { ($0.assignments ?? []).flatMap { $0.instances ?? [] } }
-            .filter { $0.status == .approved && ($0.reviewedAt ?? Date.distantPast) >= weekAgo }
-            .count
+        ActivitySummary.approvedTasks(in: allTaskInstances, from: ActivitySummary.weekStart()).count
     }
 
     private var weeklyRedemptionCount: Int {
-        let weekAgo = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        return children.flatMap { $0.redemptions ?? [] }
-            .filter { $0.status == .approved && $0.requestedAt >= weekAgo }
-            .count
+        ActivitySummary.approvedRedemptions(in: allRedemptions, from: ActivitySummary.weekStart()).count
     }
 }
 

@@ -4,6 +4,27 @@ import UIKit
 import Observation
 import Security
 
+/// Minimal decode used to detect snapshots from newer app versions before
+/// attempting (and mis-attributing) a full decode failure.
+/// 1.13 (#7)：升為 file-scope，雲端同步、加入代碼與檔案匯入三個入口共用
+/// 同一道版本閘門——synthesized Codable 會把不認識的欄位靜默丟掉，v5 匯出檔
+/// 用 v4 解會「成功」，再以 v4 格式合併回去就把新欄位弄丟了。
+struct SnapshotVersionProbe: Codable {
+    let version: Int
+
+    /// 解得出版本欄位的 snapshot 版本；不是 JSON／沒有 version 時為 nil
+    /// （交給完整解碼去報格式錯誤，閘門不擋）。
+    static func version(of data: Data) -> Int? {
+        (try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data))?.version
+    }
+
+    /// 由比本 App 更新的版本寫出 → 不能讀也不能覆寫，要請使用者更新 App。
+    static func isFromNewerApp(_ data: Data) -> Bool {
+        guard let version = version(of: data) else { return false }
+        return version > FamilySnapshotData.currentVersion
+    }
+}
+
 /// Synchronises family state across different Apple-ID accounts via the
 /// CloudKit **public** database.  Each family is identified by a short code
 /// (10 characters for families created on 1.8+, 6 for older ones — both stay
@@ -184,8 +205,7 @@ final class CloudKitSyncService {
                 // ---- 2. Decode + version gate ----------------------------
                 if let record = serverRecord {
                     guard let data = record["dataJSON"] as? Data else { throw SyncError.invalidData }
-                    let probe = try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data)
-                    if let probe, probe.version > FamilySnapshotData.currentVersion {
+                    if SnapshotVersionProbe.isFromNewerApp(data) {
                         // Written by a newer app — do NOT apply, do NOT upload
                         // (uploading would destroy data fields we can't parse).
                         syncBlockedNeedsUpgrade = true
@@ -195,7 +215,7 @@ final class CloudKitSyncService {
                         // Unparseable/corrupt payload of a version we should
                         // understand: don't apply, and don't overwrite either —
                         // keep it for diagnosis rather than destroy evidence.
-                        syncError = String(localized: "雲端資料無法解析，已暫停同步（版本 \((try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data))?.version ?? -1)）")
+                        syncError = String(localized: "雲端資料無法解析，已暫停同步（版本 \(SnapshotVersionProbe.version(of: data) ?? -1)）")
                         return
                     }
                     // ---- 3. Merge into local store (silent) --------------
@@ -241,12 +261,6 @@ final class CloudKitSyncService {
         }
     }
 
-    /// Minimal decode used to detect snapshots from newer app versions
-    /// before attempting (and mis-attributing) a full decode failure.
-    private struct SnapshotVersionProbe: Codable {
-        let version: Int
-    }
-
     // MARK: - Fetch (join flow)
 
     /// Fetches and decodes the snapshot stored under `code`.
@@ -260,8 +274,7 @@ final class CloudKitSyncService {
         let recordID = CKRecord.ID(recordName: "family-\(code)")
         let record   = try await publicDB.record(for: recordID)
         guard let data = record["dataJSON"] as? Data else { throw SyncError.invalidData }
-        if let probe = try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data),
-           probe.version > FamilySnapshotData.currentVersion {
+        if SnapshotVersionProbe.isFromNewerApp(data) {
             throw SyncError.needsUpgrade
         }
         return try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data)

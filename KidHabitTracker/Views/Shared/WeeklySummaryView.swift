@@ -1,6 +1,73 @@
 import SwiftUI
 import SwiftData
 
+// MARK: - Shared summary maths (1.13 #3)
+
+/// 週／月摘要與總覽「本週概況」共用的統計口徑。
+///
+/// 三個畫面以前各算各的：總覽只走 child.assignments→instances（漏掉掛在
+/// UserProfile.makeupInstances 的補救任務）；小孩端明細用
+/// assignment?.assignedTo 篩選（補救任務的 assignment 是 nil，被排除；家長端
+/// 反而全收）；時間窗也是一個用 Date()-7 天、一個用今天 00:00-7 天。現在統一：
+/// - 歸屬用 `TaskInstance.owningChild`（一般任務與補救任務都認得）。
+/// - 「本週」＝今天 00:00 往前 7 天起（沿用明細頁既有口徑，總覽改用同一起點）。
+/// - 月份區間左閉右開（沿用月曆紀錄頁）。
+enum ActivitySummary {
+    /// 「本週」往回看的天數，從今天 00:00 起算（所以含今天共 8 個日曆日）。
+    static let weekLookbackDays = 7
+
+    static func weekStart(now: Date = Date(), calendar: Calendar = .current) -> Date {
+        let today = calendar.startOfDay(for: now)
+        return calendar.date(byAdding: .day, value: -weekLookbackDays, to: today) ?? today
+    }
+
+    /// 含 `anchor` 的那個月：[start, end)。
+    static func monthRange(containing anchor: Date, calendar: Calendar = .current) -> (start: Date, end: Date) {
+        let start = calendar.startOfMonth(for: anchor)
+        let end = calendar.date(byAdding: .month, value: 1, to: start) ?? start
+        return (start, end)
+    }
+
+    /// 已通過的任務：reviewedAt 落在 [start, end) 內（end 為 nil 時不設上限）；
+    /// `child` 為 nil 時不篩小孩。
+    static func approvedTasks(
+        in instances: [TaskInstance],
+        from start: Date,
+        before end: Date? = nil,
+        child: UserProfile? = nil
+    ) -> [TaskInstance] {
+        instances.filter { instance in
+            guard instance.status == .approved,
+                  let reviewedAt = instance.reviewedAt,
+                  reviewedAt >= start,
+                  end.map({ reviewedAt < $0 }) ?? true
+            else { return false }
+            return matches(instance.owningChild, filter: child)
+        }
+    }
+
+    /// 已批准的兌換：requestedAt 落在 [start, end) 內。
+    static func approvedRedemptions(
+        in redemptions: [RewardRedemption],
+        from start: Date,
+        before end: Date? = nil,
+        child: UserProfile? = nil
+    ) -> [RewardRedemption] {
+        redemptions.filter { redemption in
+            guard redemption.status == .approved,
+                  redemption.requestedAt >= start,
+                  end.map({ redemption.requestedAt < $0 }) ?? true
+            else { return false }
+            return matches(redemption.redeemedBy, filter: child)
+        }
+    }
+
+    private static func matches(_ profile: UserProfile?, filter: UserProfile?) -> Bool {
+        guard let filter else { return true }
+        return profile?.id == filter.id
+    }
+}
+
 /// Lists this week's approved tasks and redeemed rewards.
 /// Pass `childFilter = nil` from parent-side to see everyone; pass a specific
 /// child from child-side to scope to that child only.
@@ -14,32 +81,15 @@ struct WeeklySummaryView: View {
     private var allRedemptions: [RewardRedemption]
 
     private var weekStart: Date {
-        Calendar.current.date(
-            byAdding: .day,
-            value: -7,
-            to: Calendar.current.startOfDay(for: Date())
-        ) ?? Date()
+        ActivitySummary.weekStart()
     }
 
     private var approvedTasks: [TaskInstance] {
-        allTaskInstances.filter { instance in
-            instance.status == .approved &&
-            (instance.reviewedAt ?? Date.distantPast) >= weekStart &&
-            matchesChildFilter(instance.assignment?.assignedTo)
-        }
+        ActivitySummary.approvedTasks(in: allTaskInstances, from: weekStart, child: childFilter)
     }
 
     private var redemptions: [RewardRedemption] {
-        allRedemptions.filter { redemption in
-            redemption.status == .approved &&
-            redemption.requestedAt >= weekStart &&
-            matchesChildFilter(redemption.redeemedBy)
-        }
-    }
-
-    private func matchesChildFilter(_ profile: UserProfile?) -> Bool {
-        guard let childFilter else { return true }
-        return profile?.id == childFilter.id
+        ActivitySummary.approvedRedemptions(in: allRedemptions, from: weekStart, child: childFilter)
     }
 
     var body: some View {

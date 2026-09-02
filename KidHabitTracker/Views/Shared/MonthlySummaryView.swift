@@ -20,36 +20,19 @@ struct MonthlySummaryView: View {
     @State private var showPicker = false
 
     private var monthRange: (start: Date, end: Date) {
-        let cal = Calendar.current
-        let start = cal.startOfMonth(for: anchor)
-        let end = cal.date(byAdding: .month, value: 1, to: start) ?? start
-        return (start, end)
+        ActivitySummary.monthRange(containing: anchor)
     }
 
+    // 1.13 (#3)：與週摘要／總覽同一口徑——補救任務以 owningChild 歸屬，
+    // 小孩端不再漏掉。
     private var approvedTasks: [TaskInstance] {
         let (start, end) = monthRange
-        return allTaskInstances.filter { instance in
-            guard instance.status == .approved,
-                  let reviewedAt = instance.reviewedAt,
-                  reviewedAt >= start && reviewedAt < end
-            else { return false }
-            return matchesChildFilter(instance.assignment?.assignedTo)
-        }
+        return ActivitySummary.approvedTasks(in: allTaskInstances, from: start, before: end, child: childFilter)
     }
 
     private var redemptions: [RewardRedemption] {
         let (start, end) = monthRange
-        return allRedemptions.filter { redemption in
-            guard redemption.status == .approved,
-                  redemption.requestedAt >= start && redemption.requestedAt < end
-            else { return false }
-            return matchesChildFilter(redemption.redeemedBy)
-        }
-    }
-
-    private func matchesChildFilter(_ profile: UserProfile?) -> Bool {
-        guard let childFilter else { return true }
-        return profile?.id == childFilter.id
+        return ActivitySummary.approvedRedemptions(in: allRedemptions, from: start, before: end, child: childFilter)
     }
 
     var body: some View {

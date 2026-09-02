@@ -331,14 +331,15 @@ struct SettingsView: View {
                         UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
                     }
                 }
+            // 1.13 (#6)：四條編輯路徑儲存成功後立即推送同步（onSaved）。
             case .addChild:
-                if let family { AddChildView(family: family) }
+                if let family { AddChildView(family: family, onSaved: syncAfterEdit) }
             case .editChild(let child):
-                EditChildView(child: child)
+                EditChildView(child: child, onSaved: syncAfterEdit)
             case .editParent(let parent):
-                EditParentView(parent: parent)
+                EditParentView(parent: parent, onSaved: syncAfterEdit)
             case .editLevel(let level):
-                EditLevelView(level: level)
+                EditLevelView(level: level, onSaved: syncAfterEdit)
             case .termsOfUse:
                 TermsOfUseView()
             case .fontsLicense:
@@ -833,10 +834,40 @@ struct SettingsView: View {
         children.map(\.name)
     }
 
+    /// 1.13 (#5/#10)：通知開關的副作用只在使用者親手切換時發生。以前掛在
+    /// onChange(of: notificationsEnabled)，checkNotificationStatus 非同步回寫
+    /// 的程式性狀態也會觸發：回寫 true 就重排每日提醒，把「今天已抑制、只剩
+    /// 明天單次」的提醒換回今天也會響的重複提醒；回寫 false（抑制後的單次已
+    /// 被消耗、pending 暫時是空的）就 cancelAllNotifications 順手把
+    /// dailyReminderEnabled 關掉，之後 restoreDailyReminderIfNeeded 永遠 guard
+    /// 掉。現在程式性回寫直接改 @State、不經過這個 setter，也就沒有副作用。
+    private var notificationsToggleBinding: Binding<Bool> {
+        Binding(
+            get: { notificationsEnabled },
+            set: { newValue in
+                guard newValue != notificationsEnabled else { return }
+                notificationsEnabled = newValue
+                userDidToggleNotifications(newValue)
+            }
+        )
+    }
+
+    private func userDidToggleNotifications(_ enabled: Bool) {
+        if enabled {
+            NotificationService.requestPermission()
+            NotificationService.scheduleDailyReminder(
+                hour: reminderHour, minute: reminderMinute,
+                childNames: reminderChildNames
+            )
+        } else {
+            NotificationService.cancelAllNotifications()
+        }
+    }
+
     private var notificationSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
-                Toggle(isOn: $notificationsEnabled) {
+                Toggle(isOn: notificationsToggleBinding) {
                     DoodleSettingsRow(
                         icon: "bell.fill",
                         iconFill: theme.yellow.opacity(0.7),
@@ -846,17 +877,6 @@ struct SettingsView: View {
                     }
                 }
                 .tint(theme.primary)
-                .onChange(of: notificationsEnabled) { _, newValue in
-                    if newValue {
-                        NotificationService.requestPermission()
-                        NotificationService.scheduleDailyReminder(
-                            hour: reminderHour, minute: reminderMinute,
-                            childNames: reminderChildNames
-                        )
-                    } else {
-                        NotificationService.cancelAllNotifications()
-                    }
-                }
 
                 if notificationsEnabled {
                     DoodleDashedLine()
@@ -1239,6 +1259,15 @@ struct SettingsView: View {
 
     // MARK: - Actions
 
+    /// 1.13 (#6)：家長端編輯小孩／家長／等級、新增小孩後立即推送——頁尾承諾
+    /// 「任何資料變更都會自動推送」，以前這四條路徑只靠下次進設定頁、其他
+    /// mutation 或回前景（60 秒節流）才順便帶上。sync() 本身會合併 in-flight
+    /// 的請求並補跑一次，多叫不會重複上傳。
+    private func syncAfterEdit() {
+        guard let fam = family else { return }
+        syncService.sync(family: fam, profiles: allProfiles, context: modelContext)
+    }
+
     private func deleteChild(_ child: UserProfile) {
         // Record the tombstone BEFORE deleting so the other parent's device
         // deletes the child too instead of resurrecting them on next merge.
@@ -1319,9 +1348,9 @@ struct SettingsView: View {
         NotificationService.cancelAllNotifications()
         // Also clear PIN-lockout state so a fresh install on the same
         // device isn't stuck behind the previous install's attempts.
-        UserDefaults.standard.removeObject(forKey: "pinAttempts")
-        UserDefaults.standard.removeObject(forKey: "pinLockedUntilEpoch")
-        UserDefaults.standard.removeObject(forKey: "pinPermanentLock")
+        // （1.13：key 統一由 PINLockoutPolicy 管理，含 1.12.2 新增的
+        // pinLastAttemptEpoch。）
+        PINLockoutPolicy.clearPersistedState()
         pendingCloudDeleteCode = ""
 
         appState.logout()
@@ -1347,6 +1376,13 @@ struct SettingsView: View {
         defer { url.stopAccessingSecurityScopedResource() }
         do {
             let data = try Data(contentsOf: url)
+            // 1.13 (#7)：與雲端同步／加入代碼相同的版本閘門。較新版本的匯出檔
+            // 用 synthesized Codable 解會「成功」但靜默丟掉我們不認識的欄位，
+            // 再以 v4 格式合併回去——所以先探版本，太新就請使用者更新 App。
+            if SnapshotVersionProbe.isFromNewerApp(data) {
+                importError = String(localized: "這個匯出檔由較新版本的點點任務建立，請先更新 App 再匯入。")
+                return
+            }
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             let snapshot = try decoder.decode(FamilySnapshotData.self, from: data)
@@ -1451,8 +1487,15 @@ struct SettingsView: View {
     private func checkNotificationStatus() {
         Task {
             let requests = await UNUserNotificationCenter.current().pendingNotificationRequests()
+            let pendingHasReminder = requests.contains { $0.identifier == NotificationService.dailyReminderId }
+            // 1.13 (#10)：以使用者的偏好（dailyReminderEnabled）為主。抑制後的
+            // 「明天單次」被消耗、或還沒拿到通知授權時，pending 會暫時是空的——
+            // 那不代表使用者關掉了提醒；restore 路徑會在下次回前景補排。
+            let preferenceEnabled = UserDefaults.standard.bool(forKey: NotificationService.reminderEnabledKey)
             await MainActor.run {
-                notificationsEnabled = requests.contains { $0.identifier == "daily-reminder" }
+                // 程式性回寫：直接改 @State，不經 notificationsToggleBinding，
+                // 所以不會重排／取消任何通知。
+                notificationsEnabled = preferenceEnabled || pendingHasReminder
             }
         }
     }
@@ -1505,6 +1548,8 @@ struct ChangePINView: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.dismiss) private var dismiss
+    /// 1.13 (#9)：新 PIN 要明確 save()，不再只靠 autosave。
+    @Environment(\.modelContext) private var modelContext
     @State private var currentPIN = ""
     @State private var newPIN = ""
     @State private var confirmPIN = ""
@@ -1631,18 +1676,38 @@ struct ChangePINView: View {
             confirmPIN += digit
             if confirmPIN.count == 4 {
                 if confirmPIN == newPIN {
-                    if isForcedSetup && confirmPIN == "0000" {
+                    if confirmPIN == "0000" {
                         // Forced setup exists to get OFF the default PIN —
                         // re-entering it would defeat the whole point.
+                        // 1.13 (#9)：一般流程也不准設回 0000——設回預設值等於讓
+                        // 下一次 join 再被強制改一次，也讓「預設 PIN」提示重新出現。
                         showError = true
                         errorMessage = String(localized: "請設定 0000 以外的 PIN")
                         newPIN = ""
                         confirmPIN = ""
                         step = 1
                     } else {
+                        // 1.13 (#9)：明確儲存。失敗就留在畫面上重來、不呼叫
+                        // onCompleted（強制流程靠它清 needsPINSetupAfterJoin）——
+                        // 不能讓「以為設好了」的 PIN 只活在記憶體裡。失敗時把
+                        // 雜湊與鹽還原，否則使用者看到「儲存失敗」後取消離開，
+                        // 留在 context 裡的新 PIN 仍會被下一次 autosave 偷偷寫入。
+                        let previousHash = family.parentPIN
+                        let previousSalt = family.parentPINSalt
                         family.setPIN(newPIN)
-                        onCompleted?()
-                        dismiss()
+                        do {
+                            try modelContext.save()
+                            onCompleted?()
+                            dismiss()
+                        } catch {
+                            family.parentPIN = previousHash
+                            family.parentPINSalt = previousSalt
+                            showError = true
+                            errorMessage = String(localized: "PIN 儲存失敗，請再試一次")
+                            newPIN = ""
+                            confirmPIN = ""
+                            step = 1
+                        }
                     }
                 } else {
                     showError = true
@@ -1669,6 +1734,8 @@ struct ChangePINView: View {
 
 struct EditLevelView: View {
     let level: LevelDefinition
+    /// 1.13 (#6)：儲存成功後由設定頁立即推送同步。
+    var onSaved: (() -> Void)? = nil
     /// Subscribes this view to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
@@ -1678,6 +1745,41 @@ struct EditLevelView: View {
     @State private var requiredStars: Int = 0
     @State private var iconName: String = "leaf"
     @State private var saveError: String?
+
+    /// 其他階的門檻（不含自己）——驗證「嚴格遞增」用（1.13 #1）。
+    private var siblingLadder: [(order: Int, requiredStars: Int)] {
+        LevelDefinition.ladder(excluding: level, in: level.family?.levelDefinitions ?? [])
+    }
+
+    private var thresholdBounds: LevelDefinition.ThresholdBounds {
+        LevelDefinition.thresholdBounds(forOrder: level.order, ladder: siblingLadder)
+    }
+
+    /// nil = 目前輸入的門檻合法。
+    private var thresholdError: LevelDefinition.ThresholdError? {
+        LevelDefinition.thresholdError(for: requiredStars, order: level.order, ladder: siblingLadder)
+    }
+
+    private func thresholdErrorMessage(_ error: LevelDefinition.ThresholdError) -> String {
+        switch error {
+        case .baseMustBeZero:
+            return String(localized: "最低等級固定從 0 星開始，無法修改。")
+        case .notAbovePrevious(let previous):
+            return String(localized: "門檻必須大於上一級的 \(previous) 星")
+        case .notBelowNext(let next):
+            return String(localized: "門檻必須小於下一級的 \(next) 星")
+        case .neighboursInverted(let previous, let next):
+            return String(localized: "上一級（\(previous) 星）已不低於下一級（\(next) 星），請先修正相鄰等級。")
+        }
+    }
+
+    private var thresholdHint: String {
+        let bounds = thresholdBounds
+        if let maximum = bounds.maximum {
+            return String(localized: "可設定範圍：\(bounds.minimum)～\(maximum) 星")
+        }
+        return String(localized: "至少 \(bounds.minimum) 星")
+    }
 
     /// Icon choices appropriate for a growth ladder.
     private let iconOptions = [
@@ -1707,6 +1809,8 @@ struct EditLevelView: View {
                                 .parentFont(.doodleDisplay(18))
                                 .parentInk()
                                 .doodleFieldBox(fill: theme.cream)
+                                // 1.13 (#1)：order 0 存檔時本來就鎖 0，欄位不該還能打字。
+                                .disabled(level.order == 0)
                             Text("星")
                                 .parentFont(.doodleBody(14))
                                 .parentInkSoft()
@@ -1720,6 +1824,18 @@ struct EditLevelView: View {
                                 Text("微調 (±1)")
                                     .parentFont(.doodleHandwrite(15))
                                     .parentInk()
+                            }
+                            // 1.13 (#1)：門檻必須依等級嚴格遞增——不合法就當場說明
+                            // 並擋下儲存（以前只做 max(1, n)，可以存成 0/50/40/…）。
+                            if let thresholdError {
+                                Text(thresholdErrorMessage(thresholdError))
+                                    .parentFont(.doodleBody(13))
+                                    .foregroundStyle(Color.appDanger)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Text(thresholdHint)
+                                    .parentFont(.doodleBody(13))
+                                    .parentInkSoft()
                             }
                         }
                     }
@@ -1759,7 +1875,7 @@ struct EditLevelView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) { save() }
-                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || thresholdError != nil)
                 }
             }
             .parentTint()
@@ -1781,7 +1897,8 @@ struct EditLevelView: View {
 
     private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
+        // 1.13 (#1)：不合法的門檻不儲存（按鈕已 disabled，這裡是第二道防線）。
+        guard !trimmed.isEmpty, thresholdError == nil else { return }
         level.name = trimmed
         // Order-0 tier is pinned at 0 so existing kids don't suddenly fall
         // off the bottom of the ladder.
@@ -1790,6 +1907,7 @@ struct EditLevelView: View {
         level.updatedAt = Date()
         do {
             try modelContext.save()
+            onSaved?()
             dismiss()
         } catch {
             saveError = error.localizedDescription
@@ -1801,11 +1919,16 @@ struct EditLevelView: View {
 
 struct EditParentView: View {
     let parent: UserProfile
+    /// 1.13 (#6)：儲存成功後由設定頁立即推送同步。
+    var onSaved: (() -> Void)? = nil
     /// Subscribes this view to palette switches so the doodle colors below
     /// re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+    /// 1.13 (#6)：改完明確 save() 再同步，不再只靠 autosave。
+    @Environment(\.modelContext) private var modelContext
     @State private var name: String = ""
+    @State private var saveError: String?
 
     var body: some View {
         NavigationStack {
@@ -1835,18 +1958,33 @@ struct EditParentView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) {
-                        let trimmed = name.trimmingCharacters(in: .whitespaces)
-                        if !trimmed.isEmpty {
-                            parent.name = trimmed
-                            parent.updatedAt = Date()
-                            dismiss()
-                        }
-                    }
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) { save() }
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
             .onAppear { name = parent.name }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("確定", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
+            }
+        }
+    }
+
+    private func save() {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        parent.name = trimmed
+        parent.updatedAt = Date()
+        do {
+            try modelContext.save()
+            onSaved?()
+            dismiss()
+        } catch {
+            saveError = error.localizedDescription
         }
     }
 }
@@ -1855,15 +1993,20 @@ struct EditParentView: View {
 
 struct EditChildView: View {
     let child: UserProfile
+    /// 1.13 (#6)：儲存成功後由設定頁立即推送同步。
+    var onSaved: (() -> Void)? = nil
     /// Subscribes this view to palette switches so the doodle colors below
     /// re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+    /// 1.13 (#6)：改完明確 save() 再同步，不再只靠 autosave。
+    @Environment(\.modelContext) private var modelContext
     @State private var name: String = ""
     @State private var selectedAvatar: String = ""
     @State private var hasBirthDate: Bool = false
     @State private var birthDate: Date = Date()
     @State private var gender: Gender?
+    @State private var saveError: String?
 
     private let avatarOptions = ChildAvatarCatalog.options
 
@@ -1906,18 +2049,8 @@ struct EditChildView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) {
-                        let trimmed = name.trimmingCharacters(in: .whitespaces)
-                        if !trimmed.isEmpty {
-                            child.name = trimmed
-                            child.avatarName = selectedAvatar
-                            child.birthDate = hasBirthDate ? birthDate : nil
-                            child.genderEnum = gender
-                            child.updatedAt = Date()
-                            dismiss()
-                        }
-                    }
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) { save() }
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
             .parentTint()
@@ -1928,6 +2061,31 @@ struct EditChildView: View {
                 birthDate = child.birthDate ?? Calendar.current.date(byAdding: .year, value: -5, to: Date()) ?? Date()
                 gender = child.genderEnum
             }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("確定", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
+            }
+        }
+    }
+
+    private func save() {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        child.name = trimmed
+        child.avatarName = selectedAvatar
+        child.birthDate = hasBirthDate ? birthDate : nil
+        child.genderEnum = gender
+        child.updatedAt = Date()
+        do {
+            try modelContext.save()
+            onSaved?()
+            dismiss()
+        } catch {
+            saveError = error.localizedDescription
         }
     }
 }
@@ -1998,6 +2156,8 @@ struct GenderPickerSection: View {
 
 struct AddChildView: View {
     let family: Family
+    /// 1.13 (#6)：新增成功後由設定頁立即推送同步。
+    var onSaved: (() -> Void)? = nil
     /// Subscribes this view to palette switches so the doodle colors below
     /// re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
@@ -2104,6 +2264,7 @@ struct AddChildView: View {
             try modelContext.save()
             TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
             TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
+            onSaved?()
             dismiss()
         } catch {
             saveError = error.localizedDescription
