@@ -105,12 +105,13 @@ struct KidHabitTrackerApp: App {
         // Simulators usually lack a proper iCloud container provisioning. Default to
         // local-only there so the app can boot for previews / screenshots.
         #if targetEnvironment(simulator)
-        let cloudKitMode: ModelConfiguration.CloudKitDatabase = .none
-        let cloudKitSkippedReason = "Running on simulator (CloudKit disabled for stability)."
+        let cloudKitRequested = false
+        let cloudKitSkippedReason: String? = "Running on simulator (CloudKit disabled for stability)."
         #else
-        let cloudKitMode: ModelConfiguration.CloudKitDatabase = iCloudEnabled ? .automatic : .none
+        let cloudKitRequested = iCloudEnabled
         let cloudKitSkippedReason: String? = iCloudEnabled ? nil : String(localized: "iCloud 同步在設定中已被關閉。")
         #endif
+        let cloudKitMode: ModelConfiguration.CloudKitDatabase = cloudKitRequested ? .automatic : .none
 
         let primary = ModelConfiguration(
             "KidHabitTracker",
@@ -124,16 +125,13 @@ struct KidHabitTrackerApp: App {
         // setup).
         do {
             let container = try ModelContainer(for: schema, configurations: [primary])
-            // CloudKitDatabase isn't Equatable, so compare description strings.
-            let modeDescription = String(describing: cloudKitMode)
-            let status: String
-            if modeDescription.contains("automatic") {
-                status = String(localized: "CloudKit 已啟用 (.automatic)")
-            } else if modeDescription.contains("none") {
-                status = String(localized: "CloudKit 未啟用: \(cloudKitSkippedReason ?? String(localized: "未知原因"))")
-            } else {
-                status = String(localized: "CloudKit 模式: \(modeDescription)")
-            }
+            // 1.13 (#2)：以工廠實際要求的模式回報。CloudKitDatabase 不是
+            // Equatable，舊法對 String(describing:) 做 contains("automatic")——
+            // 但 .none 的描述「CloudKitDatabase(_automatic: false, _none: true, …)」
+            // 也含這個字，模擬器與關閉 iCloud 同步的實機都被誤報成已啟用。
+            let status = CloudKitSharingService.cloudKitStatusText(
+                isAutomatic: cloudKitRequested, skippedReason: cloudKitSkippedReason
+            )
             UserDefaults.standard.set(status, forKey: Self.cloudKitStatusKey)
             UserDefaults.standard.removeObject(forKey: Self.cloudKitInitErrorKey)
             return container

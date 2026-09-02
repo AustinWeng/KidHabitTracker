@@ -915,6 +915,30 @@
         }
       }
     },
+    "PIN 儲存失敗，請再試一次": {
+      "comment": "ChangePINView 明確 save() 失敗（1.13 #9）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't save the PIN. Please try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PINを保存できませんでした。もう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PIN 儲存失敗，請再試一次"
+          }
+        }
+      }
+    },
     "PIN 已鎖定": {
       "comment": "PIN 永久鎖定標題（5 次錯誤）",
       "extractionState": "manual",
@@ -1427,6 +1451,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "三連勝"
+          }
+        }
+      }
+    },
+    "上一級（%lld 星）已不低於下一級（%lld 星），請先修正相鄰等級。": {
+      "comment": "EditLevelView 門檻驗證錯誤（1.13 #1）；前後兩階已倒置；%1$lld=上一級、%2$lld=下一級",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The previous tier (%1$lld stars) is not below the next tier (%2$lld stars). Fix the neighbouring tiers first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前のレベル（スター%1$lld個）が次のレベル（スター%2$lld個）以上になっています。先に隣のレベルを修正してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一級（%lld 星）已不低於下一級（%lld 星），請先修正相鄰等級。"
           }
         }
       }
@@ -4610,6 +4658,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "可能是首次同步還在進行中，請等 1–2 分鐘後再試。"
+          }
+        }
+      }
+    },
+    "可設定範圍：%lld～%lld 星": {
+      "comment": "EditLevelView 門檻合法範圍提示（1.13 #1）；%1$lld=下限、%2$lld=上限",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowed range: %1$lld–%2$lld stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定できる範囲：スター%1$lld〜%2$lld個"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可設定範圍：%lld～%lld 星"
           }
         }
       }
@@ -12577,6 +12649,30 @@
         }
       }
     },
+    "至少 %lld 星": {
+      "comment": "EditLevelView 最高階門檻提示（1.13 #1）；%lld=下限",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At least %lld stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スター%lld個以上"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "至少 %lld 星"
+          }
+        }
+      }
+    },
     "與上月相比": {
       "comment": "摘要卡 delta 行標籤",
       "extractionState": "manual",
@@ -14340,6 +14436,30 @@
         }
       }
     },
+    "這個匯出檔由較新版本的點點任務建立，請先更新 App 再匯入。": {
+      "comment": "設定頁檔案匯入版本閘門（1.13 #7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This export file was created by a newer version of DotDot Tasks. Update the app before importing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このエクスポートファイルは新しいバージョンのポチポチクエストで作成されています。インポートする前にアプリを更新してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個匯出檔由較新版本的點點任務建立，請先更新 App 再匯入。"
+          }
+        }
+      }
+    },
     "這個月還沒有活動紀錄": {
       "comment": "月總覽空狀態",
       "extractionState": "manual",
@@ -15594,6 +15714,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "長按記錄可撤銷（星星會退回）"
+          }
+        }
+      }
+    },
+    "門檻必須大於上一級的 %lld 星": {
+      "comment": "EditLevelView 門檻驗證錯誤（1.13 #1）；%lld=上一級門檻",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Must be higher than the previous tier's %lld stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前のレベル（スター%lld個）より多くしてください"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "門檻必須大於上一級的 %lld 星"
+          }
+        }
+      }
+    },
+    "門檻必須小於下一級的 %lld 星": {
+      "comment": "EditLevelView 門檻驗證錯誤（1.13 #1）；%lld=下一級門檻",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Must be lower than the next tier's %lld stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次のレベル（スター%lld個）より少なくしてください"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "門檻必須小於下一級的 %lld 星"
           }
         }
       }

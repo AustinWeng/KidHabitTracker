@@ -122,4 +122,18 @@ final class CloudKitSharingService {
         @unknown default: return String(localized: "未知 (\(status.rawValue))")
         }
     }
+
+    // MARK: - Local-store diagnostics text (1.13 #2)
+
+    /// ModelContainer 工廠寫入「本機儲存」診斷字串用。以工廠「實際要求」的模式
+    /// 為準，不再對 String(describing: cloudKitMode) 做子字串比對——.none 的
+    /// 描述是「CloudKitDatabase(_automatic: false, _none: true, …)」，也含
+    /// "automatic"，舊法把 .none（模擬器、關閉 iCloud 同步的實機）永遠報成
+    /// 「CloudKit 已啟用 (.automatic)」，排查同步問題時會誤導。
+    nonisolated static func cloudKitStatusText(isAutomatic: Bool, skippedReason: String?) -> String {
+        if isAutomatic {
+            return String(localized: "CloudKit 已啟用 (.automatic)")
+        }
+        return String(localized: "CloudKit 未啟用: \(skippedReason ?? String(localized: "未知原因"))")
+    }
 }
