@@ -69,8 +69,11 @@ struct GrowthTrackingView: View {
         children.first { $0.id == selectedChildId } ?? children.first
     }
 
+    /// 1.13: deterministic order (date → updatedAt → id) so a same-day record
+    /// merged in from another device can't pose as "latest" only because it
+    /// was inserted last.
     private var records: [GrowthRecord] {
-        selectedChild?.sortedGrowthRecords ?? []
+        GrowthMath.chronological(selectedChild?.growthRecords ?? [])
     }
 
     /// Newest first, for the list section.
@@ -483,11 +486,17 @@ private struct DoodleDashedDivider: View {
 // MARK: - Summary card (最新狀態 + Δ + WHO 百分位)
 
 private struct GrowthSummaryCard: View {
-    let records: [GrowthRecord]   // ascending by date
+    let records: [GrowthRecord]   // chronological (GrowthMath.chronological)
     let gender: Gender?
     let birthDate: Date?
 
     @Environment(\.doodleTheme) private var theme
+
+    /// 1.13: the card describes ONE record — the latest — so the header
+    /// date, the two badges and the percentile chips never pair a new date
+    /// with an older record's numbers. A value the latest record lacks
+    /// shows "—" instead of borrowing it from an earlier one.
+    private var latest: GrowthRecord? { records.last }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -505,14 +514,6 @@ private struct GrowthSummaryCard: View {
 
     // MARK: Latest values
 
-    private var latestHeight: (value: Double, date: Date)? {
-        records.last(where: { $0.heightCm != nil }).map { ($0.heightCm!, $0.date) }
-    }
-
-    private var latestWeight: (value: Double, date: Date)? {
-        records.last(where: { $0.weightKg != nil }).map { ($0.weightKg!, $0.date) }
-    }
-
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
@@ -520,7 +521,7 @@ private struct GrowthSummaryCard: View {
                     Text("最新狀態")
                         .parentFont(.doodleTitle(18))
                         .parentInk()
-                    if let latest = records.last {
+                    if let latest {
                         Text(latest.date.formatted(date: .abbreviated, time: .omitted))
                             .parentFont(.doodleBody(13))
                             .parentInkSoft()
@@ -531,30 +532,36 @@ private struct GrowthSummaryCard: View {
                 MascotView(mood: .cheer, size: 44)
             }
             HStack(spacing: 16) {
-                if let h = latestHeight {
-                    measurementBadge(icon: "ruler", text: String(format: "%.1f cm", h.value))
-                }
-                if let w = latestWeight {
-                    measurementBadge(icon: "scalemass", text: String(format: "%.1f kg", w.value))
-                }
+                measurementBadge(icon: "ruler", value: latest?.heightCm, unit: "cm")
+                measurementBadge(icon: "scalemass", value: latest?.weightKg, unit: "kg")
             }
         }
     }
 
-    private func measurementBadge(icon: String, text: String) -> some View {
+    /// Value from the latest record; "—" (soft) when that record lacks it.
+    private func measurementBadge(icon: String, value: Double?, unit: String) -> some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
                 .font(.subheadline)
                 .fontWeight(.bold)
-                .foregroundStyle(theme.primary)
-            Text(text)
-                .parentFont(.doodleDisplay(22))
-                .parentInk()
+                .foregroundStyle(value == nil ? theme.inkSoft : theme.primary)
+            if let value {
+                Text(String(format: "%.1f", value) + " " + unit)
+                    .parentFont(.doodleDisplay(22))
+                    .parentInk()
+            } else {
+                Text("—")
+                    .parentFont(.doodleDisplay(22))
+                    .parentInkSoft()
+            }
         }
     }
 
     // MARK: Deltas
 
+    /// Both lines always render once there are two records; a line whose
+    /// window (30±10 / 180±30 days before the latest record) holds no
+    /// record shows "—" rather than comparing against whatever is nearest.
     private var deltaRows: some View {
         Group {
             if records.count < 2 {
@@ -562,36 +569,91 @@ private struct GrowthSummaryCard: View {
                     .parentFont(.doodleBody(13))
                     .parentInkSoft()
             } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let d = GrowthMath.delta(records: records, monthsBack: 1) {
-                        deltaLine(title: String(localized: "與上月相比"), delta: d)
+                let comparisons = GrowthMath.comparisons(records: records)
+                let month = String(localized: "與上月相比")
+                let halfYear = String(localized: "近半年成長")
+                // One layout decision for both rows: if either is too long
+                // for a single line, both stack (mixed rows look broken).
+                ViewThatFits(in: .horizontal) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        deltaLine(title: month, delta: comparisons.month, stacked: false)
+                        deltaLine(title: halfYear, delta: comparisons.halfYear, stacked: false)
                     }
-                    if let d = GrowthMath.delta(records: records, monthsBack: 6) {
-                        deltaLine(title: String(localized: "近半年成長"), delta: d)
+                    VStack(alignment: .leading, spacing: 8) {
+                        deltaLine(title: month, delta: comparisons.month, stacked: true)
+                        deltaLine(title: halfYear, delta: comparisons.halfYear, stacked: true)
                     }
                 }
             }
         }
     }
 
-    private func deltaLine(title: String, delta: GrowthMath.Delta) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-                .parentFont(.doodleBody(13))
-                .parentInkSoft()
-            Text(deltaText(delta))
+    /// Title + baseline date ("vs 7/21"), then the values — side by side,
+    /// or stacked on two lines when `stacked`. No baseline → "—".
+    @ViewBuilder
+    private func deltaLine(title: String, delta: GrowthMath.Delta?, stacked: Bool) -> some View {
+        if let delta {
+            let label = HStack(spacing: 6) {
+                Text(title)
+                    .parentFont(.doodleBody(13))
+                    .parentInkSoft()
+                Text(baselineLabel(delta))
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft(0.8)
+            }
+            let values = Text(deltaText(delta))
                 .parentFont(.doodleHandwrite(14))
                 .parentInk()
+            if stacked {
+                VStack(alignment: .leading, spacing: 1) {
+                    label
+                    values
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    label
+                    values
+                }
+            }
+        } else {
+            HStack(spacing: 6) {
+                Text(title)
+                    .parentFont(.doodleBody(13))
+                    .parentInkSoft()
+                Text("—")
+                    .parentFont(.doodleHandwrite(14))
+                    .parentInkSoft()
+            }
         }
     }
 
+    /// "vs 7/21" — the year is added only when it differs from the latest
+    /// record's, e.g. a half-year baseline across New Year.
+    private func baselineLabel(_ delta: GrowthMath.Delta) -> String {
+        let sameYear = latest.map {
+            Calendar.current.isDate($0.date, equalTo: delta.baselineDate, toGranularity: .year)
+        } ?? true
+        let day = sameYear
+            ? delta.baselineDate.formatted(.dateTime.month(.defaultDigits).day())
+            : delta.baselineDate.formatted(.dateTime.year().month(.defaultDigits).day())
+        return String(localized: "vs \(day)")
+    }
+
+    /// "身高 +1.3 cm・體重 +0.5 kg". A metric only one side carries prints
+    /// "身高 —" so the line doesn't silently drop it; a metric neither side
+    /// has (weight-only families) is omitted. Values are rounded to 0.1
+    /// first so a −0.04 change reads "+0.0", never "-0.0".
     private func deltaText(_ delta: GrowthMath.Delta) -> String {
         var parts: [String] = []
         if let dh = delta.height {
-            parts.append(String(format: String(localized: "身高 %+.1f cm"), dh))
+            parts.append(String(format: String(localized: "身高 %+.1f cm"), GrowthMath.roundedTenth(dh)))
+        } else if delta.latestHeight != nil || delta.baselineHeight != nil {
+            parts.append(String(localized: "身高 —"))
         }
         if let dw = delta.weight {
-            parts.append(String(format: String(localized: "體重 %+.1f kg"), dw))
+            parts.append(String(format: String(localized: "體重 %+.1f kg"), GrowthMath.roundedTenth(dw)))
+        } else if delta.latestWeight != nil || delta.baselineWeight != nil {
+            parts.append(String(localized: "體重 —"))
         }
         return parts.isEmpty ? "—" : parts.joined(separator: "・")
     }
@@ -605,19 +667,21 @@ private struct GrowthSummaryCard: View {
         var bmi: Double?
     }
 
+    /// Percentiles of the latest record only (same-record rule as the
+    /// header) — nil chips for whatever it doesn't carry.
     private var percentiles: Percentiles {
         var result = Percentiles()
-        guard let gender, let birthDate else { return result }
-        if let h = records.last(where: { $0.heightCm != nil }),
-           let ageDays = h.ageDays(birthDate: birthDate) {
+        guard let gender, let birthDate, let latest,
+              let ageDays = latest.ageDays(birthDate: birthDate)
+        else { return result }
+        if let h = latest.heightCm {
             result.height = GrowthStandardsService.percentile(
-                kind: .height, value: h.heightCm!, ageDays: ageDays, gender: gender
+                kind: .height, value: h, ageDays: ageDays, gender: gender
             )
         }
-        if let w = records.last(where: { $0.weightKg != nil }),
-           let ageDays = w.ageDays(birthDate: birthDate) {
+        if let w = latest.weightKg {
             result.weight = GrowthStandardsService.percentile(
-                kind: .weight, value: w.weightKg!, ageDays: ageDays, gender: gender
+                kind: .weight, value: w, ageDays: ageDays, gender: gender
             )
             if result.weight == nil,
                let maxAge = GrowthStandardsService.maxAgeDays(for: .weight, gender: gender),
@@ -625,9 +689,7 @@ private struct GrowthSummaryCard: View {
                 result.weightBeyondWHOAge = true
             }
         }
-        if let b = records.last(where: { $0.bmi != nil }),
-           let ageDays = b.ageDays(birthDate: birthDate),
-           let bmi = b.bmi {
+        if let bmi = latest.bmi {
             result.bmi = GrowthStandardsService.percentile(
                 kind: .bmi, value: bmi, ageDays: ageDays, gender: gender
             )
@@ -715,19 +777,32 @@ private struct GrowthChartCard: View {
     private static let daysPerYear = 365.2425
 
     /// Points of the child's own measurements for the current metric.
-    /// `ageYears` is only meaningful when `birthDate` is set.
+    /// `ageYears` is only meaningful when `birthDate` is set. With a birth
+    /// date, a record dated before it has no age and is skipped (1.13 —
+    /// it used to be drawn at age 0, dragging the X axis back to birth).
     private var measurements: [Measurement] {
         records.compactMap { record in
-            let value: Double? = metric == .height ? record.heightCm : record.weightKg
-            guard let value else { return nil }
-            let age: Double
-            if let birthDate, let days = record.ageDays(birthDate: birthDate) {
+            guard let value = metricValue(of: record) else { return nil }
+            var age = 0.0
+            if let birthDate {
+                guard let days = record.ageDays(birthDate: birthDate) else { return nil }
                 age = Double(days) / Self.daysPerYear
-            } else {
-                age = 0
             }
             return Measurement(id: record.id, ageYears: age, date: record.date, value: value)
         }
+    }
+
+    private func metricValue(of record: GrowthRecord) -> Double? {
+        metric == .height ? record.heightCm : record.weightKg
+    }
+
+    /// Records of this metric dated before the birthday — listed below but
+    /// not plottable on the age axis; the caption says so.
+    private var skippedBeforeBirthCount: Int {
+        guard let birthDate else { return 0 }
+        return records.filter {
+            metricValue(of: $0) != nil && $0.ageDays(birthDate: birthDate) == nil
+        }.count
     }
 
     /// The newest measurement gets the gold star symbol.
@@ -796,6 +871,11 @@ private struct GrowthChartCard: View {
             }
 
             captionText
+            if skippedBeforeBirthCount > 0 {
+                Text("早於生日的紀錄（\(skippedBeforeBirthCount) 筆）未畫出")
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1030,6 +1110,13 @@ struct GrowthRecordFormSheet: View {
     let record: GrowthRecord?
     var onSaved: () -> Void
 
+    init(child: UserProfile, record: GrowthRecord?, onSaved: @escaping () -> Void) {
+        self.child = child
+        self.record = record
+        self.onSaved = onSaved
+        _editTarget = State(initialValue: record)
+    }
+
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.doodleTheme) private var theme
@@ -1039,6 +1126,21 @@ struct GrowthRecordFormSheet: View {
     @State private var weightText = ""
     @State private var note = ""
     @State private var showRangeConfirm = false
+    /// The record a save writes to. Starts as `record`; the same-day prompt
+    /// can retarget it at the existing record (「改成編輯」) — 1.13.
+    @State private var editTarget: GrowthRecord?
+    /// Existing record on the chosen day, driving the same-day alert.
+    @State private var sameDayRecord: GrowthRecord?
+    @State private var showSameDayAlert = false
+    @State private var showBirthDateAlert = false
+
+    private var isEditing: Bool { editTarget != nil }
+
+    /// Birthday (when known) through today — a measurement can't predate
+    /// the child (1.13; the chart used to draw such a record at age 0).
+    private var dateRange: ClosedRange<Date> {
+        GrowthMath.measurementDateRange(birthDate: child.birthDate)
+    }
 
     private var parsedHeight: Double? {
         Double(heightText.replacingOccurrences(of: ",", with: "."))
@@ -1077,11 +1179,7 @@ struct GrowthRecordFormSheet: View {
                         valuesCard
                         noteCard
                         Button {
-                            if valuesLookUnusual {
-                                showRangeConfirm = true
-                            } else {
-                                save()
-                            }
+                            attemptSave()
                         } label: {
                             Text("儲存")
                         }
@@ -1101,16 +1199,37 @@ struct GrowthRecordFormSheet: View {
                     }
                 }
                 ToolbarItem(placement: .principal) {
-                    Text(record == nil ? String(localized: "新增紀錄") : String(localized: "編輯紀錄"))
+                    Text(isEditing ? String(localized: "編輯紀錄") : String(localized: "新增紀錄"))
                         .parentFont(.doodleTitle(20))
                         .parentInk()
                 }
             }
             .alert("數值看起來不太尋常", isPresented: $showRangeConfirm) {
-                Button("仍要儲存") { save() }
+                Button("仍要儲存") { checkSameDayThenSave() }
                 Button("再檢查一下", role: .cancel) {}
             } message: {
                 Text("身高通常在 30–220 cm、體重在 1–150 kg 之間，請確認輸入是否正確。")
+            }
+            .alert("這一天已有紀錄", isPresented: $showSameDayAlert, presenting: sameDayRecord) { existing in
+                if isEditing {
+                    Button("仍要儲存") { save() }
+                } else {
+                    Button("改成編輯") { switchToEditing(existing) }
+                    Button("仍要新增") { save() }
+                }
+                Button("取消", role: .cancel) {}
+            } message: { existing in
+                let day = existing.date.formatted(date: .abbreviated, time: .omitted)
+                if isEditing {
+                    Text("\(day) 已有另一筆紀錄：\(Self.summary(of: existing))。仍要儲存嗎？")
+                } else {
+                    Text("\(day) 已有一筆紀錄：\(Self.summary(of: existing))。要改成編輯那一筆嗎？剛輸入的數值會帶入。")
+                }
+            }
+            .alert("量測日期不能早於生日", isPresented: $showBirthDateAlert) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("請把日期改到 \(birthDateText) 之後，或到孩子的設定頁確認生日。")
             }
             .onAppear {
                 if let record {
@@ -1137,7 +1256,7 @@ struct GrowthRecordFormSheet: View {
             DatePicker(
                 "日期",
                 selection: $date,
-                in: ...Date(),
+                in: dateRange,
                 displayedComponents: .date
             )
             .parentFont(.doodleHandwrite(16))
@@ -1194,22 +1313,87 @@ struct GrowthRecordFormSheet: View {
         String(format: "%.1f", value)
     }
 
+    /// "127.9 cm・26.5 kg" for the same-day alert.
+    private static func summary(of record: GrowthRecord) -> String {
+        var parts: [String] = []
+        if let h = record.heightCm { parts.append(String(format: "%.1f cm", h)) }
+        if let w = record.weightKg { parts.append(String(format: "%.1f kg", w)) }
+        return parts.isEmpty ? "—" : parts.joined(separator: "・")
+    }
+
+    private var birthDateText: String {
+        child.birthDate?.formatted(date: .abbreviated, time: .omitted) ?? ""
+    }
+
+    // MARK: Save pipeline (1.13)
+    //
+    //   儲存 → 早於生日？ → 數值不尋常？ → 同一天已有紀錄？ → save()
+    //            alert          alert            alert（改成編輯／仍要新增）
+
+    private func attemptSave() {
+        // The picker's lower bound already blocks this for new records; an
+        // old record dated before the birthday keeps its date until the
+        // user moves it, so the guard lives here too.
+        if let birthDate = child.birthDate,
+           Calendar.current.startOfDay(for: date) < Calendar.current.startOfDay(for: birthDate) {
+            showBirthDateAlert = true
+            return
+        }
+        if valuesLookUnusual {
+            showRangeConfirm = true
+            return
+        }
+        checkSameDayThenSave()
+    }
+
+    private func checkSameDayThenSave() {
+        if let existing = GrowthMath.sameDayRecord(
+            in: child.growthRecords ?? [], on: date, excluding: editTarget?.id
+        ) {
+            sameDayRecord = existing
+            showSameDayAlert = true
+        } else {
+            save()
+        }
+    }
+
+    /// 改成編輯: retarget the save at the existing same-day record, keeping
+    /// what was just typed and filling the blanks from that record. The
+    /// user then confirms with 儲存 (title flips to 編輯紀錄).
+    private func switchToEditing(_ existing: GrowthRecord) {
+        editTarget = existing
+        if heightText.isEmpty, let h = existing.heightCm { heightText = Self.trimmed(h) }
+        if weightText.isEmpty, let w = existing.weightKg { weightText = Self.trimmed(w) }
+        if GrowthMath.normalizedNote(note) == nil { note = existing.note ?? "" }
+    }
+
     private func save() {
         let day = Calendar.current.startOfDay(for: date)
-        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let record {
-            record.date = day
-            record.heightCm = parsedHeight
-            record.weightKg = parsedWeight
-            record.note = trimmedNote.isEmpty ? nil : trimmedNote
-            record.updatedAt = Date()
+        let cleanNote = GrowthMath.normalizedNote(note)
+        if let target = editTarget {
+            // An untouched edit is a no-op: no write-back of the 0.1-rounded
+            // display value, no updatedAt bump (which would win the sync
+            // merge over another device's real edit).
+            guard !GrowthMath.isUnchanged(
+                record: target, date: day, heightCm: parsedHeight, weightKg: parsedWeight, note: note
+            ) else {
+                dismiss()
+                return
+            }
+            // Only touch fields that actually changed, so an unchanged
+            // 128.456 keeps its precision when just the note is edited.
+            if !Calendar.current.isDate(target.date, inSameDayAs: day) { target.date = day }
+            if !GrowthMath.sameAtTenth(target.heightCm, parsedHeight) { target.heightCm = parsedHeight }
+            if !GrowthMath.sameAtTenth(target.weightKg, parsedWeight) { target.weightKg = parsedWeight }
+            if target.note != cleanNote { target.note = cleanNote }
+            target.updatedAt = Date()
         } else {
             let newRecord = GrowthRecord(
                 child: child,
                 date: day,
                 heightCm: parsedHeight,
                 weightKg: parsedWeight,
-                note: trimmedNote.isEmpty ? nil : trimmedNote
+                note: cleanNote
             )
             modelContext.insert(newRecord)
         }
@@ -1221,43 +1405,225 @@ struct GrowthRecordFormSheet: View {
 
 // MARK: - Shared growth math helpers
 
+/// Pure, testable growth logic shared by the growth page and the dashboard
+/// row: ordering, the summary-card comparison windows, unchanged-edit
+/// detection, the measurement date range and percentile labels (1.13).
+/// No UI and no SwiftData queries — every function takes the records.
 enum GrowthMath {
-    struct Delta {
-        let height: Double?
-        let weight: Double?
-        let baselineDate: Date
+
+    // MARK: Ordering
+
+    /// Chronological order with a deterministic tie-breaker for same-day
+    /// records: `date`, then `updatedAt`, then `id`. All three are synced
+    /// (unlike `createdAt`, which every device regenerates on merge), so
+    /// two devices agree on which same-day record is "latest" — before this
+    /// a merged-in record posed as latest only because it was appended.
+    static func chronological(_ records: [GrowthRecord]) -> [GrowthRecord] {
+        records.sorted { a, b in
+            if a.date != b.date { return a.date < b.date }
+            if a.updatedAt != b.updatedAt { return a.updatedAt < b.updatedAt }
+            return a.id.uuidString < b.id.uuidString
+        }
     }
 
-    /// Latest record vs. the older record closest to (latest.date − N months)
-    /// — spec S3.4.2 摘要卡. nil when fewer than two records exist.
-    static func delta(records: [GrowthRecord], monthsBack: Int) -> Delta? {
-        guard records.count >= 2, let latest = records.last else { return nil }
-        guard let target = Calendar.current.date(
-            byAdding: .month, value: -monthsBack, to: latest.date
-        ) else { return nil }
-        let earlier = records.dropLast()
-        guard let baseline = earlier.min(by: {
-            abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target))
-        }) else { return nil }
-        let dh: Double? = {
-            guard let a = latest.heightCm, let b = baseline.heightCm else { return nil }
+    /// The record already on the same calendar day as `date` (the latest
+    /// one per `chronological` when several exist), ignoring `excluding` —
+    /// the record being edited. nil when the day is free.
+    static func sameDayRecord(
+        in records: [GrowthRecord],
+        on date: Date,
+        excluding: UUID? = nil,
+        calendar: Calendar = .current
+    ) -> GrowthRecord? {
+        chronological(records).last {
+            $0.id != excluding && calendar.isDate($0.date, inSameDayAs: date)
+        }
+    }
+
+    // MARK: Comparison windows (摘要卡 delta 行)
+
+    /// "targetDays before the latest record, ± toleranceDays". The baseline
+    /// must fall inside the window; otherwise the line shows "—" instead of
+    /// quietly comparing against a record 3 days — or 3 years — back.
+    struct ComparisonWindow: Equatable {
+        let targetDays: Int
+        let toleranceDays: Int
+
+        var range: ClosedRange<Int> {
+            (targetDays - toleranceDays)...(targetDays + toleranceDays)
+        }
+
+        /// 與上月相比: 30 ± 10 days.
+        static let oneMonth = ComparisonWindow(targetDays: 30, toleranceDays: 10)
+        /// 近半年成長: 180 ± 30 days.
+        static let sixMonths = ComparisonWindow(targetDays: 180, toleranceDays: 30)
+    }
+
+    struct Delta: Equatable {
+        let baselineID: UUID
+        let baselineDate: Date
+        let latestHeight: Double?
+        let baselineHeight: Double?
+        let latestWeight: Double?
+        let baselineWeight: Double?
+
+        /// Height change; nil unless both records carry a height.
+        var height: Double? {
+            guard let a = latestHeight, let b = baselineHeight else { return nil }
             return a - b
-        }()
-        let dw: Double? = {
-            guard let a = latest.weightKg, let b = baseline.weightKg else { return nil }
+        }
+
+        /// Weight change; nil unless both records carry a weight.
+        var weight: Double? {
+            guard let a = latestWeight, let b = baselineWeight else { return nil }
             return a - b
-        }()
-        return Delta(height: dh, weight: dw, baselineDate: baseline.date)
+        }
+    }
+
+    struct Comparisons: Equatable {
+        let month: Delta?
+        let halfYear: Delta?
+    }
+
+    /// Whole calendar days from `earlier` to `later`.
+    static func dayDistance(from earlier: Date, to later: Date, calendar: Calendar = .current) -> Int? {
+        calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: earlier),
+            to: calendar.startOfDay(for: later)
+        ).day
+    }
+
+    /// Baseline for `latest` inside `window`: the earlier record whose day
+    /// distance is closest to `window.targetDays`; ties go to the more
+    /// recent record. nil when no record falls inside the window.
+    static func baseline(
+        records: [GrowthRecord],
+        latest: GrowthRecord,
+        window: ComparisonWindow,
+        excluding: Set<UUID> = [],
+        calendar: Calendar = .current
+    ) -> GrowthRecord? {
+        var best: (record: GrowthRecord, distance: Int)?
+        for candidate in chronological(records)
+        where candidate.id != latest.id && !excluding.contains(candidate.id) {
+            guard let days = dayDistance(from: candidate.date, to: latest.date, calendar: calendar),
+                  window.range.contains(days)
+            else { continue }
+            let distance = abs(days - window.targetDays)
+            // `>` keeps the later (more recent) candidate on an exact tie.
+            if let current = best, distance > current.distance { continue }
+            best = (candidate, distance)
+        }
+        return best?.record
+    }
+
+    /// Latest record vs. its baseline in `window`; nil when there is no
+    /// baseline in the window (or fewer than two records).
+    static func delta(
+        records: [GrowthRecord],
+        window: ComparisonWindow,
+        excluding: Set<UUID> = [],
+        calendar: Calendar = .current
+    ) -> Delta? {
+        let ordered = chronological(records)
+        guard ordered.count >= 2, let latest = ordered.last,
+              let base = baseline(
+                records: ordered, latest: latest, window: window,
+                excluding: excluding, calendar: calendar
+              )
+        else { return nil }
+        return Delta(
+            baselineID: base.id,
+            baselineDate: base.date,
+            latestHeight: latest.heightCm,
+            baselineHeight: base.heightCm,
+            latestWeight: latest.weightKg,
+            baselineWeight: base.weightKg
+        )
+    }
+
+    /// Both summary lines at once; the half-year line never reuses the
+    /// month line's baseline, so the two rows can't show the same figures.
+    static func comparisons(records: [GrowthRecord], calendar: Calendar = .current) -> Comparisons {
+        let month = delta(records: records, window: .oneMonth, calendar: calendar)
+        let taken: Set<UUID> = month.map { [$0.baselineID] } ?? []
+        let halfYear = delta(records: records, window: .sixMonths, excluding: taken, calendar: calendar)
+        return Comparisons(month: month, halfYear: halfYear)
+    }
+
+    // MARK: Editing
+
+    /// Equal at the one-decimal precision the form shows, so a stored
+    /// 128.456 displayed as "128.5" and re-submitted untouched counts as
+    /// the same value. nil equals only nil.
+    static func sameAtTenth(_ a: Double?, _ b: Double?) -> Bool {
+        switch (a, b) {
+        case (nil, nil):
+            return true
+        case let (a?, b?):
+            return String(format: "%.1f", a) == String(format: "%.1f", b)
+        default:
+            return false
+        }
+    }
+
+    /// The note as the form stores it: trimmed, empty → nil.
+    static func normalizedNote(_ note: String?) -> String? {
+        let trimmed = (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// True when saving the form would store exactly what `record` already
+    /// holds — the caller then skips the write and the updatedAt bump.
+    static func isUnchanged(
+        record: GrowthRecord,
+        date: Date,
+        heightCm: Double?,
+        weightKg: Double?,
+        note: String?,
+        calendar: Calendar = .current
+    ) -> Bool {
+        calendar.isDate(record.date, inSameDayAs: date)
+            && sameAtTenth(record.heightCm, heightCm)
+            && sameAtTenth(record.weightKg, weightKg)
+            && normalizedNote(record.note) == normalizedNote(note)
+    }
+
+    // MARK: Dates
+
+    /// Selectable measurement days: the birthday (when known) through
+    /// `now`. A birthday after `now` (bad data) collapses to `now...now`
+    /// instead of forming an invalid range.
+    static func measurementDateRange(
+        birthDate: Date?,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> ClosedRange<Date> {
+        guard let birthDate else { return Date.distantPast...now }
+        return min(calendar.startOfDay(for: birthDate), now)...now
+    }
+
+    // MARK: Formatting
+
+    /// Rounded to one decimal with negative zero normalised, so "%+.1f"
+    /// prints "+0.0" — never "-0.0" — for a −0.04 change.
+    static func roundedTenth(_ value: Double) -> Double {
+        let rounded = (value * 10).rounded() / 10
+        return rounded == 0 ? 0 : rounded
     }
 
     static func percentileInt(_ p: Double) -> Int {
         min(max(Int(p.rounded()), 1), 99)
     }
 
-    /// "P62"; extremes clamp to P<1 / P>99 so we never print P0/P100.
+    /// "<P3" / "P3"…"P97" / ">P97" — the WHO band edges the chart draws.
+    /// Decided on the same rounded integer as `percentileInt`, so the chip
+    /// and the "贏過約 N%" sentence never disagree (P>99 next to 99% did).
     static func percentileLabel(_ p: Double) -> String {
-        if p < 1 { return "P<1" }
-        if p > 99 { return "P>99" }
-        return "P\(Int(p.rounded()))"
+        let rounded = percentileInt(p)
+        if rounded < 3 { return "<P3" }
+        if rounded > 97 { return ">P97" }
+        return "P\(rounded)"
     }
 }
