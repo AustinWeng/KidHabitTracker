@@ -56,8 +56,10 @@ struct TodayView: View {
         return TaskSchedulerService.todaysTasks(for: child)
     }
 
+    /// 已完成數：approved ＋ partial（1.13——部分通過已由家長結案、拿了一半
+    /// 星星，不再算在「還剩 N 個」裡）。與 TaskSchedulerService.isCompleted 同口徑。
     private var completedCount: Int {
-        todaysTasks.filter { $0.status == .approved }.count
+        todaysTasks.filter { TaskSchedulerService.isCompleted($0.status) }.count
     }
 
     private var totalCount: Int {
@@ -69,17 +71,19 @@ struct TodayView: View {
         return Double(completedCount) / Double(totalCount)
     }
 
-    /// 全完成判定：今天有任務，且每一個都經家長核可（approved）。
+    /// 全完成判定：今天有任務，且每一個都經家長結案（approved / partial）。
     /// 煙火大秀等「真正的 100%」—— 小孩提交完只是交卷，家長檢查完
     /// 才慶祝。自動首播（autoCelebrateIfNeeded）與進度卡重播共用此判定。
     private var allTasksDone: Bool {
-        totalCount > 0 && todaysTasks.allSatisfy { $0.status == .approved }
+        totalCount > 0 && todaysTasks.allSatisfy { TaskSchedulerService.isCompleted($0.status) }
     }
 
-    /// 全部交卷判定：每一個任務都已提交或已核可（沒有還能動手做的）。
+    /// 全部交卷判定：每一個任務都已提交或已結案（沒有還能動手做的）。
     /// 用來在小孩交出最後一項時給溫和回饋（進度卡文案），不放煙火。
     private var allSubmitted: Bool {
-        totalCount > 0 && todaysTasks.allSatisfy { $0.status == .submitted || $0.status == .approved }
+        totalCount > 0 && todaysTasks.allSatisfy {
+            $0.status == .submitted || TaskSchedulerService.isCompleted($0.status)
+        }
     }
 
     /// 當日建立的約定（1.9）：今日約定卡逐筆顯示（建立序），也是扣星
@@ -636,6 +640,14 @@ struct TaskCardView: View {
                             .foregroundStyle(theme.inkSoft)
                             .lineLimit(2)
                     }
+
+                    // 1.13：部分通過不再是只有「?」的死路——說明已結案、拿到一半星星。
+                    if task.status == .partial {
+                        Text("👍 做了一部分，先拿一半星星")
+                            .font(.doodleHandwrite(13))
+                            .foregroundStyle(theme.inkSoft)
+                            .lineLimit(2)
+                    }
                 }
 
                 Spacer()
@@ -721,7 +733,8 @@ struct TaskCardView: View {
             .buttonStyle(.plain)
 
         case .partial:
-            Image(systemName: "questionmark")
+            // 半顆星＝「做了一部分、拿一半星星」，已結案（1.13 取代原本的「?」）。
+            Image(systemName: "star.leadinghalf.filled")
                 .font(.system(size: 20, weight: .heavy))
                 .foregroundStyle(theme.ink)
                 .frame(width: 48, height: 48)

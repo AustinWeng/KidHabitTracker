@@ -46,10 +46,23 @@ final class StreakExpiryTests: XCTestCase {
         XCTAssertEqual(record.effectiveStreak, 6)
     }
 
+    /// 1.13 排程日語意：昨天有排任務（每天的指派）卻沒有任何實例＝漏做，
+    /// 連續失效；沒排任務的日子則是中性的（見 StreakScheduleTests）。
     func testEffectiveStreakIsZeroAfterMissedDay() throws {
         let container = try makeContainer()   // 必須留在區域變數，否則 context 失去 container 會 trap
         let context = container.mainContext
-        let (_, _, record) = try seed(in: context)
+        let (family, child, record) = try seed(in: context)
+        let template = TaskTemplate(
+            family: family, title: "刷牙", iconName: "star.fill",
+            category: .hygiene, difficulty: .easy
+        )
+        context.insert(template)
+        let assignment = TaskAssignment(
+            template: template, assignedTo: child, recurrenceRule: .daily, startDate: daysAgo(10)
+        )
+        context.insert(assignment)
+        try context.save()
+
         record.currentStreak = 10
         record.lastCompletedDate = daysAgo(2)
         XCTAssertEqual(record.effectiveStreak, 0)
@@ -57,7 +70,8 @@ final class StreakExpiryTests: XCTestCase {
         XCTAssertEqual(record.effectiveStreak, 0)
     }
 
-    /// 漏了 5 天後隔天核可的任務，不能再按舊的 10 天連續加成。
+    /// 漏了 5 天（每天都有排任務、都沒做）後隔天核可的任務，不能再按舊的
+    /// 10 天連續加成。
     func testAwardPointsIgnoresExpiredStreak() throws {
         let container = try makeContainer()   // 必須留在區域變數，否則 context 失去 container 會 trap
         let context = container.mainContext
@@ -70,7 +84,9 @@ final class StreakExpiryTests: XCTestCase {
             category: .academics, difficulty: .easy
         )
         context.insert(template)
-        let assignment = TaskAssignment(template: template, assignedTo: child, recurrenceRule: .daily)
+        let assignment = TaskAssignment(
+            template: template, assignedTo: child, recurrenceRule: .daily, startDate: daysAgo(6)
+        )
         context.insert(assignment)
         let instance = TaskInstance(assignment: assignment, date: Date())
         instance.status = .submitted
