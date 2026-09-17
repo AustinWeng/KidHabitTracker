@@ -86,10 +86,15 @@
 6. **送審面（S）**：填 Accessibility Nutrition Labels（VoiceOver、Larger Text、Sufficient Contrast、Reduced Motion；固定淺色不要勾 Dark Interface）；App Store 新版 product page header 影片位（iOS 27 顯示）。
 7. **不建議**：Image Playground／Genmoji（13 歲以下不可用、與不做收集鐵則衝突）、Family Controls（授權門檻高、與無帳號定位衝突）、Private Cloud Compute 模型（違反資料留在裝置的定位）。
 
-## 六、待 Austin 決定的動作
+## 六、執行紀錄（2026-09-18）
 
-- [ ] 執行 scratchpad `asc_set_social_media_no.py`，把 ASC 問卷兩題填「否」（可逆；不執行則下次送審被擋）。
-- [ ] 1.14 開工時先做：測試 `.none`、15 個警告、project.yml `xcodeVersion` 改 "27.0"。
-- [ ] 選 1.14 的 iOS 專屬功能（建議先做第五節 1＋2）。
+- [x] ASC 年齡分級問卷：`socialMedia`／`socialMediaAgeRestricted` 已填「否」。註：正式版的 App Info 不可編輯（API 回 409），需先建新版本記錄——已用 Admin 金鑰建立 **1.14.0（Prepare for Submission）**，問卷填在它的 App Info 上；App Manager 金鑰對此端點回 403。
+- [x] 15 個測試 helper 改 `cloudKitDatabase: .none`。
+- [x] Xcode 27 編譯警告全部清除（Debug 與 Release 皆 0）。`latestPower` 不能照編譯器建議改 `nonisolated`（@Observable 追蹤屬性不允許），改為 `@ObservationIgnored` 加 `nonisolated(unsafe)`。
+- [x] project.yml `xcodeVersion` 改 "27.0"；模擬器分支改用 `-forceCloudKitOnSimulator` 啟動參數。
+- [x] 第五節第 1 項（錄音／播放／通知缺口）已修：idle timer 取消與失敗路徑還原、route change 與 media services reset 監聽、播放器釋放 audio session 與中斷同步、`UNUserNotificationCenterDelegate` 前景顯示。
+- 驗證：iOS 27 模擬器 214 個測試全綠（新增 5 個：取消還原鎖屏、route change 只在拔裝置時收尾、閒置時 no-op、前景通知策略、AppDelegate 掛 delegate）。
+- 未動：`startRecording` 在 main thread 呼叫 `AVAudioSession.setActive`，系統執行期會警告可能卡 UI（AVAudioSession_iOS.mm:978）；改成 async 需重構錄音啟動流程，留待之後。
+- [ ] 選 1.14 的其他 iOS 專屬功能（建議下一個做互動式 Widget＋App Shortcuts）。
 
 研究原始報告（含 86 個來源 URL）：session scratchpad `ios27_compat_research.md`、`ios27_opportunities_research.md`、`ios27_code_audit.md`。
