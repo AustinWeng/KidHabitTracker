@@ -18,7 +18,7 @@ final class ParentManagementFixTests: XCTestCase {
             DiaryEntry.self,
         ])
         return try ModelContainer(for: schema,
-                                  configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+                                  configurations: [ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
     }
 
     // MARK: - #1 成長等級門檻必須嚴格遞增

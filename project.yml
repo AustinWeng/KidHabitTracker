@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: com.austinweng
   deploymentTarget:
     iOS: "17.0"
-  xcodeVersion: "26.4"
+  xcodeVersion: "27.0"
   createIntermediateGroups: true
   # 1.10 localization: development (source) language is Traditional Chinese;
   # en/ja live in the String Catalogs under KidHabitTracker/Resources/.

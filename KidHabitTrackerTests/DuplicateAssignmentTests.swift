@@ -17,7 +17,7 @@ final class DuplicateAssignmentTests: XCTestCase {
             DiaryEntry.self,
         ])
         return try ModelContainer(for: schema,
-                                  configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+                                  configurations: [ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
     }
 
     private func day(_ offset: Int) -> Date {

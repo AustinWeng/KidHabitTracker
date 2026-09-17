@@ -15,7 +15,7 @@ final class StreakExpiryTests: XCTestCase {
             DiaryEntry.self,
         ])
         return try ModelContainer(for: schema,
-                                  configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+                                  configurations: [ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
     }
 
     private func daysAgo(_ n: Int) -> Date {

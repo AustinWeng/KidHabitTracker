@@ -50,7 +50,7 @@ final class DiaryPhotoProcessingTests: XCTestCase {
             LevelDefinition.self, GrowthRecord.self, PenaltyRecord.self,
             DiaryEntry.self,
         ])
-        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         return try ModelContainer(for: schema, configurations: [config])
     }
 
@@ -125,7 +125,7 @@ final class DiaryPhotoProcessingTests: XCTestCase {
 
         let key = DiaryThumbnailCache.key(id: withPhoto.id, updatedAt: withPhoto.updatedAt)
         let keyNone = DiaryThumbnailCache.key(id: noPhoto.id, updatedAt: noPhoto.updatedAt)
-        XCTAssertNil(DiaryThumbnailCache.cachedOnDisk(key), "尚未產生：磁碟沒有紀錄")
+        XCTAssertTrue(DiaryThumbnailCache.cachedOnDisk(key) == nil, "尚未產生：磁碟沒有紀錄")
         XCTAssertFalse(DiaryThumbnailCache.isKnownInMemory(key))
 
         // 產生：從背景 container 讀 photo1Data → ≤200px
@@ -136,13 +136,13 @@ final class DiaryPhotoProcessingTests: XCTestCase {
 
         // 磁碟命中（清掉記憶體後仍拿得到）
         let disk = DiaryThumbnailCache.cachedOnDisk(key)
-        XCTAssertNotNil(disk)
+        XCTAssertTrue(disk != nil)
         XCTAssertNotNil(disk ?? nil)
 
         // 沒照片：generate 回 nil，但磁碟記了「沒照片」標記、記憶體也知道
         XCTAssertNil(DiaryThumbnailCache.generate(entryID: noPhoto.id, key: keyNone, container: container))
         let diskNone = DiaryThumbnailCache.cachedOnDisk(keyNone)
-        XCTAssertNotNil(diskNone, "沒照片也要有紀錄，下次不必再開 blob")
+        XCTAssertTrue(diskNone != nil, "沒照片也要有紀錄，下次不必再開 blob")
         XCTAssertNil(diskNone ?? nil)
         XCTAssertTrue(DiaryThumbnailCache.isKnownInMemory(keyNone))
         XCTAssertNil(DiaryThumbnailCache.cachedInMemory(keyNone))
@@ -158,7 +158,7 @@ final class DiaryPhotoProcessingTests: XCTestCase {
         let remaining = try FileManager.default.contentsOfDirectory(atPath: DiaryThumbnailCache.directory.path)
         XCTAssertEqual(remaining.count, 1)
         XCTAssertTrue(remaining[0].hasPrefix(key))
-        XCTAssertNil(DiaryThumbnailCache.cachedOnDisk(keyNone))
+        XCTAssertTrue(DiaryThumbnailCache.cachedOnDisk(keyNone) == nil)
     }
 
     func testThumbnailKeyChangesWhenEntryUpdated() {

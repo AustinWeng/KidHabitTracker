@@ -16,7 +16,7 @@ final class MakeupClampTests: XCTestCase {
             DiaryEntry.self,
         ])
         return try ModelContainer(for: schema,
-                                  configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+                                  configurations: [ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
     }
 
     func testMakeupEarnBackClampsToActualDeduction() {

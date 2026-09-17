@@ -16,7 +16,7 @@ final class BuiltinKeyTests: XCTestCase {
             RewardRedemption.self, StreakRecord.self, Achievement.self,
             LevelDefinition.self, GrowthRecord.self,
         ])
-        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         return try ModelContainer(for: schema, configurations: [config])
     }
 

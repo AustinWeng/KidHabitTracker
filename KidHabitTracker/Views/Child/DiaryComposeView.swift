@@ -193,6 +193,9 @@ struct DiaryComposeView: View {
                     )
                     .accessibilityLabel("星寶在整理照片…")
             } else if photoDatas.count < 3 {
+                // iOS 27 SDK：PhotosPicker 的 label closure 是 Sendable，不能在
+                // 裡面讀 MainActor 的 @Environment theme——先取值再進 closure。
+                let inkSoft = theme.inkSoft
                 PhotosPicker(
                     selection: $pickerItems,
                     maxSelectionCount: 3 - photoDatas.count,
@@ -200,12 +203,12 @@ struct DiaryComposeView: View {
                     photoLibrary: .shared()
                 ) {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(theme.inkSoft.opacity(0.6), style: StrokeStyle(lineWidth: 2.5, dash: [7, 6]))
+                        .stroke(inkSoft.opacity(0.6), style: StrokeStyle(lineWidth: 2.5, dash: [7, 6]))
                         .frame(width: 68, height: 68)
                         .overlay(
                             Image(systemName: "plus")
                                 .font(.system(size: 22, weight: .bold))
-                                .foregroundStyle(theme.inkSoft.opacity(0.7))
+                                .foregroundStyle(inkSoft.opacity(0.7))
                         )
                 }
                 .accessibilityLabel("貼上照片")
@@ -333,7 +336,7 @@ struct DiaryComposeView: View {
 
     #if DEBUG
     /// -screenshotDiary=compose 的漸層 demo 照片（程式畫，不放大檔）。
-    static func demoGradientPhotoData() -> Data? {
+    nonisolated static func demoGradientPhotoData() -> Data? {
         let size = CGSize(width: 480, height: 360)
         let renderer = UIGraphicsImageRenderer(size: size)
         let image = renderer.image { ctx in

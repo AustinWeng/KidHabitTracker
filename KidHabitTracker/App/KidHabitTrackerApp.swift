@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import CloudKit
+import UserNotifications
 #if DEBUG
 import CoreData
 #endif
@@ -105,8 +106,11 @@ struct KidHabitTrackerApp: App {
         // Simulators usually lack a proper iCloud container provisioning. Default to
         // local-only there so the app can boot for previews / screenshots.
         #if targetEnvironment(simulator)
-        let cloudKitRequested = false
-        let cloudKitSkippedReason: String? = "Running on simulator (CloudKit disabled for stability)."
+        // 模擬器預設不開 CloudKit；啟動參數 -forceCloudKitOnSimulator 可強制走
+        // .automatic（iOS 27 相容性實驗用：驗證「無 iCloud 帳號」時鏡像初始化
+        // 失敗後 app 仍正常存檔，見 IOS27_COMPAT_2026-09.md）。
+        let cloudKitRequested = ProcessInfo.processInfo.arguments.contains("-forceCloudKitOnSimulator")
+        let cloudKitSkippedReason: String? = cloudKitRequested ? nil : "Running on simulator (CloudKit disabled for stability)."
         #else
         let cloudKitRequested = iCloudEnabled
         let cloudKitSkippedReason: String? = iCloudEnabled ? nil : String(localized: "iCloud 同步在設定中已被關閉。")
@@ -182,7 +186,25 @@ struct KidHabitTrackerApp: App {
     }
 }
 
-class AppDelegate: NSObject, UIApplicationDelegate {}
+/// 1.14：接 UNUserNotificationCenterDelegate——app 在前景時本地通知（任務已審核／
+/// 獎勵結果／每日提醒）預設不會顯示；同一台裝置家長審完交給小孩看時剛好就是
+/// 前景。willPresent 回 banner＋通知中心＋聲音（策略在 NotificationService）。
+class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        NotificationService.foregroundPresentationOptions(for: notification.request.identifier)
+    }
+}
 
 struct ContentView: View {
     @Environment(AppState.self) private var appState

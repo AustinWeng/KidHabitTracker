@@ -28,7 +28,7 @@ final class GrowthMathTests: XCTestCase {
             DiaryEntry.self,
         ])
         return try ModelContainer(for: schema,
-                                  configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+                                  configurations: [ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
     }
 
     private func seedChild(in context: ModelContext) throws -> UserProfile {

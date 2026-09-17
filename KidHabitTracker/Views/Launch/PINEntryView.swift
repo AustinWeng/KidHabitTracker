@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 // MARK: - PIN lockout policy (1.13 共用)
 

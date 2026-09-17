@@ -16,7 +16,7 @@ final class PartialCompletionTests: XCTestCase {
             DiaryEntry.self,
         ])
         return try ModelContainer(for: schema,
-                                  configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+                                  configurations: [ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
     }
 
     private func seed(in context: ModelContext) throws -> (Family, UserProfile, StreakRecord, TaskAssignment) {

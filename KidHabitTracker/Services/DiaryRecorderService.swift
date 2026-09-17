@@ -215,8 +215,10 @@ final class DiaryRecorderService {
     private var timer: Timer?
     private var startDate: Date?
     private var fileURL: URL?
-    /// tap thread 寫入、main thread 讀取的音量暫存。
-    private nonisolated(unsafe) var latestPower: Float = 0
+    /// tap thread 寫入、main thread 讀取的音量暫存。@ObservationIgnored：這是
+    /// 內部暫存不是 UI 狀態（UI 讀的是 level），留在 @Observable 追蹤裡會讓
+    /// nonisolated(unsafe) 失效（Swift 6.4 警告）。
+    @ObservationIgnored private nonisolated(unsafe) var latestPower: Float = 0
 
     // MARK: 權限
 
@@ -360,10 +362,6 @@ final class DiaryRecorderService {
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw RecorderError.engineSetupFailed
         }
-        // 1.12.2：小孩講話不碰螢幕，30 秒自動鎖屏會中斷錄音——錄音期間停用
-        // 自動鎖定（stopRecording 恢復）。
-        Task { @MainActor in UIApplication.shared.isIdleTimerDisabled = true }
-
         // 統一過一顆 mixer 下混成單聲道再 tap：模擬器的 host mic 是
         // 3ch aggregate（mono+L+R），AAC encoder 直接吃 3ch 會
         // AudioCodecInitialize failed（error 560226676，實測）；真機的
@@ -446,6 +444,10 @@ final class DiaryRecorderService {
         self.level = 0
         self.startDate = Date()
         self.state = .recording
+        // 1.12.2：小孩講話不碰螢幕，30 秒自動鎖屏會中斷錄音——錄音期間停用
+        // 自動鎖定（stopRecording／cancelRecording 恢復）。1.14：移到所有可能
+        // throw 的步驟之後，啟動失敗不會留下「永不鎖屏」的殘留狀態。
+        UIApplication.shared.isIdleTimerDisabled = true
 
         if let request, let recognizer {
             // 同 tap：resultHandler 在背景 queue 回呼，closure 必須在
@@ -466,6 +468,17 @@ final class DiaryRecorderService {
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleEngineConfigurationChange),
             name: .AVAudioEngineConfigurationChange, object: engine
+        )
+        // 1.14：拔掉有線耳麥（oldDeviceUnavailable）→ 輸入裝置消失，照中斷處理
+        // 收尾保留已錄內容；其他 route change（插上新裝置、自己設 category）忽略。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleRouteChange),
+            name: AVAudioSession.routeChangeNotification, object: session
+        )
+        // 1.14：media server 重啟後 engine／session 全部失效，同樣收尾。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleMediaServicesReset),
+            name: AVAudioSession.mediaServicesWereResetNotification, object: session
         )
 
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
@@ -566,6 +579,27 @@ final class DiaryRecorderService {
         }
     }
 
+    /// 1.14：route change——只處理輸入裝置消失（`.oldDeviceUnavailable`，例如
+    /// 拔掉有線耳麥）；插上新裝置、category 變更等一律忽略。internal 供單元
+    /// 測試直呼。
+    @objc nonisolated func handleRouteChange(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+        Task { @MainActor in
+            guard case .recording = self.state else { return }
+            self.stopRecording()
+        }
+    }
+
+    /// 1.14：media services reset——audio server 重啟，engine／session 已失效，
+    /// 照一般路徑收尾（teardown 對已死的引擎是 no-op，檔案照常驗證）。
+    @objc nonisolated func handleMediaServicesReset(_ note: Notification) {
+        Task { @MainActor in
+            guard case .recording = self.state else { return }
+            self.stopRecording()
+        }
+    }
+
     /// 入庫時長（1.13）：以驗證器從檔案量到的實際音訊長度為準——引擎中途
     /// 自停、teardown 延遲都不會灌水；量不到（理論上不會，validator 已保證
     /// duration > 0）才退回牆鐘 elapsed。
@@ -603,7 +637,7 @@ final class DiaryRecorderService {
     func stopRecording() {
         guard case .recording = state, !isFinishing else { return }
         isFinishing = true
-        Task { @MainActor in UIApplication.shared.isIdleTimerDisabled = false }
+        UIApplication.shared.isIdleTimerDisabled = false
         let duration = elapsed
         let text = partialText
         let box = detachForTeardown()
@@ -652,6 +686,7 @@ final class DiaryRecorderService {
     /// 關閉（dealloc）再刪，不對開著的檔案動手。
     func cancelRecording() {
         let box = detachForTeardown()
+        UIApplication.shared.isIdleTimerDisabled = false   // 1.14：取消路徑也要還原
         partialText = ""
         transcript.reset()
         elapsed = 0
@@ -682,6 +717,12 @@ final class DiaryRecorderService {
         )
         NotificationCenter.default.removeObserver(
             self, name: .AVAudioEngineConfigurationChange, object: nil
+        )
+        NotificationCenter.default.removeObserver(
+            self, name: AVAudioSession.routeChangeNotification, object: nil
+        )
+        NotificationCenter.default.removeObserver(
+            self, name: AVAudioSession.mediaServicesWereResetNotification, object: nil
         )
         recognitionGeneration &+= 1   // 擋掉 teardown 後遲到的辨識回呼
         recognitionRequest?.endAudio()
@@ -777,6 +818,7 @@ final class DiaryAudioPlayer: NSObject, AVAudioPlayerDelegate {
 
     private var player: AVAudioPlayer?
     private var timer: Timer?
+    private var observingInterruptions = false
 
     /// 開始播放（重複呼叫同筆資料＝暫停/續播 toggle）。
     func togglePlay(data: Data) {
@@ -784,6 +826,7 @@ final class DiaryAudioPlayer: NSObject, AVAudioPlayerDelegate {
             player.pause()
             isPlaying = false
             timer?.invalidate()
+            Self.deactivateSessionAsync()
             return
         }
         if let player {
@@ -814,6 +857,36 @@ final class DiaryAudioPlayer: NSObject, AVAudioPlayerDelegate {
         player = newPlayer
         isPlaying = true
         startTimer()
+        if !observingInterruptions {
+            observingInterruptions = true
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(handleInterruption),
+                name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance()
+            )
+        }
+    }
+
+    /// 1.14：來電等中斷——AVAudioPlayer 會自己暫停，這裡同步 UI 狀態（否則
+    /// 播放鈕仍顯示播放中、進度 timer 空轉）並釋放 session。
+    @objc nonisolated func handleInterruption(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
+        Task { @MainActor in
+            guard self.isPlaying else { return }
+            self.player?.pause()
+            self.isPlaying = false
+            self.timer?.invalidate()
+            Self.deactivateSessionAsync()
+        }
+    }
+
+    /// 1.14：播完／暫停／停止後釋放 audio session。`.playback` 不可混音，會把
+    /// 使用者的音樂 app 壓下去；`notifyOthersOnDeactivation` 讓它恢復。
+    /// setActive 在 main thread 會被系統警告可能卡 UI，丟背景做。
+    private nonisolated static func deactivateSessionAsync() {
+        Task.detached(priority: .utility) {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     /// 錯誤卡「好」按鈕／點背景關閉。
@@ -829,6 +902,7 @@ final class DiaryAudioPlayer: NSObject, AVAudioPlayerDelegate {
         currentTime = 0
         timer?.invalidate()
         timer = nil
+        Self.deactivateSessionAsync()
     }
 
     private func startTimer() {
@@ -850,6 +924,7 @@ final class DiaryAudioPlayer: NSObject, AVAudioPlayerDelegate {
             self.timer?.invalidate()
             self.timer = nil
             self.player = nil
+            Self.deactivateSessionAsync()
         }
     }
 }

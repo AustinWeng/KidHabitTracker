@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import AVFoundation
 import Speech
 @testable import KidHabitTracker
@@ -525,5 +526,69 @@ final class DiaryRecorderServiceTests: XCTestCase {
         service.handleEngineConfigurationChange(Notification(name: .AVAudioEngineConfigurationChange))
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(service.state, .finished(result))
+    }
+    // MARK: - 1.14 錄音缺口
+
+    /// 1.14：取消（「先不要記」）也要把自動鎖屏還原。
+    func testCancelRestoresIdleTimer() async throws {
+        let permissions = await DiaryRecorderService.requestPermissions()
+        try XCTSkipUnless(permissions.mic, "麥克風權限不可用——跳過真錄 integration")
+        let service = DiaryRecorderService()
+        UIApplication.shared.isIdleTimerDisabled = false
+        do {
+            try service.startRecording(speechAuthorized: false)
+        } catch {
+            throw XCTSkip("無可用音訊輸入裝置（\(error)）——跳過真錄 integration")
+        }
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled, "錄音中應停用自動鎖屏")
+        service.cancelRecording()
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled, "取消後必須還原自動鎖屏")
+        XCTAssertEqual(service.state, .idle)
+    }
+
+    /// 1.14：route change——插上新裝置忽略；拔掉輸入裝置照一般路徑收尾並還原鎖屏。
+    func testRouteChangeOnlyOldDeviceUnavailableStopsRecording() async throws {
+        let permissions = await DiaryRecorderService.requestPermissions()
+        try XCTSkipUnless(permissions.mic, "麥克風權限不可用——跳過真錄 integration")
+        let service = DiaryRecorderService()
+        do {
+            try service.startRecording(speechAuthorized: false)
+        } catch {
+            throw XCTSkip("無可用音訊輸入裝置（\(error)）——跳過真錄 integration")
+        }
+        try await Task.sleep(for: .seconds(1.0))
+        service.handleRouteChange(Self.routeChange(.newDeviceAvailable))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(service.state, .recording, "插上新裝置不該中斷錄音")
+
+        service.handleRouteChange(Self.routeChange(.oldDeviceUnavailable))
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            if case .finished = service.state { break }
+            if case .finalizeFailed = service.state { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard case .finished(let result) = service.state else {
+            XCTFail("拔掉輸入裝置後應正常收尾，state=\(service.state)")
+            return
+        }
+        XCTAssertGreaterThan(result.duration, 0.3)
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled, "收尾後必須還原自動鎖屏")
+    }
+
+    /// 沒在錄音時 route change／media services reset 都是 no-op。
+    func testRouteChangeAndMediaResetWhenIdleAreNoOps() async {
+        let service = DiaryRecorderService()
+        service.handleRouteChange(Self.routeChange(.oldDeviceUnavailable))
+        service.handleMediaServicesReset(Notification(name: AVAudioSession.mediaServicesWereResetNotification))
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(service.state, .idle)
+    }
+
+    private static func routeChange(_ reason: AVAudioSession.RouteChangeReason) -> Notification {
+        Notification(
+            name: AVAudioSession.routeChangeNotification, object: nil,
+            userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue]
+        )
     }
 }
