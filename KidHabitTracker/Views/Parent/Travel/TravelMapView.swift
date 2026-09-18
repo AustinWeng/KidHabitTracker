@@ -127,11 +127,31 @@ struct TravelMapView: View {
         self.locatedPlaces = located
         self.countryCodes = TravelText.countryCodes(in: trips)
         self.placeCount = trips.reduce(0) { $0 + $1.placeCount }
-        let region = TravelMapGeometry.region(fitting: located.compactMap(\.coordinate))
+        var region = TravelMapGeometry.region(fitting: located.compactMap(\.coordinate))
+        #if DEBUG
+        if let focus = Self.screenshotFocusRegion(trips: trips) { region = focus }
+        #endif
         _position = State(initialValue: .region(region))
         _visibleRegion = State(initialValue: region)
         _cellDegrees = State(initialValue: TravelMapGeometry.clusterCellDegrees(for: region))
     }
+
+    #if DEBUG
+    /// 行銷截圖：`-screenshotTravelFocus=N`（配 -screenshotMode）把初始鏡頭對準第 N 趟
+    /// （0 起、依 startDate 降冪，與 -screenshotTravelIndex 同口徑）的地點，
+    /// 讓照片貼紙分開顯示，而不是全圖縮小後的數字群集。
+    private static func screenshotFocusRegion(trips: [TravelTrip]) -> MKCoordinateRegion? {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("-screenshotMode"),
+              let raw = args.first(where: { $0.hasPrefix("-screenshotTravelFocus=") }),
+              let index = Int(raw.dropFirst("-screenshotTravelFocus=".count)) else { return nil }
+        let sorted = trips.sorted { $0.startDate > $1.startDate }
+        guard sorted.indices.contains(index) else { return nil }
+        let coords = sorted[index].sortedPlaces.filter(\.hasCoordinate).compactMap(\.coordinate)
+        guard !coords.isEmpty else { return nil }
+        return TravelMapGeometry.region(fitting: coords, paddingFraction: 0.35, minimumSpan: 0.9)
+    }
+    #endif
 
     // MARK: Clusters
 

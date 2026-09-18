@@ -600,6 +600,21 @@ struct DataSeeder {
             ),
         ]
 
+        // 行銷截圖：`-screenshotDemoPhotoDir=<dir>` 指到 AppStoreScreenshots/tools/demo_photos
+        //（程式生成的風景圖 01.jpg…，依插入順序取用）；沒給或讀不到就用漸層圖。
+        var demoPhotoIndex = 0
+        let demoPhotoDir = ProcessInfo.processInfo.arguments
+            .first(where: { $0.hasPrefix("-screenshotDemoPhotoDir=") })
+            .map { String($0.dropFirst("-screenshotDemoPhotoDir=".count)) }
+        func nextDemoPhotoData() -> Data? {
+            demoPhotoIndex += 1
+            if let dir = demoPhotoDir,
+               let data = FileManager.default.contents(atPath: "\(dir)/\(String(format: "%02d", demoPhotoIndex)).jpg") {
+                return data
+            }
+            return DiaryComposeView.demoGradientPhotoData()
+        }
+
         for spec in trips {
             let trip = TravelTrip(
                 familyId: familyId,
@@ -637,7 +652,7 @@ struct DataSeeder {
                     let takenAt = TravelPhotoMetadata.parseExifWallClock(literal)
                     let photo = TravelPhoto(
                         place: place,
-                        imageData: DiaryComposeView.demoGradientPhotoData(),
+                        imageData: nextDemoPhotoData(),
                         takenAt: takenAt,
                         latitude: p.latitude,
                         longitude: p.longitude,

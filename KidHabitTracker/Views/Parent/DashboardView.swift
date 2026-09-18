@@ -134,7 +134,8 @@ struct DashboardView: View {
             // GrowthTrackingView, because `simctl` can screenshot but not
             // tap. DEBUG-only launch argument — zero release impact.
             .navigationDestination(isPresented: $screenshotPushGrowth) {
-                GrowthTrackingView()
+                // 固定開大的孩子（@Query 未排序，children.first 每次重裝可能不同）
+                GrowthTrackingView(initialChild: children.first(where: { $0.name == DataSeeder.demoElderChildName }))
             }
             .navigationDestination(isPresented: $screenshotPushTravel) {
                 TravelMemoryView()

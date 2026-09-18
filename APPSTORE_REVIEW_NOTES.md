@@ -3,9 +3,14 @@
 > **版本脈絡**：App Store 從 **1.13.0** 直接跳到 **1.16.0**，一次帶上 1.14（iOS 27 相容：錄音取消還原鎖屏、拔耳機／音訊重置收尾、播放後釋放音訊、前景通知）、1.15「旅行回憶」、1.16「旅行回憶全家共享」。1.15 只上過 TestFlight。
 > ASC 版本記錄沿用既有的 1.14.0（id `7d4c8458-3127-4f0a-8449-baa89de79dcc`，Prepare for Submission），送審前把 versionString 改成 1.16.0（見 SUBMISSION.md 1.16 節）。
 >
-> **貼到 ASC 的是英文純文字版**（本檔最後一節「ASC 貼上版」，同一份存在 session scratchpad `mkt/review_notes_1.16.txt`）：3,897 字元（換行以 CRLF 計為 3,932），低於 ASC 4,000 字元上限（python 驗證）。
+> **貼到 ASC 的是英文純文字版**（本檔最後一節「ASC 貼上版」，同一份存在 session scratchpad `mkt/review_notes_1.16.txt`）：3,947 字元（換行以 CRLF 計為 3,982），低於 ASC 4,000 字元上限（python 驗證；2026-09-19 QA 後修正版）。
 > 「Demo Account」維持不需要（`demoAccountRequired = false`）；聯絡人欄位（Austin Weng、電話、Email）已在 ASC、不動。
 > 本檔所有按鈕文字都在 2026-09-19 對照程式碼與 `Localizable.xcstrings` 的 en 譯文確認過（對照表見「字串對照」一節）。
+
+> **送審前待辦（2026-09-19 驗證後補）**
+> 1. **Austin 手動**：ASC 網頁 App Privacy 頁把 Photos or Videos 的用途從 Analytics 改成 App Functionality，並補 Identifiers → Device ID（見最後一節）。沒改的話，審核備註與描述的「No analytics／沒有分析」會和公開標籤互相矛盾。API 不能改這一頁。
+> 2. **Austin 決定**：「For Kids」類字眼保留給 Kids 類別（Guideline 2.3.8），App 在 Education＋Lifestyle，所以 1.16 文案已拿掉 en「Made for kids aged 4 to 12」、ja「4〜12歳のお子さま向け」與 FOR KIDS／こども向け 小標。
+> 3. **下一個 build**：成長紀錄頁「身高贏過約 N% 的同齡孩子」（`GrowthTrackingView.swift` percentileBlock）是同齡比較的輸贏說法；1.16 截圖 04 改拍曲線卡避開它，App 字串建議下一版改成中性的 WHO 百分位描述。另外地點卡隱私句「…你的 iCloud，不會上傳給我們」建議改成「…你們家的 iCloud，我們不會存取」。
 
 ---
 
@@ -49,7 +54,7 @@
    - 「照片」卡右側「選照片」（**Add Photos**）＝系統 `PhotosPicker`（`photoLibrary: .shared()`、`matching: .images`、一次最多 40 張、每趟上限 100 張）。**不需要相簿權限、不需要定位權限**：照片由系統選擇器以 `loadTransferable(type: Data.self)` 交給 App，位置來自使用者選取的照片本身的 EXIF GPS；地名用 Apple 的 `CLGeocoder` 反向地理編碼（不需權限、不經我們）。
    - 匯入中顯示「星寶正在看照片裡去了哪裡…」、完成後「找到 N 個地點」（**Found N places**）。
 4. **沒有 GPS 的照片**（模擬器內建照片、截圖、轉傳圖片）會出現橘色卡「N 張照片沒有位置資訊」（**N photos have no location info**）→「手動選地點」（**Pick a Place Manually**）→ 搜尋框「搜尋地點」（**Search places**，MapKit 搜尋）或「在地圖上選」（**Pick on the Map**）→ 點地圖放圖釘 →「用這個位置」（**Use This Location**）。**新旅行至少要有一個地點才能「儲存」（Save）**；還有沒位置的照片時按儲存會問「還有 N 張沒有位置的照片會被略過」→「仍要儲存」（**Save Anyway**）。
-5. 儲存後回到旅行頁：「地圖」（**Map**）上每個地點是一枚回憶章，點章（多個地點合成一群時點一下會拉近）打開地點卡；或「時間軸」（**Timeline**）→ 旅行 → 地點列。
+5. 儲存後回到旅行頁：「地圖」（**Map**）上每個地點是一枚照片貼紙圖釘（`TravelPhotoPin`；回憶章在地點卡裡），點圖釘打開地點卡（多個地點合成的黃色數字釘，點一下會先拉近）；或「時間軸」（**Timeline**）→ 旅行 → 地點列。
 6. 地點卡：「當時」（**Back Then**，小孩有設生日才出現：設定 →「小孩管理」**Children** → 小孩 →「生日」）、「第一次」（**Firsts**）→「加一個第一次」（**Add a First**）、「照片」、「一句話回憶」（**One-Line Memory**，欄位提示「寫一句那天的回憶…」／*Write a line about that day…*；按 Return 或關卡時存檔）、「刪除這個地點」（**Delete This Place**）。
 7. 隱私文案（新增旅行 sheet 與地點卡底部）：「照片與地點只會存在這台裝置和你的 iCloud，不會上傳給我們。」
 
@@ -120,8 +125,8 @@ Info.plist 只有兩個 usage description：
 | 欄位 | 值 |
 |---|---|
 | Default Language | Traditional Chinese |
-| Primary Category | Lifestyle（不進 Kids Category，避免外部連結 Parental Gate 額外規範） |
-| Secondary Category | 留空 |
+| Primary Category | Education（2026-09-19 ASC 唯讀 GET 實查；刻意不進 Kids Category，避免外部連結 Parental Gate 額外規範） |
+| Secondary Category | Lifestyle |
 | Age Rating | 4+（1.14.0 版本記錄的「社群媒體」問卷已答否） |
 | Content Rights | Does not contain third-party content |
 | Uses Encryption | `ITSAppUsesNonExemptEncryption = false` 已寫入 Info.plist |
@@ -186,9 +191,9 @@ Info.plist 只有兩個 usage description：
 ## ASC 貼上版（英文，App Review Information → Notes）
 
 ```
-DotDot Tasks is a family chore and star-reward app with no account system and no server of ours: data stays on the device and in the user's own iCloud (CloudKit). No demo account is needed. No ads, analytics, tracking or third-party SDKs.
+DotDot Tasks is a family chore and star-reward app with no account system and no server of ours: data syncs via CloudKit (the user's private database plus a Family Code snapshot in the app's public database; see ICLOUD). No demo account is needed. No ads, analytics, tracking or third-party SDKs.
 
-1.16.0 also includes 1.14 (iOS 27 audio and notification fixes) and 1.15 (Travel Memories), which were not released separately.
+1.16.0 also includes 1.14 (iOS 27 audio and notification fixes) and 1.15 (Travel Memories), not released separately.
 
 SETUP
 1. First launch: "Create a Family" > enter a child's name > "Get Started".
@@ -199,20 +204,20 @@ TRAVEL MEMORIES (1.15) - one device, one Apple ID
 2. First visit only: a "Share Travel Memories" card appears. Tap "Not now" (stay on this device) or "Start sharing" (see below).
 3. "Add Trip" > enter a Trip Name > "Add Photos". This is the system PhotosPicker: no photo library or location permission is requested. Places come only from the GPS metadata (EXIF) of the photos the user picks; names come from Apple's geocoder.
 4. Simulator photos and photos without GPS data show "N photos have no location info" > "Pick a Place Manually" > search, or "Pick on the Map" > tap > "Use This Location". A trip needs one place before "Save".
-5. Tap a stamp on the Map (or Timeline > trip > place) to open the place card: write a "One-Line Memory" (saved when the card closes) and "Add a First" under "Firsts". "Back Then" shows the child's age if a birthday is set.
+5. Tap a photo pin on the Map (numbered pins zoom in) or Timeline > trip > place to open the place card: write a "One-Line Memory" (saved when the card closes) and "Add a First" under "Firsts". "Back Then" shows the child's age if a birthday is set.
 
 SHARING TRAVEL MEMORIES (1.16) - optional
-- Needs two devices with two different Apple IDs; on one device everything above works fully. Nothing is uploaded before "Start sharing". Switch: Settings > iCloud Sync > "Share Travel Memories with Family". Without iCloud sign-in, sharing stays off.
+- Needs two devices with different Apple IDs; one device covers everything above. Nothing is uploaded before "Start sharing". Switch: Settings > iCloud Sync > "Share Travel Memories with Family". Without iCloud sign-in, sharing stays off.
 - Test: Device A opens Settings once (creates the Family Code under "Family Sharing"). Device B (other Apple ID): "Join a Family" with that code, set its own PIN. On both: Travel Memories > "Start sharing". The first becomes the share creator; the other joins automatically, no link to tap. Status: Settings > iCloud Sync > "Sharing Status".
 - Storage: a CKShare-shared CloudKit zone in a second container, iCloud.com.austinweng.KidHabitTracker.travel, in the iCloud of the parent who started the share. Text and coordinates use CloudKit encrypted values. Photos move over Wi-Fi only unless "Download Photos over Cellular" is on. We never access this data; it moves only between the family's own iCloud accounts, so no new data types.
 
 VOICE DIARY (1.11)
-Child "Diary" tab > "Talk about my day" > speak > "Tap when you're done" > "Put it in my diary". Microphone and speech recognition are requested on the first tap only; recognition is on-device only (if unavailable, audio is still saved). Diaries are never shared with the other parent. Simulator: enable I/O > Audio Input.
+Child "Diary" tab > "Talk about my day" > speak > "Tap when you're done" > "Put it in my diary". Microphone and speech recognition are requested on first use only; recognition is on-device only (if unavailable, audio is still saved). Diaries are never shared with the other parent. Simulator: enable I/O > Audio Input.
 
 OTHER FLOWS
 - Child: "Today" tab > submit a task; "Rewards" tab > request a reward.
 - Parent: "Review" tab approves; Overview has "Growth Tracking" (WHO percentiles) and "Promises" (star deduction with a make-up task).
-- Notification permission is asked on the first visit to the parent area or when "Daily Task Reminder" is turned on, never at launch.
+- Notification permission is asked on the first parent-area visit or when "Daily Task Reminder" is turned on, never at launch.
 
 ICLOUD
 Other data syncs via the user's private CloudKit database. The Family Code keeps a snapshot (no PIN, no photos) in the app's public database so a second parent can join; 1.16 only adds the share link.

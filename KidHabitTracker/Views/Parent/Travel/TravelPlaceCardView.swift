@@ -126,7 +126,9 @@ struct TravelPlaceCardView: View {
                         }
                     }
                     section("一句話回憶") { quoteField }
-                    deletePlaceButton
+                    if !Self.hideDestructiveForScreenshot {
+                        deletePlaceButton
+                    }
                     Text("照片與地點只會存在這台裝置和你的 iCloud，不會上傳給我們。")
                         .parentFont(.doodleBody(12))
                         .parentInkSoft()
@@ -437,6 +439,16 @@ struct TravelPlaceCardView: View {
     }
 
     // MARK: ⑥ 刪除這個地點（同旅程詳情的「刪除這趟旅行」）
+
+    /// 行銷截圖（`-screenshotMode -screenshotHideDestructive`）不拍紅色刪除鈕；正式版恆為 false。
+    #if DEBUG
+    private static let hideDestructiveForScreenshot: Bool = {
+        let args = ProcessInfo.processInfo.arguments
+        return args.contains("-screenshotMode") && args.contains("-screenshotHideDestructive")
+    }()
+    #else
+    private static let hideDestructiveForScreenshot = false
+    #endif
 
     private var deletePlaceButton: some View {
         Button(role: .destructive) {

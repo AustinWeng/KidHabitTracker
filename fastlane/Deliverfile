@@ -4,7 +4,9 @@
 app_identifier("com.austinweng.KidHabitTracker")
 team_id("4LBU4C8HPU")
 # api_key 不入 repo：跑 deliver 時用 --api_key_path 指到本機檔（含 key 內容的 JSON）
-app_version("1.12.0")
+# 1.16.0：ASC 草稿版本記錄目前仍叫 1.14.0（id 7d4c8458…）。上傳截圖前必須先在 ASC 網頁把
+# versionString 改成 1.16.0（SUBMISSION.md 1.16 節），否則 skip_app_version_update 下 deliver 會對不到版本。
+app_version("1.16.0")
 
 screenshots_path("./fastlane/screenshots")
 

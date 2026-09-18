@@ -87,45 +87,12 @@ struct GrowthTrackingView: View {
     }
 
     var body: some View {
-        List {
-            if children.count > 1 {
-                doodleSection {
-                    childPicker
-                }
-            }
-            if needsProfileSetup {
-                doodleSection {
-                    setupPromptCard
-                }
-            }
-            if let child = selectedChild {
-                if records.isEmpty {
-                    doodleSection {
-                        emptyStateCard
-                    }
-                } else {
-                    doodleSection {
-                        GrowthSummaryCard(
-                            records: records,
-                            gender: child.genderEnum,
-                            birthDate: child.birthDate
-                        )
-                    }
-                    doodleSection {
-                        GrowthChartCard(
-                            records: records,
-                            gender: child.genderEnum,
-                            birthDate: child.birthDate,
-                            metric: $metric
-                        )
-                    }
-                    recordListSection
-                }
-            }
+        ScrollViewReader { proxy in
+            list
+                #if DEBUG
+                .task { await applyScreenshotScroll(proxy) }
+                #endif
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background { paperBackground }
         .navigationTitle("成長紀錄")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
@@ -179,6 +146,74 @@ struct GrowthTrackingView: View {
             Text("刪除後，其他裝置同步時也會一併移除。")
         }
     }
+
+    private var list: some View {
+        List {
+            if children.count > 1 {
+                doodleSection {
+                    childPicker
+                }
+            }
+            if needsProfileSetup {
+                doodleSection {
+                    setupPromptCard
+                }
+            }
+            if let child = selectedChild {
+                if records.isEmpty {
+                    doodleSection {
+                        emptyStateCard
+                    }
+                } else {
+                    doodleSection {
+                        GrowthSummaryCard(
+                            records: records,
+                            gender: child.genderEnum,
+                            birthDate: child.birthDate
+                        )
+                    }
+                    doodleSection {
+                        GrowthChartCard(
+                            records: records,
+                            gender: child.genderEnum,
+                            birthDate: child.birthDate,
+                            metric: $metric
+                        )
+                        .id(Self.chartAnchorID)
+                    }
+                    recordListSection
+                    #if DEBUG
+                    // iPad 畫面高、紀錄不夠長時捲不到曲線卡置頂：截圖模式補一段空白。
+                    if Self.screenshotScrollToChart {
+                        Color.clear
+                            .frame(height: 1400)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                    #endif
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background { paperBackground }
+    }
+
+    private static let chartAnchorID = "growthChartCard"
+
+    #if DEBUG
+    /// 行銷截圖：`-screenshotGrowth=chart`（配 -screenshotMode）開頁後捲到曲線卡置頂。
+    private static var screenshotScrollToChart: Bool {
+        let args = ProcessInfo.processInfo.arguments
+        return args.contains("-screenshotMode") && args.contains("-screenshotGrowth=chart")
+    }
+
+    private func applyScreenshotScroll(_ proxy: ScrollViewProxy) async {
+        guard Self.screenshotScrollToChart else { return }
+        try? await Task.sleep(for: .milliseconds(900))
+        withAnimation(nil) { proxy.scrollTo(Self.chartAnchorID, anchor: .top) }
+    }
+    #endif
 
     // MARK: Doodle scaffolding
 
