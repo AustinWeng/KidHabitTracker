@@ -11,10 +11,16 @@ actor FakeTravelShareGateway: TravelShareGateway {
     var accountIsAvailable = true
     var me = "_user_A"
     var shareURL = "https://www.icloud.com/share/FAKE-A"
-    /// fetchShareMetadata 回的狀態與 zoneID；nil zoneID → 用 zoneName＋ownerName "_user_B"。
+    /// fetchShareMetadata 回的狀態與 zoneID（zoneName＋ownerName）。
     var metadataStatus: TravelShareParticipantStatus = .pending
     var metadataOwnerName = "_user_B"
+    /// WP3：share 指到的 zone 名稱（引擎只跟「TravelShare-<目前代碼>」的 claim）。預設＝測試代碼。
+    var metadataZoneName = "TravelShare-TEST123456"
+    /// 個別 URL 的 zone 名稱（模擬別的家庭代碼的 share）。
+    var zoneNameByURL: [String: String] = [:]
     var metadataError: TravelShareGatewayError?
+    /// 個別 URL 的 metadata 錯誤（例如只有某個舊 share 已不存在）。
+    var metadataErrorByURL: [String: TravelShareGatewayError] = [:]
     var acceptError: TravelShareGatewayError?
     var ensureZoneError: TravelShareGatewayError?
     /// databaseChanges 回的 zone（nil → 把問到的 zone 當作有變）；deletedZones 一次性。
@@ -42,11 +48,23 @@ actor FakeTravelShareGateway: TravelShareGateway {
     var downloadError: TravelShareGatewayError?
     var deleteZoneError: TravelShareGatewayError?
     var participantList: [TravelShareParticipant] = []
+    /// WP3：使用者在「設定」App 刪掉的 zone（ensureZoneAndShare 沒同意就丟 userDeletedZone）。
+    var userDeletedZoneNames: Set<String> = []
+    /// WP3：databaseChanges 一次性回報 purged 的 zone。
+    var purgedZonesOnce: [TravelShareZoneID] = []
+    /// WP3：zoneChanges 一次性回的「解不開／沒抓成」id。
+    var undecodableIDsOnce: [String] = []
+    var unavailableIDsOnce: [String] = []
+    var currentShareURLError: TravelShareGatewayError?
+    /// 「伺服器」上 owner 私有庫現有的 zone → share URL（ensureZoneAndShare 建、deleteZone 刪）。
+    var ownedZones: [String: String] = [:]
 
     // MARK: 紀錄
 
     var calls: [String] = []
     var ensureZoneCalls = 0
+    /// 每次 ensureZoneAndShare 帶的 recreateIfUserDeleted。
+    var ensureZoneRecreateFlags: [Bool] = []
     var acceptedURLs: [String] = []
     var metadataURLs: [String] = []
     var databaseChangesScopes: [TravelShareScope] = []
@@ -110,24 +128,32 @@ actor FakeTravelShareGateway: TravelShareGateway {
         return me
     }
 
-    func ensureZoneAndShare(zoneName: String) async throws -> (zoneID: TravelShareZoneID, shareURL: String) {
+    func ensureZoneAndShare(zoneName: String, recreateIfUserDeleted: Bool) async throws -> (zoneID: TravelShareZoneID, shareURL: String) {
         calls.append("ensureZoneAndShare")
         ensureZoneCalls += 1
+        ensureZoneRecreateFlags.append(recreateIfUserDeleted)
         if let ensureZoneError { throw ensureZoneError }
+        if userDeletedZoneNames.contains(zoneName) {
+            guard recreateIfUserDeleted else { throw TravelShareGatewayError.userDeletedZone }
+            userDeletedZoneNames.remove(zoneName)
+        }
+        ownedZones[zoneName] = shareURL
         return (TravelShareZoneID(zoneName: zoneName, ownerName: "__defaultOwner__"), shareURL)
+    }
+
+    func currentShareURL(zoneName: String) async throws -> String? {
+        calls.append("currentShareURL")
+        if let currentShareURLError { throw currentShareURLError }
+        return ownedZones[zoneName]
     }
 
     func fetchShareMetadata(url: String) async throws -> (status: TravelShareParticipantStatus, zoneID: TravelShareZoneID) {
         calls.append("fetchShareMetadata")
         metadataURLs.append(url)
+        if let error = metadataErrorByURL[url] { throw error }
         if let metadataError { throw metadataError }
-        let zoneID = TravelShareZoneID(zoneName: zoneNameFromURLContext(), ownerName: metadataOwnerName)
+        let zoneID = TravelShareZoneID(zoneName: zoneNameByURL[url] ?? metadataZoneName, ownerName: metadataOwnerName)
         return (metadataStatus, zoneID)
-    }
-
-    /// participant 端 zoneName 與 owner 端一致（一個家庭一個 zone）；測試只認 ownerName。
-    private func zoneNameFromURLContext() -> String {
-        "TravelShare-FAKE"
     }
 
     func acceptShare(url: String) async throws {
@@ -141,18 +167,25 @@ actor FakeTravelShareGateway: TravelShareGateway {
         calls.append("databaseChanges")
         databaseChangesScopes.append(scope)
         if let databaseChangesError { throw databaseChangesError }
-        let deleted = deletedZonesOnce
+        let purged = purgedZonesOnce
+        purgedZonesOnce = []
+        let deleted = deletedZonesOnce + purged
         deletedZonesOnce = []
         // 把所有可能的 zone 都當作有變：引擎只看自己的 zone 在不在裡面。
         var changed = [
             TravelShareZoneID(zoneName: "TravelShare-FAKE", ownerName: "__defaultOwner__"),
-            TravelShareZoneID(zoneName: "TravelShare-TEST123456", ownerName: metadataOwnerName),
             TravelShareZoneID(zoneName: "TravelShare-TEST123456", ownerName: "__defaultOwner__"),
         ]
         if sharedZoneVisible {
-            changed.append(TravelShareZoneID(zoneName: "TravelShare-FAKE", ownerName: metadataOwnerName))
+            // participant 在共享庫看到的 zone：zoneName 與 metadata 回的一致、ownerName＝owner。
+            changed.append(TravelShareZoneID(zoneName: metadataZoneName, ownerName: metadataOwnerName))
+            for name in Set(zoneNameByURL.values) {
+                changed.append(TravelShareZoneID(zoneName: name, ownerName: metadataOwnerName))
+            }
         }
-        return TravelShareDatabaseChanges(changedZones: changed, deletedZones: deleted, token: Data("db-\(calls.count)".utf8))
+        return TravelShareDatabaseChanges(
+            changedZones: changed, deletedZones: deleted, token: Data("db-\(calls.count)".utf8), purgedZones: purged
+        )
     }
 
     func zoneChanges(scope: TravelShareScope, zoneID: TravelShareZoneID, since token: Data?, desiredKeys: [String]?) async throws -> TravelShareZoneChanges {
@@ -166,14 +199,19 @@ actor FakeTravelShareGateway: TravelShareGateway {
         }
         let records = pendingZoneRecords
         let deletions = pendingZoneDeletions
+        let undecodable = undecodableIDsOnce
+        let unavailable = unavailableIDsOnce
         pendingZoneRecords = []
         pendingZoneDeletions = []
+        undecodableIDsOnce = []
+        unavailableIDsOnce = []
         var systemFields: [String: Data] = [:]
         for record in records {
             systemFields[record.id] = serverSystemFields[record.id] ?? nextSystemFields(for: record.id)
         }
         return TravelShareZoneChanges(
-            records: records, deletions: deletions, token: Data("zone-\(calls.count)".utf8), systemFields: systemFields
+            records: records, deletions: deletions, token: Data("zone-\(calls.count)".utf8), systemFields: systemFields,
+            undecodableIDs: undecodable, unavailableIDs: unavailable
         )
     }
 
@@ -247,5 +285,6 @@ actor FakeTravelShareGateway: TravelShareGateway {
         calls.append("deleteZone")
         deletedZones.append((scope, zoneID))
         if let deleteZoneError { throw deleteZoneError }
+        if scope == .privateDB { ownedZones.removeValue(forKey: zoneID.zoneName) }
     }
 }

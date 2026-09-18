@@ -1849,6 +1849,30 @@
         }
       }
     },
+    "iCloud 裡的旅行共享資料已刪除": {
+      "comment": "旅行共享：錯誤標題——使用者在「設定」App 刪了 App 的 iCloud 資料（userDeletedZone，WP3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared travel data in iCloud was deleted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud の旅行共有データが削除されました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 裡的旅行共享資料已刪除"
+          }
+        }
+      }
+    },
     "vs %@": {
       "comment": "摘要卡 delta 行基準日標籤；%@=7/21 之類短日期（跨年時含年）",
       "extractionState": "manual",
@@ -12913,26 +12937,50 @@
         }
       }
     },
-    "旅行回憶資料庫開啟失敗，本次啟動的旅行資料不會保存": {
-      "comment": "ModelContainer 診斷——本機模式也開不起來（Travel.store 損毀／權限）時的狀態字；旅行 store 改記憶體模式（1.16 PR1）",
+    "旅行回憶資料庫開啟失敗：這次啟動的旅行資料不會保存，旅行共享先暫停": {
+      "comment": "ModelContainer 診斷——本機模式也開不起來（Travel.store 損毀／權限）時的狀態字；旅行 store 改記憶體模式、旅行共享停手（WP3）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Travel memories database failed to open — travel data won't be saved this session"
+            "value": "Travel memories database failed to open — travel data won't be saved this session and travel sharing is paused"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "旅の思い出データベースを開けなかったため、今回の起動では旅行データは保存されません"
+            "value": "旅の思い出データベースを開けなかったため、今回の起動では旅行データは保存されず、旅行の共有も一時停止します"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "旅行回憶資料庫開啟失敗，本次啟動的旅行資料不會保存"
+            "value": "旅行回憶資料庫開啟失敗：這次啟動的旅行資料不會保存，旅行共享先暫停"
+          }
+        }
+      }
+    },
+    "旅行回憶資料庫開啟失敗：這次啟動的旅行資料不會保存，旅行共享先暫停；家庭資料照常備份與同步": {
+      "comment": "ModelContainer 診斷——只有 Travel.store 開不起來、主 store 照樣鏡射（WP3，稽核 mirror A10）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel memories database failed to open — travel data won't be saved this session and travel sharing is paused. Family data keeps backing up and syncing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の思い出データベースを開けなかったため、今回の起動では旅行データは保存されず、旅行の共有も一時停止します。家族のデータは通常どおりバックアップ・同期されます"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行回憶資料庫開啟失敗：這次啟動的旅行資料不會保存，旅行共享先暫停；家庭資料照常備份與同步"
           }
         }
       }
@@ -13029,6 +13077,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "旅行裡的地點、照片與回憶章會一起移除。"
+          }
+        }
+      }
+    },
+    "旅行資料暫時無法開啟": {
+      "comment": "旅行共享：錯誤標題——這次啟動 Travel.store 退到記憶體模式，引擎停手（WP3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel data couldn't be opened"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行データを開けませんでした"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行資料暫時無法開啟"
           }
         }
       }
@@ -15981,26 +16053,26 @@
         }
       }
     },
-    "照片存在建立共享那位家長的 iCloud 空間。換家庭代碼後，這台裝置的旅行回憶會以新增方式推進新家庭。我們不會存取你的旅行資料。": {
-      "comment": "旅行共享：詳情頁 footer",
+    "照片存在建立共享那位家長的 iCloud 空間。加入別的家庭後，原本家庭的旅行回憶只留在這台裝置，不會上傳到新家庭。我們不會存取你的旅行資料。": {
+      "comment": "旅行共享：詳情頁 footer（WP3：只推目前家庭的旅行）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Photos are stored in the iCloud of the parent who created the share. After switching family codes, this device's travel memories are added to the new family. We never access your travel data."
+            "value": "Photos are stored in the iCloud of the parent who created the share. If you join a different family, trips from your previous family stay on this device and aren't uploaded to the new family. We never access your travel data."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "写真は共有を作成した保護者のiCloudに保存されます。家族コードを変更すると、この端末の旅の思い出は新しい家族に追加されます。私たちがあなたの旅のデータにアクセスすることはありません。"
+            "value": "写真は共有を作成した保護者のiCloudに保存されます。別の家族に参加した場合、前の家族の旅の思い出はこの端末にだけ残り、新しい家族にはアップロードされません。私たちがあなたの旅のデータにアクセスすることはありません。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "照片存在建立共享那位家長的 iCloud 空間。換家庭代碼後，這台裝置的旅行回憶會以新增方式推進新家庭。我們不會存取你的旅行資料。"
+            "value": "照片存在建立共享那位家長的 iCloud 空間。加入別的家庭後，原本家庭的旅行回憶只留在這台裝置，不會上傳到新家庭。我們不會存取你的旅行資料。"
           }
         }
       }
@@ -21030,6 +21102,30 @@
         }
       }
     },
+    "這個 Apple 帳號已在「設定」App 刪除點點任務的 iCloud 資料，旅行共享已暫停，不會自動重新上傳。這台裝置的旅行回憶都還在；要重新開始共享，請按「重新同步」。": {
+      "comment": "旅行共享：錯誤提示——使用者刪了 zone；「重新同步」＝詳情頁按鈕（en Sync Now／ja 今すぐ同期）（WP3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Apple Account deleted DotDot Tasks' iCloud data in the Settings app, so travel sharing is paused and nothing will be re-uploaded automatically. Your travel memories on this device are still here. To start sharing again, tap Sync Now."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Apple アカウントで「設定」App からポチポチクエストの iCloud データが削除されたため、旅行の共有を一時停止しています。自動で再アップロードすることはありません。この端末の旅の思い出はそのまま残っています。共有を再開するには「今すぐ同期」をタップしてください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個 Apple 帳號已在「設定」App 刪除點點任務的 iCloud 資料，旅行共享已暫停，不會自動重新上傳。這台裝置的旅行回憶都還在；要重新開始共享，請按「重新同步」。"
+          }
+        }
+      }
+    },
     "這個功能只給建立家庭的裝置使用。如果這個家庭是其他家長建立、你是之後用家庭代碼加入的，請改用「離開家庭並清除這台裝置」，家人的資料就不會受影響。": {
       "comment": "刪除整個家庭 sheet——unknown 角色的強烈提醒（1.16）",
       "extractionState": "manual",
@@ -21938,6 +22034,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "這次扣不到星星，不會建立補救任務"
+          }
+        }
+      }
+    },
+    "這次開啟 App 時，這台裝置的旅行資料沒有順利載入。為了保護全家的旅行照片，旅行共享先暫停，不會上傳或刪除任何東西。重新開啟 App 通常就會恢復；如果一直出現，請確認裝置的儲存空間是否足夠。": {
+      "comment": "旅行共享：錯誤提示——Travel.store 退到記憶體模式（WP3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your travel data on this device didn't load when the app opened. To protect your family's travel photos, travel sharing is paused and nothing will be uploaded or deleted. Reopening the app usually fixes this. If it keeps happening, check that your device has enough free storage."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App を開いたときに、この端末の旅行データを読み込めませんでした。家族の旅行写真を守るため、旅行の共有を一時停止しています。アップロードや削除は行いません。App を開き直すと通常は元に戻ります。何度も表示される場合は、端末の空き容量を確認してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這次開啟 App 時，這台裝置的旅行資料沒有順利載入。為了保護全家的旅行照片，旅行共享先暫停，不會上傳或刪除任何東西。重新開啟 App 通常就會恢復；如果一直出現，請確認裝置的儲存空間是否足夠。"
           }
         }
       }

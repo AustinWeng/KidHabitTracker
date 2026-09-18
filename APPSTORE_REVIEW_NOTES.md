@@ -3,7 +3,7 @@
 > **版本脈絡**：App Store 從 **1.13.0** 直接跳到 **1.16.0**，一次帶上 1.14（iOS 27 相容：錄音取消還原鎖屏、拔耳機／音訊重置收尾、播放後釋放音訊、前景通知）、1.15「旅行回憶」、1.16「旅行回憶全家共享」。1.15 只上過 TestFlight。
 > ASC 版本記錄沿用既有的 1.14.0（id `7d4c8458-3127-4f0a-8449-baa89de79dcc`，Prepare for Submission），送審前把 versionString 改成 1.16.0（見 SUBMISSION.md 1.16 節）。
 >
-> **貼到 ASC 的是英文純文字版**（本檔最後一節「ASC 貼上版」）：3,938 字元（換行以 CRLF 計為 3,973），低於 ASC 4,000 字元上限（python 驗證；2026-09-19 家庭刪除審查修正改寫 DATA DELETION 段後重算）。**以本檔為準**：session scratchpad 的 `mkt/review_notes_1.16.txt` 仍是改版前的舊文字（寫的是已經不存在的 "Delete All Family Data"），送審前不要貼那份。
+> **貼到 ASC 的是英文純文字版**（本檔最後一節「ASC 貼上版」）：3,925 字元（換行以 CRLF 計為 3,960），低於 ASC 4,000 字元上限（python 驗證；2026-09-19 WP3 改寫旅行共享測試步驟——只有建立家庭的 Apple ID 建立共享——後重算）。**以本檔為準**：session scratchpad 的 `mkt/review_notes_1.16.txt` 仍是改版前的舊文字（寫的是已經不存在的 "Delete All Family Data"），送審前不要貼那份。
 > 「Demo Account」維持不需要（`demoAccountRequired = false`）；聯絡人欄位（Austin Weng、電話、Email）已在 ASC、不動。
 > 本檔所有按鈕文字都在 2026-09-19 對照程式碼與 `Localizable.xcstrings` 的 en 譯文確認過（對照表見「字串對照」一節）。
 
@@ -61,7 +61,7 @@
 - **同意閘門**：首次說明卡按「開始共享」之前，引擎不做任何雲端動作（`TravelShareSettings.hasConfirmedIntro`，含手動「重新同步」）。說明卡文案：旅行回憶存在建立共享那位家長的 iCloud、只與輸入相同家庭代碼的家長共享、「我們不會存取你的照片」，本機已有照片時另列「首次啟用會上傳 N 張照片（約 X MB）」。
 - **開關位置**：設定 →「iCloud 同步」區（**iCloud Sync**）→「旅行回憶家庭共享」（**Share Travel Memories with Family**）、「使用行動網路下載照片」（**Download Photos over Cellular**，預設關）、「共享狀態」（**Sharing Status** → 詳情頁「旅行回憶共享」／**Travel Sharing**：角色、參與者、「重新同步」**Sync Now**、建立者可移除參與者）。
 - **沒登入 iCloud／模擬器／截圖模式**：`TravelShareEnvironment.canUseCloudKit` 為 false，共享維持停用、不碰雲端，旅行回憶照常本機使用。
-- **兩台測試步驟**：A 機建立家庭時就產生 10 碼家庭代碼（設定 →「家長帳號共享」**Family Sharing** →「家庭代碼」**Family Code**）→ B 機（另一個 Apple ID）在首次開啟的「加入現有家庭」輸入代碼（已經有家庭的裝置要先離開目前的家庭，才能加入別的家庭）、設定自己的 PIN → 兩台都進旅行回憶按「開始共享」。先完成的一台成為建立者（「我是建立者」／**I created the share**），另一台透過家庭快照裡的分享連結自動 `accept`，不需要點連結（「已加入」／**Joined**）。B 若顯示「等待另一位家長開啟 App 完成共享」，在 A 開一次 App 即可。
+- **兩台測試步驟**：A 機建立家庭時就產生 10 碼家庭代碼（設定 →「家長帳號共享」**Family Sharing** →「家庭代碼」**Family Code**）→ B 機（另一個 Apple ID）在首次開啟的「加入現有家庭」輸入代碼（已經有家庭的裝置要先離開目前的家庭，才能加入別的家庭）、設定自己的 PIN → 先在 **A 機**（建立家庭的 Apple ID）進旅行回憶按「開始共享」，A 成為共享的建立者（「我是建立者」／**I created the share**），照片存在 A 的 iCloud；再在 B 機按「開始共享」，B 透過家庭快照裡的分享連結自動 `accept`，不需要點連結（「已加入」／**Joined**）。1.16 起只有建立家庭的 Apple ID 能建立共享區域（公開庫權限怎麼設都一樣）；B 若先按，會顯示「等待另一位家長開啟 App 完成共享」，到 A 按「開始共享」即可。
 - **資料路徑**：第二個 iCloud 容器 `iCloud.com.austinweng.KidHabitTracker.travel`，建立者私有庫的 zone `TravelShare-<家庭代碼>` 以 zone-wide `CKShare`（`publicPermission = .readWrite`）共享；另一位家長從 shared database 讀寫。**資料存在建立共享那位家長的 iCloud**（佔他的空間，空間不足有專用提示）。旅行名稱、筆記、一句話回憶、第一次、地名、行政區、經緯度、拍攝時間走 CloudKit `encryptedValues`。公開庫的家庭快照只多存分享連結與選舉欄位（`travelShareURL` 等 4 個 optional 欄位），不含旅行內容。
 - **開發者不經手、不存取**：沒有自有伺服器，旅行資料只在家庭成員自己的 iCloud 之間傳遞；對外文案一律用「我們不會存取」。
 - **網路**：照片上傳與下載批次預設只走 Wi-Fi（`allowsCellular` 預設 false；關閉時等 Wi-Fi，狀態列顯示「等待 Wi-Fi 再繼續傳照片」）。文字記錄不受限。
@@ -208,7 +208,7 @@ TRAVEL MEMORIES (1.15) - one device, one Apple ID
 
 SHARING TRAVEL MEMORIES (1.16) - optional
 - Needs two devices with two different Apple IDs; on one device everything above works fully. Nothing is uploaded before "Start sharing". Switch: Settings > iCloud Sync > "Share Travel Memories with Family". Without iCloud sign-in, sharing stays off.
-- Test: Device A's Family Code is under Settings > "Family Sharing". Device B (other Apple ID): "Join a Family" with that code, set its own PIN. On both: Travel Memories > "Start sharing". The first becomes the share creator; the other joins automatically, no link to tap. Status: Settings > iCloud Sync > "Sharing Status".
+- Test: Device A's Family Code is under Settings > "Family Sharing". Device B (other Apple ID): "Join a Family" with that code, set its own PIN. Travel Memories > "Start sharing" on A (the family's creator hosts the share), then on B, which joins automatically, no link to tap. Status: Settings > iCloud Sync > "Sharing Status".
 - Storage: a CKShare-shared CloudKit zone in a second container, iCloud.com.austinweng.KidHabitTracker.travel, in the iCloud of the parent who started the share. Text and coordinates use CloudKit encrypted values. Photos move over Wi-Fi only unless "Download Photos over Cellular" is on. We never access this data; it moves only between the family's own iCloud accounts, so no new data types.
 
 VOICE DIARY (1.11)

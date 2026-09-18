@@ -113,7 +113,8 @@ struct KidHabitTrackerApp: App {
         if DeviceLocalWipe.isEnabledForThisProcess {
             let outcome = DeviceLocalWipe.performIfPending(
                 primaryURL: ModelStoreLayout.primaryConfiguration(cloudKitDatabase: .none).url,
-                travelURL: ModelStoreLayout.travelConfiguration().url
+                travelURL: ModelStoreLayout.travelConfiguration().url,
+                travelShareStateDirectory: TravelShareStateStore.default().directory
             )
             if outcome != .notPending {
                 print("[DeviceLocalWipe] \(outcome)")
@@ -149,6 +150,7 @@ struct KidHabitTrackerApp: App {
         if LegacyTravelMigration.isEnabledForThisProcess {
             LegacyTravelMigration.noteLegacyRowsAtLaunch(primaryURL: primary.url)
         }
+        var firstFailure: String?
         // Try with CloudKit first. Surface the error via UserDefaults so the
         // settings-page diagnostics can tell the user if initialization
         // silently fell back to a local-only store (common cause: @Model
@@ -171,6 +173,7 @@ struct KidHabitTrackerApp: App {
             return container
         } catch {
             let fullError = Self.describeContainerError(error)
+            firstFailure = fullError
             UserDefaults.standard.set(
                 String(localized: "CloudKit 初始化失敗，已切回本機模式"),
                 forKey: Self.cloudKitStatusKey
@@ -178,6 +181,32 @@ struct KidHabitTrackerApp: App {
             UserDefaults.standard.set(fullError, forKey: Self.cloudKitInitErrorKey)
             UserDefaults.standard.removeObject(forKey: Self.localStoreInitErrorKey)
             print("⚠️ ModelContainer CloudKit init failed:\n\(fullError)")
+        }
+
+        // WP3（同步安全稽核 mirror A10）：只有 Travel.store 壞掉（損毀、磁碟快滿、將來旅行 model
+        // 遷移失敗）時，主 store 照樣以鏡射模式開、Travel 改記憶體。以前直接掉到下面兩個 .none
+        // fallback：每次啟動家庭資料都不再備份到 iCloud、同 Apple ID 的其他裝置也收不到更新，
+        // 而且不會自己恢復。跟第一次只差 Travel 那一組——這次成功就代表壞的是 Travel.store；
+        // CloudKit 本身的問題照樣失敗、照舊退到本機模式。旅行共享引擎看到記憶體模式會整個停手
+        //（TravelStoreHealth，稽核 travel A1）。
+        if cloudKitRequested {
+            do {
+                let container = try ModelContainer(
+                    for: schema,
+                    configurations: [primary, ModelStoreLayout.travelInMemoryConfiguration()]
+                )
+                UserDefaults.standard.set(
+                    String(localized: "旅行回憶資料庫開啟失敗：這次啟動的旅行資料不會保存，旅行共享先暫停；家庭資料照常備份與同步"),
+                    forKey: Self.cloudKitStatusKey
+                )
+                UserDefaults.standard.set(true, forKey: ICloudImportGate.mirroringActiveKey)
+                UserDefaults.standard.removeObject(forKey: Self.cloudKitInitErrorKey)
+                UserDefaults.standard.set(firstFailure, forKey: Self.localStoreInitErrorKey)
+                print("⚠️ Travel.store failed to open; family data keeps mirroring, travel runs in memory")
+                return container
+            } catch {
+                // 主 store 的鏡射本身也開不起來：照舊退到本機模式。
+            }
         }
 
         // Fallback 1: same named config without CloudKit（Travel store 照帶）.
@@ -191,7 +220,7 @@ struct KidHabitTrackerApp: App {
             // store 的 key、拿掉 CloudKit 的，診斷頁才不會歸因錯誤。
             let fullError = Self.describeContainerError(error)
             UserDefaults.standard.set(
-                String(localized: "旅行回憶資料庫開啟失敗，本次啟動的旅行資料不會保存"),
+                String(localized: "旅行回憶資料庫開啟失敗：這次啟動的旅行資料不會保存，旅行共享先暫停"),
                 forKey: Self.cloudKitStatusKey
             )
             UserDefaults.standard.removeObject(forKey: Self.cloudKitInitErrorKey)

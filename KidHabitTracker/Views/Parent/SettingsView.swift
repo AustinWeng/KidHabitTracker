@@ -2377,6 +2377,14 @@ struct SettingsView: View {
             let incoming = pendingJoinCode == nil ? snapshot.strippingTravelShare() : snapshot
             try SnapshotMergeService.mergeRemote(incoming, into: currentFamily, context: modelContext)
             if let code = pendingJoinCode {
+                // WP3（稽核 travel A4）：旅行共享的 claim 以這個家庭的雲端快照為準，不和本機的
+                // claim 仲裁——本機若留著別的家庭（較早建立）的 claim，它會贏、被上傳到這個家庭的
+                // 公開記錄，這個家庭的 owner 下一輪就刪掉自己的共享區域、改加入別家的共享。
+                currentFamily.travelShareURL = snapshot.travelShareURL
+                currentFamily.travelShareUpdatedAt = snapshot.travelShareUpdatedAt
+                currentFamily.travelShareGeneration = snapshot.travelShareGeneration
+                currentFamily.travelOwnerRecordName = snapshot.travelOwnerRecordName
+                try modelContext.save()
                 // Join path: only now — after the user confirmed and the
                 // merge applied successfully — commit to the new family code.
                 familyCode = code
@@ -2388,8 +2396,10 @@ struct SettingsView: View {
                 FamilyRoleStore.clear()
                 inferredCreatorRelation = nil
                 FamilyDeletedNotice.clear()
-                // 1.16 旅行共享：換家庭代碼 → 本機 engine state 作廢，本機旅行之後
-                // 以新增方式推進新家庭的 zone；說明卡（N 張／約 X MB）再看一次。
+                // 1.16 旅行共享：換家庭代碼 → 本機 engine state 作廢；說明卡（N 張／約 X MB）
+                // 再看一次。WP3：重新加入這個代碼 → 待清單裡同代碼的舊項目作廢（否則回前景的
+                // 重試會把重新加入後正在用的共享區域刪掉，稽核 travel A2／mirror A5）。
+                TravelShareSettings.removePendingZoneWipe(familyCode: code)
                 TravelShareIntro.hasShown = false
                 Task { await TravelShareEngine.shared.resetState() }
                 // S2.1.1: snapshots don't carry the parent PIN anymore, so a

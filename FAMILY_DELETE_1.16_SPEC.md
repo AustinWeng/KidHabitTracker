@@ -12,6 +12,9 @@
 > **WP2（合併語意，第十五節）**：退回不再被同步蓋回、另一台傳來的小孩刪除改兩段式（家長總覽決定）、判刪看整個活動時鐘、
 > 鏡射匯入中關聯還沒接上時不停用指派、同一秒停用＋標記、合併前再確認家庭還在。新檔：`Services/PendingChildDeletion.swift`、
 > `Views/Parent/PendingChildDeletionCard.swift`、`KidHabitTrackerTests/MergeSemanticsTests.swift`。
+> **WP3（旅行共享引擎防護，第十六節）**：Travel.store 退到記憶體模式時引擎停手、只推使用者明確的刪除、claim 要指到這個家庭的 zone 才跟、
+> 只推目前家庭的旅行、沒 bytes 的照片不推且缺圖補傳、待清單不刪重新加入後的 zone、只有建立者的 Apple ID 建共享區域、使用者在「設定」App
+> 刪了 iCloud 資料不自動重建、換 Apple ID 先作廢 state。新檔：`KidHabitTrackerTests/TravelShare/TravelShareSafetyTests.swift`。
 
 ## 一、事故（2026-09-19，已查證）
 
@@ -634,3 +637,135 @@ submitted 已上傳；家長按退回觸發同步，抓回雲端的 submitted，
 自動待辦不算）、復活在刪除端收斂；兩段式 store 測試（判刪不刪只隱藏、匯出排除、保留後推回、確認刪除、別處保留自動收掉、同名新小孩不認領、
 刪除後寫的日記讓小孩留下）；reconcile 懸空 template、合併沿用範本參照、重複預設等級收斂；同一秒標記；合併前再確認；三語文案與接線。
 `SnapshotMergeTests`、`FamilyLifecycleTests`、`FamilyMembershipTests` 全綠。數字見 commit 訊息。
+
+## 十六、WP3 旅行共享引擎防護（2026-09-19，同步安全稽核後）
+
+> 對應稽核：travel A1–A14、mirror A1／A5／A10。程式：`Services/TravelShare/*`（引擎、Diff、State、Gateway、ModelActor、Types）、
+> `Services/TravelPhotoRemoval.swift`、`Services/DeviceLocalWipe.swift`、`App/KidHabitTrackerApp.swift`（容器工廠）、
+> `Views/Parent/SettingsView.swift`／`Views/Launch/ProfilePickerView.swift`（加入家庭）、`Views/Parent/Travel/TravelTripDetailView.swift`／
+> `TravelTripFormSheet.swift`（刪旅行）、`Views/Parent/TravelShare/TravelShareDetailView.swift`（footer）。
+> 新測試：`KidHabitTrackerTests/TravelShare/TravelShareSafetyTests.swift`（每條稽核的重現資料都跑一次）。
+> 不改 CloudKit schema（主容器與 travel 容器都沒有新欄位；TravelTrip 也沒有加欄位）、不改公開庫權限。
+
+### 16.0 為什麼兩種公開庫權限都安全
+
+旅行共享走第二個容器（`iCloud.com.austinweng.KidHabitTracker.travel`）的私有庫＋CKShare，公開庫 FamilySync 只經手
+Family 上的 claim 四欄（家庭快照 merge）。公開庫權限影響的只有「誰的家庭快照上傳得了」：
+
+| 情境 | `_icloud`＝Write | `_icloud`＝Create |
+|---|---|---|
+| 成員（不同 Apple ID）想建共享區域 | 以前上傳成功就當選（照片存到成員的 iCloud）；**現在 elect 前先比對釘住的建立者，成員一律等** | 以前上傳 permissionFailure → 等；現在一樣等 |
+| 別家／別代碼的 claim merge 進來 | 各裝置只跟 zone 名稱＝`TravelShare-<目前代碼>` 的 claim | 同左 |
+| Travel.store 退到記憶體模式 | 引擎整個停手 | 同左 |
+| 本機少了東西（空檔、孤兒） | 不推刪除、全量重抓拉回 | 同左 |
+
+### 16.1 Travel.store 不在磁碟上 → 引擎停手（travel A1、mirror A1，必修）
+
+- `TravelStoreHealth.of(container)`（configure 時算一次）：找名為 `Travel` 的 configuration；`isStoredInMemoryOnly` 或找不到 → 停手。
+- `performCycle` 在建 gateway 之前擋：不拉、不推、不刪 zone，狀態 `error(.travelStoreUnavailable)`（三語標題＋說明：「這次開啟 App 時，這台裝置的
+  旅行資料沒有順利載入……不會上傳或刪除任何東西」）。`retryPendingZoneWipes` 同樣不動。state 檔原封不動，Travel.store 恢復後照常接續。
+- 只有測試的假容器（單一 in-memory configuration）用 `Configuration.requiresPersistentTravelStore = false` 關掉。
+
+### 16.2 只推明確的刪除（travel A1 修法 (3)、A13、mirror A1 修法 (3)）
+
+```
+ 使用者刪旅程／地點／照片（TravelPhotoRemoval.removeTrip／removePlaces／removePhoto，存檔成功後）
+   └→ TravelShareSettings.localDeletions（UserDefaults，id → type；旅程連同底下的地點與照片一起記；90 天修剪）
+ push：deletes ＝ 清單 ∪ pendingDeletes（本機又出現的不刪、移出清單）
+       stamps 有、本機沒有、清單也沒有 → unexplainedMissing：不推刪除；stamp 拿掉、zoneChangeToken＝nil（下輪全量重抓拉回本機）
+ pull：清單裡的 id 不套回本機（刪除永遠贏）；遠端已刪的移出清單；遠端刪旅程時本機 cascade 掉的地點／照片 stamp 一起對齊
+ 換 zone（resetForNewZone）不清清單 → 離線刪除後剛好換 zone，刪除照樣推進新 zone（A13）
+ resetState（換家庭、清除這台、刪除所有資料）與 DeviceLocalWipe 才清
+```
+- 刪旅行的兩個呼叫點（詳情頁「刪除這趟旅行」、新增旅行存地點失敗時撤掉空旅行）都改走 `TravelPhotoRemoval.removeTrip`。
+- 以前的推論式刪除（stamps − 本機）在「本機少了東西但不是使用者刪的」時會刪光共享區域、另一位家長也跟著刪；現在失敗模式變成「沒記到的刪除會被拉回來」，
+  不會再有刪到別人資料的路徑。
+- `DeviceLocalWipe.performIfPending` 另外刪 `Application Support/TravelShare`（state 檔），不再只靠 arm 當下非同步的 resetState（travel A1 修法 (4)）。
+
+### 16.3 claim 要指到這個家庭的 zone 才跟（travel A3、A4）
+
+claim（Family 四欄）經鏡射與家庭快照 merge 而來：同一個 Apple ID 的另一台在別的代碼寫的、加入別的家庭時 merge 進來的舊 claim，都會出現在這台的 Family 上。
+`claimTarget(url)`＝`fetchShareMetadata(url).zoneID.zoneName` 與 `TravelShare-<目前代碼>` 比對（URL→zone 名稱快取在記憶體）。
+
+| 這台的角色 | claim 變成 | 以前 | 現在 |
+|---|---|---|---|
+| owner | 空的 | 刪自己的 zone | 照常當 owner（merge 會從公開記錄補回） |
+| owner | 同一個 Apple ID、同一個 zone 的新 share URL | 刪自己的 zone、重建、gen+1（兩台互刪） | 對齊新 URL（當新 zone：stamps 重來，不刪） |
+| owner | 同一個 Apple ID、別的代碼的 zone | 同上 | 不刪、不改寫 claim（不互搶） |
+| owner | 別的 Apple ID、別的家庭的 zone | 刪自己的 zone、加入別家 | 不刪、不跟 |
+| owner | 別的 Apple ID、這個家庭的 zone、share 在 | 刪自己的 zone、加入 | 同左（真的落選） |
+| owner | share 已不存在 | 刪自己的 zone | 以 gen+1 重新宣告自己的 URL |
+| participant | 空的／別家的／已不存在的 | 重設 stamps 全部重傳（別家的還會加入過去） | 留在目前的 zone |
+| 沒有角色 | 同 Apple ID、別的代碼 | 在這個代碼另建 zone、改寫 claim | 等（phase waitingForOwner） |
+| 沒有角色 | 別家的 share | accept 並把本機旅行推過去 | `join` 比對 zone 名稱，不 accept、不推 |
+| 選舉 | conditional save 後贏家是別家的 claim | 刪自己剛建的 zone、加入別家 | 不刪、等 |
+
+- 設定頁「輸入原本的家庭代碼」（applyImport 加入路徑）：merge 之後把 Family 四欄設成對方快照的 claim（不和本機仲裁）再 save，才提交代碼。
+- 同一個 Apple ID 兩台、兩個代碼共用一個鏡射的 Family 這種狀態下，只有其中一個代碼有旅行共享（另一個等）；沒有刪除、沒有跨家庭加入。
+
+### 16.4 只推目前家庭的旅行（travel A10）
+
+`TravelShareModelActor.snapshot` 標出 `foreignIDs`：`familyId` 有值、卻不是這台 store 裡任何一個 Family 的旅行（舊家庭的 Family 已刪、Travel.store
+不會跟著鏡射刪，之後在 onboarding 建立／加入新家庭），連同底下的地點與照片。它們留在本機、不推、也不算「本機沒有」。`familyId` 為 nil 的舊旅行、
+同 Apple ID 鏡射合併出的多個 Family 列都算目前家庭。詳情頁 footer 改為「加入別的家庭後，原本家庭的旅行回憶只留在這台裝置，不會上傳到新家庭」。
+不加 TravelTrip 欄位（原稽核建議的 shareFamilyCode 需要 model 變更，本次不做）。
+
+### 16.5 照片 asset（travel A7）
+
+- push：本機沒有 bytes 的照片（`imageFetchedAt` nil）一律不推，不論有沒有 stamp——換 zone 後不會再把 hasImage=false 搶先寫進新 zone。
+- pull：雲端記錄 hasImage=false、這台有 bytes → `assetReuploads`：拿掉 stamp，push 以「第一次推」帶 asset 補上（updatedAt 相等或雲端較新都一樣）。
+- 衝突仲裁：時間相等但雲端缺照片、本機有 → `overwriteServer`（覆寫路徑本來就會在雲端缺 asset 時重新 stage）。
+
+### 16.6 待清單不刪重新加入後的 zone（travel A2、mirror A5）
+
+- `TravelSharePendingZoneWipe` 多記 `shareURL`、`userRecordName`（Optional，1.16.0 (1) 的舊項目解成 nil）。
+- 重試：代碼＝目前在用的 → 移出不刪；記了帳號且不同 → 不刪、留著；記了 URL → `currentShareURL(zoneName:)` 讀目前的 share，不在或不同 → 移出不刪，相同才刪。
+- 兩條加入路徑、elect、「owner 是我」重開 zone 之前都 `removePendingZoneWipe(familyCode:)`。
+- 運維：Austin 的實機 UserDefaults `travelSharePendingZoneWipes` 若有 4EE7QP 的舊項目，新版開啟時因代碼＝目前在用而自動移出，不會刪到 zone。
+
+### 16.7 只有建立家庭的 Apple ID 建共享區域（travel A6）
+
+`Configuration.ownerEligibility`（正式版＝`CloudKitSyncService.creatorRelation`，比對 WP1 釘住的建立者；主容器與 travel 容器的 user record 名稱不同，
+不能拿 travel 的 `me` 比）。`elect`（含 participant 連續兩輪 share 不在的接手）只有 `.eligible` 才建 zone；`.notCreator`／`.unknown` → 等。
+已經是 owner 的成員（1.16.0 (1) 在 Write 權限下當選的）不降級（降級會讓全家換 zone、重傳）。代價：建立者沒開旅行共享前，其他家長只能等（Create 權限下本來就是這樣）。
+
+### 16.8 使用者在「設定」App 刪了 iCloud 資料（travel A9）
+
+- gateway：`CKError.userDeletedZone` 單獨對應 `.userDeletedZone`；`databaseChanges` 的 `Deletion.reason == .purged` 回報成 `purgedZones`；
+  `ensureZoneAndShare(zoneName:recreateIfUserDeleted:)` 沒有同意就丟 `.userDeletedZone`。
+- owner 撞到 → 角色歸零、state 記 `userDeletedZone`、狀態 `error(.zoneDeletedByUser)`（「……旅行共享已暫停，不會自動重新上傳。……要重新開始共享，請按「重新同步」」）。
+  回前景、開旅行頁、存檔都不重建；使用者按「重新同步」（manual）或重新打開共享開關（setEnabled(true)）才以 `recreateIfUserDeleted: true` 重建。
+  還沒偵測到就按「重新同步」也不算同意：先撞到、顯示說明，再按一次才重建。participant 撞到照 zoneMissing 處理。
+
+### 16.9 其他
+
+- **換 Apple ID**（travel A12）：state 檔記 `userRecordName`；每輪開頭與目前帳號比，不同就整份作廢，之後才可能 deleteZone。
+  `wipeSharedZoneIfOwner` 也先比對：state 是別的帳號寫的就不刪（那個 zone 在原帳號的私有庫）。
+- **解不開／沒抓成的記錄**（travel A14）：gateway 回報 `undecodableIDs`／`unavailableIDs`；全量重抓補算刪除時視為還在；有沒抓成的記錄時兩個 token 都不前進（下輪重抓），最多連續 3 輪
+  （state `tokenHoldRounds`），之後照樣前進，免得永久失敗的單筆讓每一輪都重抓。解不開的（未知 record type 等永久性）照樣前進 token。
+- **容器工廠**（mirror A10）：第一次（主 store 鏡射＋Travel.store）失敗後，iCloud 同步開著時先試「主 store 鏡射＋記憶體 Travel」——成功代表壞的是 Travel.store，
+  家庭資料照常鏡射（診斷字「旅行回憶資料庫開啟失敗：……家庭資料照常備份與同步」）；再失敗才照舊退到兩個 .none fallback。
+- **遠端清空的順序**（travel A11）：WP1 已移除遠端觸發的自動清空；設定頁的本機刪除本來就先清代碼再刪資料。加上 16.2，就算有一輪同步撞在中間，
+  清空也不會變成雲端刪除。只加測試鎖住順序。
+
+### 16.10 刻意不做（與理由）
+
+- **遺留的共享 zone**（travel A8）：「刪除整個家庭」只刪這台 state 記得的 `TravelShare-<代碼>`。列出 travel 容器私有庫所有 `TravelShare-*` 一併刪除
+  會刪到同一個 Apple ID 在**別的家庭**（另一台裝置、另一個代碼）正在用的 zone，風險大於收益；留待之後做「設定頁列出這個 Apple ID 名下的共享區域、
+  由使用者逐一確認刪除」。16.3 與 16.7 讓新的遺留 zone 幾乎不再產生（不再因 claim 翻轉另建、成員不再建 zone）。
+- **成員已經是 owner 的家庭**（travel A6 的既有狀態）：不自動降級；成員離開時 zone 仍在成員的 iCloud（§十一限制 4 不變）。
+- **TravelTrip 加 shareFamilyCode**（travel A10 原建議）：要 model 欄位與輕量遷移，本次不改 model；以 familyId 對照 Family 達成同樣效果。
+- **說明卡的張數／容量**：`TravelShareIntro.localPhotoStats` 仍算本機全部照片（含舊家庭、含還沒下載 bytes 的），只會高估、不會少報。
+- **owner 讀自己 share 的 metadata**：claim 比對在「同 Apple ID」路徑先用 `currentShareURL` 讀自己私有庫的 share（不依賴 owner 能否 fetchShareMetadata）；
+  只有 URL 對不上時才讀 metadata，讀不到就當「查不到」（不刪、不換、下輪再看）。
+
+### 16.11 測試
+
+`TravelShareSafetyTests`（新）：記憶體模式守門（Fallback 2 版圖、健康磁碟版圖、找不到 Travel configuration）、空 store＋殘留 state 不刪而重抓拉回、
+刪除清單（三個刪除 helper、修剪、離線刪除後換 zone 仍推進新 zone）、待清單（重新加入同代碼、目前代碼、URL 變了、zone 不在、換 Apple ID、舊格式項目）、
+claim 比對（同 Apple ID 別代碼、claim 清空、同 zone 新 URL、空白裝置等待、別家的 share 不 accept、owner 不跟別家、participant 留在原 zone、
+選舉輸給別家 claim 不刪 zone、設定頁加入取對方 claim）、owner 資格（成員不建、unknown 等、成員不接手）、照片 asset（不推沒 bytes 的、相等衝突帶 asset 覆寫、
+雲端缺圖補傳）、userDeletedZone（purged 停手到使用者要求、重開時撞到不靜默重建、manual 先顯示說明、錯誤對應）、別家旅行不推、snapshot 的 foreignIDs、
+換 Apple ID（state 作廢在刪 zone 之前、wipe 不刪別帳號的同名 zone、舊 state 解碼）、全量重抓解不開的不刪、沒抓成的 token 不前進、清除這台刪 state 與清單、
+容器工廠順序、清空順序、刪旅行的呼叫點。既有 `TravelShareEngineTests`／`TravelShareDiffTests`／`TravelShareGatewayTests`／`TravelShareUITextTests`
+依新語意更新（刪除要有清單、遠端 cascade 不再重推刪除、userDeletedZone 單獨對應、待清單多兩欄）。數字見 commit 訊息。

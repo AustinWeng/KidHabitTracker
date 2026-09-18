@@ -1029,8 +1029,9 @@ struct TravelTripFormSheet: View {
             } catch {
                 if isNewTrip {
                     // 旅行本體已存進去但地點沒寫成：撤掉空旅行，讓重試時再建。
-                    modelContext.delete(target)
-                    try? modelContext.save()
+                    // WP3：走 removeTrip（記進本機刪除清單）——中間若有一輪共享同步已把空旅行
+                    // 推上去，也會跟著從共享區域刪掉，不會被當成遺失又拉回來。
+                    _ = try? TravelPhotoRemoval.removeTrip(id: target.id, in: modelContext)
                 }
                 isSaving = false
                 showSaveError = true

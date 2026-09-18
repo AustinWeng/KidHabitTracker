@@ -737,6 +737,8 @@ struct OnboardingView: View {
         WholeFamilyDeletionJournal.clear()
         FamilyDeletedNotice.clear()
         // 1.16 旅行共享：換了家庭 → 引擎 state 作廢（冪等）、說明卡下次進旅行頁再看一次。
+        // WP3：待清單裡同代碼的舊項目作廢（重新加入後不能被回前景的重試刪掉共享區域）。
+        TravelShareSettings.removePendingZoneWipe(familyCode: code)
         TravelShareIntro.hasShown = false
         Task { await TravelShareEngine.shared.resetState() }
 

@@ -111,7 +111,9 @@ final class TravelShareGatewayTests: XCTestCase {
         if case .serverRejected = CloudKitTravelShareGateway.map(CKError(.serverRejectedRequest)) {} else {
             XCTFail("schema 未部署仍是 serverRejected")
         }
-        XCTAssertEqual(CloudKitTravelShareGateway.map(CKError(.userDeletedZone)), .zoneNotFound)
+        // WP3（稽核 travel A9）：使用者在「設定」App 刪掉的 zone 單獨對應（不再併進 zoneNotFound 自動重建）
+        XCTAssertEqual(CloudKitTravelShareGateway.map(CKError(.userDeletedZone)), .userDeletedZone)
+        XCTAssertEqual(CloudKitTravelShareGateway.map(CKError(.zoneNotFound)), .zoneNotFound)
         XCTAssertEqual(CloudKitTravelShareGateway.map(CKError(.requestRateLimited)), .network)
     }
 

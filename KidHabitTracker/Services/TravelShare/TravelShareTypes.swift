@@ -63,6 +63,14 @@ enum TravelShareError: Error, Sendable, Equatable {
     /// 建立共享的家長把我移出了共享（zone 從共享庫消失、share 本身還在）：
     /// 不再自動重新加入，直到使用者重新輸入家庭代碼。
     case removedByOwner
+    /// WP3（稽核 travel A1／mirror A1）：這次啟動 Travel.store 開不起來、退到記憶體模式
+    ///（容器工廠 Fallback）。本機旅行看起來是空的——引擎整個停手（不拉、不推、不刪
+    /// zone），免得把「本機空了」推成雲端整批刪除。
+    case travelStoreUnavailable
+    /// WP3（稽核 travel A9）：使用者在「設定」App 的 iCloud 儲存空間管理刪了這個 App 的
+    /// 資料（CloudKit userDeletedZone／purged）。不自動重建、不自動重新上傳；使用者按
+    /// 「重新同步」或重新打開共享開關才重建。
+    case zoneDeletedByUser
     case unknown(String)
 
     /// 標題（狀態列／設定頁診斷用）。key comment 前綴「旅行共享：」。
@@ -76,6 +84,8 @@ enum TravelShareError: Error, Sendable, Equatable {
         case .schemaNewer:        return String(localized: "需要更新 App")
         case .zoneMissing:        return String(localized: "共享區域不存在")
         case .removedByOwner:     return String(localized: "已被移出共享")
+        case .travelStoreUnavailable: return String(localized: "旅行資料暫時無法開啟")
+        case .zoneDeletedByUser:  return String(localized: "iCloud 裡的旅行共享資料已刪除")
         case .unknown:            return String(localized: "旅行共享同步失敗")
         }
     }
@@ -99,6 +109,10 @@ enum TravelShareError: Error, Sendable, Equatable {
             return String(localized: "建立共享的家長可能已刪除資料；下一次同步會嘗試重新建立共享區域。")
         case .removedByOwner:
             return String(localized: "建立共享的家長已將你移出共享；重新輸入家庭代碼可以再加入。")
+        case .travelStoreUnavailable:
+            return String(localized: "這次開啟 App 時，這台裝置的旅行資料沒有順利載入。為了保護全家的旅行照片，旅行共享先暫停，不會上傳或刪除任何東西。重新開啟 App 通常就會恢復；如果一直出現，請確認裝置的儲存空間是否足夠。")
+        case .zoneDeletedByUser:
+            return String(localized: "這個 Apple 帳號已在「設定」App 刪除點點任務的 iCloud 資料，旅行共享已暫停，不會自動重新上傳。這台裝置的旅行回憶都還在；要重新開始共享，請按「重新同步」。")
         case .unknown(let detail):
             return String(localized: "同步失敗：\(detail)")
         }
@@ -218,13 +232,94 @@ enum TravelShareSettings {
 
 /// 待清除的共享 zone（見 TravelShareSettings.pendingZoneWipes）：zoneID 直接帶著，
 /// 重試時不需要 state 檔。
+///
+/// WP3（稽核 travel A2／mirror A5）：zone 名稱由家庭代碼決定、ownerName 固定
+/// `__defaultOwner__`，同一個 Apple ID 用同一個代碼重建出來的 zoneID 完全相同——只憑
+/// zoneID 重試會刪掉「重新加入後正在用」的新 zone。所以另外記下排入當時的 share URL
+/// 與 Apple ID（travel 容器的 user record name）：重試前讀一次這個 zone 目前的 share，
+/// URL 相同、帳號也相同才刪；zone 已換新（URL 不同）或不在就直接移出清單。
+/// 1.16.0 (1) 排進來的舊項目沒有這兩欄（Codable 的 Optional 缺欄解成 nil），
+/// 只靠「代碼＝目前代碼就不刪」與「重新加入時移出」兩道防線。
 struct TravelSharePendingZoneWipe: Codable, Equatable, Sendable {
     var familyCode: String
     var zoneID: TravelShareZoneID
+    var shareURL: String?
+    var userRecordName: String?
 
-    init(familyCode: String, zoneID: TravelShareZoneID) {
+    init(familyCode: String, zoneID: TravelShareZoneID, shareURL: String? = nil, userRecordName: String? = nil) {
         self.familyCode = familyCode
         self.zoneID = zoneID
+        self.shareURL = shareURL
+        self.userRecordName = userRecordName
+    }
+}
+
+// MARK: - 本機刪除清單（WP3）
+
+/// 使用者在這台明確刪掉的旅行／地點／照片（稽核 travel A1(3)、A13、mirror A1(3)）。
+///
+/// 以前 push 用「stamps 有、本機沒有」推論刪除：只要本機快照少了東西——Travel.store
+/// 退到記憶體模式、重開後是全新的空檔而 state 檔還在、孤兒地點／照片——就會把雲端
+/// 共享區域的記錄整批刪掉，另一位家長下一輪 pull 也跟著刪（刪除永遠贏）。現在只有這份
+/// 清單裡的 id 會推刪除；「本機沒有、清單也沒有」的一律視為本機遺失，改從雲端重新拉回。
+///
+/// 放在 UserDefaults（不放 state 檔）：UI 在 MainActor 寫、引擎在自己的 actor 讀寫，
+/// state 檔是引擎整份載入再整份落盤，放在裡面會被正在跑的那一輪蓋掉。換 zone
+///（resetForNewZone）不清——離線刪除後剛好換 zone，也要推進新的 zone（稽核 A13）；
+/// resetState（換家庭／清除這台）才清。
+struct TravelShareLocalDeletion: Codable, Equatable, Sendable {
+    var recordType: String
+    var deletedAt: Date
+}
+
+extension TravelShareSettings {
+    static let localDeletionsKey = "travelShareLocalDeletions"
+    /// 超過這麼久還沒推成的項目丟掉（共享一直沒開的裝置不會無限累積）。
+    static let localDeletionRetention: TimeInterval = 90 * 86_400
+    private static let localDeletionsLock = NSLock()
+
+    static var localDeletions: [String: TravelShareLocalDeletion] {
+        localDeletionsLock.withLock { readLocalDeletions() }
+    }
+
+    /// 刪除存檔成功後記下（旅程要連同底下的地點與照片一起記：雲端的 deleteSelf 參照會
+    /// 連帶刪，但舊版裝置與伺服器時序不保證，明確推每一筆最穩）。
+    static func recordLocalDeletions(_ deletions: [TravelShareDeletion], at now: Date = Date()) {
+        guard !deletions.isEmpty else { return }
+        localDeletionsLock.withLock {
+            var map = readLocalDeletions().filter { now.timeIntervalSince($0.value.deletedAt) < localDeletionRetention }
+            for deletion in deletions {
+                map[deletion.id] = TravelShareLocalDeletion(recordType: deletion.recordType, deletedAt: now)
+            }
+            writeLocalDeletions(map)
+        }
+    }
+
+    static func removeLocalDeletions<C: Collection>(ids: C) where C.Element == String {
+        guard !ids.isEmpty else { return }
+        localDeletionsLock.withLock {
+            var map = readLocalDeletions()
+            var changed = false
+            for id in ids where map.removeValue(forKey: id) != nil { changed = true }
+            if changed { writeLocalDeletions(map) }
+        }
+    }
+
+    static func clearLocalDeletions() {
+        localDeletionsLock.withLock { UserDefaults.standard.removeObject(forKey: localDeletionsKey) }
+    }
+
+    private static func readLocalDeletions() -> [String: TravelShareLocalDeletion] {
+        guard let data = UserDefaults.standard.data(forKey: localDeletionsKey) else { return [:] }
+        return (try? JSONDecoder().decode([String: TravelShareLocalDeletion].self, from: data)) ?? [:]
+    }
+
+    private static func writeLocalDeletions(_ map: [String: TravelShareLocalDeletion]) {
+        if map.isEmpty {
+            UserDefaults.standard.removeObject(forKey: localDeletionsKey)
+        } else if let data = try? JSONEncoder().encode(map) {
+            UserDefaults.standard.set(data, forKey: localDeletionsKey)
+        }
     }
 }
 

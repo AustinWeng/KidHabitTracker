@@ -292,7 +292,9 @@ struct TravelShareDetailView: View {
             .disabled(isSyncing || !isFeatureOn)
             .travelShareCardRow(background: theme.paper)
         } footer: {
-            DoodleSectionFooter(text: String(localized: "照片存在建立共享那位家長的 iCloud 空間。換家庭代碼後，這台裝置的旅行回憶會以新增方式推進新家庭。我們不會存取你的旅行資料。"))
+            // WP3（稽核 travel A10）：只推屬於目前家庭的旅行——加入別的家庭後，原本家庭的旅行
+            // 留在這台、不會上傳（以前會以新增方式推進新家庭，包含另一位家長拍的照片）。
+            DoodleSectionFooter(text: String(localized: "照片存在建立共享那位家長的 iCloud 空間。加入別的家庭後，原本家庭的旅行回憶只留在這台裝置，不會上傳到新家庭。我們不會存取你的旅行資料。"))
         }
     }
 

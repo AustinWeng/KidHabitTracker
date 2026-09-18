@@ -14,7 +14,8 @@ final class TravelShareUITextTests: XCTestCase {
     /// 全部 case（unknown 帶一個辨識用訊息）。
     private static let allErrors: [TravelShareError] = [
         .notSignedIn, .network, .ownerQuotaExceeded, .myQuotaExceeded,
-        .permissionDenied, .schemaNewer, .zoneMissing, .removedByOwner, .unknown("UNIT-TEST-DETAIL"),
+        .permissionDenied, .schemaNewer, .zoneMissing, .removedByOwner,
+        .travelStoreUnavailable, .zoneDeletedByUser, .unknown("UNIT-TEST-DETAIL"),
     ]
 
     /// lproj → (key → value)

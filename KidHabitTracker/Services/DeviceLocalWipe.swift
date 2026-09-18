@@ -80,6 +80,8 @@ enum DeviceLocalWipe {
         FamilyDeletedNotice.clear(in: defaults)
         // WP2：等決定的小孩跟著這台的資料一起清掉。
         defaults.removeObject(forKey: PendingChildDeletions.key)
+        // WP3：旅行共享的本機刪除清單屬於這台的舊資料。
+        defaults.removeObject(forKey: TravelShareSettings.localDeletionsKey)
         defaults.removeObject(forKey: lastErrorKey)
         defaults.set(true, forKey: pendingKey)
     }
@@ -119,10 +121,17 @@ enum DeviceLocalWipe {
     }
 
     /// 容器工廠第一步（在讀 iCloud 開關、偵測舊旅行列、建立 ModelContainer 之前）。
+    ///
+    /// WP3（稽核 travel A1 修法 (4)）：`travelShareStateDirectory`（Application Support/TravelShare，
+    /// 旅行共享引擎的 state 檔：pushedStamps、zone token）跟著 Travel.store 一起刪。以前只靠
+    /// arm 當下那個非同步的 resetState Task；App 若在它跑完前被殺，重開後 Travel.store 是全新的
+    /// 空檔、state 檔卻還記著推過的每一筆——同一個家庭代碼重新加入時，引擎會把「本機空了」
+    /// 當成使用者刪了整本相簿。
     @discardableResult
     static func performIfPending(
         primaryURL: URL,
         travelURL: URL,
+        travelShareStateDirectory: URL? = nil,
         defaults: UserDefaults = .standard,
         fileManager: FileManager = .default
     ) -> Outcome {
@@ -134,10 +143,12 @@ enum DeviceLocalWipe {
         FamilyRoleStore.clear(in: defaults)
         defaults.removeObject(forKey: FamilyRoleStore.needsPINSetupAfterJoinKey)
         FamilyDeletedNotice.clear(in: defaults)
+        defaults.removeObject(forKey: TravelShareSettings.localDeletionsKey)
 
         let targets = storeArtifacts(for: primaryURL)
             + storeArtifacts(for: travelURL)
             + [mirrorAssetDirectory(besidePrimary: primaryURL)]
+            + (travelShareStateDirectory.map { [$0] } ?? [])
         var removed = 0
         var failures: [String] = []
         for url in targets where fileManager.fileExists(atPath: url.path) {

@@ -42,6 +42,24 @@ import SwiftData
 // epoch：resetState／wipeSharedZoneIfOwner 讓 epoch+1；正在跑的那一輪在每個寫入點
 //   （gateway.modify／deleteZone／ModelActor.apply／state 落盤）檢查 epoch 與家庭代碼，
 //   變了就放棄、不落盤——刪除所有資料途中不會把「本機空了」推成雲端整批刪除。
+//
+// WP3（同步安全稽核 travel A1–A14、mirror A1／A5／A10；FAMILY_DELETE_1.16_SPEC 第十六節）：
+//   * Travel.store 退到記憶體模式（容器工廠 Fallback）→ 整個停手：不拉、不推、不刪 zone、
+//     不重試待清單，狀態顯示 error(.travelStoreUnavailable)。
+//   * 只推明確的刪除（本機刪除清單 TravelShareSettings.localDeletions＋pendingDeletes）；
+//     「stamps 有、本機沒有」但不是使用者刪的 → 不推，stamp 拿掉、下輪全量重抓拉回。
+//   * claim（Family 四欄，經鏡射與家庭快照 merge 而來）要先確認指的是「這個家庭代碼」的
+//     共享區域才跟：別的代碼的 zone 不加入、不因它刪自己的 zone；同一個 Apple ID 的 claim
+//     絕不刪 zone（同一個私有庫）。只有這個家庭的 zone 由另一個 Apple ID 擁有、share 也在，
+//     才算選舉落選。
+//   * 只有建立家庭的 Apple ID 能建共享區域（elect／接手），公開庫 _icloud 是 Write 或
+//     Create 都一樣：照片固定存在建立者的 iCloud。
+//   * 使用者在「設定」App 刪了 zone（userDeletedZone／purged）→ 不自動重建，等使用者按
+//     「重新同步」或重新打開共享開關。
+//   * state 記著寫它的帳號；換了 Apple ID 整份作廢後才可能刪 zone。
+//   * 待清單（pendingZoneWipes）重試前確認代碼不是目前在用的、share URL 與帳號仍相同。
+//   * 本機沒有 bytes 的照片不推；雲端缺照片、本機有 → 補傳 asset。
+//   * 只推目前家庭的旅行（familyId 屬於這台的 Family；別的家庭的旅行留在本機不上傳）。
 
 /// 家庭快照同步（owner 選舉靠它裁決）——協定化讓測試注入假的。
 /// 回傳 true = 這一輪真的把 merged 快照上傳成功（conditional save 過了）。
@@ -67,6 +85,41 @@ struct TravelShareFamilyClaim: Sendable, Equatable {
     var ownerRecordName: String?
 }
 
+/// WP3（稽核 travel A6）：這台的 Apple ID 能不能建共享區域（當 owner）。
+/// 以前任何 Apple ID 都能當選：公開庫 _icloud＝Create 時非建立者的家庭快照上傳一定失敗，
+/// 實際上只有建立者當得上；改成 Write 後成員也能當選，全家的照片改存在成員的 iCloud，
+/// 成員離開或建立者刪除整個家庭時都刪不到。現在明文規定：只有建立家庭的 Apple ID
+///（WP1 釘住的建立者，同一個 Apple ID 的每台裝置都算）能建 zone 或接手，兩種權限下一樣。
+enum TravelShareOwnerEligibility: Sendable, Equatable {
+    case eligible
+    /// 釘住的建立者是別的 Apple ID：只能加入，不建 zone。
+    case notCreator
+    /// 還確認不了（離線、未登入、還沒釘）：這輪先不建，下輪再看。
+    case unknown
+
+    init(_ relation: AppleIDRelation) {
+        switch relation {
+        case .sameAsCreator: self = .eligible
+        case .differentFromCreator: self = .notCreator
+        case .unknown: self = .unknown
+        }
+    }
+}
+
+/// WP3（稽核 travel A1／mirror A1／A10）：容器裡的 Travel store 是不是磁碟上的檔。
+enum TravelStoreHealth: Sendable, Equatable {
+    case persistent
+    /// 容器工廠 Fallback：Travel.store 開不起來、改用記憶體（本次啟動看起來全空）。
+    case inMemory
+    /// 容器裡找不到名為 Travel 的 configuration（版圖不對）。
+    case missing
+
+    static func of(_ container: ModelContainer) -> TravelStoreHealth {
+        guard let travel = LegacyTravelMigration.travelConfiguration(in: container) else { return .missing }
+        return travel.isStoredInMemoryOnly ? .inMemory : .persistent
+    }
+}
+
 actor TravelShareEngine {
 
     static let shared = TravelShareEngine()
@@ -83,6 +136,12 @@ actor TravelShareEngine {
         var familyCode: @Sendable () -> String
         var throttleInterval: TimeInterval
         var localChangeDebounce: TimeInterval
+        /// WP3（稽核 A6）：這個家庭代碼下，這台的 Apple ID 能不能建共享區域。測試預設可以；
+        /// 正式版比對 WP1 釘住的建立者（CloudKitSyncService.creatorRelation）。
+        var ownerEligibility: @Sendable (_ familyCode: String) async -> TravelShareOwnerEligibility = { _ in .eligible }
+        /// WP3（稽核 A1）：Travel store 必須是磁碟上的檔才跑。只有用單一 in-memory
+        /// configuration 當假容器的單元測試關掉它。
+        var requiresPersistentTravelStore: Bool = true
 
         static func production() -> Configuration {
             Configuration(
@@ -93,9 +152,18 @@ actor TravelShareEngine {
                 isAvailable: { TravelShareEnvironment.canUseCloudKit },
                 familyCode: { UserDefaults.standard.string(forKey: "familyCode") ?? "" },
                 throttleInterval: 60,
-                localChangeDebounce: 5
+                localChangeDebounce: 5,
+                ownerEligibility: { code in await TravelShareEngine.creatorEligibility(code: code) },
+                requiresPersistentTravelStore: true
             )
         }
+    }
+
+    /// 正式版的 owner 資格：比對釘住的建立者（主容器的 user record，與 travel 容器的
+    /// record name 不同，不能拿 travel 的 `me` 直接比）。
+    @MainActor
+    static func creatorEligibility(code: String) async -> TravelShareOwnerEligibility {
+        TravelShareOwnerEligibility(await CloudKitSyncService.shared.creatorRelation(code: code))
     }
 
     /// ensureRole／join／elect／handleZoneGone 的結果。
@@ -113,6 +181,18 @@ actor TravelShareEngine {
 
     /// resetState／wipe 期間那一輪的中止訊號（不落盤、不改狀態）。
     private struct CycleAborted: Error {}
+
+    /// Family 上的 claim 指到哪裡（WP3）。
+    private enum ClaimTarget: Equatable {
+        /// 這個家庭代碼的共享區域（zone 名稱＝TravelShare-<目前代碼>）。
+        case thisFamily
+        /// 別的家庭代碼的共享區域：不加入、不因它刪自己的 zone。
+        case otherFamily
+        /// share 已不存在（unknownItem）。
+        case shareMissing
+        /// 查不到（離線等）：這輪不做任何會刪或換 zone 的決定。
+        case undetermined
+    }
 
     private struct PushOutcome {
         var sawNewerSchema = false
@@ -135,6 +215,14 @@ actor TravelShareEngine {
     private var debounceTask: Task<Void, Never>?
     /// resetState／wipe 時 +1；in-flight 那輪對照它決定要不要放棄。
     private var epoch = 0
+    /// WP3：configure 時算一次（容器版圖不會變）。
+    private var travelStoreHealth: TravelStoreHealth = .missing
+    /// share URL → 它的 zone 名稱（URL 對應的 zone 不會變，快取安全）。
+    private var shareZoneNames: [String: String] = [:]
+    /// 使用者明確要求（重新打開共享開關）：可以重建被他在「設定」App 刪掉的 zone。
+    private var userConsentedRecreate = false
+    /// 這一輪 ensureZoneAndShare 可不可以重建 userDeletedZone（manual／使用者同意）。
+    private var recreateUserDeletedZoneThisCycle = false
 
     init(configuration: Configuration = .production()) {
         self.config = configuration
@@ -147,7 +235,13 @@ actor TravelShareEngine {
         if self.container !== container {
             self.container = container
             self.modelActor = TravelShareModelActor(modelContainer: container)
+            self.travelStoreHealth = TravelStoreHealth.of(container)
         }
+    }
+
+    /// WP3（稽核 A1）：Travel.store 不是磁碟上的檔（Fallback 記憶體模式／版圖不對）→ 引擎停手。
+    private var travelStoreBlocked: Bool {
+        config.requiresPersistentTravelStore && travelStoreHealth != .persistent
     }
 
     /// UI／服務層接線用：主開關開＋子開關開＋說明卡已確認＋已登入 iCloud 才叫引擎，
@@ -201,6 +295,8 @@ actor TravelShareEngine {
     func setEnabled(_ enabled: Bool) async {
         TravelShareSettings.isEnabled = enabled
         if enabled {
+            // 使用者親手打開：被他在「設定」App 刪掉的 zone 可以重建（WP3，稽核 A9）。
+            userConsentedRecreate = true
             await syncNow(reason: .settingsChanged)
         } else {
             debounceTask?.cancel()
@@ -244,13 +340,26 @@ actor TravelShareEngine {
         debounceTask = nil
         let state = config.stateStore.load(familyCode: code)
         if state.role == .owner, let zoneID = state.zoneID {
-            do {
-                try await deleteOwnedZone(zoneID)
-            } catch {
-                if deferOnFailure {
-                    TravelShareSettings.enqueuePendingZoneWipe(.init(familyCode: code, zoneID: zoneID))
+            // WP3（稽核 A12）：state 是另一個 Apple ID 寫的（兩次啟動之間換了帳號）→ 那個 zone 在
+            // 原帳號的私有庫，這個帳號名下同名的 zone 不是它，不刪。查不到帳號（離線）就照常嘗試，
+            // 刪 zone 本身也會失敗、交給呼叫端重試。
+            var accountChanged = false
+            if let owner = state.userRecordName, let gateway = resolveGateway(),
+               let me = try? await gateway.userRecordName(), me != owner {
+                accountChanged = true
+            }
+            if !accountChanged {
+                do {
+                    try await deleteOwnedZone(zoneID)
+                } catch {
+                    if deferOnFailure {
+                        TravelShareSettings.enqueuePendingZoneWipe(.init(
+                            familyCode: code, zoneID: zoneID,
+                            shareURL: state.shareURL, userRecordName: state.userRecordName
+                        ))
+                    }
+                    throw error
                 }
-                throw error
             }
         }
         TravelShareSettings.removePendingZoneWipe(familyCode: code)
@@ -259,11 +368,37 @@ actor TravelShareEngine {
 
     /// 待清單重試：每筆各試一次，成功（含 zone 已不在）才移除；gateway 不可用（模擬器／
     /// 容器不可用／未登入）或還是失敗就留著下次。不碰 state 檔，與同步輪互不影響。
+    ///
+    /// WP3（稽核 travel A2／mirror A5）：zoneID 由代碼決定，同一個 Apple ID 重新加入同一個代碼
+    /// 後建出來的 zone 與當初那個 zoneID 一模一樣——只憑 zoneID 會刪掉正在用的 zone。
+    ///   1. 項目的代碼就是這台現在用的代碼（重新加入了）→ 刪除承諾已過時，移出、不刪。
+    ///   2. 記了 Apple ID、目前帳號不同 → 同名 zone 是別的帳號的，不刪（留著等切回原帳號）。
+    ///   3. 記了 share URL → 先讀這個 zone 目前的 share：不在或 URL 不同（已是重建後的新 zone）
+    ///      → 移出、不刪；相同才刪。
+    /// Travel.store 退到記憶體模式（或還沒接上容器）的這次啟動不重試（稽核 travel A1 修法 (1)）。
     func retryPendingZoneWipes() async {
         let pending = TravelShareSettings.pendingZoneWipes
-        guard !pending.isEmpty, resolveGateway() != nil else { return }
+        guard !pending.isEmpty, container != nil, !travelStoreBlocked else { return }
+        guard let gateway = resolveGateway() else { return }
+        let currentCode = config.familyCode()
+        var me: String?
         for entry in pending {
+            if !currentCode.isEmpty, entry.familyCode == currentCode {
+                TravelShareSettings.removePendingZoneWipe(familyCode: entry.familyCode)
+                continue
+            }
             do {
+                if let expectedOwner = entry.userRecordName {
+                    if me == nil { me = try await gateway.userRecordName() }
+                    guard me == expectedOwner else { continue }
+                }
+                if let expectedURL = entry.shareURL {
+                    let current = try await gateway.currentShareURL(zoneName: entry.zoneID.zoneName)
+                    guard current == expectedURL else {
+                        TravelShareSettings.removePendingZoneWipe(familyCode: entry.familyCode)
+                        continue
+                    }
+                }
                 try await deleteOwnedZone(entry.zoneID)
                 TravelShareSettings.removePendingZoneWipe(familyCode: entry.familyCode)
             } catch {
@@ -284,15 +419,19 @@ actor TravelShareEngine {
         }
     }
 
-    /// 換家庭代碼／刪除所有資料：state 作廢，本機旅行下次以新增推進新家庭的 zone。
-    /// in-flight 那輪在下一個寫入點放棄（epoch）。
+    /// 換家庭代碼／刪除所有資料：state 作廢，本機旅行下次以新增推進新家庭的 zone
+    ///（只推屬於目前家庭的旅行，見 TravelShareModelActor.snapshot 的 foreignIDs）。
+    /// in-flight 那輪在下一個寫入點放棄（epoch）。本機刪除清單屬於舊家庭，一起清。
     func resetState() async {
         epoch += 1
         debounceTask?.cancel()
         debounceTask = nil
         lastRun = [:]
         cachedUserRecordName = nil
+        shareZoneNames = [:]
+        userConsentedRecreate = false
         config.stateStore.removeAll()
+        TravelShareSettings.clearLocalDeletions()
         await setStatus {
             $0.role = .none
             $0.phase = TravelShareSettings.isEnabled ? .idle : .disabled
@@ -355,6 +494,13 @@ actor TravelShareEngine {
             await setStatus { $0.phase = .disabled }
             return false
         }
+        // WP3（稽核 travel A1／mirror A1）：Travel.store 退到記憶體模式——本機旅行看起來全空，
+        // 以前這裡照跑，push 把「stamps 有、本機沒有」全部推成刪除，全家的共享區域被刪光。
+        // 現在連 gateway 都不建：不拉、不推、不刪 zone。
+        guard !travelStoreBlocked else {
+            await setStatus { $0.phase = .error(.travelStoreUnavailable) }
+            return false
+        }
         guard let gateway = resolveGateway() else {
             await setStatus { $0.phase = .disabled }
             return false
@@ -375,17 +521,40 @@ actor TravelShareEngine {
         }
 
         var sawNewerSchema = false
+        recreateUserDeletedZoneThisCycle = false
+        defer { recreateUserDeletedZoneThisCycle = false }
         do {
             guard try await gateway.accountAvailable() else { throw TravelShareGatewayError.notSignedIn }
 
             // 0. 帳號：換了 iCloud 帳號 → 舊 state（角色／zone／stamps）全部作廢。
+            // WP3（稽核 A12）：寫這份 state 的帳號記在檔裡（以前只記在記憶體，兩次啟動之間換帳號
+            // 偵測不到，舊的 owner state 會對新帳號同名的 zone 下 deleteZone）。
             let me = try await gateway.userRecordName()
-            if let cached = cachedUserRecordName, cached != me {
+            let stateOwner = state.userRecordName
+            if (stateOwner != nil && stateOwner != me) || (cachedUserRecordName != nil && cachedUserRecordName != me) {
                 config.stateStore.removeAll()
                 state = TravelShareState()
                 state.lastRunAt = Date()
             }
             cachedUserRecordName = me
+            state.userRecordName = me
+
+            // WP3（稽核 A9）：zone 被使用者在「設定」App 刪掉——使用者按「重新同步」或重新打開
+            // 共享開關才重建；其他觸發（回前景、開旅行頁、存檔）一律停在說明。
+            if state.userDeletedZone {
+                guard reason == .manual || userConsentedRecreate else {
+                    await setStatus {
+                        $0.role = .none
+                        $0.phase = .error(.zoneDeletedByUser)
+                    }
+                    return true
+                }
+                state.userDeletedZone = false
+                recreateUserDeletedZoneThisCycle = true
+            }
+            // 還沒偵測到就按「重新同步」也不算同意：先撞到 userDeletedZone、顯示說明，使用者
+            // 看過說明再按一次才重建（Apple 對 userDeletedZone 的指引：先問使用者）。
+            userConsentedRecreate = false
 
             // 1. 角色
             let outcome = try await ensureRole(code: code, state: &state, gateway: gateway, me: me, container: container, epoch: myEpoch)
@@ -416,7 +585,16 @@ actor TravelShareEngine {
                     code: code, state: &state, gateway: gateway, scope: scope, zoneID: zoneID,
                     modelActor: modelActor, epoch: myEpoch
                 ) || sawNewerSchema
-            } catch TravelShareGatewayError.zoneNotFound {
+            } catch TravelShareGatewayError.userDeletedZone where state.role == .owner {
+                // WP3（稽核 A9）：使用者刪了自己名下的 zone——不重建、不重傳，等使用者決定。
+                Self.markUserDeletedZone(&state)
+                try saveState(state, code: code, epoch: myEpoch)
+                await setStatus {
+                    $0.role = .none
+                    $0.phase = .error(.zoneDeletedByUser)
+                }
+                return true
+            } catch let gone as TravelShareGatewayError where gone == .zoneNotFound || gone == .userDeletedZone {
                 try saveState(state, code: code, epoch: myEpoch)
                 let recovered = try await handleZoneGone(code: code, state: &state, gateway: gateway, me: me, container: container, epoch: myEpoch)
                 try saveState(state, code: code, epoch: myEpoch)
@@ -484,6 +662,14 @@ actor TravelShareEngine {
         } catch is CycleAborted {
             // resetState／wipe 途中：什麼都不寫、狀態交給 resetState。
             return true
+        } catch TravelShareGatewayError.userDeletedZone where state.role != .participant {
+            // WP3（稽核 A9）：重開 zone 時才發現被使用者刪了（ensureZoneAndShare 沒有同意不重建）。
+            Self.markUserDeletedZone(&state)
+            try? saveState(state, code: code, epoch: myEpoch)
+            await setStatus {
+                $0.role = .none
+                $0.phase = .error(.zoneDeletedByUser)
+            }
         } catch TravelShareGatewayError.containerUnavailable {
             // 這個建置拿不到 travel 容器（profile 未帶新容器／Portal 未掛 App ID）：
             // 功能不可用，不是錯誤。
@@ -521,20 +707,68 @@ actor TravelShareEngine {
             if let url = claim.url, url == state.shareURL, claim.ownerRecordName == me, state.zoneID != nil {
                 return .ready
             }
-            // 被別台贏了／Family 的共享換人：刪自己的 zone，重建角色。
-            if let zoneID = state.zoneID {
-                try checkCurrent(epoch, code: code)
-                try? await gateway.deleteZone(scope: .privateDB, zoneID: zoneID)
+            // Family 的 claim 和我記得的不一樣。以前一律「刪自己的 zone、重建角色」——claim 放在
+            // 鏡射的 Family 上，同一個 Apple ID 另一台（別的家庭代碼）寫的、或 merge 進來別的家庭
+            // 的 claim 都會觸發，刪掉的是全家正在用的 zone，兩台還會互刪（稽核 travel A3／A4）。
+            // WP3：先確認 claim 指的是不是這個家庭的共享區域，只有真的落選才刪。
+            guard let zoneID = state.zoneID else {
+                state.resetForNewZone(role: .none, zoneID: nil, shareURL: nil)
+                break
             }
-            state.resetForNewZone(role: .none, zoneID: nil, shareURL: nil)
+            guard let url = claim.url, !url.isEmpty else {
+                // 沒有 claim（被別台清掉；家庭快照 merge 會從公開記錄補回）：照常當 owner。
+                return .ready
+            }
+            if claim.ownerRecordName == me {
+                // 同一個 Apple ID：同一個私有庫——絕不刪 zone。
+                if (try? await gateway.currentShareURL(zoneName: zoneID.zoneName)) == url {
+                    // 同一個 zone 的 share 被另一台重建過、URL 換成它的：zone 可能整個重建過，
+                    // 舊 stamps 不可信（全量重抓會把「stamps 有、雲端沒有」當遠端刪除）→ 當新 zone 對齊。
+                    state.resetForNewZone(role: .owner, zoneID: zoneID, shareURL: url)
+                    return .ready
+                }
+                switch await claimTarget(url: url, code: code, gateway: gateway) {
+                case .thisFamily:
+                    // 這個家庭的 zone、URL 卻不是現在的 share：走下面「owner 是我」重開並對齊。
+                    state.resetForNewZone(role: .none, zoneID: nil, shareURL: nil)
+                case .otherFamily, .undetermined:
+                    return .ready
+                case .shareMissing:
+                    return try await redeclare(state: state, claim: claim, code: code, me: me, container: container, epoch: epoch)
+                }
+            } else {
+                switch await claimTarget(url: url, code: code, gateway: gateway) {
+                case .thisFamily:
+                    // 這個家庭的 zone 由另一個 Apple ID 擁有、share 也在：選舉真的落選了。
+                    try checkCurrent(epoch, code: code)
+                    try? await gateway.deleteZone(scope: .privateDB, zoneID: zoneID)
+                    state.resetForNewZone(role: .none, zoneID: nil, shareURL: nil)
+                case .otherFamily, .undetermined:
+                    // 別的家庭代碼的 zone（或查不到）：不跟、不刪。
+                    return .ready
+                case .shareMissing:
+                    // claim 指到已經不存在的共享：我的才是活的，重新宣告讓全家找得到。
+                    return try await redeclare(state: state, claim: claim, code: code, me: me, container: container, epoch: epoch)
+                }
+            }
         case .participant:
             if state.removedByOwner {
                 // 被 owner 移出：同一個 share 不再自動加入；Family 的 URL 換了（owner 重建、
-                // 或使用者重新輸入家庭代碼後 resetState）才重走 join。
+                // 或使用者重新輸入家庭代碼後 resetState）才重走 join——WP3：新 URL 要是這個家庭的。
                 if claim.url == state.shareURL { return .removed }
+                if let url = claim.url, !url.isEmpty,
+                   await claimTarget(url: url, code: code, gateway: gateway) != .thisFamily {
+                    return .removed
+                }
                 state.resetForNewZone(role: .none, zoneID: nil, shareURL: nil)
             } else if let url = claim.url, url == state.shareURL, state.zoneID != nil {
                 return .ready
+            } else if state.zoneID != nil {
+                // WP3：claim 不見了、指到別的家庭或已不存在的共享 → 留在目前的共享區域
+                //（以前一律重設、stamps 清空、全部重傳；指到別的家庭時還會加入過去）。
+                guard let url = claim.url, !url.isEmpty else { return .ready }
+                guard await claimTarget(url: url, code: code, gateway: gateway) == .thisFamily else { return .ready }
+                state.resetForNewZone(role: .none, zoneID: nil, shareURL: nil)
             } else {
                 state.resetForNewZone(role: .none, zoneID: nil, shareURL: nil)
             }
@@ -553,9 +787,29 @@ actor TravelShareEngine {
             return try await elect(generation: 0, code: code, state: &state, gateway: gateway, me: me, container: container, epoch: epoch)
         }
         if claim.ownerRecordName == me {
+            // WP3（稽核 A3）：claim 是我這個 Apple ID 的，但要確認是這個家庭代碼的 zone——同一個
+            // Apple ID 的另一台在別的代碼當 owner 時，這個 Family（鏡射共用）上就是它的 claim。
+            let myZone = TravelShareContainer.zoneName(familyCode: code)
+            if (try? await gateway.currentShareURL(zoneName: myZone)) != url {
+                switch await claimTarget(url: url, code: code, gateway: gateway) {
+                case .thisFamily:
+                    break
+                case .otherFamily, .undetermined:
+                    // 別的代碼的 claim：不搶、不建（兩台互相改寫 claim 會讓全家一直換 zone）。
+                    return .waiting
+                case .shareMissing:
+                    // 我名下的共享已不在（zone 被刪過）：走選舉重建（generation+1、上傳成功才算數）。
+                    return try await elect(
+                        generation: (claim.generation ?? 0) + 1, code: code, state: &state,
+                        gateway: gateway, me: me, container: container, epoch: epoch
+                    )
+                }
+            }
             // 我就是 owner（同 Apple ID 的另一台、重裝、或 zone 曾被清掉）：重開 zone。
+            // 待清單裡同代碼的舊項目作廢——否則回前景的重試會把這個 zone 刪掉（稽核 A2）。
+            TravelShareSettings.removePendingZoneWipe(familyCode: code)
             try checkCurrent(epoch, code: code)
-            let (zoneID, shareURL) = try await gateway.ensureZoneAndShare(zoneName: TravelShareContainer.zoneName(familyCode: code))
+            let (zoneID, shareURL) = try await ensureZone(code: code, gateway: gateway)
             if shareURL != url {
                 // zone 重建過、URL 變了：generation+1 讓 participant 重新加入。
                 try checkCurrent(epoch, code: code)
@@ -578,10 +832,14 @@ actor TravelShareEngine {
         generation: Int, code: String, state: inout TravelShareState,
         gateway: any TravelShareGateway, me: String, container: ModelContainer, epoch: Int
     ) async throws -> RoleOutcome {
-        let zoneName = TravelShareContainer.zoneName(familyCode: code)
-        let before = await Self.readClaim(container: container)
+        // WP3（稽核 A6）：只有建立家庭的 Apple ID 能建共享區域；其他人等建立者開啟共享後加入。
+        guard await config.ownerEligibility(code) == .eligible else { return .waiting }
         try checkCurrent(epoch, code: code)
-        let (zoneID, url) = try await gateway.ensureZoneAndShare(zoneName: zoneName)
+        let before = await Self.readClaim(container: container)
+        // 待清單裡同代碼的舊項目作廢（同名 zone 就要重建了，稽核 A2）。
+        TravelShareSettings.removePendingZoneWipe(familyCode: code)
+        try checkCurrent(epoch, code: code)
+        let (zoneID, url) = try await ensureZone(code: code, gateway: gateway)
         try checkCurrent(epoch, code: code)
         try await Self.writeClaim(
             container: container,
@@ -599,6 +857,8 @@ actor TravelShareEngine {
             return .ready
         }
         guard let winnerURL = after.url, !winnerURL.isEmpty else { return .waiting }
+        // WP3（稽核 A4）：贏家的 claim 要是這個家庭代碼的 zone（merge 進來的別家 claim 不算數）。
+        guard await claimTarget(url: winnerURL, code: code, gateway: gateway) == .thisFamily else { return .waiting }
         if after.ownerRecordName == me {
             // 同 Apple ID 的另一台先建好了：同一個私有庫、同一個 zone——直接沿用，不刪。
             state.resetForNewZone(role: .owner, zoneID: zoneID, shareURL: winnerURL)
@@ -618,6 +878,10 @@ actor TravelShareEngine {
     ) async throws -> RoleOutcome {
         do {
             let (status, zoneID) = try await gateway.fetchShareMetadata(url: url)
+            shareZoneNames[url] = zoneID.zoneName
+            // WP3（稽核 A4）：claim 指到別的家庭代碼的共享區域（加入別的家庭時 merge 進來的舊 claim、
+            // 同 Apple ID 另一台寫的）→ 不 accept、不加入、不把這個家庭的旅行推過去。
+            guard zoneID.zoneName == TravelShareContainer.zoneName(familyCode: code) else { return .waiting }
             switch status {
             case .pending:
                 try checkCurrent(epoch, code: code)
@@ -711,6 +975,10 @@ actor TravelShareEngine {
             state.dbChangeToken = nil
             dbChanges = try await gateway.databaseChanges(scope: scope, since: nil)
         }
+        if scope == .privateDB, dbChanges.purgedZones.contains(zoneID) {
+            // WP3（稽核 A9）：使用者在「設定」App 清掉了這個 App 的 iCloud 資料。
+            throw TravelShareGatewayError.userDeletedZone
+        }
         if dbChanges.deletedZones.contains(zoneID) {
             throw TravelShareGatewayError.zoneNotFound
         }
@@ -738,13 +1006,25 @@ actor TravelShareEngine {
         var deletions = changes.deletions
         if fullFetch {
             // 伺服器不會回放 token 失效前的刪除：stamps 記得推過、完整清單裡卻沒有 → 遠端刪了。
-            deletions += TravelShareDiff.fullFetchDeletions(state: state, remote: changes.records)
+            // WP3（稽核 A14）：解不開／這輪沒抓成的記錄還在伺服器上，不算刪除。
+            deletions += TravelShareDiff.fullFetchDeletions(
+                state: state, remote: changes.records,
+                stillPresent: Set(changes.undecodableIDs + changes.unavailableIDs)
+            )
         }
         let local = try await modelActor.snapshot(familyCode: code)
-        let plan = TravelShareDiff.pullPlan(local: local, remote: changes.records, deletions: deletions)
+        let plan = TravelShareDiff.pullPlan(
+            local: local, remote: changes.records, deletions: deletions,
+            pendingLocalDeletions: Set(TravelShareSettings.localDeletions.keys)
+        )
         try checkCurrent(epoch, code: code)
         let result = try await modelActor.apply(plan)
         for id in result.deletedIDs { state.markDeleted(id: id) }
+        // WP3：遠端刪旅程時本機 cascade 掉的地點／照片也對齊（雲端的 deleteSelf 參照已經刪了
+        // 它們）。以前 stamp 留著，下一步 push 會把它們推論成「本機刪了」再送一次刪除。
+        for uuid in result.deletedUUIDs { state.markDeleted(id: uuid.uuidString) }
+        // 遠端已經刪掉的，本機刪除清單不用再推。
+        TravelShareSettings.removeLocalDeletions(ids: plan.deletes.map(\.id))
         if !result.deletedUUIDs.isEmpty {
             let deleted = Set(result.deletedUUIDs)
             await setStatus { $0.remoteDeletedIDs.formUnion(deleted) }
@@ -758,12 +1038,23 @@ actor TravelShareEngine {
             // 兩邊相等（重裝／換 zone／state 檔損毀後）：也算已推，不重傳。
             state.markPushed(id: record.id, type: record.recordType, updatedAt: record.updatedAt)
         }
+        for id in plan.assetReuploads {
+            // WP3（稽核 A7）：雲端這張沒有照片、這台有 → 拿掉 stamp，push 以第一次推帶 asset 補上。
+            state.pushedStamps.removeValue(forKey: id)
+        }
         // change tag 全部存下（本機較新的那些下輪帶 tag 推，沒人動過就不會衝突）。
         state.setSystemFields(changes.systemFields)
         state.enqueueAssetDownloads(result.assetDownloads)
         TravelPhotoRemoval.evictThumbnails(result.evictedThumbnailKeys)
-        state.zoneChangeToken = changes.token
-        state.dbChangeToken = dbChanges.token
+        // WP3（稽核 A14）：有記錄這輪沒抓成 → 兩個 token 都不前進，下輪重抓同一段變更
+        //（連續 3 輪都有才照樣前進：永久失敗的單筆不該讓之後每一輪都重抓整段）。
+        if changes.unavailableIDs.isEmpty || state.tokenHoldRounds >= Self.maxTokenHoldRounds {
+            state.zoneChangeToken = changes.token
+            state.dbChangeToken = dbChanges.token
+            state.tokenHoldRounds = 0
+        } else {
+            state.tokenHoldRounds += 1
+        }
         return !plan.ignoredNewerSchema.isEmpty
     }
 
@@ -775,7 +1066,19 @@ actor TravelShareEngine {
     ) async throws -> PushOutcome {
         var outcome = PushOutcome()
         let local = try await modelActor.snapshot(familyCode: code)
-        let plan = TravelShareDiff.pushPlan(local: local, state: state)
+        let plan = TravelShareDiff.pushPlan(
+            local: local, state: state,
+            localDeletions: TravelShareSettings.localDeletions.mapValues(\.recordType)
+        )
+        TravelShareSettings.removeLocalDeletions(ids: plan.staleLocalDeletions)
+        if !plan.unexplainedMissing.isEmpty {
+            // WP3（稽核 travel A1）：本機少了東西、卻不是使用者刪的（Travel.store 被換成空檔、
+            // 孤兒地點／照片…）。不推刪除——stamp 拿掉、下一輪全量重抓，把雲端版本拉回本機。
+            try checkCurrent(epoch, code: code)
+            for id in plan.unexplainedMissing { state.markDeleted(id: id) }
+            state.zoneChangeToken = nil
+            print("[TravelShare] \(plan.unexplainedMissing.count) records missing locally without a delete intent — refetching instead of deleting")
+        }
         for deletion in plan.deletes {
             state.pendingDeletes[deletion.id] = deletion.recordType
         }
@@ -792,6 +1095,7 @@ actor TravelShareEngine {
                 overwrite: false, systemFields: state.systemFields, allowsCellular: true
             )
             for id in result.deleted { state.markDeleted(id: id) }
+            TravelShareSettings.removeLocalDeletions(ids: result.deleted)
             try Self.raiseFatal(result.failures)
             try saveState(state, code: code, epoch: epoch)
         }
@@ -858,6 +1162,10 @@ actor TravelShareEngine {
                     TravelPhotoRemoval.evictThumbnails(applied.evictedThumbnailKeys)
                     state.enqueueAssetDownloads(applied.assetDownloads)
                     state.markPushed(id: id, type: server.recordType, updatedAt: server.updatedAt)
+                    if TravelShareDiff.needsAssetReupload(local: localDTO, remote: server) {
+                        // WP3（稽核 A7）：採用雲端較新的 metadata，但雲端缺照片 → 下輪帶 asset 補上。
+                        state.pushedStamps.removeValue(forKey: id)
+                    }
                 case .alreadyInSync:
                     // 沒有 change tag 的重推撞到自己的舊版：對齊 stamp 就好，不覆寫、不重傳 asset。
                     state.markPushed(id: id, type: localDTO.recordType, updatedAt: localDTO.updatedAt)
@@ -968,6 +1276,57 @@ actor TravelShareEngine {
         return made
     }
 
+    /// 有記錄沒抓成時最多連續幾輪不前進 token（稽核 A14）。
+    static let maxTokenHoldRounds = 3
+
+    /// ensureZoneAndShare（這輪是否可重建被使用者刪掉的 zone，見 recreateUserDeletedZoneThisCycle）。
+    private func ensureZone(code: String, gateway: any TravelShareGateway) async throws -> (zoneID: TravelShareZoneID, shareURL: String) {
+        try await gateway.ensureZoneAndShare(
+            zoneName: TravelShareContainer.zoneName(familyCode: code),
+            recreateIfUserDeleted: recreateUserDeletedZoneThisCycle
+        )
+    }
+
+    /// WP3：claim 的 share URL 指到哪個家庭代碼的 zone（fetchShareMetadata 的 zoneName）。
+    private func claimTarget(url: String, code: String, gateway: any TravelShareGateway) async -> ClaimTarget {
+        let expected = TravelShareContainer.zoneName(familyCode: code)
+        if let known = shareZoneNames[url] {
+            return known == expected ? .thisFamily : .otherFamily
+        }
+        do {
+            let (_, zoneID) = try await gateway.fetchShareMetadata(url: url)
+            shareZoneNames[url] = zoneID.zoneName
+            return zoneID.zoneName == expected ? .thisFamily : .otherFamily
+        } catch TravelShareGatewayError.unknownItem {
+            return .shareMissing
+        } catch {
+            return .undetermined
+        }
+    }
+
+    /// 我是 owner、Family 上卻是一個已經不存在的共享：以 generation+1 重新宣告自己的 URL。
+    private func redeclare(
+        state: TravelShareState, claim: TravelShareFamilyClaim, code: String, me: String,
+        container: ModelContainer, epoch: Int
+    ) async throws -> RoleOutcome {
+        try checkCurrent(epoch, code: code)
+        try await Self.writeClaim(
+            container: container,
+            TravelShareFamilyClaim(
+                url: state.shareURL, updatedAt: Date(), generation: (claim.generation ?? 0) + 1, ownerRecordName: me
+            )
+        )
+        _ = await config.familySync.syncFamilyAndWait(container: container)
+        try checkCurrent(epoch, code: code)
+        return .ready
+    }
+
+    /// zone 被使用者在「設定」App 刪掉：角色歸零、記下旗標（等使用者按「重新同步」）。
+    private static func markUserDeletedZone(_ state: inout TravelShareState) {
+        state.resetForNewZone(role: .none, zoneID: nil, shareURL: nil)
+        state.userDeletedZone = true
+    }
+
     /// epoch 或家庭代碼變了（resetState／wipe／換代碼／刪除所有資料）→ 這輪放棄。
     private func checkCurrent(_ epoch: Int, code: String) throws {
         guard epoch == self.epoch, config.familyCode() == code else { throw CycleAborted() }
@@ -992,7 +1351,8 @@ actor TravelShareEngine {
     private static func raiseFatal(_ failures: [String: TravelShareGatewayError]) throws {
         for failure in failures.values.sorted(by: { CloudKitTravelShareGateway.severity($0) < CloudKitTravelShareGateway.severity($1) }) {
             switch failure {
-            case .quotaExceeded, .permissionFailure, .notSignedIn, .network, .serverRejected, .zoneNotFound, .containerUnavailable:
+            case .quotaExceeded, .permissionFailure, .notSignedIn, .network, .serverRejected, .zoneNotFound,
+                 .userDeletedZone, .containerUnavailable:
                 throw failure
             case .unknownItem, .changeTokenExpired, .participantMayNeedVerification, .other:
                 continue
@@ -1007,6 +1367,7 @@ actor TravelShareEngine {
         case .quotaExceeded: return role == .owner ? .myQuotaExceeded : .ownerQuotaExceeded
         case .permissionFailure, .participantMayNeedVerification: return .permissionDenied
         case .zoneNotFound, .unknownItem: return .zoneMissing
+        case .userDeletedZone: return role == .owner ? .zoneDeletedByUser : .zoneMissing
         case .changeTokenExpired: return .unknown("change token expired")
         case .serverRejected(let detail): return .unknown(detail)
         case .containerUnavailable: return .unknown("travel container unavailable")

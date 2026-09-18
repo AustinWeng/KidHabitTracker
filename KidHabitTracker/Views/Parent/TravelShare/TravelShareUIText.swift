@@ -204,7 +204,9 @@ enum TravelShareIntro {
 // MARK: - 截圖鉤子（DEBUG）
 
 #if DEBUG
-/// `-screenshotTravelShare=waiting|syncing|error|intro`（配 -screenshotMode）：
+/// `-screenshotTravelShare=waiting|syncing|error|errorStore|errorDeletedZone|intro`（配 -screenshotMode）：
+/// errorStore／errorDeletedZone 是 WP3 的兩種停手說明（Travel.store 退到記憶體模式、使用者在
+/// 「設定」App 刪了 iCloud 資料）。
 /// simctl 能截圖不能點，直接把 TravelShareStatus.shared 撥到對應狀態，讓設定頁
 /// 「共享狀態」列、診斷卡與旅行頁狀態列有東西可拍。`intro` 由旅行頁自己讀
 /// （強制顯示首次啟用說明卡）。只改契約公開的欄位，合併後照樣可用。
@@ -222,7 +224,7 @@ enum TravelShareScreenshotHook {
         let status = TravelShareStatus.shared
         // 撥狀態的三種模式都代表「已啟用中」：順手把說明卡旗標設為已確認，不然全新安裝下
         // 設定頁「共享狀態」列與詳情頁會依決策 (a) 顯示「等待你確認共享說明」。
-        if ["waiting", "syncing", "error"].contains(mode) {
+        if ["waiting", "syncing", "error", "errorStore", "errorDeletedZone"].contains(mode) {
             TravelShareSettings.hasConfirmedIntro = true
         }
         switch mode {
@@ -242,6 +244,16 @@ enum TravelShareScreenshotHook {
             status.participantCount = 2
             status.lastSyncAt = Date().addingTimeInterval(-86_400)
             status.phase = .error(.ownerQuotaExceeded)
+        case "errorStore":
+            status.role = .owner
+            status.participantCount = 2
+            status.lastSyncAt = Date().addingTimeInterval(-86_400)
+            status.phase = .error(.travelStoreUnavailable)
+        case "errorDeletedZone":
+            status.role = .none
+            status.participantCount = 0
+            status.lastSyncAt = Date().addingTimeInterval(-86_400)
+            status.phase = .error(.zoneDeletedByUser)
         default:
             break
         }

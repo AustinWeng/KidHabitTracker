@@ -11,6 +11,11 @@ import SwiftData
 //
 // 鐵則：主 context 從頭到尾不碰 imageData；封面重算只讀 sortOrder／takenAt／id。
 // 刪掉旅程最後一個地點時旅程保留（時間軸卡顯示「還沒有地點」），不連帶刪旅行。
+//
+// WP3（同步安全稽核 travel A1(3)／A13）：使用者刪除存檔成功後，把刪掉的 id（旅程連同
+// 底下的地點與照片）記進本機刪除清單（TravelShareSettings.localDeletions）。家庭共享
+// 引擎只推清單裡的刪除——本機「少了東西」但不在清單裡，一律當成遺失、從雲端拉回來，
+// 不會再把 Travel.store 換成空檔之類的意外推成全家的刪除。刪旅行／地點／照片一律走這裡。
 
 @MainActor
 enum TravelPhotoRemoval {
@@ -51,6 +56,9 @@ enum TravelPhotoRemoval {
             context.rollback()
             throw error
         }
+        TravelShareSettings.recordLocalDeletions([
+            TravelShareDeletion(id: photoID.uuidString, recordType: TravelShareCodec.photoType),
+        ])
         evictThumbnails([key])
         TravelShareEngine.poke(.localChange)
         return key
@@ -74,8 +82,11 @@ enum TravelPhotoRemoval {
         var keys: [String] = []
         var victimPhotoIDsByTrip: [UUID: Set<UUID>] = [:]
         var trips: [UUID: TravelTrip] = [:]
+        var deletions: [TravelShareDeletion] = []
         for place in places {
             let photos = place.photos ?? []
+            deletions.append(TravelShareDeletion(id: place.id.uuidString, recordType: TravelShareCodec.placeType))
+            deletions += photos.map { TravelShareDeletion(id: $0.id.uuidString, recordType: TravelShareCodec.photoType) }
             keys += photos.map { TravelThumbnailCache.key(id: $0.id, updatedAt: $0.updatedAt, imageFetchedAt: $0.imageFetchedAt) }
             if let trip = place.trip {
                 trips[trip.id] = trip
@@ -110,9 +121,38 @@ enum TravelPhotoRemoval {
             context.rollback()
             throw error
         }
+        TravelShareSettings.recordLocalDeletions(deletions)
         evictThumbnails(keys)
         TravelShareEngine.poke(.localChange)
         return keys
+    }
+
+    /// 刪除一趟旅行（cascade 連帶刪地點與照片）。另一位家長已經在背景刪掉（主 context 的
+    /// 物件失效）→ 什麼都不做、回 false。存檔失敗 rollback 再丟出。
+    @discardableResult
+    static func removeTrip(id tripID: UUID, in context: ModelContext) throws -> Bool {
+        var descriptor = FetchDescriptor<TravelTrip>(predicate: #Predicate { $0.id == tripID })
+        descriptor.fetchLimit = 1
+        guard let trip = try context.fetch(descriptor).first else { return false }
+        // delete 之前收齊 id（此時關係陣列還完整）。
+        let places = trip.places ?? []
+        var deletions = [TravelShareDeletion(id: trip.id.uuidString, recordType: TravelShareCodec.tripType)]
+        for place in places {
+            deletions.append(TravelShareDeletion(id: place.id.uuidString, recordType: TravelShareCodec.placeType))
+            deletions += (place.photos ?? []).map {
+                TravelShareDeletion(id: $0.id.uuidString, recordType: TravelShareCodec.photoType)
+            }
+        }
+        context.delete(trip)
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+        TravelShareSettings.recordLocalDeletions(deletions)
+        TravelShareEngine.poke(.localChange)
+        return true
     }
 
     /// 主 context 用 id 重抓（fetchCount，不 fault 物件）：另一位家長刪掉、引擎在背景
