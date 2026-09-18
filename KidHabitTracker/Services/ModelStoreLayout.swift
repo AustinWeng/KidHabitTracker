@@ -16,8 +16,19 @@ import SwiftData
 //   而不是 `family` 關係。
 // * App、Preview、測試都從這裡拿 model 清單與 schema，避免三處各抄一份
 //   之後漏掉新 model。
-// * 1.15 主 store 殘留的 Travel 資料表由 Core Data 輕量遷移（移除 entity）
-//   處理；PR1 不搬遷資料（只有 TestFlight 有旅行資料）。
+// * Travel 三個 entity **仍在容器 model**（16 個 model 的聯集）裡，只是不屬於
+//   主 store 的 configuration。1.15 主 store 殘留的 ZTRAVELTRIP／ZTRAVELPLACE／
+//   ZTRAVELPHOTO 會被 Core Data **就地輕量遷移**（TravelTrip 拿掉 ZFAMILY 關係欄、
+//   加 ZFAMILYID；Family 拿掉 trips、加 4 個共享欄）並**保留舊列**——舊列對
+//   SwiftData 不可見（FetchDescriptor 只路由到 Travel store），externalStorage
+//   blob 也一起留在主 store（TravelStoreSplitTests 用 1.15 build 產生的真實
+//   store fixture 驗證）。PR1 不搬不刪（只有 TestFlight 有旅行資料）；搬遷 PR
+//   負責複製到 Travel store 後刪掉主 store 舊列（同時讓鏡射把私有庫的
+//   CD_TravelTrip／Place／Photo 紀錄清掉）。
+// * 單元測試只以 cloudKitDatabase .none 開舊 store；.automatic 只在模擬器以
+//   -forceCloudKitOnSimulator（無 iCloud 帳號）驗過容器初始化＋就地遷移正常。
+//   鏡射匯入遇到私有庫既有 CD_TravelTrip／Place／Photo 紀錄會不會反覆出錯，
+//   要 PR3 實機腳本（TRAVEL_SHARE_1.16_SPEC 五）才有證據。
 enum ModelStoreLayout {
 
     /// 主 store 的檔名（Application Support/KidHabitTracker.store）。
@@ -78,6 +89,13 @@ enum ModelStoreLayout {
         ModelConfiguration(travelStoreName, schema: travelSchema(), url: url, cloudKitDatabase: .none)
     }
 
+    /// App 工廠最後一道 fallback：Travel.store 檔開不起來（損毀／磁碟權限）時改用
+    /// 記憶體模式，讓家庭資料照常開、旅行資料本次啟動看不到也不保存（設定頁
+    /// 診斷卡會顯示原因）。不自動刪檔重建——那是使用者資料。
+    static func travelInMemoryConfiguration() -> ModelConfiguration {
+        ModelConfiguration(travelStoreName, schema: travelSchema(), isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+    }
+
     /// 開容器：容器 schema 是 16 個 model 的聯集，兩個 configuration 各管自己的子集。
     static func makeContainer(primary: ModelConfiguration, travel: ModelConfiguration) throws -> ModelContainer {
         try ModelContainer(for: fullSchema(), configurations: [primary, travel])
@@ -91,8 +109,16 @@ enum ModelStoreLayout {
 enum TravelStore {
 
     /// 把 `context` 裡所有 TravelTrip（cascade 到地點→照片）以及任何孤兒地點／
-    /// 孤兒照片一併 delete。不 save——與呼叫端的家庭刪除放在同一次 save，
-    /// 要嘛一起成功、要嘛 rollback 一起復原。主 context 從頭到尾不碰 imageData。
+    /// 孤兒照片一併 delete。不 save——盡量與呼叫端的家庭刪除放在同一次 save；
+    /// 但 Core Data 對多個 persistent store 是逐 store commit、**跨 store 不保證
+    /// 原子**：極端情況（主 store 已落盤、Travel store 寫入失敗）會留下「家庭沒了、
+    /// 旅行還在」，之後 onboarding 重建家庭時舊旅行會以 familyId 指向不存在家庭
+    /// 的形式重新出現在旅行頁。機率極低、1.15 的單 store cascade 沒有這個窗口——
+    /// 目前接受並記錄（呼叫端 catch 只回報不重試）。主 context 從頭到尾不碰 imageData。
+    ///
+    /// 只清 Travel store：從 1.15 升級的裝置在主 store 殘留的舊旅行列（含照片
+    /// blob）對 SwiftData 不可見、這裡刪不到，要等搬遷 PR 用 NSPersistentContainer
+    /// 直開或 sqlite DELETE 清（TRAVEL_SHARE_1.16_SPEC 四）。
     static func deleteAllTravelData(in context: ModelContext) throws {
         for trip in try context.fetch(FetchDescriptor<TravelTrip>()) {
             context.delete(trip)

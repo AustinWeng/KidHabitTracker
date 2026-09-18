@@ -88,7 +88,7 @@ struct TravelTripDetailView: View {
             // 1.16 PR1：旅行沒有 family 關係了，只帶 familyId（值拷貝）與小孩清單。
             TravelTripFormSheet(
                 familyId: trip.familyId ?? families.first?.id,
-                children: TravelTripFormSheet.children(from: allProfiles),
+                children: TravelTripFormSheet.children(from: families.first?.profiles ?? []),
                 trip: trip,
                 onSaved: {}
             )

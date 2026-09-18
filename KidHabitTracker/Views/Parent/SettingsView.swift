@@ -1001,7 +1001,10 @@ struct SettingsView: View {
     @ViewBuilder
     private var syncDiagnosticsCard: some View {
         let storeStatus = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitStatusKey)
+        // 1.16 PR1：CloudKit 初始化錯誤與本機（Travel.store）初始化錯誤分兩個 key
+        // （工廠保證同時只有一個有值），同一行「錯誤詳情」顯示；哪一種看狀態列。
         let initError = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitInitErrorKey)
+            ?? UserDefaults.standard.string(forKey: KidHabitTrackerApp.localStoreInitErrorKey)
         if lastSyncCheck != nil || syncDiagnostics != nil || storeStatus != nil || initError != nil {
             VStack(alignment: .leading, spacing: 8) {
                 if let lastSyncCheck {
@@ -1341,7 +1344,9 @@ struct SettingsView: View {
         for profile in allProfiles { modelContext.delete(profile) }
         do {
             // 1.16 PR1：旅行住獨立的 Travel store，刪家庭不會 cascade 到旅行——
-            // 明確整批刪除（旅行→地點→照片），與家庭刪除同一次 save。
+            // 明確整批刪除（旅行→地點→照片），盡量與家庭刪除同一次 save（跨
+            // store 不保證原子，見 TravelStore.deleteAllTravelData；1.15 升級裝置
+            // 在主 store 殘留的舊旅行列這裡刪不到，搬遷 PR 待辦）。
             try TravelStore.deleteAllTravelData(in: modelContext)
             try modelContext.save()
         } catch {

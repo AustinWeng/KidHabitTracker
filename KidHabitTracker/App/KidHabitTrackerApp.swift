@@ -70,6 +70,31 @@ struct KidHabitTrackerApp: App {
     static let cloudKitStatusKey = "ModelContainerCloudKitStatus"
     /// Human-readable error from the CloudKit-enabled init attempt, if any.
     static let cloudKitInitErrorKey = "ModelContainerCloudKitInitError"
+    /// 1.16 PR1：本機模式（primary .none＋Travel.store）也開不起來時的錯誤——
+    /// 通常是 Travel.store 損毀／權限。與 CloudKit 的錯分開記，診斷頁才不會把它
+    /// 歸因成 CloudKit 初始化失敗；工廠保證兩個 error key 同時只有一個有值。
+    static let localStoreInitErrorKey = "ModelContainerLocalStoreInitError"
+
+    /// `SwiftDataError.loadIssueModelContainer(_explanation: nil)` by itself
+    /// hides the underlying CoreData error. Use String(reflecting:) + NSError
+    /// bridging so the real message reaches the diagnostic UI.
+    private static func describeContainerError(_ error: Error) -> String {
+        let nsError = error as NSError
+        var details: [String] = []
+        details.append("localizedDescription: \(nsError.localizedDescription)")
+        if let failure = nsError.userInfo[NSLocalizedFailureReasonErrorKey] as? String {
+            details.append("failureReason: \(failure)")
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+            details.append("underlying: \(underlying.localizedDescription)")
+            if let ufr = underlying.userInfo[NSLocalizedFailureReasonErrorKey] as? String {
+                details.append("underlyingReason: \(ufr)")
+            }
+        }
+        details.append("raw: \(String(reflecting: error))")
+        details.append("userInfo: \(nsError.userInfo)")
+        return details.joined(separator: "\n")
+    }
 
     let container: ModelContainer = {
         // 1.16 PR1：容器 schema 是 16 個 model 的聯集，但拆成兩個 store——
@@ -114,39 +139,43 @@ struct KidHabitTrackerApp: App {
             )
             UserDefaults.standard.set(status, forKey: Self.cloudKitStatusKey)
             UserDefaults.standard.removeObject(forKey: Self.cloudKitInitErrorKey)
+            UserDefaults.standard.removeObject(forKey: Self.localStoreInitErrorKey)
             return container
         } catch {
-            // `SwiftDataError.loadIssueModelContainer(_explanation: nil)` by
-            // itself hides the underlying CoreData error. Use String(reflecting:)
-            // + NSError bridging so the real message reaches the diagnostic UI.
-            let nsError = error as NSError
-            var details: [String] = []
-            details.append("localizedDescription: \(nsError.localizedDescription)")
-            if let failure = nsError.userInfo[NSLocalizedFailureReasonErrorKey] as? String {
-                details.append("failureReason: \(failure)")
-            }
-            if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
-                details.append("underlying: \(underlying.localizedDescription)")
-                if let ufr = underlying.userInfo[NSLocalizedFailureReasonErrorKey] as? String {
-                    details.append("underlyingReason: \(ufr)")
-                }
-            }
-            details.append("raw: \(String(reflecting: error))")
-            details.append("userInfo: \(nsError.userInfo)")
-            let fullError = details.joined(separator: "\n")
+            let fullError = Self.describeContainerError(error)
             UserDefaults.standard.set(
                 String(localized: "CloudKit 初始化失敗，已切回本機模式"),
                 forKey: Self.cloudKitStatusKey
             )
             UserDefaults.standard.set(fullError, forKey: Self.cloudKitInitErrorKey)
+            UserDefaults.standard.removeObject(forKey: Self.localStoreInitErrorKey)
             print("⚠️ ModelContainer CloudKit init failed:\n\(fullError)")
         }
 
-        // Final fallback: same named config without CloudKit（Travel store 照帶）.
+        // Fallback 1: same named config without CloudKit（Travel store 照帶）.
         let local = ModelStoreLayout.primaryConfiguration(cloudKitDatabase: .none)
+        do {
+            return try ModelContainer(for: schema, configurations: [local, travel])
+        } catch {
+            // 本機模式也開不起來 → 上面那次失敗就不是 CloudKit 的錯（1.16 PR1 起
+            // 多了一個可失敗的檔案 Travel.store：損毀／磁碟權限）。錯誤改記到本機
+            // store 的 key、拿掉 CloudKit 的，診斷頁才不會歸因錯誤。
+            let fullError = Self.describeContainerError(error)
+            UserDefaults.standard.set(
+                String(localized: "旅行回憶資料庫開啟失敗，本次啟動的旅行資料不會保存"),
+                forKey: Self.cloudKitStatusKey
+            )
+            UserDefaults.standard.removeObject(forKey: Self.cloudKitInitErrorKey)
+            UserDefaults.standard.set(fullError, forKey: Self.localStoreInitErrorKey)
+            print("⚠️ ModelContainer local init failed (Travel.store?):\n\(fullError)")
+        }
+
+        // Fallback 2: Travel store 改記憶體模式——家庭資料照常開，旅行資料本次啟動
+        // 看不到也不保存（不自動刪檔重建，那是使用者資料）。連這樣都失敗＝主 store
+        // 本身損毀，與 1.15 的行為對等（crash）。TravelStoreSplitTests 驗這條路。
         return try! ModelContainer(
             for: schema,
-            configurations: [local, ModelStoreLayout.travelConfiguration()]
+            configurations: [local, ModelStoreLayout.travelInMemoryConfiguration()]
         )
     }()
 
@@ -434,7 +463,8 @@ struct ContentView: View {
         for profile in allProfiles { modelContext.delete(profile) }
         do {
             // 1.16 PR1：旅行住獨立的 Travel store，刪家庭不會 cascade 到旅行——
-            // 明確整批刪除，與家庭刪除同一次 save。
+            // 明確整批刪除，盡量與家庭刪除同一次 save（跨 store 不保證原子，
+            // 見 TravelStore.deleteAllTravelData）。
             try TravelStore.deleteAllTravelData(in: modelContext)
             try modelContext.save()
         } catch {

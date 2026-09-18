@@ -26,7 +26,7 @@ struct TravelTripFormSheet: View {
     /// 新旅行要掛的本機 Family.id（TravelTrip.familyId 值拷貝）。1.16 PR1 起旅行
     /// 住獨立的 Travel store、不再有 `family` 關係，所以這裡只拿 id、不拿 Family。
     let familyId: UUID?
-    /// 可勾選的小孩，呼叫端用 `children(from:)` 從 @Query 的 profiles 過濾＋排序
+    /// 可勾選的小孩，呼叫端用 `children(from:)` 從家庭的 profiles 過濾＋排序
     /// 後傳入（init 時就要知道，才能預設全選）。
     let children: [UserProfile]
     /// nil = 新增；非 nil = 把照片加進既有旅行（標題／日期／參加者預填且可改）。
@@ -121,8 +121,10 @@ struct TravelTripFormSheet: View {
 
     // MARK: 衍生值
 
-    /// 從 @Query 的全部 profiles 挑出小孩並固定排序（createdAt → id）；一台裝置
-    /// 只有一個家庭，不必再依家庭過濾。呼叫端在開 sheet 時算好傳進 init。
+    /// 從 profiles 挑出小孩並固定排序（createdAt → id）。呼叫端傳
+    /// `family.profiles`（與 ProfilePickerView 同一口徑：family == nil 的孤兒
+    /// profile——鏡射時序或 join rollback 殘骸——不會混進勾選清單），在開 sheet
+    /// 時算好傳進 init。
     static func children(from profiles: [UserProfile]) -> [UserProfile] {
         profiles
             .filter { $0.role == .child }

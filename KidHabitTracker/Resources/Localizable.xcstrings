@@ -10995,6 +10995,30 @@
         }
       }
     },
+    "旅行回憶資料庫開啟失敗，本次啟動的旅行資料不會保存": {
+      "comment": "ModelContainer 診斷——本機模式也開不起來（Travel.store 損毀／權限）時的狀態字；旅行 store 改記憶體模式（1.16 PR1）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel memories database failed to open — travel data won't be saved this session"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の思い出データベースを開けなかったため、今回の起動では旅行データは保存されません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行回憶資料庫開啟失敗，本次啟動的旅行資料不會保存"
+          }
+        }
+      }
+    },
     "旅行裡的地點、照片與回憶章會一起移除。": {
       "comment": "旅行回憶：旅程詳情刪除 confirmationDialog 訊息",
       "extractionState": "manual",

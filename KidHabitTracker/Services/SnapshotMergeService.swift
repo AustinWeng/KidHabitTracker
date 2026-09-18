@@ -558,13 +558,20 @@ struct SnapshotMergeService {
     /// 1. 一側沒有值 → 另一側贏；兩側都沒有 → 本機（皆 nil）。**遠端 nil 永遠
     ///    清不掉本機**：1.15 裝置 last-writer-wins 上傳時會剝掉這幾個 key。
     /// 2. `generation` 高者贏（owner 消失後 participant 接手寫 generation+1）；
-    ///    nil generation 視為 0（只有 URL 的舊列輸給任何有世代的值）。
+    ///    只有一側有 generation → 那一側贏（nil 輸給任何值，**包括 0**：引擎若從
+    ///    0 起算世代，只有 URL、沒世代的舊列不能靠時間戳贏過真正的 generation-0
+    ///    owner）；兩側都 nil 才往下比時間戳。
     /// 3. 同 generation → `updatedAt` **較早**者贏（先建好 share 的人是 owner，
     ///    後到者刪掉自己的 zone 改走 participant）；nil 視為最晚。
-    /// 4. 同 generation、同時間戳但內容不同 → URL 字串較小者贏（兩台裝置各自
-    ///    算都得到同一個答案，不會互推無限循環）；完全相同 → 本機。
+    /// 4. 同 generation、同時間戳但內容不同 → 對 (URL, ownerRecordName) 做字典序
+    ///    全序比較、較小者贏（兩台裝置各自算都得到同一個答案，不會互推無限循環；
+    ///    只比 URL 的話「同 URL 不同 owner」兩邊都判本機贏，公有庫的 owner 欄位
+    ///    會每輪翻轉）；完全相同 → 本機。
     ///
     /// 回傳 `localWins` 讓呼叫端決定要不要推回（本機贏且與遠端不同才推）。
+    /// 注意：目前 CloudKitSyncService.performSync 每輪都無條件上傳 merged 快照，
+    /// 「remote nil 不清本機」實際靠的是每輪必傳；hasLocalOnly 只是為將來改成
+    /// 「只在有差異時上傳」預留，不是現在的機制。
     static func arbitrateTravelShare(
         local: TravelShareClaim, remote: TravelShareClaim
     ) -> (winner: TravelShareClaim, localWins: Bool) {
@@ -574,10 +581,12 @@ struct SnapshotMergeService {
         case (true, false):  return (local, true)
         case (true, true):   break
         }
-        let lGen = local.generation ?? 0
-        let rGen = remote.generation ?? 0
-        if rGen != lGen {
-            return rGen > lGen ? (remote, false) : (local, true)
+        switch (local.generation, remote.generation) {
+        case (nil, .some):   return (remote, false)
+        case (.some, nil):   return (local, true)
+        case let (.some(l), .some(r)) where l != r:
+            return r > l ? (remote, false) : (local, true)
+        default:             break   // 兩側皆 nil、或同世代 → 比時間戳
         }
         let lAt = local.updatedAt ?? .distantFuture
         let rAt = remote.updatedAt ?? .distantFuture
@@ -585,9 +594,9 @@ struct SnapshotMergeService {
             return rAt < lAt ? (remote, false) : (local, true)
         }
         if local == remote { return (local, true) }
-        let lURL = local.url ?? ""
-        let rURL = remote.url ?? ""
-        return rURL < lURL ? (remote, false) : (local, true)
+        let lKey = (local.url ?? "", local.ownerRecordName ?? "")
+        let rKey = (remote.url ?? "", remote.ownerRecordName ?? "")
+        return rKey < lKey ? (remote, false) : (local, true)
     }
 
     // MARK: Child sub-merge

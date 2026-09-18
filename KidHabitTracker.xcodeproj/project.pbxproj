@@ -143,6 +143,7 @@
 		EA8B75262B6EEE78E30230AA /* Reward.swift in Sources */ = {isa = PBXBuildFile; fileRef = 265F6D3F8C32DC6AA97AC30E /* Reward.swift */; };
 		EB77ADC0472D72C6B1B53A5B /* CelebrationEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E8BF394307DB857E4F918D /* CelebrationEffects.swift */; };
 		ECCD7C8CCD7F0E888766A153 /* SnapshotMergeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1375B7740BF250140E62E165 /* SnapshotMergeService.swift */; };
+		ECD53CE440AB8EB715B6B1FE /* KidHabitTracker-1.15.store in Resources */ = {isa = PBXBuildFile; fileRef = C4617A9F30C508BD2AD8754D /* KidHabitTracker-1.15.store */; };
 		F07FB3E2F9D34B13CFCE48EA /* GrowthStandardsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D066EEE35878F1E5B97A7DFC /* GrowthStandardsTests.swift */; };
 		F185C1630F7DA084DBDC2946 /* WeekdayPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97EFB139FFB0C760024C7C2B /* WeekdayPickerView.swift */; };
 		F19462AC1D54ADA9C3710043 /* TravelMiniMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1281C2D3EECA9FE47EF0446B /* TravelMiniMapView.swift */; };
@@ -289,6 +290,7 @@
 		C1B329FE1D00547626FB793B /* WigglyText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WigglyText.swift; sourceTree = "<group>"; };
 		C3D9EBC08817C55B7847EE80 /* ParentDoodleComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParentDoodleComponents.swift; sourceTree = "<group>"; };
 		C4158BF10B921A029959066D /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
+		C4617A9F30C508BD2AD8754D /* KidHabitTracker-1.15.store */ = {isa = PBXFileReference; path = "KidHabitTracker-1.15.store"; sourceTree = "<group>"; };
 		C7706999C35ECA528D0F4097 /* AgreementNoticeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgreementNoticeView.swift; sourceTree = "<group>"; };
 		C9A83C12745764743C26C519 /* DataSeeder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DataSeeder.swift; sourceTree = "<group>"; };
 		CB8720505CCB5B0F14821321 /* Gaegu-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Gaegu-Bold.ttf"; sourceTree = "<group>"; };
@@ -386,6 +388,7 @@
 				56758E552EEBA51AF22B3B41 /* TravelStoreSplitTests.swift */,
 				EF19515343E0107BC5EA4219 /* TravelThumbnailCacheTests.swift */,
 				F0D44B3950E5F7644B41BDE8 /* TravelTripSaverTests.swift */,
+				7EC5446789DA55F41058F14D /* Fixtures */,
 			);
 			path = KidHabitTrackerTests;
 			sourceTree = "<group>";
@@ -463,6 +466,14 @@
 				3F0BFFE34A8DF17152F48DB3 /* ZenMaruGothic-Medium.ttf */,
 			);
 			path = Fonts;
+			sourceTree = "<group>";
+		};
+		7EC5446789DA55F41058F14D /* Fixtures */ = {
+			isa = PBXGroup;
+			children = (
+				C4617A9F30C508BD2AD8754D /* KidHabitTracker-1.15.store */,
+			);
+			path = Fixtures;
 			sourceTree = "<group>";
 		};
 		AF80A03B29AC5DC287596121 /* Resources */ = {
@@ -637,6 +648,7 @@
 			buildConfigurationList = 1A4A6083F549DCC55C7F8C5F /* Build configuration list for PBXNativeTarget "KidHabitTrackerTests" */;
 			buildPhases = (
 				ABB17A592A7E5D22CBBC3A63 /* Sources */,
+				CE4AF42E5F17DCF2942A04D8 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -710,6 +722,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		CE4AF42E5F17DCF2942A04D8 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				ECD53CE440AB8EB715B6B1FE /* KidHabitTracker-1.15.store in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		FE77A67F36DCEBAB2F6D4115 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;

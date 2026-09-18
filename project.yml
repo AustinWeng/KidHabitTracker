@@ -106,6 +106,13 @@ targets:
     platform: iOS
     sources:
       - path: KidHabitTrackerTests
+        excludes:
+          - "Fixtures/**"
+      # 1.16 PR1：1.15.0 (2) build 產生的真實 KidHabitTracker.store（含 1.15 schema
+      # 的旅行表與 ANSCK* 鏡射 metadata 表），TravelStoreSplitTests 的升級 fixture。
+      # 當資源複製進測試 bundle，不是原始碼。
+      - path: KidHabitTrackerTests/Fixtures
+        buildPhase: resources
     dependencies:
       - target: KidHabitTracker
     settings:

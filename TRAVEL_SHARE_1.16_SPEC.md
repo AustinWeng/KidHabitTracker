@@ -8,7 +8,7 @@
 | # | 決策 | 理由 |
 |---|---|---|
 | 1 | **第二個 iCloud 容器** `iCloud.com.austinweng.KidHabitTracker.travel` 專放共享區域 | Apple《Mirroring a Core Data store with CloudKit》明言已用鏡射（SwiftData 底層）的 app 不應在同一容器混用自訂 zone；新容器無既有資料、零搬遷。代價：Developer Portal 建容器＋entitlement 加一個 ID＋該容器獨立部署 Production schema。 |
-| 2 | **旅行三個 model 搬出 SwiftData 私有庫鏡射**（獨立 `ModelConfiguration("Travel", cloudKitDatabase: .none)`），共享區域是唯一雲端路徑 | 避免三份儲存（owner 鏡射、共享 zone、participant 鏡射）與同 Apple ID 多裝置的重複資料；owner 自己的其他裝置也從私有庫的同一個 zone 拉。1.15 尚未上 App Store，沒有公開使用者要遷移；TestFlight 資料以一次性搬遷處理。`TravelTrip.family` 關係改為 `familyCode: String`（跨 configuration 不能有關係）。 |
+| 2 | **旅行三個 model 搬出 SwiftData 私有庫鏡射**（獨立 `ModelConfiguration("Travel", cloudKitDatabase: .none)`），共享區域是唯一雲端路徑 | 避免三份儲存（owner 鏡射、共享 zone、participant 鏡射）與同 Apple ID 多裝置的重複資料；owner 自己的其他裝置也從私有庫的同一個 zone 拉。1.15 尚未上 App Store，沒有公開使用者要遷移；TestFlight 資料以一次性搬遷處理。`TravelTrip.family` 關係改為 `familyId: UUID?`（本機 Family.id 的值拷貝、可 nil；跨 configuration 不能有關係）。CKRecord 上仍以 familyCode 分 zone，與本機 familyId 無關（PR2 的 Codec 用 Family.code 對映，不是 TravelTrip 的欄位）。 |
 | 3 | **zone-wide CKShare，`publicPermission = .readWrite`，分享 URL 放進家庭快照（v4 optional 欄位）與 Family model** | 信任模型與家庭代碼完全一致：拿得到代碼的人本來就拿得到全家資料。比判官的「userRecordID 自報＋owner 自動加參與者」少一個未驗證的 API（`shareParticipant(forUserRecordID:)`）與一整輪 owner 端自動化，接受流程仍全自動。開發者透過 Console 能讀到 URL 但**承諾不存取**（隱私文案用「我們不會存取」）。 |
 | 4 | **Owner ＝ 第一台「登入 iCloud、有家庭代碼、跑 1.16」的裝置**，用快照 conditional save 選舉；`travelShareGeneration` 高者贏、同代較早者贏、nil 輸給任何值；owner 消失（zone 被刪→`unknownItem`）時 participant 接手 generation+1 | 對應缺漏審查第 1 條；不做 owner 轉移 UI（CloudKit 無此 API）。 |
 | 5 | **內容欄位走 `encryptedValues`**（title／note／quote／firstTags／地名／行政區／經緯度／takenAt）；Reference、CKAsset、時間戳、sortOrder、schemaVersion 明文 | Console 讀不到內容；型別一次定對（Production 不能改）。 |
@@ -23,7 +23,7 @@
 ```
 本機（每台裝置）
   SwiftData 主 store（鏡射 .automatic）：Family／UserProfile／Task…／Diary（不變）
-  SwiftData Travel store（.none）：TravelTrip／TravelPlace／TravelPhoto（familyCode 取代 family 關係）
+  SwiftData Travel store（.none）：TravelTrip／TravelPlace／TravelPhoto（`familyId: UUID?` 取代 family 關係；CKRecord 的 familyCode 由 Codec 從 Family 取）
   Engine state（Application Support/TravelShare/<code>.json）：role、zoneID(含 ownerName)、dbChangeToken、zoneChangeToken、pushedStamps[id: updatedAt]、pendingDeletes、lastRunAt
 
 雲端（容器 …KidHabitTracker.travel）
@@ -49,13 +49,23 @@
 
 ## 四、實作切分（PR 順序）
 
-- PR 1（對 1.15 無感）：Family／快照 4 個 optional 欄位＋SnapshotMerge 仲裁（generation）＋單元測試；TravelTrip.family → familyCode 與獨立 configuration＋一次性搬遷＋測試。
-- PR 2：TravelShareEngine（actor）＋Codec（純函數，CKRecord 離線可測）＋state 檔＋錯誤對照表＋設定頁開關與診斷＋旅行頁狀態列＋三語。
+- PR 1（對 1.15 無感，已完成）：Family／快照 4 個 optional 欄位＋SnapshotMerge 仲裁（generation）＋單元測試；TravelTrip.family → `familyId: UUID?` 與獨立 configuration（ModelStoreLayout）＋測試。**不含搬遷**：1.15 主 store 的舊旅行列會被 Core Data 就地輕量遷移（TravelTrip 換 ZFAMILYID 欄、Family 加 4 欄）後**保留**，對 app 不可見；TravelStoreSplitTests 以 1.15.0 (2) build 產生的真實 store fixture（含 ANSCK* 鏡射表）驗證開啟不炸。模擬器與單元測試只覆蓋主 store 以 `.none` 開啟；`.automatic` 見 PR3 升級腳本。
+- 搬遷 PR（PR2 之後、PR3 之前；TestFlight 唯一有資料的裝置是 Austin 的）：
+  1. 首次啟動把主 store 內的 Travel 列複製到 Travel store（SwiftData 看不到主 store 的舊列——要用 NSPersistentContainer 直開主 store 或 sqlite 讀）。
+  2. 複製完**刪掉主 store 的舊列**（含 externalStorage 照片 blob），讓鏡射同步刪掉私有庫的 CD_TravelTrip／CD_TravelPlace／CD_TravelPhoto 紀錄。在這之前，1.15 升級裝置的「刪除所有資料」刪不到主 store 殘留的旅行列與照片 blob（TravelStore.deleteAllTravelData 只路由到 Travel store）——這是 1.15→1.16 升級後「刪除所有資料」承諾的實質退步，只影響 TestFlight 裝置；替代做法是升級腳本先「刪除所有資料」再裝 1.16。
+  3. 跨 store 的刪除不保證原子（Core Data 逐 store commit）：極端情況「家庭沒了、旅行還在」目前接受並記錄（TravelStore.deleteAllTravelData 註解），搬遷 PR 順手評估要不要在 deleteLocalData 的 catch 補一次 Travel 清除重試。
+- PR 2：TravelShareEngine（actor）＋Codec（純函數，CKRecord 離線可測）＋state 檔＋錯誤對照表＋設定頁開關與診斷＋旅行頁狀態列＋三語。**要決定**：檔案匯入（SettingsView.applyImport）與加入代碼共用 mergeRemote，1.16 起會把匯入檔內的 travelShareURL／owner／generation 依仲裁合併進本機 Family——PR2 上線後「匯入別人家的 JSON」會讓本機去 accept 別家的 CKShare；信任模型（拿到代碼＝拿到全家資料）是否也涵蓋匯出檔？若否，匯入路徑在 merge 前把快照的 4 個 travelShare 欄位剝成 nil。
 - PR 3：Production schema（travel 容器：三個 record type 含 encrypted 欄位；主容器 CD_Family 新欄位）→ 兩台實機腳本 → TestFlight。
 
 ## 五、實機驗證腳本（兩支不同 Apple ID 的手機，摘自缺漏審查）
 
 owner 選舉（同時首開只留一個 zone）／participant 自動接受／照片分批補抓中途殺 App 續傳／同時編輯不同欄位／刪除永遠贏＋封面重算／encryptedValues 在 Console 不可讀／owner 刪除所有資料／配額不足文案／owner 消失接手／換家庭代碼／開關／行動網路政策／版本閘門／TestFlight＋Production 重跑核心項／300 張效能與記憶體。
+
+### 1.15 → 1.16 升級腳本（PR3 上 TestFlight 前必跑；PR1 的模擬器驗證只覆蓋主 store `.none`）
+
+1. **鏡射 store 升級**：Austin 的實機（1.15 build、有旅行資料、同 Apple ID）**覆蓋安裝** 1.16 build → 正常啟動；設定頁「同步診斷卡」的本機儲存狀態為已啟用、**沒有「錯誤詳情」**（cloudKitInitErrorKey／localStoreInitErrorKey 都空）；家庭／小孩／任務／日記完好；旅行頁為空（PR1 不搬遷，搬遷 PR 之後應看到舊旅行）。真機主 store 是 NSPersistentCloudKitContainer `.automatic` 建的（persistent history＋CloudKit metadata 表、CD_TravelTrip／Place／Photo 已鏡射到私有庫），1.16 以 `.automatic` 開同一 store 但 configuration 少 3 個 entity、容器內混一個 `.none` 的 Travel store——PR1 只在 iPhone 17 模擬器以 `-forceCloudKitOnSimulator`（`.automatic`、無 iCloud 帳號）覆蓋安裝驗過容器初始化＋就地遷移正常（狀態「CloudKit 已啟用 (.automatic)」、無 init error、4／8／11 筆舊列保留、Travel.store 建立）；帳號存在時的鏡射行為零證據，只能實機驗。
+2. **鏡射匯入不卡死**：同一台以 Xcode 加啟動參數 `-com.apple.CoreData.CloudKitDebug 1` 跑 1.16，看 import 遇到私有庫既有的 CD_TravelTrip／CD_TravelPlace／CD_TravelPhoto 紀錄時是否反覆報「entity not in store」之類錯誤並重試（不會 crash，但可能讓私有庫鏡射卡住）。若有，搬遷 PR 要明確處理：搬完後刪主 store 舊列，讓鏡射同步刪雲端紀錄；並確認 Console 私有庫的三種 record type 最後被清掉。
+3. **升級後照常寫入**：新增一趟旅行 → Travel.store 有列、主 store 沒有新列；改一個家庭設定 → 私有庫鏡射仍在同步（第二台同 Apple ID 裝置看得到）。
 
 ## 六、需要 Austin 的事
 

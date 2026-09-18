@@ -10,6 +10,7 @@
 
 - 功能：家長總覽新增「旅行回憶」入口卡＋獨立頁（地圖／時間軸／旅程詳情／地點卡／新增旅行／手動選地點）。設計稿：Claude Design 畫布 https://claude.ai/artifact/VZCCZ4JRcggJteUKFPGEsw。
 - 資料：三個新 model **TravelTrip／TravelPlace／TravelPhoto**（Family.trips 關係），只走本機＋自己 iCloud 私有庫鏡像，**不進家庭共享快照**（同 DiaryEntry 鐵則，SnapshotSchema 未動、版本仍 v4）。
+  - **1.16 PR1 起改為獨立 Travel store**（`ModelConfiguration("Travel", cloudKitDatabase: .none)`，ModelStoreLayout）：Family.trips 關係移除、TravelTrip 改存 `familyId: UUID?`，不再走私有庫鏡像（1.16 的雲端路徑是 CKShare 共享區域，TRAVEL_SHARE_1.16_SPEC）；Family／快照多 4 個 optional 共享欄位（版本仍 v4）。1.15 主 store 的舊旅行列就地遷移後保留、對 app 不可見，搬遷 PR 處理；上 TestFlight 前的實機升級腳本見 spec 五。
 - 隱私：不需要相簿或定位權限（PhotosPicker 回傳原檔含 EXIF GPS，壓縮前讀取，壓縮後照片本身不含位置）；座標只存私有庫 → App Privacy 維持「不收集資料」，PrivacyInfo.xcprivacy 不需新增。
 
 ### 送審 checklist
