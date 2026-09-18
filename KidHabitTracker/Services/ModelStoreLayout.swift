@@ -22,9 +22,8 @@ import SwiftData
 //   加 ZFAMILYID；Family 拿掉 trips、加 4 個共享欄）並**保留舊列**——舊列對
 //   SwiftData 不可見（FetchDescriptor 只路由到 Travel store），externalStorage
 //   blob 也一起留在主 store（TravelStoreSplitTests 用 1.15 build 產生的真實
-//   store fixture 驗證）。PR1 不搬不刪（只有 TestFlight 有旅行資料）；搬遷 PR
-//   負責複製到 Travel store 後刪掉主 store 舊列（同時讓鏡射把私有庫的
-//   CD_TravelTrip／Place／Photo 紀錄清掉）。
+//   store fixture 驗證）。版圖本身不搬不刪；App 啟動時 LegacyTravelMigration
+//   把這些列讀進 Travel store、再刪掉主 store 舊列（設計與 crash-safe 順序見該檔）。
 // * 單元測試只以 cloudKitDatabase .none 開舊 store；.automatic 只在模擬器以
 //   -forceCloudKitOnSimulator（無 iCloud 帳號）驗過容器初始化＋就地遷移正常。
 //   鏡射匯入遇到私有庫既有 CD_TravelTrip／Place／Photo 紀錄會不會反覆出錯，
@@ -117,8 +116,9 @@ enum TravelStore {
     /// 目前接受並記錄（呼叫端 catch 只回報不重試）。主 context 從頭到尾不碰 imageData。
     ///
     /// 只清 Travel store：從 1.15 升級的裝置在主 store 殘留的舊旅行列（含照片
-    /// blob）對 SwiftData 不可見、這裡刪不到，要等搬遷 PR 用 NSPersistentContainer
-    /// 直開或 sqlite DELETE 清（TRAVEL_SHARE_1.16_SPEC 四）。
+    /// blob）對 SwiftData 不可見、這裡刪不到——它們由 App 首次啟動的
+    /// LegacyTravelMigration 搬進 Travel store 後就地刪除（同一個函式也在暫時容器
+    /// 的 context 上跑，所以這裡不能假設 context 只路由到 Travel store）。
     static func deleteAllTravelData(in context: ModelContext) throws {
         for trip in try context.fetch(FetchDescriptor<TravelTrip>()) {
             context.delete(trip)

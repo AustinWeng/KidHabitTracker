@@ -1593,7 +1593,7 @@ struct SettingsView: View {
             // 1.16 PR1：旅行住獨立的 Travel store，刪家庭不會 cascade 到旅行——
             // 明確整批刪除（旅行→地點→照片），盡量與家庭刪除同一次 save（跨
             // store 不保證原子，見 TravelStore.deleteAllTravelData；1.15 升級裝置
-            // 在主 store 殘留的舊旅行列這裡刪不到，搬遷 PR 待辦）。
+            // 在主 store 殘留的舊旅行列已由首次啟動的 LegacyTravelMigration 清掉）。
             try TravelStore.deleteAllTravelData(in: modelContext)
             try modelContext.save()
         } catch {

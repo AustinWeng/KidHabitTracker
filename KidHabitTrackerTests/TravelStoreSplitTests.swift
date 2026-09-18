@@ -1,6 +1,5 @@
 import XCTest
 import SwiftData
-import SQLite3
 @testable import KidHabitTracker
 
 /// 1.16 PR1：旅行三個 model 搬到獨立的 Travel store（ModelStoreLayout）。
@@ -8,8 +7,9 @@ import SQLite3
 /// 1. 雙 configuration 容器開得起來，家庭資料落在主 store、旅行資料落在
 ///    Travel store（直接看兩個 SQLite 檔的資料表），且 mainContext 讀得到兩邊。
 /// 2. 1.15 的單一 store（主 store 檔裡有 ZTRAVELTRIP 等資料表與列）用新的
-///    雙 configuration 開啟不會炸：家庭資料完好、Travel store 從零開始（PR1
-///    不搬遷），之後照常寫入。兩題：
+///    雙 configuration 開啟不會炸：家庭資料完好、Travel store 從零開始（版圖本身
+///    不搬遷——搬遷是 App 啟動時 LegacyTravelMigration 另外做的，見
+///    LegacyTravelMigrationTests），之後照常寫入。兩題：
 ///    2a 用新版 schema 合成的單一 store——只覆蓋「configuration 成員變動」；
 ///    2b **1.15.0 (2) build 真的產生的 KidHabitTracker.store fixture**（1.15 的
 ///       entity 版本：TravelTrip 有 family 關係、Family 有 trips 與沒有 4 個共享欄，
@@ -110,78 +110,23 @@ final class TravelStoreSplitTests: XCTestCase {
         return (family.id, trip.id)
     }
 
-    // MARK: SQLite 直讀（不經 SwiftData，確認資料真的落在哪個檔）
+    // MARK: SQLite 直讀（不經 SwiftData，確認資料真的落在哪個檔；實作在 SQLiteTestInspector，
+    // 與 LegacyTravelMigrationTests 共用）
 
-    private struct SQLiteReadError: Error, CustomStringConvertible {
-        let stage: String
-        let code: Int32
-        let file: String
-        var description: String { "SQLite \(stage) 失敗 code=\(code)：\(file)" }
-    }
-
-    /// 執行單欄查詢、回傳每列第一欄的字串。Core Data 的連線可能還在關閉／
-    /// checkpoint（WAL 上鎖），所以 open 與 prepare 遇到 BUSY／LOCKED 都會短暫
-    /// 重試，並設 busy timeout——這是測試輔助的穩定性，不是被測邏輯。
     private func firstColumn(_ sql: String, in url: URL) throws -> [String] {
-        var db: OpaquePointer?
-        var openCode: Int32 = SQLITE_OK
-        for _ in 0..<40 {
-            openCode = sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil)
-            if openCode == SQLITE_OK, db != nil { break }
-            if db != nil { sqlite3_close(db); db = nil }
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        guard openCode == SQLITE_OK, let db else {
-            throw SQLiteReadError(stage: "open", code: openCode, file: url.lastPathComponent)
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 3_000)
-
-        var stmt: OpaquePointer?
-        var prepareCode: Int32 = SQLITE_OK
-        for _ in 0..<40 {
-            prepareCode = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
-            if prepareCode == SQLITE_OK { break }
-            if stmt != nil { sqlite3_finalize(stmt); stmt = nil }
-            guard prepareCode == SQLITE_BUSY || prepareCode == SQLITE_LOCKED else { break }
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        guard prepareCode == SQLITE_OK, let stmt else {
-            throw SQLiteReadError(stage: "prepare(\(sql))", code: prepareCode, file: url.lastPathComponent)
-        }
-        defer { sqlite3_finalize(stmt) }
-
-        var values: [String] = []
-        while true {
-            let step = sqlite3_step(stmt)
-            if step == SQLITE_ROW {
-                if let cString = sqlite3_column_text(stmt, 0) {
-                    values.append(String(cString: cString))
-                }
-                continue
-            }
-            guard step == SQLITE_DONE else {
-                throw SQLiteReadError(stage: "step(\(sql))", code: step, file: url.lastPathComponent)
-            }
-            break
-        }
-        return values
+        try SQLiteTestInspector.firstColumn(sql, in: url)
     }
 
-    /// 資料表名稱集合。
     private func tableNames(in url: URL) throws -> Set<String> {
-        Set(try firstColumn("SELECT name FROM sqlite_master WHERE type = 'table'", in: url))
+        try SQLiteTestInspector.tableNames(in: url)
     }
 
-    /// 資料表列數（表不存在回 nil）。
     private func rowCount(_ table: String, in url: URL) throws -> Int? {
-        guard try tableNames(in: url).contains(table) else { return nil }
-        return try firstColumn("SELECT count(*) FROM \(table)", in: url).first.flatMap(Int.init)
+        try SQLiteTestInspector.rowCount(table, in: url)
     }
 
-    /// 資料表欄位名稱集合。
     private func columnNames(_ table: String, in url: URL) throws -> Set<String> {
-        Set(try firstColumn("SELECT name FROM pragma_table_info('\(table)')", in: url))
+        try SQLiteTestInspector.columnNames(table, in: url)
     }
 
     private static let travelTables: Set<String> = ["ZTRAVELTRIP", "ZTRAVELPLACE", "ZTRAVELPHOTO"]
@@ -296,7 +241,7 @@ final class TravelStoreSplitTests: XCTestCase {
         XCTAssertEqual(families.first?.name, "測試家庭")
         XCTAssertEqual(try context.fetch(FetchDescriptor<UserProfile>()).count, 2)
 
-        // PR1 不搬遷：Travel store 從零開始（舊旅行不會出現在 @Query）
+        // 版圖本身不搬遷：Travel store 從零開始（舊旅行不會出現在 @Query）
         XCTAssertEqual(try context.fetch(FetchDescriptor<TravelTrip>()).count, 0)
         XCTAssertEqual(try context.fetch(FetchDescriptor<TravelPlace>()).count, 0)
         XCTAssertEqual(try context.fetch(FetchDescriptor<TravelPhoto>()).count, 0)
@@ -310,9 +255,8 @@ final class TravelStoreSplitTests: XCTestCase {
         XCTAssertEqual(try rowCount("ZTRAVELTRIP", in: travelURL), 1)
         XCTAssertEqual(try rowCount("ZFAMILY", in: primaryURL), 1)
         // 主 store 裡的舊旅行列原封不動——沒有被新旅行覆蓋，也沒有被遷移吃掉。
-        // 這是 PR1「不搬、不刪」的現況而不是設計：app 看不到它、「刪除所有資料」
-        // 也刪不到它（TravelStore.deleteAllTravelData 只路由到 Travel store），
-        // 搬遷 PR 的待辦是複製到 Travel store 後把主 store 舊列（含照片 blob）清掉。
+        // 版圖只負責開得起來；把這些列搬進 Travel store 再刪掉的是 App 啟動時的
+        // LegacyTravelMigration（LegacyTravelMigrationTests 用同一個 fixture 驗整段）。
         XCTAssertEqual(try rowCount("ZTRAVELTRIP", in: primaryURL), 1)
         XCTAssertEqual(try rowCount("ZTRAVELPHOTO", in: primaryURL), 2)
     }
@@ -357,14 +301,14 @@ final class TravelStoreSplitTests: XCTestCase {
         XCTAssertEqual(try context.fetch(FetchDescriptor<UserProfile>()).count, expected.profiles)
         XCTAssertEqual(families.first?.profiles?.count, expected.profiles)
 
-        // PR1 不搬遷：舊旅行對 SwiftData 不可見，Travel store 從零開始
+        // 版圖本身不搬遷：舊旅行對 SwiftData 不可見，Travel store 從零開始
         XCTAssertEqual(try context.fetch(FetchDescriptor<TravelTrip>()).count, 0)
         XCTAssertEqual(try context.fetch(FetchDescriptor<TravelPlace>()).count, 0)
         XCTAssertEqual(try context.fetch(FetchDescriptor<TravelPhoto>()).count, 0)
         XCTAssertTrue(FileManager.default.fileExists(atPath: travelURL.path))
 
         // 主 store 被就地輕量遷移：TravelTrip 換欄（ZFAMILY → ZFAMILYID）、Family 加
-        // 4 欄，舊旅行列與照片列全部保留（搬遷 PR 之前它們就留在這裡）
+        // 4 欄，舊旅行列與照片列全部保留（LegacyTravelMigration 之後才搬走）
         let tripColumnsAfter = try columnNames("ZTRAVELTRIP", in: primaryURL)
         XCTAssertTrue(tripColumnsAfter.contains("ZFAMILYID"), "TravelTrip 應遷移出 familyId 欄")
         XCTAssertFalse(tripColumnsAfter.contains("ZFAMILY"), "TravelTrip 的 family 關係欄應被移除")

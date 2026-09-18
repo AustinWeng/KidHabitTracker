@@ -50,10 +50,13 @@
 ## 四、實作切分（PR 順序）
 
 - PR 1（對 1.15 無感，已完成）：Family／快照 4 個 optional 欄位＋SnapshotMerge 仲裁（generation）＋單元測試；TravelTrip.family → `familyId: UUID?` 與獨立 configuration（ModelStoreLayout）＋測試。**不含搬遷**：1.15 主 store 的舊旅行列會被 Core Data 就地輕量遷移（TravelTrip 換 ZFAMILYID 欄、Family 加 4 欄）後**保留**，對 app 不可見；TravelStoreSplitTests 以 1.15.0 (2) build 產生的真實 store fixture（含 ANSCK* 鏡射表）驗證開啟不炸。模擬器與單元測試只覆蓋主 store 以 `.none` 開啟；`.automatic` 見 PR3 升級腳本。
-- 搬遷 PR（PR2 之後、PR3 之前；TestFlight 唯一有資料的裝置是 Austin 的）：
-  1. 首次啟動把主 store 內的 Travel 列複製到 Travel store（SwiftData 看不到主 store 的舊列——要用 NSPersistentContainer 直開主 store 或 sqlite 讀）。
-  2. 複製完**刪掉主 store 的舊列**（含 externalStorage 照片 blob），讓鏡射同步刪掉私有庫的 CD_TravelTrip／CD_TravelPlace／CD_TravelPhoto 紀錄。在這之前，1.15 升級裝置的「刪除所有資料」刪不到主 store 殘留的旅行列與照片 blob（TravelStore.deleteAllTravelData 只路由到 Travel store）——這是 1.15→1.16 升級後「刪除所有資料」承諾的實質退步，只影響 TestFlight 裝置；替代做法是升級腳本先「刪除所有資料」再裝 1.16。
-  3. 跨 store 的刪除不保證原子（Core Data 逐 store commit）：極端情況「家庭沒了、旅行還在」目前接受並記錄（TravelStore.deleteAllTravelData 註解），搬遷 PR 順手評估要不要在 deleteLocalData 的 catch 補一次 Travel 清除重試。
+- 搬遷 PR（**已完成**，2026-09-18；PR2 之後、PR3 之前；TestFlight 唯一有資料的裝置是 Austin 的）：`Services/LegacyTravelMigration.swift`＋`LegacyTravelMigrationTests`（7 題：真實 1.15 fixture 整段搬遷、> 1 MB externalStorage 照片、冪等、插入後刪除前 crash、ledger 防復活、無殘留零成本、搬遷後「刪除所有資料」清空）。
+  1. **偵測**：App 容器工廠在建正式容器**之前**用 sqlite 查主 store 三張旅行表有沒有列（READWRITE 連線、只跑 SELECT——READONLY 在 -wal／-shm 不存在時第一句查詢就 CANTOPEN，模擬器與 CLI 都實測過）。App Store 使用者永遠是 0 列、不開任何容器。
+  2. **讀取**：有殘留才開暫時 ModelContainer（16 個 model、單一 configuration `LegacyTravelMigrationSource`、.none）直開主 store：Core Data 就地輕量遷移（family 關係 → familyId、Photo 加 imageFetchedAt），讀成 Sendable DTO（含照片 bytes，externalStorage 由 Core Data 透明處理）後釋放容器；正式容器接著照常開（同檔不再遷移）。
+  3. **寫入**：ContentView 首次出現的背景 Task（引擎 configure 之前）由 @ModelActor 插進 Travel.store——id／createdAt／updatedAt 沿用舊值、familyId 補本機 Family.id、有 bytes 的照片 imageFetchedAt＝createdAt；以 TravelTrip.id 去重（Travel.store 既有 ＋ UserDefaults ledger），整趟旅行（地點＋照片）同一次 save。
+  4. **刪舊列（設計 A：同一次啟動）**：Travel.store save 成功 → ledger 記這批 id → 再開暫時容器刪主 store 三表列（含孤兒地點／照片；externalStorage 外部檔隨列刪除由 Core Data 清掉，單元測試驗過）→ save → 清 ledger。正式容器此時開著同一個檔（SQLite WAL 多連線、兩個 coordinator），單元測試實測刪完後正式容器照常 fetch／save／重開。刪除失敗不丟出只記錄，下次啟動偵測到舊列走「只刪不再插」——自然退化成設計 B（記旗標下次刪）。選 A 的理由：第一次開 1.16 就看到舊旅行、主 store 同一次啟動清乾淨，「刪除所有資料」的承諾不用再等一次啟動。
+  5. **crash-safe**：每步 save 都是單一 store 的 SQLite transaction。插入前 crash → 下次從頭再跑；插入後刪除前 crash → 下次重讀 DTO、全部略過、只刪；ledger 擋「刪除失敗但 app 沒 crash、使用者接著刪掉某趟旅行」被下次重跑復活。
+  6. **明講的殘留**：主 store 的 ANSCK* 鏡射 metadata 可能留下指向已刪列的孤兒列——接受並記錄。私有庫的 CD_TravelTrip／Place／Photo 不在 1.16 鏡射的 configuration 裡，鏡射會不會順手把它們刪掉沒有證據（§五 升級腳本第 2 步實機看）；不刪也無妨：1.15 的 CD_Travel* 從未部署 Production。跨 store 刪除不原子（下一點）維持現狀：deleteLocalData 的 catch **不補** Travel 清除重試——同一原因（磁碟／權限）立刻重試多半仍失敗，而 Travel.store 殘留的旅行下次「刪除所有資料」會再清一次。
 - PR 2（**已完成**，2026-09-18）：TravelShareEngine（actor）＋Codec（純函數，CKRecord 離線可測）＋state 檔＋錯誤對照表＋設定頁開關與診斷＋旅行頁狀態列＋三語。合併後經三位審查員（引擎反駁式／UI 鐵則三語／資料完整性）45 條發現全部修正，全套 437 測試綠、Release 0 警告。已決定並落地：
   - 匯出檔**不**視為家庭代碼等級的信任：檔案匯入（SettingsView.applyImport）在 merge 前把快照的 4 個 travelShare 欄位剝成 nil（`FamilySnapshotData.strippingTravelShare()`），加入代碼路徑不變。
   - 引擎在首次說明卡確認前**不跑任何雲端動作**（含手動「重新同步」）：`TravelShareSettings.hasConfirmedIntro`／`isFeatureArmed`（主開關＋子開關＋說明卡三合一）；「啟用 iCloud 同步」主開關關掉時引擎同樣不碰雲端。

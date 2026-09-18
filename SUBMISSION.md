@@ -10,7 +10,7 @@
 
 - 功能：家長總覽新增「旅行回憶」入口卡＋獨立頁（地圖／時間軸／旅程詳情／地點卡／新增旅行／手動選地點）。設計稿：Claude Design 畫布 https://claude.ai/artifact/VZCCZ4JRcggJteUKFPGEsw。
 - 資料：三個新 model **TravelTrip／TravelPlace／TravelPhoto**（Family.trips 關係），只走本機＋自己 iCloud 私有庫鏡像，**不進家庭共享快照**（同 DiaryEntry 鐵則，SnapshotSchema 未動、版本仍 v4）。
-  - **1.16 PR1 起改為獨立 Travel store**（`ModelConfiguration("Travel", cloudKitDatabase: .none)`，ModelStoreLayout）：Family.trips 關係移除、TravelTrip 改存 `familyId: UUID?`，不再走私有庫鏡像（1.16 的雲端路徑是 CKShare 共享區域，TRAVEL_SHARE_1.16_SPEC）；Family／快照多 4 個 optional 共享欄位（版本仍 v4）。1.15 主 store 的舊旅行列就地遷移後保留、對 app 不可見，搬遷 PR 處理；上 TestFlight 前的實機升級腳本見 spec 五。
+  - **1.16 PR1 起改為獨立 Travel store**（`ModelConfiguration("Travel", cloudKitDatabase: .none)`，ModelStoreLayout）：Family.trips 關係移除、TravelTrip 改存 `familyId: UUID?`，不再走私有庫鏡像（1.16 的雲端路徑是 CKShare 共享區域，TRAVEL_SHARE_1.16_SPEC）；Family／快照多 4 個 optional 共享欄位（版本仍 v4）。1.15 主 store 的舊旅行列由首次啟動的 `LegacyTravelMigration` 搬進 Travel.store 後刪除（搬遷 PR 已完成，設計見 spec 四）；上 TestFlight 前的實機升級腳本見 spec 五。
 - 隱私：不需要相簿或定位權限（PhotosPicker 回傳原檔含 EXIF GPS，壓縮前讀取，壓縮後照片本身不含位置）；座標只存私有庫 → App Privacy 維持「不收集資料」，PrivacyInfo.xcprivacy 不需新增。
 
 ### 送審 checklist
@@ -46,10 +46,10 @@
 
 ### 實機驗證（上 TestFlight 前必跑）
 - **兩台不同 Apple ID 的手機**：照 TRAVEL_SHARE_1.16_SPEC.md **§五** 逐項跑（owner 選舉／participant 自動接受／照片分批補抓中途殺 App 續傳／同時編輯不同欄位／刪除永遠贏＋封面重算／encryptedValues 在 Console 不可讀／owner 刪除所有資料／配額不足文案／owner 消失接手／換家庭代碼／開關／行動網路政策／版本閘門／300 張效能與記憶體），TestFlight＋Production 再重跑核心項。
-- **1.15 → 1.16 升級**（spec §五「1.15 → 1.16 升級腳本」，三步）：Austin 的手機裝著 1.15 TestFlight build 且有旅行資料，是唯一的升級樣本。覆蓋安裝 1.16 後：主 store 就地輕量遷移（TravelTrip 換 ZFAMILYID、Family 加 4 欄）；**舊旅行列由搬遷程式**（搬遷 PR）從主 store 複製到 Travel.store 再刪主 store 舊列，讓鏡射把私有庫的 CD_TravelTrip／Place／Photo 清掉。驗證點：正常啟動、同步診斷卡無「錯誤詳情」、家庭／小孩／任務／日記完好、旅行頁看得到舊旅行、`-com.apple.CoreData.CloudKitDebug 1` 下鏡射匯入不反覆報錯、升級後新增旅行只落在 Travel.store。**搬遷 PR 沒合併前不要上 TestFlight**（不然 Austin 手機的 1.15 旅行會看不到、「刪除所有資料」也刪不到主 store 殘留）。
+- **1.15 → 1.16 升級**（spec §五「1.15 → 1.16 升級腳本」，三步）：Austin 的手機裝著 1.15 TestFlight build 且有旅行資料，是唯一的升級樣本。覆蓋安裝 1.16 後：主 store 就地輕量遷移（TravelTrip 換 ZFAMILYID、Family 加 4 欄）；**舊旅行列由 `LegacyTravelMigration`**（搬遷 PR，已在分支上）在第一次啟動從主 store 讀進 Travel.store、再刪主 store 舊列（Xcode console：`[LegacyTravelMigration] staged 4 trips / 8 places / N photos …` 接著 `inserted 4/8/N, skipped 0 trips, deleted 4/8/N legacy rows`）；私有庫既有的 CD_TravelTrip／Place／Photo 不在 1.16 鏡射的 configuration 裡，鏡射會不會順手刪掉沒證據、不刪也無妨。驗證點：正常啟動、同步診斷卡無「錯誤詳情」、家庭／小孩／任務／日記完好、旅行頁看得到舊旅行**含照片**、`-com.apple.CoreData.CloudKitDebug 1` 下鏡射匯入不反覆報錯、升級後新增旅行只落在 Travel.store、（可選）「刪除所有資料」後 Application Support 的 KidHabitTracker.store 與 Travel.store 三張旅行表都是 0 列。
 
 ### 送審 checklist
-- [ ] 搬遷 PR 合併（主 store 舊旅行列 → Travel.store，含 externalStorage 照片 blob）。
+- [x] 搬遷 PR（`LegacyTravelMigration`：主 store 舊旅行列 → Travel.store，含 externalStorage 照片 blob；7 題單元測試含真實 1.15 fixture）——分支上已完成，隨 PR3 一起 merge。
 - [ ] travel 容器 Production 部署（上方 CloudKit checklist 第 1～6 步）。
 - [ ] 兩台實機腳本＋1.15→1.16 升級腳本跑過、結果記在這裡。
 - [ ] What's New 三語：WHATS_NEW_1.16.md（zh-Hant 草稿已有）→ en／ja。
