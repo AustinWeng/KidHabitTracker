@@ -29,6 +29,9 @@ struct TravelMemoryView: View {
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.dismiss) private var dismiss
     @Query private var families: [Family]
+    /// 新增旅行 sheet 要預設勾選全部小孩（1.16 PR1 起 sheet 不再拿 Family，
+    /// 改由這裡從 profiles 過濾小孩傳入）。
+    @Query private var allProfiles: [UserProfile]
     @Query(sort: \TravelTrip.startDate, order: .reverse) private var trips: [TravelTrip]
 
     @State private var segment: TravelSegment
@@ -104,7 +107,11 @@ struct TravelMemoryView: View {
         }
         .sheet(isPresented: $showAddSheet) {
             if let family = families.first {
-                TravelTripFormSheet(family: family, onSaved: {})
+                TravelTripFormSheet(
+                    familyId: family.id,
+                    children: TravelTripFormSheet.children(from: allProfiles),
+                    onSaved: {}
+                )
             }
         }
         .sheet(item: $selectedPlace) { place in

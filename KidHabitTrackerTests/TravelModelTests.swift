@@ -4,7 +4,8 @@ import CoreLocation
 @testable import KidHabitTracker
 
 /// 1.15 旅行回憶：資料模型測試（TravelTrip／TravelPlace／TravelPhoto）——
-/// CRUD 與反向關係、刪旅行 cascade 到地點與照片、刪小孩不連帶刪旅行、
+/// CRUD 與反向關係、刪旅行 cascade 到地點與照片、刪家庭不 cascade 到旅行
+/// （1.16 PR1：旅行改存 familyId、住獨立 store）、刪小孩不連帶刪旅行、
 /// participantIds helper（去重／略過非法片段／過濾不存在的 profile）、
 /// sortedPlaces 三鍵排序穩定、countryCodes 去重、日期正規化、
 /// geocodeStatus raw 字串往返。In-memory SwiftData，不碰 CloudKit。
@@ -83,7 +84,7 @@ final class TravelModelTests: XCTestCase {
         let seed = try seedFamily(in: context)
 
         let trip = TravelTrip(
-            family: seed.family, title: "沖繩親子遊",
+            familyId: seed.family.id, title: "沖繩親子遊",
             startDate: day(2025, 7, 20), endDate: day(2025, 7, 24),
             note: "第一次帶兩個小孩出國", participantIds: [seed.jie.id, seed.pei.id]
         )
@@ -100,7 +101,7 @@ final class TravelModelTests: XCTestCase {
         XCTAssertEqual(trips[0].note, "第一次帶兩個小孩出國")
         XCTAssertEqual(trips[0].startDate, day(2025, 7, 20))
         XCTAssertEqual(trips[0].endDate, day(2025, 7, 24))
-        XCTAssertEqual(trips[0].family?.id, seed.family.id)
+        XCTAssertEqual(trips[0].familyId, seed.family.id)
         XCTAssertEqual(trips[0].participantUUIDs, [seed.jie.id, seed.pei.id])
         XCTAssertNil(trips[0].coverPhotoId)
         XCTAssertEqual(trips[0].placeCount, 1)
@@ -110,8 +111,10 @@ final class TravelModelTests: XCTestCase {
         XCTAssertEqual(trips[0].sortedPlaces.first?.geocodeStatus, .done)
         XCTAssertEqual(trips[0].sortedPlaces.first?.photos?.count, 2)
 
-        // 反向關係：從家庭到旅行、從照片回到地點與旅行
-        XCTAssertEqual(seed.family.trips?.count, 1)
+        // 家庭 → 旅行改用 familyId 過濾（1.16 PR1 沒有 family 關係）；照片回到地點與旅行
+        let familyID = seed.family.id
+        let byFamily = try context.fetch(FetchDescriptor<TravelTrip>(predicate: #Predicate { $0.familyId == familyID }))
+        XCTAssertEqual(byFamily.count, 1)
         let photos = try context.fetch(FetchDescriptor<TravelPhoto>())
         XCTAssertEqual(photos.count, 2)
         XCTAssertEqual(photos[0].place?.id, place.id)
@@ -141,8 +144,8 @@ final class TravelModelTests: XCTestCase {
         let context = ModelContext(container)
         let seed = try seedFamily(in: context)
 
-        let okinawa = TravelTrip(family: seed.family, title: "沖繩", startDate: day(2025, 7, 20), endDate: day(2025, 7, 24))
-        let tokyo = TravelTrip(family: seed.family, title: "東京", startDate: day(2026, 3, 28), endDate: day(2026, 4, 2))
+        let okinawa = TravelTrip(familyId: seed.family.id, title: "沖繩", startDate: day(2025, 7, 20), endDate: day(2025, 7, 24))
+        let tokyo = TravelTrip(familyId: seed.family.id, title: "東京", startDate: day(2026, 3, 28), endDate: day(2026, 4, 2))
         context.insert(okinawa)
         context.insert(tokyo)
         addPlace(to: okinawa, name: "美麗海水族館", visited: day(2025, 7, 21), photos: 2, in: context)
@@ -164,18 +167,26 @@ final class TravelModelTests: XCTestCase {
         XCTAssertEqual(photos[0].place?.name, "淺草寺")
     }
 
-    func testDeletingFamilyCascadesToTrips() throws {
+    func testDeletingFamilyDoesNotCascadeToTripsUntilExplicitWipe() throws {
         let container = try makeContainer()
         let context = ModelContext(container)
         let seed = try seedFamily(in: context)
-        let trip = TravelTrip(family: seed.family, title: "回阿嬤家", startDate: day(2026, 9, 13))
+        let trip = TravelTrip(familyId: seed.family.id, title: "回阿嬤家", startDate: day(2026, 9, 13))
         context.insert(trip)
         addPlace(to: trip, name: "台南安平", country: "TW", visited: day(2026, 9, 13), photos: 1, in: context)
         try context.save()
 
+        // 1.16 PR1：旅行沒有 family 關係，刪家庭不會 cascade——旅行原封不動
         context.delete(seed.family)
         try context.save()
+        XCTAssertEqual(try context.fetch(FetchDescriptor<Family>()).count, 0)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<TravelTrip>()).count, 1)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<TravelPlace>()).count, 1)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<TravelPhoto>()).count, 1)
 
+        // 刪除路徑要明確呼叫 TravelStore.deleteAllTravelData（旅行→地點→照片）
+        try TravelStore.deleteAllTravelData(in: context)
+        try context.save()
         XCTAssertEqual(try context.fetch(FetchDescriptor<TravelTrip>()).count, 0)
         XCTAssertEqual(try context.fetch(FetchDescriptor<TravelPlace>()).count, 0)
         XCTAssertEqual(try context.fetch(FetchDescriptor<TravelPhoto>()).count, 0)
@@ -186,7 +197,7 @@ final class TravelModelTests: XCTestCase {
         let context = ModelContext(container)
         let seed = try seedFamily(in: context)
         let trip = TravelTrip(
-            family: seed.family, title: "台東暑假",
+            familyId: seed.family.id, title: "台東暑假",
             startDate: day(2026, 8, 8), endDate: day(2026, 8, 10),
             participantIds: [seed.jie.id, seed.pei.id]
         )
@@ -212,7 +223,7 @@ final class TravelModelTests: XCTestCase {
     // MARK: participantIds helper
 
     func testParticipantHelpersDedupeAndSkipGarbage() {
-        let trip = TravelTrip(family: nil)
+        let trip = TravelTrip(familyId: nil)
         XCTAssertEqual(trip.participantIds, "")
         XCTAssertTrue(trip.participantUUIDs.isEmpty)
 
@@ -244,7 +255,7 @@ final class TravelModelTests: XCTestCase {
         let seed = try seedFamily(in: context)
         let ghost = UUID()
         let trip = TravelTrip(
-            family: seed.family, title: "x", startDate: day(2026, 1, 1),
+            familyId: seed.family.id, title: "x", startDate: day(2026, 1, 1),
             participantIds: [ghost, seed.pei.id, seed.jie.id]
         )
         context.insert(trip)
@@ -262,7 +273,7 @@ final class TravelModelTests: XCTestCase {
         let container = try makeContainer()
         let context = ModelContext(container)
         let seed = try seedFamily(in: context)
-        let trip = TravelTrip(family: seed.family, title: "東京春假", startDate: day(2026, 3, 28), endDate: day(2026, 4, 2))
+        let trip = TravelTrip(familyId: seed.family.id, title: "東京春假", startDate: day(2026, 3, 28), endDate: day(2026, 4, 2))
         context.insert(trip)
 
         // 故意亂序插入：後一天 sortOrder 0、同一天 sortOrder 1、同一天同 sortOrder 兩個
@@ -289,7 +300,7 @@ final class TravelModelTests: XCTestCase {
         let container = try makeContainer()
         let context = ModelContext(container)
         let seed = try seedFamily(in: context)
-        let trip = TravelTrip(family: seed.family, title: "混搭", startDate: day(2025, 7, 20), endDate: day(2026, 9, 13))
+        let trip = TravelTrip(familyId: seed.family.id, title: "混搭", startDate: day(2025, 7, 20), endDate: day(2026, 9, 13))
         context.insert(trip)
         // 亂序插入；小寫 / 帶空白會被 init 正規化成大寫；空字串略過
         addPlace(to: trip, name: "台南安平", country: "TW", visited: day(2026, 9, 13), in: context)
@@ -303,7 +314,7 @@ final class TravelModelTests: XCTestCase {
         XCTAssertEqual(trip.placeCount, 5)
 
         // 沒有地點 → 空陣列
-        let empty = TravelTrip(family: nil)
+        let empty = TravelTrip(familyId: nil)
         XCTAssertTrue(empty.countryCodes.isEmpty)
         XCTAssertEqual(empty.placeCount, 0)
         XCTAssertTrue(empty.sortedPlaces.isEmpty)
@@ -312,13 +323,13 @@ final class TravelModelTests: XCTestCase {
     // MARK: 日期正規化 / 座標 / 狀態
 
     func testDatesNormalizedToStartOfDayAndEndClamped() {
-        let trip = TravelTrip(family: nil, startDate: day(2025, 7, 20, hour: 15, minute: 30), endDate: day(2025, 7, 18, hour: 9))
+        let trip = TravelTrip(familyId: nil, startDate: day(2025, 7, 20, hour: 15, minute: 30), endDate: day(2025, 7, 18, hour: 9))
         XCTAssertEqual(trip.startDate, day(2025, 7, 20))
         // end < start → clamp 到 start
         XCTAssertEqual(trip.endDate, day(2025, 7, 20))
 
         // 沒給 endDate = 單日旅行
-        let single = TravelTrip(family: nil, startDate: day(2026, 9, 13, hour: 8))
+        let single = TravelTrip(familyId: nil, startDate: day(2026, 9, 13, hour: 8))
         XCTAssertEqual(single.endDate, day(2026, 9, 13))
 
         let place = TravelPlace(trip: nil, visitedAt: day(2025, 7, 21, hour: 23, minute: 59))
@@ -390,7 +401,7 @@ final class TravelModelTests: XCTestCase {
         let container = try makeContainer()
         let context = ModelContext(container)
         let seed = try seedFamily(in: context)
-        let trip = TravelTrip(family: seed.family, title: "沖繩", startDate: day(2025, 7, 20))
+        let trip = TravelTrip(familyId: seed.family.id, title: "沖繩", startDate: day(2025, 7, 20))
         context.insert(trip)
         let place = addPlace(to: trip, name: "美麗海水族館", visited: day(2025, 7, 21), in: context)
 
@@ -420,12 +431,14 @@ final class TravelModelTests: XCTestCase {
         XCTAssertEqual(photos.count, 11)
         XCTAssertTrue(photos.allSatisfy { ($0.imageData?.count ?? 0) > 0 && $0.coordinate != nil && $0.takenAt != nil })
 
-        // 每趟都掛在同一個 demo 家庭、阿倢＋沛沛都是參與者（家庭層級，不做比較）
+        // 每趟都掛在同一個 demo 家庭（familyId 值拷貝）、阿倢＋沛沛都是參與者（家庭層級，不做比較）
         let family = try XCTUnwrap(try context.fetch(FetchDescriptor<Family>()).first)
-        XCTAssertEqual(family.trips?.count, 4)
+        let familyID = family.id
+        let byFamily = try context.fetch(FetchDescriptor<TravelTrip>(predicate: #Predicate { $0.familyId == familyID }))
+        XCTAssertEqual(byFamily.count, 4)
         let profiles = try context.fetch(FetchDescriptor<UserProfile>())
         for trip in trips {
-            XCTAssertEqual(trip.family?.id, family.id)
+            XCTAssertEqual(trip.familyId, family.id)
             XCTAssertEqual(trip.participantUUIDs.count, 2)
             XCTAssertEqual(
                 trip.participantProfiles(from: profiles).map(\.name),

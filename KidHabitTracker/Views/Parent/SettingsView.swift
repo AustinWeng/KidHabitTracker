@@ -1340,6 +1340,9 @@ struct SettingsView: View {
         for family in families { modelContext.delete(family) }
         for profile in allProfiles { modelContext.delete(profile) }
         do {
+            // 1.16 PR1：旅行住獨立的 Travel store，刪家庭不會 cascade 到旅行——
+            // 明確整批刪除（旅行→地點→照片），與家庭刪除同一次 save。
+            try TravelStore.deleteAllTravelData(in: modelContext)
             try modelContext.save()
         } catch {
             saveError = error.localizedDescription

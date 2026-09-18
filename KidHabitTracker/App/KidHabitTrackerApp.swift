@@ -31,22 +31,9 @@ struct KidHabitTrackerApp: App {
 
     #if DEBUG
     private static func pushSchemaToCloudKitDevelopment() -> Never {
-        let modelTypes: [any PersistentModel.Type] = [
-            Family.self,
-            UserProfile.self,
-            TaskTemplate.self,
-            TaskAssignment.self,
-            TaskInstance.self,
-            Reward.self,
-            RewardRedemption.self,
-            StreakRecord.self,
-            Achievement.self,
-            LevelDefinition.self,
-            GrowthRecord.self,
-            PenaltyRecord.self,
-            DiaryEntry.self,
-            TravelTrip.self, TravelPlace.self, TravelPhoto.self,
-        ]
+        // 1.16 PR1：只推主 store 的 13 個 model。旅行三個 model 住獨立的
+        // Travel store（cloudKitDatabase .none），不再鏡射到私有庫。
+        let modelTypes = ModelStoreLayout.primaryModelTypes
         guard let mom = NSManagedObjectModel.makeManagedObjectModel(for: modelTypes) else {
             print("❌ initializeCloudKitSchema: makeManagedObjectModel 失敗")
             exit(1)
@@ -85,22 +72,10 @@ struct KidHabitTrackerApp: App {
     static let cloudKitInitErrorKey = "ModelContainerCloudKitInitError"
 
     let container: ModelContainer = {
-        let schema = Schema([
-            Family.self,
-            UserProfile.self,
-            TaskTemplate.self,
-            TaskAssignment.self,
-            TaskInstance.self,
-            Reward.self,
-            RewardRedemption.self,
-            StreakRecord.self,
-            Achievement.self,
-            LevelDefinition.self,
-            GrowthRecord.self,
-            PenaltyRecord.self,
-            DiaryEntry.self,
-            TravelTrip.self, TravelPlace.self, TravelPhoto.self,
-        ])
+        // 1.16 PR1：容器 schema 是 16 個 model 的聯集，但拆成兩個 store——
+        // 主 store（13 個家庭 model，私有庫鏡射）＋ Travel store（旅行三個
+        // model，永遠 .none）。清單與 configuration 都在 ModelStoreLayout。
+        let schema = ModelStoreLayout.fullSchema()
 
         // Read persisted iCloud sync preference. Defaults to true when the key is absent.
         let iCloudEnabled = UserDefaults.standard.object(forKey: "iCloudSyncEnabled") as? Bool ?? true
@@ -119,18 +94,17 @@ struct KidHabitTrackerApp: App {
         #endif
         let cloudKitMode: ModelConfiguration.CloudKitDatabase = cloudKitRequested ? .automatic : .none
 
-        let primary = ModelConfiguration(
-            "KidHabitTracker",
-            schema: schema,
-            cloudKitDatabase: cloudKitMode
-        )
+        let primary = ModelStoreLayout.primaryConfiguration(cloudKitDatabase: cloudKitMode)
+        // 旅行 store 不隨 iCloud 開關變動：1.16 的雲端路徑是第二個容器的
+        // CKShare 共享區域（PR2 的同步引擎），不走鏡射。
+        let travel = ModelStoreLayout.travelConfiguration()
         // Try with CloudKit first. Surface the error via UserDefaults so the
         // settings-page diagnostics can tell the user if initialization
         // silently fell back to a local-only store (common cause: @Model
         // property missing a default value, which prevents CloudKit schema
         // setup).
         do {
-            let container = try ModelContainer(for: schema, configurations: [primary])
+            let container = try ModelContainer(for: schema, configurations: [primary, travel])
             // 1.13 (#2)：以工廠實際要求的模式回報。CloudKitDatabase 不是
             // Equatable，舊法對 String(describing:) 做 contains("automatic")——
             // 但 .none 的描述「CloudKitDatabase(_automatic: false, _none: true, …)」
@@ -168,13 +142,12 @@ struct KidHabitTrackerApp: App {
             print("⚠️ ModelContainer CloudKit init failed:\n\(fullError)")
         }
 
-        // Final fallback: same named config without CloudKit.
-        let local = ModelConfiguration(
-            "KidHabitTracker",
-            schema: schema,
-            cloudKitDatabase: .none
+        // Final fallback: same named config without CloudKit（Travel store 照帶）.
+        let local = ModelStoreLayout.primaryConfiguration(cloudKitDatabase: .none)
+        return try! ModelContainer(
+            for: schema,
+            configurations: [local, ModelStoreLayout.travelConfiguration()]
         )
-        return try! ModelContainer(for: schema, configurations: [local])
     }()
 
     var body: some Scene {
@@ -460,6 +433,9 @@ struct ContentView: View {
         for family in families { modelContext.delete(family) }
         for profile in allProfiles { modelContext.delete(profile) }
         do {
+            // 1.16 PR1：旅行住獨立的 Travel store，刪家庭不會 cascade 到旅行——
+            // 明確整批刪除，與家庭刪除同一次 save。
+            try TravelStore.deleteAllTravelData(in: modelContext)
             try modelContext.save()
         } catch {
             // If save fails the user will see stale data until next launch;

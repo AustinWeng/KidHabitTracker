@@ -85,9 +85,13 @@ struct TravelTripDetailView: View {
             }
         }
         .sheet(isPresented: $showAddSheet) {
-            if let family = trip.family ?? families.first {
-                TravelTripFormSheet(family: family, trip: trip, onSaved: {})
-            }
+            // 1.16 PR1：旅行沒有 family 關係了，只帶 familyId（值拷貝）與小孩清單。
+            TravelTripFormSheet(
+                familyId: trip.familyId ?? families.first?.id,
+                children: TravelTripFormSheet.children(from: allProfiles),
+                trip: trip,
+                onSaved: {}
+            )
         }
         .sheet(item: $selectedPlace) { place in
             TravelPlaceCardView(place: place)

@@ -34,7 +34,7 @@ final class TravelPhotoRemovalTests: XCTestCase {
     }
 
     private func seedTrip(in context: ModelContext) throws -> Seed {
-        let trip = TravelTrip(family: nil, title: "沖繩親子遊", startDate: day(21), endDate: day(22))
+        let trip = TravelTrip(familyId: nil, title: "沖繩親子遊", startDate: day(21), endDate: day(22))
         context.insert(trip)
         let first = addPlace(to: trip, name: "美麗海水族館", visited: day(21), sortOrder: 0, photos: 3, in: context)
         let second = addPlace(to: trip, name: "萬座毛", visited: day(22), sortOrder: 1, photos: 2, in: context)
@@ -110,7 +110,7 @@ final class TravelPhotoRemovalTests: XCTestCase {
     func testRemovingCoverWhenPlaceHasNoMorePhotosFallsToNextPlace() throws {
         let container = try makeContainer()
         let context = container.mainContext
-        let trip = TravelTrip(family: nil, title: "單張封面")
+        let trip = TravelTrip(familyId: nil, title: "單張封面")
         context.insert(trip)
         let onlyOne = addPlace(to: trip, name: "只有一張", visited: day(21), sortOrder: 0, photos: 1, in: context)
         let later = addPlace(to: trip, name: "後一天", visited: day(22), sortOrder: 1, photos: 2, in: context)
@@ -128,7 +128,7 @@ final class TravelPhotoRemovalTests: XCTestCase {
     func testRemovingLastPhotoThatIsCoverSetsCoverNil() throws {
         let container = try makeContainer()
         let context = container.mainContext
-        let trip = TravelTrip(family: nil, title: "最後一張")
+        let trip = TravelTrip(familyId: nil, title: "最後一張")
         context.insert(trip)
         let place = addPlace(to: trip, name: "只有一張", visited: day(21), sortOrder: 0, photos: 1, in: context)
         let cover = place.sortedPhotos[0]
@@ -219,7 +219,7 @@ final class TravelPhotoRemovalTests: XCTestCase {
     func testRemovingLastPlaceKeepsEmptyTripWithNilCover() throws {
         let container = try makeContainer()
         let context = container.mainContext
-        let trip = TravelTrip(family: nil, title: "只有一個地點")
+        let trip = TravelTrip(familyId: nil, title: "只有一個地點")
         context.insert(trip)
         let place = addPlace(to: trip, name: "唯一", visited: day(21), sortOrder: 0, photos: 2, in: context)
         trip.coverPhotoId = place.sortedPhotos[0].id

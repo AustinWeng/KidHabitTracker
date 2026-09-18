@@ -514,7 +514,7 @@ struct DataSeeder {
 
         // 1.15 旅行回憶 demo：四趟家庭旅行（阿倢＋沛沛都是參與者）。日期用絕對
         // 日期（不相對今天）、座標為真實地標、照片用漸層 demo 圖、geocodeStatus done。
-        seedDemoTrips(family: family, participants: [jie, pei], in: context)
+        seedDemoTrips(familyId: family.id, participants: [jie, pei], in: context)
 
         try? context.save()
     }
@@ -526,7 +526,8 @@ struct DataSeeder {
 
     /// 1.15 旅行回憶 demo：四趟旅行（沖繩／東京／台東／回阿嬤家），每個地點
     /// 1～2 張 TravelPhoto。家庭層級的回憶，兩個小孩都列為參與者、不做比較。
-    private static func seedDemoTrips(family: Family, participants: [UserProfile], in context: ModelContext) {
+    /// 1.16 PR1：旅行住獨立的 Travel store，掛家庭改用 familyId（值拷貝，非關係）。
+    private static func seedDemoTrips(familyId: UUID, participants: [UserProfile], in context: ModelContext) {
         struct PlaceSpec {
             let name: String
             let latitude: Double
@@ -601,7 +602,7 @@ struct DataSeeder {
 
         for spec in trips {
             let trip = TravelTrip(
-                family: family,
+                familyId: familyId,
                 title: spec.title,
                 startDate: spec.start,
                 endDate: spec.end,

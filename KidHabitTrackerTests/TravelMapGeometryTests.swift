@@ -174,7 +174,7 @@ final class TravelMapGeometryTests: XCTestCase {
     // MARK: TravelText.dominantAdminArea（旅程貼紙／群集圖釘標籤共用）
 
     func testDominantAdminAreaPicksMostCommonAndIgnoresEmpty() throws {
-        let trip = TravelTrip(family: nil, title: "t")
+        let trip = TravelTrip(familyId: nil, title: "t")
         let a = TravelPlace(trip: trip, name: "a", adminArea: "沖繩縣")
         let b = TravelPlace(trip: trip, name: "b", adminArea: "沖繩縣")
         let c = TravelPlace(trip: trip, name: "c", adminArea: "東京都")

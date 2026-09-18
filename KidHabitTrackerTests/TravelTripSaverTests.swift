@@ -51,7 +51,7 @@ final class TravelTripSaverTests: XCTestCase {
         let context = container.mainContext
         let family = Family(name: "測試家庭", parentPIN: "0000")
         context.insert(family)
-        let trip = TravelTrip(family: family, title: "沖繩親子遊")
+        let trip = TravelTrip(familyId: family.id, title: "沖繩親子遊")
         context.insert(trip)
         try context.save()
 
@@ -84,7 +84,7 @@ final class TravelTripSaverTests: XCTestCase {
     func testSortOrderContinuesAfterExistingPlacesAndCoverIsKept() async throws {
         let container = try makeContainer()
         let context = container.mainContext
-        let trip = TravelTrip(family: nil, title: "既有旅行")
+        let trip = TravelTrip(familyId: nil, title: "既有旅行")
         context.insert(trip)
         let existing = TravelPlace(trip: trip, name: "舊地點", sortOrder: 0)
         context.insert(existing)
@@ -107,7 +107,7 @@ final class TravelTripSaverTests: XCTestCase {
     func testEmptyDraftsDoNotBumpUpdatedAt() async throws {
         let container = try makeContainer()
         let context = container.mainContext
-        let trip = TravelTrip(family: nil, title: "空")
+        let trip = TravelTrip(familyId: nil, title: "空")
         context.insert(trip)
         try context.save()
         let before = trip.updatedAt
@@ -122,7 +122,7 @@ final class TravelTripSaverTests: XCTestCase {
     func testDeletedTripThrowsInsteadOfTrapping() async throws {
         let container = try makeContainer()
         let context = container.mainContext
-        let trip = TravelTrip(family: nil, title: "會被刪")
+        let trip = TravelTrip(familyId: nil, title: "會被刪")
         context.insert(trip)
         try context.save()
         let id = trip.id

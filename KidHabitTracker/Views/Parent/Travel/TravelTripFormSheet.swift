@@ -23,13 +23,19 @@ import MapKit
 // 每趟照片軟上限 TravelTrip.maxPhotosPerTrip（iCloud 空間），到頂用正向口吻提示。
 
 struct TravelTripFormSheet: View {
-    let family: Family
+    /// 新旅行要掛的本機 Family.id（TravelTrip.familyId 值拷貝）。1.16 PR1 起旅行
+    /// 住獨立的 Travel store、不再有 `family` 關係，所以這裡只拿 id、不拿 Family。
+    let familyId: UUID?
+    /// 可勾選的小孩，呼叫端用 `children(from:)` 從 @Query 的 profiles 過濾＋排序
+    /// 後傳入（init 時就要知道，才能預設全選）。
+    let children: [UserProfile]
     /// nil = 新增；非 nil = 把照片加進既有旅行（標題／日期／參加者預填且可改）。
     let trip: TravelTrip?
     var onSaved: () -> Void
 
-    init(family: Family, trip: TravelTrip? = nil, onSaved: @escaping () -> Void) {
-        self.family = family
+    init(familyId: UUID?, children: [UserProfile], trip: TravelTrip? = nil, onSaved: @escaping () -> Void) {
+        self.familyId = familyId
+        self.children = children
         self.trip = trip
         self.onSaved = onSaved
         let calendar = Calendar.current
@@ -38,20 +44,22 @@ struct TravelTripFormSheet: View {
         _startDate = State(initialValue: trip?.startDate ?? today)
         _endDate = State(initialValue: trip?.endDate ?? today)
         _datesEdited = State(initialValue: trip != nil)
-        let kids = TravelTripFormSheet.children(of: family)
         let preselected: Set<UUID>
         if let trip {
             preselected = Set(trip.participantUUIDs)
         } else {
-            preselected = Set(kids.map(\.id))
+            preselected = Set(children.map(\.id))
         }
         _selectedKidIds = State(initialValue: preselected)
     }
 
     #if DEBUG
     /// 截圖／Preview 用：一開就載入示範草稿（沖繩三個地點＋兩張沒位置）。
-    init(family: Family, trip: TravelTrip? = nil, demoImport: Bool, onSaved: @escaping () -> Void) {
-        self.init(family: family, trip: trip, onSaved: onSaved)
+    init(
+        familyId: UUID?, children: [UserProfile], trip: TravelTrip? = nil,
+        demoImport: Bool, onSaved: @escaping () -> Void
+    ) {
+        self.init(familyId: familyId, children: children, trip: trip, onSaved: onSaved)
         _loadDemoOnAppear = State(initialValue: demoImport)
     }
     #endif
@@ -113,12 +121,10 @@ struct TravelTripFormSheet: View {
 
     // MARK: 衍生值
 
-    private var children: [UserProfile] {
-        TravelTripFormSheet.children(of: family)
-    }
-
-    static func children(of family: Family) -> [UserProfile] {
-        (family.profiles ?? [])
+    /// 從 @Query 的全部 profiles 挑出小孩並固定排序（createdAt → id）；一台裝置
+    /// 只有一個家庭，不必再依家庭過濾。呼叫端在開 sheet 時算好傳進 init。
+    static func children(from profiles: [UserProfile]) -> [UserProfile] {
+        profiles
             .filter { $0.role == .child }
             .sorted { a, b in
                 if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
@@ -969,10 +975,12 @@ struct TravelTripFormSheet: View {
             if trip.startDate != start { trip.startDate = start; changed = true }
             if trip.endDate != end { trip.endDate = end; changed = true }
             trip.setParticipants(participantIDs)
+            // 舊資料沒掛家庭的話順手補上（值拷貝，不算內容變動、不 bump updatedAt）。
+            if trip.familyId == nil, let familyId { trip.familyId = familyId }
             if changed { trip.updatedAt = Date() }
         } else {
             target = TravelTrip(
-                family: family,
+                familyId: familyId,
                 title: resolvedTitle,
                 startDate: start,
                 endDate: end,
@@ -1188,14 +1196,7 @@ private struct TravelTripFormPreviewHost: View {
     let demo: Bool
 
     var body: some View {
-        let schema = Schema([
-            Family.self, UserProfile.self, TaskTemplate.self,
-            TaskAssignment.self, TaskInstance.self, Reward.self,
-            RewardRedemption.self, StreakRecord.self, Achievement.self,
-            LevelDefinition.self, GrowthRecord.self, PenaltyRecord.self,
-            DiaryEntry.self,
-            TravelTrip.self, TravelPlace.self, TravelPhoto.self,
-        ])
+        let schema = ModelStoreLayout.fullSchema()
         // swiftlint:disable:next force_try
         let container = try! ModelContainer(
             for: schema,
@@ -1211,8 +1212,13 @@ private struct TravelTripFormPreviewHost: View {
                               birthDate: calendar.date(from: DateComponents(year: 2022, month: 3, day: 10)))
         context.insert(jie)
         context.insert(pei)
-        return TravelTripFormSheet(family: family, demoImport: demo, onSaved: {})
-            .modelContainer(container)
+        return TravelTripFormSheet(
+            familyId: family.id,
+            children: TravelTripFormSheet.children(from: [jie, pei]),
+            demoImport: demo,
+            onSaved: {}
+        )
+        .modelContainer(container)
     }
 }
 

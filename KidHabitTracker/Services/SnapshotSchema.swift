@@ -65,6 +65,17 @@ struct FamilySnapshotData: Codable {
     let penaltyCapEnabled: Bool?
     let penaltyCap: Int?
     let penaltySettingsUpdatedAt: Date?
+    /// 1.16 旅行回憶家庭共享（TRAVEL_SHARE_1.16_SPEC 決策 3／4）：owner 建好
+    /// zone-wide CKShare 後把 URL／owner／世代寫進 Family，隨快照傳給其他裝置。
+    /// 全 optional、版本號維持 4（見上方相容規則）：1.15 快照缺 key → nil；
+    /// 1.15 裝置 last-writer-wins 覆寫雲端紀錄時會剝掉這幾欄，所以 merge 規則
+    /// 是「remote nil 輸給本機非 nil」，1.16 裝置下一輪讀-併-寫就補回。
+    /// 仲裁：`travelShareGeneration` 高者贏；同 generation 以
+    /// `travelShareUpdatedAt` **較早**者贏（先建好 share 的人是 owner）。
+    let travelShareURL: String?
+    let travelShareUpdatedAt: Date?
+    let travelShareGeneration: Int?
+    let travelOwnerRecordName: String?
 
     struct LevelSnap: Codable {
         /// v4; v3 and earlier levels have no id — merge falls back to `order`.
@@ -512,5 +523,11 @@ extension FamilySnapshotData {
         self.penaltyCapEnabled = family.dailyPenaltyCapEnabled
         self.penaltyCap = family.dailyPenaltyCap
         self.penaltySettingsUpdatedAt = family.penaltySettingsUpdatedAt
+
+        // 1.16 旅行回憶共享欄位——Family 直出（全 nil = 還沒有裝置建過共享）。
+        self.travelShareURL = family.travelShareURL
+        self.travelShareUpdatedAt = family.travelShareUpdatedAt
+        self.travelShareGeneration = family.travelShareGeneration
+        self.travelOwnerRecordName = family.travelOwnerRecordName
     }
 }

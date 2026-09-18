@@ -463,6 +463,20 @@ struct SnapshotMergeService {
             }
         }
 
+        // -- 旅行回憶家庭共享（1.16）：owner 選舉／接手仲裁 --------------------
+        // 四個欄位一組、整組取自同一側；規則見 arbitrateTravelShare。本機贏且
+        // 遠端內容不同（含遠端全 nil，即 1.15 裝置剝掉了這幾欄）→ 推回。
+        let travelShare: TravelShareClaim
+        do {
+            let l = TravelShareClaim(local)
+            let r = TravelShareClaim(remote)
+            let verdict = arbitrateTravelShare(local: l, remote: r)
+            travelShare = verdict.winner
+            if verdict.localWins, l != r {
+                hasLocalOnly = true
+            }
+        }
+
         // -- Final tombstone list: union − resurrected ------------------------
         let finalTombstones = unionTombstones
             .filter { !resurrectedKeys.contains("\($0.id.uuidString)|\($0.kind)") }
@@ -489,7 +503,11 @@ struct SnapshotMergeService {
             penalties: mergedPenalties,
             penaltyCapEnabled: penaltySettingsWinner.enabled,
             penaltyCap: penaltySettingsWinner.cap,
-            penaltySettingsUpdatedAt: penaltySettingsWinner.clock
+            penaltySettingsUpdatedAt: penaltySettingsWinner.clock,
+            travelShareURL: travelShare.url,
+            travelShareUpdatedAt: travelShare.updatedAt,
+            travelShareGeneration: travelShare.generation,
+            travelOwnerRecordName: travelShare.ownerRecordName
         )
 
         return MergeResolution(
@@ -503,6 +521,73 @@ struct SnapshotMergeService {
             deleteGrowthRecordIds: deleteGrowthRecordIds,
             deletePenaltyIds: deletePenaltyIds
         )
+    }
+
+    // MARK: 旅行回憶共享欄位（1.16）
+
+    /// 快照裡的旅行共享欄位四件組（值型別，仲裁時整組取自同一側）。
+    struct TravelShareClaim: Equatable {
+        var url: String?
+        var updatedAt: Date?
+        var generation: Int?
+        var ownerRecordName: String?
+
+        init(url: String?, updatedAt: Date?, generation: Int?, ownerRecordName: String?) {
+            self.url = url
+            self.updatedAt = updatedAt
+            self.generation = generation
+            self.ownerRecordName = ownerRecordName
+        }
+
+        init(_ snap: FamilySnapshotData) {
+            self.init(
+                url: snap.travelShareURL,
+                updatedAt: snap.travelShareUpdatedAt,
+                generation: snap.travelShareGeneration,
+                ownerRecordName: snap.travelOwnerRecordName
+            )
+        }
+
+        /// 「有值」＝URL 或 generation 任一非 nil；全 nil 代表這一側沒有共享資訊
+        /// （還沒建、或 1.15 裝置剝掉了這幾欄）。
+        var isPresent: Bool { url != nil || generation != nil }
+    }
+
+    /// Owner 選舉／接手仲裁（TRAVEL_SHARE_1.16_SPEC 決策 4）。純函數。
+    ///
+    /// 1. 一側沒有值 → 另一側贏；兩側都沒有 → 本機（皆 nil）。**遠端 nil 永遠
+    ///    清不掉本機**：1.15 裝置 last-writer-wins 上傳時會剝掉這幾個 key。
+    /// 2. `generation` 高者贏（owner 消失後 participant 接手寫 generation+1）；
+    ///    nil generation 視為 0（只有 URL 的舊列輸給任何有世代的值）。
+    /// 3. 同 generation → `updatedAt` **較早**者贏（先建好 share 的人是 owner，
+    ///    後到者刪掉自己的 zone 改走 participant）；nil 視為最晚。
+    /// 4. 同 generation、同時間戳但內容不同 → URL 字串較小者贏（兩台裝置各自
+    ///    算都得到同一個答案，不會互推無限循環）；完全相同 → 本機。
+    ///
+    /// 回傳 `localWins` 讓呼叫端決定要不要推回（本機贏且與遠端不同才推）。
+    static func arbitrateTravelShare(
+        local: TravelShareClaim, remote: TravelShareClaim
+    ) -> (winner: TravelShareClaim, localWins: Bool) {
+        switch (local.isPresent, remote.isPresent) {
+        case (false, false): return (local, true)
+        case (false, true):  return (remote, false)
+        case (true, false):  return (local, true)
+        case (true, true):   break
+        }
+        let lGen = local.generation ?? 0
+        let rGen = remote.generation ?? 0
+        if rGen != lGen {
+            return rGen > lGen ? (remote, false) : (local, true)
+        }
+        let lAt = local.updatedAt ?? .distantFuture
+        let rAt = remote.updatedAt ?? .distantFuture
+        if rAt != lAt {
+            return rAt < lAt ? (remote, false) : (local, true)
+        }
+        if local == remote { return (local, true) }
+        let lURL = local.url ?? ""
+        let rURL = remote.url ?? ""
+        return rURL < lURL ? (remote, false) : (local, true)
     }
 
     // MARK: Child sub-merge
@@ -822,6 +907,16 @@ extension SnapshotMergeService {
             if let enabled = merged.penaltyCapEnabled { family.dailyPenaltyCapEnabled = enabled }
             if let cap = merged.penaltyCap { family.dailyPenaltyCap = cap }
             family.penaltySettingsUpdatedAt = clock
+        }
+
+        // 1.16 旅行共享欄位——整組寫回，只在 merged 帶值時（全 nil = 沒有任何
+        // 裝置建過共享；本機若有值，merge 規則保證 merged 也有值，不會被清掉）。
+        let travelShare = TravelShareClaim(merged)
+        if travelShare.isPresent {
+            family.travelShareURL = travelShare.url
+            family.travelShareUpdatedAt = travelShare.updatedAt
+            family.travelShareGeneration = travelShare.generation
+            family.travelOwnerRecordName = travelShare.ownerRecordName
         }
 
         family.setTombstones((merged.tombstones ?? []).map {

@@ -3,19 +3,29 @@ import SwiftData
 
 /// 1.15 旅行回憶：一趟家庭旅行（標題＋日期區間＋參與的小孩＋去過的地點）。
 ///
-/// 同步範圍（鐵則）：本機＋同 Apple ID 私有庫鏡射（SwiftData CloudKit 自動），
-/// **絕不進家庭公有快照** —— SnapshotSchema v4 不加欄位、SnapshotMergeService
-/// 不認識這個 model，1.14 以前版本零影響。（照抄自 DiaryEntry.swift 檔頭）
+/// 儲存位置（1.16 PR1 起）：旅行三個 model（TravelTrip／TravelPlace／TravelPhoto）
+/// 住在獨立的 SwiftData store `ModelConfiguration("Travel", cloudKitDatabase: .none)`
+/// （見 ModelStoreLayout），**不走私有庫鏡射、也絕不進家庭公有快照** ——
+/// SnapshotSchema／SnapshotMergeService 不認識這個 model。1.16 之後的雲端路徑
+/// 是第二個 iCloud 容器的 CKShare 共享區域（TRAVEL_SHARE_1.16_SPEC.md），
+/// 本 PR 不含同步引擎。
+///
+/// 跨 configuration 不能有關係：舊的 `family: Family?` 關係改為 `familyId`
+/// （本機 Family.id 的值拷貝，可 nil）。刪家庭不會 cascade 到旅行——刪除路徑
+/// 必須自行呼叫 `TravelStore.deleteAllTravelData(in:)`。
 ///
 /// 產品鐵則：旅行是「家庭層級」的回憶，不是每個小孩各一份；不做手足比較／
 /// 排行榜、不做收集進度／缺格；只讀使用者選的照片的 EXIF，不需要定位或
-/// 相簿權限；座標與照片只存本機＋私有 iCloud 鏡像。
+/// 相簿權限；座標與照片只存本機（1.16 起再加家庭共享區域）。
 ///
-/// CloudKit 鐵則：全欄位 optional 或帶 default、關係 optional。
+/// 欄位鐵則（沿用 CloudKit 慣例，未來 Codec 對映 CKRecord 也需要）：
+/// 全欄位 optional 或帶 default、關係 optional。
 @Model
 final class TravelTrip {
     var id: UUID = UUID()
-    var family: Family?
+    /// 所屬家庭的本機 Family.id（值拷貝，不是關係）；nil = 尚未歸屬／舊資料。
+    /// 一台裝置只有一個家庭，讀取端用 @Query 全部 TravelTrip 即可。
+    var familyId: UUID?
     var title: String = ""
     /// 出發日（startOfDay）。
     var startDate: Date = Date()
@@ -38,7 +48,7 @@ final class TravelTrip {
     var places: [TravelPlace]? = nil
 
     init(
-        family: Family?,
+        familyId: UUID?,
         title: String = "",
         startDate: Date = Date(),
         endDate: Date? = nil,
@@ -49,7 +59,7 @@ final class TravelTrip {
         let start = calendar.startOfDay(for: startDate)
         let end = calendar.startOfDay(for: endDate ?? startDate)
         self.id = UUID()
-        self.family = family
+        self.familyId = familyId
         self.title = title
         self.startDate = start
         self.endDate = max(start, end)
@@ -111,7 +121,7 @@ final class TravelTrip {
 
     var placeCount: Int { places?.count ?? 0 }
 
-    /// 每趟旅行的照片軟上限：每張 ≈ 0.3–0.6 MB 進私有 iCloud（CKAsset），
+    /// 每趟旅行的照片軟上限：每張 ≈ 0.3–0.6 MB（1.16 起進家庭共享區域的 CKAsset），
     /// 100 張 ≈ 30–60 MB；到上限時 UI 用正向口吻提示「這趟已經很豐富了」，
     /// 不做進度條／百分比（產品鐵則）。
     static let maxPhotosPerTrip = 100
