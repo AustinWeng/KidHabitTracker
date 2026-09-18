@@ -32,6 +32,8 @@ struct TravelPhotoPin: View {
         }
         .rotationEffect(.degrees(-3), anchor: .bottom)
         .scaleEffect(scale, anchor: .bottom)
+        // 圖像型元件：44pt 固定面，Dynamic Type 封頂免得群集數字溢出。
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             count.map { String(localized: "\($0) 個回憶") } ?? String(localized: "回憶")
@@ -83,17 +85,16 @@ struct TravelPlacePin: View {
     @Environment(\.modelContext) private var modelContext
     @State private var thumbnail: UIImage?
 
-    private var firstPhoto: TravelPhoto? { place.sortedPhotos.first }
-
+    /// body 不碰 `place.sortedPhotos`（每次重算都會 fault 整批 TravelPhoto 列）；
+    /// 只在 task 裡算一次，地點改過（updatedAt）才重來。
     private var key: String {
-        guard let photo = firstPhoto else { return "" }
-        return TravelThumbnailCache.key(id: photo.id, updatedAt: photo.updatedAt)
+        "\(place.id.uuidString)-\(Int(place.updatedAt.timeIntervalSince1970))"
     }
 
     var body: some View {
         TravelPhotoPin(thumbnail: thumbnail, count: nil, scale: scale)
             .task(id: key) {
-                guard let photo = firstPhoto else {
+                guard let photo = place.sortedPhotos.first else {
                     thumbnail = nil
                     return
                 }

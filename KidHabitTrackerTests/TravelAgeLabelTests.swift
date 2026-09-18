@@ -73,4 +73,53 @@ final class TravelAgeLabelTests: XCTestCase {
         )
         XCTAssertEqual(early, "阿倢 7 歲 0 個月")
     }
+
+    // MARK: 月底生日／閏日
+
+    func testMonthEndBirthdayClampsToShortMonthEnd() {
+        // 01-31 生：Foundation 把「滿一個月」定在短月的月底（02-28），03-01 仍是 1 個月
+        //（不會提早進到 2 個月）。這是 Calendar.dateComponents 的既定規則，這裡把它釘住。
+        let feb27 = TravelAgeLabel.text(
+            name: "沛沛", birthDate: day(2025, 1, 31), at: day(2025, 2, 27), calendar: calendar
+        )
+        XCTAssertEqual(feb27, "沛沛 0 個月")
+        let feb28 = TravelAgeLabel.text(
+            name: "沛沛", birthDate: day(2025, 1, 31), at: day(2025, 2, 28), calendar: calendar
+        )
+        XCTAssertEqual(feb28, "沛沛 1 個月")
+        let mar1 = TravelAgeLabel.text(
+            name: "沛沛", birthDate: day(2025, 1, 31), at: day(2025, 3, 1), calendar: calendar
+        )
+        XCTAssertEqual(mar1, "沛沛 1 個月")
+        // 隔年 01-30 還是 11 個月，01-31 才滿 1 歲
+        let dayBefore = TravelAgeLabel.text(
+            name: "沛沛", birthDate: day(2025, 1, 31), at: day(2026, 1, 30), calendar: calendar
+        )
+        XCTAssertEqual(dayBefore, "沛沛 11 個月")
+        let birthday = TravelAgeLabel.text(
+            name: "沛沛", birthDate: day(2025, 1, 31), at: day(2026, 1, 31), calendar: calendar
+        )
+        XCTAssertEqual(birthday, "沛沛 1 歲 0 個月")
+    }
+
+    func testLeapDayBirthdayInNonLeapYear() {
+        // 02-29 生：平年 02-27 還是 11 個月，02-28（Foundation 把 02-29 夾到當月月底）就滿 1 歲，03-01 也是
+        let feb27 = TravelAgeLabel.text(
+            name: "阿倢", birthDate: day(2020, 2, 29), at: day(2021, 2, 27), calendar: calendar
+        )
+        XCTAssertEqual(feb27, "阿倢 11 個月")
+        let feb28 = TravelAgeLabel.text(
+            name: "阿倢", birthDate: day(2020, 2, 29), at: day(2021, 2, 28), calendar: calendar
+        )
+        XCTAssertEqual(feb28, "阿倢 1 歲 0 個月")
+        let mar1 = TravelAgeLabel.text(
+            name: "阿倢", birthDate: day(2020, 2, 29), at: day(2021, 3, 1), calendar: calendar
+        )
+        XCTAssertEqual(mar1, "阿倢 1 歲 0 個月")
+        // 閏年當天滿 4 歲
+        let leap = TravelAgeLabel.text(
+            name: "阿倢", birthDate: day(2020, 2, 29), at: day(2024, 2, 29), calendar: calendar
+        )
+        XCTAssertEqual(leap, "阿倢 4 歲 0 個月")
+    }
 }

@@ -28,9 +28,9 @@ enum TravelPickPlaceError: Error {
 
 // MARK: - 搜尋模型
 
-/// MKLocalSearchCompleter 的 SwiftUI 包裝。delegate 回呼在主執行緒
-/// （MapKit 慣例），但 protocol 沒標 MainActor，所以用 nonisolated ＋
-/// `MainActor.assumeIsolated` 接回來。
+/// MKLocalSearchCompleter 的 SwiftUI 包裝。delegate 回呼慣例在主執行緒，
+/// 但文件沒有明文保證、protocol 也沒標 MainActor：用 nonisolated 接、
+/// `Task { @MainActor in }` 跳回來（不用 assumeIsolated，背景回呼也不會 crash）。
 @MainActor
 @Observable
 final class TravelPlaceSearchModel: NSObject, MKLocalSearchCompleterDelegate {
@@ -64,16 +64,21 @@ final class TravelPlaceSearchModel: NSObject, MKLocalSearchCompleterDelegate {
         completer.queryFragment = trimmed
     }
 
-    /// MapKit 把 delegate 叫在主執行緒，但 Swift 6 的區域隔離不知道，會把
-    /// 捕捉 `completer` 進 assumeIsolated 當成跨界傳送；用 @unchecked Sendable
-    /// 盒子把結果帶進去（實際沒有跨執行緒）。
+    /// 搜尋偏好區域（這趟旅行其他地點的 bounding region）：「國際通」優先出
+    /// 沖繩的景點，而不是桃園／台北的「國際通商」公司。
+    func setRegion(_ region: MKCoordinateRegion?) {
+        if let region { completer.region = region }
+    }
+
+    /// MKLocalSearchCompletion 不是 Sendable，用 @unchecked Sendable 盒子把
+    /// 結果從 delegate 回呼帶進 MainActor Task（結果物件只在主執行緒被讀）。
     private struct ResultsBox: @unchecked Sendable {
         let results: [MKLocalSearchCompletion]
     }
 
     nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
         let box = ResultsBox(results: completer.results)
-        MainActor.assumeIsolated {
+        Task { @MainActor in
             self.suggestions = box.results.enumerated().map { index, item in
                 Suggestion(id: index, title: item.title, subtitle: item.subtitle, completion: item)
             }
@@ -82,7 +87,14 @@ final class TravelPlaceSearchModel: NSObject, MKLocalSearchCompleterDelegate {
     }
 
     nonisolated func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
-        MainActor.assumeIsolated {
+        // 查詢被新字串取代時 MapKit 也會回一次錯（cancelled）：只在還是同一個
+        // 字串、且不是取消時才顯示「現在找不到地點」，輸入中不會閃訊息。
+        let fragment = completer.queryFragment
+        let nsError = error as NSError
+        let cancelled = nsError.code == NSUserCancelledError
+            || (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled)
+        Task { @MainActor in
+            guard !cancelled, self.completer.queryFragment == fragment else { return }
             self.suggestions = []
             self.failed = true
         }
@@ -129,15 +141,21 @@ struct TravelPickPlaceSheet: View {
     let initialQuery: String
     /// 呼叫端可帶「這幾張照片會放在這個地點」的縮圖（可空）。
     var contextThumbnails: [UIImage]
+    /// 搜尋偏好區域＋地圖初始視野（這趟旅行其他有座標地點的 bounding region）；
+    /// nil = 沒有線索，用 defaultRegion。
+    var searchRegion: MKCoordinateRegion?
     var onPick: (TravelPickedPlace) -> Void
 
     init(initialQuery: String = "",
          contextThumbnails: [UIImage] = [],
+         searchRegion: MKCoordinateRegion? = nil,
          onPick: @escaping (TravelPickedPlace) -> Void) {
         self.initialQuery = initialQuery
         self.contextThumbnails = contextThumbnails
+        self.searchRegion = searchRegion
         self.onPick = onPick
         _query = State(initialValue: initialQuery)
+        _cameraPosition = State(initialValue: .region(searchRegion ?? TravelPickPlaceSheet.defaultRegion))
         #if DEBUG
         _showMap = State(initialValue: TravelPickPlaceSheet.debugShowsMapInitially)
         #endif
@@ -156,7 +174,7 @@ struct TravelPickPlaceSheet: View {
     @State private var query: String
     @State private var isResolving = false
     @State private var showMap = false
-    @State private var cameraPosition: MapCameraPosition = .region(TravelPickPlaceSheet.defaultRegion)
+    @State private var cameraPosition: MapCameraPosition
     @State private var pinCoordinate: CLLocationCoordinate2D?
     @State private var pinInfo: TravelPlaceInfo?
     @State private var isGeocodingPin = false
@@ -216,6 +234,7 @@ struct TravelPickPlaceSheet: View {
                 Text("換個關鍵字試試，或在地圖上選。")
             }
             .onAppear {
+                search.setRegion(searchRegion)
                 search.update(query: query)
                 if query.isEmpty { searchFocused = true }
             }
@@ -485,6 +504,10 @@ struct TravelPickPlaceSheet: View {
         isGeocodingPin = true
         let locale = TravelImportService.preferredLocale()
         geocodeTask = Task {
+            // 連續點地圖：先 debounce 0.4 秒再排進 TravelGeocoder 的序列鏈，
+            // 每次點擊不會都真的打一次 CLGeocoder（Apple 配額很小）。
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
             let info = try? await TravelGeocoder.shared.lookup(
                 latitude: coordinate.latitude,
                 longitude: coordinate.longitude,

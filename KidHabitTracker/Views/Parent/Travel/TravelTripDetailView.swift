@@ -129,11 +129,18 @@ struct TravelTripDetailView: View {
                     .parentInkSoft()
             }
             if !ageLabels.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        Text("當時")
-                            .parentFont(.doodleBody(12))
-                            .parentInkSoft()
+                // 貼紙走可換行的 flow layout：en／ja 的「Alex 8 years 1 month」
+                //「ひなた 4さい5か月」比 zh 寬，第二顆放不下就落到下一行，和第一顆
+                // 對齊；不再用橫向 ScrollView（第二顆貼著卡片內緣被切一半、又沒有
+                // 任何可捲動提示，看起來像破版）。
+                HStack(alignment: .top, spacing: 10) {
+                    Text("當時")
+                        .parentFont(.doodleBody(12))
+                        .parentInkSoft()
+                        .fixedSize()
+                        // 貼紙約 26pt 高、標籤約 15pt：往下 5pt 對齊第一行貼紙中線
+                        .padding(.top, 5)
+                    TravelFlowLayout(spacing: 10) {
                         ForEach(Array(ageLabels.enumerated()), id: \.offset) { index, label in
                             DoodleStickerChip(
                                 text: label,
@@ -144,9 +151,9 @@ struct TravelTripDetailView: View {
                             )
                         }
                     }
-                    .padding(.vertical, 2)
-                    .padding(.leading, 2)
                 }
+                .padding(.vertical, 2)
+                .padding(.leading, 2)
             }
         }
         .padding(16)
@@ -158,35 +165,42 @@ struct TravelTripDetailView: View {
 
     private var mapCard: some View {
         let radius: CGFloat = parentStyle == .classic ? 12 : DoodleTokens.cardRadius
-        let region = TravelMapGeometry.region(
+        var region = TravelMapGeometry.region(
             fitting: locatedPlaces.compactMap(\.coordinate),
             paddingFraction: 0.35,
             minimumSpan: 0.3
         )
-        return ZStack(alignment: .bottomLeading) {
-            Map(initialPosition: .region(region), interactionModes: []) {
-                if parentStyle == .classic {
-                    ForEach(locatedPlaces, id: \.id) { place in
-                        if let coordinate = place.coordinate {
-                            Marker(place.name, coordinate: coordinate)
-                                .tint(theme.primary)
-                        }
+        // 地區貼紙走 safeAreaInset 後，MapKit 只把 region 塞進貼紙上方的安全區
+        //（約 126pt）：緯度跨度放大 30%、中心往北偏 15%，最北的圖釘（面在點的
+        // 上方約 40pt）才不會被上緣切掉（同 TravelMiniMapView 的留頭做法）。
+        region.span.latitudeDelta = min(region.span.latitudeDelta * 1.3, 170)
+        region.center.latitude = min(region.center.latitude + region.span.latitudeDelta * 0.15, 80)
+        // 地區貼紙走 safeAreaInset（不是 ZStack 疊上去）：MapKit 會把 Apple 標誌
+        // 與法律資訊上移到貼紙之上，不被遮住；地圖仍畫滿 180pt。
+        return Map(initialPosition: .region(region), interactionModes: []) {
+            if parentStyle == .classic {
+                ForEach(locatedPlaces, id: \.id) { place in
+                    if let coordinate = place.coordinate {
+                        Marker(place.name, coordinate: coordinate)
+                            .tint(theme.primary)
                     }
-                } else {
-                    ForEach(locatedPlaces, id: \.id) { place in
-                        if let coordinate = place.coordinate {
-                            Annotation(coordinate: coordinate, anchor: .bottom) {
-                                TravelPlacePin(place: place, scale: 0.75)
-                            } label: {
-                                EmptyView()
-                            }
+                }
+            } else {
+                ForEach(locatedPlaces, id: \.id) { place in
+                    if let coordinate = place.coordinate {
+                        Annotation(coordinate: coordinate, anchor: .bottom) {
+                            TravelPlacePin(place: place, scale: 0.75)
+                        } label: {
+                            EmptyView()
                         }
                     }
                 }
             }
-            .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
-            .mapControlVisibility(.hidden)
-            .allowsHitTesting(false)
+        }
+        .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
+        .mapControlVisibility(.hidden)
+        .allowsHitTesting(false)
+        .safeAreaInset(edge: .bottom, alignment: .leading) {
             DoodleStickerChip(
                 text: regionSticker,
                 fill: theme.paper,
@@ -206,12 +220,7 @@ struct TravelTripDetailView: View {
 
     /// 「沖繩縣・3 個地方」：最多地點所在的一級行政區＋地點數。
     private var regionSticker: String {
-        var counts: [String: Int] = [:]
-        for place in places where !place.adminArea.isEmpty {
-            counts[place.adminArea, default: 0] += 1
-        }
-        let area = counts.max { a, b in a.value == b.value ? a.key > b.key : a.value < b.value }?.key
-        if let area {
+        if let area = TravelText.dominantAdminArea(in: places) {
             return String(localized: "\(area)・\(places.count) 個地方")
         }
         return String(localized: "\(places.count) 個地方")
@@ -257,11 +266,20 @@ struct TravelTripDetailView: View {
         let current = places
         let victims = offsets.compactMap { current.indices.contains($0) ? current[$0] : nil }
         guard !victims.isEmpty else { return }
+        // 封面照片跟著地點一起走：清掉讓時間軸卡退回「第一張」fallback。
+        if let coverID = trip.coverPhotoId,
+           victims.contains(where: { ($0.photos ?? []).contains { $0.id == coverID } }) {
+            trip.coverPhotoId = nil
+        }
         for victim in victims {
             modelContext.delete(victim)
         }
         trip.updatedAt = Date()
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            modelContext.rollback()
+        }
     }
 
     private func deleteTrip() {
@@ -286,7 +304,9 @@ private struct TravelPlaceRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
+                // 設計稿：小章只放地名、aria-hidden——地名／日期由右側文字唸，不重複。
                 TravelStampView(name: place.name, dateText: nil, size: 56)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(place.name)
                         .parentFont(.doodleHandwrite(16))

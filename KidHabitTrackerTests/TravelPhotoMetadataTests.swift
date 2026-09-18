@@ -25,7 +25,7 @@ final class TravelPhotoMetadataTests: XCTestCase {
     }
 
     /// 帶指定 metadata 的 JPEG bytes。
-    private func makeJPEG(gps: [String: Any]? = nil, exif: [String: Any]? = nil) throws -> Data {
+    private func makeJPEG(gps: [String: Any]? = nil, exif: [String: Any]? = nil, tiff: [String: Any]? = nil) throws -> Data {
         let cgImage = try makeCGImage()
         let data = NSMutableData()
         let destination = try XCTUnwrap(
@@ -34,6 +34,7 @@ final class TravelPhotoMetadataTests: XCTestCase {
         var properties: [String: Any] = [:]
         if let gps { properties[kCGImagePropertyGPSDictionary as String] = gps }
         if let exif { properties[kCGImagePropertyExifDictionary as String] = exif }
+        if let tiff { properties[kCGImagePropertyTIFFDictionary as String] = tiff }
         CGImageDestinationAddImage(destination, cgImage, properties as CFDictionary)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         return data as Data
@@ -140,6 +141,41 @@ final class TravelPhotoMetadataTests: XCTestCase {
         XCTAssertNil(result.coordinate)
         XCTAssertEqual(result.localDateString, "2025-07-21")
         XCTAssertEqual(result.offsetMinutes, 540)
+    }
+
+    // MARK: - 拍攝時間備援鏈：DateTimeOriginal → DateTimeDigitized → TIFF DateTime
+
+    func testDateTimeDigitizedIsUsedWhenOriginalMissing() throws {
+        let jpeg = try makeJPEG(exif: [kCGImagePropertyExifDateTimeDigitized as String: "2025:07:22 09:30:00"])
+        let result = try XCTUnwrap(TravelPhotoMetadata.extract(from: jpeg))
+        XCTAssertEqual(result.localDateString, "2025-07-22")
+        XCTAssertEqual(result.takenAtLocal, TravelPhotoMetadata.parseExifWallClock("2025:07:22 09:30:00"))
+    }
+
+    func testTIFFDateTimeIsLastResort() throws {
+        // ImageIO 寫 JPEG 時，TIFF 字典只有 DateTime 會被整個丟掉；帶 Make 才會落地。
+        let jpeg = try makeJPEG(tiff: [
+            kCGImagePropertyTIFFDateTime as String: "2025:07:23 18:05:00",
+            kCGImagePropertyTIFFMake as String: "TestCam",
+        ])
+        let result = try XCTUnwrap(TravelPhotoMetadata.extract(from: jpeg), "只有 TIFF DateTime 也算有拍攝時間")
+        XCTAssertEqual(result.localDateString, "2025-07-23")
+        XCTAssertFalse(result.hasCoordinate)
+    }
+
+    func testDateTimeOriginalWinsOverFallbacks() throws {
+        let jpeg = try makeJPEG(
+            exif: [
+                kCGImagePropertyExifDateTimeOriginal as String: "2025:07:21 12:15:00",
+                kCGImagePropertyExifDateTimeDigitized as String: "2025:07:22 09:30:00",
+            ],
+            tiff: [
+                kCGImagePropertyTIFFDateTime as String: "2025:07:23 18:05:00",
+                kCGImagePropertyTIFFMake as String: "TestCam",
+            ]
+        )
+        let result = try XCTUnwrap(TravelPhotoMetadata.extract(from: jpeg))
+        XCTAssertEqual(result.localDateString, "2025-07-21")
     }
 
     /// 入庫壓縮（DiaryPhotoCompressor：ImageIO 縮圖 → UIImage.jpegData）會把 EXIF 全丟。

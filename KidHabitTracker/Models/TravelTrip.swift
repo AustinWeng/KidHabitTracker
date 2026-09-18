@@ -111,6 +111,16 @@ final class TravelTrip {
 
     var placeCount: Int { places?.count ?? 0 }
 
+    /// 每趟旅行的照片軟上限：每張 ≈ 0.3–0.6 MB 進私有 iCloud（CKAsset），
+    /// 100 張 ≈ 30–60 MB；到上限時 UI 用正向口吻提示「這趟已經很豐富了」，
+    /// 不做進度條／百分比（產品鐵則）。
+    static let maxPhotosPerTrip = 100
+
+    /// 這趟旅行所有地點的照片總數（只數列、不碰 imageData）。
+    var photoCount: Int {
+        (places ?? []).reduce(0) { $0 + ($1.photos?.count ?? 0) }
+    }
+
     /// 去過的國家（ISO 3166-1 alpha-2），依造訪順序去重、略過空字串。
     var countryCodes: [String] {
         var seen = Set<String>()

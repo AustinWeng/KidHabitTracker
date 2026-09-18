@@ -6,15 +6,22 @@ import UIKit
 
 /// 家長總覽「旅行回憶」入口卡的迷你地圖：MKMapSnapshotter 在背景產一張淡色
 /// 平面圖，自己把群集小圖釘畫上去，PNG 快取到 Caches/TravelSnapshot/<key>.png
-/// （key＝地點數＋最後 updatedAt＋尺寸＋scale）。離線／失敗顯示 creamDeep 佔位。
+/// （key＝地點數＋最後 updatedAt＋尺寸＋scale＋圖釘風格／主題）。離線／失敗顯示 creamDeep 佔位。
 struct TravelMiniMapView: View {
     let trips: [TravelTrip]
     var height: CGFloat = 155
 
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.doodlePalette) private var palette
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
+
+    /// 圖釘畫法（classic 圓 marker vs 塗鴉貼紙）與主題色都進 key，
+    /// 家長切風格／換主題後快照跟著失效。
+    private var styleID: String {
+        "\(parentStyle == .classic ? "c" : "d")-\(palette.rawValue)"
+    }
 
     private var points: [TravelMapSnapshotRenderer.Point] {
         trips.flatMap { $0.sortedPlaces }
@@ -31,13 +38,16 @@ struct TravelMiniMapView: View {
     var body: some View {
         let radius: CGFloat = parentStyle == .classic ? 12 : 16
         GeometryReader { geo in
-            let width = max(geo.size.width.rounded(), 1)
+            // 寬度四捨五入到 8pt 網格，layout 抖動不會一直換 key；首次 layout
+            // 回報 0 寬時不出請求（load 端 guard）。
+            let width = max((geo.size.width / 8).rounded() * 8, 1)
             let key = TravelMapSnapshotRenderer.cacheKey(
                 placeCount: points.count,
                 lastUpdated: lastUpdated,
                 width: width,
                 height: height,
-                scale: displayScale
+                scale: displayScale,
+                styleID: styleID
             )
             ZStack {
                 theme.creamDeep
@@ -67,6 +77,8 @@ struct TravelMiniMapView: View {
     }
 
     private func load(key: String, size: CGSize) async {
+        // GeometryReader 首次可能回 0 寬：不為 1×155 的假尺寸打網路。
+        guard size.width >= 50 else { return }
         if let cached = await TravelMapSnapshotRenderer.cachedImage(key: key) {
             image = cached
             return
@@ -115,10 +127,16 @@ enum TravelMapSnapshotRenderer {
     }
 
     /// 畫法改版時 +1，舊快照自動作廢。
-    static let cacheVersion = 3
+    static let cacheVersion = 4
 
-    static func cacheKey(placeCount: Int, lastUpdated: Date, width: CGFloat, height: CGFloat, scale: CGFloat) -> String {
-        "v\(cacheVersion)-\(placeCount)-\(Int(lastUpdated.timeIntervalSince1970))-\(Int(width))x\(Int(height))@\(Int(scale))"
+    /// 磁碟上保留最近幾張（iPad 直橫向、Split View 各一個尺寸，來回切換不重抓）。
+    static let keptSnapshotCount = 3
+
+    /// `styleID`：圖釘畫法＋主題（例 "d-pink"／"c-blue"），切風格／換主題後快照失效。
+    static func cacheKey(
+        placeCount: Int, lastUpdated: Date, width: CGFloat, height: CGFloat, scale: CGFloat, styleID: String
+    ) -> String {
+        "v\(cacheVersion)-\(placeCount)-\(Int(lastUpdated.timeIntervalSince1970))-\(Int(width))x\(Int(height))@\(Int(scale))-\(styleID)"
     }
 
     static func fileURL(key: String) -> URL {
@@ -176,6 +194,9 @@ enum TravelMapSnapshotRenderer {
             draw(base: base, pins: pins, size: size, scale: scale, style: style)
         }.value
 
+        // key 在渲染中途已換（旋轉、剛編輯完）：舊 task 不落檔、不 prune，
+        // 免得把新 task 剛寫好的 PNG 掃掉。
+        guard !Task.isCancelled else { return nil }
         let url = fileURL(key: key)
         Task.detached(priority: .utility) {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -185,11 +206,21 @@ enum TravelMapSnapshotRenderer {
         return image
     }
 
-    /// 只留目前這張，其他舊快照掃掉。
+    /// 保留目前這張＋最近 `keptSnapshotCount - 1` 張（依修改時間），其他掃掉。
     private static func prune(keepingKey key: String) {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
-        for name in names where (name as NSString).deletingPathExtension != key {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.contentModificationDateKey]
+        ) else { return }
+        let others = urls
+            .filter { $0.deletingPathExtension().lastPathComponent != key }
+            .sorted { a, b in
+                let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return da > db
+            }
+        for url in others.dropFirst(max(0, keptSnapshotCount - 1)) {
+            try? fm.removeItem(at: url)
         }
     }
 

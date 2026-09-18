@@ -110,6 +110,20 @@ struct TravelMemoryView: View {
         .sheet(item: $selectedPlace) { place in
             TravelPlaceCardView(place: place)
         }
+        .task {
+            // 1.15：清掉已刪照片留下的縮圖快取（背景、只列目錄；同 DiaryListView）。
+            let keys = Set(
+                trips.flatMap { $0.sortedPlaces }
+                    .flatMap { $0.photos ?? [] }
+                    .map { TravelThumbnailCache.key(id: $0.id, updatedAt: $0.updatedAt) }
+            )
+            Task.detached(priority: .utility) {
+                TravelThumbnailCache.prune(keepingKeys: keys)
+            }
+        }
+        .task(id: trips.count) {
+            await retryUnresolvedGeocodes()
+        }
         #if DEBUG
         .navigationDestination(item: $screenshotTrip) { trip in
             TravelTripDetailView(trip: trip)
@@ -194,6 +208,47 @@ struct TravelMemoryView: View {
             Spacer(minLength: 0)
         }
         .padding(.vertical, 2)
+    }
+
+    // MARK: 反向地理編碼補查
+
+    /// 離線匯入的地點會以「未命名地點」＋空國碼＋geocodeStatus .failed 存進來，
+    /// 之前沒有任何重試路徑（不進國旗列、不計入「N 個國家／地區」）。這裡在主頁
+    /// 出現時對 failed／pending 且有座標的地點背景補查：成功就填國碼／行政區／
+    /// 市鎮，地名只在仍是「未命名地點」時才覆寫（家長改過的不動），標 .done。
+    /// 走 TravelGeocoder.shared（序列＋0.6 s 節流、失敗不快取），下次再來。
+    private func retryUnresolvedGeocodes() async {
+        let candidates = trips.flatMap { $0.sortedPlaces }.filter {
+            $0.hasCoordinate && ($0.geocodeStatus == .failed || $0.geocodeStatus == .pending)
+        }
+        guard !candidates.isEmpty else { return }
+        let locale = TravelImportService.preferredLocale()
+        var changed = false
+        for place in candidates {
+            guard !Task.isCancelled else { break }
+            guard let info = try? await TravelGeocoder.shared.lookup(
+                latitude: place.latitude, longitude: place.longitude, locale: locale
+            ) else { continue }
+            guard !Task.isCancelled, !place.isDeleted else { break }
+            let resolvedName = info.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if place.name == TravelImportService.unnamedPlaceName, !resolvedName.isEmpty {
+                place.name = resolvedName
+            }
+            place.countryCode = TravelPlace.normalizeCountryCode(info.countryCode)
+            place.adminArea = info.adminArea
+            place.locality = info.locality
+            place.geocodeStatus = .done
+            place.updatedAt = Date()
+            place.trip?.updatedAt = Date()
+            changed = true
+        }
+        if changed {
+            do {
+                try modelContext.save()
+            } catch {
+                modelContext.rollback()
+            }
+        }
     }
 
     // MARK: 截圖鉤子
@@ -292,5 +347,15 @@ enum TravelText {
             return "\(admin) \(local)"
         }
         return place.displayRegion
+    }
+
+    /// 最多地點所在的一級行政區（同數時取字串較大者，穩定）；都沒有回 nil。
+    /// 旅程詳情的地區貼紙與地圖群集圖釘的 VoiceOver 標籤共用。
+    static func dominantAdminArea(in places: [TravelPlace]) -> String? {
+        var counts: [String: Int] = [:]
+        for place in places where !place.adminArea.isEmpty {
+            counts[place.adminArea, default: 0] += 1
+        }
+        return counts.max { a, b in a.value == b.value ? a.key > b.key : a.value < b.value }?.key
     }
 }

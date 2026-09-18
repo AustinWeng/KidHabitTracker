@@ -27,6 +27,9 @@ struct TravelTimelineView: View {
                     .buttonStyle(.plain)
                 }
             }
+            // iPad 橫向：卡片限寬 600 置中，封面不會變成 11:1 細長條。
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
         }
@@ -42,21 +45,45 @@ private struct TravelTripCard: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.modelContext) private var modelContext
 
-    /// 封面：coverPhotoId 指到的照片；沒設就用第一個有照片的地點的第一張。
-    private var coverPhoto: TravelPhoto? {
-        let places = trip.sortedPlaces
-        let allPhotos = places.flatMap(\.sortedPhotos)
-        if let coverID = trip.coverPhotoId,
-           let photo = allPhotos.first(where: { $0.id == coverID }) {
-            return photo
+    /// 封面照片（id＋updatedAt 當縮圖 key）；在 task 裡用單筆 fetch 算，
+    /// body 不再 `sortedPlaces.flatMap(\.sortedPhotos)` 把整趟照片列 fault 進主 context。
+    @State private var cover: CoverRef?
+
+    private struct CoverRef: Equatable {
+        let id: UUID
+        let updatedAt: Date
+    }
+
+    /// coverPhotoId（存檔時就寫好）或 trip 改過 → 重新解析封面。
+    private var coverKey: String {
+        "\(trip.coverPhotoId?.uuidString ?? "-")-\(Int(trip.updatedAt.timeIntervalSince1970))"
+    }
+
+    /// coverPhotoId 指到的照片 → 找不到（地點被刪／舊資料沒設）就退回這趟
+    /// sortOrder／takenAt 最前的一張（fetchLimit 1，不 fault 整批）。
+    private func resolveCover() -> CoverRef? {
+        if let coverID = trip.coverPhotoId {
+            var byID = FetchDescriptor<TravelPhoto>(predicate: #Predicate { $0.id == coverID })
+            byID.fetchLimit = 1
+            if let photo = try? modelContext.fetch(byID).first {
+                return CoverRef(id: photo.id, updatedAt: photo.updatedAt)
+            }
         }
-        return allPhotos.first
+        let tripID = trip.id
+        var fallback = FetchDescriptor<TravelPhoto>(
+            predicate: #Predicate { $0.place?.trip?.id == tripID },
+            sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.takenAt)]
+        )
+        fallback.fetchLimit = 1
+        guard let photo = try? modelContext.fetch(fallback).first else { return nil }
+        return CoverRef(id: photo.id, updatedAt: photo.updatedAt)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            cover
+            coverView
             Text(trip.title)
                 .parentFont(.doodleTitle(18))
                 .parentInk()
@@ -88,13 +115,16 @@ private struct TravelTripCard: View {
         .padding(.trailing, DoodleTokens.shadowOffset.width)
         .padding(.bottom, DoodleTokens.shadowOffset.height)
         .accessibilityElement(children: .combine)
+        .task(id: coverKey) {
+            cover = resolveCover()
+        }
     }
 
-    private var cover: some View {
+    private var coverView: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return TravelPhotoThumbnail(
-            photoID: coverPhoto?.id,
-            updatedAt: coverPhoto?.updatedAt,
+            photoID: cover?.id,
+            updatedAt: cover?.updatedAt,
             placeholder: theme.creamDeep
         )
         .frame(height: 100)

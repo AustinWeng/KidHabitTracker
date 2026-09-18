@@ -118,7 +118,8 @@ enum TravelPlaceClustering {
         }
 
         // 排序：有日期的按日期字串（yyyy-MM-dd 可直接比），nil 排最後；同日按第一張的輸入位置。
-        let firstIndex: [UUID: Int] = Dictionary(uniqueKeysWithValues: located.map { ($0.item.id, $0.index) })
+        // 公開純函數：同一個 id 傳兩次不該 trap，先出現的為準。
+        let firstIndex: [UUID: Int] = Dictionary(located.map { ($0.item.id, $0.index) }, uniquingKeysWith: { first, _ in first })
         clusters.sort { a, b in
             switch (a.localDate, b.localDate) {
             case let (da?, db?) where da != db: return da < db

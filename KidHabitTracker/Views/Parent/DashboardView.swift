@@ -386,13 +386,16 @@ struct DashboardView: View {
                     .parentInk()
                 Spacer()
             }
+            // VoiceOver：不覆寫 label，讓「我們家去過 N 個國家／地區・M 個地方」
+            //「最近一趟…」與國旗（各旗有 localizedString(forRegionCode:) 標籤）
+            // 合併朗讀；「打開旅行回憶」只當 hint。
             NavigationLink {
                 TravelMemoryView()
             } label: {
                 TravelDashboardEntry(trips: trips)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("打開旅行回憶")
+            .accessibilityHint("打開旅行回憶")
         }
         .padding()
         .doodleCardStyle(background: theme.paper)
@@ -736,8 +739,10 @@ private struct TravelDashboardEntry: View {
             if !trips.isEmpty {
                 TravelMiniMapView(trips: trips)
             }
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+            // 國旗列＋chevron 只和總數那行並排；「最近一趟」獨占整行寬——
+            // 經典風字型較寬，擠在國旗列左邊會被 lineLimit(1) 截成「2026 年…」。
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 12) {
                     if trips.isEmpty {
                         Text("還沒有旅行回憶，來加第一趟吧")
                             .parentFont(.doodleHandwrite(16))
@@ -746,21 +751,25 @@ private struct TravelDashboardEntry: View {
                         Text(summaryLine)
                             .parentFont(.doodleHandwrite(16))
                             .parentInk()
-                        if let recent = TravelText.recentTripLine(in: trips) {
-                            Text(recent)
-                                .parentFont(.doodleBody(13))
-                                .parentInkSoft()
-                                .lineLimit(1)
-                        }
+                            // 直接當 HStack 子項時，塗鴉手寫字型的兩行高度會被
+                            // 提案高度砍成「…」；鎖直向 ideal 才會照寬度完整換行。
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    Spacer(minLength: 8)
+                    if !countryCodes.isEmpty {
+                        TravelFlagRow(countryCodes: Array(countryCodes.prefix(3)))
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .parentInkSoft(0.7)
+                        .accessibilityHidden(true)
                 }
-                Spacer(minLength: 8)
-                if !countryCodes.isEmpty {
-                    TravelFlagRow(countryCodes: Array(countryCodes.prefix(3)))
+                if !trips.isEmpty, let recent = TravelText.recentTripLine(in: trips) {
+                    Text(recent)
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft()
+                        .lineLimit(1)
                 }
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.bold))
-                    .parentInkSoft(0.7)
             }
         }
         .contentShape(Rectangle())

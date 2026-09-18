@@ -624,9 +624,16 @@ struct DataSeeder {
                     quote: p.quote
                 )
                 context.insert(place)
+                let visited = Calendar.current.dateComponents([.year, .month, .day], from: p.visited)
                 for k in 0..<p.photoCount {
                     // 拍攝時間：當地 10:00 起每張隔一小時（同地點照片排序用）。
-                    let takenAt = Calendar.current.date(byAdding: .hour, value: 10 + k, to: p.visited)
+                    // 與匯入路徑同口徑：EXIF 字面「yyyy:MM:dd HH:mm:ss」→ 以 UTC 保存的當地牆鐘
+                    //（TravelPhotoMetadata.takenAtLocal），不是 Calendar.current 的本地時間。
+                    let literal = String(
+                        format: "%04d:%02d:%02d %02d:00:00",
+                        visited.year ?? 2025, visited.month ?? 1, visited.day ?? 1, 10 + k
+                    )
+                    let takenAt = TravelPhotoMetadata.parseExifWallClock(literal)
                     let photo = TravelPhoto(
                         place: place,
                         imageData: DiaryComposeView.demoGradientPhotoData(),

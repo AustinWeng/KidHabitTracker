@@ -49,6 +49,118 @@
         }
       }
     },
+    "%@ %lld 個月": {
+      "comment": "旅行回憶：「當時」年齡貼紙（未滿 1 歲）；%1$@=孩子名、n=月數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ %#@months@"
+          },
+          "substitutions": {
+            "months": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg month"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg months"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lldか月"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld 個月"
+          }
+        }
+      }
+    },
+    "%@ %lld 歲 %lld 個月": {
+      "comment": "旅行回憶：「當時」年齡貼紙；%1$@=孩子名、第一個 n=歲、第二個 n=月（雙 substitution）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ %#@years@ %#@months@"
+          },
+          "substitutions": {
+            "months": {
+              "argNum": 3,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg month"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg months"
+                    }
+                  }
+                }
+              }
+            },
+            "years": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg year"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg years"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lldさい%lldか月"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld 歲 %lld 個月"
+          }
+        }
+      }
+    },
     "%@ (%lld星)": {
       "comment": "難度 picker 選項；%@=難度名、%lld=星值（雙 substitution）",
       "extractionState": "manual",
@@ -261,6 +373,168 @@
         }
       }
     },
+    "%@・%@": {
+      "comment": "旅行回憶：旅程詳情地點列副標（地區・月日）＋地點卡副標（旅行標題・章日期）；兩個 %@ 依序",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@・%2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@・%@"
+          }
+        }
+      }
+    },
+    "%@・%lld 個回憶": {
+      "comment": "旅行回憶：地圖群集圖釘 VoiceOver 標籤；%1=一級行政區、%2=回憶數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %#@memories@"
+          },
+          "substitutions": {
+            "memories": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg memory"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg memories"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@・思い出 %2$lld 件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@・%lld 個回憶"
+          }
+        }
+      }
+    },
+    "%@・%lld 個地方": {
+      "comment": "旅行回憶：旅程詳情地區貼紙；%1$@=一級行政區、n=地點數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %#@places@"
+          },
+          "substitutions": {
+            "places": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg place"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg places"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@・%lld か所"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@・%lld 個地方"
+          }
+        }
+      }
+    },
+    "%@・%lld 張照片": {
+      "comment": "旅行回憶：地點列副標；%1$@=日期、n=照片數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %#@photos@"
+          },
+          "substitutions": {
+            "photos": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg photo"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg photos"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@・写真 %lld 枚"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@・%lld 張照片"
+          }
+        }
+      }
+    },
     "%@・補救完成，星星已加回": {
       "comment": "已完成補救的記錄卡時間行；%@=相對時間+時刻",
       "extractionState": "manual",
@@ -281,6 +555,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@・補救完成，星星已加回"
+          }
+        }
+      }
+    },
+    "%@之旅": {
+      "comment": "旅行回憶：儲存時未填名稱的預設標題；%@=第一個地點的行政區",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Trip"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@の旅"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@之旅"
           }
         }
       }
@@ -465,6 +763,78 @@
         }
       }
     },
+    "%lld 個回憶": {
+      "comment": "旅行回憶：地圖群集圖釘 a11y label；n=群集內地點數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld memory"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld memories"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "思い出 %lld 件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 個回憶"
+          }
+        }
+      }
+    },
+    "%lld 個地方": {
+      "comment": "旅行回憶：時間軸旅程卡貼紙＋旅程詳情地區貼紙（沒行政區時）；n=地點數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld place"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld places"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld か所"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 個地方"
+          }
+        }
+      }
+    },
     "%lld 個月": {
       "comment": "UserProfile.ageYearsMonthsString——未滿 1 歲的年齡標示；n=月數",
       "extractionState": "manual",
@@ -533,6 +903,78 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 個獎勵兌換待處理"
+          }
+        }
+      }
+    },
+    "%lld 張照片沒有位置資訊": {
+      "comment": "旅行回憶：沒位置照片區標題；n=照片數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld photo has no location info"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld photos have no location info"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 枚の写真に位置情報がありません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 張照片沒有位置資訊"
+          }
+        }
+      }
+    },
+    "%lld 張照片讀不到，確認已從 iCloud 下載後可以再選一次。": {
+      "comment": "旅行回憶：新增旅行 sheet：匯入時讀不到的張數提示；n=張數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld photo couldn't be read. Make sure it's downloaded from iCloud, then pick again."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld photos couldn't be read. Make sure they're downloaded from iCloud, then pick again."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 枚の写真を読み込めませんでした。iCloud からダウンロード済みか確認して、もう一度選んでください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 張照片讀不到，確認已從 iCloud 下載後可以再選一次。"
           }
         }
       }
@@ -1335,6 +1777,54 @@
         }
       }
     },
+    "–": {
+      "comment": "旅行回憶：表單開始／結束日期之間的 en dash Text",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "–"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "–"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "–"
+          }
+        }
+      }
+    },
+    "“%@”": {
+      "comment": "旅行回憶：旅程詳情一句話回憶引號包裹；%@=quote",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”"
+          }
+        }
+      }
+    },
     "✓ 完成": {
       "comment": "任務卡狀態小字——已核可",
       "extractionState": "manual",
@@ -1527,6 +2017,78 @@
         }
       }
     },
+    "・": {
+      "comment": "旅行回憶：地圖頁合計卡兩組數字間的分隔符 Text；en 用空格＋middle dot",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · "
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "・"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "・"
+          }
+        }
+      }
+    },
+    "一句話回憶": {
+      "comment": "旅行回憶：旅程詳情地點列與地點卡的一句話回憶區標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One-Line Memory"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ひとこと思い出"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一句話回憶"
+          }
+        }
+      }
+    },
+    "三仙台": {
+      "comment": "旅行回憶：示範地點名（台東）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sanxiantai"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "三仙台"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "三仙台"
+          }
+        }
+      }
+    },
     "三連勝": {
       "comment": "成就徽章名（3 天連勝）",
       "extractionState": "manual",
@@ -1599,6 +2161,30 @@
         }
       }
     },
+    "上野動物園": {
+      "comment": "旅行回憶：示範地點名（東京）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ueno Zoo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上野動物園"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上野動物園"
+          }
+        }
+      }
+    },
     "不用，繼續寫": {
       "comment": "重錄確認：取消",
       "extractionState": "manual",
@@ -1619,6 +2205,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "不用，繼續寫"
+          }
+        }
+      }
+    },
+    "不需要相簿或定位權限": {
+      "comment": "旅行回憶：「怎麼運作」卡第 1 列副標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No photo library or location permission needed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真ライブラリや位置情報の許可は不要"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不需要相簿或定位權限"
           }
         }
       }
@@ -2605,6 +3215,30 @@
         }
       }
     },
+    "例如：沖繩親子遊": {
+      "comment": "旅行回憶：旅行名稱 TextField placeholder",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e.g. Okinawa Family Trip"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例：沖縄ファミリー旅行"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如：沖繩親子遊"
+          }
+        }
+      }
+    },
     "例如：碗還沒擦乾喔": {
       "comment": "退回原因輸入框下方示例",
       "extractionState": "manual",
@@ -2629,6 +3263,30 @@
         }
       }
     },
+    "例如：第一次搭飛機": {
+      "comment": "旅行回憶：加第一次 alert 的 TextField placeholder",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e.g. First time on a plane"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例：はじめての飛行機"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如：第一次搭飛機"
+          }
+        }
+      }
+    },
     "修改生日需要家長同意，請輸入家長 PIN。": {
       "comment": "小孩端改生日前的家長 PIN 閘副標（小孩看得到，語氣友善）",
       "extractionState": "manual",
@@ -2649,6 +3307,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "修改生日需要家長同意，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "個地方": {
+      "comment": "旅行回憶：地圖頁合計卡：數字後綴（前面是獨立的數字 Text）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "places"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "か所"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "個地方"
           }
         }
       }
@@ -2820,6 +3502,30 @@
         }
       }
     },
+    "儲存中…": {
+      "comment": "旅行回憶：新增旅行 sheet：背景寫入時工具列 spinner 的 accessibility label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存中…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "儲存中…"
+          }
+        }
+      }
+    },
     "儲存失敗": {
       "comment": "通用 alert 標題（本檔＋ApprovalQueue/RewardMgmt/TaskMgmt/Agreement/Settings 多處）",
       "extractionState": "manual",
@@ -2936,6 +3642,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "先回去"
+          }
+        }
+      }
+    },
+    "先幫這些照片手動選地點，它們才會留在這趟旅行裡。": {
+      "comment": "旅行回憶：新增旅行 sheet：略過確認的說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a place for them by hand first if you want them in this trip."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この旅に残すには、先に手動で場所を選んでください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先幫這些照片手動選地點，它們才會留在這趟旅行裡。"
           }
         }
       }
@@ -3104,6 +3834,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "全能王"
+          }
+        }
+      }
+    },
+    "全螢幕檢視": {
+      "comment": "旅行回憶：地點卡照片格 VoiceOver hint",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View full screen"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全画面で表示"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全螢幕檢視"
           }
         }
       }
@@ -3294,6 +4048,88 @@
           "stringUnit": {
             "state": "translated",
             "value": "共 %lld 位小孩：%@"
+          }
+        }
+      }
+    },
+    "共 %lld 張": {
+      "comment": "旅行回憶：照片區張數摘要（全部有位置）；n=照片數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld photo"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld photos"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全 %lld 枚"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共 %lld 張"
+          }
+        }
+      }
+    },
+    "共 %lld 張・%lld 張沒有位置": {
+      "comment": "旅行回憶：照片區張數摘要；第一個 n=總張數、第二個 n=沒位置張數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@photos@ · %2$lld without location"
+          },
+          "substitutions": {
+            "photos": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg photo"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg photos"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全 %lld 枚・位置情報なし %lld 枚"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共 %lld 張・%lld 張沒有位置"
           }
         }
       }
@@ -3966,6 +4802,54 @@
         }
       }
     },
+    "刪除這趟旅行": {
+      "comment": "旅行回憶：旅程詳情底部刪除 Label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Trip"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この旅を削除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除這趟旅行"
+          }
+        }
+      }
+    },
+    "刪除這趟旅行？": {
+      "comment": "旅行回憶：旅程詳情 confirmationDialog 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete This Trip?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この旅を削除しますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除這趟旅行？"
+          }
+        }
+      }
+    },
     "刪除雲端資料失敗：%@": {
       "comment": "刪除家庭資料流程的錯誤字；%@=系統錯誤訊息",
       "extractionState": "manual",
@@ -4082,6 +4966,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "剛剛錄的聲音和文字會換成新的喔。"
+          }
+        }
+      }
+    },
+    "加一個第一次": {
+      "comment": "旅行回憶：地點卡加第一次按鈕 a11y＋alert 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a First"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "はじめてを追加"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加一個第一次"
+          }
+        }
+      }
+    },
+    "加不了這張照片": {
+      "comment": "旅行回憶：地點卡：單張加照片失敗 alert 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't Add Photo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真を追加できません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加不了這張照片"
           }
         }
       }
@@ -4226,6 +5158,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "加油，開始做任務吧！"
+          }
+        }
+      }
+    },
+    "加照片": {
+      "comment": "旅行回憶：旅程詳情 plus 鈕 a11y＋地點卡照片格加照片鈕 a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Photos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真を追加"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加照片"
+          }
+        }
+      }
+    },
+    "加照片到%@": {
+      "comment": "旅行回憶：加照片模式 navTitle；%@=旅行名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Photos to %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@に写真を追加"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加照片到%@"
           }
         }
       }
@@ -4614,6 +5594,120 @@
         }
       }
     },
+    "去過 %lld 個地方、%lld 趟旅行": {
+      "comment": "旅行回憶：地圖摘要卡數字列 VoiceOver 標籤（五個 Text 合唸一句）；%1=地點數、%2=旅行數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Been to %#@places@, %#@trips@"
+          },
+          "substitutions": {
+            "places": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg place"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg places"
+                    }
+                  }
+                }
+              }
+            },
+            "trips": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg trip"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg trips"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld か所、%2$lld 回の旅"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去過 %lld 個地方、%lld 趟旅行"
+          }
+        }
+      }
+    },
+    "去過的地方": {
+      "comment": "旅行回憶：地圖頁底部合計卡標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Places We've Been"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "行った場所"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去過的地方"
+          }
+        }
+      }
+    },
+    "去過的地方迷你地圖": {
+      "comment": "旅行回憶：Dashboard 入口卡迷你地圖 a11y label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mini map of places we've been"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "行った場所のミニマップ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去過的地方迷你地圖"
+          }
+        }
+      }
+    },
     "取消": {
       "comment": "通用取消按鈕（alert/confirmationDialog/toolbar，全批多處）",
       "extractionState": "manual",
@@ -4802,6 +5896,126 @@
           "stringUnit": {
             "state": "translated",
             "value": "可設定範圍：%lld～%lld 星"
+          }
+        }
+      }
+    },
+    "台南安平": {
+      "comment": "旅行回憶：示範地點名（台南）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tainan Anping"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台南安平"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台南安平"
+          }
+        }
+      }
+    },
+    "台南市": {
+      "comment": "旅行回憶：示範地點一級行政區（台南）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tainan"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台南市"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台南市"
+          }
+        }
+      }
+    },
+    "台東區": {
+      "comment": "旅行回憶：示範地點市鎮（東京）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taito"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台東区"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台東區"
+          }
+        }
+      }
+    },
+    "台東暑假": {
+      "comment": "旅行回憶：示範旅行標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taitung Summer Trip"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台東の夏休み"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台東暑假"
+          }
+        }
+      }
+    },
+    "台東縣": {
+      "comment": "旅行回憶：示範地點一級行政區（台東）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taitung"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台東県"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "台東縣"
           }
         }
       }
@@ -5166,6 +6380,126 @@
         }
       }
     },
+    "回憶": {
+      "comment": "旅行回憶：單一照片圖釘 a11y label（群集數 nil 時）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "思い出"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回憶"
+          }
+        }
+      }
+    },
+    "回憶章": {
+      "comment": "旅行回憶：地點卡標題列大章的 VoiceOver 標籤（地名／日期由右側文字唸）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory stamp"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "思い出スタンプ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回憶章"
+          }
+        }
+      }
+    },
+    "回憶章：%@": {
+      "comment": "旅行回憶：回憶章 a11y label（無日期）；%@=地名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory stamp: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "思い出スタンプ：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回憶章：%@"
+          }
+        }
+      }
+    },
+    "回憶章：%@ %@": {
+      "comment": "旅行回憶：回憶章 a11y label（有日期）；%1$@=地名、%2$@=日期",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory stamp: %1$@ %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "思い出スタンプ：%1$@ %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回憶章：%@ %@"
+          }
+        }
+      }
+    },
+    "回憶章：%@，%@": {
+      "comment": "旅行回憶：地圖單點圖釘 VoiceOver 標籤；%1=地名、%2=年月",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory stamp: %1$@, %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "思い出スタンプ：%1$@、%2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回憶章：%@，%@"
+          }
+        }
+      }
+    },
     "回總覽": {
       "comment": "toolbar 房子鈕 accessibility label（Approval/TaskMgmt/RewardMgmt/Settings 四處）",
       "extractionState": "manual",
@@ -5209,6 +6543,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "回診順便量的"
+          }
+        }
+      }
+    },
+    "回阿嬤家": {
+      "comment": "旅行回憶：示範旅行標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visiting Grandma"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "おばあちゃんの家へ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回阿嬤家"
           }
         }
       }
@@ -5285,6 +6643,30 @@
         }
       }
     },
+    "在地圖上選": {
+      "comment": "旅行回憶：手動選地點：地圖區標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick on the Map"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地図で選ぶ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在地圖上選"
+          }
+        }
+      }
+    },
     "在家量": {
       "comment": "DEBUG screenshot demo seed (not shipped to users)",
       "localizations": {
@@ -5304,6 +6686,78 @@
           "stringUnit": {
             "state": "translated",
             "value": "在家量"
+          }
+        }
+      }
+    },
+    "地名": {
+      "comment": "旅行回憶：地點列地名 TextField placeholder＋a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Place Name"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地名"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地名"
+          }
+        }
+      }
+    },
+    "地圖": {
+      "comment": "旅行回憶：主頁分頁 segmented picker：地圖",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Map"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地図"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地圖"
+          }
+        }
+      }
+    },
+    "地圖，點一下放上圖釘": {
+      "comment": "旅行回憶：手動選地點：地圖 a11y label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Map. Tap to drop a pin."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地図。タップしてピンを置く"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地圖，點一下放上圖釘"
           }
         }
       }
@@ -5615,6 +7069,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "學校健康檢查"
+          }
+        }
+      }
+    },
+    "安平區": {
+      "comment": "旅行回憶：示範地點市鎮（台南）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anping"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安平区"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安平區"
           }
         }
       }
@@ -6171,6 +7649,30 @@
         }
       }
     },
+    "寫一句那天的回憶…": {
+      "comment": "旅行回憶：地點卡一句話回憶 TextField placeholder",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write a line about that day…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その日の思い出をひとこと…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "寫一句那天的回憶…"
+          }
+        }
+      }
+    },
     "寫下這次的約定原因…": {
       "comment": "自訂理由輸入框 placeholder",
       "extractionState": "manual",
@@ -6347,6 +7849,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "將把「%@」的資料（匯出於 %@）與現有資料合併：任務、星星與獎勵會以較新的變更為準，不會整批覆蓋。"
+          }
+        }
+      }
+    },
+    "將會刪除「%@」的所有任務和記錄；這個小孩的日記（含錄音與照片）也會一併刪除，建議先到「日記備份」匯出。此操作無法復原。": {
+      "comment": "刪除小孩確認訊息（1.13：點名日記會一併刪除＋引導先備份）；%@=小孩名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This deletes all of “%@”'s tasks and records. Their diary (including recordings and photos) will be deleted too — export it first under “Diary Backup” if you want to keep it. This cannot be undone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」さんのすべてのタスクと記録が削除されます。この子の日記（録音と写真を含む）も一緒に削除されるので、残したい場合は先に「日記のバックアップ」で書き出してください。この操作は元に戻せません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將會刪除「%@」的所有任務和記錄；這個小孩的日記（含錄音與照片）也會一併刪除，建議先到「日記備份」匯出。此操作無法復原。"
           }
         }
       }
@@ -6981,6 +8507,30 @@
         }
       }
     },
+    "已放上圖釘": {
+      "comment": "旅行回憶：手動選地點：圖釘已放但反查不到地名時的狀態文字",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin placed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ピンを置きました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已放上圖釘"
+          }
+        }
+      }
+    },
     "已登入": {
       "comment": "帳號狀態值",
       "extractionState": "manual",
@@ -7097,6 +8647,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "已通過 %lld · 待審核 %lld · 共 %lld"
+          }
+        }
+      }
+    },
+    "已選，點一下取消": {
+      "comment": "旅行回憶：參與小孩晶片 a11y hint（已選）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected. Tap to deselect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択中。タップで解除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已選，點一下取消"
           }
         }
       }
@@ -7459,6 +9033,30 @@
         }
       }
     },
+    "怎麼運作": {
+      "comment": "旅行回憶：主頁空狀態「怎麼運作」卡標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How It Works"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "しくみ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "怎麼運作"
+          }
+        }
+      }
+    },
     "性別": {
       "comment": "性別表單卡標題（WHO 百分位用）",
       "extractionState": "manual",
@@ -7531,6 +9129,30 @@
         }
       }
     },
+    "恩納村": {
+      "comment": "旅行回憶：示範地點市鎮（沖繩）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onna"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恩納村"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恩納村"
+          }
+        }
+      }
+    },
     "想哭": {
       "comment": "日記心情：sad",
       "extractionState": "manual",
@@ -7599,6 +9221,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "愛乾淨"
+          }
+        }
+      }
+    },
+    "成功鎮": {
+      "comment": "旅行回憶：示範地點市鎮（台東）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chenggong"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成功鎮"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成功鎮"
           }
         }
       }
@@ -7695,6 +9341,132 @@
           "stringUnit": {
             "state": "translated",
             "value": "我們可能會不定期更新本條款。變更後繼續使用 App 即表示你接受新條款。"
+          }
+        }
+      }
+    },
+    "我們家去過 %lld 個國家／地區・%lld 個地方": {
+      "comment": "旅行回憶：Dashboard 入口卡合計行；第一個 n=國家／地區數、第二個 n=地點數（雙 substitution）。值裡「國家／地區」各字之間夾 U+2060 WORD JOINER（%lld 不夾），窄版面只會在「個｜國」或「・」後換行，不會斷在「／」中間；en 的 countries/regions、ja 的 国・地域 同樣鎖住。",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Our family has been to %#@countries@ · %#@places@"
+          },
+          "substitutions": {
+            "countries": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg country⁠/⁠region"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg countries⁠/⁠regions"
+                    }
+                  }
+                }
+              }
+            },
+            "places": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg place"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg places"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "わが家は %lld の国⁠・⁠地⁠域、%lld か所に行きました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我們家去過 %lld 個國⁠家⁠／⁠地⁠區・%lld 個地方"
+          }
+        }
+      }
+    },
+    "我們家去過 %lld 個地方": {
+      "comment": "旅行回憶：Dashboard 入口卡合計行（沒有國碼時）；n=地點數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Our family has been to %lld place"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Our family has been to %lld places"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "わが家は %lld か所に行きました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我們家去過 %lld 個地方"
+          }
+        }
+      }
+    },
+    "我們的旅行": {
+      "comment": "旅行回憶：儲存時未填名稱且沒有地點的預設標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Our Trip"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "わたしたちの旅"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我們的旅行"
           }
         }
       }
@@ -7939,6 +9711,30 @@
         }
       }
     },
+    "手動選地點": {
+      "comment": "旅行回憶：沒位置照片區按鈕＋TravelPickPlaceSheet 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a Place Manually"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "場所を手動で選ぶ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動選地點"
+          }
+        }
+      }
+    },
     "手繪塗鴉": {
       "comment": "ParentUIStyle.displayName——家長介面風格選項 1（設定頁）",
       "extractionState": "manual",
@@ -7959,6 +9755,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "手繪塗鴉"
+          }
+        }
+      }
+    },
+    "打開地點卡": {
+      "comment": "旅行回憶：地圖單點圖釘 VoiceOver hint",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens the place card"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "場所カードを開きます"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開地點卡"
+          }
+        }
+      }
+    },
+    "打開旅行回憶": {
+      "comment": "旅行回憶：Dashboard 入口卡 NavigationLink accessibility label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Travel Memories"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の思い出を開く"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開旅行回憶"
           }
         }
       }
@@ -8079,6 +9923,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "找不到此家庭代碼，請確認代碼是否正確"
+          }
+        }
+      }
+    },
+    "找不到這個地點": {
+      "comment": "旅行回憶：手動選地點 alert 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Place Not Found"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "場所が見つかりません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到這個地點"
+          }
+        }
+      }
+    },
+    "找到 %lld 個地點": {
+      "comment": "旅行回憶：照片區已辨識地點數；n=地點數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Found %lld place"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Found %lld places"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld か所見つかった"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找到 %lld 個地點"
           }
         }
       }
@@ -8319,6 +10223,78 @@
           "stringUnit": {
             "state": "translated",
             "value": "提醒時間"
+          }
+        }
+      }
+    },
+    "換個關鍵字試試，或在地圖上選。": {
+      "comment": "旅行回憶：手動選地點 alert 訊息",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try another keyword, or pick on the map."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別のキーワードを試すか、地図で選んでね。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "換個關鍵字試試，或在地圖上選。"
+          }
+        }
+      }
+    },
+    "換地點": {
+      "comment": "旅行回憶：地點列換地點鈕 a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Place"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "場所を変更"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "換地點"
+          }
+        }
+      }
+    },
+    "搜尋地點": {
+      "comment": "旅行回憶：手動選地點搜尋 TextField placeholder＋a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search places"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "場所を検索"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋地點"
           }
         }
       }
@@ -8755,6 +10731,30 @@
         }
       }
     },
+    "新增旅行": {
+      "comment": "旅行回憶：主頁 plus 鈕 a11y、空狀態按鈕 Label、TravelTripFormSheet 新增模式 navTitle",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Trip"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅を追加"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增旅行"
+          }
+        }
+      }
+    },
     "新增獎勵": {
       "comment": "＋鈕 accessibility＋新增 sheet 標題",
       "extractionState": "manual",
@@ -8823,6 +10823,78 @@
           "stringUnit": {
             "state": "translated",
             "value": "新遊戲"
+          }
+        }
+      }
+    },
+    "旅行名稱": {
+      "comment": "旅行回憶：表單「旅行名稱」欄位標籤＋TextField a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trip Name"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の名前"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行名稱"
+          }
+        }
+      }
+    },
+    "旅行回憶": {
+      "comment": "旅行回憶：Dashboard 入口卡標題＋TravelMemoryView navigationTitle/principal 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel Memories"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の思い出"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行回憶"
+          }
+        }
+      }
+    },
+    "旅行裡的地點、照片與回憶章會一起移除。": {
+      "comment": "旅行回憶：旅程詳情刪除 confirmationDialog 訊息",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The places, photos and memory stamps in this trip will be removed too."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この旅の場所・写真・思い出スタンプも一緒に削除されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行裡的地點、照片與回憶章會一起移除。"
           }
         }
       }
@@ -8941,6 +11013,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "日記備份"
+          }
+        }
+      }
+    },
+    "日記在匯出途中被更動了，請再試一次。": {
+      "comment": "日記備份匯出錯誤：串流讀取時某篇日記已不存在",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The diary changed while exporting. Please try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き出し中に日記が変更されました。もう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日記在匯出途中被更動了，請再試一次。"
           }
         }
       }
@@ -9089,6 +11185,30 @@
         }
       }
     },
+    "星寶在整理照片…": {
+      "comment": "編輯頁：選好的照片在背景縮圖／壓縮時的處理中格 a11y 標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Twinkle is tidying up the photos…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしまるがしゃしんをせいりちゅう…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星寶在整理照片…"
+          }
+        }
+      }
+    },
     "星寶在聽…": {
       "comment": "辨識中、字還沒出來的占位",
       "extractionState": "manual",
@@ -9109,6 +11229,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "星寶在聽…"
+          }
+        }
+      }
+    },
+    "星寶從照片找出去過的地方": {
+      "comment": "旅行回憶：「怎麼運作」卡第 2 列標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Twinkle finds the places from your photos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしまるが写真から行った場所を見つける"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星寶從照片找出去過的地方"
           }
         }
       }
@@ -9157,6 +11301,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "星寶正在用心聽"
+          }
+        }
+      }
+    },
+    "星寶正在看照片裡去了哪裡…": {
+      "comment": "旅行回憶：照片匯入進度標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Twinkle is checking where the photos were taken…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしまるが写真の場所を確認中…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星寶正在看照片裡去了哪裡…"
           }
         }
       }
@@ -9252,6 +11420,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "昨天"
+          }
+        }
+      }
+    },
+    "時間軸": {
+      "comment": "旅行回憶：主頁分頁 segmented picker：時間軸",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timeline"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タイムライン"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "時間軸"
           }
         }
       }
@@ -9472,6 +11664,30 @@
         }
       }
     },
+    "最近一趟：%@・%@": {
+      "comment": "旅行回憶：Dashboard 入口卡最近一趟行（TravelText.recentTripLine）；%1$@=旅行標題、%2$@=年月",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest trip: %1$@ · %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近の旅：%1$@・%2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近一趟：%@・%@"
+          }
+        }
+      }
+    },
     "最長紀錄": {
       "comment": "統計卡標籤——最長連續天數",
       "extractionState": "manual",
@@ -9564,6 +11780,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "有新的待審核任務"
+          }
+        }
+      }
+    },
+    "未命名地點": {
+      "comment": "旅行回憶：匯入服務：反查不到地名時的地點預設名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unnamed Place"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名前のない場所"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未命名地點"
           }
         }
       }
@@ -10024,6 +12264,78 @@
         }
       }
     },
+    "本部町": {
+      "comment": "旅行回憶：示範地點市鎮（沖繩）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Motobu"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本部町"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本部町"
+          }
+        }
+      }
+    },
+    "東京春假": {
+      "comment": "旅行回憶：示範旅行標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tokyo Spring Break"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "東京の春休み"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "東京春假"
+          }
+        }
+      }
+    },
+    "東京都": {
+      "comment": "旅行回憶：示範地點一級行政區（東京）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tokyo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "東京都"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "東京都"
+          }
+        }
+      }
+    },
     "查看「我的」頁的約定記錄": {
       "comment": "今日約定卡 accessibilityHint（點卡跳到「我的」tab 約定區）",
       "extractionState": "manual",
@@ -10168,6 +12480,54 @@
         }
       }
     },
+    "正在找地名…": {
+      "comment": "旅行回憶：手動選地點：圖釘反查地名中的狀態文字",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looking up the place name…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地名を検索中…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在找地名…"
+          }
+        }
+      }
+    },
+    "正在找第 %lld／%lld 個地方的名字…": {
+      "comment": "旅行回憶：新增旅行 sheet：反向地理編碼階段的進度句；%1=第幾個、%2=共幾個",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looking up place %1$lld of %2$lld…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld／%2$lld 番目の場所の名前を調べています…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在找第 %lld／%lld 個地方的名字…"
+          }
+        }
+      }
+    },
     "正在準備日記…": {
       "comment": "匯出進度（讀取資料階段）",
       "extractionState": "manual",
@@ -10216,6 +12576,30 @@
         }
       }
     },
+    "每個地方蓋一枚回憶章": {
+      "comment": "旅行回憶：「怎麼運作」卡第 3 列標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A memory stamp for every place"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "場所ごとに思い出スタンプを押す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每個地方蓋一枚回憶章"
+          }
+        }
+      }
+    },
     "每天": {
       "comment": "排程類型（ScheduleType.daily displayName；rawValue 已改英文）",
       "extractionState": "manual",
@@ -10260,6 +12644,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "每天最多扣"
+          }
+        }
+      }
+    },
+    "每張照片約 0.5 MB，會使用你的 iCloud 空間。": {
+      "comment": "旅行回憶：新增旅行 sheet：隱私句下方的 iCloud 用量提示",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each photo is about 0.5 MB and uses your iCloud storage."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真1枚あたり約 0.5 MB の iCloud 容量を使います。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每張照片約 0.5 MB，會使用你的 iCloud 空間。"
           }
         }
       }
@@ -10384,6 +12792,54 @@
         }
       }
     },
+    "池上伯朗大道": {
+      "comment": "旅行回憶：示範地點名（台東）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chishang Brown Avenue"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "池上伯朗大道"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "池上伯朗大道"
+          }
+        }
+      }
+    },
+    "池上鄉": {
+      "comment": "旅行回憶：示範地點市鎮（台東）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chishang"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "池上郷"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "池上鄉"
+          }
+        }
+      }
+    },
     "沒收拾玩具": {
       "comment": "理由 chip 1（快照入 PenaltyRecord.reason）",
       "extractionState": "manual",
@@ -10404,6 +12860,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "沒收拾玩具"
+          }
+        }
+      }
+    },
+    "沒有位置的照片可以手動選": {
+      "comment": "旅行回憶：「怎麼運作」卡第 2 列副標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos without location info can be placed by hand"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位置情報のない写真は手動で選べる"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有位置的照片可以手動選"
           }
         }
       }
@@ -10528,6 +13008,54 @@
         }
       }
     },
+    "沖繩縣": {
+      "comment": "旅行回憶：示範地點一級行政區（沖繩）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Okinawa"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沖縄県"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沖繩縣"
+          }
+        }
+      }
+    },
+    "沖繩親子遊": {
+      "comment": "旅行回憶：示範旅行標題（DataSeeder＋DEBUG 示範草稿）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Okinawa Family Trip"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沖縄ファミリー旅行"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沖繩親子遊"
+          }
+        }
+      }
+    },
     "沛沛": {
       "comment": "DEBUG screenshot demo seed (not shipped to users)",
       "localizations": {
@@ -10595,6 +13123,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "洗碗"
+          }
+        }
+      }
+    },
+    "淺草寺": {
+      "comment": "旅行回憶：示範地點名（東京）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Senso-ji Temple"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浅草寺"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "淺草寺"
+          }
+        }
+      }
+    },
+    "清除搜尋": {
+      "comment": "旅行回憶：手動選地點清除搜尋鈕 a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear search"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "検索をクリア"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除搜尋"
           }
         }
       }
@@ -10835,6 +13411,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法開啟檔案：%@"
+          }
+        }
+      }
+    },
+    "照片": {
+      "comment": "旅行回憶：地點卡照片區標題＋TravelTripFormSheet 照片區標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "照片"
+          }
+        }
+      }
+    },
+    "照片與地點只會存在這台裝置和你的 iCloud，不會上傳給我們。": {
+      "comment": "旅行回憶：地點卡與新增旅行 sheet 底部隱私說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos and places stay only on this device and in your iCloud. Nothing is uploaded to us."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真と場所はこの端末とあなたの iCloud にだけ保存され、私たちにアップロードされることはありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "照片與地點只會存在這台裝置和你的 iCloud，不會上傳給我們。"
           }
         }
       }
@@ -11126,6 +13750,30 @@
         }
       }
     },
+    "現在找不到地點，可以在地圖上選。": {
+      "comment": "旅行回憶：手動選地點：搜尋服務不可用時的提示卡",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't look up places right now. You can pick one on the map."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今は場所を検索できません。地図で選べます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在找不到地點，可以在地圖上選。"
+          }
+        }
+      }
+    },
     "生成中…": {
       "comment": "家庭代碼生成中 placeholder",
       "extractionState": "manual",
@@ -11270,6 +13918,30 @@
         }
       }
     },
+    "用這個位置": {
+      "comment": "旅行回憶：手動選地點：確認按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use This Location"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この場所を使う"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用這個位置"
+          }
+        }
+      }
+    },
     "男生": {
       "comment": "Gender.displayName——家長端小孩資料/成長紀錄的性別選項",
       "extractionState": "manual",
@@ -11314,6 +13986,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "留著"
+          }
+        }
+      }
+    },
+    "當時": {
+      "comment": "旅行回憶：旅程詳情／地點卡「當時」年齡貼紙區標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back Then"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当時"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "當時"
           }
         }
       }
@@ -11458,6 +14154,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "看看本週的任務和獎勵"
+          }
+        }
+      }
+    },
+    "看這張照片": {
+      "comment": "旅行回憶：地點卡照片格 a11y label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View this photo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この写真を見る"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "看這張照片"
           }
         }
       }
@@ -11654,6 +14374,30 @@
         }
       }
     },
+    "移除": {
+      "comment": "旅行回憶：地點卡「第一次」pill 的 contextMenu／VoiceOver 動作",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除"
+          }
+        }
+      }
+    },
     "移除任務": {
       "comment": "指派移除 destructive 按鈕",
       "extractionState": "manual",
@@ -11750,6 +14494,78 @@
         }
       }
     },
+    "第 %lld 張照片，共 %lld 張": {
+      "comment": "旅行回憶：地點卡照片格 VoiceOver 標籤；%1=第幾張、%2=共幾張",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photo %1$lld of %2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真 %1$lld／%2$lld 枚"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %lld 張照片，共 %lld 張"
+          }
+        }
+      }
+    },
+    "第 %lld／%lld 張": {
+      "comment": "旅行回憶：照片匯入進度「第 N／M 張」；%1$lld=目前、%2$lld=總數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photo %1$lld of %2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld／%lld 枚目"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %lld／%lld 張"
+          }
+        }
+      }
+    },
+    "第一次": {
+      "comment": "旅行回憶：地點卡「第一次」區標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Firsts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "はじめて"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第一次"
+          }
+        }
+      }
+    },
     "第一次兌換": {
       "comment": "成就徽章名（首次兌換獎勵）",
       "extractionState": "manual",
@@ -11794,6 +14610,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "第一次成功兌換獎勵"
+          }
+        }
+      }
+    },
+    "第一次看鯨鯊": {
+      "comment": "旅行回憶：示範地點 firstTag（美麗海水族館）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First whale shark"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "はじめてジンベエザメを見た"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第一次看鯨鯊"
           }
         }
       }
@@ -12278,6 +15118,30 @@
         }
       }
     },
+    "結束日期": {
+      "comment": "旅行回憶：表單結束日期 DatePicker 標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Date"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終了日"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "結束日期"
+          }
+        }
+      }
+    },
     "經典簡約": {
       "comment": "ParentUIStyle.displayName——家長介面風格選項 2（原生 iOS 風）",
       "extractionState": "manual",
@@ -12638,6 +15502,30 @@
         }
       }
     },
+    "總長 %@": {
+      "comment": "日記備份列統計後半（佔用大小尚在背景計算時）；%@=總時長 mm:ss",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合計 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "總長 %@"
+          }
+        }
+      }
+    },
     "總長 %@ · 佔用 %@": {
       "comment": "日記備份列統計後半；%1$@=總時長 mm:ss、%2$@=檔案大小",
       "extractionState": "manual",
@@ -12742,6 +15630,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "繼續說"
+          }
+        }
+      }
+    },
+    "美麗海水族館": {
+      "comment": "旅行回憶：示範地點名（沖繩）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Okinawa Churaumi Aquarium"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沖縄美ら海水族館"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "美麗海水族館"
           }
         }
       }
@@ -12885,6 +15797,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "花費"
+          }
+        }
+      }
+    },
+    "萬座毛": {
+      "comment": "旅行回憶：示範地點名（沖繩）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cape Manzamo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "万座毛"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "萬座毛"
           }
         }
       }
@@ -13101,6 +16037,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "要刪掉這篇日記嗎？"
+          }
+        }
+      }
+    },
+    "記下孩子在這裡的第一次；不設數量、不設完成度。": {
+      "comment": "旅行回憶：加第一次 alert 訊息",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note the firsts your child had here. No counts, no progress bars."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここでの子どもの「はじめて」を記録。数も達成度もありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記下孩子在這裡的第一次；不設數量、不設完成度。"
+          }
+        }
+      }
+    },
+    "記下孩子那時候幾歲": {
+      "comment": "旅行回憶：「怎麼運作」卡第 3 列副標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remembers how old the kids were back then"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当時の子どもの年齢を記録"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記下孩子那時候幾歲"
           }
         }
       }
@@ -13537,6 +16521,30 @@
         }
       }
     },
+    "誰一起去": {
+      "comment": "旅行回憶：表單參與小孩區標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Who Went Along"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一緒に行った人"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "誰一起去"
+          }
+        }
+      }
+    },
     "誰在使用？": {
       "comment": "啟動選人頁的黃色便利貼大標",
       "extractionState": "manual",
@@ -13909,6 +16917,30 @@
         }
       }
     },
+    "讀不到這張照片，請確認已從 iCloud 下載後再試一次。": {
+      "comment": "旅行回憶：地點卡：加照片讀不到（iCloud 未下載／離線）的 alert 訊息",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This photo couldn't be read. Make sure it's downloaded from iCloud and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この写真を読み込めませんでした。iCloud からダウンロード済みか確認して、もう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "讀不到這張照片，請確認已從 iCloud 下載後再試一次。"
+          }
+        }
+      }
+    },
     "讀取失敗": {
       "comment": "iCloud 診斷（家長端設定頁）——帳號狀態讀取失敗的狀態字",
       "extractionState": "manual",
@@ -14168,6 +17200,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "超級大獎"
+          }
+        }
+      }
+    },
+    "趟旅行": {
+      "comment": "旅行回憶：地圖頁合計卡：數字後綴（前面是獨立的數字 Text）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "trips"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回の旅"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "趟旅行"
           }
         }
       }
@@ -14628,6 +17684,42 @@
         }
       }
     },
+    "這 %lld 張照片會放在這個地點": {
+      "comment": "旅行回憶：手動選地點底部：會被放到此地點的照片數；n=照片數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This %lld photo will go here"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "These %lld photos will go here"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この %lld 枚の写真をこの場所に入れます"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這 %lld 張照片會放在這個地點"
+          }
+        }
+      }
+    },
     "這一天已有紀錄": {
       "comment": "成長紀錄表單：同一天已有紀錄 alert 標題",
       "extractionState": "manual",
@@ -14888,6 +17980,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "這篇日記是用聽的——按播放聽我說"
+          }
+        }
+      }
+    },
+    "這趟已經很豐富了！一趟最多 %lld 張照片。": {
+      "comment": "旅行回憶：新增旅行 sheet＋地點卡：照片到軟上限時的正向提示；n=上限",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This trip is already full of memories! Up to %lld photos per trip."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この旅はもう思い出でいっぱい！1つの旅につき最大 %lld 枚です。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這趟已經很豐富了！一趟最多 %lld 張照片。"
+          }
+        }
+      }
+    },
+    "這趟旅行": {
+      "comment": "旅行回憶：加照片模式 navTitle 的旅行名 fallback（旅行沒有名稱時）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this trip"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この旅"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這趟旅行"
           }
         }
       }
@@ -15288,6 +18428,54 @@
         }
       }
     },
+    "選幾張旅行照片": {
+      "comment": "旅行回憶：「怎麼運作」卡第 1 列標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a few travel photos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の写真を何枚か選ぶ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選幾張旅行照片"
+          }
+        }
+      }
+    },
+    "選幾張旅行照片，我會幫你找出去過的地方。": {
+      "comment": "旅行回憶：主頁空狀態泡泡副標＋TravelTripFormSheet 照片區未選照片說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a few travel photos and I'll find the places you've been."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の写真を何枚か選んでね。行った場所を見つけるよ。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選幾張旅行照片，我會幫你找出去過的地方。"
+          }
+        }
+      }
+    },
     "選擇月份": {
       "comment": "月份選擇 sheet 的 navigationTitle",
       "extractionState": "manual",
@@ -15384,6 +18572,30 @@
         }
       }
     },
+    "選照片": {
+      "comment": "旅行回憶：PhotosPicker 按鈕文字＋a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Photos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真を選ぶ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選照片"
+          }
+        }
+      }
+    },
     "選用範本": {
       "comment": "新增任務 sheet 模式切換 segment 1",
       "extractionState": "manual",
@@ -15404,6 +18616,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "選用範本"
+          }
+        }
+      }
+    },
+    "選的位置": {
+      "comment": "旅行回憶：手動選地點：地圖 Marker 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected location"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選んだ場所"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選的位置"
           }
         }
       }
@@ -15526,6 +18762,42 @@
         }
       }
     },
+    "還有 %lld 張沒有位置的照片會被略過": {
+      "comment": "旅行回憶：新增旅行 sheet：儲存前 confirmationDialog 標題；n=沒位置張數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld photo without a location will be skipped"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld photos without a location will be skipped"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位置情報のない写真が %lld 枚あり、保存されません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還有 %lld 張沒有位置的照片會被略過"
+          }
+        }
+      }
+    },
     "還沒有任何約定記錄": {
       "comment": "記錄 tab 空狀態標題",
       "extractionState": "manual",
@@ -15574,6 +18846,30 @@
         }
       }
     },
+    "還沒有小孩的資料，先到設定新增吧。": {
+      "comment": "旅行回憶：表單參與小孩區：家庭沒有小孩時的提示",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No kids added yet. Add one in Settings first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ子どもの情報がありません。先に設定で追加してね。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還沒有小孩的資料，先到設定新增吧。"
+          }
+        }
+      }
+    },
     "還沒有成長紀錄！": {
       "comment": "成長頁空狀態吉祥物泡泡",
       "extractionState": "manual",
@@ -15594,6 +18890,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "還沒有成長紀錄！"
+          }
+        }
+      }
+    },
+    "還沒有旅行回憶！": {
+      "comment": "旅行回憶：主頁空狀態星寶泡泡標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No travel memories yet!"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ旅の思い出がないよ！"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還沒有旅行回憶！"
+          }
+        }
+      }
+    },
+    "還沒有旅行回憶，來加第一趟吧": {
+      "comment": "旅行回憶：Dashboard 入口卡：沒有旅行時的邀請句",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No travel memories yet — add your first trip!"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ旅の思い出がありません。最初の旅を追加しよう"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還沒有旅行回憶，來加第一趟吧"
           }
         }
       }
@@ -15642,6 +18986,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "還沒登入 iCloud 也可以先開始：資料會保存在這台裝置，之後登入 iCloud 即可跨裝置同步。"
+          }
+        }
+      }
+    },
+    "那霸國際通": {
+      "comment": "旅行回憶：示範地點名（沖繩）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naha Kokusai Street"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "那覇国際通り"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "那霸國際通"
+          }
+        }
+      }
+    },
+    "那霸市": {
+      "comment": "旅行回憶：示範地點市鎮（沖繩）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naha"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "那覇市"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "那霸市"
           }
         }
       }
@@ -16102,6 +19494,30 @@
         }
       }
     },
+    "開始日期": {
+      "comment": "旅行回憶：表單開始日期 DatePicker 標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Date"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始日"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始日期"
+          }
+        }
+      }
+    },
     "開心": {
       "comment": "日記心情：happy（星寶臉譜選擇器 a11y／詳情頁標籤）",
       "extractionState": "manual",
@@ -16217,6 +19633,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "阿倢"
+          }
+        }
+      }
+    },
+    "阿倢說鯨鯊像一台公車！": {
+      "comment": "旅行回憶：示範地點一句話回憶（美麗海水族館）；阿倢＝Alex／あおい",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alex said the whale shark looked like a bus!"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あおいが「ジンベエザメはバスみたい！」って言ってたよ！"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿倢說鯨鯊像一台公車！"
           }
         }
       }
@@ -16629,6 +20069,78 @@
         }
       }
     },
+    "點一下加入": {
+      "comment": "旅行回憶：參與小孩晶片 a11y hint（未選）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to add"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タップで追加"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點一下加入"
+          }
+        }
+      }
+    },
+    "點一下地圖放上圖釘": {
+      "comment": "旅行回憶：手動選地點：地圖區副標＋尚未放圖釘時的狀態文字",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap the map to drop a pin"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地図をタップしてピンを置く"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點一下地圖放上圖釘"
+          }
+        }
+      }
+    },
+    "點一下拉近": {
+      "comment": "旅行回憶：地圖群集圖釘 VoiceOver hint",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to zoom in"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タップで拡大"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點一下拉近"
+          }
+        }
+      }
+    },
     "點我再看煙火 🎆": {
       "comment": "進度卡 100% 態的重播提示小字（點卡片重放煙火）",
       "extractionState": "manual",
@@ -16913,102 +20425,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "🤝 和爸媽的約定：%@"
-          }
-        }
-      }
-    },
-    "將會刪除「%@」的所有任務和記錄；這個小孩的日記（含錄音與照片）也會一併刪除，建議先到「日記備份」匯出。此操作無法復原。": {
-      "comment": "刪除小孩確認訊息（1.13：點名日記會一併刪除＋引導先備份）；%@=小孩名",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This deletes all of “%@”'s tasks and records. Their diary (including recordings and photos) will be deleted too — export it first under “Diary Backup” if you want to keep it. This cannot be undone."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「%@」さんのすべてのタスクと記録が削除されます。この子の日記（録音と写真を含む）も一緒に削除されるので、残したい場合は先に「日記のバックアップ」で書き出してください。この操作は元に戻せません。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "將會刪除「%@」的所有任務和記錄；這個小孩的日記（含錄音與照片）也會一併刪除，建議先到「日記備份」匯出。此操作無法復原。"
-          }
-        }
-      }
-    },
-    "日記在匯出途中被更動了，請再試一次。": {
-      "comment": "日記備份匯出錯誤：串流讀取時某篇日記已不存在",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The diary changed while exporting. Please try again."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "書き出し中に日記が変更されました。もう一度お試しください。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "日記在匯出途中被更動了，請再試一次。"
-          }
-        }
-      }
-    },
-    "總長 %@": {
-      "comment": "日記備份列統計後半（佔用大小尚在背景計算時）；%@=總時長 mm:ss",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Total %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "合計 %@"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "總長 %@"
-          }
-        }
-      }
-    },
-    "星寶在整理照片…": {
-      "comment": "編輯頁：選好的照片在背景縮圖／壓縮時的處理中格 a11y 標籤",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Twinkle is tidying up the photos…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ほしまるがしゃしんをせいりちゅう…"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "星寶在整理照片…"
           }
         }
       }

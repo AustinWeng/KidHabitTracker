@@ -1,8 +1,25 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-08-01
-> 目前版本：**1.11.0 (Build 5)** 送審中 — 語音日記｜**1.10.0** 已上架（多語系＋美日雙市場）
+> 上次更新：2026-09-18
+> 目前版本：**1.13.0** 已上架（2026-09-03）｜分支上 1.14（Xcode 27 遷移＋錄音／通知修正）與 **1.15 旅行回憶** 開發中，預計同車送審
 > 下次打開時請說：「**繼續上架點點任務**」
+
+---
+
+## 🗺️ 1.15.0 旅行回憶（開發中，2026-09-18）
+
+- 功能：家長總覽新增「旅行回憶」入口卡＋獨立頁（地圖／時間軸／旅程詳情／地點卡／新增旅行／手動選地點）。設計稿：Claude Design 畫布 https://claude.ai/artifact/VZCCZ4JRcggJteUKFPGEsw。
+- 資料：三個新 model **TravelTrip／TravelPlace／TravelPhoto**（Family.trips 關係），只走本機＋自己 iCloud 私有庫鏡像，**不進家庭共享快照**（同 DiaryEntry 鐵則，SnapshotSchema 未動、版本仍 v4）。
+- 隱私：不需要相簿或定位權限（PhotosPicker 回傳原檔含 EXIF GPS，壓縮前讀取，壓縮後照片本身不含位置）；座標只存私有庫 → App Privacy 維持「不收集資料」，PrivacyInfo.xcprivacy 不需新增。
+
+### 送審 checklist
+- [ ] **CloudKit production schema 部署**（上 TestFlight 前必做，否則私有庫鏡像靜默失效退回本機）：照 1.8 的做法備忘（下方）跑 `-initializeCloudKitSchema`，Console Development 應出現 **CD_TravelTrip、CD_TravelPlace、CD_TravelPhoto**（含 imageData_ckAsset）與 CD_Family 新增 trips 關係欄位 → Deploy Schema Changes to Production（diff 全為 Create/Modify 無刪除）→ 記錄日期與欄位數。
+- [ ] 版本號 bump 到 1.15.0（project.yml MARKETING_VERSION）＋ CURRENT_PROJECT_VERSION 歸 1。
+- [ ] What's New 三語（WHATS_NEW_1.15.md 草稿 → en／ja）。
+- [ ] 審核備註（APPSTORE_REVIEW_NOTES.md）加一段：旅行回憶只讀使用者選取照片的 EXIF，不用定位權限；資料只在裝置與使用者 iCloud。
+- [ ] App Store 行銷截圖：新增地圖頁＋旅程詳情兩張（三語 × iPhone 6.9"／iPad 13"）；截圖鉤子 `-screenshotMode -screenshotRole=parent -screenshotTab=travel [-screenshotTravel=timeline|trip|place|add|pick|empty] [-screenshotParentStyle=classic]`。
+- [ ] ASC 1.14.0 版本記錄已存在（Prepare for Submission，年齡分級「社群媒體」問卷已答否）；若 1.14 與 1.15 同車送審，把該版本記錄的 versionString 改成 1.15.0 後掛 build。
+- [ ] 實機驗證：真機用自己相簿的旅行照片走一次匯入（含一張截圖驗手動選地點）、iCloud 未下載的照片、關掉選擇器「位置」選項的照片。
 
 ---
 

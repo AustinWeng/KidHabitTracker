@@ -50,6 +50,9 @@ struct TravelStampView: View {
         }
         .frame(width: size, height: size)
         .rotationEffect(.degrees(parentStyle == .classic ? 0 : -6))
+        // 圖像型元件：圓框是固定 56／88pt，Dynamic Type 封頂在 xxxLarge，
+        // AX 字級不再把地名／日期撐出圓框（文字內容由旁邊列表照常放大朗讀）。
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
     }
@@ -61,11 +64,15 @@ struct TravelStampView: View {
                 .parentFont(.doodleDisplay(10))
                 .parentInk()
                 .kerning(0.5)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
         } else {
             Text(text)
                 .parentFont(.doodleDisplay(10))
                 .parentInkSoft()
                 .kerning(0.5)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
         }
     }
 

@@ -470,6 +470,8 @@ struct ContentView: View {
         familyCode = ""
         UserDefaults.standard.removeObject(forKey: "familyCode")
         NotificationService.cancelAllNotifications()
+        // 1.15：縮圖與地圖快照也跟資料一起清（隱私）。
+        TravelLocalCaches.removeAll()
         appState.logout()
         showRemoteDeletedAlert = true
     }

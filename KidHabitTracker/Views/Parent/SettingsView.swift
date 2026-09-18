@@ -1353,6 +1353,8 @@ struct SettingsView: View {
         // pinLastAttemptEpoch。）
         PINLockoutPolicy.clearPersistedState()
         pendingCloudDeleteCode = ""
+        // 1.15：Caches 裡的日記／旅行照片縮圖與去過地點的地圖快照一併清掉（隱私）。
+        TravelLocalCaches.removeAll()
 
         appState.logout()
     }

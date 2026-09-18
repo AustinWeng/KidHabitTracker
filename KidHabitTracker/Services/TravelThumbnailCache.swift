@@ -29,7 +29,12 @@ enum TravelThumbnailCache {
     private static let imageExtension = "jpg"
 
     /// 記憶體層：UIImage 或 NSNull（＝這張讀不到）。NSCache 本身執行緒安全。
-    nonisolated(unsafe) private static let memory = NSCache<NSString, AnyObject>()
+    /// countLimit 300：200px 縮圖解碼後 ≈160 KB/張，封頂 ≈48 MB，不等系統記憶體警告。
+    nonisolated(unsafe) private static let memory: NSCache<NSString, AnyObject> = {
+        let cache = NSCache<NSString, AnyObject>()
+        cache.countLimit = 300
+        return cache
+    }()
 
     static var directory: URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
@@ -116,7 +121,7 @@ enum TravelThumbnailCache {
         return removed
     }
 
-    /// 測試用：清空整個快取（記憶體＋磁碟）。
+    /// 清空整個快取（記憶體＋磁碟）：測試、「刪除所有資料」、遠端刪除 wipe 用。
     static func removeAll() {
         memory.removeAllObjects()
         try? FileManager.default.removeItem(at: directory)
@@ -125,5 +130,19 @@ enum TravelThumbnailCache {
     /// 測試用：只清記憶體層（模擬系統回收 NSCache），驗磁碟層回填。
     static func removeAllInMemoryForTesting() {
         memory.removeAllObjects()
+    }
+}
+
+// MARK: - 「刪除所有資料」／遠端刪除 wipe：本機快取一併清
+
+/// Caches 裡會洩漏內容的東西：日記照片縮圖、旅行照片縮圖（≤200px）、
+/// 畫著家庭去過地點的入口卡地圖快照。資料刪掉後這些也不該留在裝置上。
+enum TravelLocalCaches {
+    static func removeAll() {
+        Task.detached(priority: .utility) {
+            DiaryThumbnailCache.removeAll()
+            TravelThumbnailCache.removeAll()
+            try? FileManager.default.removeItem(at: TravelMapSnapshotRenderer.directory)
+        }
     }
 }

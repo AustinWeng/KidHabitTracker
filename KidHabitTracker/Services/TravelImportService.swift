@@ -76,8 +76,9 @@ extension TravelGeocoder: TravelReverseGeocoding {
 @MainActor
 final class TravelImportService {
 
-    /// 反向地理編碼失敗（離線、限流）時的地名。
-    static var unnamedPlaceName: String { String(localized: "未命名地點") }
+    /// 反向地理編碼失敗（離線、限流）時的地名。（nonisolated：背景 ModelActor
+    /// 的 TravelTripSaver 也要用。）
+    nonisolated static var unnamedPlaceName: String { String(localized: "未命名地點") }
 
     private let geocoder: any TravelReverseGeocoding
     private let locale: Locale
@@ -107,9 +108,13 @@ final class TravelImportService {
     // MARK: - 主流程
 
     /// 逐張處理；`progress(k, n)` 在開始處理第 k 張（1-based）時回呼，UI 顯示「第 k／n 張」。
+    /// 照片讀完後進入反向地理編碼（序列＋0.6 s 節流，cluster 多時會等好幾秒），
+    /// `geocodeProgress(k, m)` 在開始查第 k 個地點（1-based）時回呼，UI 可顯示
+    /// 「正在找第 k／m 個地方的名字…」免得看起來像卡住。
     func importPhotos(
         _ sources: [any TravelPhotoSource],
-        progress: @escaping @MainActor (Int, Int) -> Void
+        progress: @escaping @MainActor (Int, Int) -> Void,
+        geocodeProgress: (@MainActor (Int, Int) -> Void)? = nil
     ) async -> TravelImportResult {
         let total = sources.count
         var photos: [TravelDraftPhoto] = []
@@ -132,7 +137,9 @@ final class TravelImportService {
         let byID = Dictionary(photos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         var places: [TravelDraftPlace] = []
-        for cluster in grouped.clusters {
+        let clusterCount = grouped.clusters.count
+        for (clusterIndex, cluster) in grouped.clusters.enumerated() {
+            geocodeProgress?(clusterIndex + 1, clusterCount)
             let clusterPhotos = cluster.itemIds.compactMap { byID[$0] }
             let visitedAt = Self.visitedDate(
                 localDateString: cluster.localDate,

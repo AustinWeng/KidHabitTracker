@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 import PhotosUI
 import CoreLocation
+import MapKit
 
 // MARK: - 旅行回憶：新增旅行／加照片到既有旅行（sheet，1.15）
 //
@@ -12,10 +13,12 @@ import CoreLocation
 // 流程：旅行名稱＋日期 → 誰一起去（小孩 chip 多選）→「選照片」PhotosPicker
 // （最多 40 張）→ TravelImportService 在背景讀 EXIF／壓縮／聚類／查地名 →
 // 「找到 N 個地點」草稿列（可改名、可換地點）＋「K 張照片沒有位置資訊」
-// banner（手動選地點）→ 儲存＝一次寫入 TravelTrip／TravelPlace／TravelPhoto。
+// banner（手動選地點）→ 儲存＝旅行本體在主 context 存好後，地點＋照片交給
+// TravelTripSaver（背景 ModelActor）一次寫入，主執行緒不扛 40 個 blob。
 //
 // 鐵則：不做進度百分比（只顯示「第 k／n 張」）、不做上傳／分享、口吻正向；
-// 縮圖從記憶體裡的壓縮 Data 產生，不碰 SwiftData 的 imageData。
+// 縮圖從記憶體裡的壓縮 Data 產生，不碰 SwiftData 的 imageData；
+// 每趟照片軟上限 TravelTrip.maxPhotosPerTrip（iCloud 空間），到頂用正向口吻提示。
 
 struct TravelTripFormSheet: View {
     let family: Family
@@ -71,6 +74,13 @@ struct TravelTripFormSheet: View {
     @State private var isImporting = false
     @State private var progressCurrent = 0
     @State private var progressTotal = 0
+    /// 反向地理編碼階段「第 k／m 個地方」；total 0 = 還在讀照片。
+    @State private var geocodeCurrent = 0
+    @State private var geocodeTotal = 0
+    /// 背景 TravelTripSaver 寫入中：儲存鈕換 spinner、擋重複送出。
+    @State private var isSaving = false
+    /// 還有沒位置的照片時，儲存前先問一次「會被略過」。
+    @State private var showSkipUnlocatedConfirm = false
     @State private var places: [TravelDraftPlace] = []
     @State private var unlocated: [TravelDraftPhoto] = []
     @State private var skippedCount = 0
@@ -114,8 +124,25 @@ struct TravelTripFormSheet: View {
     }
 
     private var canSave: Bool {
-        if isImporting { return false }
+        if isImporting || isSaving { return false }
         return isEditingExisting || !places.isEmpty
+    }
+
+    /// 這趟旅行還能再放幾張（既有照片＋這次草稿都算）。
+    private var remainingPhotoSlots: Int {
+        max(0, TravelTrip.maxPhotosPerTrip - (trip?.photoCount ?? 0) - totalPhotoCount)
+    }
+
+    private var isAtPhotoCap: Bool { remainingPhotoSlots == 0 }
+
+    /// 手動選地點的搜尋偏好區域：這趟已有座標的地點 bounding region；沒有線索回 nil。
+    private var searchRegion: MKCoordinateRegion? {
+        var coordinates = places.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        if let trip {
+            coordinates += trip.sortedPlaces.compactMap(\.coordinate)
+        }
+        guard !coordinates.isEmpty else { return nil }
+        return TravelMapGeometry.region(fitting: coordinates, paddingFraction: 0.5, minimumSpan: 1)
     }
 
     private var navTitle: String {
@@ -149,13 +176,16 @@ struct TravelTripFormSheet: View {
                         if !unlocated.isEmpty {
                             unlocatedBanner
                         }
-                        Text("照片與地點只會存在這台裝置和你的 iCloud，不會上傳給我們。")
-                            .parentFont(.doodleHandwrite(12))
-                            .parentInkSoft()
-                            .multilineTextAlignment(.center)
-                            .lineSpacing(3)
-                            .padding(.horizontal, 8)
-                            .padding(.bottom, 8)
+                        VStack(spacing: 4) {
+                            Text("照片與地點只會存在這台裝置和你的 iCloud，不會上傳給我們。")
+                            Text("每張照片約 0.5 MB，會使用你的 iCloud 空間。")
+                        }
+                        .parentFont(.doodleHandwrite(12))
+                        .parentInkSoft()
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(3)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
                     }
                     .padding(20)
                 }
@@ -176,10 +206,16 @@ struct TravelTripFormSheet: View {
                         .lineLimit(1)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) {
-                        save()
+                    if isSaving {
+                        ProgressView()
+                            .tint(theme.ink)
+                            .accessibilityLabel(String(localized: "儲存中…"))
+                    } else {
+                        DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) {
+                            save()
+                        }
+                        .disabled(!canSave)
                     }
-                    .disabled(!canSave)
                 }
             }
             .alert("儲存失敗", isPresented: $showSaveError) {
@@ -187,10 +223,22 @@ struct TravelTripFormSheet: View {
             } message: {
                 Text("儲存資料時發生錯誤，請重試。")
             }
+            .confirmationDialog(
+                String(localized: "還有 \(unlocated.count) 張沒有位置的照片會被略過"),
+                isPresented: $showSkipUnlocatedConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("仍要儲存") { performSave() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("先幫這些照片手動選地點，它們才會留在這趟旅行裡。")
+            }
+            .interactiveDismissDisabled(isSaving)
             .sheet(item: $pickTarget) { target in
                 TravelPickPlaceSheet(
                     initialQuery: pickInitialQuery(for: target),
-                    contextThumbnails: pickContextThumbnails(for: target)
+                    contextThumbnails: pickContextThumbnails(for: target),
+                    searchRegion: searchRegion
                 ) { picked in
                     apply(picked, to: target)
                 }
@@ -357,20 +405,46 @@ struct TravelTripFormSheet: View {
                             .parentInkSoft()
                     }
                 }
-                Spacer(minLength: 0)
+                // 用 frame 撐開而不放 Spacer：Spacer 會讓 HStack spacing 算兩次，
+                // 白白吃掉 12pt——ja 標題就差這幾點被擠成孤字。
+                .frame(maxWidth: .infinity, alignment: .leading)
                 PhotosPicker(
                     selection: $pickerItems,
-                    maxSelectionCount: 40,
+                    maxSelectionCount: min(40, max(1, remainingPhotoSlots)),
                     matching: .images,
                     photoLibrary: .shared()
                 ) {
                     // iOS 27 SDK：label closure 是 Sendable，不能讀 @Environment——
                     // 交給自帶 Environment 的小元件。
                     TravelSmallGhostButtonLabel(text: String(localized: "選照片"), systemName: "photo")
+                        // 按鈕永遠一行（en「Add Photos」不折成兩行）
+                        .fixedSize()
                 }
-                .disabled(isImporting)
-                .opacity(isImporting ? 0.5 : 1)
+                // 按鈕先拿到自己的寬度，左側標題／說明再依剩餘寬度自然換行、
+                // 不會把按鈕擠爆。
+                .layoutPriority(1)
+                .disabled(isImporting || isSaving || isAtPhotoCap)
+                .opacity(isImporting || isSaving || isAtPhotoCap ? 0.5 : 1)
                 .accessibilityLabel(String(localized: "選照片"))
+            }
+            if isAtPhotoCap {
+                // 軟上限：正向口吻，不做進度／百分比。
+                Text("這趟已經很豐富了！一趟最多 \(TravelTrip.maxPhotosPerTrip) 張照片。")
+                    .parentFont(.doodleHandwrite(13))
+                    .parentInkSoft()
+                    .padding(.top, 2)
+            }
+            if skippedCount > 0 && !isImporting {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 12, weight: .bold))
+                        .accessibilityHidden(true)
+                    Text("\(skippedCount) 張照片讀不到，確認已從 iCloud 下載後可以再選一次。")
+                        .parentFont(.doodleHandwrite(13))
+                }
+                .parentInkSoft()
+                .padding(.top, 2)
+                .accessibilityElement(children: .combine)
             }
             if isImporting {
                 importingRow
@@ -409,7 +483,11 @@ struct TravelTripFormSheet: View {
                 Text("星寶正在看照片裡去了哪裡…")
                     .parentFont(.doodleHandwrite(16))
                     .parentInk()
-                if progressTotal > 0 {
+                if geocodeTotal > 0 {
+                    Text("正在找第 \(geocodeCurrent)／\(geocodeTotal) 個地方的名字…")
+                        .parentFont(.doodleHandwrite(13))
+                        .parentInkSoft()
+                } else if progressTotal > 0 {
                     Text("第 \(progressCurrent)／\(progressTotal) 張")
                         .parentFont(.doodleHandwrite(13))
                         .parentInkSoft()
@@ -486,9 +564,9 @@ struct TravelTripFormSheet: View {
         )
     }
 
-    /// 「7月21日」（zh-Hant／ja）、「Jul 21」（en）。
+    /// 「7月21日」（zh-Hant／ja）、「Jul 21」（en）——與旅程詳情地點列同一支 helper。
     private func dateText(_ date: Date) -> String {
-        date.formatted(Date.FormatStyle().month(.abbreviated).day())
+        TravelText.monthDay(date)
     }
 
     // MARK: 沒有位置的照片（orange banner）
@@ -529,16 +607,22 @@ struct TravelTripFormSheet: View {
         isImporting = true
         progressCurrent = 0
         progressTotal = items.count
+        geocodeCurrent = 0
+        geocodeTotal = 0
         let sources: [any TravelPhotoSource] = items.map { TravelPickerPhotoSource($0) }
         Task {
             let service = TravelImportService()
-            let result = await service.importPhotos(sources) { current, total in
+            let result = await service.importPhotos(sources, progress: { current, total in
                 progressCurrent = current
                 progressTotal = total
-            }
+            }, geocodeProgress: { current, total in
+                geocodeCurrent = current
+                geocodeTotal = total
+            })
             merge(result)
             pickerItems = []
             isImporting = false
+            geocodeTotal = 0
         }
     }
 
@@ -646,7 +730,20 @@ struct TravelTripFormSheet: View {
 
     // MARK: 儲存
 
+    /// 儲存入口：還有沒位置的照片時先問一次（它們不會被寫入）。
     private func save() {
+        guard canSave else { return }
+        if !unlocated.isEmpty {
+            showSkipUnlocatedConfirm = true
+            return
+        }
+        performSave()
+    }
+
+    /// 旅行本體（標題／日期／參加者）在主 context 存好 → 地點＋照片交給
+    /// TravelTripSaver 背景寫入 → 成功才 onSaved()＋dismiss。任一步失敗：
+    /// rollback 主 context（新旅行也一併撤掉），顯示「儲存失敗」，草稿留著可重試。
+    private func performSave() {
         guard canSave else { return }
         let calendar = Calendar.current
         let start = calendar.startOfDay(for: startDate)
@@ -656,14 +753,16 @@ struct TravelTripFormSheet: View {
         let participantIDs = children.map(\.id).filter { selectedKidIds.contains($0) }
 
         let target: TravelTrip
+        let isNewTrip: Bool
         if let trip {
             target = trip
+            isNewTrip = false
             var changed = false
             if trip.title != resolvedTitle { trip.title = resolvedTitle; changed = true }
             if trip.startDate != start { trip.startDate = start; changed = true }
             if trip.endDate != end { trip.endDate = end; changed = true }
             trip.setParticipants(participantIDs)
-            if changed || !places.isEmpty { trip.updatedAt = Date() }
+            if changed { trip.updatedAt = Date() }
         } else {
             target = TravelTrip(
                 family: family,
@@ -672,47 +771,49 @@ struct TravelTripFormSheet: View {
                 endDate: end,
                 participantIds: participantIDs
             )
+            isNewTrip = true
             modelContext.insert(target)
-        }
-
-        var sortOrder = target.placeCount
-        for draft in places {
-            let place = TravelPlace(
-                trip: target,
-                name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? TravelImportService.unnamedPlaceName
-                    : draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
-                countryCode: draft.countryCode,
-                adminArea: draft.adminArea,
-                locality: draft.locality,
-                visitedAt: draft.visitedAt,
-                sortOrder: sortOrder,
-                geocodeStatus: draft.geocodeStatus
-            )
-            place.setCoordinate(CLLocationCoordinate2D(latitude: draft.latitude, longitude: draft.longitude))
-            sortOrder += 1
-            modelContext.insert(place)
-            for (index, photo) in draft.photos.enumerated() {
-                let stored = TravelPhoto(
-                    place: place,
-                    imageData: photo.compressed,
-                    takenAt: photo.takenAtLocal,
-                    latitude: photo.latitude,
-                    longitude: photo.longitude,
-                    sortOrder: index
-                )
-                modelContext.insert(stored)
-            }
         }
 
         do {
             try modelContext.save()
         } catch {
+            // 已 insert 的新旅行還留在 mainContext 當 pending insert，撤掉免得重試時重複。
+            modelContext.rollback()
             showSaveError = true
             return
         }
-        onSaved()
-        dismiss()
+
+        let drafts = places
+        guard !drafts.isEmpty else {
+            onSaved()
+            dismiss()
+            return
+        }
+
+        isSaving = true
+        let tripID = target.id
+        let saver = TravelTripSaver(modelContainer: modelContext.container)
+        Task {
+            do {
+                _ = try await saver.save(tripID: tripID, drafts: drafts)
+                // 壓縮 Data 立刻釋放（SwiftData 那份已落地）。
+                places = []
+                unlocated = []
+                thumbnails = [:]
+                isSaving = false
+                onSaved()
+                dismiss()
+            } catch {
+                if isNewTrip {
+                    // 旅行本體已存進去但地點沒寫成：撤掉空旅行，讓重試時再建。
+                    modelContext.delete(target)
+                    try? modelContext.save()
+                }
+                isSaving = false
+                showSaveError = true
+            }
+        }
     }
 
     // MARK: DEBUG 示範草稿（-screenshotTravelDemoImport／Preview）

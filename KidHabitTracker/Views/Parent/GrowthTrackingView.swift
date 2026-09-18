@@ -334,6 +334,9 @@ struct GrowthTrackingView: View {
 struct DoodleNavCircleButton: View {
     let systemName: String
     var accessibility: String = ""
+    /// 1.15：放在內容區（非 toolbar）時系統不會補命中區——傳 44 讓可點範圍
+    /// 擴到 44×44，視覺仍是 34pt 的金圓鈕。nil = 維持原本（toolbar 用）。
+    var hitSize: CGFloat? = nil
     var action: () -> Void
 
     @Environment(\.doodleTheme) private var theme
@@ -346,6 +349,8 @@ struct DoodleNavCircleButton: View {
             Button(action: action) {
                 Image(systemName: systemName)
                     .fontWeight(.semibold)
+                    .frame(width: hitSize, height: hitSize)
+                    .contentShape(Rectangle())
             }
             .tint(theme.primary)
             .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
@@ -360,6 +365,8 @@ struct DoodleNavCircleButton: View {
                     .background(
                         Circle().fill(theme.ink).offset(x: 2, y: 3)
                     )
+                    .frame(width: hitSize, height: hitSize)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
