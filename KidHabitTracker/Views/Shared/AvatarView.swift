@@ -9,11 +9,16 @@ struct AvatarView: View {
     /// of the SF Symbol. Uses UIImage decoding so CloudKit-synced Data works.
     var imageData: Data? = nil
 
+    /// 名字是空的就不留標籤位置：空 Text 仍有 .headline 的行高，加上 VStack
+    /// 的 8pt 間距會讓「頭像」在外層 ZStack 裡比幾何中心高一截（星環／外框
+    /// 對不準）。呼叫端本來就該傳 showLabel: false，這裡是防呆。
+    private var drawsLabel: Bool { showLabel && !name.isEmpty }
+
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: drawsLabel ? 8 : 0) {
             avatarCircle
 
-            if showLabel {
+            if drawsLabel {
                 Text(name)
                     .font(.headline)
                     .foregroundStyle(.primary)

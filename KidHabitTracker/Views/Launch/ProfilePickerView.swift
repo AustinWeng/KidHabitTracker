@@ -210,10 +210,15 @@ private struct ChildPickerCard: View {
                 VStack(spacing: 12) {
                     ZStack {
                         DashedStarRing(size: 136)
+                        // showLabel: false 是必要的——名字由下方的 Text 畫，
+                        // AvatarView 內建標籤會在頭像下方多一個空 Text 加 8pt
+                        // 間距，讓 ZStack 置中時頭像比星環中心高出約 15pt
+                        //（Austin 2026-09-18 實機回報「照片與星環偏掉」）。
                         AvatarView(
                             name: "",
                             iconName: child.avatarName,
                             size: 92,
+                            showLabel: false,
                             imageData: child.avatarImageData
                         )
                     }
