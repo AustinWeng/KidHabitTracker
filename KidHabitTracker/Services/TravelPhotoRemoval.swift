@@ -16,10 +16,15 @@ import SwiftData
 enum TravelPhotoRemoval {
 
     /// 移除一張照片。回傳被移除照片的縮圖快取 key（測試與診斷用）。
+    /// 1.16：另一位家長可能已經在背景把這張刪掉（引擎的 ModelActor 刪的，主 context 的
+    /// 物件失效但 isDeleted 不會變 true）——先用 id 重抓一次，抓不到就什麼都不做。
     @discardableResult
     static func removePhoto(_ photo: TravelPhoto, in context: ModelContext) throws -> String {
         let photoID = photo.id
-        let key = TravelThumbnailCache.key(id: photo.id, updatedAt: photo.updatedAt)
+        guard photoExists(photoID, in: context) else {
+            return TravelThumbnailCache.key(id: photoID, updatedAt: .distantPast, imageFetchedAt: nil)
+        }
+        let key = TravelThumbnailCache.key(id: photo.id, updatedAt: photo.updatedAt, imageFetchedAt: photo.imageFetchedAt)
         let place = photo.place
         let trip = place?.trip
         let now = Date()
@@ -62,6 +67,8 @@ enum TravelPhotoRemoval {
     /// 地點可以分屬不同旅程（各自重算封面）。回傳所有被移除照片的縮圖快取 key。
     @discardableResult
     static func removePlaces(_ places: [TravelPlace], in context: ModelContext) throws -> [String] {
+        // 1.16：遠端已刪的地點（背景 ModelActor 刪掉、主 context 物件失效）不再碰。
+        let places = places.filter { placeExists($0.id, in: context) }
         guard !places.isEmpty else { return [] }
         let victimPlaceIDs = Set(places.map(\.id))
         var keys: [String] = []
@@ -69,7 +76,7 @@ enum TravelPhotoRemoval {
         var trips: [UUID: TravelTrip] = [:]
         for place in places {
             let photos = place.photos ?? []
-            keys += photos.map { TravelThumbnailCache.key(id: $0.id, updatedAt: $0.updatedAt) }
+            keys += photos.map { TravelThumbnailCache.key(id: $0.id, updatedAt: $0.updatedAt, imageFetchedAt: $0.imageFetchedAt) }
             if let trip = place.trip {
                 trips[trip.id] = trip
                 victimPhotoIDsByTrip[trip.id, default: []].formUnion(photos.map(\.id))
@@ -106,6 +113,23 @@ enum TravelPhotoRemoval {
         evictThumbnails(keys)
         TravelShareEngine.poke(.localChange)
         return keys
+    }
+
+    /// 主 context 用 id 重抓（fetchCount，不 fault 物件）：另一位家長刪掉、引擎在背景
+    /// 套用後，主 context 手上的舊物件會失效，寫欄位／delete 在 iOS 18+ 會 trap。
+    static func placeExists(_ id: UUID, in context: ModelContext) -> Bool {
+        let descriptor = FetchDescriptor<TravelPlace>(predicate: #Predicate { $0.id == id })
+        return ((try? context.fetchCount(descriptor)) ?? 0) > 0
+    }
+
+    static func photoExists(_ id: UUID, in context: ModelContext) -> Bool {
+        let descriptor = FetchDescriptor<TravelPhoto>(predicate: #Predicate { $0.id == id })
+        return ((try? context.fetchCount(descriptor)) ?? 0) > 0
+    }
+
+    static func tripExists(_ id: UUID, in context: ModelContext) -> Bool {
+        let descriptor = FetchDescriptor<TravelTrip>(predicate: #Predicate { $0.id == id })
+        return ((try? context.fetchCount(descriptor)) ?? 0) > 0
     }
 
     /// 旅程「剩餘」的第一張照片（地點依 visitedAt／sortOrder、照片依 sortOrder／

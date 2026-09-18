@@ -6,6 +6,7 @@ import SwiftUI
 //   waitingForOwner → 「等待另一位家長開啟 App 完成共享」（沙漏）
 //   syncing         → 「同步中…」／「第 k／n 張」（雲端箭頭，右側轉圈）
 //   error           → 錯誤標題（警告三角，紅底）＋「打開設定」
+//   idle＋等待 Wi-Fi → 「等待 Wi-Fi 再繼續傳照片」（Wi-Fi 圖示；行動網路政策擋下）
 // 只讀 TravelShareStatus.shared；點「打開設定」由呼叫端 push 共享詳情頁。
 
 struct TravelShareStatusBar: View {
@@ -22,6 +23,7 @@ struct TravelShareStatusBar: View {
         let phase: TravelSharePhase
         let pendingUpload: Int
         let pendingDownload: Int
+        let waitingForWiFi: Bool
     }
 
     private var snapshot: Snapshot {
@@ -29,7 +31,8 @@ struct TravelShareStatusBar: View {
         return Snapshot(
             phase: status.phase,
             pendingUpload: status.pendingUploadCount,
-            pendingDownload: status.pendingDownloadCount
+            pendingDownload: status.pendingDownloadCount,
+            waitingForWiFi: status.isWaitingForWiFi
         )
     }
 
@@ -37,10 +40,18 @@ struct TravelShareStatusBar: View {
         let current = snapshot
         Group {
             switch current.phase {
-            case .idle, .disabled:
+            case .disabled:
                 EmptyView()
+            case .idle:
+                if current.waitingForWiFi {
+                    pillRow(icon: "wifi.slash", fill: theme.cream, text: TravelShareUIText.waitingForWiFiText)
+                        .accessibilityElement(children: .combine)
+                } else {
+                    EmptyView()
+                }
             case .waitingForOwner:
                 pillRow(icon: "hourglass", fill: theme.cream, text: TravelShareUIText.phaseText(current.phase))
+                    .accessibilityElement(children: .combine)
             case .syncing:
                 HStack(spacing: 8) {
                     DoodlePill(
@@ -54,7 +65,10 @@ struct TravelShareStatusBar: View {
                         .tint(theme.inkSoft)
                     Spacer(minLength: 0)
                 }
+                .accessibilityElement(children: .combine)
             case .error(let error):
+                // 錯誤列不 combine：「打開設定」要是 VoiceOver 可直接雙擊的獨立按鈕，
+                // 不是 rotor 裡的自訂動作。
                 HStack(spacing: 8) {
                     DoodlePill(
                         label: error.localizedTitle,
@@ -62,6 +76,7 @@ struct TravelShareStatusBar: View {
                         fill: theme.red
                     )
                     .lineLimit(2)
+                    .accessibilityElement(children: .combine)
                     Spacer(minLength: 0)
                     Button(action: onOpenSettings) {
                         Text("打開設定")
@@ -69,16 +84,19 @@ struct TravelShareStatusBar: View {
                             .parentInk()
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(Capsule().fill(theme.paper))
+                            .background(Capsule().fill(parentStyle == .classic ? ParentClassicColors.fieldFill : theme.paper))
                             .overlay(Capsule().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
+                            // 視覺膠囊留在 Text；命中區撐到 HIG 44pt。
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text("打開旅行共享設定"))
                 }
+                .accessibilityElement(children: .contain)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
         .onAppear { updateCounter(current) }
         .onChange(of: current) { _, new in updateCounter(new) }
     }

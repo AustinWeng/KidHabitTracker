@@ -10,7 +10,10 @@ import UIKit
 ///      model 物件永遠不碰 externalStorage blob；
 ///   2. 之後只讀小檔（≈10 KB）＋記憶體 NSCache；
 ///   3. 讀不到（照片已刪／沒 imageData）也寫一個標記檔，下次不用再開 blob。
-/// 快取 key 帶 updatedAt，照片改過就重做；`prune` 掃掉已刪照片的檔案。
+/// 快取 key 帶 updatedAt＋imageFetchedAt：照片改過就重做；1.16 家庭共享先建 metadata、
+/// asset 稍後才下載（刻意不 bump updatedAt），下載完成 imageFetchedAt 有值 → key 換新
+/// → UI 的 .task(id:) 重跑；metadata-only 時期不寫「讀不到」標記。`prune` 掃掉已刪
+/// 照片與舊 key 的檔案。
 /// Caches 目錄系統空間吃緊時可能被清——重新產生即可，不是資料正本。
 ///
 /// 為什麼 `generate` 吃 loader 而不是直接 fetch TravelPhoto：服務層不依賴
@@ -42,8 +45,10 @@ enum TravelThumbnailCache {
         return caches.appendingPathComponent("TravelThumbnails", isDirectory: true)
     }
 
-    static func key(id: UUID, updatedAt: Date) -> String {
-        "\(id.uuidString)-\(Int(updatedAt.timeIntervalSince1970))"
+    static func key(id: UUID, updatedAt: Date, imageFetchedAt: Date?) -> String {
+        let base = "\(id.uuidString)-\(Int(updatedAt.timeIntervalSince1970))"
+        guard let imageFetchedAt else { return base }
+        return "\(base)-f\(Int(imageFetchedAt.timeIntervalSince1970))"
     }
 
     /// 記憶體快取命中的縮圖；nil = 沒查過**或**這張讀不到（兩者對 UI 都是不顯示）。
@@ -73,11 +78,17 @@ enum TravelThumbnailCache {
     }
 
     /// 背景產生：`loader` 讀原始 bytes → 縮圖 → 落快取。
-    /// 回傳縮圖（讀不到回 nil，並寫標記）。從 Task.detached 呼叫。
-    static func generate(photoID: UUID, key: String, container: ModelContainer, loader: PhotoDataLoader) -> UIImage? {
+    /// 回傳縮圖（讀不到回 nil，`markMissing` 為 true 才寫「讀不到」標記——照片還在等
+    /// 家庭共享下載 asset 時傳 false，下次進畫面會再試）。從 Task.detached 呼叫。
+    static func generate(
+        photoID: UUID, key: String, container: ModelContainer, loader: PhotoDataLoader, markMissing: Bool = true
+    ) -> UIImage? {
         let photoData = loader(photoID, container)
         let thumbnailData = photoData.flatMap { makeThumbnailData(from: $0, maxPixelSize: maxPixelSize) }
         let image = thumbnailData.flatMap { UIImage(data: $0) }
+        if image == nil, !markMissing {
+            return nil
+        }
         store(thumbnailData: image == nil ? nil : thumbnailData, image: image, key: key)
         return image
     }

@@ -671,6 +671,9 @@ struct OnboardingView: View {
 
         // 4. Persist family code so future syncs use the same shared record
         UserDefaults.standard.set(code, forKey: "familyCode")
+        // 1.16 旅行共享：換了家庭 → 引擎 state 作廢（冪等）、說明卡下次進旅行頁再看一次。
+        TravelShareIntro.hasShown = false
+        Task { await TravelShareEngine.shared.resetState() }
 
         // 5. Force a parent-PIN setup on first arrival at the profile picker
         //    (S2.1.1) — cleared once a non-default PIN has been set.

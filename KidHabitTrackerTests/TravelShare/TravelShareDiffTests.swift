@@ -149,7 +149,8 @@ final class TravelShareDiffTests: XCTestCase {
         let local = TravelShareRecordDTO.trip(trip("t", updatedAt: base.addingTimeInterval(10)))
         XCTAssertEqual(TravelShareDiff.arbitrate(local: local, server: .trip(trip("t", updatedAt: base.addingTimeInterval(20)))), .applyServer)
         XCTAssertEqual(TravelShareDiff.arbitrate(local: local, server: .trip(trip("t", updatedAt: base))), .overwriteServer)
-        XCTAssertEqual(TravelShareDiff.arbitrate(local: local, server: .trip(trip("t", updatedAt: base.addingTimeInterval(10)))), .overwriteServer, "同時→本機贏，避免互推循環")
+        XCTAssertEqual(TravelShareDiff.arbitrate(local: local, server: .trip(trip("t", updatedAt: base.addingTimeInterval(10)))), .alreadyInSync, "容差內相等＝已同步：只對齊 stamp，不覆寫、不重傳")
+        XCTAssertEqual(TravelShareDiff.arbitrate(local: local, server: .trip(trip("t", updatedAt: base.addingTimeInterval(10.0005)))), .alreadyInSync)
         XCTAssertEqual(
             TravelShareDiff.arbitrate(local: local, server: .trip(trip("t", updatedAt: base.addingTimeInterval(999), schemaVersion: TravelShareSchema.version + 1))),
             .ignoreNewerSchema
@@ -166,5 +167,54 @@ final class TravelShareDiffTests: XCTestCase {
         XCTAssertTrue(batches[0].allSatisfy { if case .trip = $0 { return true } else { return false } })
         XCTAssertTrue(batches[2].allSatisfy { if case .photo = $0 { return true } else { return false } })
         XCTAssertTrue(TravelShareDiff.batches([]).isEmpty)
+    }
+
+    // MARK: 1.16 修正：inSync／全量重抓的刪除／metadata-only 照片／張數
+
+    func testPullPlanReportsEqualRecordsAsInSync() {
+        let same = trip("t", updatedAt: base)
+        let newerLocal = trip("n", updatedAt: base.addingTimeInterval(5))
+        let local = TravelShareLocalSnapshot(trips: [same, newerLocal])
+        let remote: [TravelShareRecordDTO] = [
+            .trip(trip("t", updatedAt: base.addingTimeInterval(0.0005), title: "遠端同版")),
+            .trip(trip("n", updatedAt: base)),   // 本機較新：不套用、也不算 inSync（push 時仲裁）
+            .trip(trip("x", updatedAt: base)),   // 本機沒有：套用
+        ]
+        let plan = TravelShareDiff.pullPlan(local: local, remote: remote, deletions: [])
+        XCTAssertEqual(plan.upserts.map(\.id), ["x"])
+        XCTAssertEqual(plan.inSync.map(\.id), ["t"])
+    }
+
+    func testFullFetchDeletionsOnlyForStampedRecordsMissingRemotely() {
+        var state = TravelShareState()
+        state.markPushed(id: "gone", type: "TravelPlace", updatedAt: base)
+        state.markPushed(id: "still", type: "TravelTrip", updatedAt: base)
+        let remote: [TravelShareRecordDTO] = [.trip(trip("still"))]
+        let deletions = TravelShareDiff.fullFetchDeletions(state: state, remote: remote)
+        XCTAssertEqual(deletions, [TravelShareDeletion(id: "gone", recordType: "TravelPlace")])
+        // 沒 stamp 的本機新記錄不會被當成遠端刪除
+        let fresh = TravelShareDiff.fullFetchDeletions(state: TravelShareState(), remote: [])
+        XCTAssertTrue(fresh.isEmpty)
+    }
+
+    func testPushPlanDefersMetadataOnlyPhotoPulledFromCloud() {
+        var state = TravelShareState()
+        // 從雲端拉下來、asset 還沒下載：有 stamp、hasImage=false
+        state.markPushed(id: "cloud", type: "TravelPhoto", updatedAt: base)
+        let edited = photo("cloud", placeId: "p", hasImage: false, updatedAt: base.addingTimeInterval(30))
+        // 本機自己的舊照片沒 bytes（沒 stamp）：照舊只推 metadata
+        let legacy = photo("legacy", placeId: "p", hasImage: false)
+        let plan = TravelShareDiff.pushPlan(local: TravelShareLocalSnapshot(photos: [edited, legacy]), state: state)
+        XCTAssertEqual(plan.upserts.map(\.id), ["legacy"], "asset 未到的雲端照片先不推，免得把 hasImage=false 蓋上去")
+        XCTAssertTrue(plan.deletes.isEmpty, "被延後的照片不算「本機沒有」")
+    }
+
+    func testPhotoCountCountsOnlyPhotoRecords() {
+        let records: [TravelShareRecordDTO] = [
+            .trip(trip("t")), .place(place("p", tripId: "t")),
+            .photo(photo("a", placeId: "p", hasImage: true)), .photo(photo("b", placeId: "p", hasImage: false)),
+        ]
+        XCTAssertEqual(TravelShareDiff.photoCount(records), 2)
+        XCTAssertEqual(TravelShareDiff.photoCount([]), 0)
     }
 }

@@ -39,7 +39,7 @@ struct TravelMemoryView: View {
 
     // 1.16 旅行回憶家庭共享（PR2-U）：頂部狀態列、錯誤時 push 共享詳情頁、
     // 首次進頁的一次性說明卡（N 張／約 X MB 由本機 Travel store 背景算）。
-    @AppStorage("iCloudSyncEnabled") private var iCloudSyncEnabled = true
+    @AppStorage(TravelShareSettings.iCloudSyncKey) private var iCloudSyncEnabled = true
     @AppStorage(TravelShareSettings.enabledKey) private var travelShareEnabled = true
     @State private var showShareDetail = false
     @State private var shareIntroStats: (count: Int, megabytes: Int)?
@@ -150,7 +150,7 @@ struct TravelMemoryView: View {
             let keys = Set(
                 trips.flatMap { $0.sortedPlaces }
                     .flatMap { $0.photos ?? [] }
-                    .map { TravelThumbnailCache.key(id: $0.id, updatedAt: $0.updatedAt) }
+                    .map { TravelThumbnailCache.key(id: $0.id, updatedAt: $0.updatedAt, imageFetchedAt: $0.imageFetchedAt) }
             )
             Task.detached(priority: .utility) {
                 TravelThumbnailCache.prune(keepingKeys: keys)
@@ -159,11 +159,8 @@ struct TravelMemoryView: View {
         .task(id: trips.count) {
             await retryUnresolvedGeocodes()
         }
-        .onAppear {
-            // 1.16：進旅行頁排一輪家庭共享同步（引擎 60 秒節流；開關關／未登入
-            // iCloud 在 poke 裡擋掉）。
-            TravelShareEngine.poke(.travelPageOpened)
-        }
+        // 1.16：進旅行頁的家庭共享觸發只走上面 .task 的 triggerTravelShareOnOpen
+        //（有說明卡／主開關守門），不另掛 onAppear poke。
         #if DEBUG
         .navigationDestination(item: $screenshotTrip) { trip in
             TravelTripDetailView(trip: trip)
@@ -285,6 +282,8 @@ struct TravelMemoryView: View {
         if changed {
             do {
                 try modelContext.save()
+                // 1.16：補上的行政區／地名也要推給另一位家長（不等下一次不相干的 poke）。
+                TravelShareEngine.poke(.localChange)
             } catch {
                 modelContext.rollback()
             }
@@ -320,10 +319,8 @@ struct TravelMemoryView: View {
     private func acceptShareIntro() {
         TravelShareIntro.hasShown = true
         shareIntroStats = nil
-        Task {
-            await TravelShareEngine.shared.setEnabled(true)
-            await TravelShareEngine.shared.syncNow(reason: .travelPageOpened)
-        }
+        // setEnabled(true) 內部已跑一輪（settingsChanged），不再多叫一次 syncNow。
+        Task { await TravelShareEngine.shared.setEnabled(true) }
     }
 
     private func declineShareIntro() {

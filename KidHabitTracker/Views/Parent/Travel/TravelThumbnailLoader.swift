@@ -18,21 +18,24 @@ enum TravelThumbnailLoader {
     }
 
     /// 縮圖：記憶體快取命中直接回；否則背景查磁碟、沒有就產生並落快取。
-    /// nil = 這張讀不到（照片已刪／沒 imageData）。
+    /// nil = 這張讀不到（照片已刪／沒 imageData／asset 還沒從家庭共享下載）。
+    /// `imageFetchedAt` 為 nil（bytes 還沒到，或 1.16 前的舊照片尚未回填）時不寫
+    /// 「讀不到」標記——下載完成後 key 換新、畫面自然重做。
     /// 可視縮圖用 `.userInitiated`（系統忙時不延遲數百 ms）；真的要開 blob 產生的
     /// 路徑過 `TravelThumbnailGate`（同時最多 4 個臨時 context 打同一個 store）。
-    static func load(photoID: UUID, updatedAt: Date, container: ModelContainer) async -> UIImage? {
-        let key = TravelThumbnailCache.key(id: photoID, updatedAt: updatedAt)
+    static func load(photoID: UUID, updatedAt: Date, imageFetchedAt: Date?, container: ModelContainer) async -> UIImage? {
+        let key = TravelThumbnailCache.key(id: photoID, updatedAt: updatedAt, imageFetchedAt: imageFetchedAt)
         if TravelThumbnailCache.isKnownInMemory(key) {
             return TravelThumbnailCache.cachedInMemory(key)
         }
+        let markMissing = imageFetchedAt != nil
         return await Task.detached(priority: .userInitiated) { () -> UIImage? in
             if let cached = TravelThumbnailCache.cachedOnDisk(key) {
                 return cached
             }
             return await TravelThumbnailGate.shared.run {
                 TravelThumbnailCache.generate(
-                    photoID: photoID, key: key, container: container, loader: photoDataLoader
+                    photoID: photoID, key: key, container: container, loader: photoDataLoader, markMissing: markMissing
                 )
             }
         }.value
@@ -99,6 +102,9 @@ actor TravelThumbnailGate {
 struct TravelPhotoThumbnail: View {
     let photoID: UUID?
     let updatedAt: Date?
+    /// 1.16：imageData 落地時間（nil = 家庭共享還沒下載 asset）；併進 key，下載完成
+    /// 後 .task(id:) 重跑。
+    let imageFetchedAt: Date?
     /// 佔位色；nil = theme.pink（設計稿 .thumb 的底色）。
     var placeholder: Color? = nil
 
@@ -108,7 +114,7 @@ struct TravelPhotoThumbnail: View {
 
     private var key: String {
         guard let photoID else { return "" }
-        return TravelThumbnailCache.key(id: photoID, updatedAt: updatedAt ?? .distantPast)
+        return TravelThumbnailCache.key(id: photoID, updatedAt: updatedAt ?? .distantPast, imageFetchedAt: imageFetchedAt)
     }
 
     var body: some View {
@@ -130,6 +136,7 @@ struct TravelPhotoThumbnail: View {
                 let loaded = await TravelThumbnailLoader.load(
                     photoID: photoID,
                     updatedAt: updatedAt ?? .distantPast,
+                    imageFetchedAt: imageFetchedAt,
                     container: modelContext.container
                 )
                 guard !Task.isCancelled else { return }

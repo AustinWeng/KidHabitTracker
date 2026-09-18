@@ -80,6 +80,9 @@ final class CloudKitSyncService {
     /// on completion so the newest mutation still gets pushed.
     private var syncInFlight = false
     private var followUpRequested = false
+    /// in-flight 那一輪的 Task（syncAndWait 直接 await 它，不用輪詢）。回傳值＝這輪
+    /// 最後一次 performSync 有沒有把 merged 快照上傳成功。
+    private var syncTask: Task<Bool, Never>?
     /// When the last sync pass *started* — used by the scene-active throttle.
     private var lastSyncAttempt: Date?
     /// Max conditional-save retries after `serverRecordChanged`.
@@ -164,15 +167,28 @@ final class CloudKitSyncService {
             followUpRequested = true
             return
         }
+        startSyncTask(family: family, profiles: profiles, context: context, code: code)
+    }
+
+    /// 同一條 read-merge-write，`sync()`（fire-and-forget）與 `syncAndWait` 共用。
+    @discardableResult
+    private func startSyncTask(family: Family, profiles: [UserProfile], context: ModelContext, code: String) -> Task<Bool, Never> {
         syncInFlight = true
         lastSyncAttempt = Date()
-        Task {
-            defer { syncInFlight = false }
+        let task = Task { () -> Bool in
+            defer {
+                syncInFlight = false
+                syncTask = nil
+            }
+            var uploaded = false
             repeat {
                 followUpRequested = false
-                await performSync(family: family, profiles: profiles, context: context, code: code)
+                uploaded = await performSync(family: family, profiles: profiles, context: context, code: code)
             } while followUpRequested
+            return uploaded
         }
+        syncTask = task
+        return task
     }
 
     /// Scene-activation variant: skipped entirely when a sync ran less than
@@ -185,29 +201,26 @@ final class CloudKitSyncService {
     /// 1.16 旅行共享 owner 選舉用：**同一條** read-merge-write（不另開第二條寫
     /// FamilySync 的路徑），只是把完成點暴露出來——引擎把 URL／generation 寫進
     /// Family 後要等這一輪 conditional save 做完，再讀 Family 看自己有沒有贏。
-    /// 有一輪在跑：掛 followUp 讓它重跑一次（帶上剛寫的欄位），並等到它結束。
-    /// 守門與 sync() 一致：截圖模式、沒家庭代碼、未登入 iCloud 都直接返回。
-    func syncAndWait(family: Family, profiles: [UserProfile], context: ModelContext) async {
-        if ProcessInfo.processInfo.arguments.contains("-screenshotMode") { return }
+    /// 有一輪在跑：掛 followUp 讓它重跑一次（帶上剛寫的欄位），並 await 它的 Task。
+    /// 守門與 sync() 一致：截圖模式、沒家庭代碼、未登入 iCloud 都直接返回 false。
+    /// 回傳 true = 只有 publicDB.save 真的成功（tombstone、需升級、解析失敗、CKError
+    /// 都是 false）——引擎憑它決定要不要宣告自己是 owner。
+    func syncAndWait(family: Family, profiles: [UserProfile], context: ModelContext) async -> Bool {
+        if ProcessInfo.processInfo.arguments.contains("-screenshotMode") { return false }
         let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
-        guard !code.isEmpty, Self.isICloudSignedIn else { return }
-        if syncInFlight {
+        guard !code.isEmpty, Self.isICloudSignedIn else { return false }
+        if Task.isCancelled { return false }
+        if syncInFlight, let running = syncTask {
             followUpRequested = true
-            while syncInFlight {
-                try? await Task.sleep(for: .milliseconds(200))
-            }
-            return
+            return await running.value
         }
-        syncInFlight = true
-        lastSyncAttempt = Date()
-        defer { syncInFlight = false }
-        repeat {
-            followUpRequested = false
-            await performSync(family: family, profiles: profiles, context: context, code: code)
-        } while followUpRequested
+        let task = startSyncTask(family: family, profiles: profiles, context: context, code: code)
+        return await task.value
     }
 
-    private func performSync(family: Family, profiles: [UserProfile], context: ModelContext, code: String) async {
+    /// 回傳 true = 這一輪把 merged 快照上傳成功（conditional save 過了）。
+    @discardableResult
+    private func performSync(family: Family, profiles: [UserProfile], context: ModelContext, code: String) async -> Bool {
         isSyncing = true
         syncError = nil
         defer { isSyncing = false }
@@ -215,7 +228,7 @@ final class CloudKitSyncService {
         // Deletion tombstone gate — another parent wiped the family; never
         // resurrect it with an upload. ContentView's foreground checks drive
         // the actual local wipe + alert.
-        if await isRemotelyDeleted(code: code) { return }
+        if await isRemotelyDeleted(code: code) { return false }
 
         do {
             // ---- 1. Fetch ------------------------------------------------
@@ -236,14 +249,14 @@ final class CloudKitSyncService {
                         // Written by a newer app — do NOT apply, do NOT upload
                         // (uploading would destroy data fields we can't parse).
                         syncBlockedNeedsUpgrade = true
-                        return
+                        return false
                     }
                     guard let remote = try? JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data) else {
                         // Unparseable/corrupt payload of a version we should
                         // understand: don't apply, and don't overwrite either —
                         // keep it for diagnosis rather than destroy evidence.
                         syncError = String(localized: "雲端資料無法解析，已暫停同步（版本 \(SnapshotVersionProbe.version(of: data) ?? -1)）")
-                        return
+                        return false
                     }
                     // ---- 3. Merge into local store (silent) --------------
                     try SnapshotMergeService.mergeRemote(remote, into: family, context: context)
@@ -257,7 +270,7 @@ final class CloudKitSyncService {
 
                 // Race guard — deleteAllData clears familyCode before tearing
                 // down; a late in-flight sync must not resurrect the family.
-                guard UserDefaults.standard.string(forKey: "familyCode") == code else { return }
+                guard UserDefaults.standard.string(forKey: "familyCode") == code else { return false }
 
                 let record = serverRecord ?? CKRecord(recordType: recordType, recordID: recordID)
                 record["familyCode"] = code as NSString
@@ -268,7 +281,7 @@ final class CloudKitSyncService {
                 do {
                     _ = try await publicDB.save(record)   // default policy: fails on stale change tag
                     lastSyncTime = Date()
-                    return
+                    return true
                 } catch let ckError as CKError where ckError.code == .serverRecordChanged {
                     // Someone uploaded between our fetch and save. Take their
                     // copy, merge again, save again — bounded retries.
@@ -286,6 +299,7 @@ final class CloudKitSyncService {
         } catch {
             syncError = String(localized: "同步失敗：\(error.localizedDescription)")
         }
+        return false
     }
 
     // MARK: - Fetch (join flow)

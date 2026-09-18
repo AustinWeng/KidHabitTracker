@@ -15,7 +15,11 @@ import Foundation
 //   recordTypes           record id → record type（pushedStamps 有、本機沒有 → 知道要刪哪種）
 //   pendingDeletes        record id → record type（本機刪了、雲端還沒刪成）
 //   pendingAssetDownloads 還沒抓 asset 的照片 id
+//   systemFields          record id → CKRecord.encodeSystemFields（change tag）：encode 以它起頭，
+//                         `.ifServerRecordUnchanged` 才真的只在他人改過時衝突
 //   haltedByQuota         配額不足後停止自動重試（manual／settingsChanged 才解除）
+//   removedByOwner        participant 被 owner 移出（zone 消失、share 還在）：不再自動加入
+//   ownerMissingStrikes   participant 連續幾輪確認 share 本身不存在（≥2 才接手）
 //   lastRunAt             上一輪開始時間（診斷）
 
 struct TravelShareState: Codable, Sendable, Equatable {
@@ -30,10 +34,32 @@ struct TravelShareState: Codable, Sendable, Equatable {
     var recordTypes: [String: String] = [:]
     var pendingDeletes: [String: String] = [:]
     var pendingAssetDownloads: [String] = []
+    var systemFields: [String: Data] = [:]
     var haltedByQuota: Bool = false
+    var removedByOwner: Bool = false
+    var ownerMissingStrikes: Int = 0
     var lastRunAt: Date?
 
     init() {}
+
+    /// 舊版 state 檔（沒有新欄位）也要能解：新欄位全部 decodeIfPresent。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        role = try c.decodeIfPresent(TravelShareRole.self, forKey: .role) ?? .none
+        zoneID = try c.decodeIfPresent(TravelShareZoneID.self, forKey: .zoneID)
+        shareURL = try c.decodeIfPresent(String.self, forKey: .shareURL)
+        dbChangeToken = try c.decodeIfPresent(Data.self, forKey: .dbChangeToken)
+        zoneChangeToken = try c.decodeIfPresent(Data.self, forKey: .zoneChangeToken)
+        pushedStamps = try c.decodeIfPresent([String: Date].self, forKey: .pushedStamps) ?? [:]
+        recordTypes = try c.decodeIfPresent([String: String].self, forKey: .recordTypes) ?? [:]
+        pendingDeletes = try c.decodeIfPresent([String: String].self, forKey: .pendingDeletes) ?? [:]
+        pendingAssetDownloads = try c.decodeIfPresent([String].self, forKey: .pendingAssetDownloads) ?? []
+        systemFields = try c.decodeIfPresent([String: Data].self, forKey: .systemFields) ?? [:]
+        haltedByQuota = try c.decodeIfPresent(Bool.self, forKey: .haltedByQuota) ?? false
+        removedByOwner = try c.decodeIfPresent(Bool.self, forKey: .removedByOwner) ?? false
+        ownerMissingStrikes = try c.decodeIfPresent(Int.self, forKey: .ownerMissingStrikes) ?? 0
+        lastRunAt = try c.decodeIfPresent(Date.self, forKey: .lastRunAt)
+    }
 
     /// 記下一筆推送成功（stamp＋型別），並把 pendingDelete 清掉（重生的記錄）。
     mutating func markPushed(id: String, type: String, updatedAt: Date) {
@@ -42,12 +68,18 @@ struct TravelShareState: Codable, Sendable, Equatable {
         pendingDeletes.removeValue(forKey: id)
     }
 
-    /// 記下一筆雲端已刪（或本機已套用刪除）：stamp／型別／待下載一起清。
+    /// 記下一筆雲端已刪（或本機已套用刪除）：stamp／型別／待下載／change tag 一起清。
     mutating func markDeleted(id: String) {
         pushedStamps.removeValue(forKey: id)
         recordTypes.removeValue(forKey: id)
         pendingDeletes.removeValue(forKey: id)
         pendingAssetDownloads.removeAll { $0 == id }
+        systemFields.removeValue(forKey: id)
+    }
+
+    /// 存下 server 回來的 change tag（saveResults 的 CKRecord 或 pull 到的記錄）。
+    mutating func setSystemFields(_ fields: [String: Data]) {
+        for (id, data) in fields { systemFields[id] = data }
     }
 
     /// 排進待下載（去重、保序）。
@@ -70,7 +102,10 @@ struct TravelShareState: Codable, Sendable, Equatable {
         recordTypes = [:]
         pendingDeletes = [:]
         pendingAssetDownloads = []
+        systemFields = [:]
         haltedByQuota = false
+        removedByOwner = false
+        ownerMissingStrikes = 0
     }
 
     // MARK: change token ↔ Data
@@ -124,6 +159,24 @@ struct TravelShareStateStore: Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try Self.encoder.encode(state)
         try data.write(to: fileURL(familyCode: familyCode), options: .atomic)
+    }
+
+    /// 建 asset 暫存目錄並排除備份（裡面只有上傳中／剛下載的暫存檔）。
+    func prepareAssetsDirectory() throws {
+        var url = assetsDirectory
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+
+    /// 每輪開始清掉上一次 App 被殺時留下的 `upload-*.jpg`（下載檔 `<id>.jpg` 用完
+    /// 就刪，不會殘留；上傳暫存只在這裡清）。
+    func removeStaleUploadStaging() {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: assetsDirectory.path) else { return }
+        for name in names where name.hasPrefix("upload-") {
+            try? FileManager.default.removeItem(at: assetsDirectory.appendingPathComponent(name))
+        }
     }
 
     func remove(familyCode: String) {

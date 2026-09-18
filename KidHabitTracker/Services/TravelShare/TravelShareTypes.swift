@@ -59,6 +59,9 @@ enum TravelShareError: Error, Sendable, Equatable {
     case schemaNewer
     /// 共享區域不存在（owner 刪除了所有資料，或 zone 還沒建好）。
     case zoneMissing
+    /// 建立共享的家長把我移出了共享（zone 從共享庫消失、share 本身還在）：
+    /// 不再自動重新加入，直到使用者重新輸入家庭代碼。
+    case removedByOwner
     case unknown(String)
 
     /// 標題（狀態列／設定頁診斷用）。key comment 前綴「旅行共享：」。
@@ -71,6 +74,7 @@ enum TravelShareError: Error, Sendable, Equatable {
         case .permissionDenied:   return String(localized: "沒有共享權限")
         case .schemaNewer:        return String(localized: "需要更新 App")
         case .zoneMissing:        return String(localized: "共享區域不存在")
+        case .removedByOwner:     return String(localized: "已被移出共享")
         case .unknown:            return String(localized: "旅行共享同步失敗")
         }
     }
@@ -92,6 +96,8 @@ enum TravelShareError: Error, Sendable, Equatable {
             return String(localized: "另一位家長的 App 比較新，請到 App Store 更新後再同步。")
         case .zoneMissing:
             return String(localized: "建立共享的家長可能已刪除資料；下一次同步會嘗試重新建立共享區域。")
+        case .removedByOwner:
+            return String(localized: "建立共享的家長已將你移出共享；重新輸入家庭代碼可以再加入。")
         case .unknown(let detail):
             return String(localized: "同步失敗：\(detail)")
         }
@@ -125,6 +131,11 @@ final class TravelShareStatus {
     var lastSyncAt: Date?
     var pendingUploadCount: Int = 0
     var pendingDownloadCount: Int = 0
+    /// 行動網路政策擋下了照片上傳／下載（不算同步失敗）：狀態列提示「等待 Wi-Fi」。
+    var isWaitingForWiFi: Bool = false
+    /// 引擎套用遠端刪除時刪掉的旅行／地點／照片 id（累積）。開著旅程詳情／地點卡
+    /// 的畫面用它判斷「我正在看的東西已被另一位家長刪了」，避免再碰失效的 model。
+    var remoteDeletedIDs: Set<UUID> = []
 
     init() {}
 }
@@ -134,8 +145,15 @@ final class TravelShareStatus {
 enum TravelShareSettings {
     /// 旅行回憶家庭共享開關；預設開。
     static let enabledKey = "travelShareEnabled"
-    /// 照片可用行動網路下載／上傳；預設只走 Wi-Fi。
+    /// 照片可用行動網路下載／上傳；預設只走 Wi-Fi（上傳與下載同一個政策）。
     static let allowsCellularKey = "travelShareAllowsCellular"
+    /// 設定頁「啟用 iCloud 同步」主開關（KidHabitTrackerApp 用它決定主 store 是否
+    /// 鏡射）。旅行共享是它的子功能：主開關關 → 引擎不碰雲端。預設開。
+    static let iCloudSyncKey = "iCloudSyncEnabled"
+    /// 首次啟用說明卡（「旅行回憶會存在建立共享那位家長的 iCloud…」）已確認。
+    /// 引擎在確認前**不得**跑任何雲端動作（決策 (a)）；Views 層的 TravelShareIntro
+    /// 只是這個 key 的門面。
+    static let introShownKey = "travelShareIntroShown"
 
     static var isEnabled: Bool {
         get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
@@ -145,6 +163,67 @@ enum TravelShareSettings {
     static var allowsCellular: Bool {
         get { UserDefaults.standard.object(forKey: allowsCellularKey) as? Bool ?? false }
         set { UserDefaults.standard.set(newValue, forKey: allowsCellularKey) }
+    }
+
+    static var isICloudSyncEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: iCloudSyncKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: iCloudSyncKey) }
+    }
+
+    static var hasConfirmedIntro: Bool {
+        get { UserDefaults.standard.bool(forKey: introShownKey) }
+        set { UserDefaults.standard.set(newValue, forKey: introShownKey) }
+    }
+
+    /// 引擎可以碰雲端的三個 UserDefaults 條件：主開關開、子開關開、說明卡已確認。
+    static var isFeatureArmed: Bool {
+        isICloudSyncEnabled && isEnabled && hasConfirmedIntro
+    }
+
+    // MARK: 待清除的共享 zone
+
+    /// 遠端刪除（tombstone）時 owner 的共享 zone 沒刪成（離線／CloudKit 錯誤）：本機資料
+    /// 與 state 檔都已經清掉，只剩這張待清單，引擎每次回前景重試一次、成功才移除
+    ///（TravelShareEngine.retryPendingZoneWipes）。SettingsView 的「刪除所有資料」失敗會
+    /// 阻止本機刪除讓使用者重試，**不**排進這裡——家庭可能還在用，不能之後偷偷把 zone 刪掉。
+    /// JSON 陣列存 UserDefaults（不放 state 目錄：resetState 會整個目錄刪掉）。
+    static let pendingZoneWipesKey = "travelSharePendingZoneWipes"
+
+    static var pendingZoneWipes: [TravelSharePendingZoneWipe] {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: pendingZoneWipesKey) else { return [] }
+            return (try? JSONDecoder().decode([TravelSharePendingZoneWipe].self, from: data)) ?? []
+        }
+        set {
+            if newValue.isEmpty {
+                UserDefaults.standard.removeObject(forKey: pendingZoneWipesKey)
+            } else if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: pendingZoneWipesKey)
+            }
+        }
+    }
+
+    /// 同一個家庭代碼只留最新一筆。
+    static func enqueuePendingZoneWipe(_ wipe: TravelSharePendingZoneWipe) {
+        var list = pendingZoneWipes.filter { $0.familyCode != wipe.familyCode }
+        list.append(wipe)
+        pendingZoneWipes = list
+    }
+
+    static func removePendingZoneWipe(familyCode: String) {
+        pendingZoneWipes = pendingZoneWipes.filter { $0.familyCode != familyCode }
+    }
+}
+
+/// 待清除的共享 zone（見 TravelShareSettings.pendingZoneWipes）：zoneID 直接帶著，
+/// 重試時不需要 state 檔。
+struct TravelSharePendingZoneWipe: Codable, Equatable, Sendable {
+    var familyCode: String
+    var zoneID: TravelShareZoneID
+
+    init(familyCode: String, zoneID: TravelShareZoneID) {
+        self.familyCode = familyCode
+        self.zoneID = zoneID
     }
 }
 

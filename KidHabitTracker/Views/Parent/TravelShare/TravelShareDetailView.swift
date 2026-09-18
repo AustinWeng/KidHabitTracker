@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 // MARK: - 旅行回憶共享詳情頁（1.16 PR2-U）
@@ -15,9 +16,12 @@ struct TravelShareDetailView: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @AppStorage("familyCode") private var familyCode: String = ""
-    @AppStorage("iCloudSyncEnabled") private var iCloudSyncEnabled = true
+    @AppStorage(TravelShareSettings.iCloudSyncKey) private var iCloudSyncEnabled = true
     @AppStorage(TravelShareSettings.enabledKey) private var travelShareEnabled = true
+    /// 說明卡旗標：確認前「重新同步」改成先呈現說明卡（決策 (a)：引擎在確認前不跑）。
+    @AppStorage(TravelShareSettings.introShownKey) private var introShown = false
 
     @State private var participants: [TravelShareParticipant] = []
     @State private var isLoadingParticipants = false
@@ -25,11 +29,13 @@ struct TravelShareDetailView: View {
     @State private var removeError: String?
     @State private var isSyncing = false
     @State private var counter = TravelShareProgressCounter()
+    @State private var introStats: (count: Int, megabytes: Int)?
 
     private struct Snapshot: Equatable {
         let phase: TravelSharePhase
         let pendingUpload: Int
         let pendingDownload: Int
+        let waitingForWiFi: Bool
     }
 
     private var snapshot: Snapshot {
@@ -37,11 +43,20 @@ struct TravelShareDetailView: View {
         return Snapshot(
             phase: status.phase,
             pendingUpload: status.pendingUploadCount,
-            pendingDownload: status.pendingDownloadCount
+            pendingDownload: status.pendingDownloadCount,
+            waitingForWiFi: status.isWaitingForWiFi
         )
     }
 
     private var isFeatureOn: Bool { iCloudSyncEnabled && travelShareEnabled }
+
+    /// 「狀態」行：停用／等待確認說明卡／等待 Wi-Fi／階段文案。
+    private func statusText(_ current: Snapshot) -> String {
+        guard isFeatureOn else { return String(localized: "同步已停用") }
+        guard introShown else { return TravelShareUIText.waitingForIntroText }
+        if current.phase == .idle, current.waitingForWiFi { return TravelShareUIText.waitingForWiFiText }
+        return TravelShareUIText.phaseText(current.phase, counter: counter)
+    }
 
     var body: some View {
         let status = TravelShareStatus.shared
@@ -96,6 +111,23 @@ struct TravelShareDetailView: View {
         } message: {
             Text(removeError ?? "")
         }
+        .sheet(isPresented: Binding(
+            get: { introStats != nil },
+            set: { if !$0 { introStats = nil } }
+        )) {
+            if let stats = introStats {
+                TravelShareIntroSheet(photoCount: stats.count, megabytes: stats.megabytes, onStart: {
+                    TravelShareIntro.hasShown = true
+                    introStats = nil
+                    Task { await TravelShareEngine.shared.setEnabled(true) }
+                }, onLater: {
+                    TravelShareIntro.hasShown = true
+                    introStats = nil
+                    travelShareEnabled = false
+                    Task { await TravelShareEngine.shared.setEnabled(false) }
+                })
+            }
+        }
         .task { await reloadParticipants() }
         .onAppear { counter.update(phase: current.phase, pendingUpload: current.pendingUpload, pendingDownload: current.pendingDownload) }
         .onChange(of: current) { _, new in
@@ -107,7 +139,8 @@ struct TravelShareDetailView: View {
     // MARK: 狀態卡
 
     private func statusSection(status: TravelShareStatus, phase: TravelSharePhase) -> some View {
-        Section {
+        let current = snapshot
+        return Section {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     DoodlePill(
@@ -119,12 +152,11 @@ struct TravelShareDetailView: View {
                     Spacer(minLength: 0)
                     if case .syncing = phase {
                         ProgressView().controlSize(.small).tint(theme.inkSoft)
+                            .accessibilityLabel(Text("同步中"))
                     }
                 }
                 DoodleDashedLine()
-                statusLine(label: String(localized: "狀態"), value: isFeatureOn
-                           ? TravelShareUIText.phaseText(phase, counter: counter)
-                           : String(localized: "同步已停用"))
+                statusLine(label: String(localized: "狀態"), value: statusText(current))
                 statusLine(label: String(localized: "參與者"), value: TravelShareUIText.participantCountValueText(status.participantCount))
                 statusLine(label: String(localized: "最後同步"), value: TravelShareUIText.lastSyncValueText(status.lastSyncAt))
                 if status.pendingUploadCount + status.pendingDownloadCount > 0 {
@@ -152,6 +184,8 @@ struct TravelShareDetailView: View {
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        // VoiceOver 把「狀態」「第 1／7 張」唸成一個元素。
+        .accessibilityElement(children: .combine)
     }
 
     private func roleIcon(_ role: TravelShareRole) -> String {
@@ -219,6 +253,9 @@ struct TravelShareDetailView: View {
                             .padding(.vertical, 4)
                             .background(Capsule().fill(parentStyle == .classic ? Color.clear : theme.red))
                             .overlay(Capsule().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
+                            // 視覺膠囊留在 Text；命中區撐到 HIG 44pt。
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text("移除這位參與者"))
@@ -286,8 +323,17 @@ struct TravelShareDetailView: View {
         isLoadingParticipants = false
     }
 
+    /// 說明卡還沒確認 → 先呈現說明卡（「開始共享」才啟動引擎）；確認過 → 手動跑一輪。
     private func resync() {
         guard !isSyncing else { return }
+        if !introShown {
+            let container = modelContext.container
+            Task {
+                let stats = await TravelShareIntro.localPhotoStats(container: container)
+                introStats = (count: stats.count, megabytes: TravelShareUIText.megabytes(fromBytes: stats.bytes))
+            }
+            return
+        }
         isSyncing = true
         Task {
             await TravelShareEngine.shared.syncNow(reason: .manual)

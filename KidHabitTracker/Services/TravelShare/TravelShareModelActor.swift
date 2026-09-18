@@ -11,7 +11,8 @@ import SwiftData
 // * imageData 只在這個 actor 讀寫（主 context 永遠不碰）。
 // * 套用遠端變更**不 bump updatedAt**（它是 LWW 時鐘：bump 會造成假衝突與回推）。
 // * 下載 asset 只改 imageData／imageFetchedAt，同樣不動 updatedAt；縮圖快取 key
-//   帶 updatedAt，所以引擎拿回傳的 key 清掉「讀不到」標記讓 UI 重做縮圖。
+//   帶 updatedAt＋imageFetchedAt，下載完成 key 自然換新（UI 的 .task(id:) 重跑），
+//   引擎另外把舊 key（metadata-only 時期的「讀不到」標記）清掉。
 
 @ModelActor
 actor TravelShareModelActor {
@@ -19,6 +20,9 @@ actor TravelShareModelActor {
     struct ApplyResult: Sendable, Equatable {
         var upsertedIDs: [String] = []
         var deletedIDs: [String] = []
+        /// 真的從本機刪掉的旅行／地點／照片 UUID（含 cascade）——引擎發佈到
+        /// TravelShareStatus.remoteDeletedIDs，開著的畫面據此停止碰失效 model。
+        var deletedUUIDs: [UUID] = []
         /// 被刪照片（含 cascade）的縮圖快取 key，引擎在背景清。
         var evictedThumbnailKeys: [String] = []
         /// plan.assetDownloads 裡套用後本機真的存在的照片。
@@ -28,30 +32,54 @@ actor TravelShareModelActor {
     // MARK: 快照
 
     /// 本機全部旅行／地點／照片的 DTO（不含 asset）。孤兒地點／照片略過。
-    /// 1.16 PR2 之前建的照片沒有 imageFetchedAt：這裡讀一次 blob 補上（=createdAt，
-    /// 不 bump updatedAt），之後 `hasImage` 就不必再碰 imageData。
+    /// 1.16 PR2 之前建的照片沒有 imageFetchedAt：先分批補上（見 backfillImageFetchedAt），
+    /// 之後 `hasImage` 就不必再碰 imageData。
     func snapshot(familyCode: String) throws -> TravelShareLocalSnapshot {
+        try backfillImageFetchedAt()
         let trips = try modelContext.fetch(FetchDescriptor<TravelTrip>())
         let places = try modelContext.fetch(FetchDescriptor<TravelPlace>())
         let photos = try modelContext.fetch(FetchDescriptor<TravelPhoto>())
-        var backfilled = false
-        for photo in photos where photo.imageFetchedAt == nil && photo.imageData != nil {
-            photo.imageFetchedAt = photo.createdAt
-            backfilled = true
-        }
-        if backfilled {
-            do {
-                try modelContext.save()
-            } catch {
-                modelContext.rollback()
-                throw error
-            }
-        }
         return TravelShareLocalSnapshot(
             trips: trips.map { TravelShareCodec.dto(from: $0, familyCode: familyCode) },
             places: places.compactMap { TravelShareCodec.dto(from: $0) },
             photos: photos.compactMap { TravelShareCodec.dto(from: $0, assetFileURL: nil) }
         )
+    }
+
+    /// 每批 25 張、用**臨時** ModelContext：讀過的 externalStorage blob 隨 context 一起
+    /// 釋放，不會在這個長壽 actor context 裡堆成整本相簿（規格效能項：40 張 blob 不得
+    /// 同時在記憶體）。metadata-only 的照片（imageData nil）留 nil，不會每輪重讀。
+    private func backfillImageFetchedAt() throws {
+        let batchSize = 25
+        var offset = 0
+        while true {
+            let context = ModelContext(modelContainer)
+            context.autosaveEnabled = false
+            var descriptor = FetchDescriptor<TravelPhoto>(
+                predicate: #Predicate { $0.imageFetchedAt == nil },
+                sortBy: [SortDescriptor(\TravelPhoto.createdAt), SortDescriptor(\TravelPhoto.sortOrder)]
+            )
+            descriptor.fetchOffset = offset
+            descriptor.fetchLimit = batchSize
+            let batch = try context.fetch(descriptor)
+            if batch.isEmpty { break }
+            var changed = 0
+            for photo in batch where photo.imageData != nil {
+                photo.imageFetchedAt = photo.createdAt
+                changed += 1
+            }
+            if changed > 0 {
+                do {
+                    try context.save()
+                } catch {
+                    context.rollback()
+                    throw error
+                }
+            }
+            // 補上的離開了 predicate 結果；沒補的（真的沒 bytes）留在前面，offset 跳過它們。
+            offset += batch.count - changed
+            if batch.count < batchSize { break }
+        }
     }
 
     // MARK: 套用 pull 計畫
@@ -74,11 +102,15 @@ actor TravelShareModelActor {
                 continue
             }
             if let trip = try fetchTrip(uuid) {
-                keys += (trip.places ?? []).flatMap { $0.photos ?? [] }.map(Self.thumbnailKey)
+                let places = trip.places ?? []
+                let photos = places.flatMap { $0.photos ?? [] }
+                keys += photos.map(Self.thumbnailKey)
+                result.deletedUUIDs += [trip.id] + places.map(\.id) + photos.map(\.id)
                 victims.append(trip)
             } else if let place = try fetchPlace(uuid) {
                 let photos = place.photos ?? []
                 keys += photos.map(Self.thumbnailKey)
+                result.deletedUUIDs += [place.id] + photos.map(\.id)
                 if let trip = place.trip {
                     affectedTrips[trip.id] = trip
                     victimPlaceIDsByTrip[trip.id, default: []].insert(place.id)
@@ -87,6 +119,7 @@ actor TravelShareModelActor {
                 victims.append(place)
             } else if let photo = try fetchPhoto(uuid) {
                 keys.append(Self.thumbnailKey(photo))
+                result.deletedUUIDs.append(photo.id)
                 if let trip = photo.place?.trip {
                     affectedTrips[trip.id] = trip
                     victimPhotoIDsByTrip[trip.id, default: []].insert(photo.id)
@@ -205,36 +238,48 @@ actor TravelShareModelActor {
     // MARK: asset
 
     /// push 用：把 imageData 落成暫存檔給 CKAsset。沒有 imageData → nil（只推 metadata）。
+    /// 用臨時 context 讀 blob：讀完隨 context 釋放，長壽的 actor context 不留 0.5 MB 的 Data。
     func stageAsset(photoID: String, directory: URL) throws -> URL? {
-        guard let uuid = UUID(uuidString: photoID),
-              let photo = try fetchPhoto(uuid),
+        guard let uuid = UUID(uuidString: photoID) else { return nil }
+        let context = ModelContext(modelContainer)
+        context.autosaveEnabled = false
+        var descriptor = FetchDescriptor<TravelPhoto>(predicate: #Predicate { $0.id == uuid })
+        descriptor.fetchLimit = 1
+        guard let photo = try context.fetch(descriptor).first,
               let data = photo.imageData, !data.isEmpty else { return nil }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("upload-\(photoID).jpg")
         try data.write(to: url, options: .atomic)
         if photo.imageFetchedAt == nil {
             photo.imageFetchedAt = photo.createdAt
-            try modelContext.save()
+            try context.save()
         }
         return url
     }
 
     /// pull 用：下載完的檔案寫回 imageData、記 imageFetchedAt（不 bump updatedAt）。
-    /// 回傳縮圖快取 key（引擎清掉「讀不到」標記）；照片已不在 → nil。用完刪檔。
+    /// 回傳下載**前**的縮圖快取 key（metadata-only 時期可能留下「讀不到」標記，引擎清掉）；
+    /// 照片已不在 → nil。用完刪檔。寫 blob 走臨時 context（同 stageAsset）。
     func applyDownloadedAsset(photoID: String, fileURL: URL) throws -> String? {
         defer { try? FileManager.default.removeItem(at: fileURL) }
-        guard let uuid = UUID(uuidString: photoID), let photo = try fetchPhoto(uuid) else { return nil }
+        guard let uuid = UUID(uuidString: photoID) else { return nil }
+        let context = ModelContext(modelContainer)
+        context.autosaveEnabled = false
+        var descriptor = FetchDescriptor<TravelPhoto>(predicate: #Predicate { $0.id == uuid })
+        descriptor.fetchLimit = 1
+        guard let photo = try context.fetch(descriptor).first else { return nil }
         let data = try Data(contentsOf: fileURL)
         guard !data.isEmpty else { return nil }
+        let previousKey = Self.thumbnailKey(photo)
         photo.imageData = data
         photo.imageFetchedAt = Date()
         do {
-            try modelContext.save()
+            try context.save()
         } catch {
-            modelContext.rollback()
+            context.rollback()
             throw error
         }
-        return Self.thumbnailKey(photo)
+        return previousKey
     }
 
     // MARK: fetch helper
@@ -258,6 +303,6 @@ actor TravelShareModelActor {
     }
 
     private static func thumbnailKey(_ photo: TravelPhoto) -> String {
-        TravelThumbnailCache.key(id: photo.id, updatedAt: photo.updatedAt)
+        TravelThumbnailCache.key(id: photo.id, updatedAt: photo.updatedAt, imageFetchedAt: photo.imageFetchedAt)
     }
 }

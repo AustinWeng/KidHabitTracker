@@ -418,8 +418,21 @@ struct ContentView: View {
                 let container = modelContext.container
                 Task {
                     await TravelShareEngine.shared.configure(container: container)
-                }
-                Task {
+                    #if DEBUG
+                    // PR3 之前：`-seedTravelShareSchema` 在 Development 寫齊三種 record type
+                    // 的全部欄位再刪 zone（真機＋登入 iCloud＋容器已 provision 才有作用）。
+                    if ProcessInfo.processInfo.arguments.contains("-seedTravelShareSchema") {
+                        do {
+                            let count = try await TravelShareEngine.shared.seedDevelopmentSchema()
+                            print("[TravelShare] schema seed wrote \(count) record types")
+                        } catch {
+                            print("[TravelShare] schema seed failed: \(error)")
+                        }
+                    }
+                    #endif
+                    // 冷啟動：configure 之後才 poke（同一個 Task，不會 poke 先到、container
+                    // 還是 nil）。家庭快照的 sync() 仍是 fire-and-forget——引擎的 ensureRole
+                    // 在 Family 沒有 claim 時會自己 await 一輪家庭同步再決定要不要選舉。
                     let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
                     guard !code.isEmpty else { return }
                     if await CloudKitSyncService.shared.isRemotelyDeleted(code: code) {
@@ -483,11 +496,26 @@ struct ContentView: View {
             print("[RemoteDelete] modelContext.save failed: \(error)")
             return
         }
+        let wipedCode = familyCode
         familyCode = ""
         UserDefaults.standard.removeObject(forKey: "familyCode")
         NotificationService.cancelAllNotifications()
         // 1.15：縮圖與地圖快照也跟資料一起清（隱私）。
         TravelLocalCaches.removeAll()
+        // 1.16 旅行共享：比照 SettingsView.deleteLocalData——若這台在 tombstone 前已自行
+        // 選成 owner，把自己私有庫的 zone 刪掉。本機資料已經清了，不能像設定頁那樣阻止
+        // 並讓人重試，所以失敗時引擎把 zoneID 記進待清單（deferOnFailure），下次回前景
+        // 由 TravelShareEngine.retryPendingZoneWipes 重試；state 檔與 asset 暫存作廢；
+        // 說明卡旗標重置，下一個家庭再看一次。
+        TravelShareIntro.hasShown = false
+        Task {
+            do {
+                try await TravelShareEngine.shared.wipeSharedZoneIfOwner(familyCode: wipedCode, deferOnFailure: true)
+            } catch {
+                print("[RemoteDelete] travel share zone wipe failed, queued for retry: \(error)")
+            }
+            await TravelShareEngine.shared.resetState()
+        }
         appState.logout()
         showRemoteDeletedAlert = true
     }

@@ -22,6 +22,9 @@ struct TravelPlaceCardView: View {
     @State private var quote = ""
     /// 一句話回憶只從 model 讀一次（@State 跨父層重繪保留，不會被重設）。
     @State private var hasLoadedQuote = false
+    /// 開卡時載入的那一份：saveIfNeeded 只在「使用者真的改過」（≠ loadedQuote）才寫回，
+    /// 不拿舊值去比 model 現值——卡開著時 model 可能被另一位家長的 pull 更新。
+    @State private var loadedQuote = ""
     @State private var showAddFirstAlert = false
     @State private var newFirstTag = ""
     @State private var pickerItem: PhotosPickerItem?
@@ -75,14 +78,29 @@ struct TravelPlaceCardView: View {
     }
 
     var body: some View {
-        if isGone {
-            Color.clear
-                .background { DoodlePaperBackground() }
-                .presentationDetents([.large])
-        } else {
-            content
+        Group {
+            if isGone {
+                Color.clear
+                    .background { DoodlePaperBackground() }
+                    .presentationDetents([.large])
+            } else {
+                content
+            }
+        }
+        // 1.16：另一位家長刪了這個地點／整趟旅行，引擎在背景 ModelActor 套用後主 context
+        // 的 place 失效但 isDeleted 不會變 true——用引擎發佈的 id 把畫面關掉。
+        .onChange(of: TravelShareStatus.shared.remoteDeletedIDs) { _, deleted in
+            guard !isDeleted else { return }
+            if deleted.contains(placeID) || tripID.map({ deleted.contains($0) }) == true {
+                isDeleted = true
+                dismiss()
+            }
         }
     }
+
+    /// 開卡時記下的 id（值拷貝，之後不再碰 place 也能比對）。
+    private var placeID: UUID { place.id }
+    private var tripID: UUID? { isGone ? nil : place.trip?.id }
 
     private var content: some View {
         ZStack {
@@ -327,7 +345,7 @@ struct TravelPlaceCardView: View {
                     Button {
                         fullScreenPhoto = photo
                     } label: {
-                        TravelPhotoThumbnail(photoID: photo.id, updatedAt: photo.updatedAt)
+                        TravelPhotoThumbnail(photoID: photo.id, updatedAt: photo.updatedAt, imageFetchedAt: photo.imageFetchedAt)
                             .aspectRatio(1, contentMode: .fit)
                             .clipShape(shape)
                             .overlay(shape.stroke(ink, lineWidth: isClassic ? 0 : 2.5))
@@ -454,6 +472,7 @@ struct TravelPlaceCardView: View {
     }
 
     private func commitFirstTags(_ tags: [String]) {
+        guard TravelPhotoRemoval.placeExists(placeID, in: modelContext) else { return }
         let before = place.firstTags
         place.setFirstTags(tags)
         guard place.firstTags != before else { return }
@@ -473,16 +492,23 @@ struct TravelPlaceCardView: View {
         guard !hasLoadedQuote, !isGone else { return }
         hasLoadedQuote = true
         quote = place.quote
+        loadedQuote = place.quote
     }
 
-    /// 一句話回憶：只在這裡寫回 model（trim 後真的變了才 bump updatedAt）。
+    /// 一句話回憶：只在這裡寫回 model（使用者真的改過——與開卡時載入的 loadedQuote
+    /// 不同——才寫回並 bump updatedAt；沒改而 model 已被遠端更新就留遠端的）。
+    /// 寫之前先用 id 重抓一次：地點可能已被另一位家長刪掉（主 context 物件失效）。
     private func saveIfNeeded() {
         guard hasLoadedQuote, !isGone else { return }
         let trimmed = quote.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed != place.quote {
-            place.quote = trimmed
-            place.updatedAt = Date()
-            place.trip?.updatedAt = Date()
+        if trimmed != loadedQuote {
+            guard TravelPhotoRemoval.placeExists(placeID, in: modelContext) else { return }
+            if trimmed != place.quote {
+                place.quote = trimmed
+                place.updatedAt = Date()
+                place.trip?.updatedAt = Date()
+            }
+            loadedQuote = trimmed
         }
         guard modelContext.hasChanges else { return }
         do {
@@ -545,7 +571,7 @@ struct TravelPlaceCardView: View {
             // 兩次 await 期間地點可能已經不在了（本機刪地點鈕雖已停用，iCloud 鏡射
             // 仍可能刪掉）：不對已刪的 place 建關係、寫欄位——iOS 18+ 會踩到
             // SwiftData「backing data could no longer be found」，最好也是留孤兒照片。
-            guard !isGone else { return }
+            guard !isGone, TravelPhotoRemoval.placeExists(placeID, in: modelContext) else { return }
             let photo = TravelPhoto(
                 place: place,
                 imageData: compressed,

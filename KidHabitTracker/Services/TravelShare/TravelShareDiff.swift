@@ -43,6 +43,9 @@ struct TravelSharePullPlan: Sendable, Equatable {
     var ignoredNewerSchema: [String] = []
     /// 要下載 asset 的照片 id（記錄有 image、本機尚未下載）。
     var assetDownloads: [String] = []
+    /// 遠端與本機 updatedAt 相等（容差內）的記錄 id：兩邊已同步，引擎直接 markPushed，
+    /// 不套用也不回推（重裝／換 zone／state 檔損毀後不會把整本相簿再傳一次）。
+    var inSync: [TravelShareRecordDTO] = []
 
     var isEmpty: Bool {
         upserts.isEmpty && deletes.isEmpty && assetDownloads.isEmpty
@@ -57,6 +60,8 @@ enum TravelShareConflictVerdict: Sendable, Equatable {
     case overwriteServer
     /// server 由更新的 App 寫出 → 不動兩邊。
     case ignoreNewerSchema
+    /// updatedAt 容差內相等（沒有 change tag 的重推撞到自己的舊版）→ 只對齊 stamp、不覆寫。
+    case alreadyInSync
 }
 
 enum TravelShareDiff {
@@ -76,6 +81,11 @@ enum TravelShareDiff {
         var localIDs = Set<String>()
         for record in local.all {
             localIDs.insert(record.id)
+            // 從雲端拉下來、asset 還沒下載完的照片（本機沒有 bytes、雲端有）：先不推，
+            // 否則會把 hasImage=false 推上去、之後新加入的裝置永遠不下載這張。
+            if case .photo(let photo) = record, !photo.hasImage, state.pushedStamps[record.id] != nil {
+                continue
+            }
             if let stamp = state.pushedStamps[record.id] {
                 if isNewer(record.updatedAt, than: stamp) {
                     plan.upserts.append(record)
@@ -130,8 +140,12 @@ enum TravelShareDiff {
                 }
                 if !localHasImage { plan.assetDownloads.append(record.id) }
             }
-            // 4. upsert：本機沒有 → 套用；有 → 遠端明顯較新才套用（相等留本機）。
+            // 4. upsert：本機沒有 → 套用；有 → 遠端明顯較新才套用（相等＝已同步，
+            //    記進 inSync；本機較新 → 留本機，push 時衝突仲裁）。
             if let existing = localByID[record.id], !isNewer(record.updatedAt, than: existing.updatedAt) {
+                if !isNewer(existing.updatedAt, than: record.updatedAt) {
+                    plan.inSync.append(record)
+                }
                 continue
             }
             switch record {
@@ -145,6 +159,25 @@ enum TravelShareDiff {
         return plan
     }
 
+    /// nil token 全量抓完後：state 記得推過（pushedStamps）、完整清單裡卻沒有的 id
+    /// ＝這段期間被遠端刪掉（伺服器不會回放 token 失效前的刪除）。只在 token 為 nil
+    /// 且 moreComing=false 抓完時呼叫；沒 stamp 的本機新記錄不在此列（它們該推上去）。
+    static func fullFetchDeletions(state: TravelShareState, remote records: [TravelShareRecordDTO]) -> [TravelShareDeletion] {
+        let remoteIDs = Set(records.map(\.id))
+        return state.pushedStamps.keys
+            .filter { !remoteIDs.contains($0) }
+            .sorted()
+            .map { TravelShareDeletion(id: $0, recordType: state.recordTypes[$0] ?? "") }
+    }
+
+    /// 待上傳「張數」＝照片記錄數（UI 顯示「第 k／n 張」，旅行／地點不算張）。
+    static func photoCount(_ records: [TravelShareRecordDTO]) -> Int {
+        records.reduce(0) { count, record in
+            if case .photo = record { return count + 1 }
+            return count
+        }
+    }
+
     // MARK: 衝突仲裁
 
     static func arbitrate(
@@ -153,7 +186,9 @@ enum TravelShareDiff {
         schemaVersion: Int = TravelShareSchema.version
     ) -> TravelShareConflictVerdict {
         if server.schemaVersion > schemaVersion { return .ignoreNewerSchema }
-        return isNewer(server.updatedAt, than: local.updatedAt) ? .applyServer : .overwriteServer
+        if isNewer(server.updatedAt, than: local.updatedAt) { return .applyServer }
+        if isNewer(local.updatedAt, than: server.updatedAt) { return .overwriteServer }
+        return .alreadyInSync
     }
 
     // MARK: 分批

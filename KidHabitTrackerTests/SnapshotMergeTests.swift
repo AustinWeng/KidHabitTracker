@@ -707,6 +707,42 @@ final class SnapshotMergeTests: XCTestCase {
         XCTAssertFalse(res3.hasLocalOnlyContent)
     }
 
+    /// 1.16 決策 (b)：檔案匯入在 merge 前剝掉四個 travelShare 欄位——匯出檔帶著別人家
+    /// 的 URL／較高的 generation 也不能改變本機 Family 的共享狀態。
+    func testFileImportStrippedSnapshotNeverTouchesLocalTravelShareClaim() throws {
+        let foreign = shareSnap(url: "https://www.icloud.com/share/STRANGER", at: t0, gen: 9, owner: "_stranger")
+        let stripped = foreign.strippingTravelShare()
+        XCTAssertNil(stripped.travelShareURL)
+        XCTAssertNil(stripped.travelShareUpdatedAt)
+        XCTAssertNil(stripped.travelShareGeneration)
+        XCTAssertNil(stripped.travelOwnerRecordName)
+        XCTAssertEqual(stripped.familyName, foreign.familyName, "其他欄位原樣保留")
+
+        // 本機還沒建過共享：匯入後仍然全 nil（不會去 accept 陌生人的 share）
+        let res = SnapshotMergeService.merge(local: makeSnap(), remote: stripped)
+        XCTAssertNil(res.merged.travelShareURL)
+        XCTAssertNil(res.merged.travelShareGeneration)
+        XCTAssertNil(res.merged.travelOwnerRecordName)
+
+        // 本機已是 owner（generation 1）：匯入 generation 9 的檔也搶不走
+        let mine = shareSnap(url: "https://www.icloud.com/share/MINE", at: t1, gen: 1, owner: "_me")
+        let res2 = SnapshotMergeService.merge(local: mine, remote: stripped)
+        XCTAssertEqual(res2.merged.travelShareURL, "https://www.icloud.com/share/MINE")
+        XCTAssertEqual(res2.merged.travelShareGeneration, 1)
+        XCTAssertEqual(res2.merged.travelOwnerRecordName, "_me")
+        XCTAssertEqual(res2.merged.travelShareUpdatedAt, t1)
+
+        // 對照：沒剝的話（加入代碼路徑）generation 9 會贏——證明剝欄位是必要的
+        let res3 = SnapshotMergeService.merge(local: mine, remote: foreign)
+        XCTAssertEqual(res3.merged.travelShareURL, "https://www.icloud.com/share/STRANGER")
+
+        // 剝過的快照經 JSON 往返仍不帶這四個 key
+        let data = try JSONEncoder.snapshotEncoder.encode(stripped)
+        let json = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertFalse(json.contains("\"travelShareURL\""))
+        XCTAssertFalse(json.contains("\"travelOwnerRecordName\""))
+    }
+
     func testTravelShareSameGenerationEarlierUpdatedAtWins() {
         // 同 generation：較早建好的贏。本機較早 → 本機贏並推回；遠端較早 → 遠端贏。
         let early = shareSnap(url: "https://www.icloud.com/share/EARLY", at: t0, gen: 1, owner: "_early")

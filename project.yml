@@ -32,6 +32,11 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CURRENT_PROJECT_VERSION: "2"
         MARKETING_VERSION: "1.15.0"
+        # 1.16 旅行共享：travel 容器（iCloud.com.austinweng.KidHabitTracker.travel）尚未
+        # 建立、entitlements 也還沒列。PR3 加 entitlement 時在這裡加
+        #   SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TRAVEL_SHARE_CONTAINER_READY"
+        # ——在那之前引擎不建 CKContainer（TravelShareEnvironment.isContainerProvisioned），
+        # 功能顯示為停用，不會每次回前景都拿 badContainer／missingEntitlement 當錯誤列。
     info:
       path: KidHabitTracker/Info.plist
       properties:

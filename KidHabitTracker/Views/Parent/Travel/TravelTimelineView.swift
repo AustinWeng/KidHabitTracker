@@ -54,6 +54,7 @@ private struct TravelTripCard: View {
     private struct CoverRef: Equatable {
         let id: UUID
         let updatedAt: Date
+        let imageFetchedAt: Date?
     }
 
     /// coverPhotoId（存檔時就寫好）或 trip 改過 → 重新解析封面。
@@ -68,7 +69,7 @@ private struct TravelTripCard: View {
             var byID = FetchDescriptor<TravelPhoto>(predicate: #Predicate { $0.id == coverID })
             byID.fetchLimit = 1
             if let photo = try? modelContext.fetch(byID).first {
-                return CoverRef(id: photo.id, updatedAt: photo.updatedAt)
+                return CoverRef(id: photo.id, updatedAt: photo.updatedAt, imageFetchedAt: photo.imageFetchedAt)
             }
         }
         let tripID = trip.id
@@ -78,7 +79,7 @@ private struct TravelTripCard: View {
         )
         fallback.fetchLimit = 1
         guard let photo = try? modelContext.fetch(fallback).first else { return nil }
-        return CoverRef(id: photo.id, updatedAt: photo.updatedAt)
+        return CoverRef(id: photo.id, updatedAt: photo.updatedAt, imageFetchedAt: photo.imageFetchedAt)
     }
 
     var body: some View {
@@ -128,6 +129,7 @@ private struct TravelTripCard: View {
         return TravelPhotoThumbnail(
             photoID: cover?.id,
             updatedAt: cover?.updatedAt,
+            imageFetchedAt: cover?.imageFetchedAt,
             placeholder: theme.creamDeep
         )
         .frame(height: 100)

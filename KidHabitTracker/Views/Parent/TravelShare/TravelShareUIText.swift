@@ -40,6 +40,16 @@ enum TravelShareUIText {
         String(localized: "\(count) 位")
     }
 
+    /// 說明卡尚未確認時的狀態文案（設定頁「共享狀態」列副標、詳情頁狀態行）。
+    static var waitingForIntroText: String {
+        String(localized: "等待你確認共享說明")
+    }
+
+    /// 行動網路政策擋下照片上傳／下載（idle 且 isWaitingForWiFi）。
+    static var waitingForWiFiText: String {
+        String(localized: "等待 Wi-Fi 再繼續傳照片")
+    }
+
     /// 階段的一句話（狀態列、詳情頁）。syncing 有可數的進度時回「第 k／n 張」
     /// （不用百分比——產品鐵則），沒有就「同步中…」。
     /// - Parameter progressCounter: 由呼叫端維護的「第 k／n 張」計數（見
@@ -145,12 +155,14 @@ struct TravelShareProgressCounter: Equatable {
 
 /// 「旅行回憶會存在建立共享那位家長的 iCloud…」說明卡只出現一次；
 /// 換家庭代碼／刪除所有資料後重置，下一個家庭再看一次（規格三 5）。
+/// key 與旗標本體在 Services 層的 TravelShareSettings（引擎也要讀它守門），
+/// 這裡只是 Views 層的門面。
 enum TravelShareIntro {
-    static let shownKey = "travelShareIntroShown"
+    static var shownKey: String { TravelShareSettings.introShownKey }
 
     static var hasShown: Bool {
-        get { UserDefaults.standard.bool(forKey: shownKey) }
-        set { UserDefaults.standard.set(newValue, forKey: shownKey) }
+        get { TravelShareSettings.hasConfirmedIntro }
+        set { TravelShareSettings.hasConfirmedIntro = newValue }
     }
 
     /// 本機旅行照片的張數與總位元組（「首次啟用會上傳 N 張照片（約 X MB）」）。
@@ -208,6 +220,11 @@ enum TravelShareScreenshotHook {
     static func applyIfRequested() {
         guard let mode = requestedMode else { return }
         let status = TravelShareStatus.shared
+        // 撥狀態的三種模式都代表「已啟用中」：順手把說明卡旗標設為已確認，不然全新安裝下
+        // 設定頁「共享狀態」列與詳情頁會依決策 (a) 顯示「等待你確認共享說明」。
+        if ["waiting", "syncing", "error"].contains(mode) {
+            TravelShareSettings.hasConfirmedIntro = true
+        }
         switch mode {
         case "waiting":
             status.role = .participant

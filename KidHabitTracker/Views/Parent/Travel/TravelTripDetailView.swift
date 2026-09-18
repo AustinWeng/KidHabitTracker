@@ -41,14 +41,26 @@ struct TravelTripDetailView: View {
     }
 
     var body: some View {
-        if isDeleted {
-            Color.clear
-                .background { DoodlePaperBackground() }
-                .navigationBarBackButtonHidden(true)
-        } else {
-            content
+        Group {
+            if isDeleted {
+                Color.clear
+                    .background { DoodlePaperBackground() }
+                    .navigationBarBackButtonHidden(true)
+            } else {
+                content
+            }
+        }
+        // 1.16：另一位家長刪了這趟旅行，引擎在背景 ModelActor 套用後主 context 的 trip
+        // 失效但 isDeleted 不會變 true——用引擎發佈的 id 把畫面關掉。
+        .onChange(of: TravelShareStatus.shared.remoteDeletedIDs) { _, deleted in
+            guard !isDeleted, deleted.contains(tripID) else { return }
+            isDeleted = true
+            dismiss()
         }
     }
+
+    /// 進頁時記下的 id（值拷貝，之後不再碰 trip 也能比對）。
+    private var tripID: UUID { trip.id }
 
     private var content: some View {
         List {
@@ -352,6 +364,11 @@ struct TravelTripDetailView: View {
 
     private func deleteTrip() {
         isDeleted = true
+        // 已被另一位家長刪掉（主 context 物件失效）→ 不再 delete，直接關頁。
+        guard TravelPhotoRemoval.tripExists(tripID, in: modelContext) else {
+            dismiss()
+            return
+        }
         modelContext.delete(trip)
         try? modelContext.save()
         // 1.16：刪旅行 → 家庭共享引擎排一輪（push 端 stamps 有、本機沒有 → 雲端刪）。
@@ -401,7 +418,7 @@ private struct TravelPlaceRow: View {
                 HStack(spacing: 8) {
                     ForEach(photos, id: \.id) { photo in
                         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        TravelPhotoThumbnail(photoID: photo.id, updatedAt: photo.updatedAt)
+                        TravelPhotoThumbnail(photoID: photo.id, updatedAt: photo.updatedAt, imageFetchedAt: photo.imageFetchedAt)
                             .frame(width: 56, height: 56)
                             .clipShape(shape)
                             .overlay(shape.stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))

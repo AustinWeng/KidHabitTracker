@@ -173,12 +173,72 @@ enum TravelShareCodec {
 
     // MARK: encode（DTO → CKRecord）
 
-    /// 新建 CKRecord（沒有 server change tag）。gateway 第一次存用它；衝突後
-    /// 「以本機覆寫」走 `apply(_:onto:)` 把欄位套到 server 版本上。
-    static func encode(_ dto: TravelShareRecordDTO, zoneID: CKRecordZone.ID) -> CKRecord {
-        let record = CKRecord(recordType: dto.recordType, recordID: recordID(dto.id, zoneID: zoneID))
+    /// DTO → CKRecord。`systemFields`（上次 save／pull 存下的 `encodeSystemFields`）
+    /// 有給就以它起頭：記錄帶 server change tag，`.ifServerRecordUnchanged` 才真的
+    /// 只在他人改過時衝突；沒有（第一次推）就新建。systemFields 解不開、或
+    /// recordID／type 對不上（換 zone 後殘留）→ 退回新建。
+    static func encode(_ dto: TravelShareRecordDTO, zoneID: CKRecordZone.ID, systemFields: Data? = nil) -> CKRecord {
+        let id = recordID(dto.id, zoneID: zoneID)
+        let record: CKRecord
+        if let systemFields, let restored = restoreRecord(from: systemFields),
+           restored.recordID == id, restored.recordType == dto.recordType {
+            record = restored
+        } else {
+            record = CKRecord(recordType: dto.recordType, recordID: id)
+        }
         apply(dto, onto: record)
         return record
+    }
+
+    /// `CKRecord.encodeSystemFields` → Data（state 檔存 change tag 用）。
+    static func systemFieldsData(of record: CKRecord) -> Data {
+        let archiver = NSKeyedArchiver(requiringSecureCoding: true)
+        record.encodeSystemFields(with: archiver)
+        archiver.finishEncoding()
+        return archiver.encodedData
+    }
+
+    /// systemFields Data → 只帶 metadata 的 CKRecord（欄位值全空）。
+    static func restoreRecord(from data: Data) -> CKRecord? {
+        guard let unarchiver = try? NSKeyedUnarchiver(forReadingFrom: data) else { return nil }
+        unarchiver.requiresSecureCoding = true
+        let record = CKRecord(coder: unarchiver)
+        unarchiver.finishDecoding()
+        return record
+    }
+
+    /// 該型別有 encryptedValues 欄位、記錄卻一個加密 key 都沒有：伺服器可能忽略
+    /// 了 desiredKeys 裡的加密欄位（Apple 文件沒明說有效）。gateway 對這種記錄
+    /// 不設 desiredKeys 重抓一次，避免用空標題／空回憶蓋掉本機。
+    static func isMissingEncryptedPayload(_ record: CKRecord) -> Bool {
+        guard let keys = encryptedKeys[record.recordType], !keys.isEmpty else { return false }
+        return record.encryptedValues.allKeys().isEmpty
+    }
+
+    // MARK: Development schema 種子（PR3 之前）
+
+    /// 三種 record type 各一筆、**所有欄位非 nil**（含 CKAsset 與全部 encryptedValues）
+    /// 的記錄：Development 環境存一次再刪，讓 Deploy to Production 帶齊欄位表
+    /// （Production 只會有 Development 裡「曾被寫過」的欄位）。純函數，離線可驗。
+    static func schemaSeedRecords(zoneID: CKRecordZone.ID, assetFileURL: URL) -> [CKRecord] {
+        let now = Date()
+        let trip = TravelTripDTO(
+            id: "schema-seed-trip", familyCode: "SCHEMASEED", title: "schema seed", startDate: now, endDate: now,
+            note: "schema seed", participantIds: UUID().uuidString, coverPhotoId: "schema-seed-photo",
+            createdAt: now, updatedAt: now, schemaVersion: TravelShareSchema.version
+        )
+        let place = TravelPlaceDTO(
+            id: "schema-seed-place", tripId: trip.id, name: "schema seed", countryCode: "JP", adminArea: "seed",
+            locality: "seed", latitude: 1, longitude: 2, hasCoordinate: true, visitedAt: now, sortOrder: 0,
+            geocodeStatus: TravelGeocodeStatus.done.rawValue, firstTags: "seed", quote: "seed",
+            createdAt: now, updatedAt: now, schemaVersion: TravelShareSchema.version
+        )
+        let photo = TravelPhotoDTO(
+            id: "schema-seed-photo", placeId: place.id, hasImage: true, assetFileURL: assetFileURL,
+            takenAt: now, latitude: 1, longitude: 2, sortOrder: 0,
+            createdAt: now, updatedAt: now, schemaVersion: TravelShareSchema.version
+        )
+        return [encode(.trip(trip), zoneID: zoneID), encode(.place(place), zoneID: zoneID), encode(.photo(photo), zoneID: zoneID)]
     }
 
     /// 把 DTO 的全部欄位寫到既有 record（server 版本）上；型別不符時不動 record。

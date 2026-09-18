@@ -99,7 +99,8 @@ struct TravelPlacePin: View {
                     return
                 }
                 let loaded = await TravelThumbnailLoader.load(
-                    photoID: photo.id, updatedAt: photo.updatedAt, container: modelContext.container
+                    photoID: photo.id, updatedAt: photo.updatedAt, imageFetchedAt: photo.imageFetchedAt,
+                    container: modelContext.container
                 )
                 guard !Task.isCancelled else { return }
                 thumbnail = loaded

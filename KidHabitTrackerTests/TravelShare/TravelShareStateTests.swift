@@ -118,4 +118,67 @@ final class TravelShareStateTests: XCTestCase {
         XCTAssertTrue(state.recordTypes.isEmpty)
         XCTAssertFalse(state.haltedByQuota)
     }
+
+    // MARK: - 1.16 修正：change tag／被移除旗標／舊檔相容
+
+    func testSystemFieldsFollowRecordLifecycleAndZoneReset() {
+        var state = TravelShareState()
+        state.setSystemFields(["a": Data([1]), "b": Data([2])])
+        XCTAssertEqual(state.systemFields["a"], Data([1]))
+        state.markDeleted(id: "a")
+        XCTAssertNil(state.systemFields["a"], "刪掉的記錄 change tag 一起清")
+        XCTAssertEqual(state.systemFields["b"], Data([2]))
+        state.removedByOwner = true
+        state.ownerMissingStrikes = 1
+        state.resetForNewZone(role: .participant, zoneID: TravelShareZoneID(zoneName: "z", ownerName: "_o"), shareURL: "u")
+        XCTAssertTrue(state.systemFields.isEmpty, "換 zone 後舊 tag 全部作廢")
+        XCTAssertFalse(state.removedByOwner)
+        XCTAssertEqual(state.ownerMissingStrikes, 0)
+    }
+
+    func testNewFieldsRoundTripAndLegacyFileWithoutThemDecodes() throws {
+        var state = TravelShareState()
+        state.role = .participant
+        state.setSystemFields(["p": Data([9, 9])])
+        state.removedByOwner = true
+        state.ownerMissingStrikes = 2
+        try store.save(state, familyCode: "NEW")
+        let loaded = store.load(familyCode: "NEW")
+        XCTAssertEqual(loaded, state)
+        XCTAssertEqual(loaded.systemFields["p"], Data([9, 9]))
+        XCTAssertTrue(loaded.removedByOwner)
+        XCTAssertEqual(loaded.ownerMissingStrikes, 2)
+
+        // PR2 合併版寫出的檔（沒有新欄位）要能解，新欄位取預設。
+        let legacy = """
+        {"role":"owner","zoneID":{"zoneName":"TravelShare-X","ownerName":"__defaultOwner__"},
+         "pushedStamps":{"t":700000000.5},"recordTypes":{"t":"TravelTrip"},"pendingDeletes":{},
+         "pendingAssetDownloads":["ph"],"haltedByQuota":true}
+        """
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try legacy.data(using: .utf8)!.write(to: store.fileURL(familyCode: "OLD"))
+        let old = store.load(familyCode: "OLD")
+        XCTAssertEqual(old.role, .owner)
+        XCTAssertEqual(old.zoneID?.zoneName, "TravelShare-X")
+        XCTAssertEqual(old.pushedStamps["t"], Date(timeIntervalSinceReferenceDate: 700000000.5))
+        XCTAssertEqual(old.pendingAssetDownloads, ["ph"])
+        XCTAssertTrue(old.haltedByQuota)
+        XCTAssertTrue(old.systemFields.isEmpty)
+        XCTAssertFalse(old.removedByOwner)
+        XCTAssertEqual(old.ownerMissingStrikes, 0)
+    }
+
+    func testStaleUploadStagingIsRemovedButDownloadsAndStateFilesStay() throws {
+        try store.prepareAssetsDirectory()
+        let assets = store.assetsDirectory
+        try Data([1]).write(to: assets.appendingPathComponent("upload-abc.jpg"))
+        try Data([2]).write(to: assets.appendingPathComponent("def.jpg"))
+        try store.save(TravelShareState(), familyCode: "KEEP")
+        store.removeStaleUploadStaging()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: assets.appendingPathComponent("upload-abc.jpg").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: assets.appendingPathComponent("def.jpg").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.fileURL(familyCode: "KEEP").path))
+        let values = try assets.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, true, "暫存目錄排除備份")
+    }
 }

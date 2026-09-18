@@ -54,7 +54,10 @@
   1. 首次啟動把主 store 內的 Travel 列複製到 Travel store（SwiftData 看不到主 store 的舊列——要用 NSPersistentContainer 直開主 store 或 sqlite 讀）。
   2. 複製完**刪掉主 store 的舊列**（含 externalStorage 照片 blob），讓鏡射同步刪掉私有庫的 CD_TravelTrip／CD_TravelPlace／CD_TravelPhoto 紀錄。在這之前，1.15 升級裝置的「刪除所有資料」刪不到主 store 殘留的旅行列與照片 blob（TravelStore.deleteAllTravelData 只路由到 Travel store）——這是 1.15→1.16 升級後「刪除所有資料」承諾的實質退步，只影響 TestFlight 裝置；替代做法是升級腳本先「刪除所有資料」再裝 1.16。
   3. 跨 store 的刪除不保證原子（Core Data 逐 store commit）：極端情況「家庭沒了、旅行還在」目前接受並記錄（TravelStore.deleteAllTravelData 註解），搬遷 PR 順手評估要不要在 deleteLocalData 的 catch 補一次 Travel 清除重試。
-- PR 2：TravelShareEngine（actor）＋Codec（純函數，CKRecord 離線可測）＋state 檔＋錯誤對照表＋設定頁開關與診斷＋旅行頁狀態列＋三語。**要決定**：檔案匯入（SettingsView.applyImport）與加入代碼共用 mergeRemote，1.16 起會把匯入檔內的 travelShareURL／owner／generation 依仲裁合併進本機 Family——PR2 上線後「匯入別人家的 JSON」會讓本機去 accept 別家的 CKShare；信任模型（拿到代碼＝拿到全家資料）是否也涵蓋匯出檔？若否，匯入路徑在 merge 前把快照的 4 個 travelShare 欄位剝成 nil。
+- PR 2（**已完成**，2026-09-18）：TravelShareEngine（actor）＋Codec（純函數，CKRecord 離線可測）＋state 檔＋錯誤對照表＋設定頁開關與診斷＋旅行頁狀態列＋三語。合併後經三位審查員（引擎反駁式／UI 鐵則三語／資料完整性）45 條發現全部修正，全套 437 測試綠、Release 0 警告。已決定並落地：
+  - 匯出檔**不**視為家庭代碼等級的信任：檔案匯入（SettingsView.applyImport）在 merge 前把快照的 4 個 travelShare 欄位剝成 nil（`FamilySnapshotData.strippingTravelShare()`），加入代碼路徑不變。
+  - 引擎在首次說明卡確認前**不跑任何雲端動作**（含手動「重新同步」）：`TravelShareSettings.hasConfirmedIntro`／`isFeatureArmed`（主開關＋子開關＋說明卡三合一）；「啟用 iCloud 同步」主開關關掉時引擎同樣不碰雲端。
+  - 真機才會踩到的坑一併修掉：modify 的 partialFailure 逐筆處理＋存 change tag（編輯後不再永久衝突）；participant 只在 share 本身連續兩輪不存在才接手（accept 後 zone 延遲出現／被 owner 移除都不接手）；token 失效全量重抓會回放刪除；照片上傳受 Wi-Fi 政策；「刪除所有資料」用保留的家庭代碼刪 zone、失敗阻止本機刪除；遠端刪除（tombstone）時 owner zone 沒刪成 → 待清單（`TravelShareSettings.pendingZoneWipes`）回前景自動重試。
 - PR 3：Production schema（travel 容器：三個 record type 含 encrypted 欄位；主容器 CD_Family 新欄位）→ 兩台實機腳本 → TestFlight。
 
 ## 五、實機驗證腳本（兩支不同 Apple ID 的手機，摘自缺漏審查）
@@ -69,9 +72,10 @@ owner 選舉（同時首開只留一個 zone）／participant 自動接受／照
 
 ## 六、需要 Austin 的事
 
-1. Developer Portal 建 iCloud 容器 `iCloud.com.austinweng.KidHabitTracker.travel` 並掛到 App ID（或登入後由我用瀏覽器操作）。
+1. Developer Portal 建 iCloud 容器 `iCloud.com.austinweng.KidHabitTracker.travel` 並掛到 App ID（或登入後由我用瀏覽器操作；容器建立後不能刪，所以要 Austin 說一聲）。
 2. 決定 App Store 發布策略：建議 **1.15 只留 TestFlight，App Store 直接出 1.16（旅行回憶＋全家共享）**，避免公開使用者經歷一次資料搬遷；1.14 的 iOS 27 修正一起隨 1.16 出。
 3. 實機驗證時提供第二支不同 Apple ID 的手機（另一半的手機裝 TestFlight）。
+4. 主容器 `iCloud.com.austinweng.KidHabitTracker` 的 CD_Family 4 個新欄位已於 2026-09-18 18:36 由 iPhone 推上 development（CloudKit Console 核對：只改 CD_Family 6 欄＋10 索引，無其他型別）；**Deploy to Production 等 Austin 明說**。
 
 ## 七、明講的限制（寫進 What's New 與隱私文案）
 

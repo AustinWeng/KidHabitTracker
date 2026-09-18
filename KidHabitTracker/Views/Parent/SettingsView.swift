@@ -64,7 +64,7 @@ struct SettingsView: View {
     @State private var iCloudAvailable = false
     @State private var showDeleteAllConfirm = false
     @State private var saveError: String?
-    @AppStorage("iCloudSyncEnabled") private var iCloudSyncEnabled = true
+    @AppStorage(TravelShareSettings.iCloudSyncKey) private var iCloudSyncEnabled = true
     @State private var showICloudRestartAlert = false
     @State private var showExporter = false
     @State private var exportData: Data?
@@ -99,6 +99,8 @@ struct SettingsView: View {
     //（TravelShareSettings；缺值＝開／只 Wi-Fi），「共享狀態」列 push 詳情頁。
     @AppStorage(TravelShareSettings.enabledKey) private var travelShareEnabled = true
     @AppStorage(TravelShareSettings.allowsCellularKey) private var travelShareAllowsCellular = false
+    /// 說明卡旗標（決策 (a)）：確認前「共享狀態」列點下去先彈說明卡，不 push 詳情頁。
+    @AppStorage(TravelShareSettings.introShownKey) private var travelShareIntroShown = false
     @State private var showTravelShareDetail = false
     /// 刪除所有資料：owner 刪共享 zone 失敗的原因（阻止本機刪除並提示，比照私有 zone）。
     @State private var travelShareDeleteError: String?
@@ -327,6 +329,14 @@ struct SettingsView: View {
                     scrollProxy.scrollTo("settingsSync", anchor: .center)
                 }
             }
+            // 1.16："=travelShare" bottoms the sharing-status row — en/ja copy is
+            // longer and "=sync" (centered on the iCloud card) leaves that row
+            // under the tab bar.
+            if args.contains("-screenshotScroll=travelShare") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    scrollProxy.scrollTo("settingsTravelShare", anchor: .bottom)
+                }
+            }
             if args.contains("-screenshotPush=archived") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     showArchivedItems = true
@@ -395,14 +405,13 @@ struct SettingsView: View {
                 }
             case .travelShareIntro(let photoCount, let megabytes):
                 // 1.16：開關第一次打開的一次性說明卡。「開始共享」保持開、觸發
-                // 引擎；「先不要」把開關關回去。兩者都記錄已顯示。
+                // 引擎（setEnabled(true) 內部已跑一輪，不再多叫 syncNow）；「先不要」
+                // 把開關關回去。兩者都記錄已顯示。
                 TravelShareIntroSheet(photoCount: photoCount, megabytes: megabytes) {
                     TravelShareIntro.hasShown = true
                     activeSheet = nil
-                    Task {
-                        await TravelShareEngine.shared.setEnabled(true)
-                        await TravelShareEngine.shared.syncNow(reason: .settingsChanged)
-                    }
+                    travelShareEnabled = true
+                    Task { await TravelShareEngine.shared.setEnabled(true) }
                 } onLater: {
                     TravelShareIntro.hasShown = true
                     activeSheet = nil
@@ -993,6 +1002,9 @@ struct SettingsView: View {
                 .tint(theme.primary)
                 .onChange(of: iCloudSyncEnabled) { _, _ in
                     showICloudRestartAlert = true
+                    // 1.16：主開關是旅行共享的前提——關掉時引擎那輪會在守門處撥到
+                    // disabled（不碰雲端）；打開則照常跑一輪。
+                    Task { await TravelShareEngine.shared.syncNow(reason: .settingsChanged) }
                 }
 
                 DoodleDashedLine()
@@ -1018,6 +1030,7 @@ struct SettingsView: View {
 
             travelShareCard
             travelShareStatusRow
+                .id("settingsTravelShare")
 
             Button {
                 runSyncCheck()
@@ -1184,22 +1197,42 @@ struct SettingsView: View {
             .onChange(of: travelShareAllowsCellular) { _, _ in
                 Task { await TravelShareEngine.shared.syncNow(reason: .settingsChanged) }
             }
+
+            DoodleDashedLine()
+
+            // 開關語意：關掉只停這台裝置的同步，不撤回共享、不刪對方看得到的照片。
+            Text("關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響；要清掉雲端照片請用下方「刪除所有資料」。")
+                .parentFont(.doodleBody(12))
+                .parentInkSoft(0.8)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .opacity(iCloudSyncEnabled ? 1 : 0.55)
         .settingsCardRow(background: theme.paper)
     }
 
     /// 「共享狀態」列：角色・參與者 N 位・最後同步時間 → 詳情頁。
+    /// 說明卡還沒確認（決策 (a)：引擎不會跑）：副標寫「等待你確認共享說明」，點下去
+    /// 先彈說明卡（算完 N／X MB）而不是 push 詳情頁。
     private var travelShareStatusRow: some View {
         let status = TravelShareStatus.shared
         let featureOn = iCloudSyncEnabled && travelShareEnabled
-        let subtitle: String = featureOn
-            ? [TravelShareUIText.roleText(status.role),
-               TravelShareUIText.participantCountText(status.participantCount),
-               TravelShareUIText.lastSyncText(status.lastSyncAt)].joined(separator: "・")
-            : String(localized: "同步已停用")
+        let needsIntro = featureOn && !travelShareIntroShown
+        let subtitle: String
+        if !featureOn {
+            subtitle = String(localized: "同步已停用")
+        } else if needsIntro {
+            subtitle = TravelShareUIText.waitingForIntroText
+        } else {
+            subtitle = [TravelShareUIText.roleText(status.role),
+                        TravelShareUIText.participantCountText(status.participantCount),
+                        TravelShareUIText.lastSyncText(status.lastSyncAt)].joined(separator: "・")
+        }
         return Button {
-            showTravelShareDetail = true
+            if needsIntro {
+                presentTravelShareIntro()
+            } else {
+                showTravelShareDetail = true
+            }
         } label: {
             DoodleSettingsRow(
                 icon: "person.2.fill",
@@ -1210,12 +1243,15 @@ struct SettingsView: View {
                 HStack(spacing: 6) {
                     if case .syncing = status.phase, featureOn {
                         ProgressView().controlSize(.small).tint(theme.inkSoft)
+                            .accessibilityLabel(Text("同步中"))
                     } else if case .error = status.phase, featureOn {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(Color.appDanger)
+                            .accessibilityLabel(Text("同步發生問題"))
                     } else if status.phase == .waitingForOwner, featureOn {
                         Image(systemName: "hourglass")
                             .parentInkSoft(0.7)
+                            .accessibilityLabel(Text("等待建立者"))
                     }
                     rowChevron
                 }
@@ -1228,24 +1264,25 @@ struct SettingsView: View {
     }
 
     /// 開關切換：打開且還沒看過說明卡 → 先算本機照片張數／大小再彈一次性說明卡
-    /// （「開始共享」才真的觸發引擎；「先不要」關回去）；已看過 → 直接通知引擎。
+    /// （「開始共享」才真的觸發引擎；「先不要」關回去）；已看過 → 直接通知引擎
+    /// （setEnabled(true) 內部已跑一輪，不再多叫 syncNow）。
     private func handleTravelShareToggle(_ enabled: Bool) {
         if enabled, !TravelShareIntro.hasShown {
-            let container = modelContext.container
-            Task {
-                let stats = await TravelShareIntro.localPhotoStats(container: container)
-                activeSheet = .travelShareIntro(
-                    photoCount: stats.count,
-                    megabytes: TravelShareUIText.megabytes(fromBytes: stats.bytes)
-                )
-            }
+            presentTravelShareIntro()
             return
         }
+        Task { await TravelShareEngine.shared.setEnabled(enabled) }
+    }
+
+    /// 背景算本機照片張數／大小 → 彈一次性說明卡。
+    private func presentTravelShareIntro() {
+        let container = modelContext.container
         Task {
-            await TravelShareEngine.shared.setEnabled(enabled)
-            if enabled {
-                await TravelShareEngine.shared.syncNow(reason: .settingsChanged)
-            }
+            let stats = await TravelShareIntro.localPhotoStats(container: container)
+            activeSheet = .travelShareIntro(
+                photoCount: stats.count,
+                megabytes: TravelShareUIText.megabytes(fromBytes: stats.bytes)
+            )
         }
     }
 
@@ -1515,8 +1552,10 @@ struct SettingsView: View {
             // 1.16 旅行共享：owner 刪整個共享 zone（zoneNotFound 視為成功；
             // participant 內部只清 state）。失敗比照私有 zone——阻止本機刪除
             // 並提示，不然照片會留在另一位家長看得到的共享區域裡。
+            // familyCode 已在 deleteAllData 清掉，所以把保留的 pendingCloudDeleteCode
+            // 傳進去（引擎用它載 state；失敗時 state 檔保留給「重試」）。
             do {
-                try await TravelShareEngine.shared.wipeSharedZoneIfOwner()
+                try await TravelShareEngine.shared.wipeSharedZoneIfOwner(familyCode: pendingCloudDeleteCode)
                 travelShareDeleteError = nil
             } catch let error as TravelShareError {
                 travelShareDeleteError = error.localizedTitle
@@ -1626,7 +1665,11 @@ struct SettingsView: View {
             // Both paths (join by code, file import) go through the same
             // merge engine — nothing is wholesale-deleted, newer edits win,
             // and no logout is needed: @Query views refresh in place.
-            try SnapshotMergeService.mergeRemote(snapshot, into: currentFamily, context: modelContext)
+            // 1.16 決策 (b)：檔案匯入（不是加入代碼）在 merge 前把四個 travelShare
+            // 欄位剝成 nil——匯出檔不視為家庭代碼等級的信任，不能讓本機引擎去
+            // accept 別家的 CKShare 或被較高的 generation 搶走 owner。
+            let incoming = pendingJoinCode == nil ? snapshot.strippingTravelShare() : snapshot
+            try SnapshotMergeService.mergeRemote(incoming, into: currentFamily, context: modelContext)
             if let code = pendingJoinCode {
                 // Join path: only now — after the user confirmed and the
                 // merge applied successfully — commit to the new family code.

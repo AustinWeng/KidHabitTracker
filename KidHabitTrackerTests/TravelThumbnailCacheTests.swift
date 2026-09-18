@@ -74,8 +74,8 @@ final class TravelThumbnailCacheTests: XCTestCase {
         let loader: TravelThumbnailCache.PhotoDataLoader = { id, _ in store[id] }
 
         let now = Date()
-        let key = TravelThumbnailCache.key(id: withPhoto, updatedAt: now)
-        let keyNone = TravelThumbnailCache.key(id: noPhoto, updatedAt: now)
+        let key = TravelThumbnailCache.key(id: withPhoto, updatedAt: now, imageFetchedAt: now)
+        let keyNone = TravelThumbnailCache.key(id: noPhoto, updatedAt: now, imageFetchedAt: now)
         XCTAssertTrue(TravelThumbnailCache.cachedOnDisk(key) == nil, "尚未產生：磁碟沒有紀錄")
         XCTAssertFalse(TravelThumbnailCache.isKnownInMemory(key))
         XCTAssertNil(TravelThumbnailCache.cachedInMemory(key))
@@ -105,7 +105,7 @@ final class TravelThumbnailCacheTests: XCTestCase {
 
         // loader 回的不是圖 → 視同讀不到
         let garbageID = UUID()
-        let garbageKey = TravelThumbnailCache.key(id: garbageID, updatedAt: now)
+        let garbageKey = TravelThumbnailCache.key(id: garbageID, updatedAt: now, imageFetchedAt: now)
         XCTAssertNil(TravelThumbnailCache.generate(photoID: garbageID, key: garbageKey, container: container) { _, _ in Data([9, 9, 9]) })
 
         // prune：只留 key，其餘（keyNone、garbageKey）掃掉
@@ -121,7 +121,7 @@ final class TravelThumbnailCacheTests: XCTestCase {
     func testLoaderReceivesPhotoIDAndContainer() throws {
         let container = try makeInMemoryContainer()
         let photoID = UUID()
-        let key = TravelThumbnailCache.key(id: photoID, updatedAt: Date())
+        let key = TravelThumbnailCache.key(id: photoID, updatedAt: Date(), imageFetchedAt: Date())
         let expected = makeJPEG(width: 300, height: 200)
         let expectedContainer = container
         /// @Sendable loader 不能直接改捕捉的 var，用鎖保護的盒子記錄。
@@ -146,7 +146,7 @@ final class TravelThumbnailCacheTests: XCTestCase {
     func testDiskCacheSurvivesMemoryReset() throws {
         let container = try makeInMemoryContainer()
         let photoID = UUID()
-        let key = TravelThumbnailCache.key(id: photoID, updatedAt: Date())
+        let key = TravelThumbnailCache.key(id: photoID, updatedAt: Date(), imageFetchedAt: Date())
         let bytes = makeJPEG(width: 800, height: 600)
         XCTAssertNotNil(TravelThumbnailCache.generate(photoID: photoID, key: key, container: container) { _, _ in bytes })
 
@@ -160,10 +160,44 @@ final class TravelThumbnailCacheTests: XCTestCase {
 
     func testThumbnailKeyChangesWhenPhotoUpdated() {
         let id = UUID()
-        let a = TravelThumbnailCache.key(id: id, updatedAt: Date(timeIntervalSince1970: 1_000))
-        let b = TravelThumbnailCache.key(id: id, updatedAt: Date(timeIntervalSince1970: 2_000))
+        let a = TravelThumbnailCache.key(id: id, updatedAt: Date(timeIntervalSince1970: 1_000), imageFetchedAt: nil)
+        let b = TravelThumbnailCache.key(id: id, updatedAt: Date(timeIntervalSince1970: 2_000), imageFetchedAt: nil)
         XCTAssertNotEqual(a, b)
         XCTAssertTrue(a.hasPrefix(id.uuidString))
         XCTAssertNotEqual(TravelThumbnailCache.directory, DiaryThumbnailCache.directory, "與日記快取分目錄")
+    }
+
+    // MARK: - 1.16 家庭共享：asset 稍後才到
+
+    /// 下載完成不 bump updatedAt（LWW 時鐘），但 imageFetchedAt 有值 → key 換新，
+    /// 舊 key 上 metadata-only 時期的紀錄不會擋住新縮圖。
+    func testKeyChangesWhenImageFetchedAtArrives() {
+        let id = UUID()
+        let updatedAt = Date(timeIntervalSince1970: 1_000)
+        let before = TravelThumbnailCache.key(id: id, updatedAt: updatedAt, imageFetchedAt: nil)
+        let after = TravelThumbnailCache.key(id: id, updatedAt: updatedAt, imageFetchedAt: Date(timeIntervalSince1970: 5_000))
+        XCTAssertNotEqual(before, after)
+        XCTAssertTrue(after.hasPrefix(before), "同一張照片的 key 前綴一致（prune 靠完整 key 比對）")
+    }
+
+    /// metadata-only（imageData 還沒到）：generate(markMissing: false) 不寫「讀不到」標記、
+    /// 記憶體也不放 NSNull；bytes 到了之後同一個 key 再產生就有圖。
+    func testMetadataOnlyPhotoDoesNotLeaveStaleNoPhotoMarker() throws {
+        let container = try makeInMemoryContainer()
+        let photoID = UUID()
+        let key = TravelThumbnailCache.key(id: photoID, updatedAt: Date(), imageFetchedAt: nil)
+
+        XCTAssertNil(TravelThumbnailCache.generate(photoID: photoID, key: key, container: container, loader: { _, _ in nil }, markMissing: false))
+        XCTAssertFalse(TravelThumbnailCache.isKnownInMemory(key), "還沒下載：記憶體不記「讀不到」")
+        XCTAssertTrue(TravelThumbnailCache.cachedOnDisk(key) == nil, "還沒下載：磁碟不寫標記")
+
+        // 對照：markMissing（預設）會寫標記
+        XCTAssertNil(TravelThumbnailCache.generate(photoID: photoID, key: key + "-x", container: container, loader: { _, _ in nil }))
+        XCTAssertTrue(TravelThumbnailCache.isKnownInMemory(key + "-x"))
+
+        let bytes = makeJPEG(width: 400, height: 300)
+        XCTAssertNotNil(TravelThumbnailCache.generate(photoID: photoID, key: key, container: container, loader: { _, _ in bytes }, markMissing: true))
+        XCTAssertNotNil(TravelThumbnailCache.cachedInMemory(key))
+        XCTAssertNotNil(TravelThumbnailCache.cachedOnDisk(key) ?? nil)
     }
 }

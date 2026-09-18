@@ -6546,6 +6546,30 @@
         }
       }
     },
+    "同步中": {
+      "comment": "旅行共享：VoiceOver——設定頁「共享狀態」列與詳情頁的轉圈圖示",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syncing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期中"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步中"
+          }
+        }
+      }
+    },
     "同步中…": {
       "comment": "同步狀態列標題（同步中）",
       "extractionState": "manual",
@@ -6638,6 +6662,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "同步已停用"
+          }
+        }
+      }
+    },
+    "同步發生問題": {
+      "comment": "旅行共享：VoiceOver——設定頁「共享狀態」列的警告圖示",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync problem"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期に問題があります"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步發生問題"
           }
         }
       }
@@ -9393,6 +9441,30 @@
         }
       }
     },
+    "已被移出共享": {
+      "comment": "旅行共享：錯誤標題——owner 把我移出共享（zone 從共享庫消失、share 還在）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed from sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有から外されました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已被移出共享"
+          }
+        }
+      }
+    },
     "已賺回": {
       "comment": "PenaltyStatus.displayName——補救完成、星星已加回",
       "extractionState": "manual",
@@ -9747,6 +9819,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "建立共享的家長可能已刪除資料；下一次同步會嘗試重新建立共享區域。"
+          }
+        }
+      }
+    },
+    "建立共享的家長已將你移出共享；重新輸入家庭代碼可以再加入。": {
+      "comment": "旅行共享：錯誤提示——removedByOwner",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The parent who set up sharing removed you. Enter the family code again to rejoin."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有を作成した保護者があなたを共有から外しました。家族コードをもう一度入力すると再参加できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立共享的家長已將你移出共享；重新輸入家庭代碼可以再加入。"
           }
         }
       }
@@ -11870,7 +11966,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "旅行の共有の同期に失敗しました"
+            "value": "旅の思い出の共有の同期に失敗しました"
           }
         },
         "zh-Hant": {
@@ -16288,6 +16384,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "等小孩在日記本錄下第一篇日記，就可以在這裡備份。"
+          }
+        }
+      }
+    },
+    "等待 Wi-Fi 再繼續傳照片": {
+      "comment": "旅行共享：行動網路政策擋下照片上傳／下載（旅行頁狀態列、詳情頁狀態行）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for Wi-Fi to continue transferring photos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wi-Fi接続後に写真の転送を再開します"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待 Wi-Fi 再繼續傳照片"
+          }
+        }
+      }
+    },
+    "等待你確認共享說明": {
+      "comment": "旅行共享：說明卡尚未確認時的狀態文案（設定頁「共享狀態」列副標、詳情頁狀態行）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for you to confirm the sharing notice"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有についての説明の確認を待っています"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待你確認共享說明"
           }
         }
       }
@@ -21696,6 +21840,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "關閉"
+          }
+        }
+      }
+    },
+    "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響；要清掉雲端照片請用下方「刪除所有資料」。": {
+      "comment": "旅行共享：設定頁開關卡 footer（開關語意）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning this off only stops syncing on this device: photos already downloaded stay here, and the shared area and the other parent's photos are unaffected. To remove photos from iCloud, use “Delete All Data” below."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフにするとこの端末の同期だけが止まります。ダウンロード済みの写真はこの端末に残り、共有エリアともう一人の保護者の写真には影響しません。クラウド上の写真を消すには下の「すべてのデータを削除」を使ってください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響；要清掉雲端照片請用下方「刪除所有資料」。"
           }
         }
       }

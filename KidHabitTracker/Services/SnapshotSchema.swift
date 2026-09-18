@@ -315,6 +315,38 @@ struct FamilySnapshotData: Codable {
     }
 }
 
+// MARK: - 匯入檔剝掉旅行共享欄位（1.16 決策 (b)）
+
+extension FamilySnapshotData {
+    /// 檔案匯入（SettingsView.applyImport 的非加入代碼路徑）在 merge 前把四個
+    /// travelShare 欄位剝成 nil：匯出檔不視為家庭代碼等級的信任——否則帶著別人家
+    /// URL／generation 的 JSON 會讓本機引擎去 accept 別家的 CKShare，或以較高的
+    /// generation 搶走 owner。欄位是 `let`，只能重建一份。
+    func strippingTravelShare() -> FamilySnapshotData {
+        FamilySnapshotData(
+            version: version,
+            exportedAt: exportedAt,
+            familyName: familyName,
+            levelDefinitions: levelDefinitions,
+            taskTemplates: taskTemplates,
+            rewards: rewards,
+            children: children,
+            tombstones: tombstones,
+            instances: instances,
+            redemptions: redemptions,
+            achievements: achievements,
+            penalties: penalties,
+            penaltyCapEnabled: penaltyCapEnabled,
+            penaltyCap: penaltyCap,
+            penaltySettingsUpdatedAt: penaltySettingsUpdatedAt,
+            travelShareURL: nil,
+            travelShareUpdatedAt: nil,
+            travelShareGeneration: nil,
+            travelOwnerRecordName: nil
+        )
+    }
+}
+
 // MARK: - Export (model → snapshot)
 
 extension FamilySnapshotData {

@@ -20,17 +20,27 @@ actor FakeTravelShareGateway: TravelShareGateway {
     /// databaseChanges 回的 zone（nil → 把問到的 zone 當作有變）；deletedZones 一次性。
     var deletedZonesOnce: [TravelShareZoneID] = []
     var databaseChangesError: TravelShareGatewayError?
+    /// 共享庫 databaseChanges 的 changedZones 是否包含 participant 的 zone（模擬「accept
+    /// 完成後伺服器還在建 zone」時設 false）。
+    var sharedZoneVisible = true
     /// zoneChanges 一次性回的遠端記錄／刪除（回完就清，模擬 token 前進）。
     var pendingZoneRecords: [TravelShareRecordDTO] = []
     var pendingZoneDeletions: [TravelShareDeletion] = []
     var zoneChangesError: TravelShareGatewayError?
+    /// zoneChanges 只丟一次的錯誤（之後正常）。
+    var zoneChangesErrorOnce: TravelShareGatewayError?
+    /// zoneChanges 開始時呼叫（測試用來在 pull 途中動本機資料／resetState）。
+    var onZoneChanges: (@Sendable () async -> Void)?
     var modifyError: TravelShareGatewayError?
+    /// 只對照片批次（allowsCellular=false 送進來）丟的錯誤：模擬行動網路政策擋下。
+    var photoBatchErrorWhenCellularDisallowed: TravelShareGatewayError?
     /// 第一次（非 overwrite）存這個 id 時回 serverRecordChanged 帶這份 server 版本（一次性）。
     var conflictServerRecords: [String: TravelShareRecordDTO] = [:]
     var perRecordFailures: [String: TravelShareGatewayError] = [:]
     /// downloadAssets：id → bytes（寫成暫存檔回傳）。
     var assetBytes: [String: Data] = [:]
     var downloadError: TravelShareGatewayError?
+    var deleteZoneError: TravelShareGatewayError?
     var participantList: [TravelShareParticipant] = []
 
     // MARK: 紀錄
@@ -43,6 +53,10 @@ actor FakeTravelShareGateway: TravelShareGateway {
     var zoneChangesCalls: [(scope: TravelShareScope, zoneID: TravelShareZoneID, desiredKeys: [String]?)] = []
     var modifyCalls = 0
     var modifyScopes: [TravelShareScope] = []
+    /// 每次 modify 帶進來的 allowsCellular（照片批次應為設定值、metadata 批次應為 true）。
+    var modifyAllowsCellular: [Bool] = []
+    /// 每次 modify 帶進來的 systemFields（引擎有沒有把上次的 change tag 傳回來）。
+    var modifySystemFields: [[String: Data]] = []
     var savedRecords: [TravelShareRecordDTO] = []
     var overwriteSaves: [TravelShareRecordDTO] = []
     /// 存照片時暫存檔真的存在（引擎有 stage asset）。
@@ -53,6 +67,8 @@ actor FakeTravelShareGateway: TravelShareGateway {
     var removedParticipants: [String] = []
     /// 「伺服器」目前的記錄（save 進、delete 出）。
     var serverStore: [String: TravelShareRecordDTO] = [:]
+    /// 「伺服器」目前每筆的 change tag（save 時換新）。
+    var serverSystemFields: [String: Data] = [:]
 
     private let tempDirectory: URL
 
@@ -69,6 +85,17 @@ actor FakeTravelShareGateway: TravelShareGateway {
 
     func ownerZoneID(familyCode: String) -> TravelShareZoneID {
         TravelShareZoneID(zoneName: TravelShareContainer.zoneName(familyCode: familyCode), ownerName: "__defaultOwner__")
+    }
+
+    /// 把「伺服器」現有記錄排進下一次 zoneChanges（模擬 nil token 全量重抓）。
+    func queueServerStoreAsZoneChanges() {
+        pendingZoneRecords = serverStore.values.sorted { $0.id < $1.id }
+    }
+
+    private func nextSystemFields(for id: String) -> Data {
+        let data = Data("sf-\(id)-\(calls.count)".utf8)
+        serverSystemFields[id] = data
+        return data
     }
 
     // MARK: TravelShareGateway
@@ -117,36 +144,56 @@ actor FakeTravelShareGateway: TravelShareGateway {
         let deleted = deletedZonesOnce
         deletedZonesOnce = []
         // 把所有可能的 zone 都當作有變：引擎只看自己的 zone 在不在裡面。
-        let changed = [
-            TravelShareZoneID(zoneName: "TravelShare-FAKE", ownerName: metadataOwnerName),
+        var changed = [
             TravelShareZoneID(zoneName: "TravelShare-FAKE", ownerName: "__defaultOwner__"),
             TravelShareZoneID(zoneName: "TravelShare-TEST123456", ownerName: metadataOwnerName),
             TravelShareZoneID(zoneName: "TravelShare-TEST123456", ownerName: "__defaultOwner__"),
         ]
+        if sharedZoneVisible {
+            changed.append(TravelShareZoneID(zoneName: "TravelShare-FAKE", ownerName: metadataOwnerName))
+        }
         return TravelShareDatabaseChanges(changedZones: changed, deletedZones: deleted, token: Data("db-\(calls.count)".utf8))
     }
 
     func zoneChanges(scope: TravelShareScope, zoneID: TravelShareZoneID, since token: Data?, desiredKeys: [String]?) async throws -> TravelShareZoneChanges {
         calls.append("zoneChanges")
         zoneChangesCalls.append((scope, zoneID, desiredKeys))
+        if let hook = onZoneChanges { await hook() }
         if let zoneChangesError { throw zoneChangesError }
+        if let once = zoneChangesErrorOnce {
+            zoneChangesErrorOnce = nil
+            throw once
+        }
         let records = pendingZoneRecords
         let deletions = pendingZoneDeletions
         pendingZoneRecords = []
         pendingZoneDeletions = []
-        return TravelShareZoneChanges(records: records, deletions: deletions, token: Data("zone-\(calls.count)".utf8))
+        var systemFields: [String: Data] = [:]
+        for record in records {
+            systemFields[record.id] = serverSystemFields[record.id] ?? nextSystemFields(for: record.id)
+        }
+        return TravelShareZoneChanges(
+            records: records, deletions: deletions, token: Data("zone-\(calls.count)".utf8), systemFields: systemFields
+        )
     }
 
-    func modify(scope: TravelShareScope, zoneID: TravelShareZoneID, saves: [TravelShareRecordDTO], deletes: [String], overwrite: Bool) async throws -> TravelShareModifyResult {
+    func modify(
+        scope: TravelShareScope, zoneID: TravelShareZoneID, saves: [TravelShareRecordDTO], deletes: [String],
+        overwrite: Bool, systemFields: [String: Data], allowsCellular: Bool
+    ) async throws -> TravelShareModifyResult {
         calls.append("modify")
         modifyCalls += 1
         modifyScopes.append(scope)
+        modifyAllowsCellular.append(allowsCellular)
+        modifySystemFields.append(systemFields)
         if let modifyError { throw modifyError }
+        if !allowsCellular, let photoBatchErrorWhenCellularDisallowed { throw photoBatchErrorWhenCellularDisallowed }
         var result = TravelShareModifyResult()
         for dto in saves {
             if !overwrite, let server = conflictServerRecords[dto.id] {
                 conflictServerRecords.removeValue(forKey: dto.id)
                 result.conflicts[dto.id] = server
+                result.systemFields[dto.id] = nextSystemFields(for: dto.id)
                 continue
             }
             if let failure = perRecordFailures[dto.id] {
@@ -160,10 +207,12 @@ actor FakeTravelShareGateway: TravelShareGateway {
             if overwrite { overwriteSaves.append(dto) }
             serverStore[dto.id] = dto
             result.saved.append(dto.id)
+            result.systemFields[dto.id] = nextSystemFields(for: dto.id)
         }
         for id in deletes {
             deletedIDs.append(id)
             serverStore.removeValue(forKey: id)
+            serverSystemFields.removeValue(forKey: id)
             result.deleted.append(id)
         }
         return result
@@ -197,5 +246,6 @@ actor FakeTravelShareGateway: TravelShareGateway {
     func deleteZone(scope: TravelShareScope, zoneID: TravelShareZoneID) async throws {
         calls.append("deleteZone")
         deletedZones.append((scope, zoneID))
+        if let deleteZoneError { throw deleteZoneError }
     }
 }

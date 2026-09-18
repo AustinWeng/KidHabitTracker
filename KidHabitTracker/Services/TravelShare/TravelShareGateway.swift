@@ -30,6 +30,9 @@ enum TravelShareGatewayError: Error, Sendable, Equatable {
     case participantMayNeedVerification
     /// Production schema 未部署、參數不合法等——不是重試能解的。
     case serverRejected(String)
+    /// travel 容器不在 entitlements（badContainer／missingEntitlement）：功能不可用，
+    /// 不是錯誤（PR3 加 entitlement 前的正常狀態）。
+    case containerUnavailable
     case other(String)
 }
 
@@ -55,6 +58,8 @@ struct TravelShareZoneChanges: Sendable, Equatable {
     var records: [TravelShareRecordDTO]
     var deletions: [TravelShareDeletion]
     var token: Data?
+    /// id → encodeSystemFields（change tag），引擎存進 state 讓下次推送帶 tag。
+    var systemFields: [String: Data] = [:]
 }
 
 struct TravelShareModifyResult: Sendable, Equatable {
@@ -64,16 +69,21 @@ struct TravelShareModifyResult: Sendable, Equatable {
     var conflicts: [String: TravelShareRecordDTO] = [:]
     /// 單筆失敗（quota、permission…）。
     var failures: [String: TravelShareGatewayError] = [:]
+    /// 存成功的記錄（與衝突時 server 版本）的 change tag：id → encodeSystemFields。
+    var systemFields: [String: Data] = [:]
 
     mutating func merge(_ other: TravelShareModifyResult) {
         saved += other.saved
         deleted += other.deleted
         conflicts.merge(other.conflicts) { _, new in new }
         failures.merge(other.failures) { _, new in new }
+        systemFields.merge(other.systemFields) { _, new in new }
     }
 }
 
 protocol TravelShareGateway: Sendable {
+    /// true = 帳號可用；false = 未登入／受限；暫時不可用（temporarilyUnavailable）
+    /// 丟 `.network`（下輪重試，不顯示「尚未登入」）。
     func accountAvailable() async throws -> Bool
     func userRecordName() async throws -> String
     /// 冪等：zone 已存在就用、share 已存在就取回 URL。
@@ -84,8 +94,15 @@ protocol TravelShareGateway: Sendable {
     func databaseChanges(scope: TravelShareScope, since token: Data?) async throws -> TravelShareDatabaseChanges
     func zoneChanges(scope: TravelShareScope, zoneID: TravelShareZoneID, since token: Data?, desiredKeys: [String]?) async throws -> TravelShareZoneChanges
     /// `overwrite`：false = `.ifServerRecordUnchanged`（衝突回 conflicts）；true = `.allKeys`（本機贏後覆寫）。
-    /// limitExceeded 在裡面自動對半拆分重試。
-    func modify(scope: TravelShareScope, zoneID: TravelShareZoneID, saves: [TravelShareRecordDTO], deletes: [String], overwrite: Bool) async throws -> TravelShareModifyResult
+    /// `systemFields`：id → 上次存下的 change tag（有的記錄以它起頭 encode）。
+    /// `allowsCellular`：照片批次帶 CKAsset 時交給 CKOperation 的行動網路政策
+    /// （被擋回 `.network`，引擎視為「等待 Wi-Fi」不算失敗）。
+    /// limitExceeded 在裡面自動對半拆分重試；partialFailure 逐筆拆成 saved／deleted／
+    /// conflicts／failures，不會整批丟錯。
+    func modify(
+        scope: TravelShareScope, zoneID: TravelShareZoneID, saves: [TravelShareRecordDTO], deletes: [String],
+        overwrite: Bool, systemFields: [String: Data], allowsCellular: Bool
+    ) async throws -> TravelShareModifyResult
     /// 回傳已複製進 app container 的檔案（CloudKit staging 區會被系統回收）。
     func downloadAssets(scope: TravelShareScope, zoneID: TravelShareZoneID, ids: [String], allowsCellular: Bool) async throws -> [String: URL]
     func participants(zoneID: TravelShareZoneID) async throws -> [TravelShareParticipant]
@@ -103,10 +120,24 @@ enum TravelShareEnvironment {
             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    /// 真 CKContainer 可不可以建：已登入 iCloud、不是單元測試、不是模擬器
-    /// （模擬器只在 `-forceCloudKitOnSimulator` 時放行，與主 store 的旗標一致）。
+    /// travel 容器已加進 entitlements（PR3 建容器時把 project.yml 的
+    /// `TRAVEL_SHARE_CONTAINER_READY` 打開）。在那之前 CKContainer(identifier:) 對未列
+    /// 的容器會回 badContainer／missingEntitlement（是否在 init 就 trap 尚未真機驗證），
+    /// 這裡直接不建 gateway、功能顯示為停用。
+    static var isContainerProvisioned: Bool {
+        #if TRAVEL_SHARE_CONTAINER_READY
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// 真 CKContainer 可不可以建：主開關「啟用 iCloud 同步」開、已登入 iCloud、
+    /// 容器已 provision、不是單元測試、不是模擬器（模擬器只在
+    /// `-forceCloudKitOnSimulator` 時放行，與主 store 的旗標一致）。
     static var canUseCloudKit: Bool {
-        guard CloudKitSyncService.isICloudSignedIn, !isRunningUnitTests else { return false }
+        guard TravelShareSettings.isICloudSyncEnabled, CloudKitSyncService.isICloudSignedIn,
+              isContainerProvisioned, !isRunningUnitTests else { return false }
         if ProcessInfo.processInfo.arguments.contains("-screenshotMode") { return false }
         #if targetEnvironment(simulator)
         return ProcessInfo.processInfo.arguments.contains("-forceCloudKitOnSimulator")
@@ -154,10 +185,16 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
     // MARK: 帳號
 
     func accountAvailable() async throws -> Bool {
+        let status: CKAccountStatus
         do {
-            return try await container.accountStatus() == .available
+            status = try await container.accountStatus()
         } catch {
             throw Self.map(error)
+        }
+        switch status {
+        case .available: return true
+        case .temporarilyUnavailable: throw TravelShareGatewayError.network   // 登入後短暫狀態：下輪重試
+        default: return false
         }
     }
 
@@ -225,12 +262,21 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
             default: status = .unknown
             }
             // participant 端的 zoneID：同名、ownerName = owner 的 user record name。
-            // metadata 的 share.recordID.zoneID 通常已經帶 owner 名；保險起見
-            // 以 ownerIdentity 為準。
+            // 優先用 share.recordID.zoneID 帶的 owner 名（非 __defaultOwner__ 時），
+            // 其次 ownerIdentity；兩者都拿不到就丟錯——絕不回空字串（空 ownerName 會
+            // 變成無效 zoneID → zoneNotFound → 誤判 owner 消失）。
             let shareZone = metadata.share.recordID.zoneID
-            let ownerName = metadata.ownerIdentity.userRecordID?.recordName
-                ?? (shareZone.ownerName == CKCurrentUserDefaultName ? "" : shareZone.ownerName)
+            let ownerName: String
+            if shareZone.ownerName != CKCurrentUserDefaultName, !shareZone.ownerName.isEmpty {
+                ownerName = shareZone.ownerName
+            } else if let name = metadata.ownerIdentity.userRecordID?.recordName, !name.isEmpty {
+                ownerName = name
+            } else {
+                throw TravelShareGatewayError.serverRejected("share owner unknown")
+            }
             return (status, TravelShareZoneID(zoneName: shareZone.zoneName, ownerName: ownerName))
+        } catch let gatewayError as TravelShareGatewayError {
+            throw gatewayError
         } catch {
             throw Self.map(error)
         }
@@ -275,6 +321,10 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
         var serverToken = TravelShareState.token(from: token)
         var records: [TravelShareRecordDTO] = []
         var deletions: [TravelShareDeletion] = []
+        var systemFields: [String: Data] = [:]
+        /// 加密欄位一個都沒回來的記錄（desiredKeys 對 encryptedValues 是否有效 Apple 沒
+        /// 明說）：不設 desiredKeys 重抓一次再解。
+        var suspicious: [CKRecord.ID] = []
         do {
             var moreComing = true
             while moreComing {
@@ -283,38 +333,63 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
                 )
                 for (_, modification) in result.modificationResultsByID {
                     guard case .success(let change) = modification else { continue }
+                    if desiredKeys != nil, TravelShareCodec.isMissingEncryptedPayload(change.record) {
+                        suspicious.append(change.record.recordID)
+                        continue
+                    }
                     if let dto = TravelShareCodec.decode(change.record) {
                         records.append(dto)
+                        systemFields[dto.id] = TravelShareCodec.systemFieldsData(of: change.record)
                     }
                 }
                 deletions += result.deletions.map { TravelShareDeletion(id: $0.recordID.recordName, recordType: $0.recordType) }
                 serverToken = result.changeToken
                 moreComing = result.moreComing
             }
+            if !suspicious.isEmpty {
+                // 旅行／地點沒有 asset，整筆重抓很便宜；照片只有 takenAt／座標是加密欄位，
+                // 一樣整筆抓（asset 會跟著下來，但這是保險路徑，不是常態）。
+                let refetched = try await db.records(for: suspicious)
+                for (_, item) in refetched {
+                    guard case .success(let record) = item, let dto = TravelShareCodec.decode(record) else { continue }
+                    records.append(dto)
+                    systemFields[dto.id] = TravelShareCodec.systemFieldsData(of: record)
+                }
+            }
         } catch {
             throw Self.map(error)
         }
-        return TravelShareZoneChanges(records: records, deletions: deletions, token: TravelShareState.tokenData(serverToken))
+        return TravelShareZoneChanges(
+            records: records, deletions: deletions, token: TravelShareState.tokenData(serverToken), systemFields: systemFields
+        )
     }
 
     // MARK: 寫入
 
-    func modify(scope: TravelShareScope, zoneID: TravelShareZoneID, saves: [TravelShareRecordDTO], deletes: [String], overwrite: Bool) async throws -> TravelShareModifyResult {
+    func modify(
+        scope: TravelShareScope, zoneID: TravelShareZoneID, saves: [TravelShareRecordDTO], deletes: [String],
+        overwrite: Bool, systemFields: [String: Data], allowsCellular: Bool
+    ) async throws -> TravelShareModifyResult {
         let db = database(scope)
         let ckZoneID = zoneID.ckZoneID
         do {
-            return try await modifyBatch(db: db, zoneID: ckZoneID, saves: saves, deletes: deletes, overwrite: overwrite)
+            return try await modifyBatch(
+                db: db, zoneID: ckZoneID, saves: saves, deletes: deletes,
+                overwrite: overwrite, systemFields: systemFields, allowsCellular: allowsCellular
+            )
         } catch let ckError as CKError where ckError.code == .limitExceeded && (saves.count + deletes.count) > 1 {
             // 對半拆分重試（Apple 指引）。
             let saveMid = saves.count / 2
             let deleteMid = deletes.count / 2
             var result = try await modify(
                 scope: scope, zoneID: zoneID,
-                saves: Array(saves[..<saveMid]), deletes: Array(deletes[..<deleteMid]), overwrite: overwrite
+                saves: Array(saves[..<saveMid]), deletes: Array(deletes[..<deleteMid]),
+                overwrite: overwrite, systemFields: systemFields, allowsCellular: allowsCellular
             )
             result.merge(try await modify(
                 scope: scope, zoneID: zoneID,
-                saves: Array(saves[saveMid...]), deletes: Array(deletes[deleteMid...]), overwrite: overwrite
+                saves: Array(saves[saveMid...]), deletes: Array(deletes[deleteMid...]),
+                overwrite: overwrite, systemFields: systemFields, allowsCellular: allowsCellular
             ))
             return result
         } catch {
@@ -322,40 +397,107 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
         }
     }
 
-    private func modifyBatch(db: CKDatabase, zoneID: CKRecordZone.ID, saves: [TravelShareRecordDTO], deletes: [String], overwrite: Bool) async throws -> TravelShareModifyResult {
-        let records = saves.map { TravelShareCodec.encode($0, zoneID: zoneID) }
+    /// 用 CKModifyRecordsOperation 而不是 CKDatabase 的 async 包裝：包裝在任何一筆
+    /// 失敗時以 `partialFailure` 整批 throw、逐筆結果全部丟掉（atomically:false 也一樣），
+    /// 而 serverRecordChanged／單筆 unknownItem 是正常路徑，必須逐筆拿到。
+    private func modifyBatch(
+        db: CKDatabase, zoneID: CKRecordZone.ID, saves: [TravelShareRecordDTO], deletes: [String],
+        overwrite: Bool, systemFields: [String: Data], allowsCellular: Bool
+    ) async throws -> TravelShareModifyResult {
+        let records = saves.map { TravelShareCodec.encode($0, zoneID: zoneID, systemFields: systemFields[$0.id]) }
         let deleteIDs = deletes.map { TravelShareCodec.recordID($0, zoneID: zoneID) }
-        let response = try await db.modifyRecords(
-            saving: records, deleting: deleteIDs,
-            savePolicy: overwrite ? .allKeys : .ifServerRecordUnchanged,
-            atomically: false
-        )
-        var result = TravelShareModifyResult()
-        for (recordID, saveResult) in response.saveResults {
-            let id = recordID.recordName
-            switch saveResult {
-            case .success:
-                result.saved.append(id)
-            case .failure(let error):
-                if let ckError = error as? CKError, ckError.code == .serverRecordChanged,
-                   let server = ckError.serverRecord, let dto = TravelShareCodec.decode(server) {
-                    result.conflicts[id] = dto
-                } else {
-                    result.failures[id] = Self.map(error)
-                }
+        let saveBox = TravelShareLockedBox<[CKRecord.ID: Result<CKRecord, Error>]>([:])
+        let deleteBox = TravelShareLockedBox<[CKRecord.ID: Result<Void, Error>]>([:])
+        let operation = CKModifyRecordsOperation(recordsToSave: records, recordIDsToDelete: deleteIDs)
+        operation.savePolicy = overwrite ? .allKeys : .ifServerRecordUnchanged
+        operation.isAtomic = false
+        operation.configuration.allowsCellularAccess = allowsCellular
+        operation.qualityOfService = .utility
+        operation.perRecordSaveBlock = { recordID, result in
+            saveBox.with { $0[recordID] = result }
+        }
+        operation.perRecordDeleteBlock = { recordID, result in
+            deleteBox.with { $0[recordID] = result }
+        }
+        let outcome: Result<Void, Error> = await withCheckedContinuation { continuation in
+            operation.modifyRecordsResultBlock = { continuation.resume(returning: $0) }
+            db.add(operation)
+        }
+        var operationError: Error?
+        if case .failure(let error) = outcome {
+            if let ckError = error as? CKError, ckError.code == .partialFailure {
+                operationError = error   // 逐筆結果在 saveBox／deleteBox；缺的從 partialErrorsByItemID 補
+            } else {
+                throw error   // limitExceeded → 呼叫端拆批；其他 → map
             }
         }
-        for (recordID, deleteResult) in response.deleteResults {
+        return Self.modifyResult(
+            saveIDs: records.map(\.recordID), deleteIDs: deleteIDs,
+            saveResults: saveBox.with { $0 }, deleteResults: deleteBox.with { $0 },
+            operationError: operationError
+        )
+    }
+
+    /// 純函數：逐筆結果（＋整批 partialFailure 的 partialErrorsByItemID 當後備）→
+    /// TravelShareModifyResult。規則：
+    ///   * save：成功 → saved＋change tag；serverRecordChanged 帶 serverRecord → conflicts
+    ///     （＋server 版的 change tag，覆寫時用）；其他錯誤 → failures；沒有任何結果
+    ///     （非 atomic 已提交、伺服器沒回報）→ 視為成功。
+    ///   * delete：成功或 unknownItem（早已不在：cascade／對方刪了）→ deleted；其他 → failures。
+    static func modifyResult(
+        saveIDs: [CKRecord.ID], deleteIDs: [CKRecord.ID],
+        saveResults: [CKRecord.ID: Result<CKRecord, Error>],
+        deleteResults: [CKRecord.ID: Result<Void, Error>],
+        operationError: Error?
+    ) -> TravelShareModifyResult {
+        let partialErrors = (operationError as? CKError)?.partialErrorsByItemID ?? [:]
+        var result = TravelShareModifyResult()
+        for recordID in saveIDs {
             let id = recordID.recordName
-            switch deleteResult {
-            case .success:
+            var error: Error?
+            switch saveResults[recordID] {
+            case .success(let record)?:
+                result.saved.append(id)
+                result.systemFields[id] = TravelShareCodec.systemFieldsData(of: record)
+                continue
+            case .failure(let failure)?:
+                error = failure
+            case nil:
+                error = partialErrors[recordID]
+            }
+            guard let error else {
+                result.saved.append(id)
+                continue
+            }
+            if let ckError = error as? CKError, ckError.code == .serverRecordChanged,
+               let server = ckError.serverRecord, let dto = TravelShareCodec.decode(server) {
+                result.conflicts[id] = dto
+                result.systemFields[id] = TravelShareCodec.systemFieldsData(of: server)
+            } else {
+                result.failures[id] = map(error)
+            }
+        }
+        for recordID in deleteIDs {
+            let id = recordID.recordName
+            var error: Error?
+            switch deleteResults[recordID] {
+            case .success?:
                 result.deleted.append(id)
-            case .failure(let error):
-                if let ckError = error as? CKError, ckError.code == .unknownItem {
-                    result.deleted.append(id)   // 已經不在（cascade 或對方刪了）
-                } else {
-                    result.failures[id] = Self.map(error)
-                }
+                continue
+            case .failure(let failure)?:
+                error = failure
+            case nil:
+                error = partialErrors[recordID]
+            }
+            guard let error else {
+                result.deleted.append(id)
+                continue
+            }
+            let mapped = map(error)
+            if mapped == .unknownItem {
+                result.deleted.append(id)
+            } else {
+                result.failures[id] = mapped
             }
         }
         return result
@@ -457,6 +599,31 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
         }
     }
 
+    // MARK: Development schema 種子（DEBUG，PR3 之前）
+
+    #if DEBUG
+    /// `-seedTravelShareSchema`：在 Development 環境對三種 record type 各存一筆所有欄位
+    /// 非 nil 的記錄（含 CKAsset 與全部 encryptedValues）再整個 zone 刪掉，讓 Console
+    /// 的 Deploy to Production 帶齊欄位表。回傳寫入的 record type 數。
+    func seedDevelopmentSchema() async throws -> Int {
+        let db = container.privateCloudDatabase
+        let zoneID = CKRecordZone.ID(zoneName: "TravelShare-schema-seed", ownerName: CKCurrentUserDefaultName)
+        try FileManager.default.createDirectory(at: assetDirectory, withIntermediateDirectories: true)
+        let assetURL = assetDirectory.appendingPathComponent("schema-seed.jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: assetURL, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: assetURL) }
+        do {
+            _ = try await db.save(CKRecordZone(zoneID: zoneID))
+            let records = TravelShareCodec.schemaSeedRecords(zoneID: zoneID, assetFileURL: assetURL)
+            let response = try await db.modifyRecords(saving: records, deleting: [], savePolicy: .allKeys, atomically: true)
+            _ = try await db.deleteRecordZone(withID: zoneID)
+            return response.saveResults.count
+        } catch {
+            throw Self.map(error)
+        }
+    }
+    #endif
+
     // MARK: 錯誤對照
 
     static func map(_ error: Error) -> TravelShareGatewayError {
@@ -483,16 +650,34 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
             return .unknownItem
         case .participantMayNeedVerification:
             return .participantMayNeedVerification
-        case .serverRejectedRequest, .invalidArguments, .badContainer, .missingEntitlement:
+        case .serverRejectedRequest, .invalidArguments:
             return .serverRejected(ckError.localizedDescription)
+        case .badContainer, .missingEntitlement:
+            return .containerUnavailable
         case .partialFailure:
-            // 整批 partialFailure：取第一個能對照的子錯誤。
-            if let first = ckError.partialErrorsByItemID?.values.first {
-                return map(first)
-            }
-            return .other(ckError.localizedDescription)
+            // 整批 partialFailure（字典順序不定，不能取 first）：依嚴重度挑一個代表——
+            // 配額 → 未登入 → 權限 → 容器 → schema → zone → 網路 → 其他。
+            let mapped = (ckError.partialErrorsByItemID ?? [:]).values.map { map($0) }
+            return mapped.min { severity($0) < severity($1) } ?? .other(ckError.localizedDescription)
         default:
             return .other("CKError \(ckError.code.rawValue): \(ckError.localizedDescription)")
+        }
+    }
+
+    /// partialFailure 代表錯誤的優先序（數字小＝優先）。
+    static func severity(_ error: TravelShareGatewayError) -> Int {
+        switch error {
+        case .quotaExceeded: return 0
+        case .notSignedIn: return 1
+        case .permissionFailure: return 2
+        case .containerUnavailable: return 3
+        case .serverRejected: return 4
+        case .zoneNotFound: return 5
+        case .network: return 6
+        case .participantMayNeedVerification: return 7
+        case .changeTokenExpired: return 8
+        case .unknownItem: return 9
+        case .other: return 10
         }
     }
 
@@ -517,8 +702,9 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
 
 // MARK: - 小工具
 
-/// 給 CKOperation 的 callback 收集結果用：NSLock 保護、可跨 @Sendable closure 持有。
-final class TravelShareLockedBox<Value: Sendable>: @unchecked Sendable {
+/// 給 CKOperation 的 callback 收集結果用：NSLock 保護、可跨 @Sendable closure 持有
+/// （Value 可以不是 Sendable——CKRecord 只在 lock 裡讀寫）。
+final class TravelShareLockedBox<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value
 

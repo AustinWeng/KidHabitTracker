@@ -10,6 +10,8 @@ final class TravelShareSettingsTests: XCTestCase {
         TravelShareSettings.enabledKey,
         TravelShareSettings.allowsCellularKey,
         TravelShareIntro.shownKey,
+        TravelShareSettings.iCloudSyncKey,
+        TravelShareSettings.pendingZoneWipesKey,
     ]
 
     override func setUp() {
@@ -27,6 +29,48 @@ final class TravelShareSettingsTests: XCTestCase {
     func testKeysMatchContract() {
         XCTAssertEqual(TravelShareSettings.enabledKey, "travelShareEnabled")
         XCTAssertEqual(TravelShareSettings.allowsCellularKey, "travelShareAllowsCellular")
+        // 主開關 key 與 KidHabitTrackerApp／SettingsView 的 @AppStorage 同一個字串
+        XCTAssertEqual(TravelShareSettings.iCloudSyncKey, "iCloudSyncEnabled")
+        // 說明卡旗標：Views 層的 TravelShareIntro 只是 Services 層 key 的門面
+        XCTAssertEqual(TravelShareSettings.introShownKey, "travelShareIntroShown")
+        XCTAssertEqual(TravelShareIntro.shownKey, TravelShareSettings.introShownKey)
+        XCTAssertEqual(TravelShareSettings.pendingZoneWipesKey, "travelSharePendingZoneWipes")
+    }
+
+    /// 遠端刪除沒刪成的 owner zone 待清單：JSON 往返、同代碼去重、清空就移除 key。
+    func testPendingZoneWipesRoundTripAndDedupeByFamilyCode() {
+        XCTAssertTrue(TravelShareSettings.pendingZoneWipes.isEmpty, "缺值＝空清單")
+        let a = TravelSharePendingZoneWipe(familyCode: "AAAA", zoneID: TravelShareZoneID(zoneName: "TravelShare-AAAA", ownerName: "_a"))
+        let b = TravelSharePendingZoneWipe(familyCode: "BBBB", zoneID: TravelShareZoneID(zoneName: "TravelShare-BBBB", ownerName: "_b"))
+        TravelShareSettings.enqueuePendingZoneWipe(a)
+        TravelShareSettings.enqueuePendingZoneWipe(b)
+        TravelShareSettings.enqueuePendingZoneWipe(a)
+        XCTAssertEqual(TravelShareSettings.pendingZoneWipes, [b, a], "同代碼只留最新一筆")
+        XCTAssertNotNil(UserDefaults.standard.data(forKey: TravelShareSettings.pendingZoneWipesKey))
+
+        TravelShareSettings.removePendingZoneWipe(familyCode: "BBBB")
+        XCTAssertEqual(TravelShareSettings.pendingZoneWipes, [a])
+        TravelShareSettings.removePendingZoneWipe(familyCode: "ZZZZ")
+        XCTAssertEqual(TravelShareSettings.pendingZoneWipes, [a], "沒有的代碼不動")
+        TravelShareSettings.removePendingZoneWipe(familyCode: "AAAA")
+        XCTAssertNil(UserDefaults.standard.object(forKey: TravelShareSettings.pendingZoneWipesKey), "清空就移除 key")
+    }
+
+    /// 引擎守門用的三合一：主開關、子開關、說明卡都要成立。
+    func testFeatureArmedRequiresAllThreeFlags() {
+        XCTAssertFalse(TravelShareSettings.isFeatureArmed, "說明卡未確認（預設 false）→ 未武裝")
+        TravelShareIntro.hasShown = true
+        XCTAssertTrue(TravelShareSettings.isFeatureArmed, "主開關／子開關缺值＝開")
+        TravelShareSettings.isICloudSyncEnabled = false
+        XCTAssertFalse(TravelShareSettings.isFeatureArmed)
+        TravelShareSettings.isICloudSyncEnabled = true
+        TravelShareSettings.isEnabled = false
+        XCTAssertFalse(TravelShareSettings.isFeatureArmed)
+        TravelShareSettings.isEnabled = true
+        XCTAssertTrue(TravelShareSettings.isFeatureArmed)
+        // TravelShareIntro 與 TravelShareSettings.hasConfirmedIntro 是同一個旗標
+        TravelShareSettings.hasConfirmedIntro = false
+        XCTAssertFalse(TravelShareIntro.hasShown)
     }
 
     // MARK: 預設值
