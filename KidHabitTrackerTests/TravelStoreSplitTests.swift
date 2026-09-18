@@ -25,7 +25,7 @@ import SQLite3
 /// 模擬器以 1.15 build 種資料後覆蓋安裝 1.16 build＋`-forceCloudKitOnSimulator`
 /// 驗過一次：NSPersistentCloudKitContainer 初始化＋就地遷移正常、無 init error；
 /// 但模擬器沒有 iCloud 帳號，鏡射**匯入**遇到私有庫既有 CD_TravelTrip 紀錄的行為
-/// 仍零證據，留給 PR3 實機腳本（TRAVEL_SHARE_1.16_SPEC 五）。
+/// 仍零證據，留給 1.15→1.16 升級實機腳本（TRAVEL_SHARE_1.16_SPEC 五）。
 @MainActor
 final class TravelStoreSplitTests: XCTestCase {
 

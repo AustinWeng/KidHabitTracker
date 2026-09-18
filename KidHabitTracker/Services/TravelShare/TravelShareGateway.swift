@@ -30,8 +30,9 @@ enum TravelShareGatewayError: Error, Sendable, Equatable {
     case participantMayNeedVerification
     /// Production schema 未部署、參數不合法等——不是重試能解的。
     case serverRejected(String)
-    /// travel 容器不在 entitlements（badContainer／missingEntitlement）：功能不可用，
-    /// 不是錯誤（PR3 加 entitlement 前的正常狀態）。
+    /// CloudKit 回 badContainer／missingEntitlement：這個建置拿不到 travel 容器。1.16 起
+    /// entitlements 已列容器，正常不會發生；provisioning profile 還沒帶到新容器、或
+    /// Portal 的容器尚未掛到 App ID 時會遇到。功能顯示為停用，不當錯誤列。
     case containerUnavailable
     case other(String)
 }
@@ -120,10 +121,12 @@ enum TravelShareEnvironment {
             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    /// travel 容器已加進 entitlements（PR3 建容器時把 project.yml 的
-    /// `TRAVEL_SHARE_CONTAINER_READY` 打開）。在那之前 CKContainer(identifier:) 對未列
-    /// 的容器會回 badContainer／missingEntitlement（是否在 init 就 trap 尚未真機驗證），
-    /// 這裡直接不建 gateway、功能顯示為停用。
+    /// travel 容器已列進 entitlements、可以建 CKContainer。1.16 起 project.yml 的 app
+    /// target 以 `SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TRAVEL_SHARE_CONTAINER_READY"`
+    /// 打開（Debug 與 Release 都有）。旗標保留是為了讓 entitlements 不含該容器的建置
+    /// 可以整個關掉旅行共享——CKContainer(identifier:) 對未列的容器會回 badContainer／
+    /// missingEntitlement（是否在 init 就 trap 尚未真機驗證），關掉旗標就直接不建
+    /// gateway、功能顯示為停用。
     static var isContainerProvisioned: Bool {
         #if TRAVEL_SHARE_CONTAINER_READY
         return true
@@ -599,7 +602,7 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
         }
     }
 
-    // MARK: Development schema 種子（DEBUG，PR3 之前）
+    // MARK: Development schema 種子（DEBUG；Production 部署前由協調者在實機跑）
 
     #if DEBUG
     /// `-seedTravelShareSchema`：在 Development 環境對三種 record type 各存一筆所有欄位

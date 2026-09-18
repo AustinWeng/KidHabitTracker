@@ -15,7 +15,7 @@ import SwiftData
 //   * 旅行共享子開關關 → disabled。
 //   * 首次說明卡（TravelShareSettings.introShownKey）尚未確認 → disabled、不碰 gateway
 //     （決策 (a)：使用者沒按「開始共享」前，不建 zone、不寫 Family、不上傳照片）。
-//   * travel 容器未 provision（TravelShareEnvironment）→ 不建 gateway → disabled。
+//   * 建置沒開 TRAVEL_SHARE_CONTAINER_READY（TravelShareEnvironment.isContainerProvisioned）→ 不建 gateway → disabled。
 //
 // 每輪（performCycle）：
 //   1. 帳號：accountStatus；userRecordName 每輪重讀，換了 iCloud 帳號 → state 作廢。
@@ -255,7 +255,7 @@ actor TravelShareEngine {
     }
 
     /// 待清單重試：每筆各試一次，成功（含 zone 已不在）才移除；gateway 不可用（模擬器／
-    /// 未 provision／未登入）或還是失敗就留著下次。不碰 state 檔，與同步輪互不影響。
+    /// 容器不可用／未登入）或還是失敗就留著下次。不碰 state 檔，與同步輪互不影響。
     func retryPendingZoneWipes() async {
         let pending = TravelShareSettings.pendingZoneWipes
         guard !pending.isEmpty, resolveGateway() != nil else { return }
@@ -302,8 +302,10 @@ actor TravelShareEngine {
     }
 
     #if DEBUG
-    /// `-seedTravelShareSchema`（PR3 之前）：Development 環境寫齊三種 record type 的全部
-    /// 欄位再刪 zone。回傳寫入筆數；gateway 不可用（模擬器／未 provision）→ 0。
+    /// `-seedTravelShareSchema`：Development 環境寫齊三種 record type 的全部欄位再刪 zone
+    ///（協調者在實機 Debug build 跑一次，再到 Console 把 travel 容器 Deploy to Production；
+    /// Production 部署後仍保留，之後每次加欄位都重跑再部署）。回傳寫入筆數；gateway
+    /// 不可用（模擬器／未登入／容器不可用）→ 0。
     func seedDevelopmentSchema() async throws -> Int {
         guard let gateway = resolveGateway() as? CloudKitTravelShareGateway else { return 0 }
         return try await gateway.seedDevelopmentSchema()
@@ -475,7 +477,8 @@ actor TravelShareEngine {
             // resetState／wipe 途中：什麼都不寫、狀態交給 resetState。
             return true
         } catch TravelShareGatewayError.containerUnavailable {
-            // travel 容器不在 entitlements（PR3 之前）：功能不可用，不是錯誤。
+            // 這個建置拿不到 travel 容器（profile 未帶新容器／Portal 未掛 App ID）：
+            // 功能不可用，不是錯誤。
             try? saveState(state, code: code, epoch: myEpoch)
             await setStatus { $0.phase = .disabled }
         } catch let gatewayError as TravelShareGatewayError {

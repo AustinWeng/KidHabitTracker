@@ -419,8 +419,10 @@ struct ContentView: View {
                 Task {
                     await TravelShareEngine.shared.configure(container: container)
                     #if DEBUG
-                    // PR3 之前：`-seedTravelShareSchema` 在 Development 寫齊三種 record type
-                    // 的全部欄位再刪 zone（真機＋登入 iCloud＋容器已 provision 才有作用）。
+                    // `-seedTravelShareSchema`：在 travel 容器的 Development 環境寫齊三種
+                    // record type 的全部欄位再刪 zone，讓 Console 能 Deploy to Production
+                    //（真機 Debug build＋登入 iCloud 才有作用；1.16 起容器已在 entitlements，
+                    // 之後每次加欄位都要重跑一次再部署）。
                     if ProcessInfo.processInfo.arguments.contains("-seedTravelShareSchema") {
                         do {
                             let count = try await TravelShareEngine.shared.seedDevelopmentSchema()

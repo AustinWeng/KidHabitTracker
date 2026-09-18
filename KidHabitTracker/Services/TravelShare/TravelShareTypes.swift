@@ -8,9 +8,10 @@ import Observation
 // 透過 `TravelShareEngine.shared` 觸發動作；引擎只透過 `TravelShareStatus`
 // 回報。所有型別都是值型別或 @MainActor 物件，跨 actor 傳遞安全。
 
-/// 第二個 iCloud 容器（TRAVEL_SHARE_1.16_SPEC 決策 1）。Developer Portal 尚未
-/// 建立、entitlements 也還沒加——程式碼一律經這個常數引用，協調者之後補
-/// entitlement 時只要對得上這個字串。
+/// 第二個 iCloud 容器（TRAVEL_SHARE_1.16_SPEC 決策 1）。1.16 起已列在 entitlements
+///（project.yml → KidHabitTracker.entitlements）並以 TRAVEL_SHARE_CONTAINER_READY
+/// 旗標讓引擎建 CKContainer；Developer Portal 的容器與 App ID 掛載由協調者處理。
+/// 程式碼一律經這個常數引用，entitlements 的字串必須與它一字不差。
 enum TravelShareContainer {
     static let identifier = "iCloud.com.austinweng.KidHabitTracker.travel"
 

@@ -28,7 +28,7 @@ import SwiftData
 // * 單元測試只以 cloudKitDatabase .none 開舊 store；.automatic 只在模擬器以
 //   -forceCloudKitOnSimulator（無 iCloud 帳號）驗過容器初始化＋就地遷移正常。
 //   鏡射匯入遇到私有庫既有 CD_TravelTrip／Place／Photo 紀錄會不會反覆出錯，
-//   要 PR3 實機腳本（TRAVEL_SHARE_1.16_SPEC 五）才有證據。
+//   要 1.15→1.16 升級實機腳本（TRAVEL_SHARE_1.16_SPEC 五）才有證據。
 enum ModelStoreLayout {
 
     /// 主 store 的檔名（Application Support/KidHabitTracker.store）。

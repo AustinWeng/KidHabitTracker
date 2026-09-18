@@ -215,7 +215,7 @@ enum TravelShareCodec {
         return record.encryptedValues.allKeys().isEmpty
     }
 
-    // MARK: Development schema 種子（PR3 之前）
+    // MARK: Development schema 種子（Production 部署前在實機跑）
 
     /// 三種 record type 各一筆、**所有欄位非 nil**（含 CKAsset 與全部 encryptedValues）
     /// 的記錄：Development 環境存一次再刪，讓 Deploy to Production 帶齊欄位表

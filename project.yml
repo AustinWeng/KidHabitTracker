@@ -30,13 +30,16 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: true
         GENERATE_INFOPLIST_FILE: false
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CURRENT_PROJECT_VERSION: "2"
-        MARKETING_VERSION: "1.15.0"
-        # 1.16 旅行共享：travel 容器（iCloud.com.austinweng.KidHabitTracker.travel）尚未
-        # 建立、entitlements 也還沒列。PR3 加 entitlement 時在這裡加
-        #   SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TRAVEL_SHARE_CONTAINER_READY"
-        # ——在那之前引擎不建 CKContainer（TravelShareEnvironment.isContainerProvisioned），
-        # 功能顯示為停用，不會每次回前景都拿 badContainer／missingEntitlement 當錯誤列。
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "1.16.0"
+        # 1.16 旅行共享：travel 容器（iCloud.com.austinweng.KidHabitTracker.travel）已列進
+        # 下方 entitlements（Developer Portal 的容器與 App ID 掛載由協調者處理）。這個旗標
+        # 讓 TravelShareEnvironment.isContainerProvisioned 回 true、引擎才會建 CKContainer。
+        # `$(inherited)` 必須保留，否則 Debug 的 DEBUG 條件會被蓋掉（#if DEBUG 的截圖鉤子
+        # 與 -seedTravelShareSchema 都會消失）。要臨時關掉旅行共享（例如 profile 還沒帶到
+        # 新容器的建置）就把這一行拿掉：功能顯示為停用，不會每次回前景都拿
+        # badContainer／missingEntitlement 當錯誤列。
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TRAVEL_SHARE_CONTAINER_READY"
     info:
       path: KidHabitTracker/Info.plist
       properties:
@@ -96,6 +99,11 @@ targets:
       properties:
         com.apple.developer.icloud-container-identifiers:
           - iCloud.com.austinweng.KidHabitTracker
+          # 1.16 旅行回憶家庭共享：第二個容器（CKShare 共享區域，TRAVEL_SHARE_1.16_SPEC
+          # 決策 1）。字串必須與 TravelShareContainer.identifier 一字不差；Portal 端的
+          # 容器與 App ID 掛載由協調者處理，缺一個就會在真機拿到 badContainer／
+          # missingEntitlement（引擎顯示為停用，不當錯誤列）。
+          - iCloud.com.austinweng.KidHabitTracker.travel
         com.apple.developer.icloud-services:
           - CloudKit
         # CloudKit silent push (NSPersistentCloudKitContainer mirror) needs
