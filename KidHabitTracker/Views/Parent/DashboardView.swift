@@ -10,10 +10,15 @@ struct DashboardView: View {
     @Query private var allTaskInstances: [TaskInstance]
     @Query(sort: \RewardRedemption.requestedAt, order: .reverse)
     private var allRedemptions: [RewardRedemption]
+    /// 1.15 旅行回憶：家庭層級的旅行（入口卡的迷你地圖與合計）。
+    @Query(sort: \TravelTrip.startDate, order: .reverse)
+    private var trips: [TravelTrip]
 
     #if DEBUG
     /// Drives the S4 smoke-test deep link ("-screenshotTab=growth").
     @State private var screenshotPushGrowth = false
+    /// 1.15: "-screenshotTab=travel" lands directly on TravelMemoryView.
+    @State private var screenshotPushTravel = false
     #endif
 
     /// Non-nil presents the agreement sheet for that child (1.9 約定).
@@ -76,6 +81,10 @@ struct DashboardView: View {
                     // Growth tracking (S3.4.1)
                     growthCard
 
+                    // Travel memories (1.15 旅行回憶)
+                    travelCard
+                        .id("travelCard")
+
                     // Agreements (1.9 約定機制)
                     agreementCard
 
@@ -127,10 +136,19 @@ struct DashboardView: View {
             .navigationDestination(isPresented: $screenshotPushGrowth) {
                 GrowthTrackingView()
             }
+            .navigationDestination(isPresented: $screenshotPushTravel) {
+                TravelMemoryView()
+            }
             .onAppear {
                 if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
                    ProcessInfo.processInfo.arguments.contains("-screenshotTab=growth") {
                     screenshotPushGrowth = true
+                }
+                // 1.15 旅行回憶：同一家族的鉤子，直接落在 TravelMemoryView
+                // （再由它讀 -screenshotTravel=… 決定分頁／sheet）。
+                if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
+                   ProcessInfo.processInfo.arguments.contains("-screenshotTab=travel") {
+                    screenshotPushTravel = true
                 }
                 // 約定 sheet 驗證鉤子：-screenshotAgreement=sheet 直接打開
                 // 第一位小孩的約定 sheet（simctl 可截圖但不能點）。
@@ -146,6 +164,14 @@ struct DashboardView: View {
                    ProcessInfo.processInfo.arguments.contains("-screenshotScroll=bottom") {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                         scrollProxy.scrollTo("redemptionHistory", anchor: .bottom)
+                    }
+                }
+                // 1.15: "-screenshotScroll=travel" centres the travel entry
+                // card so the mini map snapshot can be captured whole.
+                if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
+                   ProcessInfo.processInfo.arguments.contains("-screenshotScroll=travel") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        scrollProxy.scrollTo("travelCard", anchor: .center)
                     }
                 }
             }
@@ -335,6 +361,41 @@ struct DashboardView: View {
         }
         .padding()
         .doodleCardStyle(background: theme.cream)
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        .padding(.bottom, DoodleTokens.shadowOffset.height)
+    }
+
+    /// 1.15 旅行回憶 entry card (Dashboard artboard): title row with a map
+    /// icon badge, then one NavigationLink covering the mini map snapshot,
+    /// the family-level totals ("我們家去過 N 個國家／地區・M 個地方"), the
+    /// latest trip line, the flag row and a chevron. No trips: a single
+    /// invitation line ("還沒有旅行回憶，來加第一趟吧") + chevron.
+    private var travelCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                if parentStyle == .classic {
+                    Image(systemName: "map.fill")
+                        .font(.headline)
+                        .foregroundStyle(theme.primary)
+                } else {
+                    DoodleIconBadge(systemName: "map.fill", tint: theme.ink, fill: theme.creamDeep)
+                        .rotationEffect(.degrees(-6))
+                }
+                Text("旅行回憶")
+                    .parentFont(.doodleTitle(18))
+                    .parentInk()
+                Spacer()
+            }
+            NavigationLink {
+                TravelMemoryView()
+            } label: {
+                TravelDashboardEntry(trips: trips)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("打開旅行回憶")
+        }
+        .padding()
+        .doodleCardStyle(background: theme.paper)
         .padding(.trailing, DoodleTokens.shadowOffset.width)
         .padding(.bottom, DoodleTokens.shadowOffset.height)
     }
@@ -649,6 +710,60 @@ private struct GrowthDashboardRow: View {
             ?? String(localized: "體重 —")
         let values = "\(height)・\(weight)"
         return String(localized: "\(values)（\(record.date.formatted(date: .abbreviated, time: .omitted))）")
+    }
+}
+
+/// 1.15 旅行回憶 entry body (everything under the title row is one link):
+/// mini map snapshot + totals + latest trip + flags + chevron.
+private struct TravelDashboardEntry: View {
+    let trips: [TravelTrip]
+
+    @Environment(\.doodleTheme) private var theme
+
+    private var placeCount: Int { trips.reduce(0) { $0 + $1.placeCount } }
+    private var countryCodes: [String] { TravelText.countryCodes(in: trips) }
+
+    /// 「我們家去過 2 個國家／地區・8 個地方」；沒有國碼時只講地方數。
+    private var summaryLine: String {
+        if countryCodes.isEmpty {
+            return String(localized: "我們家去過 \(placeCount) 個地方")
+        }
+        return String(localized: "我們家去過 \(countryCodes.count) 個國家／地區・\(placeCount) 個地方")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !trips.isEmpty {
+                TravelMiniMapView(trips: trips)
+            }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if trips.isEmpty {
+                        Text("還沒有旅行回憶，來加第一趟吧")
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                    } else {
+                        Text(summaryLine)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                        if let recent = TravelText.recentTripLine(in: trips) {
+                            Text(recent)
+                                .parentFont(.doodleBody(13))
+                                .parentInkSoft()
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                if !countryCodes.isEmpty {
+                    TravelFlagRow(countryCodes: Array(countryCodes.prefix(3)))
+                }
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .parentInkSoft(0.7)
+            }
+        }
+        .contentShape(Rectangle())
     }
 }
 

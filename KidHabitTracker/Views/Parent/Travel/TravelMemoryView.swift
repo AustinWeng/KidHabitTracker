@@ -1,0 +1,296 @@
+import SwiftUI
+import SwiftData
+
+// MARK: - 分頁
+
+enum TravelSegment: String, CaseIterable, Identifiable {
+    case map
+    case timeline
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .map: return String(localized: "地圖")
+        case .timeline: return String(localized: "時間軸")
+        }
+    }
+}
+
+// MARK: - 旅行回憶主頁（Main／Timeline／Empty artboard）
+
+/// 家長頁「旅行回憶」獨立頁（NavigationStack 由父層提供）。
+/// 頂部 DoodleSegmentedPicker「地圖／時間軸」；有旅行 → TravelMapView 或
+/// TravelTimelineView；沒有 → 空狀態（星寶＋泡泡＋新增按鈕＋「怎麼運作」卡）。
+/// toolbar：左返回、principal 標題、右 plus → 新增旅行 sheet。
+struct TravelMemoryView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.dismiss) private var dismiss
+    @Query private var families: [Family]
+    @Query(sort: \TravelTrip.startDate, order: .reverse) private var trips: [TravelTrip]
+
+    @State private var segment: TravelSegment
+    @State private var showAddSheet = false
+    @State private var selectedPlace: TravelPlace?
+
+    #if DEBUG
+    /// 截圖鉤子（-screenshotTravel=…）：強制空狀態／push 旅程詳情／開手動選地點。
+    @State private var forceEmpty = false
+    @State private var screenshotTrip: TravelTrip?
+    @State private var showPickSheet = false
+    #endif
+
+    init(initialSegment: TravelSegment = .map) {
+        _segment = State(initialValue: initialSegment)
+    }
+
+    private var isEmpty: Bool {
+        #if DEBUG
+        if forceEmpty { return true }
+        #endif
+        return trips.isEmpty
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            DoodleSegmentedPicker(
+                options: TravelSegment.allCases.map { ($0, $0.displayName) },
+                selection: $segment
+            )
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+
+            if isEmpty {
+                emptyState
+            } else {
+                switch segment {
+                case .map:
+                    TravelMapView(trips: trips) { place in
+                        selectedPlace = place
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+                case .timeline:
+                    TravelTimelineView(trips: trips)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { DoodlePaperBackground() }
+        .navigationTitle("旅行回憶")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .parentToolbarBackground()
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                DoodleNavCircleButton(systemName: "chevron.left", accessibility: String(localized: "返回")) {
+                    dismiss()
+                }
+            }
+            ToolbarItem(placement: .principal) {
+                Text("旅行回憶")
+                    .parentFont(.doodleTitle(20))
+                    .parentInk()
+            }
+            ToolbarItem(placement: .primaryAction) {
+                DoodleNavCircleButton(systemName: "plus", accessibility: String(localized: "新增旅行")) {
+                    showAddSheet = true
+                }
+                .disabled(families.isEmpty)
+                .opacity(families.isEmpty ? 0.4 : 1)
+            }
+        }
+        .sheet(isPresented: $showAddSheet) {
+            if let family = families.first {
+                TravelTripFormSheet(family: family, onSaved: {})
+            }
+        }
+        .sheet(item: $selectedPlace) { place in
+            TravelPlaceCardView(place: place)
+        }
+        #if DEBUG
+        .navigationDestination(item: $screenshotTrip) { trip in
+            TravelTripDetailView(trip: trip)
+        }
+        .sheet(isPresented: $showPickSheet) {
+            TravelPickPlaceSheet { _ in }
+        }
+        .onAppear(perform: applyScreenshotHook)
+        #endif
+    }
+
+    // MARK: 空狀態（Empty artboard）
+
+    private var emptyState: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                VStack(spacing: 12) {
+                    MascotView(mood: .thinking, size: 72)
+                        .rotationEffect(.degrees(-7))
+                    DoodleSpeechBubble {
+                        Text("還沒有旅行回憶！")
+                            .parentFont(.doodleHandwrite(17))
+                            .parentInk()
+                    }
+                    Text("選幾張旅行照片，我會幫你找出去過的地方。")
+                        .parentFont(.doodleBody(14))
+                        .parentInkSoft()
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 260)
+                    Button {
+                        showAddSheet = true
+                    } label: {
+                        Label("新增旅行", systemImage: "plus")
+                            .parentFont(.doodleHandwrite(17))
+                    }
+                    .buttonStyle(.doodle(.primary))
+                    .disabled(families.isEmpty)
+                    .padding(.top, 4)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(16)
+                .doodleCardStyle(background: theme.cream)
+                .padding(.trailing, DoodleTokens.shadowOffset.width)
+                .padding(.bottom, DoodleTokens.shadowOffset.height)
+
+                howItWorksCard
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
+        }
+    }
+
+    private var howItWorksCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("怎麼運作")
+                .parentFont(.doodleTitle(18))
+                .parentInk()
+            howRow(icon: "photo.on.rectangle", title: "選幾張旅行照片", subtitle: "不需要相簿或定位權限")
+            DoodleDashedLine()
+            howRow(icon: "mappin.and.ellipse", title: "星寶從照片找出去過的地方", subtitle: "沒有位置的照片可以手動選")
+            DoodleDashedLine()
+            howRow(icon: "checkmark.seal", title: "每個地方蓋一枚回憶章", subtitle: "記下孩子那時候幾歲")
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.paper)
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        .padding(.bottom, DoodleTokens.shadowOffset.height)
+    }
+
+    private func howRow(icon: String, title: LocalizedStringKey, subtitle: LocalizedStringKey) -> some View {
+        HStack(spacing: 12) {
+            DoodleIconBadge(systemName: icon, tint: theme.ink, fill: theme.creamDeep)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
+                Text(subtitle)
+                    .parentFont(.doodleBody(13))
+                    .parentInkSoft()
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+    }
+
+    // MARK: 截圖鉤子
+
+    #if DEBUG
+    /// `-screenshotTravel=map|timeline|trip|place|add|pick|empty`（配 -screenshotMode）：
+    /// simctl 能截圖不能點，直接呈現對應狀態。`-screenshotTravelIndex=N` 可選
+    /// 第 N 趟（0 起、依 startDate 降冪；預設 0）給 trip／place 用。
+    private func applyScreenshotHook() {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("-screenshotMode"),
+              let raw = args.first(where: { $0.hasPrefix("-screenshotTravel=") }) else { return }
+        let mode = String(raw.dropFirst("-screenshotTravel=".count))
+        let index = args
+            .first(where: { $0.hasPrefix("-screenshotTravelIndex=") })
+            .flatMap { Int($0.dropFirst("-screenshotTravelIndex=".count)) } ?? 0
+        let targetTrip = trips.indices.contains(index) ? trips[index] : trips.first
+        switch mode {
+        case "timeline":
+            segment = .timeline
+        case "empty":
+            forceEmpty = true
+        case "trip":
+            segment = .timeline
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                screenshotTrip = targetTrip
+            }
+        case "place":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                selectedPlace = targetTrip?.sortedPlaces.first
+            }
+        case "add":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                showAddSheet = true
+            }
+        case "pick":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                showPickSheet = true
+            }
+        default:
+            segment = .map
+        }
+    }
+    #endif
+}
+
+// MARK: - 文案／日期 helper（旅行回憶各頁共用）
+
+enum TravelText {
+    /// 「2026年8月8日 – 8月10日」；同一天只寫一次；跨年結束日也帶年。
+    static func dateRange(_ start: Date, _ end: Date, calendar: Calendar = .current) -> String {
+        let startText = start.formatted(.dateTime.year().month().day())
+        if calendar.isDate(start, inSameDayAs: end) { return startText }
+        let sameYear = calendar.component(.year, from: start) == calendar.component(.year, from: end)
+        let endText = sameYear
+            ? end.formatted(.dateTime.month().day())
+            : end.formatted(.dateTime.year().month().day())
+        return "\(startText) – \(endText)"
+    }
+
+    /// 「2026年9月」
+    static func monthYear(_ date: Date) -> String {
+        date.formatted(.dateTime.year().month())
+    }
+
+    /// 「7月21日」
+    static func monthDay(_ date: Date) -> String {
+        date.formatted(.dateTime.month().day())
+    }
+
+    /// 回憶章上的日期「2025.07.21」（固定阿拉伯數字）。
+    static func stampDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy.MM.dd"
+        return formatter.string(from: date)
+    }
+
+    /// 「最近一趟：回阿嬤家・2026年9月」（依 startDate 最新的一趟）。
+    static func recentTripLine(in trips: [TravelTrip]) -> String? {
+        guard let latest = trips.max(by: { $0.startDate < $1.startDate }) else { return nil }
+        return String(localized: "最近一趟：\(latest.title)・\(monthYear(latest.startDate))")
+    }
+
+    /// 去過的國家（依旅行順序去重）。
+    static func countryCodes(in trips: [TravelTrip]) -> [String] {
+        var seen = Set<String>()
+        return trips.flatMap(\.countryCodes).filter { seen.insert($0).inserted }
+    }
+
+    /// 「沖繩縣 本部町」：一級行政區＋市鎮都有就並列，否則退回 displayRegion。
+    static func regionLine(for place: TravelPlace) -> String {
+        let admin = place.adminArea.trimmingCharacters(in: .whitespaces)
+        let local = place.locality.trimmingCharacters(in: .whitespaces)
+        if !admin.isEmpty, !local.isEmpty, admin != local {
+            return "\(admin) \(local)"
+        }
+        return place.displayRegion
+    }
+}
