@@ -15,6 +15,9 @@
 > **WP3（旅行共享引擎防護，第十六節）**：Travel.store 退到記憶體模式時引擎停手、只推使用者明確的刪除、claim 要指到這個家庭的 zone 才跟、
 > 只推目前家庭的旅行、沒 bytes 的照片不推且缺圖補傳、待清單不刪重新加入後的 zone、只有建立者的 Apple ID 建共享區域、使用者在「設定」App
 > 刪了 iCloud 資料不自動重建、換 Apple ID 先作廢 state。新檔：`KidHabitTrackerTests/TravelShare/TravelShareSafetyTests.swift`。
+> **第四輪審查（第十七節）**：清除過的裝置重新加入後家庭照常同步（不必打開鏡射，打開前先確認）、「這個家庭已被刪除」頁每個動作都要家長 PIN
+> 並加「稍後再說」、同一個 Apple ID 發出的刪除改提醒先匯出並可「關閉 iCloud 同步並保留」、取消刪除不再自動刪本機、修復先重建再刪標記。
+> 新檔：`KidHabitTrackerTests/SyncSafetyReviewTests.swift`。**59 條同步安全稽核的逐條處理結果在第十八節。**
 
 ## 一、事故（2026-09-19，已查證）
 
@@ -769,3 +772,220 @@ claim 比對（同 Apple ID 別代碼、claim 清空、同 zone 新 URL、空白
 換 Apple ID（state 作廢在刪 zone 之前、wipe 不刪別帳號的同名 zone、舊 state 解碼）、全量重抓解不開的不刪、沒抓成的 token 不前進、清除這台刪 state 與清單、
 容器工廠順序、清空順序、刪旅行的呼叫點。既有 `TravelShareEngineTests`／`TravelShareDiffTests`／`TravelShareGatewayTests`／`TravelShareUITextTests`
 依新語意更新（刪除要有清單、遠端 cascade 不再重推刪除、userDeletedZone 單獨對應、待清單多兩欄）。數字見 commit 訊息。
+
+## 十七、第四輪審查修正（2026-09-19，WP1–WP3 之後的資料安全＋體驗合規兩路審查）
+
+> 兩路共 23 條：資料安全 10 條（1 must、4 should、5 nit）、體驗合規 13 條（1 must、6 should、6 nit），兩路的 must 有一條相同
+> （「這個家庭已被刪除」頁的清除不用 PIN）。程式：`Services/FamilyMembership.swift`、`Services/CloudKitSyncService.swift`、
+> `App/KidHabitTrackerApp.swift`、`Views/Launch/FamilyDeletedView.swift`、`Views/Launch/DeviceWipePendingView.swift`（新 `KeepDataRelaunchView`）、
+> `Views/Launch/ICloudImportWaitingView.swift`、`Views/Launch/ProfilePickerView.swift`、`Views/Parent/SettingsView.swift`、
+> `Views/Parent/PendingChildDeletionCard.swift`、`Views/Parent/DeleteWholeFamilySheet.swift`、`Views/Parent/Travel/TravelMemoryView.swift`、
+> `Views/Parent/TravelShare/TravelShareUIText.swift`。新測試 `KidHabitTrackerTests/SyncSafetyReviewTests.swift`。
+> 不改 CloudKit schema、不改公開庫權限、不加 model 欄位。
+> **本節取代**：§14.7「開關關掉＝不碰雲端」只適用於使用者親手關掉；§14.1「每一種來源都說資料都還在」（sameAppleID 不再這樣說）；
+> §九 R7 撤回時 `.alreadyDeleted` 按「好」就刪本機。
+
+### 17.1 清除過的裝置重新加入後照常同步（資料安全 must：WP1 item 7 的回歸）
+
+```
+ 離開家庭並清除／只清除這台／「已被刪除」頁的清除
+   └ DeviceLocalWipe.arm：iCloudSyncEnabled＝false ＋ iCloudSyncOffAfterLeavingFamily＝true
+       └ 重新開啟：開資料庫前刪檔，主 store 以 .none 開（不匯入私有庫裡的舊家庭）
+           └ Onboarding 加入或建立家庭
+               ├ WP1 版：FamilySyncGate 看開關 → 完全不同步；畫面還叫使用者「到設定打開」
+               │         → 一打開，.automatic 鏡射把舊家庭匯回：兩個 Family、同 UUID 的孩子兩列（稽核 mirror A2／A3）
+               └ 現在：publicSyncConsented＝開關開著 ∨ 開關是 App 為了清除而關的
+                       → 家庭快照（公開庫）照常同步；私有庫鏡射維持關閉；畫面不叫使用者打開；要打開先確認
+```
+
+- `FamilySyncGate.publicSyncConsented`：使用者**親手**關掉開關（設定頁打開時會清掉旗標，之後再關）才是「只存本機」，家庭快照也不碰雲端（審查 destructive A10 照舊）。
+- 經過它的地方：`sync`／`syncAndWait`／`performSync`／`mayStillMerge`（經 `allows`）、`remoteDeletionCheck`、`syncPausedMessage`、設定頁角色推定。
+- Onboarding 加入分頁、設定頁 iCloud 區 footer：開關是 App 關的 → 說明家庭同步照常、不需要打開；使用者關的照舊說明。
+- 設定頁打開「啟用 iCloud 同步」前先跳「打開 iCloud 同步？」（`enableICloudSyncMessage`，稽核 mirror A3 fix (3)）：App 關的版本說清楚會把這個
+  Apple ID 在 iCloud 上原本的家庭帶回來、可能出現兩個家庭或重複的孩子、和家人同步不需要這個開關；使用者關的版本說明可能出現兩個家庭。
+- 旅行共享仍只看開關本身（主開關是旅行共享的前提，既有設計，見 17.8）。
+
+### 17.2 「這個家庭已被刪除」頁要家長 PIN（兩路 must）
+
+這一頁在 ContentView 排在選身分之前，孩子的裝置上任何人都看得到。
+
+| 動作 | 以前 | 現在 |
+|---|---|---|
+| 匯出家庭資料、日記備份、保留並離開 | 直接做 | 先過 `VerifyDeletePINView`（這一頁通過一次即可） |
+| 清除這台裝置的資料 | 按兩下紅鈕 | 每次都要 PIN，再跳原本的確認框 |
+| 稍後再說（新） | — | 不需要 PIN、不動任何資料；只在這次開啟不擋（ContentView `@State`，不寫 UserDefaults），家庭同步與旅行引擎照樣停手，下次冷啟動再顯示 |
+
+「稍後再說」也是忘記 PIN 時的出口：孩子不必為了進 App 做不可逆的選擇。
+
+### 17.3 建立者不會被自己的頁面擋住（資料安全 should）
+
+- `RemoteDeletionCheck.evaluate`（純函式，`performRemoteDeletionCheck` 改用它）：有標記、卻拿不到這台的帳號（`userRecordID` 暫時失敗）→ `notChecked`。
+  以前會判 `deletedUnverified` 並存下頁面；之後每次回前景雖然判得出 `repairAsCreator`，修復第一行的 `FamilySyncGate` 被自己的頁面擋下，家庭永遠修不回來。
+- `FamilyDeletedPageUpdate.after`（純函式，`handleRemoteDeletion` 先用它更新頁面、再做反應）：`repairAsCreator` 一律先拿掉頁面；查不到維持原狀；
+  家庭回來了拿掉；已被刪除才存下頁面。
+
+### 17.4 同一個 Apple ID 發出的刪除（資料安全 should）
+
+- `RemoteDeletionCheck.writtenByCurrentAppleID`：標記的寫入者（伺服器欄位）含這台的 Apple ID。來源判斷改成：寫入者含這台的 Apple ID，
+  或這台就是釘住的建立者 → `sameAppleID`。以前只有後者；B 的孩子 iPad（和按刪除的 1.13 成員 B 同一個 Apple ID）看到的是 unverified 版。
+- 發出刪除的那台（同一個 Apple ID）一定刪了自己的本機資料與私有 zone，刪除接下來會經鏡射傳到這台。`sameAppleID` 頁不再說「資料都還在」，
+  改成紅框提醒「這次刪除很可能也會經 iCloud 同步到這台……請先匯出」。
+- 保留改成「關閉 iCloud 同步並保留這台的資料」（`FamilyDetach.keepDataAndStopSyncing`）：清代碼與角色、關開關（記成 App 關的，
+  之後重新加入時家庭照常同步）、記 `familyDetachRelaunchPending` → 整棵樹換成 `KeepDataRelaunchView` 請使用者重新開啟；
+  容器工廠在讀開關之前 `consumeRelaunchPending`。重新開啟之前鏡射仍可能把刪除匯進來，畫面明寫、請使用者盡快重開。不刪任何一列。
+
+### 17.5 取消刪除遇到家庭已被刪（資料安全 should，030e1cf 留下的）
+
+- `cancelWholeFamilyDeletion` 查到「資料記錄不在、標記在」時比對標記寫入者（`WholeFamilyDeletionCancelResult.forMissingFamilyRecord`）：
+  釘住的建立者（＝這台）寫的 → `.alreadyDeleted`；不是 → `.deletedByOther`；沒有釘住值 → `.alreadyDeleted`；拿不到這台的帳號 → `.failed`。
+- `.alreadyDeleted`：提示框給「保留這台的資料」（`FamilyDetach.keepDataAndLeave`，本機一列都不刪；這台若是旅行共享的建立者，共享區域照原本的
+  刪除流程收掉、失敗排待清單）與「刪除這台的資料」（原本的 `finishLocalDeletionAfterCloudDeletion`）。以前唯一的「好」會直接刪本機並經鏡射傳出，
+  使用者選的卻是「取消刪除」。
+- `.deletedByOther`：還原代碼、撤回進行中紀錄，`repairForeignDeletion` 用本機資料重建（只有釘住的建立者 Apple ID 做得了）；失敗不清任何資料，
+  回前景再試。
+
+### 17.6 修復先重建、再刪標記（資料安全 nit）
+
+`repairForeignDeletion` 以前先刪標記、再重建，中間一兩秒「沒標記、也沒記錄」：1.13／1.16.0 (1) 的同步遇到 unknownItem 會直接建新記錄，
+還沒釘住建立者的新版成員重查標記也會放行，記錄就改掛在那台的 Apple ID 名下（權限退回 Create 後，建立者寫不回也刪不掉）。現在順序是
+重讀標記 → 記錄不在就先用本機資料重建 → 再刪標記；重建期間其他裝置看到「標記在、記錄不在」照舊不建，重建後是「標記在、記錄在」（新版忽略標記）。
+刪標記遇到網路錯誤：記錄已重建就回 `keptAndIgnored(familyRestored: true)`（下次回前景再刪），沒重建回 `.failed`。
+
+### 17.7 其他小修
+
+- 匯出家庭資料（設定頁與已被刪除頁共用）帶上另一台刪除、還在等決定的小孩（`hiddenChildIds: []`）；上傳到家庭的快照照舊排除（WP2）。
+- 「建立新的家庭代碼」確認：同一個 Apple ID 的裝置繼續共用這份資料，另一台還在原本的家庭時同一份資料會出現在新舊兩個代碼，建議改用「輸入原本的家庭代碼」。
+- 決定卡「保留」不承諾一定恢復到其他裝置（`_icloud`＝Create 時成員上傳不了）：按鈕只寫「保留」，說明寫「這台同步上傳後，其他裝置也會跟著恢復」。
+- 「無法確認是誰刪的」頁多一段：建立家庭的裝置開啟後可能會恢復、這一頁會自動消失，建議先不要清除。保留確認寫出原本的代碼（離開後這台不再保存）；
+  建立者刪除的版本不再提「輸入原本的家庭代碼」（那個家庭已確定刪除）。
+- 等待 iCloud 匯入頁 12 秒後出現「先不等了，直接開始」→ Onboarding＋既有的 gaveUpNote（可能變成兩個家庭）。
+- 旅行共享等待文案改成「等待建立家庭的家長在『旅行回憶』按『開始共享』」（WP3 起只有建立者的 Apple ID 建共享區域，開 App 不會解決）。
+- 沒有家庭代碼時，刪除列標題改「清除這台裝置的資料」（「離開家庭」說不通）。
+- 「誰在使用？」有小孩因另一台刪除而隱藏時，說明「有小孩等家長在『家長管理』確認」。
+- 刪除整個家庭確認頁：「已更新到最新版的裝置」會看到「這個家庭已被刪除」頁，舊版裝置可能直接清除。
+- 旅行回憶頁：Travel.store 退到記憶體模式時頂端提示「這次新增的內容不會保存」並擋掉新增（以前新增的旅行重開就不見）。
+- 字串：en 兩句所有格引號改寫法、ja 兩句「App」→「アプリ」、WP3 新句「Apple 帳號」→「Apple ID」；日記備份 HTML 的錄音提示補 en／ja（既有漏譯）。
+- DEBUG 驗證鉤子：`-screenshotImportWaitSkip`、`-screenshotDeletedPageBottom`、`-screenshotDeletedPageAction=clear|keep|exportFamily`、
+  `-screenshotPush=enableICloudConfirm`、`-screenshotPush=cancelAlreadyDeleted`。
+
+### 17.8 刻意不修／需 Austin 決定
+
+- **同一個 Apple ID 用代碼重新加入時要不要當成建立者（體驗 should，5.1.1(v) 殘留）——需 Austin 決定。** 建立者只有一台裝置、按了「只清除這台裝置」
+  （確認文案已寫「之後無法從這台刪除整個家庭」）再用原代碼加入 → 角色 member，雲端的 `family-<code>` 無法在 App 內刪除。審查建議加入時若
+  釘住的建立者＝目前的 Apple ID 就把角色清成 unknown（出現有強烈警告的次要入口）。沒有照做，因為這會讓事故那種「同一個 Apple ID 的第二支手機
+  用代碼加入」重新拿到「刪除整個家庭」入口，違反 Austin 核准的修法 ①（加入的裝置只能離開）。兩個方向請 Austin 選：維持現狀（靠確認文案），
+  或採審查建議（次要入口＋強烈警告＋釘住建立者預檢）。
+- **標記歸屬改以最後寫入者為準（資料安全 nit）——不修。** 目前「建立者或最後寫入者任一是釘住的建立者」就算建立者刪的。改成只看最後寫入者，
+  在「建立者真的刪了家庭、之後 1.13 成員又改寫標記」時，建立者同 Apple ID 還留著資料的裝置會把刻意刪掉的家庭重建上傳（5.1.1(v) 的反方向）。
+  現行規則在錯的時候只會多顯示一頁「已被刪除」、不會少任何資料，兩種錯誤裡選資料與隱私都安全的那一種。
+- **預設等級去重跨 Apple ID（資料安全 nit）——不修。** 只影響等級設定值（之後由 `ensureLevelDefinitions` 補種），需要兩個 Apple ID 在重複列存在的
+  同一段時間改名；改規則（永遠保留最早那列）會讓改過名的等級和原本那列同時留著、畫面上一直重複。
+- **旅行共享在「App 關的開關」下仍停用**：旅行共享走第二個容器，和主 store 鏡射無關，技術上可以放行；但旅行共享以主開關為前提是既有產品設計
+  （設定頁、詳情頁、旅行頁都依它顯示），改動範圍大，列為後續。清除過又想用旅行共享的家長打開開關前會看到 17.1 的確認說明。
+
+### 17.9 兩種公開庫權限
+
+| 情境 | `_icloud`＝Write | `_icloud`＝Create |
+|---|---|---|
+| 清除過的裝置（不同 Apple ID）重新加入 | 家庭快照照常雙向同步，鏡射維持關閉 | 家庭快照照常單向同步（上傳 permissionFailure，既有限制） |
+| 建立者被誤存頁面後修復 | 拿掉頁面 → 重建記錄 → 刪標記 | 拿掉頁面 → 重建記錄（只要 Create）→ 刪標記失敗只提示一次 |
+| 同 Apple ID 發出的刪除 | sameAppleID 頁，可關同步保留 | 同左（同 Apple ID 本來就有權限） |
+| 取消刪除時是別的裝置刪的 | 還原代碼、重建、刪標記 | 還原代碼、重建、標記刪不掉只提示 |
+
+### 17.10 測試與驗證
+
+`SyncSafetyReviewTests`（新，22 題）：閘門矩陣、清除→重新開啟→加入後照常同步的整段 UserDefaults 流程、沒有地方叫清除過的裝置打開開關（結構）、
+打開開關前確認、已被刪除頁的 PIN 閘門與「稍後再說」（結構）、拿不到帳號不下判斷、建立者修復先拿掉頁面、頁面更新矩陣、同一個 Apple ID 的來源判斷與文案、
+保留確認帶代碼的條件、關同步保留的旗標與接線、取消刪除的分類與不自動刪本機、修復順序、匯出帶上等決定的小孩（真 store）、文案修正、旅行記憶體模式提示、
+等待頁出口、三語齊全與退役字串。既有 `FamilyLifecycleTests`、`FamilyMembershipTests`、`MergeSemanticsTests` 依新語意更新（sameAppleID 不再說資料都還在、
+頁面更新改走純函式、`remoteDeletionCheck` 的閘門、退役字串）。模擬器 zh／en／ja 截圖：已被刪除頁三種來源與頁底、清除的 PIN 畫面、打開 iCloud 同步確認、
+取消刪除的保留／刪除提示、關同步保留後的重新開啟畫面、等待頁出口、沒有代碼的刪除列、隱藏小孩的說明。數字見 commit 訊息。
+
+## 十八、同步安全稽核處理表（59 條）
+
+> 稽核確認為真的 59 條（snapshot 15、destructive 16、travel 14、mirror 14）。「已修」後面是 commit：030e1cf（第二輪審查修正）、
+> 0e0b991（WP1）、9eb7f1e（WP2）、02590f8（WP3）、本次（第四輪審查修正，第十七節）。「需 Austin」＝要動 Production 設定、Console 或產品取捨，程式做不到或不該自己決定。
+
+### snapshot（公開庫家庭快照）
+
+| # | 嚴重度 | 處理 | 說明 |
+|---|---|---|---|
+| A1 | must | 已修 0e0b991；權限退回 Create 需 Austin | 1.13 成員在 Write 下刪掉資料記錄 → 1.16 不再自動清空，改「已被刪除」頁；建立者以釘住的 Apple ID 修復。1.13 裝置仍會自清（只能靠更新）。修法 (1) 把 `_icloud` 退回 Create 是 Production 設定，程式兩種權限都安全（§14.8、§17.9） |
+| A2 | should | 需 Austin | Console 確認 FamilySync 的 familyCode／updatedAt／recordName 沒有 QUERYABLE／SORTABLE／SEARCHABLE index，有就移除後部署 |
+| A3 | must | 已修 9eb7f1e | 另一台傳來的小孩刪除改兩段式（隱藏＋家長總覽決定卡）；本次讓匯出帶上等決定的小孩、決定卡不承諾一定恢復 |
+| A4 | must | 已修 0e0b991；schema 部分不修 | 不再自動產生代碼、「家庭代碼遺失」卡。Family 加 shareCode 欄位需要部署 schema，本次不做（§14.9） |
+| A5 | must | 已修 0e0b991＋本次；去重不修 | 首次啟動等 iCloud 匯入；本次加 12 秒出口。重複 Family 去重與 @Query 排序牽涉搬移關聯，列為後續（§14.9） |
+| A6 | should | 不修 | 星星群組 LWW 丟掉另一台同時段的加扣；三方合併方向見 §15.5 |
+| A7 | must | 已修 9eb7f1e | 退回不再被同步蓋回 |
+| A8 | should | 已修 0e0b991 | 釘住建立者，Write 下記錄被刪掉重建不影響判斷 |
+| A9 | should | 已修 030e1cf＋0e0b991 | 刪除進行中紀錄（中斷可繼續或撤回）、不再自動產生代碼。修法建議的「先刪記錄再寫標記」沒採用（現行是先寫標記、刪不掉就確認後回滾） |
+| A10 | should | 不修 | 裝置時鐘被調快／停在過去；以伺服器時間夾住的方向見 §15.5 |
+| A11 | should | 已修 0e0b991；檔案匯入不修 | 設定頁加入要先離開、輸入原本代碼只接受同一個家庭。檔案匯入仍是合併（備份還原用途，§14.9） |
+| A12 | should | 不修 | 超過 180 天沒開的裝置復活已刪資料；lastSuccessfulUploadAt 方向見 §15.5 |
+| A13 | should | 已修 9eb7f1e | 合併前再確認代碼、閘門、Family 還在 |
+| A14 | nit | 已由 02590f8 緩解 | 1.13 剝掉旅行共享欄位：WP3 起只有建立者的 Apple ID 建共享區域，成員讀到被剝掉的 claim 只會等，不會自己建 zone |
+| A15 | nit | 已修 9eb7f1e | 同一秒停用＋寫標記，整秒比較、同秒標記贏 |
+
+### destructive（會刪資料的路徑）
+
+| # | 嚴重度 | 處理 | 說明 |
+|---|---|---|---|
+| A1 | must | 已修 0e0b991；權限退回 Create 需 Austin | 同 snapshot A1 |
+| A2 | must | 已處理（Console＋0e0b991） | 事故標記已由 Austin 在 Console 刪除（§一.6）；之後非建立者寫的標記由建立者的裝置在 Write 下刪掉。1.13 裝置看到任何標記仍會自清 |
+| A3 | must | 已修 0e0b991 | R1／R4／R5 改以釘住的建立者判斷，不再依賴 permissionFailure |
+| A4 | must | 已修 0e0b991＋本次 | 遠端刪除不再自動清空；本次讓「已被刪除」頁的每個動作都要家長 PIN、加「稍後再說」 |
+| A5 | should | 已修 9eb7f1e | 同 snapshot A3 |
+| A6 | must | 已修 0e0b991 | 同 snapshot A4 |
+| A7 | should | 需 Austin | 同 snapshot A2（Console index） |
+| A8 | should | 已修 0e0b991；去重不修 | 同 snapshot A5 |
+| A9 | should | 不修 | 同 snapshot A6 |
+| A10 | should | 已修 0e0b991＋本次 | 開關關掉時家庭快照不碰雲端；本次區分「使用者關的」與「清除這台時 App 關的」（§17.1） |
+| A11 | should | 已修 0e0b991（主要時間窗） | 資料記錄不在時要釘住的建立者或重查標記才建。修法建議的「save 之後再查一次、出現標記就刪掉剛建的記錄」沒做，剩下的時間窗是重查到 save 之間 |
+| A12 | should | 不修 | 同 snapshot A10 |
+| A13 | should | 不修 | 加入別的家庭後舊的旅行共享 zone 留在 iCloud；列出並刪除所有 TravelShare-* 會刪到同 Apple ID 在別的家庭正在用的 zone（§16.10）。WP1 起設定頁不能直接加入別的家庭 |
+| A14 | should | 部分（02590f8）；既有 zone 不修 | WP3 起成員不再當選旅行 owner；已經是 owner 的成員不降級、離開不刪 zone（§十一限制 4、§16.10） |
+| A15 | should | 已修 9eb7f1e | 鏡射匯入中 template 懸空的指派不停用 |
+| A16 | nit | 已由 02590f8 緩解 | 同 snapshot A14 |
+
+### travel（旅行共享）
+
+| # | 嚴重度 | 處理 | 說明 |
+|---|---|---|---|
+| A1 | must | 已修 02590f8＋本次 | 記憶體模式引擎停手、只推明確的刪除、清除時刪 state 目錄；本次讓旅行頁本身提示並擋新增 |
+| A2 | should | 已修 02590f8 | 待清單不刪重新加入後的 zone |
+| A3 | must | 已修 02590f8＋0e0b991 | claim 要指到目前代碼的 zone；不再自動產生代碼 |
+| A4 | must | 已修 02590f8 | 設定頁加入時 claim 以對方快照為準、別家 claim 不跟 |
+| A5 | must | 已修 0e0b991 | 遠端觸發的流程不再清空、也不刪旅行 zone |
+| A6 | should | 已修 02590f8＋本次 | 只有建立者的 Apple ID 建共享區域；本次改等待文案（要建立者在旅行回憶按開始共享） |
+| A7 | should | 已修 02590f8 | 沒 bytes 的照片不推、雲端缺圖補傳 |
+| A8 | should | 不修 | 同 destructive A13（§16.10） |
+| A9 | should | 已修 02590f8 | 使用者在「設定」App 刪的 zone 不自動重建 |
+| A10 | should | 已修 02590f8 | 只推目前家庭的旅行（familyId 對照 Family，不加 model 欄位） |
+| A11 | nit | 已修 0e0b991＋02590f8 | 遠端自動清空已移除；測試鎖住「先清代碼再刪資料」 |
+| A12 | nit | 已修 02590f8 | state 記 userRecordName，換帳號先作廢再談刪 zone |
+| A13 | nit | 已修 02590f8 | 本機刪除清單換 zone 不清 |
+| A14 | nit | 已修 02590f8 | 解不開／沒抓成的記錄不當成遠端刪除 |
+
+### mirror（私有庫鏡射）
+
+| # | 嚴重度 | 處理 | 說明 |
+|---|---|---|---|
+| A1 | must | 已修 02590f8 | 同 travel A1 |
+| A2 | must | 已修 0e0b991＋本次 | 首次啟動等匯入；本次修掉 WP1 在「離開再加入」流程重新打開這條路的回歸（§17.1）。去重不修（同 snapshot A5） |
+| A3 | must | 已修（030e1cf＋0e0b991＋本次）；schema 部分不修 | (1) 不自動產生代碼（WP1）；(2) store 混了互不相干的家庭時擋下刪除整個家庭（030e1cf）；(3) 打開 iCloud 同步前確認、清除過的裝置不必打開（本次）；(4) 代碼存進 Family 欄位需要部署 schema，不做 |
+| A4 | must | 已修 0e0b991 | 同 destructive A3 |
+| A5 | should | 已修 02590f8 | 同 travel A2 |
+| A6 | should | 已修 9eb7f1e | 同 snapshot A3 |
+| A7 | should | 已修 9eb7f1e | 同 destructive A15；重複預設等級收斂 |
+| A8 | should | 已修 0e0b991＋本次；後半不修 | 開關語意與 footer（本次改成家庭代碼同步照常）；「關掉期間的本機刪除，重新打開後經 persistent history 匯出」不在範圍（§14.9） |
+| A9 | should | 不修 | iCloud 空間滿、鏡射匯出一直失敗卻看不到：要監聽鏡射事件並在診斷卡／總覽顯示，列為後續 |
+| A10 | should | 已修 02590f8 | 只有 Travel.store 壞時主 store 照樣鏡射 |
+| A11 | must | 已修 030e1cf | 離開／只清這台一律關同步、重新開啟後刪檔，不經鏡射清掉同 Apple ID 的其他裝置 |
+| A12 | should | 部分（030e1cf＋0e0b991）；專頁不修 | Onboarding 建立新家庭先清舊代碼（030e1cf）、首次啟動等匯入（WP1）。「iCloud 帳號已變更」專頁與帳號變更監聽沒做（要實機驗證框架行為），列為後續 |
+| A13 | nit | 已修 0e0b991 | 遠端自動清空已移除，競態不存在 |
+| A14 | nit | 需 Austin | Debug build 改用獨立 bundle id／iCloud 容器，避免覆蓋安裝在 TestFlight 版上共用 store 與 Development 環境；只影響開發者 |
+
+統計（python 依上表「處理」欄計）：已修 43 條、已緩解 2 條（snapshot A14、destructive A16）、部分處理 2 條（destructive A14、mirror A12）、
+不修 8 條（snapshot A6／A10／A12、destructive A9／A12／A13、travel A8、mirror A9）、需 Austin 決定 3 條（snapshot A2、destructive A7、mirror A14）、
+Console 已處理 1 條（destructive A2），共 59 條。snapshot A1／destructive A1 的程式修正已完成，其中「把 `_icloud` 退回 Create」仍由 Austin 決定；
+第四輪審查另有 1 條需 Austin 決定（17.8 第一點）。

@@ -407,14 +407,46 @@ enum RemoteDeletionStatus: Equatable, Sendable {
     }
 }
 
-/// `remoteDeletionCheck` 的結果：狀態，加上這台目前登入的 Apple ID 是不是釘住的建立者。
+/// `remoteDeletionCheck` 的結果：狀態，加上這台目前登入的 Apple ID 是不是釘住的建立者、
+/// 有沒有寫過這筆標記。
 struct RemoteDeletionCheck: Equatable, Sendable {
     let status: RemoteDeletionStatus
     let currentUserIsPinnedCreator: Bool
+    /// 第四輪審查（資料安全 should）：標記的寫入者（伺服器欄位）含這台目前的 Apple ID——刪除是
+    /// 同一個 Apple ID 的裝置發出的。發出刪除的那台一定也刪了自己的本機資料與私有 zone，接下來
+    /// 會經鏡射清掉這台，「已被刪除」頁不能再說「資料都還在、可以保留」。
+    var writtenByCurrentAppleID: Bool = false
 
     static let notDeleted = RemoteDeletionCheck(status: .none, currentUserIsPinnedCreator: false)
     /// 沒有查（「啟用 iCloud 同步」關掉、未登入 iCloud）：當成查不到，不會拿掉「已被刪除」頁。
     static let notChecked = RemoteDeletionCheck(status: .checkFailed, currentUserIsPinnedCreator: false)
+
+    /// `performRemoteDeletionCheck` 的判斷（純函式）。`currentUserName`：`CKContainer.userRecordID()`
+    /// 的 recordName，拿不到是 nil。
+    ///
+    /// 第四輪審查（資料安全 should）：有標記、卻拿不到這台的帳號（userRecordID 暫時失敗）→ 當成
+    /// **沒查到**（checkFailed）。這時分不出標記是不是自己寫的（`__defaultOwner__` 換不了實名）、也分不出
+    /// 這台是不是建立者；以前會判成 deletedUnverified 並存下「已被刪除」頁，建立者的裝置之後被自己的
+    /// 頁面擋住（FamilySyncGate），修復永遠跑不起來。
+    static func evaluate(
+        tombstone: TombstoneLookup,
+        familyRecord: FamilyRecordLookup?,
+        pinnedCreator: String?,
+        currentUserName: String?
+    ) -> RemoteDeletionCheck {
+        let me = (currentUserName?.isEmpty ?? true) ? nil : currentUserName
+        let status = RemoteDeletionStatus.classify(tombstone: tombstone, familyRecord: familyRecord, pinnedCreator: pinnedCreator)
+        let isPinnedCreator = me != nil && pinnedCreator == me
+        guard case .found(_, let writers) = tombstone else {
+            return RemoteDeletionCheck(status: status, currentUserIsPinnedCreator: isPinnedCreator)
+        }
+        guard let me else { return .notChecked }
+        return RemoteDeletionCheck(
+            status: status,
+            currentUserIsPinnedCreator: isPinnedCreator,
+            writtenByCurrentAppleID: writers.contains(me)
+        )
+    }
 }
 
 /// 冷啟動／回前景看到刪除狀態後，這台要怎麼做。**沒有「清本機」這個選項**（WP1）。
@@ -437,6 +469,34 @@ enum RemoteDeletionReaction: Equatable, Sendable {
             return currentUserIsPinnedCreator ? .repairAsCreator : .none
         case .none, .checkFailed, .creatorDeletionPending:
             return .none
+        }
+    }
+}
+
+/// 冷啟動／回前景查完之後，「這個家庭已被刪除」頁的狀態怎麼變（ContentView.handleRemoteDeletion）。
+enum FamilyDeletedPageUpdate: Equatable, Sendable {
+    /// 查不到（離線、開關關掉）：維持原狀，不會因此拿掉頁面。
+    case keep
+    /// 家庭照常、或這台是建立者要自己修復：拿掉頁面。
+    case clear
+    /// 顯示（存下）頁面。
+    case show(FamilyDeletedNotice.Source)
+
+    /// 第四輪審查（資料安全 should）：`.repairAsCreator` 一定先拿掉頁面——修復要跑同步，頁面還在的話
+    /// FamilySyncGate 會把修復與重建一起擋掉（建立者曾被誤判存下頁面時，就再也修不回來）。
+    static func after(_ check: RemoteDeletionCheck) -> FamilyDeletedPageUpdate {
+        switch RemoteDeletionReaction.decide(status: check.status, currentUserIsPinnedCreator: check.currentUserIsPinnedCreator) {
+        case .none:
+            return check.status == .checkFailed ? .keep : .clear
+        case .repairAsCreator:
+            return .clear
+        case .showDeletedPage:
+            guard let source = FamilyDeletedNotice.source(
+                for: check.status,
+                currentUserIsPinnedCreator: check.currentUserIsPinnedCreator,
+                writtenByCurrentAppleID: check.writtenByCurrentAppleID
+            ) else { return .keep }
+            return .show(source)
         }
     }
 }
@@ -544,15 +604,29 @@ enum WholeFamilyDeletionFailure: Equatable, Sendable {
 enum WholeFamilyDeletionCancelResult: Equatable, Sendable {
     /// 資料記錄還在（或從沒上傳過、也沒有標記）：這台留下的標記已撤回，家庭照常。
     case restored
-    /// 資料記錄已刪、標記在：家庭已從雲端刪除，無法撤回。
+    /// 資料記錄已刪、標記是這個家庭釘住的建立者（＝這台的 Apple ID）寫的：這次的刪除已經生效，
+    /// 無法撤回。**不會自動清本機**（第四輪審查）：由使用者選保留這台的資料或刪除。
     case alreadyDeleted
+    /// 資料記錄已刪、標記卻不是釘住的建立者寫的（例如 _icloud＝Write 下 1.13 的成員按了刪除）：
+    /// 不是這次的刪除造成的，建立者可以用這台的資料重建（WP1 item 3 的修復）。
+    case deletedByOther
     /// 查不到雲端狀態（離線等）。
     case failed
+
+    /// 資料記錄不在、標記在的時候怎麼判（純函式）。沒有釘住的建立者可比對 → 當成已刪除（不重建）。
+    static func forMissingFamilyRecord(tombstoneWriters: Set<String>, pinnedCreator: String?) -> WholeFamilyDeletionCancelResult {
+        guard let pinned = pinnedCreator, !pinned.isEmpty else { return .alreadyDeleted }
+        return tombstoneWriters.contains(pinned) ? .alreadyDeleted : .deletedByOther
+    }
+
+    /// 提示框要不要給「保留這台的資料／刪除這台的資料」兩個選項（其他結果只有「好」）。
+    var offersKeepOrDeleteLocal: Bool { self == .alreadyDeleted }
 
     var message: String {
         switch self {
         case .restored: return String(localized: "已取消刪除，家庭照常使用。")
-        case .alreadyDeleted: return String(localized: "雲端上的家庭已經刪除，無法取消。這台裝置上的家庭資料也會一併清除。")
+        case .alreadyDeleted: return String(localized: "雲端上的家庭已經刪除，無法取消。這台裝置上的資料還在：可以保留這台的資料（這台會離開這個家庭），或刪除這台的資料。")
+        case .deletedByOther: return String(localized: "已取消刪除。家庭的雲端資料剛才被另一台裝置刪除了，這台會用裝置上的資料恢復家庭，家人可以照常同步。")
         case .failed: return String(localized: "目前無法確認雲端狀態，請連上網路後再試一次。")
         }
     }
@@ -702,11 +776,20 @@ struct FamilyDeletedNotice: Codable, Equatable, Sendable {
     let code: String
     let source: Source
 
-    static func source(for status: RemoteDeletionStatus, currentUserIsPinnedCreator: Bool) -> Source? {
+    /// `writtenByCurrentAppleID`（第四輪審查）：標記的寫入者含這台的 Apple ID → 一律 `.sameAppleID`
+    /// （刪除由同一個 Apple ID 的裝置發出，會經鏡射傳到這台），不論那個 Apple ID 是不是建立者。
+    static func source(
+        for status: RemoteDeletionStatus,
+        currentUserIsPinnedCreator: Bool,
+        writtenByCurrentAppleID: Bool = false
+    ) -> Source? {
         switch status {
-        case .deletedByCreator: return currentUserIsPinnedCreator ? .sameAppleID : .creator
-        case .deletedUnverified: return .unverified
-        default: return nil
+        case .deletedByCreator:
+            return currentUserIsPinnedCreator || writtenByCurrentAppleID ? .sameAppleID : .creator
+        case .deletedUnverified:
+            return writtenByCurrentAppleID ? .sameAppleID : .unverified
+        default:
+            return nil
         }
     }
 
@@ -739,37 +822,106 @@ struct FamilyDeletedNotice: Codable, Equatable, Sendable {
 
     /// 只有 `.creator`（已驗證）才說是建立家庭的家長刪的；其他中性描述、不把事情算到誰頭上。
     var paragraphs: [String] {
-        let cause: String
+        let reassurance = String(localized: "這台裝置上的資料都還在，App 沒有清除任何東西。你可以先匯出備份，再決定要保留這台的資料，或清除這台裝置。")
         switch source {
         case .creator:
-            cause = String(localized: "建立這個家庭的家長已刪除整個家庭，雲端上已經沒有這個家庭的資料。")
+            return [
+                String(localized: "建立這個家庭的家長已刪除整個家庭，雲端上已經沒有這個家庭的資料。"),
+                reassurance,
+            ]
         case .sameAppleID:
-            cause = String(localized: "這個家庭已從 iCloud 刪除，刪除是由使用同一個 Apple ID 的其他裝置發出的。")
+            // 第四輪審查：發出刪除的那台（同一個 Apple ID）已經刪了自己的本機資料與私有 zone，
+            // 刪除會經鏡射傳到這台——不能說「資料都還在、可以保留」。
+            return [
+                String(localized: "這個家庭已從 iCloud 刪除，刪除是由使用同一個 Apple ID 的其他裝置發出的。"),
+                String(localized: "使用同一個 Apple ID 的裝置共用 iCloud 上的資料，這次刪除很可能也會經 iCloud 同步到這台，這台的資料隨時可能被清除。請先匯出家庭資料與日記備份；要保留這台的資料，請選「關閉 iCloud 同步並保留這台的資料」，再重新開啟 App。"),
+            ]
         case .unverified:
-            cause = String(localized: "這個家庭在 iCloud 上的資料已被刪除，目前無法確認是由哪一台裝置刪除的。")
+            return [
+                String(localized: "這個家庭在 iCloud 上的資料已被刪除，目前無法確認是由哪一台裝置刪除的。"),
+                // 體驗審查：_icloud＝Write 下建立者的裝置會刪掉非建立者的標記並重建，這一頁會自己消失。
+                String(localized: "如果家裡沒有人要刪除這個家庭，建立家庭的裝置開啟點點任務後可能會把它恢復，這一頁也會自動消失；建議先不要清除。"),
+                reassurance,
+            ]
         }
-        return [
-            cause,
-            String(localized: "這台裝置上的資料都還在，App 沒有清除任何東西。你可以先匯出備份，再決定要保留這台的資料，或清除這台裝置。"),
-        ]
+    }
+
+    /// 同一個 Apple ID 發出的刪除：這台的資料隨時可能經鏡射被清除，「保留」要先關閉 iCloud 同步並
+    /// 重新開啟 App（FamilyDetach.keepDataAndStopSyncing）。
+    var mayBeClearedByICloud: Bool { source == .sameAppleID }
+
+    var keepButtonTitle: String {
+        mayBeClearedByICloud
+            ? String(localized: "關閉 iCloud 同步並保留這台的資料")
+            : String(localized: "保留這台的資料並離開這個家庭")
+    }
+
+    var keepConfirmTitle: String {
+        mayBeClearedByICloud
+            ? String(localized: "關閉 iCloud 同步並保留這台的資料？")
+            : String(localized: "保留這台的資料並離開這個家庭？")
+    }
+
+    /// 體驗審查：離開後代碼會從這台清掉，要寫在確認訊息裡；確定是建立者刪的，原本的代碼已經不能用。
+    var keepConfirmMessage: String {
+        switch source {
+        case .sameAppleID:
+            return String(localized: "這台會關閉 iCloud 同步並離開這個家庭，資料留在這台，但不再和其他家人、也不再和使用同一個 Apple ID 的其他裝置同步。完成後請重新開啟 App 才會生效；在那之前，iCloud 仍可能把刪除同步到這台。")
+        case .creator:
+            return String(localized: "這台裝置上的資料會留著，但不再和其他家人同步。之後可以在「設定」建立新的家庭代碼。")
+        case .unverified:
+            return String(localized: "這台裝置上的資料會留著，但不再和其他家人同步。原本的家庭代碼是 \(code)，請先記下來：家庭恢復後可以在「設定」輸入它重新連結，也可以建立新的家庭代碼。")
+        }
+    }
+
+    var keepFootnote: String {
+        mayBeClearedByICloud
+            ? String(localized: "這台會關閉 iCloud 同步，資料留在這台，需要重新開啟 App。")
+            : String(localized: "資料會留在這台裝置，但不再和其他家人同步。")
     }
 }
 
 // MARK: - 家庭快照同步的閘門（WP1 item 1／7）
 
 enum FamilySyncGate {
-    /// 家庭快照同步（公開庫）與旅行引擎這一輪能不能碰雲端：要有家庭代碼、「啟用 iCloud 同步」
-    /// 開著（關掉＝資料只存本機，審查 destructive A10／mirror A8）、而且這個代碼沒有停在
-    /// 「已被刪除」頁。
-    static func allows(code: String, iCloudSyncEnabled: Bool, deletedNotice: FamilyDeletedNotice?) -> Bool {
-        guard !code.isEmpty, iCloudSyncEnabled else { return false }
+    /// 家庭快照同步（公開庫）這一輪能不能碰雲端：要有家庭代碼、使用者同意家庭同步（見
+    /// `publicSyncConsented`）、而且這個代碼沒有停在「已被刪除」頁。
+    static func allows(
+        code: String,
+        iCloudSyncEnabled: Bool,
+        offAfterLeaving: Bool = false,
+        deletedNotice: FamilyDeletedNotice?
+    ) -> Bool {
+        guard !code.isEmpty,
+              publicSyncConsented(iCloudSyncEnabled: iCloudSyncEnabled, offAfterLeaving: offAfterLeaving) else { return false }
         return deletedNotice?.code != code
+    }
+
+    /// 「啟用 iCloud 同步」開著，或開關是 App 為了清除／保留這台而關的（`DeviceLocalWipe.iCloudOffNoticeKey`）。
+    ///
+    /// WP1 item 7：使用者**親手**關掉開關＝資料只存本機（審查 destructive A10），家庭快照也不碰雲端。
+    /// 第四輪審查（資料安全 must）：「離開家庭並清除」「只清除這台」「這個家庭已被刪除」頁的清除
+    /// （DeviceLocalWipe.arm）也靠關掉同一個開關，避免刪除經私有庫鏡射傳到同 Apple ID 的其他裝置——
+    /// 那不是使用者選「只存本機」。以前清除過的裝置重新加入或建立家庭後完全不同步，App 還請使用者去打開
+    /// 開關；一打開，主 store 以 .automatic 鏡射，把這個 Apple ID 私有庫裡的舊家庭匯回來（兩個 Family、
+    /// 同 UUID 的孩子各一列，稽核 mirror A2／A3）。家庭快照走公開庫，和私有庫鏡射無關，照常同步。
+    /// 旅行共享仍只看開關本身（TravelShareSettings.isICloudSyncEnabled，既有設計）。
+    static func publicSyncConsented(iCloudSyncEnabled: Bool, offAfterLeaving: Bool) -> Bool {
+        iCloudSyncEnabled || offAfterLeaving
+    }
+
+    static func publicSyncConsented(defaults: UserDefaults = .standard) -> Bool {
+        publicSyncConsented(
+            iCloudSyncEnabled: defaults.object(forKey: TravelShareSettings.iCloudSyncKey) as? Bool ?? true,
+            offAfterLeaving: defaults.bool(forKey: DeviceLocalWipe.iCloudOffNoticeKey)
+        )
     }
 
     static func allows(code: String, defaults: UserDefaults = .standard) -> Bool {
         allows(
             code: code,
             iCloudSyncEnabled: defaults.object(forKey: TravelShareSettings.iCloudSyncKey) as? Bool ?? true,
+            offAfterLeaving: defaults.bool(forKey: DeviceLocalWipe.iCloudOffNoticeKey),
             deletedNotice: FamilyDeletedNotice.pending(in: defaults)
         )
     }
@@ -787,6 +939,30 @@ enum FamilyDetach {
         FamilyRoleStore.clear(in: defaults)
         FamilyDeletedNotice.clear(in: defaults)
         WholeFamilyDeletionJournal.clear(in: defaults)
+    }
+
+    /// 已確認「關閉 iCloud 同步並保留這台的資料」、等使用者重新開啟 App（ContentView 擋住整棵樹）。
+    static let relaunchPendingKey = "familyDetachRelaunchPending"
+
+    /// 第四輪審查（資料安全 should）：刪除由**同一個 Apple ID** 的裝置發出時，那台已刪了自己的本機
+    /// 資料與私有 zone，刪除會經鏡射傳到這台——只清代碼（keepDataAndLeave）保不住資料。這裡另外關掉
+    /// 「啟用 iCloud 同步」（下次啟動主 store 以 .none 開、不再匯入），記成「App 為了保護這台而關」
+    /// （`DeviceLocalWipe.iCloudOffNoticeKey`：之後重新加入家庭時家庭快照照常同步），並請使用者重新開啟。
+    /// 不刪任何一列、不碰雲端。
+    static func keepDataAndStopSyncing(in defaults: UserDefaults = .standard) {
+        keepDataAndLeave(in: defaults)
+        defaults.set(false, forKey: TravelShareSettings.iCloudSyncKey)
+        defaults.set(true, forKey: DeviceLocalWipe.iCloudOffNoticeKey)
+        defaults.set(true, forKey: relaunchPendingKey)
+    }
+
+    /// 容器工廠第一步（和 DeviceLocalWipe.performIfPending 同一處）：上一個 process 已經請使用者重新
+    /// 開啟，這次 process 讀到的開關已是關閉 → 旗標功成身退。回傳有沒有旗標。
+    @discardableResult
+    static func consumeRelaunchPending(in defaults: UserDefaults = .standard) -> Bool {
+        let wasPending = defaults.bool(forKey: relaunchPendingKey)
+        defaults.removeObject(forKey: relaunchPendingKey)
+        return wasPending
     }
 }
 

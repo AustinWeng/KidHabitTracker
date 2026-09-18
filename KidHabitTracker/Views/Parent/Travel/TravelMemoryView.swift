@@ -55,6 +55,12 @@ struct TravelMemoryView: View {
         _segment = State(initialValue: initialSegment)
     }
 
+    /// 第四輪審查（體驗 nit）：Travel.store 打不開、容器工廠退到記憶體模式——這次看到的旅行是空的，
+    /// 新增的也不會保存。這一頁要自己說清楚，並擋掉新增（以前只有設定頁診斷與共享狀態列看得到）。
+    private var travelStoreUnavailable: Bool {
+        TravelStoreHealth.of(modelContext.container) == .inMemory
+    }
+
     private var isEmpty: Bool {
         #if DEBUG
         if forceEmpty { return true }
@@ -76,6 +82,21 @@ struct TravelMemoryView: View {
                 showShareDetail = true
             }
             .padding(.horizontal, 20)
+
+            if travelStoreUnavailable {
+                Label {
+                    Text("旅行資料暫時無法開啟，這次新增的內容不會保存，請重新開啟 App。")
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.appDanger.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 20)
+            }
 
             if isEmpty {
                 emptyState
@@ -113,8 +134,8 @@ struct TravelMemoryView: View {
                 DoodleNavCircleButton(systemName: "plus", accessibility: String(localized: "新增旅行")) {
                     showAddSheet = true
                 }
-                .disabled(families.isEmpty)
-                .opacity(families.isEmpty ? 0.4 : 1)
+                .disabled(families.isEmpty || travelStoreUnavailable)
+                .opacity(families.isEmpty || travelStoreUnavailable ? 0.4 : 1)
             }
         }
         .sheet(isPresented: $showAddSheet) {
@@ -196,6 +217,7 @@ struct TravelMemoryView: View {
                         Label("新增旅行", systemImage: "plus")
                             .parentFont(.doodleHandwrite(17))
                     }
+                    .disabled(travelStoreUnavailable)
                     .buttonStyle(.doodle(.primary))
                     .disabled(families.isEmpty)
                     .padding(.top, 4)

@@ -48,7 +48,8 @@ struct DeleteWholeFamilySheet: View {
 
                     // 共享旅行照片可能存在另一位家長的 iCloud（旅行共享 owner 不一定是這台）；
                     // WP1 起由遠端觸發的流程一律不刪旅行共享 zone。
-                    Text("其他家長的裝置會看到「這個家庭已被刪除」，由他們決定保留或清除那台裝置上的資料；存在另一位家長 iCloud 的共享旅行照片，也由對方自行處理。")
+                    // 第四輪審查（體驗 nit）：App Store 1.13 的裝置看到刪除標記仍會直接清除，不能說每台都能選。
+                    Text("其他家長已更新到最新版的裝置會看到「這個家庭已被刪除」，由他們決定保留或清除那台裝置上的資料（還在用舊版的裝置可能會直接清除）；存在另一位家長 iCloud 的共享旅行照片，也由對方自行處理。")
                         .parentFont(.doodleBody(13))
                         .parentInkSoft(0.9)
                         .fixedSize(horizontal: false, vertical: true)

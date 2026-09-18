@@ -118,11 +118,13 @@ final class FamilyLifecycleTests: XCTestCase {
             XCTAssertFalse(text.contains(creatorSentence), "\(source) 不能說是建立者刪的")
             XCTAssertFalse(text.contains("建立這個家庭的家長"), "\(source) 不能說是建立者刪的")
         }
-        // 每一種都要說清楚「App 沒有清除任何東西」。
+        // 別的 Apple ID 發出的刪除：說清楚「App 沒有清除任何東西」。同一個 Apple ID 發出的刪除會經鏡射
+        // 傳到這台（第四輪審查），不能這樣說——見 SyncSafetyReviewTests。
         let reassurance = String(localized: "這台裝置上的資料都還在，App 沒有清除任何東西。你可以先匯出備份，再決定要保留這台的資料，或清除這台裝置。")
-        for source in FamilyDeletedNotice.Source.allCases {
+        for source in [FamilyDeletedNotice.Source.creator, .unverified] {
             XCTAssertEqual(FamilyDeletedNotice(code: "X", source: source).paragraphs.last, reassurance)
         }
+        XCTAssertFalse(FamilyDeletedNotice(code: "X", source: .sameAppleID).paragraphs.contains(reassurance))
         XCTAssertEqual(Set(FamilyDeletedNotice.Source.allCases.map { FamilyDeletedNotice(code: "X", source: $0).paragraphs[0] }).count, 3)
     }
 
@@ -222,9 +224,11 @@ final class FamilyLifecycleTests: XCTestCase {
         for isCreator in [false, true] {
             XCTAssertEqual(RemoteDeletionReaction.decide(status: .checkFailed, currentUserIsPinnedCreator: isCreator), .none)
         }
+        XCTAssertEqual(FamilyDeletedPageUpdate.after(.notChecked), .keep, "沒查＝維持原狀")
+        XCTAssertEqual(FamilyDeletedPageUpdate.after(.notDeleted), .clear, "查到沒有標記＝家庭回來了")
         let app = try source("KidHabitTracker/App/KidHabitTrackerApp.swift")
         XCTAssertTrue(try section(from: "private func handleRemoteDeletion(", in: app)
-            .contains("if check.status != .checkFailed, FamilyDeletedNotice.isBlocking(code: code) {"))
+            .contains("switch FamilyDeletedPageUpdate.after(check) {\n        case .keep:\n            break"))
     }
 
     func testWithoutAFamilyCodeOnlyThisDeviceCanBeCleared() {
@@ -354,7 +358,6 @@ final class FamilyLifecycleTests: XCTestCase {
             "保留這台的資料並離開這個家庭",
             "保留這台的資料並離開這個家庭？",
             "資料會留在這台裝置，但不再和其他家人同步。",
-            "這台裝置上的資料會留著，但不再和其他家人同步。之後可以在「設定」輸入原本的家庭代碼，或建立新的家庭代碼。",
             "離開家庭",
             "清除這台裝置的資料",
             "清除這台裝置的資料？",
@@ -465,8 +468,8 @@ final class FamilyLifecycleTests: XCTestCase {
         XCTAssertTrue(try section(from: "func sync(family:", in: sync).contains("FamilySyncGate.allows(code: code)"))
         XCTAssertTrue(try section(from: "func syncAndWait(", in: sync).contains("FamilySyncGate.allows(code: code)"))
         XCTAssertTrue(try section(from: "private func performSync(", in: sync).contains("FamilySyncGate.allows(code: code)"))
-        XCTAssertTrue(try section(from: "func remoteDeletionCheck(code:", in: sync).contains("guard TravelShareSettings.isICloudSyncEnabled else { return .notChecked }"),
-                      "開關關掉時連刪除檢查都不碰雲端；回「沒查」而不是「沒有標記」，才不會拿掉「已被刪除」頁")
+        XCTAssertTrue(try section(from: "func remoteDeletionCheck(code:", in: sync).contains("guard FamilySyncGate.publicSyncConsented() else { return .notChecked }"),
+                      "使用者親手關掉開關時連刪除檢查都不碰雲端；回「沒查」而不是「沒有標記」，才不會拿掉「已被刪除」頁")
         XCTAssertTrue(try section(from: "private func performRemoteDeletionCheck(", in: sync).contains("guard Self.isICloudSignedIn else { return .notChecked }"))
         let engine = try source("KidHabitTracker/Services/TravelShare/TravelShareEngine.swift")
         XCTAssertTrue(try section(from: "private func performCycle(", in: engine).contains("FamilyDeletedNotice.isBlocking(code: code)"))

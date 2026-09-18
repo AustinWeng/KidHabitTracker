@@ -54,6 +54,7 @@
 		400B477DFDA4CF2E97A34197 /* TravelShareState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F89C3654E37B2D233605540 /* TravelShareState.swift */; };
 		4103596B2A6CBB4A66BA895D /* TravelShareGateway.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97C772F34BE559D8553A2F3B /* TravelShareGateway.swift */; };
 		413DAC14155D093B6EB295AD /* RedemptionHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3982C722613152A9D114B29F /* RedemptionHistoryView.swift */; };
+		435CAE59D1154D85A7FA5FFF /* SyncSafetyReviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CE4B273933D8EC1FFC1F243 /* SyncSafetyReviewTests.swift */; };
 		4462C84075CF0EA6B752A6E1 /* TravelShareCodecTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DC7190EB2AA12B9523FA7C5 /* TravelShareCodecTests.swift */; };
 		46C8F33316AD02C7075E2D3D /* TravelPhotoRemovalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AE0DCFC29106D4D572ACB88 /* TravelPhotoRemovalTests.swift */; };
 		4B0883F6E766A559C9BA5A47 /* TravelPlaceClusteringTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F19CA06285CEBE740DF5144 /* TravelPlaceClusteringTests.swift */; };
@@ -311,6 +312,7 @@
 		72D1E16A1BE971D5B8B8EB44 /* TravelPlaceCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelPlaceCardView.swift; sourceTree = "<group>"; };
 		73C06B8FCA231F634CE0B9A1 /* Family.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Family.swift; sourceTree = "<group>"; };
 		76A9C0E395066E9B61A2A49B /* TravelGeocoderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelGeocoderTests.swift; sourceTree = "<group>"; };
+		7CE4B273933D8EC1FFC1F243 /* SyncSafetyReviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncSafetyReviewTests.swift; sourceTree = "<group>"; };
 		7DCD6ECF299BA6EDEE3359EA /* TravelGeocoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelGeocoder.swift; sourceTree = "<group>"; };
 		7F19CA06285CEBE740DF5144 /* TravelPlaceClusteringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelPlaceClusteringTests.swift; sourceTree = "<group>"; };
 		851B6272B5C5661840F00B20 /* DeleteWholeFamilySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteWholeFamilySheet.swift; sourceTree = "<group>"; };
@@ -460,6 +462,7 @@
 				D09A2EC44E2033E040E04A94 /* SQLiteTestInspector.swift */,
 				F22D61846ED90A2823FE5029 /* StreakExpiryTests.swift */,
 				43582FC2301CC2B0AB9C65B1 /* StreakScheduleTests.swift */,
+				7CE4B273933D8EC1FFC1F243 /* SyncSafetyReviewTests.swift */,
 				F3CFDA5ACF8323E65BBCF5B8 /* TravelAgeLabelTests.swift */,
 				5B32347BB69FD157F4187173 /* TravelCoverResolverTests.swift */,
 				C1744B591849879CF454291B /* TravelFlagTests.swift */,
@@ -1061,6 +1064,7 @@
 				A1CC2C1CFE71FEE61022153C /* SnapshotMergeTests.swift in Sources */,
 				51D29CABC1306C84F3E5DA56 /* StreakExpiryTests.swift in Sources */,
 				7FD8608BBD23F85C0BC91775 /* StreakScheduleTests.swift in Sources */,
+				435CAE59D1154D85A7FA5FFF /* SyncSafetyReviewTests.swift in Sources */,
 				008BF6072AF5C6A94B7BC9F9 /* TravelAgeLabelTests.swift in Sources */,
 				4E41BB5ABB7B7D200296A790 /* TravelCoverResolverTests.swift in Sources */,
 				007D678B62E5F999666BCB84 /* TravelFlagTests.swift in Sources */,

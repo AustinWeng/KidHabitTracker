@@ -112,7 +112,7 @@ enum TravelShareError: Error, Sendable, Equatable {
         case .travelStoreUnavailable:
             return String(localized: "這次開啟 App 時，這台裝置的旅行資料沒有順利載入。為了保護全家的旅行照片，旅行共享先暫停，不會上傳或刪除任何東西。重新開啟 App 通常就會恢復；如果一直出現，請確認裝置的儲存空間是否足夠。")
         case .zoneDeletedByUser:
-            return String(localized: "這個 Apple 帳號已在「設定」App 刪除點點任務的 iCloud 資料，旅行共享已暫停，不會自動重新上傳。這台裝置的旅行回憶都還在；要重新開始共享，請按「重新同步」。")
+            return String(localized: "這個 Apple ID 已在「設定」App 刪除點點任務的 iCloud 資料，旅行共享已暫停，不會自動重新上傳。這台裝置的旅行回憶都還在；要重新開始共享，請按「重新同步」。")
         case .unknown(let detail):
             return String(localized: "同步失敗：\(detail)")
         }

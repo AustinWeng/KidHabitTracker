@@ -2089,26 +2089,26 @@
         }
       }
     },
-    "「%@」會回到這台的畫面，並恢復到家裡的其他裝置。": {
-      "comment": "總覽決定卡：保留確認訊息；%@=小孩名（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
+    "「%@」會回到這台的畫面；這台同步上傳後，家裡的其他裝置也會跟著恢復。": {
+      "comment": "總覽決定卡：保留確認內文；%@＝小孩名（第四輪審查（1.16））",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%@” will reappear on this device and be restored on your family’s other devices."
+            "value": "“%@” will reappear on this device. Once this device syncs its changes, your family’s other devices will get it back too."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「%@」はこの端末に再び表示され、家族のほかの端末にも戻ります。"
+            "value": "「%@」はこの端末に再び表示されます。この端末の同期が済むと、家族のほかの端末にも戻ります。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "「%@」會回到這台的畫面，並恢復到家裡的其他裝置。"
+            "value": "「%@」會回到這台的畫面；這台同步上傳後，家裡的其他裝置也會跟著恢復。"
           }
         }
       }
@@ -3335,6 +3335,30 @@
         }
       }
     },
+    "使用同一個 Apple ID 的裝置共用 iCloud 上的資料，這次刪除很可能也會經 iCloud 同步到這台，這台的資料隨時可能被清除。請先匯出家庭資料與日記備份；要保留這台的資料，請選「關閉 iCloud 同步並保留這台的資料」，再重新開啟 App。": {
+      "comment": "「這個家庭已被刪除」頁：同一個 Apple ID 發出的刪除會經鏡射傳到這台，提醒先匯出；「」內＝保留按鈕名稱（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devices signed in with the same Apple ID share their data in iCloud, so this deletion will most likely reach this device too, and its data could be cleared at any moment. Export the family data and a diary backup first. To keep this device's data, choose “Turn Off iCloud Sync and Keep This Device's Data”, then reopen the app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じApple IDを使う端末はiCloud上のデータを共有しているため、この削除はiCloud経由でこの端末にも届く可能性が高く、この端末のデータはいつ消去されてもおかしくありません。先に家族データと日記のバックアップをエクスポートしてください。この端末のデータを残すには「iCloud同期をオフにしてこの端末のデータを残す」を選び、アプリを開き直してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用同一個 Apple ID 的裝置共用 iCloud 上的資料，這次刪除很可能也會經 iCloud 同步到這台，這台的資料隨時可能被清除。請先匯出家庭資料與日記備份；要保留這台的資料，請選「關閉 iCloud 同步並保留這台的資料」，再重新開啟 App。"
+          }
+        }
+      }
+    },
     "使用本 App 即表示你同意遵守以下條款。若不同意，請停止使用本 App。": {
       "comment": "使用條款 §1 內文（legal）",
       "extractionState": "manual",
@@ -3599,6 +3623,30 @@
         }
       }
     },
+    "保留這台的資料": {
+      "comment": "設定頁：取消刪除整個家庭時雲端已刪——保留本機資料並離開家庭（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep This Device's Data"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末のデータを残す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留這台的資料"
+          }
+        }
+      }
+    },
     "保留這台的資料並離開這個家庭": {
       "comment": "「這個家庭已被刪除」頁——保留並離開按鈕（WP1 家庭生命週期與遠端刪除（1.16））",
       "extractionState": "manual",
@@ -3643,30 +3691,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "保留這台的資料並離開這個家庭？"
-          }
-        }
-      }
-    },
-    "保留（會恢復到其他裝置）": {
-      "comment": "總覽決定卡：保留按鈕（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep (Restores on Other Devices)"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "残す（ほかの端末にも戻ります）"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保留（會恢復到其他裝置）"
           }
         }
       }
@@ -3954,6 +3978,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "儲存資料時發生錯誤，請重試。"
+          }
+        }
+      }
+    },
+    "先不決定：這台可以照常使用，但不會和其他家人同步；下次開啟 App 時會再顯示這一頁。": {
+      "comment": "「這個家庭已被刪除」頁：「稍後再說」下的說明（不需要家長 PIN、不動任何資料）（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decide later: this device can be used as usual but won't sync with your family. This page will appear again the next time you open the app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あとで決める：この端末はいつもどおり使えますが、家族とは同期しません。次にアプリを開いたときに、このページがもう一度表示されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先不決定：這台可以照常使用，但不會和其他家人同步；下次開啟 App 時會再顯示這一頁。"
+          }
+        }
+      }
+    },
+    "先不等了，直接開始": {
+      "comment": "「正在從 iCloud 載入」頁：等 12 秒後出現的出口按鈕（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don't Wait, Start Now"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待たずに始める"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先不等了，直接開始"
           }
         }
       }
@@ -4708,26 +4780,26 @@
         }
       }
     },
-    "其他家長的裝置會看到「這個家庭已被刪除」，由他們決定保留或清除那台裝置上的資料；存在另一位家長 iCloud 的共享旅行照片，也由對方自行處理。": {
-      "comment": "刪除整個家庭確認頁——其他家長的裝置與共享旅行照片（WP1）（WP1 家庭生命週期與遠端刪除（1.16））",
+    "其他家長已更新到最新版的裝置會看到「這個家庭已被刪除」，由他們決定保留或清除那台裝置上的資料（還在用舊版的裝置可能會直接清除）；存在另一位家長 iCloud 的共享旅行照片，也由對方自行處理。": {
+      "comment": "刪除整個家庭確認頁：其他裝置的反應（App Store 1.13 看到標記仍會直接清除）（第四輪審查（1.16））",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Other parents' devices will show “This Family Was Deleted”, and they decide whether to keep or clear the data on their device. Shared travel photos stored in another parent's iCloud are also left for that parent to manage."
+            "value": "Other parents' devices running the latest version will show “This Family Was Deleted”, and they decide whether to keep or clear the data on their device (devices still on an older version may clear it right away). Shared travel photos stored in another parent's iCloud are also left for that parent to manage."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ほかの保護者の端末には「このファミリーは削除されました」と表示され、その端末のデータを残すか消去するかは各自で選べます。ほかの保護者のiCloudにある共有の旅行写真も、その保護者が管理します。"
+            "value": "最新バージョンを使っているほかの保護者の端末には「このファミリーは削除されました」と表示され、その端末のデータを残すか消去するかは各自で選べます（古いバージョンの端末ではすぐに消去されることがあります）。ほかの保護者のiCloudにある共有の旅行写真も、その保護者が管理します。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "其他家長的裝置會看到「這個家庭已被刪除」，由他們決定保留或清除那台裝置上的資料；存在另一位家長 iCloud 的共享旅行照片，也由對方自行處理。"
+            "value": "其他家長已更新到最新版的裝置會看到「這個家庭已被刪除」，由他們決定保留或清除那台裝置上的資料（還在用舊版的裝置可能會直接清除）；存在另一位家長 iCloud 的共享旅行照片，也由對方自行處理。"
           }
         }
       }
@@ -5378,26 +5450,26 @@
         }
       }
     },
-    "刪除的話，這台上「%@」的日記（含錄音與照片）與成長紀錄也會一起刪除；保留的話，「%@」會恢復到其他裝置。": {
-      "comment": "總覽決定卡說明；兩個 %@ 都是小孩名（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
+    "刪除的話，這台上「%@」的日記（含錄音與照片）與成長紀錄也會一起刪除；保留的話，「%@」會回到這台的畫面，這台同步上傳後，其他裝置也會跟著恢復。": {
+      "comment": "總覽決定卡：說明；%@＝小孩名（兩次）。不承諾一定恢復到其他裝置（_icloud＝Create 時成員上傳不了）（第四輪審查（1.16））",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "If you delete, “%1$@”’s diary (including recordings and photos) and growth records on this device will be deleted too. If you keep, “%2$@” will come back on your other devices."
+            "value": "If you delete, the diary (including recordings and photos) and growth records of “%1$@” on this device will be deleted too. If you keep, “%2$@” will reappear on this device, and once this device syncs its changes, your other devices will get it back too."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "削除すると、この端末にある「%1$@」の日記（録音と写真を含む）と成長記録も一緒に削除されます。残すと、「%2$@」はほかの端末にも戻ります。"
+            "value": "削除すると、この端末にある「%1$@」の日記（録音と写真を含む）と成長記録も一緒に削除されます。残すと、「%2$@」はこの端末に再び表示され、この端末の同期が済むと、ほかの端末にも戻ります。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "刪除的話，這台上「%1$@」的日記（含錄音與照片）與成長紀錄也會一起刪除；保留的話，「%2$@」會恢復到其他裝置。"
+            "value": "刪除的話，這台上「%@」的日記（含錄音與照片）與成長紀錄也會一起刪除；保留的話，「%@」會回到這台的畫面，這台同步上傳後，其他裝置也會跟著恢復。"
           }
         }
       }
@@ -5494,6 +5566,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "刪除這個地點？"
+          }
+        }
+      }
+    },
+    "刪除這台的資料": {
+      "comment": "設定頁：取消刪除整個家庭時雲端已刪——刪除本機資料（紅色）（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete This Device's Data"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末のデータを削除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除這台的資料"
           }
         }
       }
@@ -6895,7 +6991,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "考えられる原因：\n1. TestFlight/App Store 版で、CloudKit スキーマが本番環境に未デプロイ\n2. 初回同期が進行中の可能性 — 1〜2分後に再確認してください\n3. 「iCloud 同期を有効にする」がオンになっているか確認し、App を再起動してください"
+            "value": "考えられる原因：\n1. TestFlight/App Store 版で、CloudKit スキーマが本番環境に未デプロイ\n2. 初回同期が進行中の可能性 — 1〜2分後に再確認してください\n3. 「iCloud 同期を有効にする」がオンになっているか確認し、アプリを再起動してください"
           }
         },
         "zh-Hant": {
@@ -7864,6 +7960,30 @@
         }
       }
     },
+    "在電腦上打開這一頁，錄音可以直接播放。在 iPhone、iPad 上請打開 media 資料夾，點錄音檔就能聽（檔名是日期＋日記開頭）。": {
+      "comment": "日記備份 index.html：錄音播放提示（「檔案」App 預覽不播放媒體）（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open this page on a computer to play the recordings directly. On iPhone or iPad, open the media folder and tap a recording to listen (file names are the date plus the start of the diary)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パソコンでこのページを開くと、録音をそのまま再生できます。iPhone や iPad では media フォルダを開き、録音ファイルをタップすると聞けます（ファイル名は日付と日記の書き出しです）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在電腦上打開這一頁，錄音可以直接播放。在 iPhone、iPad 上請打開 media 資料夾，點錄音檔就能聽（檔名是日期＋日記開頭）。"
+          }
+        }
+      }
+    },
     "地名": {
       "comment": "旅行回憶：地點列地名 TextField placeholder＋a11y",
       "extractionState": "manual",
@@ -8196,6 +8316,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "如果你在其他裝置用過點點任務，資料會自動出現，通常不用一分鐘。"
+          }
+        }
+      }
+    },
+    "如果家裡沒有人要刪除這個家庭，建立家庭的裝置開啟點點任務後可能會把它恢復，這一頁也會自動消失；建議先不要清除。": {
+      "comment": "「這個家庭已被刪除」頁（無法確認是誰刪的）：建立者的裝置可能會恢復（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If no one in your family meant to delete it, the family may be restored when the device that created it opens DotDot Tasks, and this page will go away on its own. We recommend not clearing anything yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ご家族のだれも削除するつもりがなかった場合は、ファミリーを作成した端末でポチポチクエストを開くと復元されることがあり、このページも自動的に消えます。まだ消去しないことをおすすめします。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果家裡沒有人要刪除這個家庭，建立家庭的裝置開啟點點任務後可能會把它恢復，這一頁也會自動消失；建議先不要清除。"
           }
         }
       }
@@ -9851,6 +9995,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "已加入"
+          }
+        }
+      }
+    },
+    "已取消刪除。家庭的雲端資料剛才被另一台裝置刪除了，這台會用裝置上的資料恢復家庭，家人可以照常同步。": {
+      "comment": "設定頁：取消刪除整個家庭時發現是別台刪的——建立者用本機資料恢復（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deletion canceled. The family's iCloud data was just deleted by another device, so this device will restore the family from its own data and your family can keep syncing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除を取り消しました。ファミリーのクラウドデータが別の端末から削除されていたため、この端末のデータでファミリーを復元します。家族はこれまでどおり同期できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消刪除。家庭的雲端資料剛才被另一台裝置刪除了，這台會用裝置上的資料恢復家庭，家人可以照常同步。"
           }
         }
       }
@@ -11653,6 +11821,54 @@
         }
       }
     },
+    "打開": {
+      "comment": "設定頁：打開 iCloud 同步確認框的確認鈕（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンにする"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開"
+          }
+        }
+      }
+    },
+    "打開 iCloud 同步？": {
+      "comment": "設定頁：打開「啟用 iCloud 同步」前的確認標題（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On iCloud Sync?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud同期をオンにしますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開 iCloud 同步？"
+          }
+        }
+      }
+    },
     "打開地點卡": {
       "comment": "旅行回憶：地圖單點圖釘 VoiceOver hint",
       "extractionState": "manual",
@@ -11673,6 +11889,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "打開地點卡"
+          }
+        }
+      }
+    },
+    "打開後，這台會和使用同一個 Apple ID 的其他裝置同步，並恢復和其他家人的家庭同步。如果這個 Apple ID 在 iCloud 上還有別的家庭資料，也會回到這台，可能出現兩個家庭。需要重新開啟 App 才會生效。": {
+      "comment": "設定頁：打開 iCloud 同步的確認內文（使用者自己關的）（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When it's on, this device syncs with other devices on the same Apple ID and resumes syncing with your family. If this Apple ID has data from another family in iCloud, it will come back to this device too, which can result in two families. Reopen the app for the change to take effect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンにすると、この端末は同じApple IDを使うほかの端末と同期し、家族との同期も再開します。このApple IDのiCloudに別のファミリーのデータがある場合は、それもこの端末に戻り、ファミリーが2つになることがあります。変更はアプリを開き直すと反映されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開後，這台會和使用同一個 Apple ID 的其他裝置同步，並恢復和其他家人的家庭同步。如果這個 Apple ID 在 iCloud 上還有別的家庭資料，也會回到這台，可能出現兩個家庭。需要重新開啟 App 才會生效。"
           }
         }
       }
@@ -13105,6 +13345,30 @@
         }
       }
     },
+    "旅行資料暫時無法開啟，這次新增的內容不會保存，請重新開啟 App。": {
+      "comment": "旅行回憶頁：Travel.store 退到記憶體模式時的提示（新增會被擋下）（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel data couldn't be opened this time. Anything you add now won't be saved, so please reopen the app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行データを今回は開けませんでした。いま追加した内容は保存されないため、アプリを開き直してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行資料暫時無法開啟，這次新增的內容不會保存，請重新開啟 App。"
+          }
+        }
+      }
+    },
     "日期": {
       "comment": "DatePicker 內建標籤（Growth 量測日／TaskMgmt 單次日期）",
       "extractionState": "manual",
@@ -14058,6 +14322,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "月曆紀錄"
+          }
+        }
+      }
+    },
+    "有小孩等家長在「家長管理」確認": {
+      "comment": "「誰在使用？」：另一台刪除、等家長決定的小孩先隱藏時的說明；「」內＝家長管理按鈕（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A child is waiting for a parent to confirm in Parent Zone"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「ほごしゃメニュー」で保護者の確認を待っている子がいます"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有小孩等家長在「家長管理」確認"
           }
         }
       }
@@ -17612,26 +17900,26 @@
         }
       }
     },
-    "等待另一位家長開啟 App 完成共享": {
-      "comment": "旅行共享：階段 waitingForOwner（旅行頁狀態列）",
+    "等待建立家庭的家長在「旅行回憶」按「開始共享」": {
+      "comment": "旅行共享狀態：等待建立家庭的 Apple ID 建共享區域（WP3 起只有它能建）（第四輪審查（1.16））",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for the other parent to open the app"
+            "value": "Waiting for the parent who created the family to tap Start sharing in Travel Memories"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "もう一人の保護者がAppを開くのを待っています"
+            "value": "ファミリーを作成した保護者が「旅の思い出」で「共有を始める」をタップするのを待っています"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "等待另一位家長開啟 App 完成共享"
+            "value": "等待建立家庭的家長在「旅行回憶」按「開始共享」"
           }
         }
       }
@@ -19927,6 +20215,30 @@
         }
       }
     },
+    "請把點點任務完全關閉，再重新開啟，這台就會停止 iCloud 同步，資料會留在這台裝置。": {
+      "comment": "關閉同步並保留後的「請重新開啟」畫面（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fully close DotDot Tasks and open it again. This device will then stop syncing with iCloud, and your data will stay on this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ポチポチクエストを完全に閉じてからもう一度開くと、この端末のiCloud同期が止まり、データはこの端末に残ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請把點點任務完全關閉，再重新開啟，這台就會停止 iCloud 同步，資料會留在這台裝置。"
+          }
+        }
+      }
+    },
     "請檢查網路連線，並確認 iCloud 已在系統設定中登入。": {
       "comment": "iCloud 診斷 hint",
       "extractionState": "manual",
@@ -21102,26 +21414,26 @@
         }
       }
     },
-    "這個 Apple 帳號已在「設定」App 刪除點點任務的 iCloud 資料，旅行共享已暫停，不會自動重新上傳。這台裝置的旅行回憶都還在；要重新開始共享，請按「重新同步」。": {
+    "這個 Apple ID 已在「設定」App 刪除點點任務的 iCloud 資料，旅行共享已暫停，不會自動重新上傳。這台裝置的旅行回憶都還在；要重新開始共享，請按「重新同步」。": {
       "comment": "旅行共享：錯誤提示——使用者刪了 zone；「重新同步」＝詳情頁按鈕（en Sync Now／ja 今すぐ同期）（WP3）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This Apple Account deleted DotDot Tasks' iCloud data in the Settings app, so travel sharing is paused and nothing will be re-uploaded automatically. Your travel memories on this device are still here. To start sharing again, tap Sync Now."
+            "value": "This Apple ID deleted DotDot Tasks' iCloud data in the Settings app, so travel sharing is paused and nothing will be re-uploaded automatically. Your travel memories on this device are still here. To start sharing again, tap Sync Now."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この Apple アカウントで「設定」App からポチポチクエストの iCloud データが削除されたため、旅行の共有を一時停止しています。自動で再アップロードすることはありません。この端末の旅の思い出はそのまま残っています。共有を再開するには「今すぐ同期」をタップしてください。"
+            "value": "この Apple ID で「設定」App からポチポチクエストの iCloud データが削除されたため、旅行の共有を一時停止しています。自動で再アップロードすることはありません。この端末の旅の思い出はそのまま残っています。共有を再開するには「今すぐ同期」をタップしてください。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "這個 Apple 帳號已在「設定」App 刪除點點任務的 iCloud 資料，旅行共享已暫停，不會自動重新上傳。這台裝置的旅行回憶都還在；要重新開始共享，請按「重新同步」。"
+            "value": "這個 Apple ID 已在「設定」App 刪除點點任務的 iCloud 資料，旅行共享已暫停，不會自動重新上傳。這台裝置的旅行回憶都還在；要重新開始共享，請按「重新同步」。"
           }
         }
       }
@@ -21534,6 +21846,54 @@
         }
       }
     },
+    "這台在離開家庭或清除資料時關閉了 iCloud 同步。打開後，這個 Apple ID 在 iCloud 上原本的點點任務資料（可能包含之前的家庭）會回到這台，可能出現兩個家庭或重複的孩子；這台現在的家庭也會同步到使用同一個 Apple ID 的其他裝置。和其他家人的家庭同步不需要打開這個開關。需要重新開啟 App 才會生效。": {
+      "comment": "設定頁：打開 iCloud 同步的確認內文（開關是離開／清除時 App 關的）（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud sync was turned off on this device when you left the family or cleared its data. If you turn it on, this Apple ID's existing DotDot Tasks data in iCloud (which may include a previous family) will come back to this device, which can result in two families or duplicate children, and this device's current family will also sync to other devices on the same Apple ID. You don't need this switch to sync with your family. Reopen the app for the change to take effect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーからの退出やデータの消去のときに、この端末のiCloud同期をオフにしました。オンにすると、このApple IDのiCloudにあるポチポチクエストのデータ（以前のファミリーを含む場合があります）がこの端末に戻り、ファミリーが2つになったり、同じ子どもが重複したりすることがあります。また、この端末の今のファミリーも同じApple IDを使うほかの端末に同期されます。家族との同期には、このスイッチをオンにする必要はありません。変更はアプリを開き直すと反映されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台在離開家庭或清除資料時關閉了 iCloud 同步。打開後，這個 Apple ID 在 iCloud 上原本的點點任務資料（可能包含之前的家庭）會回到這台，可能出現兩個家庭或重複的孩子；這台現在的家庭也會同步到使用同一個 Apple ID 的其他裝置。和其他家人的家庭同步不需要打開這個開關。需要重新開啟 App 才會生效。"
+          }
+        }
+      }
+    },
+    "這台在離開家庭時關閉了「啟用 iCloud 同步」。加入後仍會照常和其他家人同步，只是這台的資料不會同步到使用同一個 Apple ID 的其他裝置；不需要為了加入家庭打開它。": {
+      "comment": "Onboarding 加入分頁：開關是離開家庭時 App 關的——家庭同步照常，不叫使用者打開（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Enable iCloud Sync” was turned off on this device when it left a family. After joining, it still syncs with your family as usual; its data just won't sync to other devices on the same Apple ID. You don't need to turn it on to join."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末はファミリーから退出したときに「iCloud同期を有効にする」をオフにしました。参加したあとも家族とはいつもどおり同期します。この端末のデータが同じApple IDを使うほかの端末に同期されないだけなので、参加のためにオンにする必要はありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台在離開家庭時關閉了「啟用 iCloud 同步」。加入後仍會照常和其他家人同步，只是這台的資料不會同步到使用同一個 Apple ID 的其他裝置；不需要為了加入家庭打開它。"
+          }
+        }
+      }
+    },
     "這台會先關閉 iCloud 同步，再清除這台裝置上的資料（包含孩子的日記錄音、照片與旅行照片），完成後需要重新開啟 App。其他裝置不受影響。清除後無法復原，建議先匯出備份。": {
       "comment": "「這個家庭已被刪除」頁——清除的確認內文（WP1 家庭生命週期與遠端刪除（1.16））",
       "extractionState": "manual",
@@ -21582,26 +21942,74 @@
         }
       }
     },
-    "這台會用新的家庭代碼，把目前的家庭資料上傳到 iCloud，其他家人要用新代碼重新加入。如果原本的家庭還在其他裝置上使用，兩邊之後不會互相同步。": {
-      "comment": "設定頁「家庭代碼遺失」卡——建立新代碼確認內文（WP1 家庭生命週期與遠端刪除（1.16））",
+    "這台會用新的家庭代碼，把目前的家庭資料上傳到 iCloud，其他家人要用新代碼重新加入。使用同一個 Apple ID 的其他裝置會繼續共用這份資料；如果那些裝置還在原本的家庭，同一份資料會同時出現在新舊兩個家庭代碼，這種情況建議改用「輸入原本的家庭代碼」。": {
+      "comment": "設定頁「家庭代碼遺失」卡：建立新的家庭代碼的確認內文；「」內＝另一個按鈕名稱（第四輪審查（1.16））",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device will upload the current family data to iCloud under a new family code, and your family will need to rejoin with the new code. If the original family is still in use on other devices, the two won't sync with each other."
+            "value": "This device will upload the current family data to iCloud under a new family code, and your family will need to rejoin with the new code. Other devices on the same Apple ID keep sharing this data; if they're still in the original family, the same data will appear under both the old and new family codes. In that case, use “Enter the Original Family Code” instead."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この端末は新しい家族コードで今の家族データをiCloudにアップロードします。家族は新しいコードでもう一度参加する必要があります。もとのファミリーがほかの端末でまだ使われている場合、両者は互いに同期しません。"
+            "value": "この端末は新しい家族コードで今の家族データをiCloudにアップロードします。家族は新しいコードでもう一度参加する必要があります。同じApple IDを使うほかの端末はこのデータを引き続き共有するため、それらの端末がもとのファミリーのままだと、同じデータが新旧ふたつの家族コードに表示されます。その場合は「もとの家族コードを入力」を使ってください。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "這台會用新的家庭代碼，把目前的家庭資料上傳到 iCloud，其他家人要用新代碼重新加入。如果原本的家庭還在其他裝置上使用，兩邊之後不會互相同步。"
+            "value": "這台會用新的家庭代碼，把目前的家庭資料上傳到 iCloud，其他家人要用新代碼重新加入。使用同一個 Apple ID 的其他裝置會繼續共用這份資料；如果那些裝置還在原本的家庭，同一份資料會同時出現在新舊兩個家庭代碼，這種情況建議改用「輸入原本的家庭代碼」。"
+          }
+        }
+      }
+    },
+    "這台會關閉 iCloud 同步並離開這個家庭，資料留在這台，但不再和其他家人、也不再和使用同一個 Apple ID 的其他裝置同步。完成後請重新開啟 App 才會生效；在那之前，iCloud 仍可能把刪除同步到這台。": {
+      "comment": "「這個家庭已被刪除」頁（同一個 Apple ID）：保留確認內文（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device will turn off iCloud sync and leave the family. Its data stays here, but it will no longer sync with your family or with other devices on the same Apple ID. Reopen the app afterward for this to take effect; until then, iCloud may still sync the deletion to this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末のiCloud同期をオフにして、ファミリーから退出します。データはこの端末に残りますが、家族とも、同じApple IDを使うほかの端末とも同期しなくなります。反映するには、このあとアプリを開き直してください。それまでは、iCloudから削除が同期される可能性があります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台會關閉 iCloud 同步並離開這個家庭，資料留在這台，但不再和其他家人、也不再和使用同一個 Apple ID 的其他裝置同步。完成後請重新開啟 App 才會生效；在那之前，iCloud 仍可能把刪除同步到這台。"
+          }
+        }
+      }
+    },
+    "這台會關閉 iCloud 同步，資料留在這台，需要重新開啟 App。": {
+      "comment": "「這個家庭已被刪除」頁（同一個 Apple ID）：保留按鈕下的說明（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud sync will be turned off and the data stays on this device. You'll need to reopen the app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud同期をオフにし、データはこの端末に残します。アプリを開き直す必要があります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台會關閉 iCloud 同步，資料留在這台，需要重新開啟 App。"
           }
         }
       }
@@ -21613,7 +22021,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%@”’s tasks, growth records, and diary (including recordings and photos) on this device will be deleted. This can’t be undone."
+            "value": "The tasks, growth records, and diary (including recordings and photos) of “%@” on this device will be deleted. This can’t be undone."
           }
         },
         "ja": {
@@ -21702,26 +22110,50 @@
         }
       }
     },
-    "這台裝置上的資料會留著，但不再和其他家人同步。之後可以在「設定」輸入原本的家庭代碼，或建立新的家庭代碼。": {
-      "comment": "「這個家庭已被刪除」頁——保留並離開的確認內文（WP1 家庭生命週期與遠端刪除（1.16））",
+    "這台裝置上的資料會留著，但不再和其他家人同步。之後可以在「設定」建立新的家庭代碼。": {
+      "comment": "「這個家庭已被刪除」頁（建立者刪除）：保留並離開的確認內文——原本的代碼已不能用（第四輪審查（1.16））",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The data on this device stays, but it will no longer sync with your family. Later, you can enter the original family code in Settings, or create a new family code."
+            "value": "The data on this device will stay, but it will no longer sync with your family. You can create a new family code in Settings later."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この端末のデータは残りますが、家族とは同期しなくなります。あとで「設定」でもとの家族コードを入力するか、新しい家族コードを作成できます。"
+            "value": "この端末のデータは残りますが、家族とは同期しなくなります。あとで「設定」から新しい家族コードを作成できます。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "這台裝置上的資料會留著，但不再和其他家人同步。之後可以在「設定」輸入原本的家庭代碼，或建立新的家庭代碼。"
+            "value": "這台裝置上的資料會留著，但不再和其他家人同步。之後可以在「設定」建立新的家庭代碼。"
+          }
+        }
+      }
+    },
+    "這台裝置上的資料會留著，但不再和其他家人同步。原本的家庭代碼是 %@，請先記下來：家庭恢復後可以在「設定」輸入它重新連結，也可以建立新的家庭代碼。": {
+      "comment": "「這個家庭已被刪除」頁（無法確認是誰刪的）：保留並離開的確認內文；%@＝原本的家庭代碼（離開後這台不再保存）（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The data on this device will stay, but it will no longer sync with your family. The original family code is %@ — write it down first. If the family is restored, you can enter it in Settings to reconnect, or create a new family code."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末のデータは残りますが、家族とは同期しなくなります。もとの家族コードは %@ です。先に控えておいてください。ファミリーが復元されたら「設定」で入力して再接続できます。新しい家族コードを作成することもできます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置上的資料會留著，但不再和其他家人同步。原本的家庭代碼是 %@，請先記下來：家庭恢復後可以在「設定」輸入它重新連結，也可以建立新的家庭代碼。"
           }
         }
       }
@@ -22051,7 +22483,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "App を開いたときに、この端末の旅行データを読み込めませんでした。家族の旅行写真を守るため、旅行の共有を一時停止しています。アップロードや削除は行いません。App を開き直すと通常は元に戻ります。何度も表示される場合は、端末の空き容量を確認してください。"
+            "value": "アプリを開いたときに、この端末の旅行データを読み込めませんでした。家族の旅行写真を守るため、旅行の共有を一時停止しています。アップロードや削除は行いません。アプリを開き直すと通常は元に戻ります。何度も表示される場合は、端末の空き容量を確認してください。"
           }
         },
         "zh-Hant": {
@@ -23548,6 +23980,30 @@
         }
       }
     },
+    "重新開啟之前，iCloud 仍可能把刪除同步到這台，請盡快重新開啟。": {
+      "comment": "關閉同步並保留後的「請重新開啟」畫面：提醒盡快（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Until you reopen the app, iCloud may still sync the deletion to this device, so please reopen it soon."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開き直すまでは、iCloudから削除が同期される可能性があります。できるだけ早く開き直してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新開啟之前，iCloud 仍可能把刪除同步到這台，請盡快重新開啟。"
+          }
+        }
+      }
+    },
     "重設": {
       "comment": "裁切 sheet 的重設按鈕（回到未縮放狀態）",
       "extractionState": "manual",
@@ -24052,6 +24508,54 @@
         }
       }
     },
+    "關閉 iCloud 同步並保留這台的資料": {
+      "comment": "「這個家庭已被刪除」頁（同一個 Apple ID 發出的刪除）：保留按鈕（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn Off iCloud Sync and Keep This Device's Data"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud同期をオフにしてこの端末のデータを残す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉 iCloud 同步並保留這台的資料"
+          }
+        }
+      }
+    },
+    "關閉 iCloud 同步並保留這台的資料？": {
+      "comment": "「這個家庭已被刪除」頁（同一個 Apple ID）：保留確認標題（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn Off iCloud Sync and Keep This Device's Data?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud同期をオフにしてこの端末のデータを残しますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉 iCloud 同步並保留這台的資料？"
+          }
+        }
+      }
+    },
     "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響。共享照片存在建立共享區域那台裝置的 iCloud；離開家庭只會清除這台裝置上的照片。": {
       "comment": "旅行共享：設定頁開關卡 footer——member／unknown（1.16 SettingsView.travelShareFooter）",
       "extractionState": "manual",
@@ -24096,6 +24600,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響；要清掉雲端上的共享照片，請用下方「刪除整個家庭」。"
+          }
+        }
+      }
+    },
+    "關閉同步並保留": {
+      "comment": "「這個家庭已被刪除」頁（同一個 Apple ID）：保留確認框的確認鈕（第四輪審查（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn Off Sync and Keep"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期をオフにして残す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉同步並保留"
           }
         }
       }
@@ -24339,26 +24867,26 @@
         }
       }
     },
-    "離開家庭時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這台會再同步這個 Apple ID 在 iCloud 上的資料（可能包含原本家庭的資料），這台之後建立的家庭也會同步到使用同一個 Apple ID 的其他裝置。": {
-      "comment": "iCloud footer（離開家庭時關閉同步的原因）（1.16）",
+    "離開家庭或清除資料時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。家庭代碼的同步不受影響，這台照常和其他家人同步，只是這台的資料不會同步到使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這個 Apple ID 在 iCloud 上原本的資料（可能包含原本家庭的資料）會回到這台。": {
+      "comment": "設定頁 iCloud 同步區 footer：開關是離開／清除時 App 關的，家庭代碼同步照常（第四輪審查（1.16））",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "iCloud sync was turned off on this device when you left the family, so other devices on the same Apple ID aren't affected. If you turn iCloud sync back on, this device will sync this Apple ID's iCloud data again (which may include the previous family's data), and any family you create on this device will also sync to other devices on the same Apple ID."
+            "value": "iCloud sync was turned off on this device when you left the family or cleared its data, so other devices on the same Apple ID aren't affected. Family code syncing isn't affected: this device still syncs with your family, but its data won't sync to other devices on the same Apple ID. If you turn iCloud sync back on, this Apple ID's existing data in iCloud (which may include the previous family's data) will come back to this device."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ファミリーから退出したとき、同じApple IDを使うほかの端末に影響しないよう、この端末のiCloud同期をオフにしました。iCloud同期を再びオンにすると、このApple IDのiCloudにあるデータ（以前のファミリーのデータを含む場合があります）をこの端末でも同期し、この端末で作成したファミリーも同じApple IDを使うほかの端末に同期されます。"
+            "value": "ファミリーからの退出やデータの消去のときに、同じApple IDを使うほかの端末に影響しないよう、この端末のiCloud同期をオフにしました。家族コードによる同期には影響せず、この端末はこれまでどおり家族と同期します。ただし、この端末のデータは同じApple IDを使うほかの端末には同期されません。iCloud同期を再びオンにすると、このApple IDのiCloudにあるデータ（以前のファミリーのデータを含む場合があります）がこの端末に戻ります。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "離開家庭時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這台會再同步這個 Apple ID 在 iCloud 上的資料（可能包含原本家庭的資料），這台之後建立的家庭也會同步到使用同一個 Apple ID 的其他裝置。"
+            "value": "離開家庭或清除資料時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。家庭代碼的同步不受影響，這台照常和其他家人同步，只是這台的資料不會同步到使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這個 Apple ID 在 iCloud 上原本的資料（可能包含原本家庭的資料）會回到這台。"
           }
         }
       }
@@ -24435,26 +24963,26 @@
         }
       }
     },
-    "雲端上的家庭已經刪除，無法取消。這台裝置上的家庭資料也會一併清除。": {
-      "comment": "刪除整個家庭撤回——家庭已刪（1.16 WholeFamilyDeletionCancelResult.alreadyDeleted）",
+    "雲端上的家庭已經刪除，無法取消。這台裝置上的資料還在：可以保留這台的資料（這台會離開這個家庭），或刪除這台的資料。": {
+      "comment": "設定頁：取消刪除整個家庭時雲端已刪——不再自動刪本機，給保留／刪除兩個選項（第四輪審查（1.16））",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The family has already been deleted from iCloud, so the deletion can't be canceled. The family data on this device will be cleared too."
+            "value": "The family has already been deleted from iCloud, so the deletion can't be canceled. The data on this device is still here: you can keep this device's data (this device will leave the family) or delete it."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "クラウド上のファミリーはすでに削除されているため、取り消せません。この端末の家族データも消去します。"
+            "value": "クラウド上のファミリーはすでに削除されているため、取り消せません。この端末のデータはまだ残っています。この端末のデータを残す（この端末はファミリーから退出します）か、削除するかを選べます。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "雲端上的家庭已經刪除，無法取消。這台裝置上的家庭資料也會一併清除。"
+            "value": "雲端上的家庭已經刪除，無法取消。這台裝置上的資料還在：可以保留這台的資料（這台會離開這個家庭），或刪除這台的資料。"
           }
         }
       }

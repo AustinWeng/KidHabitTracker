@@ -3,7 +3,7 @@
 > **版本脈絡**：App Store 從 **1.13.0** 直接跳到 **1.16.0**，一次帶上 1.14（iOS 27 相容：錄音取消還原鎖屏、拔耳機／音訊重置收尾、播放後釋放音訊、前景通知）、1.15「旅行回憶」、1.16「旅行回憶全家共享」。1.15 只上過 TestFlight。
 > ASC 版本記錄沿用既有的 1.14.0（id `7d4c8458-3127-4f0a-8449-baa89de79dcc`，Prepare for Submission），送審前把 versionString 改成 1.16.0（見 SUBMISSION.md 1.16 節）。
 >
-> **貼到 ASC 的是英文純文字版**（本檔最後一節「ASC 貼上版」）：3,925 字元（換行以 CRLF 計為 3,960），低於 ASC 4,000 字元上限（python 驗證；2026-09-19 WP3 改寫旅行共享測試步驟——只有建立家庭的 Apple ID 建立共享——後重算）。**以本檔為準**：session scratchpad 的 `mkt/review_notes_1.16.txt` 仍是改版前的舊文字（寫的是已經不存在的 "Delete All Family Data"），送審前不要貼那份。
+> **貼到 ASC 的是英文純文字版**（本檔最後一節「ASC 貼上版」）：3,954 字元（換行以 CRLF 計為 3,989），低於 ASC 4,000 字元上限（python 驗證；2026-09-19 第四輪審查後重算：補上 iCloud 載入頁、B 機要全新安裝、其他裝置的「這個家庭已被刪除」頁要家長 PIN；為了字數把 1.14／1.15 那句與旅行說明縮短，意思不變）。**以本檔為準**：session scratchpad 的 `mkt/review_notes_1.16.txt` 仍是改版前的舊文字（寫的是已經不存在的 "Delete All Family Data"），送審前不要貼那份。
 > 「Demo Account」維持不需要（`demoAccountRequired = false`）；聯絡人欄位（Austin Weng、電話、Email）已在 ASC、不動。
 > 本檔所有按鈕文字都在 2026-09-19 對照程式碼與 `Localizable.xcstrings` 的 en 譯文確認過（對照表見「字串對照」一節）。
 
@@ -29,7 +29,7 @@
 2. 「家長名稱」欄位選填；「請輸入小孩的名字」（**Enter your children's names**）填任意字串，最多 4 位
 3. 「開始使用」（**Get Started**）
 
-未登入 iCloud 也能建立家庭（畫面會說明資料先存在本機）。改走「加入現有家庭」（**Join a Family**）需要 iCloud：輸入家庭代碼 →「查詢」（**Search**）→「加入家庭」（**Join a Family**）；加入後強制設定這台裝置自己的家長 PIN（**Set Parent PIN**），且不能設 0000（「請設定 0000 以外的 PIN」／**Choose a PIN other than 0000**）。家長 PIN 不跟著家庭資料在裝置間傳遞。
+已登入 iCloud 的裝置第一次開啟時，可能先顯示「正在從 iCloud 載入你的資料…」（**Loading your data from iCloud…**，最多 45 秒；12 秒後出現「先不等了，直接開始」／**Don't Wait, Start Now**），用來避免同一個 Apple ID 的資料稍後匯入時變成兩個家庭。未登入 iCloud 也能建立家庭（畫面會說明資料先存在本機）。改走「加入現有家庭」（**Join a Family**）需要 iCloud：輸入家庭代碼 →「查詢」（**Search**）→「加入家庭」（**Join a Family**）；加入後強制設定這台裝置自己的家長 PIN（**Set Parent PIN**），且不能設 0000（「請設定 0000 以外的 PIN」／**Choose a PIN other than 0000**）。家長 PIN 不跟著家庭資料在裝置間傳遞。
 
 ## 進入家長管理區與 PIN
 
@@ -61,7 +61,7 @@
 - **同意閘門**：首次說明卡按「開始共享」之前，引擎不做任何雲端動作（`TravelShareSettings.hasConfirmedIntro`，含手動「重新同步」）。說明卡文案：旅行回憶存在建立共享那位家長的 iCloud、只與輸入相同家庭代碼的家長共享、「我們不會存取你的照片」，本機已有照片時另列「首次啟用會上傳 N 張照片（約 X MB）」。
 - **開關位置**：設定 →「iCloud 同步」區（**iCloud Sync**）→「旅行回憶家庭共享」（**Share Travel Memories with Family**）、「使用行動網路下載照片」（**Download Photos over Cellular**，預設關）、「共享狀態」（**Sharing Status** → 詳情頁「旅行回憶共享」／**Travel Sharing**：角色、參與者、「重新同步」**Sync Now**、建立者可移除參與者）。
 - **沒登入 iCloud／模擬器／截圖模式**：`TravelShareEnvironment.canUseCloudKit` 為 false，共享維持停用、不碰雲端，旅行回憶照常本機使用。
-- **兩台測試步驟**：A 機建立家庭時就產生 10 碼家庭代碼（設定 →「家長帳號共享」**Family Sharing** →「家庭代碼」**Family Code**）→ B 機（另一個 Apple ID）在首次開啟的「加入現有家庭」輸入代碼（已經有家庭的裝置要先離開目前的家庭，才能加入別的家庭）、設定自己的 PIN → 先在 **A 機**（建立家庭的 Apple ID）進旅行回憶按「開始共享」，A 成為共享的建立者（「我是建立者」／**I created the share**），照片存在 A 的 iCloud；再在 B 機按「開始共享」，B 透過家庭快照裡的分享連結自動 `accept`，不需要點連結（「已加入」／**Joined**）。1.16 起只有建立家庭的 Apple ID 能建立共享區域（公開庫權限怎麼設都一樣）；B 若先按，會顯示「等待另一位家長開啟 App 完成共享」，到 A 按「開始共享」即可。
+- **兩台測試步驟**：A 機建立家庭時就產生 10 碼家庭代碼（設定 →「家長帳號共享」**Family Sharing** →「家庭代碼」**Family Code**）→ B 機（另一個 Apple ID，**全新安裝**）在首次開啟的「加入現有家庭」輸入代碼（已經有家庭的裝置要先離開目前的家庭，才能加入別的家庭；設定頁只會顯示「要先離開目前的家庭」）、設定自己的 PIN → 先在 **A 機**（建立家庭的 Apple ID）進旅行回憶按「開始共享」，A 成為共享的建立者（「我是建立者」／**I created the share**），照片存在 A 的 iCloud；再在 B 機按「開始共享」，B 透過家庭快照裡的分享連結自動 `accept`，不需要點連結（「已加入」／**Joined**）。1.16 起只有建立家庭的 Apple ID 能建立共享區域（公開庫權限怎麼設都一樣）；B 若先按，會顯示「等待建立家庭的家長在「旅行回憶」按「開始共享」」（**Waiting for the parent who created the family to tap Start sharing in Travel Memories**），到 A 按「開始共享」即可。
 - **資料路徑**：第二個 iCloud 容器 `iCloud.com.austinweng.KidHabitTracker.travel`，建立者私有庫的 zone `TravelShare-<家庭代碼>` 以 zone-wide `CKShare`（`publicPermission = .readWrite`）共享；另一位家長從 shared database 讀寫。**資料存在建立共享那位家長的 iCloud**（佔他的空間，空間不足有專用提示）。旅行名稱、筆記、一句話回憶、第一次、地名、行政區、經緯度、拍攝時間走 CloudKit `encryptedValues`。公開庫的家庭快照只多存分享連結與選舉欄位（`travelShareURL` 等 4 個 optional 欄位），不含旅行內容。
 - **開發者不經手、不存取**：沒有自有伺服器，旅行資料只在家庭成員自己的 iCloud 之間傳遞；對外文案一律用「我們不會存取」。
 - **網路**：照片上傳與下載批次預設只走 Wi-Fi（`allowsCellular` 預設 false；關閉時等 Wi-Fi，狀態列顯示「等待 Wi-Fi 再繼續傳照片」）。文字記錄不受限。
@@ -108,14 +108,14 @@ Info.plist 只有兩個 usage description：
 **1.16 起依裝置角色分開兩個動作**（FAMILY_DELETE_1.16_SPEC；審核機乾淨安裝後「建立新家庭」＝建立者，看到的是第一種）：
 
 「設定 →『關於與隱私』（**About & Privacy**）→『刪除整個家庭』（**Delete Entire Family**）」——只有建立家庭的裝置有這個入口。需再輸入家長 PIN，再輸入家庭代碼確認（文案說明雲端與這台裝置的資料會清除、無法復原；其他家長的裝置會看到「這個家庭已被刪除」，由各自決定）。依序：
-- 寫 `family-<code>-tombstone`（dataJSON 帶 v2 標記：issuer＝creator）→ 刪除 public DB 的 `family-<code>`；刪除失敗就回滾標記。成功後同一代碼的其他裝置下次啟動或回前景時顯示「這個家庭已被刪除」頁（**This Family Was Deleted**；App 不自動清除，可匯出備份、保留資料並離開，或清除這台裝置）
+- 寫 `family-<code>-tombstone`（dataJSON 帶 v2 標記：issuer＝creator）→ 刪除 public DB 的 `family-<code>`；刪除失敗就回滾標記。成功後同一代碼的其他裝置下次啟動或回前景時顯示「這個家庭已被刪除」頁（**This Family Was Deleted**；App 不自動清除任何資料。「匯出家庭資料」「日記備份」「保留這台的資料並離開這個家庭」「清除這台裝置的資料」都要先輸入家長 PIN——這一頁擋在選身分之前，孩子的裝置也看得到；另有不需要 PIN、不動任何資料的「稍後再說」／**Later**，下次開啟再顯示。刪除若是同一個 Apple ID 的裝置發出的，這台的資料可能經 iCloud 鏡射被清除，頁面會先提醒匯出，保留選項改為「關閉 iCloud 同步並保留這台的資料」／**Turn Off iCloud Sync and Keep This Device's Data**，需重新開啟 App）
 - 公開庫刪除成功後，清除主容器 private database 的 SwiftData 鏡射 zone（照片、PIN 雜湊不殘留雲端）
 - 若本機是旅行共享的建立者，刪除整個 `TravelShare-<code>` 共享 zone（zoneNotFound 視為成功；失敗會阻止本機刪除並提示）；參與者只清本機 state
 - 清空本機 SwiftData（含獨立的 Travel store）、日記／旅行縮圖與地圖快照快取、本機家庭代碼、通知排程、PIN 冷卻狀態，回到 onboarding
 
-雲端刪除失敗會明確告知並依雲端狀態給選項，不會靜默略過：雲端沒有變動時「重試」（**Try Again**）／「只清除這台裝置」（**Clear Only This Device**）／「取消刪除」（**Cancel Deletion**）；無法確認雲端狀態時「重試」／「取消刪除」／「稍後再說」（**Later**）；公開庫已刪、後續沒清完時「重試」／「仍要刪除本機」（**Delete Local Anyway**）。App 在刪除途中被關閉，下次開設定頁會出現「上次的『刪除整個家庭』沒有完成」，可「繼續刪除」（**Continue Deleting**）或「取消刪除」。
+雲端刪除失敗會明確告知並依雲端狀態給選項，不會靜默略過：雲端沒有變動時「重試」（**Try Again**）／「只清除這台裝置」（**Clear Only This Device**）／「取消刪除」（**Cancel Deletion**）；無法確認雲端狀態時「重試」／「取消刪除」／「稍後再說」（**Later**）；公開庫已刪、後續沒清完時「重試」／「仍要刪除本機」（**Delete Local Anyway**）。App 在刪除途中被關閉，下次開設定頁會出現「上次的『刪除整個家庭』沒有完成」，可「繼續刪除」（**Continue Deleting**）或「取消刪除」。取消時若雲端上的家庭其實已經刪除，提示框給「保留這台的資料」（**Keep This Device's Data**，離開這個家庭、本機資料留著）與「刪除這台的資料」（**Delete This Device's Data**）兩個選項，**不會自動刪本機**；若查到是別的裝置刪的，建立家庭的裝置改用本機資料把家庭恢復。
 
-建立者另有「只清除這台裝置」（**Clear Only This Device**）；用家庭代碼加入的家長只有「離開家庭並清除這台裝置」（**Leave Family and Clear This Device**）：只清除這台裝置的本機資料，不動家庭的雲端資料與其他家人的裝置。兩者都會先關閉這台的 iCloud 同步並請使用者重新開啟 App，在下次啟動、開資料庫之前刪除本機檔案，避免刪除經 iCloud 鏡射傳到使用同一個 Apple ID 的其他裝置（例如建立者的手機或孩子的 iPad）。這個 Apple ID 在 iCloud 裡的本 App 資料不會被這個動作刪除；確認文案說明可到 iOS 設定的 iCloud 儲存空間刪除（僅在與建立者不同 Apple ID 時才提示）。
+建立者另有「只清除這台裝置」（**Clear Only This Device**）；用家庭代碼加入的家長只有「離開家庭並清除這台裝置」（**Leave Family and Clear This Device**）：只清除這台裝置的本機資料，不動家庭的雲端資料與其他家人的裝置。兩者都會先關閉這台的 iCloud 同步並請使用者重新開啟 App，在下次啟動、開資料庫之前刪除本機檔案，避免刪除經 iCloud 鏡射傳到使用同一個 Apple ID 的其他裝置（例如建立者的手機或孩子的 iPad）。這個 Apple ID 在 iCloud 裡的本 App 資料不會被這個動作刪除；確認文案說明可到 iOS 設定的 iCloud 儲存空間刪除（僅在與建立者不同 Apple ID 時才提示）。清除後再加入或建立家庭，家庭代碼的同步照常（不需要打開「啟用 iCloud 同步」）；要打開這個開關會先跳「打開 iCloud 同步？」（**Turn On iCloud Sync?**），說明可能把這個 Apple ID 在 iCloud 上原本的家庭資料帶回來。
 
 ---
 
@@ -183,6 +183,11 @@ Info.plist 只有兩個 usage description：
 | 關於與隱私／刪除整個家庭／只清除這台裝置 | About & Privacy／Delete Entire Family／Clear Only This Device | SettingsView、DeleteWholeFamilySheet |
 | 離開家庭並清除這台裝置（加入的家長） | Leave Family and Clear This Device | SettingsView |
 | 重試／仍要刪除本機／取消刪除／繼續刪除／稍後再說 | Try Again／Delete Local Anyway／Cancel Deletion／Continue Deleting／Later | FamilyMembership.swift（WholeFamilyDeletionFailure）、SettingsView |
+| 保留這台的資料／刪除這台的資料（取消刪除時雲端已刪） | Keep This Device's Data／Delete This Device's Data | SettingsView |
+| 這個家庭已被刪除／稍後再說／清除這台裝置的資料 | This Family Was Deleted／Later／Clear This Device's Data | Views/Launch/FamilyDeletedView.swift、FamilyMembership.swift（FamilyDeletedNotice） |
+| 關閉 iCloud 同步並保留這台的資料 | Turn Off iCloud Sync and Keep This Device's Data | FamilyMembership.swift（FamilyDeletedNotice，同一個 Apple ID 發出的刪除） |
+| 正在從 iCloud 載入你的資料…／先不等了，直接開始 | Loading your data from iCloud…／Don't Wait, Start Now | Views/Launch/ICloudImportWaitingView.swift |
+| 打開 iCloud 同步？ | Turn On iCloud Sync? | SettingsView |
 
 已知字串問題（不影響審核路徑，備忘）：地點卡「加一個第一次」alert 的確認鈕用了 key「加入」，en 顯示 **Join**、ja 顯示「参加」（該 key 是「加入家庭」alert 的譯文）；應拆成獨立 key（例如 en「Add」）。審核備註刻意不提這顆按鈕。
 
@@ -193,23 +198,23 @@ Info.plist 只有兩個 usage description：
 ```
 DotDot Tasks is a family chore and star-reward app with no account system and no server of ours: data stays on the device and in the user's own iCloud (CloudKit). No demo account is needed. No ads, analytics, tracking or third-party SDKs.
 
-1.16.0 also includes 1.14 (iOS 27 audio and notification fixes) and 1.15 (Travel Memories), which were not released separately.
+Includes 1.14 and 1.15 (not released separately).
 
 SETUP
-1. First launch: "Create a Family" > enter a child's name > "Get Started".
+1. First launch: "Create a Family" > enter a child's name > "Get Started". If signed in to iCloud, "Loading your data from iCloud…" may show first (up to 45 s, or tap "Don't Wait, Start Now").
 2. Tap "Parent Zone" > PIN 0000 (default, shown on the PIN screen). After 3 wrong PINs there is a short cooldown (from 30 s), never a permanent lock.
 
 TRAVEL MEMORIES (1.15) - one device, one Apple ID
 1. Parent Zone > "Overview" tab > scroll to the "Travel Memories" card > tap it.
 2. First visit only: a "Share Travel Memories" card appears. Tap "Not now" (stay on this device) or "Start sharing" (see below).
-3. "Add Trip" > enter a Trip Name > "Add Photos". This is the system PhotosPicker: no photo library or location permission is requested. Places come only from the GPS metadata (EXIF) of the photos the user picks; names come from Apple's geocoder.
+3. "Add Trip" > enter a Trip Name > "Add Photos". System PhotosPicker: no photo library or location permission. Places come only from the GPS metadata (EXIF) of the photos the user picks; names come from Apple's geocoder.
 4. Simulator photos and photos without GPS data show "N photos have no location info" > "Pick a Place Manually" > search, or "Pick on the Map" > tap > "Use This Location". A trip needs one place before "Save".
-5. Tap a stamp on the Map (or Timeline > trip > place) to open the place card: write a "One-Line Memory" (saved when the card closes) and "Add a First" under "Firsts". "Back Then" shows the child's age if a birthday is set.
+5. Tap a stamp on the Map (or Timeline > trip > place) to open the place card: write a "One-Line Memory" and "Add a First" under "Firsts". "Back Then" shows the child's age if a birthday is set.
 
 SHARING TRAVEL MEMORIES (1.16) - optional
-- Needs two devices with two different Apple IDs; on one device everything above works fully. Nothing is uploaded before "Start sharing". Switch: Settings > iCloud Sync > "Share Travel Memories with Family". Without iCloud sign-in, sharing stays off.
-- Test: Device A's Family Code is under Settings > "Family Sharing". Device B (other Apple ID): "Join a Family" with that code, set its own PIN. Travel Memories > "Start sharing" on A (the family's creator hosts the share), then on B, which joins automatically, no link to tap. Status: Settings > iCloud Sync > "Sharing Status".
-- Storage: a CKShare-shared CloudKit zone in a second container, iCloud.com.austinweng.KidHabitTracker.travel, in the iCloud of the parent who started the share. Text and coordinates use CloudKit encrypted values. Photos move over Wi-Fi only unless "Download Photos over Cellular" is on. We never access this data; it moves only between the family's own iCloud accounts, so no new data types.
+- Needs two devices with different Apple IDs; one device works fully without it. Nothing is uploaded before "Start sharing". Switch: Settings > iCloud Sync > "Share Travel Memories with Family". Without iCloud sign-in, sharing stays off.
+- Test: Device A's Family Code is under Settings > "Family Sharing". Device B (other Apple ID, fresh install): "Join a Family" with that code, set its own PIN. Travel Memories > "Start sharing" on A (the family's creator hosts the share), then on B, which joins automatically, no link to tap. Status: Settings > iCloud Sync > "Sharing Status".
+- Storage: a CKShare-shared zone in a second container, iCloud.com.austinweng.KidHabitTracker.travel, in the iCloud of the parent who started the share. Text and coordinates use CloudKit encrypted values. Photos move over Wi-Fi only unless "Download Photos over Cellular" is on. We never access it (it stays in the family's own iCloud), so no new data types.
 
 VOICE DIARY (1.11)
 Child "Diary" tab > "Talk about my day" > speak > "Tap when you're done" > "Put it in my diary". Microphone and speech recognition are requested on the first tap only; recognition is on-device only (if unavailable, audio is still saved). Diaries are never shared with the other parent. Simulator: enable I/O > Audio Input.
@@ -217,7 +222,7 @@ Child "Diary" tab > "Talk about my day" > speak > "Tap when you're done" > "Put 
 OTHER FLOWS
 - Child: "Today" tab > submit a task; "Rewards" tab > request a reward.
 - Parent: "Review" tab approves; Overview has "Growth Tracking" (WHO percentiles) and "Promises" (star deduction with a make-up task).
-- Notification permission is asked on the first visit to the parent area or when "Daily Task Reminder" is turned on, never at launch.
+- Notifications are requested on the first parent-area visit or when "Daily Task Reminder" is turned on, never at launch.
 
 ICLOUD
 Other data syncs via the user's private CloudKit database. The Family Code keeps a snapshot (no PIN, no photos) in the app's public database so a second parent can join; 1.16 only adds the share link.
@@ -226,5 +231,5 @@ PERMISSIONS (none new)
 Microphone and speech recognition (voice diary), notifications. No location, photo library or camera.
 
 DATA DELETION (5.1.1(v))
-Creator's device: Settings > About & Privacy > "Delete Entire Family" (PIN + family code) deletes the public family record, private CloudKit copy, shared travel zone and local data; cloud failures offer "Try Again" or "Cancel Deletion". Joined parents: "Leave Family and Clear This Device" (this device only).
+Creator's device: Settings > About & Privacy > "Delete Entire Family" (PIN + family code) deletes the public family record, private CloudKit copy, shared travel zone and local data; cloud failures offer "Try Again" or "Cancel Deletion". Joined parents: "Leave Family and Clear This Device" (this device only). Other devices show "This Family Was Deleted" and clear nothing without the parent PIN.
 ```

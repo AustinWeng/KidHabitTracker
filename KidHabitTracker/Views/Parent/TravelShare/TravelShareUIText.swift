@@ -58,7 +58,9 @@ enum TravelShareUIText {
         switch phase {
         case .disabled: return String(localized: "同步已停用")
         case .idle: return String(localized: "已是最新")
-        case .waitingForOwner: return String(localized: "等待另一位家長開啟 App 完成共享")
+        // 第四輪審查（體驗 should）：WP3 起只有建立家庭的 Apple ID 建共享區域，只是開 App 不會解決，
+        // 要說清楚誰去哪裡按什麼。
+        case .waitingForOwner: return String(localized: "等待建立家庭的家長在「旅行回憶」按「開始共享」")
         case .syncing:
             if let counter, counter.total > 0 {
                 return String(localized: "第 \(counter.current)／\(counter.total) 張")

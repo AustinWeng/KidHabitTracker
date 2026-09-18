@@ -5,8 +5,10 @@ import SwiftData
 ///
 /// 家庭快照 merge 判定這個小孩被另一台刪除時不再當場刪（會 cascade 帶走這台上的日記錄音與
 /// 照片），改放進 `PendingChildDeletions`：這台先隱藏、不上傳，由這台的家長決定——
-/// 先匯出日記備份、刪除（跟設定頁刪小孩同一條路），或保留（會恢復到其他裝置）。
+/// 先匯出日記備份、刪除（跟設定頁刪小孩同一條路），或保留（這台同步上傳後其他裝置跟著恢復）。
 /// 口吻中性：只說「另一台裝置」，不說是哪位家長。
+/// 第四輪審查（體驗 should）：「保留」不承諾一定恢復到其他裝置——_icloud＝Create 時不同 Apple ID 的
+/// 成員上傳不了（只能單向同步），只有這台上傳成功後其他裝置才會恢復。
 struct PendingChildDeletionCard: View {
     let child: UserProfile
 
@@ -38,7 +40,7 @@ struct PendingChildDeletionCard: View {
                 Spacer(minLength: 0)
             }
 
-            Text("刪除的話，這台上「\(name)」的日記（含錄音與照片）與成長紀錄也會一起刪除；保留的話，「\(name)」會恢復到其他裝置。")
+            Text("刪除的話，這台上「\(name)」的日記（含錄音與照片）與成長紀錄也會一起刪除；保留的話，「\(name)」會回到這台的畫面，這台同步上傳後，其他裝置也會跟著恢復。")
                 .parentFont(.doodleBody(14))
                 .parentInk()
                 .fixedSize(horizontal: false, vertical: true)
@@ -56,7 +58,7 @@ struct PendingChildDeletionCard: View {
             Button {
                 confirmKeep = true
             } label: {
-                Label("保留（會恢復到其他裝置）", systemImage: "arrow.uturn.backward")
+                Label("保留", systemImage: "arrow.uturn.backward")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.doodle(.ghost, fullWidth: true))
@@ -84,7 +86,7 @@ struct PendingChildDeletionCard: View {
             Button("取消", role: .cancel) {}
             Button("保留") { keep() }
         } message: {
-            Text("「\(name)」會回到這台的畫面，並恢復到家裡的其他裝置。")
+            Text("「\(name)」會回到這台的畫面；這台同步上傳後，家裡的其他裝置也會跟著恢復。")
         }
         .alert("儲存失敗", isPresented: Binding(
             get: { errorMessage != nil },

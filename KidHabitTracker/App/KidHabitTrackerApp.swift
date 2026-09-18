@@ -119,6 +119,11 @@ struct KidHabitTrackerApp: App {
             if outcome != .notPending {
                 print("[DeviceLocalWipe] \(outcome)")
             }
+            // 第四輪審查：「這個家庭已被刪除」頁選了「關閉 iCloud 同步並保留這台的資料」、上一個 process
+            // 請使用者重新開啟——這次讀到的開關已是關閉（主 store 以 .none 開），旗標功成身退。
+            if FamilyDetach.consumeRelaunchPending() {
+                print("[FamilyDetach] relaunched with iCloud sync off; local data kept")
+            }
         }
 
         // Read persisted iCloud sync preference. Defaults to true when the key is absent.
@@ -280,9 +285,15 @@ struct ContentView: View {
     /// 在容器建立前刪檔。期間整棵樹換成 DeviceWipePendingView，所有會寫 store 的
     /// 前景工作（產生今日任務、家庭同步、旅行引擎、提醒）都不跑。
     @AppStorage(DeviceLocalWipe.pendingKey) private var localWipePending = false
+    /// 第四輪審查：同一個 Apple ID 發出的刪除，使用者選了「關閉 iCloud 同步並保留這台的資料」——
+    /// 要重新開啟 App 才會停止鏡射匯入，期間整棵樹換成 KeepDataRelaunchView（不寫 store）。
+    @AppStorage(FamilyDetach.relaunchPendingKey) private var detachRelaunchPending = false
     /// WP1 item 1：偵測到遠端刪除時**不再自動清空**，改存這個狀態、整棵樹換成
     /// FamilyDeletedView（冷啟動離線時仍擋著；家庭同步與旅行引擎期間停手）。
     @AppStorage(FamilyDeletedNotice.key) private var deletedNoticeData: Data?
+    /// 第四輪審查：「已被刪除」頁的「稍後再說」——這次開啟先不擋（家庭同步照樣停手），
+    /// 下次冷啟動再顯示。不寫 UserDefaults，所以不會永久略過。
+    @State private var deletedPageDeferred = false
     /// WP2：另一台裝置刪除、等這台家長決定的小孩（PendingChildDeletions）。正在用這台的
     /// 小孩剛好被放進去時回到「誰在使用？」（那個小孩在這台先隱藏）。
     @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
@@ -313,20 +324,26 @@ struct ContentView: View {
     /// 這個家庭現在停在「這個家庭已被刪除」頁（本機還有家庭資料時才擋；資料已經不在——
     /// 例如同 Apple ID 的其他裝置刪除後經鏡射清空——就交給 Onboarding）。
     private var blockingDeletedNotice: FamilyDeletedNotice? {
-        guard !families.isEmpty, let notice = FamilyDeletedNotice.decode(deletedNoticeData),
+        guard !deletedPageDeferred, !families.isEmpty, let notice = FamilyDeletedNotice.decode(deletedNoticeData),
               !notice.code.isEmpty, notice.code == familyCode else { return nil }
         return notice
     }
+
+    /// 等重新開啟（清除這台／關閉同步保留資料）：不做任何會寫 store 的前景工作。
+    private var isHaltedForRelaunch: Bool { localWipePending || detachRelaunchPending }
 
     var body: some View {
         Group {
             if localWipePending {
                 DeviceWipePendingView()
+            } else if detachRelaunchPending {
+                KeepDataRelaunchView()
             } else if let notice = blockingDeletedNotice {
-                FamilyDeletedView(notice: notice)
+                FamilyDeletedView(notice: notice) { deletedPageDeferred = true }
             } else if families.isEmpty {
                 if importWait == .waiting {
-                    ICloudImportWaitingView()
+                    // 體驗審查：等待頁要有出口（網路慢時不必每次都對著轉圈等 45 秒）。
+                    ICloudImportWaitingView { importWait = .gaveUp }
                 } else {
                     OnboardingView(importNote: importWait == .gaveUp ? ICloudImportGate.gaveUpNote : nil)
                 }
@@ -366,7 +383,7 @@ struct ContentView: View {
             // 1.16（R3）：等重新開啟完成清除的期間什麼都不做（不寫 store）。
             // WP1：停在「這個家庭已被刪除」頁時仍會重新查一次（家庭回來了就拿掉那一頁）；
             // 家庭同步與旅行引擎在服務層自己停手（FamilySyncGate）。
-            if phase == .active, !localWipePending {
+            if phase == .active, !isHaltedForRelaunch {
                 regenerateTodaysTasks()
                 checkForRemoteDeletion()
                 if !ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
@@ -394,7 +411,7 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
             .receive(on: DispatchQueue.main)) { _ in
-            guard !localWipePending else { return }
+            guard !isHaltedForRelaunch else { return }
             regenerateTodaysTasks()
         }
         .onChange(of: pendingChildDeletionsRaw) { _, raw in
@@ -406,7 +423,7 @@ struct ContentView: View {
         .onAppear {
             // 1.16（R3）：容器工廠刪檔失敗、旗標還在時，這次啟動停在重新開啟畫面，
             // 不產生任務、不同步、不啟動旅行引擎。
-            guard !localWipePending else { return }
+            guard !isHaltedForRelaunch else { return }
             #if DEBUG
             let isScreenshotMode = ProcessInfo.processInfo.arguments.contains("-screenshotMode")
             if isScreenshotMode {
@@ -630,23 +647,27 @@ struct ContentView: View {
     @MainActor
     private func handleRemoteDeletion(_ check: RemoteDeletionCheck, code: String) -> Bool {
         // 等待期間代碼換了（加入別的家庭、刪除進行中）就不處理；本機沒有家庭資料也不處理。
-        guard familyCode == code, !localWipePending, !families.isEmpty else { return false }
+        guard familyCode == code, !isHaltedForRelaunch, !families.isEmpty else { return false }
+        // 頁面狀態（純函式 FamilyDeletedPageUpdate.after）：查不到維持原狀；家庭回來了或這台是建立者
+        // 要自己修復 → 拿掉頁面（第四輪審查：頁面還在時 FamilySyncGate 會擋掉修復）；已被刪除 → 存下頁面
+        // （同一個 Apple ID 發出的刪除用 sameAppleID 文案）。
+        switch FamilyDeletedPageUpdate.after(check) {
+        case .keep:
+            break
+        case .clear:
+            if FamilyDeletedNotice.isBlocking(code: code) {
+                FamilyDeletedNotice.clear()
+            }
+        case .show(let source):
+            FamilyDeletedNotice(code: code, source: source).save()
+        }
         switch RemoteDeletionReaction.decide(
             status: check.status,
             currentUserIsPinnedCreator: check.currentUserIsPinnedCreator
         ) {
         case .none:
-            // 家庭又回來了（建立者恢復、標記撤回）：拿掉「已被刪除」頁、照常同步。查不到就維持原狀。
-            if check.status != .checkFailed, FamilyDeletedNotice.isBlocking(code: code) {
-                FamilyDeletedNotice.clear()
-            }
             return false
         case .showDeletedPage:
-            if let source = FamilyDeletedNotice.source(
-                for: check.status, currentUserIsPinnedCreator: check.currentUserIsPinnedCreator
-            ) {
-                FamilyDeletedNotice(code: code, source: source).save()
-            }
             return true
         case .repairAsCreator:
             repairForeignDeletion(code: code)
@@ -665,7 +686,7 @@ struct ContentView: View {
             let result = await CloudKitSyncService.shared.repairForeignDeletion(
                 code: code, family: family, profiles: profiles, context: modelContext
             )
-            guard familyCode == code, !localWipePending else { return }
+            guard familyCode == code, !isHaltedForRelaunch else { return }
             if result == .deletedByCreator {
                 // 重新確認時發現標記其實是建立者寫的：照一般流程再判一次（會顯示「已被刪除」頁）。
                 let check = await CloudKitSyncService.shared.remoteDeletionCheck(code: code)
@@ -726,7 +747,7 @@ struct ContentView: View {
     /// store 空的期間（Onboarding／等待畫面）直接問 store 有沒有 Family；有而 @Query 還是空的，
     /// 請 App 重建這個 view。有資料之後不再做任何事（不會打斷一般使用）。
     private func refreshIfRemoteDataArrived() {
-        guard families.isEmpty, !localWipePending else { return }
+        guard families.isEmpty, !isHaltedForRelaunch else { return }
         let count = (try? modelContext.fetchCount(FetchDescriptor<Family>())) ?? 0
         if count > 0 {
             onRemoteDataArrived()

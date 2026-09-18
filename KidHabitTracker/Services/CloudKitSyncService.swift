@@ -245,8 +245,9 @@ final class CloudKitSyncService {
     }
 
     /// WP1：同步被開關擋下時，設定頁「雲端共享」卡顯示的說明（nil＝不是開關的關係）。
+    /// 第四輪審查：開關是 App 為了清除這台而關的，家庭同步照常，不顯示這句（也不叫使用者去打開）。
     static var syncPausedMessage: String? {
-        TravelShareSettings.isICloudSyncEnabled ? nil : String(localized: "iCloud 同步已關閉，這台不會和其他家人同步。")
+        FamilySyncGate.publicSyncConsented() ? nil : String(localized: "iCloud 同步已關閉，這台不會和其他家人同步。")
     }
 
     /// 回傳 true = 這一輪把 merged 快照上傳成功（conditional save 過了）。
@@ -518,9 +519,11 @@ final class CloudKitSyncService {
     /// 1.16（R7）：撤回沒做完的「刪除整個家庭」。先看資料記錄：
     /// * 還在 → 刪掉這台可能留下的標記（別的 Apple ID 建的刪不掉，那不是這次造成的，
     ///   1.16 裝置本來就忽略它）→ `.restored`。
-    /// * 不在、但有標記 → 家庭已從雲端刪除，無法撤回 → `.alreadyDeleted`。
+    /// * 不在、但有釘住的建立者（＝這台）寫的標記 → 這次的刪除已生效，無法撤回 → `.alreadyDeleted`
+    ///   （第四輪審查：呼叫端讓使用者選保留或刪除這台的資料，不再自動清本機）。
+    /// * 不在、標記卻不是釘住的建立者寫的 → 別的裝置刪的 → `.deletedByOther`（呼叫端還原代碼後走建立者修復）。
     /// * 不在、也沒有標記 → 從沒上傳過，沒有東西被刪 → `.restored`。
-    /// * 查不到 → `.failed`。
+    /// * 查不到（含拿不到這台的帳號）→ `.failed`。
     func cancelWholeFamilyDeletion(code: String) async -> WholeFamilyDeletionCancelResult {
         guard !code.isEmpty else { return .restored }
         guard Self.isICloudSignedIn else { return .failed }
@@ -530,8 +533,17 @@ final class CloudKitSyncService {
             _ = try await publicDB.record(for: dataID)
         } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
             do {
-                _ = try await publicDB.record(for: tombstoneID)
-                return .alreadyDeleted
+                let tombstone = try await publicDB.record(for: tombstoneID)
+                guard let me = await currentUserRecordName() else { return .failed }
+                let writers = TombstoneLookup.writers(
+                    creator: tombstone.creatorUserRecordID?.recordName,
+                    lastModifier: tombstone.lastModifiedUserRecordID?.recordName,
+                    currentUserName: me
+                )
+                return WholeFamilyDeletionCancelResult.forMissingFamilyRecord(
+                    tombstoneWriters: writers,
+                    pinnedCreator: FamilyCreatorPin.pinned(code: code)
+                )
             } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
                 return .restored
             } catch {
@@ -558,9 +570,10 @@ final class CloudKitSyncService {
     /// 冷啟動／回前景／同步閘門：先查標記；有標記才查資料記錄，交給
     /// `RemoteDeletionStatus.classify` 決定（矩陣見 FamilyMembership.swift 與 spec §十四）。
     /// 網路錯誤一律 `.checkFailed`（isDeleted＝false，沿用 fail-safe）。
-    /// WP1（審查 destructive A10）：「啟用 iCloud 同步」關掉時完全不碰雲端。
+    /// WP1（審查 destructive A10）：使用者親手關掉「啟用 iCloud 同步」時完全不碰雲端；開關是 App
+    /// 為了清除這台而關的（第四輪審查），家庭同步照常，刪除檢查也照常。
     func remoteDeletionCheck(code: String) async -> RemoteDeletionCheck {
-        guard TravelShareSettings.isICloudSyncEnabled else { return .notChecked }
+        guard FamilySyncGate.publicSyncConsented() else { return .notChecked }
         return await performRemoteDeletionCheck(code: code)
     }
 
@@ -594,16 +607,17 @@ final class CloudKitSyncService {
             lastModifier: tombstone.lastModifiedUserRecordID?.recordName,
             currentUserName: me
         )
-        let pinned = FamilyCreatorPin.pinned(code: code)
-        let status = RemoteDeletionStatus.classify(
+        // 第四輪審查：拿不到這台的帳號時當成沒查到（evaluate），不會誤存「已被刪除」頁。
+        let check = RemoteDeletionCheck.evaluate(
             tombstone: .found(marker: FamilyDeletionMarker.decode(tombstone["dataJSON"] as? Data), writers: writers),
             familyRecord: familyRecord,
-            pinnedCreator: pinned
+            pinnedCreator: FamilyCreatorPin.pinned(code: code),
+            currentUserName: me
         )
-        if status == .ignoredNotByCreator || status == .creatorDeletionPending {
-            print("[FamilyDelete] tombstone for \(code) ignored: \(status)")
+        if check.status == .ignoredNotByCreator || check.status == .creatorDeletionPending {
+            print("[FamilyDelete] tombstone for \(code) ignored: \(check.status)")
         }
-        return RemoteDeletionCheck(status: status, currentUserIsPinnedCreator: pinned != nil && pinned == me)
+        return check
     }
 
     /// 資料記錄不在時，這台能不能建新的 `family-<code>`（WP1，審查 snapshot A8）：
@@ -623,9 +637,13 @@ final class CloudKitSyncService {
     /// WP1 item 3：這台的 Apple ID＝釘住的建立者，遇到不是建立者寫的刪除標記（例如 1.13 的
     /// 成員按了「刪除所有家庭資料」）。
     ///   1. 重新讀標記：已經不在 → 略過；是建立者寫的 → `.deletedByCreator`（照一般已刪除處理）。
-    ///   2. 刪掉標記：_icloud＝Write 成功；Create 時只有寫它的帳號刪得掉 → permissionFailure，
+    ///   2. 資料記錄不在 → **先**用這台的資料重建（建立者修復，不受標記閘門限制；建新記錄只要 Create）。
+    ///   3. 再刪掉標記：_icloud＝Write 成功；Create 時只有寫它的帳號刪得掉 → permissionFailure，
     ///      只在這台忽略（1.16 裝置本來就忽略非建立者的標記，資料記錄在就照常同步）。
-    ///   3. 資料記錄不在 → 用這台的資料重建（建立者修復，不受標記閘門限制；建新記錄只要 Create）。
+    /// 第四輪審查（資料安全 nit）：以前先刪標記、再重建，中間有一兩秒「沒標記、也沒記錄」——1.13／1.16.0 (1)
+    /// 的同步遇到 unknownItem 會直接建新記錄、還沒釘住建立者的新版成員重查標記也會放行，記錄就改掛在
+    /// 那台的 Apple ID 名下（之後權限退回 Create，建立者反而寫不回、也刪不掉）。先重建就沒有這個空檔：
+    /// 重建期間其他裝置看到的是「標記在、記錄不在」（照舊不建），重建後是「標記在、記錄在」（新版忽略標記）。
     /// 任何網路錯誤 → `.failed`：什麼都不清，下次回前景再試。
     func repairForeignDeletion(code: String, family: Family, profiles: [UserProfile], context: ModelContext) async -> ForeignDeletionRepair {
         guard FamilySyncGate.allows(code: code), Self.isICloudSignedIn else { return .failed }
@@ -633,7 +651,7 @@ final class CloudKitSyncService {
               let me = await currentUserRecordName(), me == pinned else { return .notCreator }
 
         let tombstoneID = CKRecord.ID(recordName: "family-\(code)-tombstone")
-        var tombstoneRemoved = true
+        var tombstonePresent = false
         do {
             let tombstone = try await publicDB.record(for: tombstoneID)
             let writers = TombstoneLookup.writers(
@@ -642,13 +660,7 @@ final class CloudKitSyncService {
                 currentUserName: me
             )
             if writers.contains(pinned) { return .deletedByCreator }
-            do {
-                _ = try await publicDB.deleteRecord(withID: tombstoneID)
-            } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
-                // 同時被別台刪掉了
-            } catch let ckError as CKError where Self.effectiveCode(ckError) == .permissionFailure {
-                tombstoneRemoved = false
-            }
+            tombstonePresent = true
         } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
             // 標記已經不在
         } catch {
@@ -670,7 +682,20 @@ final class CloudKitSyncService {
             guard await task.value else { return .failed }
             familyRestored = true
         }
-        return tombstoneRemoved ? .removed(familyRestored: familyRestored) : .keptAndIgnored(familyRestored: familyRestored)
+
+        guard tombstonePresent else { return .removed(familyRestored: familyRestored) }
+        do {
+            _ = try await publicDB.deleteRecord(withID: tombstoneID)
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            // 同時被別台刪掉了
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .permissionFailure {
+            return .keptAndIgnored(familyRestored: familyRestored)
+        } catch {
+            // 記錄已經重建（或本來就在），新版裝置照常同步；標記下次回前景再刪。
+            print("[FamilyDelete] foreign tombstone delete failed: \(error)")
+            return familyRestored ? .keptAndIgnored(familyRestored: true) : .failed
+        }
+        return .removed(familyRestored: familyRestored)
     }
 
     /// 1.16（R1／R3）：這台裝置的 iCloud 帳號是不是這個家庭的建立者。WP1：比對**釘住的

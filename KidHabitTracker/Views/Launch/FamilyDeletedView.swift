@@ -8,23 +8,66 @@ import SwiftData
 ///      （孩子的日記錄音與照片不在家庭資料裡）。
 ///   ② 保留這台的資料並離開這個家庭：只清家庭代碼與角色、停止家庭快照同步，本機資料留著；
 ///      之後設定頁出現「家庭代碼遺失」卡（輸入原本的代碼或建立新的）。
+///      刪除是同一個 Apple ID 發出的（`notice.mayBeClearedByICloud`）：改成「關閉 iCloud 同步並保留
+///      這台的資料」——另外關掉開關並請使用者重新開啟，不然刪除會經鏡射傳進來（第四輪審查）。
 ///   ③ 清除這台裝置的資料：和設定頁「離開家庭並清除這台裝置」同一條路——關同步、重新開啟後
 ///      在開資料庫前刪檔，不經鏡射傳到別的裝置（DeviceLocalWipe）。
+///   ④ 稍後再說：這次開啟先不擋（家庭同步照樣停手），下次冷啟動再顯示。
+///
+/// 第四輪審查（兩路 must）：這一頁在 ContentView 排在選身分之前，孩子的裝置上任何人都看得到——
+/// ①②③ 都要先過家長 PIN（和設定頁同一個 VerifyDeletePINView）；清除每次都要，其他動作在這一頁
+/// 通過一次即可。④ 不動任何資料，不需要 PIN（忘記 PIN 時也有出口）。
 ///
 /// 這段期間家庭快照同步與旅行引擎一律停手（FamilySyncGate）；回前景重新查到家庭又回來了
 /// （建立者恢復、標記撤回），ContentView 會自動拿掉這一頁。
 struct FamilyDeletedView: View {
     let notice: FamilyDeletedNotice
+    /// ④「稍後再說」：ContentView 記在 @State（不寫 UserDefaults），下次冷啟動再顯示。
+    var onLater: () -> Void = {}
 
     @Environment(AppState.self) private var appState
     @Environment(\.doodleTheme) private var theme
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]
 
+    /// 要先過家長 PIN 的動作。
+    enum Action: String, Identifiable, CaseIterable {
+        case exportFamily
+        case diaryBackup
+        case keep
+        case clear
+
+        var id: String { rawValue }
+
+        /// 清除每次都要重新輸入 PIN（和設定頁一樣）；其他動作在這一頁通過一次即可。
+        var requiresFreshPIN: Bool { self == .clear }
+
+        /// 清除和設定頁的「清除這台裝置」同一句（SettingsView.pinPrompt）。
+        var pinPrompt: String {
+            self == .clear
+                ? String(localized: "清除這台裝置的資料前，請再次輸入家長 PIN。")
+                : String(localized: "這個動作需要家長同意，請輸入家長 PIN。")
+        }
+    }
+
+    private enum PageSheet: Identifiable {
+        case pin(Action)
+        case diaryBackup
+
+        var id: String {
+            switch self {
+            case .pin(let action): return "pin-\(action.rawValue)"
+            case .diaryBackup: return "diaryBackup"
+            }
+        }
+    }
+
+    @State private var sheet: PageSheet?
+    /// 這一頁已經通過一次家長 PIN（清除除外，每次都要）。
+    @State private var parentVerified = false
     @State private var exportData: Data?
     @State private var showExporter = false
     @State private var exportError: String?
-    @State private var showDiaryExport = false
     @State private var confirmLeave = false
     @State private var confirmClear = false
 
@@ -48,10 +91,24 @@ struct FamilyDeletedView: View {
                     .frame(maxWidth: .infinity)
                     .multilineTextAlignment(.center)
 
-                ForEach(notice.paragraphs, id: \.self) { paragraph in
-                    Text(paragraph)
-                        .font(.body)
-                        .fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(notice.paragraphs.enumerated()), id: \.offset) { index, paragraph in
+                    if notice.mayBeClearedByICloud && index > 0 {
+                        // 同一個 Apple ID 發出的刪除：這台的資料隨時可能被清除，放大提示先匯出。
+                        Label {
+                            Text(paragraph)
+                                .font(.body.weight(.semibold))
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.appDanger.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                    } else {
+                        Text(paragraph)
+                            .font(.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 if !notice.code.isEmpty {
@@ -69,6 +126,7 @@ struct FamilyDeletedView: View {
                 backupCard
                 keepCard
                 clearCard
+                laterCard
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, 24)
@@ -77,6 +135,18 @@ struct FamilyDeletedView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Color.appBackground.ignoresSafeArea())
+        #if DEBUG
+        // 驗證鉤子（simctl 可截圖但不能點）：-screenshotDeletedPageBottom 捲到底（「稍後再說」）；
+        // -screenshotDeletedPageAction=clear|keep|exportFamily 直接走 request（先出 PIN）。
+        .defaultScrollAnchor(ProcessInfo.processInfo.arguments.contains("-screenshotDeletedPageBottom") ? .bottom : .top)
+        .onAppear {
+            let args = ProcessInfo.processInfo.arguments
+            guard args.contains("-screenshotMode"),
+                  let arg = args.first(where: { $0.hasPrefix("-screenshotDeletedPageAction=") }),
+                  let action = Action(rawValue: String(arg.dropFirst("-screenshotDeletedPageAction=".count))) else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { request(action) }
+        }
+        #endif
         .fileExporter(
             isPresented: $showExporter,
             document: exportData.map { FamilyExportDocument(data: $0) },
@@ -85,14 +155,27 @@ struct FamilyDeletedView: View {
         ) { _ in
             exportData = nil
         }
-        .sheet(isPresented: $showDiaryExport) {
-            NavigationStack {
-                DiaryExportView()
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("完成") { showDiaryExport = false }
+        .sheet(item: $sheet) { item in
+            switch item {
+            case .pin(let action):
+                if let family = families.first {
+                    VerifyDeletePINView(family: family, prompt: action.pinPrompt) {
+                        parentVerified = true
+                        // 等 PIN sheet 收起來再開下一個 sheet／alert（同設定頁的做法）。
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            perform(action)
                         }
                     }
+                }
+            case .diaryBackup:
+                NavigationStack {
+                    DiaryExportView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("完成") { sheet = nil }
+                            }
+                        }
+                }
             }
         }
         .alert("無法匯出", isPresented: Binding(
@@ -103,11 +186,13 @@ struct FamilyDeletedView: View {
         } message: {
             Text(exportError ?? "")
         }
-        .alert("保留這台的資料並離開這個家庭？", isPresented: $confirmLeave) {
+        .alert(notice.keepConfirmTitle, isPresented: $confirmLeave) {
             Button("取消", role: .cancel) {}
-            Button("離開家庭") { keepDataAndLeave() }
+            Button(notice.mayBeClearedByICloud ? String(localized: "關閉同步並保留") : String(localized: "離開家庭")) {
+                keepDataAndLeave()
+            }
         } message: {
-            Text("這台裝置上的資料會留著，但不再和其他家人同步。之後可以在「設定」輸入原本的家庭代碼，或建立新的家庭代碼。")
+            Text(notice.keepConfirmMessage)
         }
         .alert("清除這台裝置的資料？", isPresented: $confirmClear) {
             Button("取消", role: .cancel) {}
@@ -124,7 +209,7 @@ struct FamilyDeletedView: View {
             Text("先匯出備份（建議）")
                 .font(.headline)
             Button {
-                exportFamilyData()
+                request(.exportFamily)
             } label: {
                 Label("匯出家庭資料", systemImage: "square.and.arrow.up")
                     .frame(maxWidth: .infinity)
@@ -133,7 +218,7 @@ struct FamilyDeletedView: View {
             .disabled(families.isEmpty)
 
             Button {
-                showDiaryExport = true
+                request(.diaryBackup)
             } label: {
                 Label("日記備份", systemImage: "book.closed.fill")
                     .frame(maxWidth: .infinity)
@@ -152,15 +237,15 @@ struct FamilyDeletedView: View {
     private var keepCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
-                confirmLeave = true
+                request(.keep)
             } label: {
-                Label("保留這台的資料並離開這個家庭", systemImage: "tray.and.arrow.down")
+                Label(notice.keepButtonTitle, systemImage: notice.mayBeClearedByICloud ? "icloud.slash" : "tray.and.arrow.down")
                     .frame(maxWidth: .infinity)
             }
             // 不破壞資料的選項用紙色，和下方紅色的「清除」拉開（截圖驗證時兩顆太像）。
             .buttonStyle(.doodle(.ghost, fullWidth: true))
 
-            Text("資料會留在這台裝置，但不再和其他家人同步。")
+            Text(notice.keepFootnote)
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -169,7 +254,7 @@ struct FamilyDeletedView: View {
     private var clearCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button(role: .destructive) {
-                confirmClear = true
+                request(.clear)
             } label: {
                 Label("清除這台裝置的資料", systemImage: "iphone.slash")
                     .frame(maxWidth: .infinity)
@@ -182,7 +267,42 @@ struct FamilyDeletedView: View {
         }
     }
 
+    /// ④ 不動任何資料、不需要 PIN：孩子不必為了進 App 被迫做不可逆的選擇。
+    private var laterCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                onLater()
+            } label: {
+                Text("稍後再說")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.doodle(.ghost, fullWidth: true))
+
+            Text("先不決定：這台可以照常使用，但不會和其他家人同步；下次開啟 App 時會再顯示這一頁。")
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     // MARK: - Actions
+
+    /// 先過家長 PIN（清除每次都要；其他動作這一頁通過一次即可），再做動作。
+    private func request(_ action: Action) {
+        if parentVerified && !action.requiresFreshPIN {
+            perform(action)
+        } else if families.first != nil {
+            sheet = .pin(action)
+        }
+    }
+
+    private func perform(_ action: Action) {
+        switch action {
+        case .exportFamily: exportFamilyData()
+        case .diaryBackup: sheet = .diaryBackup
+        case .keep: confirmLeave = true
+        case .clear: confirmClear = true
+        }
+    }
 
     private func exportFamilyData() {
         guard let family = families.first,
@@ -195,9 +315,14 @@ struct FamilyDeletedView: View {
     }
 
     /// ②：只改 UserDefaults（FamilyDetach），不刪任何一列、不碰雲端。旅行引擎只作廢本機
-    /// state，**不刪**任何共享 zone（由遠端觸發的流程一律不刪 zone）。
+    /// state，**不刪**任何共享 zone（由遠端觸發的流程一律不刪 zone）。同一個 Apple ID 發出的刪除
+    /// 另外關掉 iCloud 同步並請使用者重新開啟（ContentView 顯示 KeepDataRelaunchView）。
     private func keepDataAndLeave() {
-        FamilyDetach.keepDataAndLeave()
+        if notice.mayBeClearedByICloud {
+            FamilyDetach.keepDataAndStopSyncing()
+        } else {
+            FamilyDetach.keepDataAndLeave()
+        }
         TravelShareIntro.hasShown = false
         Task { await TravelShareEngine.shared.resetState() }
         appState.logout()

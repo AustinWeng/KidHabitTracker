@@ -42,8 +42,10 @@ import UserNotifications
 struct WholeFamilyDeletionInfo: Identifiable, Equatable {
     let id = UUID()
     let message: String
-    /// 家庭已從雲端刪除：按「好」後接著清本機。
-    let deletesLocalOnDismiss: Bool
+    /// 家庭已從雲端刪除、撤回不了：給「保留這台的資料／刪除這台的資料」兩個選項。
+    /// 第四輪審查：以前唯一的「好」會直接刪本機（經鏡射傳到同 Apple ID 的其他裝置），
+    /// 使用者選的卻是「取消刪除」。
+    let offersKeepOrDeleteLocal: Bool
 }
 
 struct SettingsView: View {
@@ -79,6 +81,8 @@ struct SettingsView: View {
     @State private var saveError: String?
     @AppStorage(TravelShareSettings.iCloudSyncKey) private var iCloudSyncEnabled = true
     @State private var showICloudRestartAlert = false
+    /// 第四輪審查（稽核 mirror A3 fix (3)）：打開「啟用 iCloud 同步」前先確認。
+    @State private var showEnableICloudConfirm = false
     @State private var showExporter = false
     @State private var exportData: Data?
     @State private var lastSyncCheck: Date?
@@ -127,8 +131,8 @@ struct SettingsView: View {
     @State private var isPreparingDeviceClear = false
     /// 刪除整個家庭被擋下的原因（不是建立者的 Apple ID、store 裡混了別的家庭）。
     @State private var wholeFamilyBlockedReason: String?
-    /// 刪除整個家庭的撤回／確認結果提示；`deletesLocalOnDismiss`＝家庭已從雲端刪除，
-    /// 按「好」後接著清本機。
+    /// 刪除整個家庭的撤回／確認結果提示；`offersKeepOrDeleteLocal`＝家庭已從雲端刪除，
+    /// 由使用者選保留或刪除這台的資料。
     @State private var wholeFamilyDeletionInfo: WholeFamilyDeletionInfo?
     /// 雲端比對出的 Apple ID 關係（R1 推定用）：**只在這次畫面有效、不寫回**——Apple ID
     /// 會變，寫回後切回原帳號就永遠失去刪除入口。
@@ -349,6 +353,12 @@ struct SettingsView: View {
             } message: {
                 Text("iCloud 同步設定已更新，請重新啟動 App 讓變更生效。")
             }
+            .alert("打開 iCloud 同步？", isPresented: $showEnableICloudConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("打開") { iCloudSyncEnabled = true }
+            } message: {
+                Text(Self.enableICloudSyncMessage(offAfterLeaving: iCloudOffAfterLeaving))
+            }
     }
 
     /// Layer 1.5（1.16 家庭刪除修正）：只清這台／離開的確認（文案依 Apple ID 關係與做法
@@ -378,9 +388,18 @@ struct SettingsView: View {
                 isPresented: wholeFamilyDeletionInfoBinding,
                 presenting: wholeFamilyDeletionInfo
             ) { info in
-                Button("好", role: .cancel) {
-                    wholeFamilyDeletionInfo = nil
-                    if info.deletesLocalOnDismiss { finishLocalDeletionAfterCloudDeletion() }
+                if info.offersKeepOrDeleteLocal {
+                    // 第四輪審查：撤回時家庭已從雲端刪除——不再自動刪本機，由使用者選。
+                    Button("保留這台的資料") {
+                        wholeFamilyDeletionInfo = nil
+                        keepLocalDataAfterCloudDeletion()
+                    }
+                    Button("刪除這台的資料", role: .destructive) {
+                        wholeFamilyDeletionInfo = nil
+                        finishLocalDeletionAfterCloudDeletion()
+                    }
+                } else {
+                    Button("好", role: .cancel) { wholeFamilyDeletionInfo = nil }
                 }
             } message: { info in
                 Text(info.message)
@@ -541,6 +560,17 @@ struct SettingsView: View {
             }
             if args.contains("-screenshotPush=rejoin") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { showJoinAlert = true }
+            }
+            // 第四輪審查：打開 iCloud 同步前的確認、撤回時家庭已被刪的「保留／刪除」提示。
+            if args.contains("-screenshotPush=enableICloudConfirm") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { showEnableICloudConfirm = true }
+            }
+            if args.contains("-screenshotPush=cancelAlreadyDeleted") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    wholeFamilyDeletionInfo = WholeFamilyDeletionInfo(
+                        message: WholeFamilyDeletionCancelResult.alreadyDeleted.message, offersKeepOrDeleteLocal: true
+                    )
+                }
             }
             let clearPlans: [String: DeviceClearPlan] = [
                 "-screenshotPush=leaveSame": .init(action: .leaveAndClearThisDevice, relation: .sameAsCreator),
@@ -1272,7 +1302,7 @@ struct SettingsView: View {
     private var syncSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
-                Toggle(isOn: $iCloudSyncEnabled) {
+                Toggle(isOn: iCloudSyncToggleBinding) {
                     DoodleSettingsRow(
                         icon: "icloud.fill",
                         iconFill: theme.blue.opacity(0.55),
@@ -1283,8 +1313,11 @@ struct SettingsView: View {
                 }
                 .tint(theme.primary)
                 .onChange(of: iCloudSyncEnabled) { _, enabled in
-                    showICloudRestartAlert = true
-                    // 1.16（R3）：使用者自己重新打開同步 → 「為何被關掉」的說明功成身退。
+                    // 打開要先經過確認框：等它收起來再跳「需要重新啟動」（兩個 alert 接連出現時
+                    // SwiftUI 會吞掉後一個）。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showICloudRestartAlert = true }
+                    // 1.16（R3）：使用者自己重新打開同步 → 「為何被關掉」的說明功成身退。之後使用者
+                    // 若再親手關掉，就是真的「只存本機」（家庭快照同步也停，FamilySyncGate）。
                     if enabled { iCloudOffAfterLeaving = false }
                     // 1.16：主開關是旅行共享的前提——關掉時引擎那輪會在守門處撥到
                     // disabled（不碰雲端）；打開則照常跑一輪。
@@ -1820,7 +1853,7 @@ struct SettingsView: View {
                 iconFill: isPrimary
                     ? (parentStyle == .classic ? Color.appDanger.opacity(0.35) : .white.opacity(0.75))
                     : theme.red.opacity(0.35),
-                title: Self.deletionTitle(for: action, role: effectiveRole),
+                title: Self.deletionTitle(for: action, role: effectiveRole, hasFamilyCode: hasFamilyCodeForDeletion),
                 subtitle: Self.deletionSubtitle(for: action),
                 isDestructive: true
             ) {
@@ -1845,7 +1878,8 @@ struct SettingsView: View {
         }
     }
 
-    static func deletionTitle(for action: FamilyDeletionAction, role: EffectiveFamilyRole) -> String {
+    /// `hasFamilyCode` false（體驗審查 nit）：這台沒有連上任何家庭，「離開家庭」說不通 → 「清除這台裝置的資料」。
+    static func deletionTitle(for action: FamilyDeletionAction, role: EffectiveFamilyRole, hasFamilyCode: Bool = true) -> String {
         switch action {
         case .deleteWholeFamily:
             return role == .creator
@@ -1854,7 +1888,9 @@ struct SettingsView: View {
         case .clearThisDevice:
             return String(localized: "只清除這台裝置")
         case .leaveAndClearThisDevice:
-            return String(localized: "離開家庭並清除這台裝置")
+            return hasFamilyCode
+                ? String(localized: "離開家庭並清除這台裝置")
+                : String(localized: "清除這台裝置的資料")
         }
     }
 
@@ -1911,9 +1947,32 @@ struct SettingsView: View {
         String(localized: "這台裝置上有家庭資料，但找不到家庭代碼（例如重新安裝 App、換了新裝置，或保留資料離開了家庭）。找回代碼之前，這台不會和其他家人同步。")
     }
 
-    /// WP1 item 4：「建立新的家庭代碼」的確認說明。
+    /// WP1 item 4：「建立新的家庭代碼」的確認說明。第四輪審查：同一個 Apple ID 的裝置共用同一份
+    /// 鏡射資料，不會「兩邊不互相同步」——另一台若還在原本的家庭，同一份資料會同時上傳到新舊兩個代碼。
     static var newFamilyCodeMessage: String {
-        String(localized: "這台會用新的家庭代碼，把目前的家庭資料上傳到 iCloud，其他家人要用新代碼重新加入。如果原本的家庭還在其他裝置上使用，兩邊之後不會互相同步。")
+        String(localized: "這台會用新的家庭代碼，把目前的家庭資料上傳到 iCloud，其他家人要用新代碼重新加入。使用同一個 Apple ID 的其他裝置會繼續共用這份資料；如果那些裝置還在原本的家庭，同一份資料會同時出現在新舊兩個家庭代碼，這種情況建議改用「輸入原本的家庭代碼」。")
+    }
+
+    /// 第四輪審查（稽核 mirror A3 fix (3)）：打開「啟用 iCloud 同步」前的確認。主 store 會以 .automatic
+    /// 鏡射開起來、匯入這個 Apple ID 私有庫裡的全部資料——清除過的裝置會把原本的家庭帶回來。
+    static func enableICloudSyncMessage(offAfterLeaving: Bool) -> String {
+        offAfterLeaving
+            ? String(localized: "這台在離開家庭或清除資料時關閉了 iCloud 同步。打開後，這個 Apple ID 在 iCloud 上原本的點點任務資料（可能包含之前的家庭）會回到這台，可能出現兩個家庭或重複的孩子；這台現在的家庭也會同步到使用同一個 Apple ID 的其他裝置。和其他家人的家庭同步不需要打開這個開關。需要重新開啟 App 才會生效。")
+            : String(localized: "打開後，這台會和使用同一個 Apple ID 的其他裝置同步，並恢復和其他家人的家庭同步。如果這個 Apple ID 在 iCloud 上還有別的家庭資料，也會回到這台，可能出現兩個家庭。需要重新開啟 App 才會生效。")
+    }
+
+    /// 關 → 開要先確認（`showEnableICloudConfirm`）；開 → 關照舊直接生效。
+    private var iCloudSyncToggleBinding: Binding<Bool> {
+        Binding(
+            get: { iCloudSyncEnabled },
+            set: { newValue in
+                if newValue && !iCloudSyncEnabled {
+                    showEnableICloudConfirm = true
+                } else {
+                    iCloudSyncEnabled = newValue
+                }
+            }
+        )
     }
 
     /// WP1 item 4／6：「輸入原本的家庭代碼」查到的家庭和這台沒有相同的孩子。
@@ -1932,8 +1991,9 @@ struct SettingsView: View {
             return String(localized: "資料會自動透過 iCloud 在你的所有裝置間同步。停用後需重啟 App 才能生效。")
         }
         if iCloudOffAfterLeaving {
-            // 1.16（R3）：說明為什麼被關掉，以及重新打開會發生什麼。
-            return String(localized: "離開家庭時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這台會再同步這個 Apple ID 在 iCloud 上的資料（可能包含原本家庭的資料），這台之後建立的家庭也會同步到使用同一個 Apple ID 的其他裝置。")
+            // 1.16（R3）：說明為什麼被關掉，以及重新打開會發生什麼。第四輪審查：家庭代碼的同步照常
+            // （FamilySyncGate），不需要為了和家人同步而打開。
+            return String(localized: "離開家庭或清除資料時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。家庭代碼的同步不受影響，這台照常和其他家人同步，只是這台的資料不會同步到使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這個 Apple ID 在 iCloud 上原本的資料（可能包含原本家庭的資料）會回到這台。")
         }
         return String(localized: "iCloud 同步已停用，資料僅儲存於本機。重新啟用後需重啟 App 才能生效。")
     }
@@ -2039,8 +2099,9 @@ struct SettingsView: View {
             return
         }
         let code = familyCode
-        // WP1 item 7：「啟用 iCloud 同步」關著時不為了推角色去碰雲端（按刪除時才查）。
-        guard !code.isEmpty, CloudKitSyncService.isICloudSignedIn, TravelShareSettings.isICloudSyncEnabled,
+        // WP1 item 7：使用者親手關掉「啟用 iCloud 同步」時不為了推角色去碰雲端（按刪除時才查）；
+        // App 為了清除這台而關的照常（第四輪審查，FamilySyncGate.publicSyncConsented）。
+        guard !code.isEmpty, CloudKitSyncService.isICloudSignedIn, FamilySyncGate.publicSyncConsented(),
               !ProcessInfo.processInfo.arguments.contains("-screenshotMode") else { return }
         Task { @MainActor in
             let relation = await syncService.creatorRelation(code: code)
@@ -2207,9 +2268,14 @@ struct SettingsView: View {
             case .restored:
                 finishCancelledWholeFamilyDeletion(journal)
             case .alreadyDeleted:
-                wholeFamilyDeletionInfo = WholeFamilyDeletionInfo(message: result.message, deletesLocalOnDismiss: true)
+                // 第四輪審查：不自動刪本機（以前按「好」就刪、經鏡射傳出去），由使用者選保留或刪除。
+                wholeFamilyDeletionInfo = WholeFamilyDeletionInfo(message: result.message, offersKeepOrDeleteLocal: true)
+            case .deletedByOther:
+                // 第四輪審查：標記不是這台（釘住的建立者）寫的——別的裝置刪的，不是這次的刪除。
+                // 還原代碼、撤回進行中紀錄，用這台的資料重建家庭（WP1 item 3 的建立者修復）。
+                repairAfterCancelledWholeFamilyDeletion(journal, message: result.message)
             case .failed:
-                wholeFamilyDeletionInfo = WholeFamilyDeletionInfo(message: result.message, deletesLocalOnDismiss: false)
+                wholeFamilyDeletionInfo = WholeFamilyDeletionInfo(message: result.message, offersKeepOrDeleteLocal: false)
             }
         }
     }
@@ -2218,10 +2284,51 @@ struct SettingsView: View {
         WholeFamilyDeletionJournal.clear()
         restoreFamilyCode(journal.code)
         wholeFamilyDeletionInfo = WholeFamilyDeletionInfo(
-            message: WholeFamilyDeletionCancelResult.restored.message, deletesLocalOnDismiss: false
+            message: WholeFamilyDeletionCancelResult.restored.message, offersKeepOrDeleteLocal: false
         )
         if let fam = family {
             syncService.sync(family: fam, profiles: allProfiles, context: modelContext)
+        }
+    }
+
+    /// 撤回時發現家庭是被別的裝置刪的（`.deletedByOther`）：還原代碼、撤回進行中紀錄，再用這台的資料
+    /// 重建家庭並刪掉那筆標記（`repairForeignDeletion`；只有釘住的建立者 Apple ID 做得了，否則什麼都不做）。
+    /// 修復失敗（離線）也不清任何資料：代碼已還原，回前景時 ContentView 會再試。
+    private func repairAfterCancelledWholeFamilyDeletion(_ journal: WholeFamilyDeletionJournal, message: String) {
+        WholeFamilyDeletionJournal.clear()
+        restoreFamilyCode(journal.code)
+        wholeFamilyDeletionInfo = WholeFamilyDeletionInfo(message: message, offersKeepOrDeleteLocal: false)
+        guard let fam = family else { return }
+        let profiles = allProfiles
+        Task { @MainActor in
+            let repair = await syncService.repairForeignDeletion(
+                code: journal.code, family: fam, profiles: profiles, context: modelContext
+            )
+            if case .removed = repair, familyCode == journal.code {
+                syncService.sync(family: fam, profiles: allProfiles, context: modelContext)
+            }
+        }
+    }
+
+    /// 第四輪審查：撤回時家庭已從雲端刪除，使用者選「保留這台的資料」——離開這個家庭（清代碼、角色、
+    /// 進行中紀錄），本機資料全部留著、不經 modelContext 刪任何一列；之後設定頁顯示「家庭代碼遺失」卡。
+    /// 家庭既然已從雲端刪除，這台若是旅行共享的建立者，共享區域照原本的刪除流程收掉（失敗排進待清單），
+    /// 其他家長不再看得到；這台 Travel.store 裡的旅行不受影響。
+    private func keepLocalDataAfterCloudDeletion() {
+        guard !isDeletingAll, let journal = WholeFamilyDeletionJournal.pending() else { return }
+        isDeletingAll = true
+        Task { @MainActor in
+            do {
+                try await TravelShareEngine.shared.wipeSharedZoneIfOwner(familyCode: journal.code, deferOnFailure: true)
+            } catch {
+                print("[FamilyDelete] travel share zone wipe deferred: \(error)")
+            }
+            isDeletingAll = false
+            FamilyDetach.keepDataAndLeave()
+            inferredCreatorRelation = nil
+            travelShareDeleteError = nil
+            TravelShareIntro.hasShown = false
+            Task { await TravelShareEngine.shared.resetState() }
         }
     }
 
@@ -2294,11 +2401,13 @@ struct SettingsView: View {
     }
 
     /// 家庭資料 JSON——設定頁「匯出家庭資料」與「這個家庭已被刪除」頁（WP1）共用。
+    /// 第四輪審查（資料安全 nit）：這是備份，另一台刪除、還在等這台決定的小孩也要帶走
+    /// （`hiddenChildIds: []`）；只有上傳到家庭的快照才排除他們（PendingChildDeletions）。
     static func familyExportData(family: Family, profiles: [UserProfile]) -> Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        return try? encoder.encode(FamilySnapshotData(from: family, profiles: profiles))
+        return try? encoder.encode(FamilySnapshotData(from: family, profiles: profiles, hiddenChildIds: []))
     }
 
     private func exportFamilyData() {

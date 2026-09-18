@@ -26,6 +26,12 @@ struct ProfilePickerView: View {
             .excludingPendingDeletion(pendingChildDeletionsRaw)
     }
 
+    /// 體驗審查 nit：另一台刪除、等家長決定而先隱藏的小孩。小孩找不到自己的頭像時要有一句說明
+    /// （決定卡在需要 PIN 的家長總覽）。
+    private var hasHiddenChildren: Bool {
+        children.count < (family.profiles ?? []).filter { $0.role == .child }.count
+    }
+
     private var parentProfile: UserProfile? {
         (family.profiles ?? []).first { $0.role == .parent }
     }
@@ -121,6 +127,14 @@ struct ProfilePickerView: View {
                         }
                     }
                     .padding(.horizontal, 20)
+
+                    if hasHiddenChildren {
+                        Text("有小孩等家長在「家長管理」確認")
+                            .font(.doodleHandwrite(15))
+                            .foregroundStyle(Color.doodleInkSoft)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                    }
 
                     // Parent gate
                     if parentProfile != nil {
@@ -284,6 +298,10 @@ struct OnboardingView: View {
 
     /// WP1 item 7：「啟用 iCloud 同步」關著時，加入後的家庭快照同步不會跑——加入分頁先說清楚。
     @AppStorage(TravelShareSettings.iCloudSyncKey) private var iCloudSyncEnabled = true
+    /// 第四輪審查（資料安全 must）：開關是「離開家庭並清除／只清除這台」為了保護同 Apple ID 的其他
+    /// 裝置而關的——家庭快照同步照常（FamilySyncGate），**不能**叫使用者去打開（一打開就把這個 Apple ID
+    /// 私有庫裡的舊家庭匯回來）。
+    @AppStorage(DeviceLocalWipe.iCloudOffNoticeKey) private var iCloudOffAfterLeaving = false
 
     // MARK: Mode
     @State private var mode: OnboardingMode = .create
@@ -538,9 +556,12 @@ struct OnboardingView: View {
             if !isICloudSignedIn {
                 iCloudWarningBanner
             } else if !iCloudSyncEnabled {
-                // WP1 item 7：開關關著時家庭快照同步完全不碰雲端（加入時的查詢是使用者明確要求，照做）。
+                // WP1 item 7：使用者親手關掉開關時家庭快照同步完全不碰雲端（加入時的查詢是使用者明確要求，
+                // 照做）。第四輪審查：開關是清除這台時 App 關的 → 家庭同步照常，只說明、不叫使用者去打開。
                 Label {
-                    Text("這台裝置的「啟用 iCloud 同步」目前是關閉的。加入後請到「設定」打開，才會和其他家人同步。")
+                    Text(iCloudOffAfterLeaving
+                         ? String(localized: "這台在離開家庭時關閉了「啟用 iCloud 同步」。加入後仍會照常和其他家人同步，只是這台的資料不會同步到使用同一個 Apple ID 的其他裝置；不需要為了加入家庭打開它。")
+                         : String(localized: "這台裝置的「啟用 iCloud 同步」目前是關閉的。加入後請到「設定」打開，才會和其他家人同步。"))
                         .font(.caption)
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
