@@ -101,8 +101,13 @@ struct SettingsView: View {
     /// write our data into *their* cloud record.
     @State private var pendingJoinCode: String?
     @AppStorage("familyCode") private var familyCode: String = ""
+    /// WP1 item 4：「家庭代碼遺失」卡的「輸入原本的家庭代碼」（設定頁唯一的加入入口）。
     @State private var showJoinAlert = false
     @State private var joinCode = ""
+    /// WP1 item 6：本機已有家庭時不能直接加入別的家庭（會把兩個家庭合併），要先離開。
+    @State private var showLeaveFirstAlert = false
+    /// WP1 item 4：「建立新的家庭代碼」的確認。
+    @State private var showNewCodeConfirm = false
     @State private var isDeletingAll = false
     /// 1.16：「刪除整個家庭」沒做完時的狀態與選項（進行中紀錄存在
     /// WholeFamilyDeletionJournal，代碼在開始時就先清掉以擋同步復活家庭）。
@@ -149,7 +154,15 @@ struct SettingsView: View {
         ).role
     }
 
-    private var deletionOptions: FamilyDeletionOptions { .forRole(effectiveRole) }
+    /// WP1：沒有家庭代碼（遺失、或保留資料離開了家庭）時只剩清除這台；刪除進行中代碼雖然
+    /// 先清掉了，入口照舊（beginDeletion 會先導回沒做完的刪除）。
+    private var hasFamilyCodeForDeletion: Bool {
+        !familyCode.isEmpty || isDeletingAll || WholeFamilyDeletionJournal.pending() != nil
+    }
+
+    private var deletionOptions: FamilyDeletionOptions {
+        .forRole(effectiveRole, hasFamilyCode: hasFamilyCodeForDeletion)
+    }
 
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }
@@ -201,7 +214,7 @@ struct SettingsView: View {
 
     /// Layer 3: file export/import + import/join alerts.
     private var listWithFilePorts: some View {
-        listWithDataAlerts
+        listWithFamilyCodeAlerts
             .fileExporter(
                 isPresented: $showExporter,
                 document: exportData.map { FamilyExportDocument(data: $0) },
@@ -222,13 +235,13 @@ struct SettingsView: View {
                     importError = String(localized: "無法開啟檔案：\(error.localizedDescription)")
                 }
             }
-            .alert("確認匯入", isPresented: $showImportConfirm) {
+            .alert(importConfirmTitle, isPresented: $showImportConfirm) {
                 Button("取消", role: .cancel) {
                     pendingImportSnapshot = nil
                     // Cancelled join: keep the original familyCode untouched.
                     pendingJoinCode = nil
                 }
-                Button("匯入並合併") {
+                Button(importConfirmButtonTitle) {
                     if let snapshot = pendingImportSnapshot {
                         applyImport(snapshot)
                         pendingImportSnapshot = nil
@@ -236,7 +249,12 @@ struct SettingsView: View {
                 }
             } message: {
                 if let snapshot = pendingImportSnapshot {
-                    Text("將把「\(snapshot.familyName)」的資料（匯出於 \(snapshot.exportedAt.formatted(date: .abbreviated, time: .shortened))）與現有資料合併：任務、星星與獎勵會以較新的變更為準，不會整批覆蓋。")
+                    if let code = pendingJoinCode {
+                        // WP1：設定頁的加入只剩「輸入原本的家庭代碼」——和原本的家庭重新連結。
+                        Text("將這台裝置上的家庭和「\(snapshot.familyName)」（家庭代碼 \(code)）重新連結：兩邊的任務、星星與獎勵會合併，以較新的變更為準，之後照常和其他家人同步。")
+                    } else {
+                        Text("將把「\(snapshot.familyName)」的資料（匯出於 \(snapshot.exportedAt.formatted(date: .abbreviated, time: .shortened))）與現有資料合併：任務、星星與獎勵會以較新的變更為準，不會整批覆蓋。")
+                    }
                 }
             }
             .alert("恢復預設項目", isPresented: restoreResultAlertBinding) {
@@ -244,13 +262,13 @@ struct SettingsView: View {
             } message: {
                 Text(restoreResultMessage ?? "")
             }
-            .alert("加入家庭", isPresented: $showJoinAlert) {
+            .alert("輸入原本的家庭代碼", isPresented: $showJoinAlert) {
                 TextField("家庭代碼（英大寫 + 數字）", text: $joinCode)
                     .autocorrectionDisabled()
-                Button("加入") { performJoin() }
+                Button("重新連結") { performJoin() }
                 Button("取消", role: .cancel) { joinCode = "" }
             } message: {
-                Text("輸入另一位家長分享的家庭代碼（6–12 碼），即可同步對方的家庭資料。")
+                Text("輸入這個家庭原本的家庭代碼（6–12 碼，可以在其他家人點點任務的「設定」裡找到），這台會和原本的家庭重新連結。")
             }
             .alert("無法加入家庭", isPresented: Binding(
                 get: { joinErrorAlert != nil },
@@ -260,6 +278,30 @@ struct SettingsView: View {
             } message: {
                 Text(joinErrorAlert ?? "")
             }
+    }
+
+    /// Layer 2.5（WP1）：加入其他家庭前要先離開、建立新的家庭代碼的確認。
+    private var listWithFamilyCodeAlerts: some View {
+        listWithDataAlerts
+            .alert("要先離開目前的家庭", isPresented: $showLeaveFirstAlert) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(Self.leaveFirstMessage(for: effectiveRole))
+            }
+            .alert("建立新的家庭代碼？", isPresented: $showNewCodeConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("建立新的家庭代碼") { createNewFamilyCode() }
+            } message: {
+                Text(Self.newFamilyCodeMessage)
+            }
+    }
+
+    private var importConfirmTitle: String {
+        pendingJoinCode == nil ? String(localized: "確認匯入") : String(localized: "重新連結原本的家庭")
+    }
+
+    private var importConfirmButtonTitle: String {
+        pendingJoinCode == nil ? String(localized: "匯入並合併") : String(localized: "重新連結")
     }
 
     /// Layer 2: deletion / save / restart alerts.
@@ -433,6 +475,12 @@ struct SettingsView: View {
                     scrollProxy.scrollTo("settingsBottom", anchor: .bottom)
                 }
             }
+            // WP1：家庭代碼卡（含「家庭代碼遺失」）。
+            if args.contains("-screenshotScroll=familyCode") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    scrollProxy.scrollTo("settingsFamilyCode", anchor: .top)
+                }
+            }
             if args.contains("-screenshotScroll=sync") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                     scrollProxy.scrollTo("settingsSync", anchor: .center)
@@ -481,6 +529,16 @@ struct SettingsView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     activeSheet = .deleteWholeFamily
                 }
+            }
+            // WP1：加入其他家庭前要先離開／建立新的家庭代碼確認／輸入原本的家庭代碼。
+            if args.contains("-screenshotPush=leaveFirst") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { showLeaveFirstAlert = true }
+            }
+            if args.contains("-screenshotPush=newFamilyCode") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { showNewCodeConfirm = true }
+            }
+            if args.contains("-screenshotPush=rejoin") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { showJoinAlert = true }
             }
             let clearPlans: [String: DeviceClearPlan] = [
                 "-screenshotPush=leaveSame": .init(action: .leaveAndClearThisDevice, relation: .sameAsCreator),
@@ -577,15 +635,12 @@ struct SettingsView: View {
     private func handleOnAppear() {
         checkNotificationStatus()
         legacyCleanupError = UserDefaults.standard.string(forKey: LegacyTravelMigration.cleanupErrorKey)
-        // Generate family code on first launch
-        // 1.16：刪除整個家庭進行中（代碼已先清掉、記在進行中紀錄裡）不產生，避免家庭
-        // 悄悄換代碼、原本的雲端記錄再也刪不到；改成提示使用者繼續刪除或撤回。
-        // 刻意**不**在這裡設 creator（R1）：同 Apple ID 新裝置經私有庫鏡射拿到家庭、
-        // 本機沒有代碼時也會走到這裡——它不是建立家庭的裝置，維持 unknown 才保守。
+        // WP1 item 4：**不再自動產生家庭代碼**。同 Apple ID 的新裝置（或重裝 App）經鏡射拿到
+        // 家庭、本機沒有代碼時，以前會悄悄換一個新代碼上傳，家庭就分成兩個（審查 snapshot A4／
+        // destructive A6）。代碼空白時家庭代碼卡改成「家庭代碼遺失」，由使用者選「輸入原本的
+        // 家庭代碼」或「建立新的家庭代碼」；沒有代碼期間不同步。
+        // 1.16：刪除整個家庭進行中（代碼已先清掉、記在進行中紀錄裡）→ 提示繼續刪除或撤回。
         let pendingDeletion = WholeFamilyDeletionJournal.pending()
-        if familyCode.isEmpty && !isDeletingAll && pendingDeletion == nil {
-            familyCode = syncService.generateFamilyCode()
-        }
         if pendingDeletion != nil, !isDeletingAll, wholeFamilyDeletionFailure == nil {
             wholeFamilyDeletionFailure = .interrupted
         }
@@ -783,15 +838,78 @@ struct SettingsView: View {
         }
     }
 
-    /// Family code — display and copy.
+    /// Family code — display and copy. WP1：代碼空白（而且不是刪除進行中）→「家庭代碼遺失」卡。
+    @ViewBuilder
     private var familyCodeRow: some View {
+        if familyCode.isEmpty && !isDeletingAll && WholeFamilyDeletionJournal.pending() == nil {
+            familyCodeMissingRows
+        } else {
+            familyCodeValueRow
+        }
+    }
+
+    /// WP1 item 4：本機有家庭、卻沒有家庭代碼（重新安裝、同 Apple ID 的新裝置、保留資料離開了
+    /// 家庭）。不自動產生新代碼——讓使用者輸入原本的代碼（合併回原本的家庭），或明確建立新的。
+    @ViewBuilder
+    private var familyCodeMissingRows: some View {
+        DoodleSettingsRow(
+            icon: "questionmark.circle.fill",
+            iconFill: theme.orange.opacity(0.55),
+            title: String(localized: "家庭代碼遺失"),
+            subtitle: Self.familyCodeMissingMessage
+        ) {
+            EmptyView()
+        }
+        .settingsCardRow(background: theme.cream)
+        .id("settingsFamilyCode")
+
+        Button {
+            joinCode = ""
+            showJoinAlert = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "link",
+                iconFill: theme.blue.opacity(0.55),
+                title: String(localized: "輸入原本的家庭代碼")
+            ) {
+                rowChevron
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(syncService.isSyncing)
+        .settingsCardRow(background: theme.paper)
+
+        Button {
+            showNewCodeConfirm = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "plus.circle",
+                iconFill: theme.blue.opacity(0.55),
+                title: String(localized: "建立新的家庭代碼")
+            ) {
+                rowChevron
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.paper)
+    }
+
+    private var familyCodeValueRow: some View {
+        familyCodeValueContent
+            .id("settingsFamilyCode")
+    }
+
+    private var familyCodeValueContent: some View {
         DoodleSettingsRow(
             icon: "person.2.fill",
             iconFill: theme.blue.opacity(0.55),
             title: String(localized: "家庭代碼")
         ) {
             if familyCode.isEmpty {
-                Text("生成中…")
+                // 刪除整個家庭進行中：代碼已先清掉（記在進行中紀錄）。
+                Text(verbatim: "—")
                     .parentFont(.doodleBody(14))
                     .parentInkSoft()
             } else {
@@ -835,22 +953,25 @@ struct SettingsView: View {
             .settingsCardRow(background: theme.paper)
         }
 
-        // Join a different family
-        Button {
-            showJoinAlert = true
-        } label: {
-            DoodleSettingsRow(
-                icon: "link.badge.plus",
-                iconFill: theme.blue.opacity(0.55),
-                title: String(localized: "加入其他家庭代碼")
-            ) {
-                rowChevron
+        // Join a different family — WP1 item 6（審查 snapshot A11）：本機已有家庭時不能直接加入
+        // （會把對方快照合併進這台的家庭：同名的孩子被併成一位、兩家資料混在一起、這台的資料
+        // 還會推進對方的家庭），改成說明要先離開。代碼遺失時改由上面的卡片「輸入原本的家庭代碼」。
+        if !familyCode.isEmpty {
+            Button {
+                showLeaveFirstAlert = true
+            } label: {
+                DoodleSettingsRow(
+                    icon: "link.badge.plus",
+                    iconFill: theme.blue.opacity(0.55),
+                    title: String(localized: "加入其他家庭代碼")
+                ) {
+                    rowChevron
+                }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
         }
-        .buttonStyle(.plain)
-        .disabled(syncService.isSyncing)
-        .settingsCardRow(background: theme.paper)
     }
 
     /// Public-DB sync status (+ error / needs-upgrade notes on the same card).
@@ -1670,7 +1791,7 @@ struct SettingsView: View {
         } header: {
             DoodleSectionHeader(text: String(localized: "關於與隱私"))
         } footer: {
-            DoodleSectionFooter(text: Self.deletionFooter(for: effectiveRole))
+            DoodleSectionFooter(text: Self.deletionFooter(for: effectiveRole, hasFamilyCode: hasFamilyCodeForDeletion))
         }
     }
 
@@ -1738,7 +1859,7 @@ struct SettingsView: View {
     static func deletionSubtitle(for action: FamilyDeletionAction) -> String {
         switch action {
         case .deleteWholeFamily:
-            return String(localized: "雲端與所有家人裝置上的這個家庭都會清除")
+            return String(localized: "雲端上的家庭與這台裝置的資料都會清除")
         case .clearThisDevice:
             return String(localized: "家庭會繼續存在，其他裝置照常使用")
         case .leaveAndClearThisDevice:
@@ -1746,10 +1867,18 @@ struct SettingsView: View {
         }
     }
 
+    /// WP1：沒有家庭代碼時只剩清除這台。
+    static func deletionFooter(for role: EffectiveFamilyRole, hasFamilyCode: Bool) -> String {
+        guard hasFamilyCode else {
+            return String(localized: "這台裝置目前沒有連上任何家庭代碼，不會和其他家人同步。清除只會影響這台裝置的資料。")
+        }
+        return deletionFooter(for: role)
+    }
+
     static func deletionFooter(for role: EffectiveFamilyRole) -> String {
         switch role {
         case .creator:
-            return String(localized: "刪除整個家庭：雲端上的家庭資料，以及所有家長與孩子裝置上的這個家庭都會清除。只清除這台裝置：家庭會繼續存在，其他裝置照常使用。")
+            return String(localized: "刪除整個家庭：雲端上的家庭資料與這台裝置的資料都會清除，其他家長的裝置會收到通知，由他們決定保留或清除那台裝置上的資料。只清除這台裝置：家庭會繼續存在，其他裝置照常使用。")
         case .member:
             return String(localized: "離開家庭只會清除這台裝置的資料，其他家長與孩子的裝置、以及家庭的雲端資料都不受影響。刪除整個家庭請由建立家庭的裝置操作。")
         case .unknown:
@@ -1766,6 +1895,28 @@ struct SettingsView: View {
         case .member, .unknown:
             return String(localized: "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響。共享照片存在建立共享區域那台裝置的 iCloud；離開家庭只會清除這台裝置上的照片。")
         }
+    }
+
+    /// WP1 item 6：「加入其他家庭代碼」改成說明要先離開（離開的按鈕名稱依角色）。
+    static func leaveFirstMessage(for role: EffectiveFamilyRole) -> String {
+        let leaveAction: FamilyDeletionAction = role == .creator ? .clearThisDevice : .leaveAndClearThisDevice
+        let leaveTitle = deletionTitle(for: leaveAction, role: role)
+        return String(localized: "加入另一個家庭時，對方的資料會和這台裝置上的家庭合併：名字相同的孩子可能被當成同一位，兩個家庭的資料也會混在一起。請先用下方的「\(leaveTitle)」離開目前的家庭，重新開啟 App 後再輸入家庭代碼加入。")
+    }
+
+    /// WP1 item 4：「家庭代碼遺失」卡的說明。
+    static var familyCodeMissingMessage: String {
+        String(localized: "這台裝置上有家庭資料，但找不到家庭代碼（例如重新安裝 App、換了新裝置，或保留資料離開了家庭）。找回代碼之前，這台不會和其他家人同步。")
+    }
+
+    /// WP1 item 4：「建立新的家庭代碼」的確認說明。
+    static var newFamilyCodeMessage: String {
+        String(localized: "這台會用新的家庭代碼，把目前的家庭資料上傳到 iCloud，其他家人要用新代碼重新加入。如果原本的家庭還在其他裝置上使用，兩邊之後不會互相同步。")
+    }
+
+    /// WP1 item 4／6：「輸入原本的家庭代碼」查到的家庭和這台沒有相同的孩子。
+    static var rejoinDifferentFamilyMessage: String {
+        String(localized: "這個家庭代碼的家庭和這台裝置上的家庭沒有相同的孩子，看起來不是原本的家庭。為了不把兩個家庭的資料混在一起，無法用這個代碼重新連結；如果要加入另一個家庭，請先離開目前的家庭。")
     }
 
     static func pinPrompt(for action: FamilyDeletionAction) -> String {
@@ -1886,7 +2037,8 @@ struct SettingsView: View {
             return
         }
         let code = familyCode
-        guard !code.isEmpty, CloudKitSyncService.isICloudSignedIn,
+        // WP1 item 7：「啟用 iCloud 同步」關著時不為了推角色去碰雲端（按刪除時才查）。
+        guard !code.isEmpty, CloudKitSyncService.isICloudSignedIn, TravelShareSettings.isICloudSyncEnabled,
               !ProcessInfo.processInfo.arguments.contains("-screenshotMode") else { return }
         Task { @MainActor in
             let relation = await syncService.creatorRelation(code: code)
@@ -1909,14 +2061,10 @@ struct SettingsView: View {
     /// 下次啟動由容器工廠在建立 ModelContainer 前刪檔（DeviceLocalWipe）。
     private func armDeferredDeviceWipe() {
         guard !isDeletingAll else { return }
-        NotificationService.cancelAllNotifications()
-        PINLockoutPolicy.clearPersistedState()
-        TravelLocalCaches.removeAll()
         travelShareDeleteError = nil
-        TravelShareIntro.hasShown = false
-        // 旅行共享：只作廢本機 state，不刪任何 zone（spec §R3 限制）。
-        Task { await TravelShareEngine.shared.resetState() }
-        DeviceLocalWipe.arm()
+        // 通知、PIN 冷卻、快取、旅行引擎 state（不刪任何 zone，spec §R3 限制）＋ arm；
+        // 和「這個家庭已被刪除」頁的清除同一條路。
+        DeviceLocalWipe.armClearingLocalState()
         appState.logout()
     }
 
@@ -2143,15 +2291,46 @@ struct SettingsView: View {
         return true
     }
 
-    private func exportFamilyData() {
-        guard let family = families.first else { return }
+    /// 家庭資料 JSON——設定頁「匯出家庭資料」與「這個家庭已被刪除」頁（WP1）共用。
+    static func familyExportData(family: Family, profiles: [UserProfile]) -> Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        let snapshot = FamilySnapshotData(from: family, profiles: allProfiles)
-        if let data = try? encoder.encode(snapshot) {
-            exportData = data
-            showExporter = true
+        return try? encoder.encode(FamilySnapshotData(from: family, profiles: profiles))
+    }
+
+    private func exportFamilyData() {
+        guard let family = families.first,
+              let data = Self.familyExportData(family: family, profiles: allProfiles) else { return }
+        exportData = data
+        showExporter = true
+    }
+
+    /// WP1 item 4：「家庭代碼遺失」卡的「建立新的家庭代碼」（確認後才做，不再自動）。
+    private func createNewFamilyCode() {
+        guard familyCode.isEmpty, !isDeletingAll, WholeFamilyDeletionJournal.pending() == nil else { return }
+        // 舊家庭的旅行共享 claim 指向別的共享區域：清掉，讓新代碼重新選 owner。
+        for fam in families {
+            fam.travelShareURL = nil
+            fam.travelShareUpdatedAt = nil
+            fam.travelShareGeneration = nil
+            fam.travelOwnerRecordName = nil
+        }
+        do {
+            try modelContext.save()
+        } catch {
+            saveError = error.localizedDescription
+            return
+        }
+        familyCode = syncService.generateFamilyCode()
+        // 這台建立了新的雲端家庭 → creator；建立者的 Apple ID 在第一次上傳成功時釘住。
+        FamilyRoleStore.set(.creator)
+        inferredCreatorRelation = nil
+        FamilyDeletedNotice.clear()
+        TravelShareIntro.hasShown = false
+        Task { await TravelShareEngine.shared.resetState() }
+        if let fam = family {
+            syncService.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
 
@@ -2200,9 +2379,13 @@ struct SettingsView: View {
                 // merge applied successfully — commit to the new family code.
                 familyCode = code
                 pendingJoinCode = nil
-                // 1.16 家庭刪除修正（R1）：用代碼加入別的家庭＝member（沒有刪除整個
-                // 家庭的入口；原本是 creator 也一樣——那是舊家庭的身分）。
-                FamilyRoleStore.set(.member)
+                // WP1 item 4／6：設定頁的加入只剩「家庭代碼遺失」卡的「輸入原本的家庭代碼」——
+                // 回到原本的家庭，不是加入別人的家庭。這台的家庭資料來自同一個 Apple ID 的鏡射，
+                // 分不出是不是建立家庭的那台 → 角色清成 unknown（刪除整個家庭仍要通過釘住建立者的
+                // Apple ID 預檢；不同 Apple ID 在設定頁推定為 member）。
+                FamilyRoleStore.clear()
+                inferredCreatorRelation = nil
+                FamilyDeletedNotice.clear()
                 // 1.16 旅行共享：換家庭代碼 → 本機 engine state 作廢，本機旅行之後
                 // 以新增方式推進新家庭的 zone；說明卡（N 張／約 X MB）再看一次。
                 TravelShareIntro.hasShown = false
@@ -2238,6 +2421,11 @@ struct SettingsView: View {
         let code = joinCode.uppercased().trimmingCharacters(in: .whitespaces)
         guard !code.isEmpty else { return }
         joinCode = ""
+        // WP1 item 6：本機已連上一個家庭時不能加入別的家庭（要先離開）。
+        guard familyCode.isEmpty else {
+            showLeaveFirstAlert = true
+            return
+        }
         // 6-char legacy codes and 10-char (1.8+) codes are both valid.
         guard CloudKitSyncService.familyCodeAcceptedLengths.contains(code.count) else {
             joinErrorAlert = String(localized: "家庭代碼長度不正確（應為 6–12 碼），請再確認。")
@@ -2258,6 +2446,14 @@ struct SettingsView: View {
         Task {
             do {
                 let snapshot = try await CloudKitSyncService.shared.fetchSnapshot(code: code)
+                // WP1（審查 snapshot A11）：只能重新連結**同一個**家庭——兩邊都有孩子時至少要有
+                // 一位相同（id）。不相干的家庭合併會把同名的孩子併成一位、兩家資料混在一起。
+                let localChildIDs = Set(allProfiles.filter { $0.role == .child }.map(\.id))
+                let remoteChildIDs = Set(snapshot.children.compactMap(\.id))
+                guard FamilyRejoinPolicy.looksLikeSameFamily(localChildIDs: localChildIDs, remoteChildIDs: remoteChildIDs) else {
+                    joinErrorAlert = Self.rejoinDifferentFamilyMessage
+                    return
+                }
                 // Don't persist the code yet — see `pendingJoinCode`.
                 pendingJoinCode = code
                 pendingImportSnapshot = snapshot

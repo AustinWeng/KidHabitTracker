@@ -2,14 +2,17 @@ import SwiftUI
 import SwiftData
 import CloudKit
 import UserNotifications
-#if DEBUG
+// WP1：NSPersistentCloudKitContainer 的鏡射事件（首次啟動等 iCloud 匯入）；DEBUG 的
+// initializeCloudKitSchema 鉤子也用它。
 import CoreData
-#endif
 
 @main
 struct KidHabitTrackerApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @State private var appState = AppState()
+    /// WP1 item 5：store 空的時候鏡射把資料匯入了、畫面上的 @Query 卻沒刷新（救援時實測停在
+    /// Onboarding，重開才出現）——ContentView 回報後換一個 id 重建它，@Query 重新抓。
+    @State private var rootGeneration = 0
 
     static let iCloudContainerID = "iCloud.com.austinweng.KidHabitTracker"
 
@@ -161,6 +164,8 @@ struct KidHabitTrackerApp: App {
                 isAutomatic: cloudKitRequested, skippedReason: cloudKitSkippedReason
             )
             UserDefaults.standard.set(status, forKey: Self.cloudKitStatusKey)
+            // WP1 item 5：ContentView 據此決定 store 空時要不要先等 iCloud 匯入。
+            UserDefaults.standard.set(cloudKitRequested, forKey: ICloudImportGate.mirroringActiveKey)
             UserDefaults.standard.removeObject(forKey: Self.cloudKitInitErrorKey)
             UserDefaults.standard.removeObject(forKey: Self.localStoreInitErrorKey)
             return container
@@ -176,6 +181,7 @@ struct KidHabitTrackerApp: App {
         }
 
         // Fallback 1: same named config without CloudKit（Travel store 照帶）.
+        UserDefaults.standard.set(false, forKey: ICloudImportGate.mirroringActiveKey)
         let local = ModelStoreLayout.primaryConfiguration(cloudKitDatabase: .none)
         do {
             return try ModelContainer(for: schema, configurations: [local, travel])
@@ -205,7 +211,8 @@ struct KidHabitTrackerApp: App {
     var body: some Scene {
         WindowGroup {
             DoodleThemeHost {
-                ContentView()
+                ContentView(onRemoteDataArrived: { rootGeneration += 1 })
+                    .id(rootGeneration)
             }
             .environment(appState)
         }
@@ -239,16 +246,27 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]
-    /// 家庭被刪除、這台清完本機後的提示（依標記種類，見 RemoteDeletionStatus.wipeNotice）。
-    @State private var remoteDeletionNotice: String?
-    /// 1.16（審查 DS-5）：這台是建立家庭的裝置，刪除卻不是這台發出的——不自動清，
-    /// 讓使用者選保留（改用新代碼）或清除。值是被刪除的那個代碼。
-    @State private var foreignDeletionCode: String?
     @AppStorage("familyCode") private var familyCode: String = ""
     /// 1.16 家庭刪除修正（R3）：同 Apple ID 的「離開／只清除這台」已確認、等重新開啟
     /// 在容器建立前刪檔。期間整棵樹換成 DeviceWipePendingView，所有會寫 store 的
     /// 前景工作（產生今日任務、家庭同步、旅行引擎、提醒）都不跑。
     @AppStorage(DeviceLocalWipe.pendingKey) private var localWipePending = false
+    /// WP1 item 1：偵測到遠端刪除時**不再自動清空**，改存這個狀態、整棵樹換成
+    /// FamilyDeletedView（冷啟動離線時仍擋著；家庭同步與旅行引擎期間停手）。
+    @AppStorage(FamilyDeletedNotice.key) private var deletedNoticeData: Data?
+    /// WP1 item 5：store 空的時候先等 iCloud 匯入（ICloudImportGate）。
+    @State private var importWait: ICloudImportGate.Phase = .idle
+    /// WP1 item 3：建立者的 Apple ID 處理了不是建立者發出的刪除之後的提示。
+    @State private var repairNotice: RepairNotice?
+
+    /// store 空的時候鏡射把 Family 匯入了、@Query 卻還是空的：請 App 重建這個 view。
+    var onRemoteDataArrived: () -> Void = {}
+
+    private struct RepairNotice: Identifiable, Equatable {
+        let id = UUID()
+        let title: String
+        let message: String
+    }
 
     /// True when this process is merely hosting XCTest (unit tests run
     /// inside the app via TEST_HOST). CloudKit side effects must be skipped
@@ -260,12 +278,26 @@ struct ContentView: View {
             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
+    /// 這個家庭現在停在「這個家庭已被刪除」頁（本機還有家庭資料時才擋；資料已經不在——
+    /// 例如同 Apple ID 的其他裝置刪除後經鏡射清空——就交給 Onboarding）。
+    private var blockingDeletedNotice: FamilyDeletedNotice? {
+        guard !families.isEmpty, let notice = FamilyDeletedNotice.decode(deletedNoticeData),
+              !notice.code.isEmpty, notice.code == familyCode else { return nil }
+        return notice
+    }
+
     var body: some View {
         Group {
             if localWipePending {
                 DeviceWipePendingView()
+            } else if let notice = blockingDeletedNotice {
+                FamilyDeletedView(notice: notice)
             } else if families.isEmpty {
-                OnboardingView()
+                if importWait == .waiting {
+                    ICloudImportWaitingView()
+                } else {
+                    OnboardingView(importNote: importWait == .gaveUp ? ICloudImportGate.gaveUpNote : nil)
+                }
             } else if appState.currentProfile == nil {
                 ProfilePickerView(family: families[0])
             } else if appState.isParentMode {
@@ -279,20 +311,20 @@ struct ContentView: View {
         // 首幀佈局一起動畫化 —— 進度卡等內容從 navbar/tab bar 尚未定位的
         // 偏下位置「滑上來」，切換身分時整棵樹跟著動畫也造成卡頓。
         // 移除後切換直接呈現最終佈局（TabView 切 tab 本來就是硬切，一致）。
-        .alert("家庭已被刪除", isPresented: remoteDeletionNoticeBinding) {
-            Button("好", role: .cancel) { remoteDeletionNotice = nil }
-        } message: {
-            // 1.16：只有資料記錄已不在的刪除才會走到這裡（RemoteDeletionStatus）；
-            // 舊版／unverified 標記不說是誰刪的。
-            Text(remoteDeletionNotice ?? "")
+        .alert(repairNotice?.title ?? "", isPresented: repairNoticeBinding, presenting: repairNotice) { _ in
+            Button("好", role: .cancel) { repairNotice = nil }
+        } message: { notice in
+            Text(notice.message)
         }
-        .alert("家庭的雲端資料已被刪除", isPresented: foreignDeletionBinding, presenting: foreignDeletionCode) { code in
-            Button("保留並使用新代碼") { keepFamilyWithNewCode(replacing: code) }
-            Button("清除這台的資料", role: .destructive) {
-                wipeAllLocalDataDueToRemoteDelete(status: .deletedLegacy, notify: false)
-            }
-        } message: { _ in
-            Text("刪除不是從這台建立家庭的裝置發出的（可能是使用同一個 Apple ID 的其他裝置，或舊版點點任務）。這台的資料還在：可以保留並改用新的家庭代碼（其他家人需要用新代碼重新加入），或一起清除這台的資料。")
+        // WP1 item 5：store 空的期間，鏡射匯入的資料到了就重建 view（@Query 重新抓）；
+        // 第一次匯入做完（或失敗）就結束「正在從 iCloud 載入」。
+        .onReceive(NotificationCenter.default.publisher(for: NSPersistentCloudKitContainer.eventChangedNotification)
+            .receive(on: DispatchQueue.main)) { note in
+            handleMirrorEvent(note)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSPersistentStoreRemoteChange)
+            .receive(on: DispatchQueue.main)) { _ in
+            refreshIfRemoteDataArrived()
         }
         .onChange(of: scenePhase) { _, phase in
             // On every return to the foreground: check the remote-deletion
@@ -300,9 +332,11 @@ struct ContentView: View {
             // pass so cross-device edits land without any user action.
             // Throttle: skipped when a sync started less than 60s ago.
             // 1.16（R3）：等重新開啟完成清除的期間什麼都不做（不寫 store）。
+            // WP1：停在「這個家庭已被刪除」頁時仍會重新查一次（家庭回來了就拿掉那一頁）；
+            // 家庭同步與旅行引擎在服務層自己停手（FamilySyncGate）。
             if phase == .active, !localWipePending {
                 regenerateTodaysTasks()
-                checkForRemoteDeletionAndWipe()
+                checkForRemoteDeletion()
                 if !ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
                    !isRunningUnitTests {
                     // B4: re-arm the repeating daily reminder on EVERY
@@ -336,6 +370,9 @@ struct ContentView: View {
             guard !localWipePending else { return }
             #if DEBUG
             let isScreenshotMode = ProcessInfo.processInfo.arguments.contains("-screenshotMode")
+            if isScreenshotMode {
+                applyWP1ScreenshotHooks()
+            }
             // Write a throwaway FamilySync record so CloudKit registers the
             // record type in the Development schema. Harmless in Production
             // (the record is deleted immediately after save succeeds). Skip
@@ -361,12 +398,14 @@ struct ContentView: View {
                     }
                 }
             }
-            if isScreenshotMode && families.isEmpty {
+            if isScreenshotMode && families.isEmpty && importWait == .idle {
                 DataSeeder.seedScreenshotDemoData(in: modelContext)
             }
             #else
             let isScreenshotMode = false
             #endif
+            // WP1 item 5：store 空、鏡射中、已登入、同步開著 → 先等 iCloud 匯入再給 Onboarding。
+            startImportWaitIfNeeded(isScreenshotMode: isScreenshotMode)
             if let family = families.first {
                 // Self-heal before generating: retire assignments pointing at
                 // deleted templates and drop stale pending instances, so users
@@ -456,10 +495,10 @@ struct ContentView: View {
             }
             #endif
             // Cold start: first check for a remote-delete tombstone
-            // (auto-wipe local if another parent deleted the family), then
-            // run a silent read-merge-write sync pass — the 1.7 "apply
-            // remote snapshot?" alert + forced logout flow is gone; merging
-            // happens in place and losing nothing means asking nothing.
+            // (WP1: shows the "family deleted" page — nothing is wiped
+            // automatically), then run a silent read-merge-write sync pass —
+            // the 1.7 "apply remote snapshot?" alert + forced logout flow is
+            // gone; merging happens in place and losing nothing means asking nothing.
             if !isScreenshotMode && !isRunningUnitTests {
                 // 1.16：旅行回憶家庭共享引擎拿容器（冪等）；冷啟動那一輪在下面的
                 // 家庭快照 sync 之後才排（owner 選舉要讀 merge 後的 Family）。
@@ -489,8 +528,8 @@ struct ContentView: View {
                     // 在 Family 沒有 claim 時會自己 await 一輪家庭同步再決定要不要選舉。
                     let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
                     guard !code.isEmpty else { return }
-                    // 1.16（R5）：只有資料記錄已不在的刪除才算（被忽略的標記照常同步）；
-                    // 建立者裝置遇到不是自己發出的刪除先問（DS-5）。
+                    // WP1：家庭在雲端已不在 → 「這個家庭已被刪除」頁（不自動清）；這台是建立者的
+                    // Apple ID、刪除卻不是建立者發出的 → 刪標記／用本機資料重建。
                     let check = await CloudKitSyncService.shared.remoteDeletionCheck(code: code)
                     if await MainActor.run(body: { handleRemoteDeletion(check, code: code) }) {
                         return
@@ -506,9 +545,8 @@ struct ContentView: View {
         }
     }
 
-    /// Fires on every scene → active transition. Polls CloudKit for the
-    /// deletion tombstone and wipes local data if found. Skipped when the
-    /// user has no family yet (fresh install / post-wipe onboarding state).
+    /// Fires on every scene → active transition (see checkForRemoteDeletion:
+    /// WP1 shows the "family deleted" page, never wipes).
     /// 1.12.2：跨日後在前景（NSCalendarDayChanged）或回前景時重新生成今日
     /// 任務。原本只在冷啟動做一次，本機模式的家庭隔天會看到「今天沒有任務」
     /// 直到殺掉重開。三個呼叫都是冪等的。
@@ -519,7 +557,7 @@ struct ContentView: View {
         TaskSchedulerService.expireOldPendingTasks(in: modelContext, for: family)
     }
 
-    private func checkForRemoteDeletionAndWipe() {
+    private func checkForRemoteDeletion() {
         let code = familyCode
         guard !code.isEmpty, !families.isEmpty else { return }
         // Simulators lack an iCloud account; CKContainer init trap-asserts.
@@ -527,126 +565,144 @@ struct ContentView: View {
         // here in a sim.
         if ProcessInfo.processInfo.arguments.contains("-screenshotMode") || isRunningUnitTests { return }
         Task {
-            // 1.16（R5）：同冷啟動。
             let check = await CloudKitSyncService.shared.remoteDeletionCheck(code: code)
             _ = await MainActor.run(body: { handleRemoteDeletion(check, code: code) })
         }
     }
 
-    /// 回傳 true＝家庭已被刪除（已清本機，或已問建立者），呼叫端不要再同步。
+    /// 回傳 true＝這輪不要再同步（家庭在雲端已不在，或建立者修復會自己上傳）。
+    /// WP1：**沒有任何分支會清本機資料**。
     @MainActor
     private func handleRemoteDeletion(_ check: RemoteDeletionCheck, code: String) -> Bool {
-        // 等待期間代碼換了（加入別的家庭、刪除進行中）就不處理。
-        guard familyCode == code, !localWipePending else { return false }
+        // 等待期間代碼換了（加入別的家庭、刪除進行中）就不處理；本機沒有家庭資料也不處理。
+        guard familyCode == code, !localWipePending, !families.isEmpty else { return false }
         switch RemoteDeletionReaction.decide(
             status: check.status,
-            storedRole: FamilyRoleStore.stored(),
-            issuedByThisDevice: check.issuedByThisDevice
+            currentUserIsPinnedCreator: check.currentUserIsPinnedCreator
         ) {
         case .none:
+            // 家庭又回來了（建立者恢復、標記撤回）：拿掉「已被刪除」頁、照常同步。查不到就維持原狀。
+            if check.status != .checkFailed, FamilyDeletedNotice.isBlocking(code: code) {
+                FamilyDeletedNotice.clear()
+            }
             return false
-        case .wipe:
-            wipeAllLocalDataDueToRemoteDelete(status: check.status, notify: true)
+        case .showDeletedPage:
+            if let source = FamilyDeletedNotice.source(
+                for: check.status, currentUserIsPinnedCreator: check.currentUserIsPinnedCreator
+            ) {
+                FamilyDeletedNotice(code: code, source: source).save()
+            }
             return true
-        case .askCreator:
-            if foreignDeletionCode == nil { foreignDeletionCode = code }
-            return true
+        case .repairAsCreator:
+            repairForeignDeletion(code: code)
+            return check.status.isDeleted
         }
     }
 
-    /// 建立者選「保留」：舊代碼的公開記錄已被刪，不去跟那次刪除搶（不撤標記、不重建舊
-    /// 記錄）；這台保留資料、以新代碼重新上傳，角色維持 creator。舊家庭的旅行共享 claim
-    /// 指向已刪除家庭的共享區域，清掉讓新代碼重新選 owner；這台若是舊區域的 owner，
-    /// 刪掉它（失敗排進待清單，回前景重試）。
+    /// WP1 item 3：這台的 Apple ID＝釘住的建立者，刪除標記卻不是建立者寫的——刪掉標記
+    /// （_icloud＝Write）、資料記錄不在就用這台的資料重建；刪不掉（Create）只在這台忽略並提示。
+    /// 任何失敗都不清資料，下次回前景再試。
     @MainActor
-    private func keepFamilyWithNewCode(replacing oldCode: String) {
-        guard familyCode == oldCode, !localWipePending else { return }
-        for family in families {
-            family.travelShareURL = nil
-            family.travelShareUpdatedAt = nil
-            family.travelShareGeneration = nil
-            family.travelOwnerRecordName = nil
-        }
-        do {
-            try modelContext.save()
-        } catch {
-            print("[RemoteDelete] clearing travel share claim failed: \(error)")
-        }
-        familyCode = CloudKitSyncService.shared.generateFamilyCode()
-        TravelShareIntro.hasShown = false
-        Task {
-            do {
-                try await TravelShareEngine.shared.wipeSharedZoneIfOwner(familyCode: oldCode, deferOnFailure: true)
-            } catch {
-                print("[RemoteDelete] old travel share zone wipe queued for retry: \(error)")
-                await TravelShareEngine.shared.resetState()
+    private func repairForeignDeletion(code: String) {
+        guard let family = families.first else { return }
+        let profiles = allProfiles
+        Task { @MainActor in
+            let result = await CloudKitSyncService.shared.repairForeignDeletion(
+                code: code, family: family, profiles: profiles, context: modelContext
+            )
+            guard familyCode == code, !localWipePending else { return }
+            if result == .deletedByCreator {
+                // 重新確認時發現標記其實是建立者寫的：照一般流程再判一次（會顯示「已被刪除」頁）。
+                let check = await CloudKitSyncService.shared.remoteDeletionCheck(code: code)
+                _ = handleRemoteDeletion(check, code: code)
+                return
+            }
+            let told = ForeignDeletionRepair.hasToldAboutIgnoring(code: code)
+            if let notice = result.notice(alreadyToldAboutIgnoring: told) {
+                if case .keptAndIgnored = result { ForeignDeletionRepair.markToldAboutIgnoring(code: code) }
+                repairNotice = RepairNotice(title: notice.title, message: notice.message)
+            }
+            if case .removed = result, let family = families.first {
+                CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
             }
         }
-        if let family = families.first {
-            CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
+    }
+
+    private var repairNoticeBinding: Binding<Bool> {
+        Binding(
+            get: { repairNotice != nil },
+            set: { if !$0 { repairNotice = nil } }
+        )
+    }
+
+    // MARK: - WP1 item 5：首次啟動等 iCloud 匯入
+
+    private func startImportWaitIfNeeded(isScreenshotMode: Bool) {
+        guard importWait == .idle, families.isEmpty else { return }
+        let shouldWait = ICloudImportGate.shouldWait(
+            storeIsEmpty: true,
+            mirroringActive: UserDefaults.standard.bool(forKey: ICloudImportGate.mirroringActiveKey),
+            isICloudSignedIn: CloudKitSyncService.isICloudSignedIn,
+            iCloudSyncEnabled: TravelShareSettings.isICloudSyncEnabled,
+            isScreenshotOrTest: isScreenshotMode || isRunningUnitTests
+        )
+        guard shouldWait else { return }
+        importWait = .waiting
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(ICloudImportGate.timeout))
+            if importWait == .waiting { importWait = .gaveUp }
         }
     }
 
-    private var remoteDeletionNoticeBinding: Binding<Bool> {
-        Binding(
-            get: { remoteDeletionNotice != nil },
-            set: { if !$0 { remoteDeletionNotice = nil } }
-        )
+    private func handleMirrorEvent(_ note: Notification) {
+        guard let event = note.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey]
+                as? NSPersistentCloudKitContainer.Event else { return }
+        let kind = ICloudImportGate.EventKind(event.type)
+        let finished = event.endDate != nil
+        if finished, kind == .importing {
+            refreshIfRemoteDataArrived()
+        }
+        if importWait == .waiting,
+           let next = ICloudImportGate.phaseAfter(event: kind, finished: finished, succeeded: event.succeeded) {
+            importWait = next
+        }
     }
 
-    private var foreignDeletionBinding: Binding<Bool> {
-        Binding(
-            get: { foreignDeletionCode != nil },
-            set: { if !$0 { foreignDeletionCode = nil } }
-        )
+    /// store 空的期間（Onboarding／等待畫面）直接問 store 有沒有 Family；有而 @Query 還是空的，
+    /// 請 App 重建這個 view。有資料之後不再做任何事（不會打斷一般使用）。
+    private func refreshIfRemoteDataArrived() {
+        guard families.isEmpty, !localWipePending else { return }
+        let count = (try? modelContext.fetchCount(FetchDescriptor<Family>())) ?? 0
+        if count > 0 {
+            onRemoteDataArrived()
+        }
     }
 
-    /// Mirrors SettingsView.deleteAllData minus the tombstone upsert —
-    /// the creator's device has already written the tombstone and deleted the
-    /// family record; this device just needs to bring its local state in line.
-    /// 1.16：本機刪除照舊經鏡射匯出——公開庫的家庭資料記錄已不在（只有建立者的
-    /// Apple ID 刪得掉它），同 Apple ID 的其他裝置本來也要清。
-    @MainActor
-    private func wipeAllLocalDataDueToRemoteDelete(status: RemoteDeletionStatus, notify: Bool) {
-        guard !localWipePending else { return }
-        for family in families { modelContext.delete(family) }
-        for profile in allProfiles { modelContext.delete(profile) }
-        do {
-            // 1.16 PR1：旅行住獨立的 Travel store，刪家庭不會 cascade 到旅行——
-            // 明確整批刪除，盡量與家庭刪除同一次 save（跨 store 不保證原子，
-            // 見 TravelStore.deleteAllTravelData）。
-            try TravelStore.deleteAllTravelData(in: modelContext)
-            try modelContext.save()
-        } catch {
-            // If save fails the user will see stale data until next launch;
-            // there isn't a useful recovery here.
-            print("[RemoteDelete] modelContext.save failed: \(error)")
+    #if DEBUG
+    /// WP1 驗證鉤子（simctl 可截圖但不能點）：
+    ///   -screenshotFamilyDeleted=creator|sameAppleID|unverified → 「這個家庭已被刪除」頁
+    ///   -screenshotImportWait    → 「正在從 iCloud 載入」（不種示範資料）
+    ///   -screenshotImportGaveUp  → Onboarding＋等不到匯入的說明（不種示範資料）
+    ///   -screenshotNoFamilyCode  → 不給示範家庭代碼（設定頁顯示「家庭代碼遺失」卡）
+    private func applyWP1ScreenshotHooks() {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-screenshotImportWait") {
+            importWait = .waiting
             return
         }
-        let wipedCode = familyCode
-        familyCode = ""
-        UserDefaults.standard.removeObject(forKey: "familyCode")
-        // 1.16：角色跟著家庭走；加入後待設 PIN 的旗標也作廢。
-        FamilyRoleStore.clear()
-        UserDefaults.standard.removeObject(forKey: FamilyRoleStore.needsPINSetupAfterJoinKey)
-        NotificationService.cancelAllNotifications()
-        // 1.15：縮圖與地圖快照也跟資料一起清（隱私）。
-        TravelLocalCaches.removeAll()
-        // 1.16 旅行共享：比照 SettingsView.deleteLocalData——若這台在 tombstone 前已自行
-        // 選成 owner，把自己私有庫的 zone 刪掉。本機資料已經清了，不能像設定頁那樣阻止
-        // 並讓人重試，所以失敗時引擎把 zoneID 記進待清單（deferOnFailure），下次回前景
-        // 由 TravelShareEngine.retryPendingZoneWipes 重試；state 檔與 asset 暫存作廢；
-        // 說明卡旗標重置，下一個家庭再看一次。
-        TravelShareIntro.hasShown = false
-        Task {
-            do {
-                try await TravelShareEngine.shared.wipeSharedZoneIfOwner(familyCode: wipedCode, deferOnFailure: true)
-            } catch {
-                print("[RemoteDelete] travel share zone wipe failed, queued for retry: \(error)")
-            }
-            await TravelShareEngine.shared.resetState()
+        if args.contains("-screenshotImportGaveUp") {
+            importWait = .gaveUp
+            return
         }
-        appState.logout()
-        if notify { remoteDeletionNotice = status.wipeNotice }
+        if familyCode.isEmpty, !args.contains("-screenshotNoFamilyCode") {
+            familyCode = "K7Q2M9XH4P"
+        }
+        if let arg = args.first(where: { $0.hasPrefix("-screenshotFamilyDeleted=") }),
+           let source = FamilyDeletedNotice.Source(rawValue: String(arg.dropFirst("-screenshotFamilyDeleted=".count))) {
+            FamilyDeletedNotice(code: familyCode, source: source).save()
+        } else {
+            FamilyDeletedNotice.clear()
+        }
     }
+    #endif
 }

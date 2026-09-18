@@ -12,6 +12,7 @@ import SwiftData
 //
 // 守門（performCycle 開頭，任何 reason 都適用）：
 //   * 「啟用 iCloud 同步」主開關（TravelShareSettings.iCloudSyncKey）關 → disabled。
+//   * 家庭停在「這個家庭已被刪除」頁（FamilyDeletedNotice，WP1）→ disabled。
 //   * 旅行共享子開關關 → disabled。
 //   * 首次說明卡（TravelShareSettings.introShownKey）尚未確認 → disabled、不碰 gateway
 //     （決策 (a)：使用者沒按「開始共享」前，不建 zone、不寫 Family、不上傳照片）。
@@ -159,6 +160,8 @@ actor TravelShareEngine {
             Task { await TravelShareEngine.shared.retryPendingZoneWipes() }
         }
         guard TravelShareSettings.isFeatureArmed else { return }
+        // WP1：這個家庭停在「這個家庭已被刪除」頁時，旅行引擎一律停手（performCycle 也守）。
+        guard !FamilyDeletedNotice.isBlocking(code: UserDefaults.standard.string(forKey: "familyCode") ?? "") else { return }
         Task { await TravelShareEngine.shared.syncNow(reason: reason) }
     }
 
@@ -338,6 +341,11 @@ actor TravelShareEngine {
         guard let container, let modelActor else { return false }
         let code = config.familyCode()
         guard TravelShareSettings.isICloudSyncEnabled, TravelShareSettings.isEnabled, !code.isEmpty, config.isAvailable() else {
+            await setStatus { $0.phase = .disabled }
+            return false
+        }
+        // WP1：家庭停在「這個家庭已被刪除」頁（使用者還沒選保留或清除）→ 不碰雲端、不動本機旅行。
+        guard !FamilyDeletedNotice.isBlocking(code: code) else {
             await setStatus { $0.phase = .disabled }
             return false
         }

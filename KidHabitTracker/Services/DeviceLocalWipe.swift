@@ -76,8 +76,24 @@ enum DeviceLocalWipe {
         defaults.removeObject(forKey: familyCodeKey)
         FamilyRoleStore.clear(in: defaults)
         defaults.removeObject(forKey: FamilyRoleStore.needsPINSetupAfterJoinKey)
+        // WP1：「這個家庭已被刪除」頁選了清除——頁面狀態跟著家庭一起作廢。
+        FamilyDeletedNotice.clear(in: defaults)
         defaults.removeObject(forKey: lastErrorKey)
         defaults.set(true, forKey: pendingKey)
+    }
+
+    /// 設定頁（離開／只清這台／雲端刪除失敗後只清這台）與「這個家庭已被刪除」頁共用：
+    /// 先清掉不在 store 裡的本機狀態（通知排程、PIN 冷卻、縮圖與地圖快取、旅行引擎 state、
+    /// 說明卡旗標），再 arm。**不刪任何一列、不碰任何雲端記錄或 zone**（旅行共享就算這台是
+    /// owner 也只作廢本機 state，spec §R3 限制）。呼叫端自己 logout。
+    @MainActor
+    static func armClearingLocalState() {
+        NotificationService.cancelAllNotifications()
+        PINLockoutPolicy.clearPersistedState()
+        TravelLocalCaches.removeAll()
+        TravelShareIntro.hasShown = false
+        Task { await TravelShareEngine.shared.resetState() }
+        arm()
     }
 
     /// 一個 SQLite store 在磁碟上的全部成員：主檔、WAL、SHM、external storage 資料夾
@@ -115,6 +131,7 @@ enum DeviceLocalWipe {
         defaults.removeObject(forKey: familyCodeKey)
         FamilyRoleStore.clear(in: defaults)
         defaults.removeObject(forKey: FamilyRoleStore.needsPINSetupAfterJoinKey)
+        FamilyDeletedNotice.clear(in: defaults)
 
         let targets = storeArtifacts(for: primaryURL)
             + storeArtifacts(for: travelURL)

@@ -240,88 +240,111 @@ final class FamilyMembershipTests: XCTestCase {
         XCTAssertEqual(future?.isCreatorIssued, false, "不認得的 issuer 不當 creator")
     }
 
-    // MARK: - 標記驗證矩陣（R5）
+    // MARK: - 標記驗證矩陣（R5 → WP1：以釘住的建立者 Apple ID 判斷）
+
+    private let creatorID = "_1095e3d7creator"
+    private let memberID = "_abcdef01member"
 
     private func creatorMarker() -> FamilyDeletionMarker { FamilyDeletionMarker(issuer: .creator, deviceId: "C") }
-    private func unverifiedMarker() -> FamilyDeletionMarker { FamilyDeletionMarker(issuer: .unverified, deviceId: "U") }
+
+    private func classify(_ tombstone: TombstoneLookup, _ record: FamilyRecordLookup?, pinned: String?) -> RemoteDeletionStatus {
+        RemoteDeletionStatus.classify(tombstone: tombstone, familyRecord: record, pinnedCreator: pinned)
+    }
 
     func testNoTombstoneMeansNotDeleted() {
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .missing, familyRecord: nil), .none)
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .missing, familyRecord: .missing), .none)
+        XCTAssertEqual(classify(.missing, nil, pinned: creatorID), .none)
+        XCTAssertEqual(classify(.missing, .missing, pinned: nil), .none)
         XCTAssertEqual(RemoteDeletionCheck.notDeleted.status, .none)
-        XCTAssertFalse(RemoteDeletionCheck.notDeleted.issuedByThisDevice)
+        XCTAssertFalse(RemoteDeletionCheck.notDeleted.currentUserIsPinnedCreator)
     }
 
     func testNetworkErrorsAreFailSafe() {
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .failed, familyRecord: nil), .checkFailed)
-        for marker in [creatorMarker(), unverifiedMarker(), nil] {
-            let found = TombstoneLookup.found(marker: marker)
-            XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: found, familyRecord: .failed), .checkFailed)
-            XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: found, familyRecord: nil), .checkFailed)
+        XCTAssertEqual(classify(.failed, nil, pinned: creatorID), .checkFailed)
+        for writers: Set<String> in [[creatorID], [memberID], []] {
+            let found = TombstoneLookup.found(marker: nil, writers: writers)
+            XCTAssertEqual(classify(found, .failed, pinned: creatorID), .checkFailed)
+            XCTAssertEqual(classify(found, nil, pinned: creatorID), .checkFailed)
         }
         XCTAssertFalse(RemoteDeletionStatus.checkFailed.isDeleted)
     }
 
-    func testCreatorMarkerWithFamilyRecordGoneIsDeleted() {
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .found(marker: creatorMarker()), familyRecord: .missing), .deletedByCreator)
+    func testTombstoneWrittenByThePinnedCreatorWithFamilyRecordGoneIsDeletedByCreator() {
+        XCTAssertEqual(classify(.found(marker: nil, writers: [creatorID]), .missing, pinned: creatorID), .deletedByCreator,
+                       "1.13 建立者寫的舊版標記也算：看的是伺服器欄位，不是 dataJSON")
+        XCTAssertEqual(classify(.found(marker: creatorMarker(), writers: [memberID, creatorID]), .missing, pinned: creatorID),
+                       .deletedByCreator, "建立者改寫了別人留下的標記（lastModifiedUserRecordID）")
         XCTAssertTrue(RemoteDeletionStatus.deletedByCreator.isDeleted)
     }
 
-    func testAnyMarkerIsIgnoredWhileFamilyRecordExists() {
-        // 審查 DS-2：v2 creator 標記＋資料記錄還在＝刪除進行中／被打斷／回滾失敗。採信的話
-        // 其他裝置自清，建立者卻重試不了、公開記錄變孤兒——所以不論是否同一個 Apple ID 都忽略。
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .found(marker: creatorMarker()), familyRecord: .found), .ignoredUnverified)
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .found(marker: unverifiedMarker()), familyRecord: .found), .ignoredUnverified)
-        XCTAssertFalse(RemoteDeletionStatus.ignoredUnverified.isDeleted)
+    func testWritePermissionMemberDeletionIsNeverTreatedAsTheCreators() {
+        // 審查 snapshot A1／destructive A3／mirror A4／travel A5：_icloud＝Write 時 1.13 成員寫舊版標記、
+        // 也刪得掉資料記錄——以前判 deletedLegacy 並清空全家；現在判 deletedUnverified（只擋畫面，不清）。
+        XCTAssertEqual(classify(.found(marker: nil, writers: [memberID]), .missing, pinned: creatorID), .deletedUnverified)
+        XCTAssertEqual(classify(.found(marker: creatorMarker(), writers: [memberID]), .missing, pinned: creatorID),
+                       .deletedUnverified, "dataJSON 的 issuer 任何人都改得了，不能當身分證據")
     }
 
-    func testIncidentLegacyTombstoneIsIgnoredWhileFamilyRecordExists() {
-        // 2026-09-19 事故：第二支手機（1.16.0 (1)，舊寫法沒有 dataJSON）寫了標記，
-        // 刪 family-4EE7QP 失敗、資料記錄完整留存。
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .found(marker: nil), familyRecord: .found), .ignoredLegacy)
-        XCTAssertFalse(RemoteDeletionStatus.ignoredLegacy.isDeleted)
+    func testWithoutAPinnedCreatorNothingCountsAsTheCreators() {
+        XCTAssertEqual(classify(.found(marker: creatorMarker(), writers: [creatorID]), .missing, pinned: nil), .deletedUnverified)
+        XCTAssertEqual(classify(.found(marker: creatorMarker(), writers: [creatorID]), .found, pinned: nil), .ignoredNotByCreator)
+        XCTAssertEqual(classify(.found(marker: nil, writers: []), .missing, pinned: creatorID), .deletedUnverified,
+                       "拿不到寫入者＝無法驗證")
+        XCTAssertEqual(classify(.found(marker: nil, writers: [""]), .missing, pinned: ""), .deletedUnverified)
     }
 
-    func testLegacyOrUnverifiedTombstoneWithFamilyRecordGoneIsDeleted() {
-        // 只有建立者的 Apple ID 刪得掉資料記錄：1.13 建立者刪家庭仍要生效。
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .found(marker: nil), familyRecord: .missing), .deletedLegacy)
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .found(marker: unverifiedMarker()), familyRecord: .missing), .deletedLegacy)
-        XCTAssertTrue(RemoteDeletionStatus.deletedLegacy.isDeleted)
+    func testAnyTombstoneIsIgnoredWhileFamilyRecordExists() {
+        // 審查 DS-2：建立者的標記＋資料記錄還在＝刪除進行中／被打斷／回滾失敗，交給建立者重試或撤回。
+        XCTAssertEqual(classify(.found(marker: creatorMarker(), writers: [creatorID]), .found, pinned: creatorID), .creatorDeletionPending)
+        XCTAssertEqual(classify(.found(marker: nil, writers: [memberID]), .found, pinned: creatorID), .ignoredNotByCreator)
+        XCTAssertFalse(RemoteDeletionStatus.creatorDeletionPending.isDeleted)
+        XCTAssertFalse(RemoteDeletionStatus.ignoredNotByCreator.isDeleted)
     }
 
-    func testOnlyTwoStatusesTriggerAWipe() {
-        let all: [RemoteDeletionStatus] = [.none, .checkFailed, .deletedByCreator, .deletedLegacy, .ignoredLegacy, .ignoredUnverified]
-        XCTAssertEqual(all.filter(\.isDeleted), [.deletedByCreator, .deletedLegacy])
+    func testIncidentTombstoneIsIgnoredWhileFamilyRecordExists() {
+        // 2026-09-19 事故：第二支手機寫了舊版標記（沒有 dataJSON），刪 family-4EE7QP 失敗、資料記錄完整留存。
+        XCTAssertEqual(classify(.found(marker: nil, writers: [memberID]), .found, pinned: creatorID), .ignoredNotByCreator)
     }
 
-    func testWipeNoticeOnlyNamesTheCreatorForVerifiedMarkers() {
-        // UX 審查：舊版／unverified 標記可能是同 Apple ID 的其他裝置發的，不把事情算到建立者頭上。
-        XCTAssertEqual(RemoteDeletionStatus.deletedByCreator.wipeNotice,
-                       String(localized: "建立這個家庭的家長已刪除整個家庭，這台裝置上的家庭資料也一併清除了。"))
-        XCTAssertEqual(RemoteDeletionStatus.deletedLegacy.wipeNotice,
-                       String(localized: "這個家庭已被刪除，這台裝置上的家庭資料也一併清除了。"))
+    func testOnlyTwoStatusesCountAsDeleted() {
+        XCTAssertEqual(RemoteDeletionStatus.allCases.filter(\.isDeleted), [.deletedByCreator, .deletedUnverified])
+        XCTAssertEqual(Set(RemoteDeletionStatus.allCases.map { "\($0)" }).count, 6)
     }
 
-    // MARK: - 建立者裝置對「不是自己發出的刪除」（審查 DS-5）
+    func testTombstoneWritersAreServerFieldsResolvedToRealNames() {
+        XCTAssertEqual(TombstoneLookup.writers(creator: CKCurrentUserDefaultName, lastModifier: nil, currentUserName: creatorID), [creatorID],
+                       "自己寫的標記 CloudKit 回 __defaultOwner__")
+        XCTAssertEqual(TombstoneLookup.writers(creator: memberID, lastModifier: CKCurrentUserDefaultName, currentUserName: creatorID),
+                       [memberID, creatorID])
+        XCTAssertEqual(TombstoneLookup.writers(creator: CKCurrentUserDefaultName, lastModifier: memberID, currentUserName: nil), [memberID],
+                       "換不了實名的略過")
+        XCTAssertEqual(TombstoneLookup.writers(creator: "", lastModifier: nil, currentUserName: creatorID), [])
+    }
 
-    func testCreatorDeviceAsksInsteadOfWipingForAForeignDeletion() {
-        for status in [RemoteDeletionStatus.deletedByCreator, .deletedLegacy] {
-            XCTAssertEqual(RemoteDeletionReaction.decide(status: status, storedRole: .creator, issuedByThisDevice: false), .askCreator, "\(status)")
-            XCTAssertEqual(RemoteDeletionReaction.decide(status: status, storedRole: .creator, issuedByThisDevice: true), .wipe,
-                           "自己發出的刪除照常清")
-            for role in [FamilyRole?.none, .member] {
-                XCTAssertEqual(RemoteDeletionReaction.decide(status: status, storedRole: role, issuedByThisDevice: false), .wipe)
+    // MARK: - 反應（WP1：沒有任何自動清空）
+
+    func testNoReactionEverWipes() {
+        for status in RemoteDeletionStatus.allCases {
+            for isCreator in [false, true] {
+                let reaction = RemoteDeletionReaction.decide(status: status, currentUserIsPinnedCreator: isCreator)
+                XCTAssertTrue([RemoteDeletionReaction.none, .showDeletedPage, .repairAsCreator].contains(reaction))
+                if !status.isDeleted && status != .ignoredNotByCreator {
+                    XCTAssertEqual(reaction, .none, "\(status)")
+                }
             }
         }
     }
 
-    func testNothingHappensWhenNotDeleted() {
-        for status in [RemoteDeletionStatus.none, .checkFailed, .ignoredLegacy, .ignoredUnverified] {
-            for role in [FamilyRole?.none, .creator, .member] {
-                for own in [false, true] {
-                    XCTAssertEqual(RemoteDeletionReaction.decide(status: status, storedRole: role, issuedByThisDevice: own), .none)
-                }
-            }
+    func testDeletedFamilyShowsThePageUnlessTheCreatorCanRepairAForeignDeletion() {
+        XCTAssertEqual(RemoteDeletionReaction.decide(status: .deletedByCreator, currentUserIsPinnedCreator: false), .showDeletedPage)
+        XCTAssertEqual(RemoteDeletionReaction.decide(status: .deletedByCreator, currentUserIsPinnedCreator: true), .showDeletedPage,
+                       "同一個 Apple ID 的其他裝置刪的：照樣讓使用者選，不自動恢復")
+        XCTAssertEqual(RemoteDeletionReaction.decide(status: .deletedUnverified, currentUserIsPinnedCreator: false), .showDeletedPage)
+        XCTAssertEqual(RemoteDeletionReaction.decide(status: .deletedUnverified, currentUserIsPinnedCreator: true), .repairAsCreator)
+        XCTAssertEqual(RemoteDeletionReaction.decide(status: .ignoredNotByCreator, currentUserIsPinnedCreator: true), .repairAsCreator,
+                       "資料記錄還在也要刪掉非建立者的標記：家裡的 1.13 裝置看到任何標記都會自清")
+        XCTAssertEqual(RemoteDeletionReaction.decide(status: .ignoredNotByCreator, currentUserIsPinnedCreator: false), .none)
+        for isCreator in [false, true] {
+            XCTAssertEqual(RemoteDeletionReaction.decide(status: .creatorDeletionPending, currentUserIsPinnedCreator: isCreator), .none)
         }
     }
 
@@ -470,7 +493,6 @@ final class FamilyMembershipTests: XCTestCase {
             strings.append(SettingsView.deletionFooter(for: role))
             strings.append(SettingsView.travelShareFooter(for: role))
         }
-        strings += [RemoteDeletionStatus.deletedByCreator.wipeNotice, RemoteDeletionStatus.deletedLegacy.wipeNotice]
         for failure in [WholeFamilyDeletionFailure.cloudUnchanged, .cloudUncertain, .familyAlreadyDeleted, .interrupted] {
             strings.append(failure.title)
             strings += failure.options.map(failure.buttonTitle(for:))
@@ -484,14 +506,10 @@ final class FamilyMembershipTests: XCTestCase {
         let keys = [
             "無法刪除雲端上的家庭資料（%@），雲端上的家庭目前沒有任何變動。你可以重試、取消刪除，或只清除這台裝置：雲端上的家庭資料會保留、其他家人照常使用，而且清除後就無法再從這台刪除整個家庭。",
             "刪除雲端上的家庭資料時連線中斷（%@），目前無法確認雲端的狀態。請連上網路後重試；如果不想刪除了，也可以取消刪除，App 會先確認雲端狀態再把家庭恢復原狀。",
-            "雲端上的家庭已經刪除，其他家人的裝置也會自動清除；但還有部分雲端資料沒清完（%@）。你可以重試，或先刪除這台裝置的資料，沒刪完的旅行照片會在之後自動再試。",
+            "雲端上的家庭已經刪除，其他家長的裝置會收到通知；但還有部分雲端資料沒清完（%@）。你可以重試，或先刪除這台裝置的資料，沒刪完的旅行照片會在之後自動再試。",
             "點點任務在刪除整個家庭的途中被關閉了。你可以繼續刪除；如果不想刪除了，也可以取消刪除，App 會先確認雲端狀態再把家庭恢復原狀。",
-            "家庭的雲端資料已被刪除",
-            "保留並使用新代碼",
-            "清除這台的資料",
-            "刪除不是從這台建立家庭的裝置發出的（可能是使用同一個 Apple ID 的其他裝置，或舊版點點任務）。這台的資料還在：可以保留並改用新的家庭代碼（其他家人需要用新代碼重新加入），或一起清除這台的資料。",
-            "雲端上的家庭資料、這台裝置的資料，以及其他家長與孩子裝置上的這個家庭（包含孩子的日記錄音、照片與旅行照片），都會被清除，而且無法復原。建議先到「日記備份」匯出。",
-            "如果共享的旅行照片存在另一位家長的 iCloud，會在那台裝置下次開啟點點任務時刪除。",
+            "雲端上的家庭資料與這台裝置的資料（包含孩子的日記錄音、照片與旅行照片）都會被清除，而且無法復原；使用同一個 Apple ID 的其他裝置也會一起清除。建議先到「日記備份」匯出。",
+            "其他家長的裝置會看到「這個家庭已被刪除」，由他們決定保留或清除那台裝置上的資料；存在另一位家長 iCloud 的共享旅行照片，也由對方自行處理。",
             "請輸入下面的家庭代碼確認：",
             "關閉方式：從螢幕底部往上滑並稍微停住，打開 App 切換畫面，再把點點任務往上滑掉。有主畫面按鈕的機型：連按兩下主畫面按鈕，再把點點任務往上滑掉。",
             "離開家庭時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這台會再同步這個 Apple ID 在 iCloud 上的資料（可能包含原本家庭的資料），這台之後建立的家庭也會同步到使用同一個 Apple ID 的其他裝置。",
@@ -693,8 +711,9 @@ final class FamilyMembershipTests: XCTestCase {
         XCTAssertFalse(settings.contains("找不到代碼「"), "SettingsView 不再有自己的「找不到」文案")
         XCTAssertTrue(onboarding.contains("FamilyRoleStore.set(.creator)"), "建立新家庭設 creator")
         XCTAssertTrue(onboarding.contains("FamilyRoleStore.set(.member)"), "onboarding 加入設 member")
-        XCTAssertEqual(settings.components(separatedBy: "FamilyRoleStore.set(.member)").count - 1, 1,
-                       "設定頁只有加入路徑寫 member；刪除被拒（notPermitted）不寫回（審查 DS-8）")
+        XCTAssertEqual(settings.components(separatedBy: "FamilyRoleStore.set(.member)").count - 1, 0,
+                       "WP1：設定頁的加入只剩「輸入原本的家庭代碼」（回到原本的家庭，角色清成 unknown）；"
+                       + "刪除被拒（notPermitted）也不寫回（審查 DS-8）")
     }
 
     func testOnboardingCreateDropsTheStaleFamilyCodeFirst() throws {
@@ -715,14 +734,16 @@ final class FamilyMembershipTests: XCTestCase {
         let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
         XCTAssertFalse(app.contains("isRemotelyDeleted("))
         XCTAssertFalse(sync.contains("isRemotelyDeleted(code"))
-        XCTAssertEqual(app.components(separatedBy: "remoteDeletionCheck(code: code)").count - 1, 2, "冷啟動＋回前景")
-        XCTAssertEqual(app.components(separatedBy: "handleRemoteDeletion(check, code: code)").count - 1, 2)
-        XCTAssertTrue(app.contains("RemoteDeletionReaction.decide("), "建立者對別台的刪除先問（審查 DS-5）")
-        XCTAssertEqual(sync.components(separatedBy: "remoteDeletionStatus(code: code).isDeleted").count - 1, 1, "加入家庭")
-        XCTAssertTrue(sync.contains("let deletionStatus = await remoteDeletionStatus(code: code)\n        if deletionStatus.isDeleted { return false }"),
+        XCTAssertEqual(app.components(separatedBy: "remoteDeletionCheck(code: code)").count - 1, 3,
+                       "冷啟動＋回前景＋建立者修復時發現其實是建立者的刪除")
+        XCTAssertEqual(app.components(separatedBy: "handleRemoteDeletion(check, code: code)").count - 1, 3)
+        XCTAssertTrue(app.contains("RemoteDeletionReaction.decide("))
+        XCTAssertTrue(sync.contains("if await performRemoteDeletionCheck(code: code).status.isDeleted {\n            throw SyncError.familyDeleted"),
+                      "加入家庭")
+        XCTAssertTrue(sync.contains("let deletionStatus = await remoteDeletionStatus(code: code)\n            if deletionStatus.isDeleted { return false }"),
                       "同步閘門")
-        XCTAssertTrue(sync.contains("guard deletionStatus == .none else { return false }"),
-                      "有標記時資料記錄不見不能建新記錄（不讓家庭以這台的 Apple ID 復活）")
+        XCTAssertTrue(sync.contains("guard await mayCreateFamilyRecord(code: code, mode: mode) else {"),
+                      "資料記錄不見時先確認才建新記錄（不讓家庭以這台的 Apple ID 復活）")
     }
 
     func testMarkerIsOnlyWrittenAfterThePermissionPreCheck() throws {
@@ -730,11 +751,14 @@ final class FamilyMembershipTests: XCTestCase {
         let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
         let fn = try XCTUnwrap(sync.range(of: "func markRemoteAsDeleted("))
         let rest = sync[fn.upperBound...]
-        let preCheck = try XCTUnwrap(rest.range(of: "await familyRecordOwnership(dataID)"))
+        let preCheck = try XCTUnwrap(rest.range(of: "FamilyDeletionPolicy.cloudPermission("))
         let save = try XCTUnwrap(rest.range(of: "try await saveOverwriting(tombstone)"))
         XCTAssertLessThan(preCheck.lowerBound, save.lowerBound)
-        let notPermitted = try XCTUnwrap(rest.range(of: "case .found(.differentFromCreator):\n            return .notPermitted"))
+        let notPermitted = try XCTUnwrap(rest.range(of: "case .notPermitted:\n            return .notPermitted"))
         XCTAssertLessThan(notPermitted.lowerBound, save.lowerBound)
+        let pinned = try XCTUnwrap(rest.range(of: "pinnedCreator: FamilyCreatorPin.pinned(code: code)"),
+                                   "WP1：以釘住的建立者為準，不再看當下記錄的建立者")
+        XCTAssertLessThan(pinned.lowerBound, save.lowerBound)
         XCTAssertTrue(sync.contains("rollbackTombstone(tombstoneID, wroteTombstone: wroteTombstone, dataID: dataID)"),
                       "刪資料記錄失敗先確認記錄還在再撤標記")
     }
@@ -788,8 +812,7 @@ final class FamilyMembershipTests: XCTestCase {
         let cloud = try body(of: "runCloudDeletionThenLocal", in: settings)
         XCTAssertTrue(cloud.contains("WholeFamilyDeletionJournal.pending()"), "代碼與發出者從紀錄讀，不靠 @State")
         let onAppear = try body(of: "handleOnAppear", in: settings)
-        XCTAssertTrue(onAppear.contains("if familyCode.isEmpty && !isDeletingAll && pendingDeletion == nil {"),
-                      "刪除進行中不產生新代碼")
+        XCTAssertFalse(onAppear.contains("generateFamilyCode"), "WP1：設定頁不再自動產生家庭代碼（刪除進行中也不會）")
         XCTAssertTrue(onAppear.contains("wholeFamilyDeletionFailure = .interrupted"), "開設定頁時接回沒做完的刪除")
         let join = try body(of: "performJoin", in: settings)
         XCTAssertTrue(join.contains("WholeFamilyDeletionJournal.pending() != nil"), "刪除沒做完前不能加入別的家庭")

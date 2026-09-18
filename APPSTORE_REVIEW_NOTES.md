@@ -61,7 +61,7 @@
 - **同意閘門**：首次說明卡按「開始共享」之前，引擎不做任何雲端動作（`TravelShareSettings.hasConfirmedIntro`，含手動「重新同步」）。說明卡文案：旅行回憶存在建立共享那位家長的 iCloud、只與輸入相同家庭代碼的家長共享、「我們不會存取你的照片」，本機已有照片時另列「首次啟用會上傳 N 張照片（約 X MB）」。
 - **開關位置**：設定 →「iCloud 同步」區（**iCloud Sync**）→「旅行回憶家庭共享」（**Share Travel Memories with Family**）、「使用行動網路下載照片」（**Download Photos over Cellular**，預設關）、「共享狀態」（**Sharing Status** → 詳情頁「旅行回憶共享」／**Travel Sharing**：角色、參與者、「重新同步」**Sync Now**、建立者可移除參與者）。
 - **沒登入 iCloud／模擬器／截圖模式**：`TravelShareEnvironment.canUseCloudKit` 為 false，共享維持停用、不碰雲端，旅行回憶照常本機使用。
-- **兩台測試步驟**：A 機進一次設定（產生 10 碼家庭代碼，「家長帳號共享」**Family Sharing** →「家庭代碼」**Family Code**）→ B 機（另一個 Apple ID）用「加入現有家庭」或設定 →「加入其他家庭代碼」（**Join with a Family Code**）輸入代碼、設定自己的 PIN → 兩台都進旅行回憶按「開始共享」。先完成的一台成為建立者（「我是建立者」／**I created the share**），另一台透過家庭快照裡的分享連結自動 `accept`，不需要點連結（「已加入」／**Joined**）。B 若顯示「等待另一位家長開啟 App 完成共享」，在 A 開一次 App 即可。
+- **兩台測試步驟**：A 機建立家庭時就產生 10 碼家庭代碼（設定 →「家長帳號共享」**Family Sharing** →「家庭代碼」**Family Code**）→ B 機（另一個 Apple ID）在首次開啟的「加入現有家庭」輸入代碼（已經有家庭的裝置要先離開目前的家庭，才能加入別的家庭）、設定自己的 PIN → 兩台都進旅行回憶按「開始共享」。先完成的一台成為建立者（「我是建立者」／**I created the share**），另一台透過家庭快照裡的分享連結自動 `accept`，不需要點連結（「已加入」／**Joined**）。B 若顯示「等待另一位家長開啟 App 完成共享」，在 A 開一次 App 即可。
 - **資料路徑**：第二個 iCloud 容器 `iCloud.com.austinweng.KidHabitTracker.travel`，建立者私有庫的 zone `TravelShare-<家庭代碼>` 以 zone-wide `CKShare`（`publicPermission = .readWrite`）共享；另一位家長從 shared database 讀寫。**資料存在建立共享那位家長的 iCloud**（佔他的空間，空間不足有專用提示）。旅行名稱、筆記、一句話回憶、第一次、地名、行政區、經緯度、拍攝時間走 CloudKit `encryptedValues`。公開庫的家庭快照只多存分享連結與選舉欄位（`travelShareURL` 等 4 個 optional 欄位），不含旅行內容。
 - **開發者不經手、不存取**：沒有自有伺服器，旅行資料只在家庭成員自己的 iCloud 之間傳遞；對外文案一律用「我們不會存取」。
 - **網路**：照片上傳與下載批次預設只走 Wi-Fi（`allowsCellular` 預設 false；關閉時等 Wi-Fi，狀態列顯示「等待 Wi-Fi 再繼續傳照片」）。文字記錄不受限。
@@ -107,8 +107,8 @@ Info.plist 只有兩個 usage description：
 
 **1.16 起依裝置角色分開兩個動作**（FAMILY_DELETE_1.16_SPEC；審核機乾淨安裝後「建立新家庭」＝建立者，看到的是第一種）：
 
-「設定 →『關於與隱私』（**About & Privacy**）→『刪除整個家庭』（**Delete Entire Family**）」——只有建立家庭的裝置有這個入口。需再輸入家長 PIN，再輸入家庭代碼確認（文案說明其他家長與孩子的裝置也會被清空、無法復原）。依序：
-- 寫 `family-<code>-tombstone`（dataJSON 帶 v2 標記：issuer＝creator）→ 刪除 public DB 的 `family-<code>`；刪除失敗就回滾標記。成功後同一代碼的其他裝置下次啟動或回前景時自動清除本機並提示「家庭已被刪除」
+「設定 →『關於與隱私』（**About & Privacy**）→『刪除整個家庭』（**Delete Entire Family**）」——只有建立家庭的裝置有這個入口。需再輸入家長 PIN，再輸入家庭代碼確認（文案說明雲端與這台裝置的資料會清除、無法復原；其他家長的裝置會看到「這個家庭已被刪除」，由各自決定）。依序：
+- 寫 `family-<code>-tombstone`（dataJSON 帶 v2 標記：issuer＝creator）→ 刪除 public DB 的 `family-<code>`；刪除失敗就回滾標記。成功後同一代碼的其他裝置下次啟動或回前景時顯示「這個家庭已被刪除」頁（**This Family Was Deleted**；App 不自動清除，可匯出備份、保留資料並離開，或清除這台裝置）
 - 公開庫刪除成功後，清除主容器 private database 的 SwiftData 鏡射 zone（照片、PIN 雜湊不殘留雲端）
 - 若本機是旅行共享的建立者，刪除整個 `TravelShare-<code>` 共享 zone（zoneNotFound 視為成功；失敗會阻止本機刪除並提示）；參與者只清本機 state
 - 清空本機 SwiftData（含獨立的 Travel store）、日記／旅行縮圖與地圖快照快取、本機家庭代碼、通知排程、PIN 冷卻狀態，回到 onboarding
@@ -208,7 +208,7 @@ TRAVEL MEMORIES (1.15) - one device, one Apple ID
 
 SHARING TRAVEL MEMORIES (1.16) - optional
 - Needs two devices with two different Apple IDs; on one device everything above works fully. Nothing is uploaded before "Start sharing". Switch: Settings > iCloud Sync > "Share Travel Memories with Family". Without iCloud sign-in, sharing stays off.
-- Test: Device A opens Settings once (creates the Family Code under "Family Sharing"). Device B (other Apple ID): "Join a Family" with that code, set its own PIN. On both: Travel Memories > "Start sharing". The first becomes the share creator; the other joins automatically, no link to tap. Status: Settings > iCloud Sync > "Sharing Status".
+- Test: Device A's Family Code is under Settings > "Family Sharing". Device B (other Apple ID): "Join a Family" with that code, set its own PIN. On both: Travel Memories > "Start sharing". The first becomes the share creator; the other joins automatically, no link to tap. Status: Settings > iCloud Sync > "Sharing Status".
 - Storage: a CKShare-shared CloudKit zone in a second container, iCloud.com.austinweng.KidHabitTracker.travel, in the iCloud of the parent who started the share. Text and coordinates use CloudKit encrypted values. Photos move over Wi-Fi only unless "Download Photos over Cellular" is on. We never access this data; it moves only between the family's own iCloud accounts, so no new data types.
 
 VOICE DIARY (1.11)

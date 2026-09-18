@@ -20,6 +20,17 @@ import CloudKit
 // 刪檔），不論 Apple ID 關係：私有庫鏡射是「同一個 Apple ID 的所有裝置」共用，就算這台
 // 和建立者不同 Apple ID，在這次 process 裡刪資料也會傳到**這位家長自己的**其他裝置
 // （例如用同一個 Apple ID 的孩子 iPad，日記只存在那裡）。
+//
+// WP1（家庭生命週期與遠端刪除，spec §十四）——公開庫 FamilySync 的 `_icloud` 可能是 Write
+// （任何 Apple ID 都能改寫或刪除 family-<code> 與標記）也可能是 Create（只能建、不能動
+// 別人的記錄），這裡的判斷兩種權限下都要安全：
+//
+//   * 不再有任何無聲的自動清空：偵測到遠端刪除 → 擋住畫面的「這個家庭已被刪除」頁
+//     （FamilyDeletedNotice），由使用者選匯出備份／保留並離開／清除這台（重新開啟刪檔）。
+//   * 「誰是建立者」以**釘住的 Apple ID**（FamilyCreatorPin）為準，不看當下記錄的建立者、
+//     也不靠 permissionFailure——_icloud＝Write 時記錄可以被任何人刪掉重建，權限錯誤也不會再出現。
+//   * 建立者的 Apple ID 遇到不是建立者寫的標記：刪掉標記、資料記錄不在就用本機資料重建
+//     （Write 下成功）；刪不掉（Create）就只在這台忽略並提示。
 
 // MARK: - 角色
 
@@ -60,13 +71,14 @@ enum FamilyRoleStore {
 
 // MARK: - Apple ID 關係
 
-/// 這台裝置目前登入的 iCloud 帳號，和 `family-<code>` 資料記錄的建立者是不是同一個
-/// Apple ID。公開庫權限是 _creator＝Write，所以只有建立者的 Apple ID 能改寫或刪除那筆
-/// 記錄；同一個 Apple ID 的裝置也共用同一個私有庫鏡射。
+/// 這台裝置目前登入的 iCloud 帳號，和這個家庭的建立者是不是同一個 Apple ID。
+/// WP1 起比對的是**釘住的建立者**（FamilyCreatorPin），不是當下 `family-<code>` 記錄的
+/// 建立者：_icloud＝Write 時記錄可以被任何人刪掉再由自己的同步重建，建立者就換人了。
+/// 同一個 Apple ID 的裝置也共用同一個私有庫鏡射。
 enum AppleIDRelation: Sendable, Equatable {
     case sameAsCreator
     case differentFromCreator
-    /// 拿不到（未登入、離線、記錄不存在、欄位缺）。
+    /// 拿不到（未登入、離線、沒有釘住的建立者、欄位缺）。
     case unknown
 
     /// `recordCreatorName`：`CKRecord.creatorUserRecordID?.recordName`。自己建立的記錄
@@ -77,6 +89,55 @@ enum AppleIDRelation: Sendable, Equatable {
         if creator == CKCurrentUserDefaultName { return .sameAsCreator }
         guard let me = currentUserName, !me.isEmpty else { return .unknown }
         return creator == me ? .sameAsCreator : .differentFromCreator
+    }
+
+    /// WP1：以釘住的建立者（實名）比對。任何一邊拿不到 → unknown。
+    static func classify(pinnedCreator: String?, currentUserName: String?) -> AppleIDRelation {
+        guard let pinned = pinnedCreator, !pinned.isEmpty,
+              let me = currentUserName, !me.isEmpty else { return .unknown }
+        return pinned == me ? .sameAsCreator : .differentFromCreator
+    }
+
+    /// 伺服器回的 user record 名稱換成實名：`__defaultOwner__`（＝目前登入的帳號）換成
+    /// `currentUserName`；空字串或換不了 → nil。
+    static func resolvedName(_ raw: String?, currentUserName: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        if raw == CKCurrentUserDefaultName {
+            guard let me = currentUserName, !me.isEmpty else { return nil }
+            return me
+        }
+        return raw
+    }
+}
+
+// MARK: - 釘住的家庭建立者（WP1）
+
+/// 每個家庭代碼的建立者 Apple ID（`family-<code>` 的 creatorUserRecordID 實名），存在
+/// UserDefaults `familyCreator.<code>`。建立家庭第一次上傳成功、加入家庭、以及之後每次
+/// 成功讀到 `family-<code>` 時，**還沒釘才寫**，之後不再改：公開庫權限是 _icloud＝Write
+/// 時，任何人都能刪掉資料記錄再由自己的同步重建，「當下記錄的建立者」會換人；只有釘住的
+/// 值能用來判斷刪除標記是不是建立者發出的、這台能不能刪除整個家庭。
+enum FamilyCreatorPin {
+    static let keyPrefix = "familyCreator."
+
+    static func key(for code: String) -> String {
+        keyPrefix + FamilyDeletionPolicy.normalizedCode(code)
+    }
+
+    static func pinned(code: String, in defaults: UserDefaults = .standard) -> String? {
+        guard !FamilyDeletionPolicy.normalizedCode(code).isEmpty else { return nil }
+        guard let name = defaults.string(forKey: key(for: code)), !name.isEmpty else { return nil }
+        return name
+    }
+
+    /// 還沒釘才寫；空代碼、空名稱、`__defaultOwner__`（不是實名）一律不收。回傳釘住的值。
+    @discardableResult
+    static func pinIfAbsent(_ name: String?, code: String, in defaults: UserDefaults = .standard) -> String? {
+        if let existing = pinned(code: code, in: defaults) { return existing }
+        guard !FamilyDeletionPolicy.normalizedCode(code).isEmpty,
+              let name, !name.isEmpty, name != CKCurrentUserDefaultName else { return nil }
+        defaults.set(name, forKey: key(for: code))
+        return name
     }
 }
 
@@ -93,7 +154,7 @@ enum FamilyRolePolicy {
     /// 舊版升上來沒有標記的裝置怎麼推：只採「確定不是建立者」的證據，推不出就 unknown。
     ///   1. 有標記 → 照標記。
     ///   2. `needsPINSetupAfterJoin` 還在 → 這台走過加入流程、還沒設 PIN → member（寫回）。
-    ///   3. 雲端資料記錄的建立者是別的 Apple ID → 目前登入的帳號刪不了這個家庭 → member，
+    ///   3. 釘住的建立者（FamilyCreatorPin）是別的 Apple ID → 目前登入的帳號刪不了這個家庭 → member，
     ///      但**只在這次畫面有效、不寫回**：Apple ID 會變（登出換帳號），寫回後切回原本的
     ///      帳號就永遠失去刪除入口。
     ///   4. 其他（含同 Apple ID）→ unknown。同 Apple ID 分不出哪台建立，事故正是這種。
@@ -131,7 +192,12 @@ struct FamilyDeletionOptions: Equatable, Sendable {
     let primary: FamilyDeletionAction
     let secondary: FamilyDeletionAction?
 
-    static func forRole(_ role: EffectiveFamilyRole) -> FamilyDeletionOptions {
+    /// `hasFamilyCode` false（WP1：家庭代碼遺失、或保留資料離開了家庭）：這台沒有連上任何
+    /// 雲端家庭，只剩清除這台（刪除整個家庭要輸入代碼確認，沒有代碼也確認不了）。
+    static func forRole(_ role: EffectiveFamilyRole, hasFamilyCode: Bool = true) -> FamilyDeletionOptions {
+        guard hasFamilyCode else {
+            return FamilyDeletionOptions(primary: .leaveAndClearThisDevice, secondary: nil)
+        }
         switch role {
         case .creator:
             return FamilyDeletionOptions(primary: .deleteWholeFamily, secondary: .clearThisDevice)
@@ -159,6 +225,25 @@ enum FamilyDeletionPolicy {
 
     static func normalizedCode(_ code: String) -> String {
         code.uppercased().filter { !$0.isWhitespace }
+    }
+
+    /// 「刪除整個家庭」寫任何雲端記錄之前的權限預檢（WP1：以釘住的建立者為準，不再靠
+    /// permissionFailure——_icloud＝Write 時別的 Apple ID 也刪得掉資料記錄，錯誤不會出現）。
+    enum CloudPermission: Equatable, Sendable {
+        case allowed
+        /// 這台的 Apple ID 不是釘住的建立者：什麼都不寫。
+        case notPermitted
+        /// 資料記錄還在卻沒有釘住的建立者可比對（或拿不到這台的帳號）：什麼都不寫。
+        case unverifiable
+    }
+
+    static func cloudPermission(pinnedCreator: String?, currentUserName: String?, familyRecordExists: Bool) -> CloudPermission {
+        guard let me = currentUserName, !me.isEmpty else { return .unverifiable }
+        guard let pinned = pinnedCreator, !pinned.isEmpty else {
+            // 沒有釘住的建立者、資料記錄也不在（例如從沒上傳過）：沒有家庭資料可保護，照常繼續。
+            return familyRecordExists ? .unverifiable : .allowed
+        }
+        return pinned == me ? .allowed : .notPermitted
     }
 
     /// 刪除整個家庭時寫進標記的發出者；member 沒有這個動作（nil）。
@@ -245,15 +330,24 @@ struct FamilyDeletionMarker: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - 標記驗證（R5）
+// MARK: - 標記驗證（R5 → WP1）
 
 /// `family-<code>-tombstone` 查詢結果。
 enum TombstoneLookup: Equatable, Sendable {
     case missing
     /// 網路／CloudKit 錯誤（不是 unknownItem）。
     case failed
-    /// `marker` nil＝舊版標記（沒有 dataJSON）或看不懂的內容。
-    case found(marker: FamilyDeletionMarker?)
+    /// `writers`：標記記錄由伺服器填的 creatorUserRecordID 與 lastModifiedUserRecordID（實名，
+    /// 見 `writers(creator:lastModifier:currentUserName:)`）——客戶端偽造不了，WP1 用它判斷
+    /// 標記是不是建立者發出的。`marker`：dataJSON 的 v2 內容（舊版 nil），只剩診斷用途：
+    /// _icloud＝Write 時任何人都能改寫 dataJSON，issuer 不能當身分證據。
+    case found(marker: FamilyDeletionMarker?, writers: Set<String>)
+
+    /// 寫過（建立或改寫）這筆標記的 Apple ID。`__defaultOwner__` 換成目前登入的帳號，
+    /// 換不了或欄位缺的略過。
+    static func writers(creator: String?, lastModifier: String?, currentUserName: String?) -> Set<String> {
+        Set([creator, lastModifier].compactMap { AppleIDRelation.resolvedName($0, currentUserName: currentUserName) })
+    }
 }
 
 /// `family-<code>` 資料記錄查詢結果（只在有標記時才查）。
@@ -265,77 +359,85 @@ enum FamilyRecordLookup: Equatable, Sendable {
 
 /// 取代 1.13 的 `isRemotelyDeleted -> Bool`：帶原因，啟動／回前景／加入家庭／同步四處共用。
 ///
-/// **只有資料記錄已經不在，才算家庭被刪除**（不論標記是哪一版）。R4 保證「刪除整個家庭」
-/// 成功時一定刪掉資料記錄；標記在、資料記錄也在，只可能是刪除進行中、途中被打斷、或
-/// 回滾失敗——這時採信標記會讓其他裝置自清，建立者卻重試不了（公開記錄變成孤兒）。
+/// WP1：**標記是不是建立者發出的，只看釘住的建立者 Apple ID 有沒有寫過它**（伺服器欄位），
+/// 不看 dataJSON 的 issuer、也不再用「資料記錄刪得掉＝建立者」推論——_icloud＝Write 時任何
+/// 成員都刪得掉資料記錄。任何「已刪除」都只會擋住畫面讓使用者選擇，不會自動清空。
 enum RemoteDeletionStatus: Equatable, Sendable {
     /// 沒有刪除標記。
     case none
-    /// 查詢失敗（離線等）——沿用 fail-safe：當作未刪除，絕不因網路抖動清資料。
+    /// 查詢失敗（離線等）——沿用 fail-safe：當作未刪除。
     case checkFailed
-    /// v2 且 issuer=creator，資料記錄已經不在。
+    /// 釘住的建立者 Apple ID 寫過標記，資料記錄已經不在。
     case deletedByCreator
-    /// 沒有可驗證的 creator 發出者（舊版標記或 unverified），但資料記錄已經不在——
-    /// 只有建立者的 Apple ID 刪得掉它，所以視為家庭已刪除。
-    case deletedLegacy
-    /// 舊版標記、資料記錄還在 → 忽略（事故那筆就是這種）。
-    case ignoredLegacy
-    /// v2 標記、資料記錄還在 → 忽略（刪除進行中／被打斷／回滾失敗，建立者可以重試或撤回）。
-    case ignoredUnverified
+    /// 資料記錄已經不在，標記卻不是釘住的建立者寫的（或這台沒有釘住的建立者可比對）——
+    /// 不能說是建立者刪的。
+    case deletedUnverified
+    /// 建立者寫的標記、資料記錄還在：刪除進行中／被打斷／回滾失敗 → 忽略（建立者可以重試或撤回）。
+    case creatorDeletionPending
+    /// 不是建立者寫的標記、資料記錄還在（事故那筆就是這種）→ 忽略；建立者的 Apple ID 會試著刪掉它。
+    case ignoredNotByCreator
 
+    static let allCases: [RemoteDeletionStatus] = [
+        .none, .checkFailed, .deletedByCreator, .deletedUnverified, .creatorDeletionPending, .ignoredNotByCreator,
+    ]
+
+    /// 家庭在雲端已經不在（資料記錄沒了、而且有標記）。只用來擋同步與顯示「已被刪除」頁。
     var isDeleted: Bool {
-        self == .deletedByCreator || self == .deletedLegacy
+        self == .deletedByCreator || self == .deletedUnverified
     }
 
-    /// 決策矩陣（spec §R5 表格）。`familyRecord` nil＝沒查（沒有標記時不用查）。
-    static func classify(tombstone: TombstoneLookup, familyRecord: FamilyRecordLookup?) -> RemoteDeletionStatus {
+    /// 決策矩陣（spec §十四）。`familyRecord` nil＝沒查（沒有標記時不用查）。
+    static func classify(tombstone: TombstoneLookup, familyRecord: FamilyRecordLookup?, pinnedCreator: String?) -> RemoteDeletionStatus {
         switch tombstone {
         case .missing:
             return .none
         case .failed:
             return .checkFailed
-        case .found(let marker):
+        case .found(_, let writers):
+            let byCreator = pinnedCreator.map { !$0.isEmpty && writers.contains($0) } ?? false
             switch familyRecord {
             case .none, .failed?:
                 return .checkFailed
             case .missing?:
-                return marker?.isCreatorIssued == true ? .deletedByCreator : .deletedLegacy
+                return byCreator ? .deletedByCreator : .deletedUnverified
             case .found?:
-                return marker == nil ? .ignoredLegacy : .ignoredUnverified
+                return byCreator ? .creatorDeletionPending : .ignoredNotByCreator
             }
         }
     }
-
-    /// 這台因家庭被刪除而清完本機後的提示。只有 v2 creator 標記才說是「建立家庭的家長」
-    /// 刪的；舊版／unverified 標記可能是同 Apple ID 的其他裝置發出的，不把事情算到誰頭上。
-    var wipeNotice: String {
-        self == .deletedByCreator
-            ? String(localized: "建立這個家庭的家長已刪除整個家庭，這台裝置上的家庭資料也一併清除了。")
-            : String(localized: "這個家庭已被刪除，這台裝置上的家庭資料也一併清除了。")
-    }
 }
 
-/// `remoteDeletionCheck` 的結果：狀態，加上標記是不是這台自己發出的（deviceId 相同）。
+/// `remoteDeletionCheck` 的結果：狀態，加上這台目前登入的 Apple ID 是不是釘住的建立者。
 struct RemoteDeletionCheck: Equatable, Sendable {
     let status: RemoteDeletionStatus
-    let issuedByThisDevice: Bool
+    let currentUserIsPinnedCreator: Bool
 
-    static let notDeleted = RemoteDeletionCheck(status: .none, issuedByThisDevice: false)
+    static let notDeleted = RemoteDeletionCheck(status: .none, currentUserIsPinnedCreator: false)
+    /// 沒有查（「啟用 iCloud 同步」關掉、未登入 iCloud）：當成查不到，不會拿掉「已被刪除」頁。
+    static let notChecked = RemoteDeletionCheck(status: .checkFailed, currentUserIsPinnedCreator: false)
 }
 
-/// 冷啟動／回前景看到刪除狀態後，這台要怎麼做。
+/// 冷啟動／回前景看到刪除狀態後，這台要怎麼做。**沒有「清本機」這個選項**（WP1）。
 enum RemoteDeletionReaction: Equatable, Sendable {
     case none
-    /// 清本機並提示。
-    case wipe
-    /// 這台是建立家庭的裝置，刪除卻不是這台發出的（例如同 Apple ID 的 1.13 成員、或
-    /// unknown 角色的裝置走了次要入口）：不自動清，讓使用者選「保留並改用新代碼」或「清除」。
-    case askCreator
+    /// 擋住畫面的「這個家庭已被刪除」頁（不清任何資料，由使用者選擇）。
+    case showDeletedPage
+    /// 這台的 Apple ID＝釘住的建立者、標記卻不是建立者寫的：刪掉標記（保護家裡的舊版裝置，
+    /// 它們看到任何標記都會自清），資料記錄不在就用本機資料重建。刪不掉（_icloud＝Create）
+    /// 就只在這台忽略並提示。
+    case repairAsCreator
 
-    static func decide(status: RemoteDeletionStatus, storedRole: FamilyRole?, issuedByThisDevice: Bool) -> RemoteDeletionReaction {
-        guard status.isDeleted else { return .none }
-        if storedRole == .creator && !issuedByThisDevice { return .askCreator }
-        return .wipe
+    static func decide(status: RemoteDeletionStatus, currentUserIsPinnedCreator: Bool) -> RemoteDeletionReaction {
+        switch status {
+        case .deletedByCreator:
+            return .showDeletedPage
+        case .deletedUnverified:
+            return currentUserIsPinnedCreator ? .repairAsCreator : .showDeletedPage
+        case .ignoredNotByCreator:
+            return currentUserIsPinnedCreator ? .repairAsCreator : .none
+        case .none, .checkFailed, .creatorDeletionPending:
+            return .none
+        }
     }
 }
 
@@ -420,7 +522,7 @@ enum WholeFamilyDeletionFailure: Equatable, Sendable {
         case .cloudUncertain:
             return String(localized: "刪除雲端上的家庭資料時連線中斷（\(detail)），目前無法確認雲端的狀態。請連上網路後重試；如果不想刪除了，也可以取消刪除，App 會先確認雲端狀態再把家庭恢復原狀。")
         case .familyAlreadyDeleted:
-            return String(localized: "雲端上的家庭已經刪除，其他家人的裝置也會自動清除；但還有部分雲端資料沒清完（\(detail)）。你可以重試，或先刪除這台裝置的資料，沒刪完的旅行照片會在之後自動再試。")
+            return String(localized: "雲端上的家庭已經刪除，其他家長的裝置會收到通知；但還有部分雲端資料沒清完（\(detail)）。你可以重試，或先刪除這台裝置的資料，沒刪完的旅行照片會在之後自動再試。")
         case .interrupted:
             return String(localized: "點點任務在刪除整個家庭的途中被關閉了。你可以繼續刪除；如果不想刪除了，也可以取消刪除，App 會先確認雲端狀態再把家庭恢復原狀。")
         }
@@ -515,7 +617,8 @@ enum FamilyJoinFailure: Equatable, Sendable {
     var message: String {
         switch self {
         case .familyDeleted:
-            return String(localized: "這個家庭已被建立者刪除。可以建立新的家庭，或請家人提供新的家庭代碼。")
+            // WP1：加入時沒有釘住的建立者可比對，分不出是誰刪的——中性描述。
+            return String(localized: "這個家庭已被刪除。可以建立新的家庭，或請家人提供新的家庭代碼。")
         case .notFound:
             return String(localized: "找不到此家庭代碼，請確認代碼是否正確")
         case .connection:
@@ -577,4 +680,169 @@ struct DeviceClearPlan: Equatable, Sendable, Identifiable {
     }
 
     var message: String { paragraphs.joined(separator: "\n\n") }
+}
+
+// MARK: - 「這個家庭已被刪除」頁（WP1 item 1）
+
+/// 偵測到遠端刪除後擋住畫面的那一頁的狀態，存在 UserDefaults `familyDeletedNotice`：
+/// 冷啟動離線時仍擋著；這段期間家庭快照同步與旅行引擎一律停手（FamilySyncGate）。
+/// 回前景重新查到家庭又回來了（建立者恢復、標記撤回）就自動拿掉。
+struct FamilyDeletedNotice: Codable, Equatable, Sendable {
+    static let key = "familyDeletedNotice"
+
+    enum Source: String, Codable, Sendable, CaseIterable {
+        /// 釘住的建立者（另一個 Apple ID）寫的標記——已驗證是建立家庭的家長刪的。
+        case creator
+        /// 這台的 Apple ID 就是建立者，刪除由同一個 Apple ID 的其他裝置發出。
+        case sameAppleID
+        /// 無法確認是誰刪的（不是建立者寫的標記、或這台沒有釘住的建立者可比對）。
+        case unverified
+    }
+
+    let code: String
+    let source: Source
+
+    static func source(for status: RemoteDeletionStatus, currentUserIsPinnedCreator: Bool) -> Source? {
+        switch status {
+        case .deletedByCreator: return currentUserIsPinnedCreator ? .sameAppleID : .creator
+        case .deletedUnverified: return .unverified
+        default: return nil
+        }
+    }
+
+    static func decode(_ data: Data?) -> FamilyDeletedNotice? {
+        guard let data, !data.isEmpty else { return nil }
+        return try? JSONDecoder().decode(FamilyDeletedNotice.self, from: data)
+    }
+
+    static func pending(in defaults: UserDefaults = .standard) -> FamilyDeletedNotice? {
+        decode(defaults.data(forKey: key))
+    }
+
+    /// 這個代碼現在是不是停在「已被刪除」頁。
+    static func isBlocking(code: String, in defaults: UserDefaults = .standard) -> Bool {
+        guard !code.isEmpty, let notice = pending(in: defaults) else { return false }
+        return notice.code == code
+    }
+
+    func save(in defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: Self.key)
+        }
+    }
+
+    static func clear(in defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
+    }
+
+    var title: String { String(localized: "這個家庭已被刪除") }
+
+    /// 只有 `.creator`（已驗證）才說是建立家庭的家長刪的；其他中性描述、不把事情算到誰頭上。
+    var paragraphs: [String] {
+        let cause: String
+        switch source {
+        case .creator:
+            cause = String(localized: "建立這個家庭的家長已刪除整個家庭，雲端上已經沒有這個家庭的資料。")
+        case .sameAppleID:
+            cause = String(localized: "這個家庭已從 iCloud 刪除，刪除是由使用同一個 Apple ID 的其他裝置發出的。")
+        case .unverified:
+            cause = String(localized: "這個家庭在 iCloud 上的資料已被刪除，目前無法確認是由哪一台裝置刪除的。")
+        }
+        return [
+            cause,
+            String(localized: "這台裝置上的資料都還在，App 沒有清除任何東西。你可以先匯出備份，再決定要保留這台的資料，或清除這台裝置。"),
+        ]
+    }
+}
+
+// MARK: - 家庭快照同步的閘門（WP1 item 1／7）
+
+enum FamilySyncGate {
+    /// 家庭快照同步（公開庫）與旅行引擎這一輪能不能碰雲端：要有家庭代碼、「啟用 iCloud 同步」
+    /// 開著（關掉＝資料只存本機，審查 destructive A10／mirror A8）、而且這個代碼沒有停在
+    /// 「已被刪除」頁。
+    static func allows(code: String, iCloudSyncEnabled: Bool, deletedNotice: FamilyDeletedNotice?) -> Bool {
+        guard !code.isEmpty, iCloudSyncEnabled else { return false }
+        return deletedNotice?.code != code
+    }
+
+    static func allows(code: String, defaults: UserDefaults = .standard) -> Bool {
+        allows(
+            code: code,
+            iCloudSyncEnabled: defaults.object(forKey: TravelShareSettings.iCloudSyncKey) as? Bool ?? true,
+            deletedNotice: FamilyDeletedNotice.pending(in: defaults)
+        )
+    }
+}
+
+// MARK: - 保留這台的資料並離開家庭（WP1 item 1 ③）
+
+enum FamilyDetach {
+    /// 只改 UserDefaults：清家庭代碼、角色、「已被刪除」頁、舊家庭沒做完的刪除紀錄。
+    /// 不刪任何一列、不碰雲端（沒有代碼就不同步；旅行引擎的本機 state 由呼叫端作廢）。
+    /// 「加入後待設 PIN」旗標保留：家庭若還在預設 PIN，下次仍會要求設定。
+    /// 之後設定頁顯示「家庭代碼遺失」卡：輸入原本的代碼或建立新的。
+    static func keepDataAndLeave(in defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: "familyCode")
+        FamilyRoleStore.clear(in: defaults)
+        FamilyDeletedNotice.clear(in: defaults)
+        WholeFamilyDeletionJournal.clear(in: defaults)
+    }
+}
+
+// MARK: - 輸入原本的家庭代碼（WP1 item 4／6）
+
+enum FamilyRejoinPolicy {
+    /// 「家庭代碼遺失」卡的「輸入原本的家庭代碼」會把對方快照合併進這台的家庭，所以只給
+    /// **同一個家庭**用：兩邊都有孩子時，至少要有一位相同的孩子（id）。互不相干的家庭合併
+    /// 會把同名的孩子併成一位、兩家資料混在一起（審查 snapshot A11）。有一邊沒有孩子時
+    /// 分不出來，放行（沒有孩子會被併錯）。
+    static func looksLikeSameFamily(localChildIDs: Set<UUID>, remoteChildIDs: Set<UUID>) -> Bool {
+        guard !localChildIDs.isEmpty, !remoteChildIDs.isEmpty else { return true }
+        return !localChildIDs.isDisjoint(with: remoteChildIDs)
+    }
+}
+
+// MARK: - 建立者處理「不是建立者發出的刪除」（WP1 item 3）
+
+/// `CloudKitSyncService.repairForeignDeletion` 的結果。
+enum ForeignDeletionRepair: Equatable, Sendable {
+    /// 這台的 Apple ID 不是釘住的建立者（或查不到）：什麼都沒做。
+    case notCreator
+    /// 重新確認時發現標記其實是建立者寫的：照一般「已被刪除」處理。
+    case deletedByCreator
+    /// 標記已刪掉（_icloud＝Write）。`familyRestored`＝資料記錄原本不在、已用這台的資料重建。
+    case removed(familyRestored: Bool)
+    /// 標記刪不掉（_icloud＝Create：只有寫它的帳號能刪），只在這台忽略。`familyRestored` 同上。
+    case keptAndIgnored(familyRestored: Bool)
+    /// 網路／CloudKit 錯誤：下次回前景再試，不清任何資料。
+    case failed
+
+    static let ignoredNoticeKeyPrefix = "foreignTombstoneNoticeShown."
+
+    /// 要給使用者看的提示（nil＝不用打擾）。「標記刪不掉、家庭照常」只提示一次（每個代碼）。
+    func notice(alreadyToldAboutIgnoring: Bool) -> (title: String, message: String)? {
+        switch self {
+        case .removed(familyRestored: true):
+            return (String(localized: "已恢復家庭的雲端資料"),
+                    String(localized: "家庭的雲端資料剛才被刪除了，這台已用裝置上的資料恢復，家人可以照常同步。如果有家人的裝置在這段期間清除了資料，可以用家庭代碼重新加入。"))
+        case .keptAndIgnored(familyRestored: true):
+            return (String(localized: "已恢復家庭的雲端資料"),
+                    String(localized: "家庭的雲端資料剛才被刪除了，這台已用裝置上的資料恢復。刪除要求不是由建立家庭的帳號發出的，這台已忽略它；如果家裡還有裝置使用舊版點點任務，建議更新到最新版。"))
+        case .keptAndIgnored(familyRestored: false):
+            guard !alreadyToldAboutIgnoring else { return nil }
+            return (String(localized: "已忽略一個刪除要求"),
+                    String(localized: "這個家庭收到一個刪除要求，但它不是由建立家庭的帳號發出的，這台已忽略它，家庭資料照常保留。如果家裡還有裝置使用舊版點點任務，建議更新到最新版。"))
+        case .removed(familyRestored: false), .notCreator, .deletedByCreator, .failed:
+            return nil
+        }
+    }
+
+    static func hasToldAboutIgnoring(code: String, in defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: ignoredNoticeKeyPrefix + code)
+    }
+
+    static func markToldAboutIgnoring(code: String, in defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: ignoredNoticeKeyPrefix + code)
+    }
 }

@@ -39,14 +39,16 @@ struct DeleteWholeFamilySheet: View {
                         .frame(maxWidth: .infinity)
 
                     // 最不可逆的動作要點名孩子的日記錄音、照片與旅行照片，並引導先備份
-                    //（比照刪除單一小孩的 alert）。
-                    Text("雲端上的家庭資料、這台裝置的資料，以及其他家長與孩子裝置上的這個家庭（包含孩子的日記錄音、照片與旅行照片），都會被清除，而且無法復原。建議先到「日記備份」匯出。")
+                    //（比照刪除單一小孩的 alert）。WP1：其他家長的裝置不再自動清空——它們會
+                    // 看到「這個家庭已被刪除」頁、自己決定；同 Apple ID 的裝置仍經鏡射一起清除。
+                    Text("雲端上的家庭資料與這台裝置的資料（包含孩子的日記錄音、照片與旅行照片）都會被清除，而且無法復原；使用同一個 Apple ID 的其他裝置也會一起清除。建議先到「日記備份」匯出。")
                         .parentFont(.doodleBody(15))
                         .parentInk()
                         .fixedSize(horizontal: false, vertical: true)
 
-                    // 共享旅行照片可能存在另一位家長的 iCloud（旅行共享 owner 不一定是這台）。
-                    Text("如果共享的旅行照片存在另一位家長的 iCloud，會在那台裝置下次開啟點點任務時刪除。")
+                    // 共享旅行照片可能存在另一位家長的 iCloud（旅行共享 owner 不一定是這台）；
+                    // WP1 起由遠端觸發的流程一律不刪旅行共享 zone。
+                    Text("其他家長的裝置會看到「這個家庭已被刪除」，由他們決定保留或清除那台裝置上的資料；存在另一位家長 iCloud 的共享旅行照片，也由對方自行處理。")
                         .parentFont(.doodleBody(13))
                         .parentInkSoft(0.9)
                         .fixedSize(horizontal: false, vertical: true)

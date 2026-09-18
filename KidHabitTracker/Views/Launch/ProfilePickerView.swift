@@ -276,6 +276,12 @@ struct OnboardingView: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
 
+    /// WP1 item 5：等不到 iCloud 匯入（逾時或鏡射失敗）才進 Onboarding 時的一行說明。
+    var importNote: String? = nil
+
+    /// WP1 item 7：「啟用 iCloud 同步」關著時，加入後的家庭快照同步不會跑——加入分頁先說清楚。
+    @AppStorage(TravelShareSettings.iCloudSyncKey) private var iCloudSyncEnabled = true
+
     // MARK: Mode
     @State private var mode: OnboardingMode = .create
 
@@ -338,6 +344,22 @@ struct OnboardingView: View {
                 Text("幫助孩子養成好習慣")
                     .font(.title3)
                     .foregroundStyle(.secondary)
+
+                if let importNote {
+                    Label {
+                        Text(importNote)
+                            .font(.footnote)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "icloud.slash")
+                            .foregroundStyle(Color.appPrimary)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.appPrimary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 24)
+                }
 
                 // Mode picker
                 Picker("", selection: $mode) {
@@ -429,6 +451,7 @@ struct OnboardingView: View {
                 // 的 state 同理。
                 UserDefaults.standard.removeObject(forKey: "familyCode")
                 WholeFamilyDeletionJournal.clear()
+                FamilyDeletedNotice.clear()
                 TravelShareIntro.hasShown = false
                 Task { await TravelShareEngine.shared.resetState() }
                 DataSeeder.seedInitialData(
@@ -436,9 +459,12 @@ struct OnboardingView: View {
                     childNames: validNames,
                     parentName: resolvedParentName
                 )
+                // WP1 item 4：家庭代碼在建立家庭時就產生（設定頁不再自動產生——同 Apple ID 的
+                // 新裝置經鏡射拿到家庭時會悄悄換代碼、家庭分裂）。建立者的 Apple ID 在第一次
+                // 上傳成功時釘住（CloudKitSyncService.performSync）。
+                UserDefaults.standard.set(CloudKitSyncService.shared.generateFamilyCode(), forKey: "familyCode")
                 // 1.16 家庭刪除修正（R1）：建立新家庭的這台裝置是 creator——只有它有
-                // 「刪除整個家庭」。家庭代碼在設定頁第一次出現時才產生，角色先記下。
-                // 上一個家庭殘留的「加入後待設 PIN」旗標不屬於這個家庭，一併清掉。
+                // 「刪除整個家庭」。上一個家庭殘留的「加入後待設 PIN」旗標不屬於這個家庭，一併清掉。
                 FamilyRoleStore.set(.creator)
                 UserDefaults.standard.removeObject(forKey: FamilyRoleStore.needsPINSetupAfterJoinKey)
             } label: {
@@ -508,6 +534,21 @@ struct OnboardingView: View {
         VStack(spacing: 20) {
             if !isICloudSignedIn {
                 iCloudWarningBanner
+            } else if !iCloudSyncEnabled {
+                // WP1 item 7：開關關著時家庭快照同步完全不碰雲端（加入時的查詢是使用者明確要求，照做）。
+                Label {
+                    Text("這台裝置的「啟用 iCloud 同步」目前是關閉的。加入後請到「設定」打開，才會和其他家人同步。")
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "icloud.slash")
+                        .foregroundStyle(Color.appPrimary)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.appPrimary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 40)
             }
             // Code input row
             VStack(alignment: .leading, spacing: 8) {
@@ -691,6 +732,7 @@ struct OnboardingView: View {
         // 這台裝置，沒有刪除整個家庭的入口。舊家庭沒做完的刪除紀錄一併作廢。
         FamilyRoleStore.set(.member)
         WholeFamilyDeletionJournal.clear()
+        FamilyDeletedNotice.clear()
         // 1.16 旅行共享：換了家庭 → 引擎 state 作廢（冪等）、說明卡下次進旅行頁再看一次。
         TravelShareIntro.hasShown = false
         Task { await TravelShareEngine.shared.resetState() }
