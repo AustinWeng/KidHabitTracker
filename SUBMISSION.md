@@ -36,7 +36,7 @@
 
 ### CloudKit checklist（TestFlight 走 Production，**部署一律在上傳前**）
 - [x] **主容器** `iCloud.com.austinweng.KidHabitTracker`：CD_Family 4 個新欄位（travelShareURL／travelShareUpdatedAt／travelShareGeneration／travelOwnerRecordName）**已於 2026-09-18 部署 Production** ✅（Austin 確認）。
-- [ ] **travel 容器** `iCloud.com.austinweng.KidHabitTracker.travel`（協調者，順序不能倒）：
+- [x] **travel 容器** `iCloud.com.austinweng.KidHabitTracker.travel`：**2026-09-18 六步全部完成** ✅（Austin 同意建容器與部署）。Portal 建容器（描述 KidHabitTracker Travel）→ App ID 顯示 Enabled iCloud Containers (2) → Austin 的 iPhone 15 Pro 跑 `-seedTravelShareSchema` 印 `wrote 3 record types` → Development 逐欄核對（TravelTrip 10 欄、TravelPlace 16 欄、TravelPhoto 10 欄，與 TravelShareCodec 一字不差；title／note／name／adminArea／locality／firstTags／quote 為 ENCRYPTED STRING，latitude／longitude 為 ENCRYPTED DOUBLE，takenAt 為 ENCRYPTED TIMESTAMP）→ Deploy to Production（diff：Create 4 record types 含 cloudkit.share、Create 49 indexes、_world／_icloud／_creator 預設授權，無刪除）→ Production 再開確認 TravelPhoto 10 欄在。下面是原始步驟（之後 Codec 加欄位時照做）：
   1. Developer Portal → Certificates, Identifiers & Profiles → Identifiers → **iCloud Containers** 建 `iCloud.com.austinweng.KidHabitTracker.travel`。
   2. App ID `com.austinweng.KidHabitTracker` → iCloud capability → 勾上新容器（自動簽章的 development／distribution profile 會重新產生）。
   3. **實機 Debug build 帶 `-seedTravelShareSchema`**：Xcode → Product → Scheme → Edit Scheme → Run → Arguments Passed On Launch 加 `-seedTravelShareSchema`，裝到已登入 iCloud 的真機執行（設定頁「啟用 iCloud 同步」開著）。App 啟動時會在 travel 容器 **Development** 私有庫寫入 **TravelTrip／TravelPlace／TravelPhoto** 三種 record type 各一筆「所有欄位非 nil」的記錄（含 CKAsset 與 encryptedValues 欄位，欄位清單以 `TravelShareCodec.schemaSeedRecords`／`encryptedKeys` 為準）再整個 zone 刪掉；Xcode console 應印 `[TravelShare] schema seed wrote 3 record types`。印 `wrote 0`＝gateway 沒建起來（真機未登入 iCloud／主開關關／跑在模擬器）；印 `failed: containerUnavailable`＝第 1／2 步沒完成或 profile 沒更新。
@@ -50,9 +50,11 @@
 
 ### 送審 checklist
 - [x] 搬遷 PR（`LegacyTravelMigration`：主 store 舊旅行列 → Travel.store，含 externalStorage 照片 blob；7 題單元測試含真實 1.15 fixture）——分支上已完成，隨 PR3 一起 merge。
-- [ ] travel 容器 Production 部署（上方 CloudKit checklist 第 1～6 步）。
+- [x] travel 容器 Production 部署（上方 CloudKit checklist 第 1～6 步）——2026-09-18 完成。
+- [x] 搬遷反駁式審查兩條 must 修正（commit 63212b0）：Travel.store 退到記憶體模式時不搬不刪；啟動路徑只偵測、不讀照片 bytes（背景推播喚醒不再吃記憶體）；逐趟讀寫；刪除失敗寫進設定頁診斷卡＋重試上限。另有獨立驗證員的 IndependentMustVerificationTests（純 sqlite 讀取、不依賴修正員斷言）。
+- [x] 1.15→1.16 升級實機（部分）：Austin 的 iPhone 已實跑搬遷，`staged 3 trips / 3 places / 3 photos` → `inserted 3/3/3 … deleted 3/3/3`；拉 App 容器檔案清單確認 `.Travel_SUPPORT/_EXTERNAL_DATA` 有三張照片（405／529／657 KB）；第二次正常啟動搬遷不再跑、CoreData 與鏡射錯誤 0 筆（首次搬遷後有兩行鏡射 clone 已刪外部檔的一次性錯誤，已自癒）。雙機項目仍待第二支手機。
 - [ ] 兩台實機腳本＋1.15→1.16 升級腳本跑過、結果記在這裡。
-- [ ] What's New 三語：WHATS_NEW_1.16.md（zh-Hant 草稿已有）→ en／ja。
+- [x] What's New 三語：WHATS_NEW_1.16.md（zh-Hant／en／ja 已寫，2026-09-18；送審前 Austin 過目定稿）。
 - [ ] 審核備註（APPSTORE_REVIEW_NOTES.md）補兩段：1.15 旅行回憶只讀使用者選取照片的 EXIF、不用定位權限；1.16 共享走第二個 iCloud 容器的 CKShare，資料只在使用者之間的 iCloud，開發者不存取；App Privacy 維持「不收集資料」。
 - [ ] 行銷截圖：旅行地圖＋旅程詳情（1.15 鉤子 `-screenshotTab=travel`）＋共享狀態（`-screenshotTravelShare=waiting|syncing|error|intro`），三語 × iPhone 6.9"／iPad 13"。
 - [ ] ASC：1.14.0 版本記錄改名 1.16.0 → 掛 build → 三語 What's New → 送審。
