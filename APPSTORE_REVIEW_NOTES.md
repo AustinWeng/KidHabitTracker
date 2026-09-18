@@ -3,7 +3,7 @@
 > **版本脈絡**：App Store 從 **1.13.0** 直接跳到 **1.16.0**，一次帶上 1.14（iOS 27 相容：錄音取消還原鎖屏、拔耳機／音訊重置收尾、播放後釋放音訊、前景通知）、1.15「旅行回憶」、1.16「旅行回憶全家共享」。1.15 只上過 TestFlight。
 > ASC 版本記錄沿用既有的 1.14.0（id `7d4c8458-3127-4f0a-8449-baa89de79dcc`，Prepare for Submission），送審前把 versionString 改成 1.16.0（見 SUBMISSION.md 1.16 節）。
 >
-> **貼到 ASC 的是英文純文字版**（本檔最後一節「ASC 貼上版」，同一份存在 session scratchpad `mkt/review_notes_1.16.txt`）：3,897 字元（換行以 CRLF 計為 3,932），低於 ASC 4,000 字元上限（python 驗證）。
+> **貼到 ASC 的是英文純文字版**（本檔最後一節「ASC 貼上版」，同一份存在 session scratchpad `mkt/review_notes_1.16.txt`）：3,947 字元（換行以 CRLF 計為 3,983），低於 ASC 4,000 字元上限（python 驗證；2026-09-19 家庭刪除修正改寫 DATA DELETION 段後重算，scratchpad 那份 txt 需同步更新）。
 > 「Demo Account」維持不需要（`demoAccountRequired = false`）；聯絡人欄位（Austin Weng、電話、Email）已在 ASC、不動。
 > 本檔所有按鈕文字都在 2026-09-19 對照程式碼與 `Localizable.xcstrings` 的 en 譯文確認過（對照表見「字串對照」一節）。
 
@@ -35,7 +35,7 @@
 
 - 選人畫面「誰在使用？」下方的「🔐 家長管理 →」（**Parent Zone**）→ 輸入 4 位 PIN。
 - 新家庭預設 PIN **0000**；還在用預設值時 PIN 畫面底部會顯示「預設 PIN：0000」（**Default PIN: 0000**）。
-- 輸錯規則（`PINLockoutPolicy`，1.13 起）：前 3 次顯示剩餘次數；第 3 次錯起**暫時冷卻** 30 秒，之後每錯一次加倍，上限 10 分鐘；超過 1 小時沒再嘗試就歸零。**沒有永久鎖定**（1.12.2 以前的永久鎖會在第一次開 1.13+ 時轉成 10 分鐘冷卻）。「刪除所有家庭資料」也會清掉冷卻狀態。
+- 輸錯規則（`PINLockoutPolicy`，1.13 起）：前 3 次顯示剩餘次數；第 3 次錯起**暫時冷卻** 30 秒，之後每錯一次加倍，上限 10 分鐘；超過 1 小時沒再嘗試就歸零。**沒有永久鎖定**（1.12.2 以前的永久鎖會在第一次開 1.13+ 時轉成 10 分鐘冷卻）。「刪除整個家庭」與「清除這台裝置」也會清掉冷卻狀態。
 - 設定 →「家長 PIN 碼」→「變更 PIN 碼」（**Change PIN**）；一般變更也不准設回 0000。
 
 ## 1.15 旅行回憶（Travel Memories）— 審核路徑
@@ -78,7 +78,7 @@
 
 1. **小孩視角**：「今天」（**Today**）點任務卡送出審核；「獎勵」（**Rewards**）選獎勵送出兌換（星星不足只顯示提示、不執行）；「我的」（**Me**）可換內建塗鴉頭像，改生日或改用相簿照片需家長 PIN。
 2. **家長視角**（需 PIN）：「審核」（**Review**）通過／拒絕任務與兌換；「總覽」看各小孩今日進度、「成長紀錄」（**Growth Tracking**，WHO 生長曲線百分位，「新增紀錄」**Add Record**）、旅行回憶、約定。
-3. **設定**：新增／編輯小孩、自訂成長等級與獎勵；「已封存的任務與獎勵」（**Archived Tasks & Rewards**）可重新上架；「刪除所有家庭資料」見下。
+3. **設定**：新增／編輯小孩、自訂成長等級與獎勵；「已封存的任務與獎勵」（**Archived Tasks & Rewards**）可重新上架；「刪除整個家庭」與「清除這台裝置」見下。
 
 ## 通知權限請求時機
 
@@ -105,13 +105,17 @@ Info.plist 只有兩個 usage description：
 
 ## 資料刪除（Guideline 5.1.1(v)）
 
-「設定 →『關於與隱私』（**About & Privacy**）→『刪除所有家庭資料』（**Delete All Family Data**）」需再輸入家長 PIN，確認文案已涵蓋「旅行照片」。依序：
-- 刪除 public DB 的 `family-<code>` 並寫 `family-<code>-tombstone`，讓同一代碼的其他裝置下次啟動或回前景時自動清除本機並提示「家庭已被刪除」
-- 無條件清除主容器 private database 的 SwiftData 鏡射 zone（照片、PIN 雜湊不殘留雲端）
-- **1.16**：若本機是旅行共享的建立者，刪除整個 `TravelShare-<code>` 共享 zone（zoneNotFound 視為成功；失敗會阻止本機刪除並提示，照片不會留在另一位家長看得到的共享區域）；參與者只清本機 state
+**1.16 起依裝置角色分開兩個動作**（FAMILY_DELETE_1.16_SPEC；審核機乾淨安裝後「建立新家庭」＝建立者，看到的是第一種）：
+
+「設定 →『關於與隱私』（**About & Privacy**）→『刪除整個家庭』（**Delete Entire Family**）」——只有建立家庭的裝置有這個入口。需再輸入家長 PIN，再輸入家庭代碼確認（文案說明其他家長與孩子的裝置也會被清空、無法復原）。依序：
+- 寫 `family-<code>-tombstone`（dataJSON 帶 v2 標記：issuer＝creator）→ 刪除 public DB 的 `family-<code>`；刪除失敗就回滾標記。成功後同一代碼的其他裝置下次啟動或回前景時自動清除本機並提示「家庭已被刪除」
+- 公開庫刪除成功後，清除主容器 private database 的 SwiftData 鏡射 zone（照片、PIN 雜湊不殘留雲端）
+- 若本機是旅行共享的建立者，刪除整個 `TravelShare-<code>` 共享 zone（zoneNotFound 視為成功；失敗會阻止本機刪除並提示）；參與者只清本機 state
 - 清空本機 SwiftData（含獨立的 Travel store）、日記／旅行縮圖與地圖快照快取、本機家庭代碼、通知排程、PIN 冷卻狀態，回到 onboarding
 
 雲端刪除失敗會明確告知，提供「重試」（**Try Again**）或「仍要刪除本機」（**Delete Local Anyway**），不會靜默略過。
+
+建立者另有「只清除這台裝置」（**Clear Only This Device**）；用家庭代碼加入的家長只有「離開家庭並清除這台裝置」（**Leave Family and Clear This Device**）：清除這台裝置的本機資料（不同 Apple ID 時連同自己 iCloud 裡的本 App 資料），不動家庭的雲端資料與其他家人的裝置。這台與建立家庭的裝置同一個 Apple ID（或無法確認）時，會先關閉這台的 iCloud 同步並請使用者重新開啟 App，在下次啟動、開資料庫之前刪除本機檔案，避免刪除經 iCloud 鏡射傳到建立者的裝置。
 
 ---
 
@@ -176,7 +180,8 @@ Info.plist 只有兩個 usage description：
 | 日記／說今天的日記 | Diary／Talk about my day | Views/Child/ChildTabView.swift、DiaryListView.swift |
 | 說完了就按一下／收進日記本 | Tap when you're done／Put it in my diary | DiaryRecordView.swift、DiaryComposeView |
 | 成長紀錄／約定／記約定 | Growth Tracking／Promises／New Promise | DashboardView、AgreementSheetView.swift |
-| 關於與隱私／刪除所有家庭資料 | About & Privacy／Delete All Family Data | SettingsView |
+| 關於與隱私／刪除整個家庭／只清除這台裝置 | About & Privacy／Delete Entire Family／Clear Only This Device | SettingsView、DeleteWholeFamilySheet |
+| 離開家庭並清除這台裝置（加入的家長） | Leave Family and Clear This Device | SettingsView |
 | 重試／仍要刪除本機 | Try Again／Delete Local Anyway | SettingsView |
 
 已知字串問題（不影響審核路徑，備忘）：地點卡「加一個第一次」alert 的確認鈕用了 key「加入」，en 顯示 **Join**、ja 顯示「参加」（該 key 是「加入家庭」alert 的譯文）；應拆成獨立 key（例如 en「Add」）。審核備註刻意不提這顆按鈕。
@@ -221,5 +226,5 @@ PERMISSIONS (none new)
 Microphone and speech recognition (voice diary), notifications. No location, photo library or camera.
 
 DATA DELETION (5.1.1(v))
-Settings > About & Privacy > "Delete All Family Data" (PIN required) deletes local data, the private CloudKit copy, the public family record and, for the share creator, the shared travel zone. If a cloud step fails, the app offers "Try Again" or "Delete Local Anyway".
+Creator's device: Settings > About & Privacy > "Delete Entire Family" (PIN + family code) deletes the public family record, private CloudKit copy, creator's shared travel zone and local data; on failure: "Try Again" or "Delete Local Anyway". Joined parents get "Leave Family and Clear This Device" (this device only).
 ```

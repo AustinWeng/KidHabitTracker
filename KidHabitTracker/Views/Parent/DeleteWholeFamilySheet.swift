@@ -1,0 +1,99 @@
+import SwiftUI
+
+/// 1.16 家庭刪除修正（R2）：「刪除整個家庭」的最後一道確認——說清楚影響範圍，並要求
+/// 輸入家庭代碼。只有 creator 與 unknown（舊版升上來）角色看得到入口；unknown 另外
+/// 顯示「只有建立家庭的裝置才該用」的強烈提醒。
+struct DeleteWholeFamilySheet: View {
+    let familyCode: String
+    /// false＝角色 unknown：加上「如果你是之後加入的，請改用離開家庭」的提醒。
+    let isVerifiedCreator: Bool
+    let onConfirm: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @State private var typedCode = ""
+
+    private var codeMatches: Bool {
+        FamilyDeletionPolicy.confirmationCodeMatches(typed: typedCode, familyCode: familyCode)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack {
+                        Spacer()
+                        DoodleIconBadge(
+                            systemName: "trash.fill",
+                            tint: theme.ink,
+                            fill: theme.red.opacity(0.65),
+                            size: 70
+                        )
+                        Spacer()
+                    }
+                    .padding(.top, 8)
+
+                    Text("刪除整個家庭")
+                        .parentFont(.doodleTitle(24))
+                        .parentInk()
+                        .frame(maxWidth: .infinity)
+
+                    Text("雲端上的家庭資料、這台裝置的資料，以及其他家長與孩子裝置上的這個家庭，都會被清除，而且無法復原。")
+                        .parentFont(.doodleBody(15))
+                        .parentInk()
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if !isVerifiedCreator {
+                        // 強烈提醒：深色字＋紅底框（appDanger 是粉紅卡片色，拿來當字色對比不夠）。
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.title3)
+                                .parentInk()
+                                .accessibilityHidden(true)
+                            Text("這個功能只給建立家庭的裝置使用。如果這個家庭是其他家長建立、你是之後用家庭代碼加入的，請改用「離開家庭並清除這台裝置」，家人的資料就不會受影響。")
+                                .parentFont(.doodleHandwrite(15))
+                                .parentInk()
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.red.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(theme.ink, lineWidth: 2))
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("請輸入家庭代碼「\(familyCode)」確認：")
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                        TextField("家庭代碼", text: $typedCode)
+                            .font(.system(.body, design: .monospaced))
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .doodleFieldBox(fill: theme.paper)
+                            .accessibilityIdentifier("deleteWholeFamilyCodeField")
+                    }
+
+                    Button(role: .destructive) {
+                        onConfirm()
+                        dismiss()
+                    } label: {
+                        Text("刪除整個家庭")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.doodle(.danger, fullWidth: true))
+                    .disabled(!codeMatches)
+                    .accessibilityIdentifier("deleteWholeFamilyConfirmButton")
+                }
+                .padding(24)
+            }
+            .background { DoodlePaperBackground() }
+            .navigationBarTitleDisplayMode(.inline)
+            .parentToolbarBackground()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
+                }
+            }
+        }
+    }
+}

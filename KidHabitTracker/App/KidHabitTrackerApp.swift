@@ -102,6 +102,21 @@ struct KidHabitTrackerApp: App {
         // model，永遠 .none）。清單與 configuration 都在 ModelStoreLayout。
         let schema = ModelStoreLayout.fullSchema()
 
+        // 1.16 家庭刪除修正（R3，FAMILY_DELETE_1.16_SPEC）：同一個 Apple ID 的
+        // 「離開家庭／只清除這台裝置」把清除延到這裡——在讀 iCloud 開關、偵測舊旅行列、
+        // 建立任何 ModelContainer 之前，直接刪 store 檔（arm 時已把 iCloud 同步關掉）。
+        // 沒有 coordinator 載入過這些檔，persistent history 跟著檔案消失，鏡射沒有任何
+        // 刪除可以匯出到共用的私有庫。沒有待清除時只讀一個 Bool。
+        if DeviceLocalWipe.isEnabledForThisProcess {
+            let outcome = DeviceLocalWipe.performIfPending(
+                primaryURL: ModelStoreLayout.primaryConfiguration(cloudKitDatabase: .none).url,
+                travelURL: ModelStoreLayout.travelConfiguration().url
+            )
+            if outcome != .notPending {
+                print("[DeviceLocalWipe] \(outcome)")
+            }
+        }
+
         // Read persisted iCloud sync preference. Defaults to true when the key is absent.
         let iCloudEnabled = UserDefaults.standard.object(forKey: "iCloudSyncEnabled") as? Bool ?? true
 
@@ -226,6 +241,10 @@ struct ContentView: View {
     @Query private var allProfiles: [UserProfile]
     @State private var showRemoteDeletedAlert = false
     @AppStorage("familyCode") private var familyCode: String = ""
+    /// 1.16 家庭刪除修正（R3）：同 Apple ID 的「離開／只清除這台」已確認、等重新開啟
+    /// 在容器建立前刪檔。期間整棵樹換成 DeviceWipePendingView，所有會寫 store 的
+    /// 前景工作（產生今日任務、家庭同步、旅行引擎、提醒）都不跑。
+    @AppStorage(DeviceLocalWipe.pendingKey) private var localWipePending = false
 
     /// True when this process is merely hosting XCTest (unit tests run
     /// inside the app via TEST_HOST). CloudKit side effects must be skipped
@@ -239,7 +258,9 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if families.isEmpty {
+            if localWipePending {
+                DeviceWipePendingView()
+            } else if families.isEmpty {
                 OnboardingView()
             } else if appState.currentProfile == nil {
                 ProfilePickerView(family: families[0])
@@ -257,14 +278,16 @@ struct ContentView: View {
         .alert("家庭已被刪除", isPresented: $showRemoteDeletedAlert) {
             Button("好", role: .cancel) {}
         } message: {
-            Text("另一位家長已在他的裝置上刪除此家庭的所有資料，本機資料也一併清除。")
+            // 1.16：只有驗證過是建立者刪除的標記才會走到這裡（RemoteDeletionStatus）。
+            Text("建立這個家庭的家長已刪除整個家庭，這台裝置上的家庭資料也一併清除了。")
         }
         .onChange(of: scenePhase) { _, phase in
             // On every return to the foreground: check the remote-deletion
             // tombstone (wipe if found), then run a throttled read-merge-write
             // pass so cross-device edits land without any user action.
             // Throttle: skipped when a sync started less than 60s ago.
-            if phase == .active {
+            // 1.16（R3）：等重新開啟完成清除的期間什麼都不做（不寫 store）。
+            if phase == .active, !localWipePending {
                 regenerateTodaysTasks()
                 checkForRemoteDeletionAndWipe()
                 if !ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
@@ -291,9 +314,13 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
             .receive(on: DispatchQueue.main)) { _ in
+            guard !localWipePending else { return }
             regenerateTodaysTasks()
         }
         .onAppear {
+            // 1.16（R3）：容器工廠刪檔失敗、旗標還在時，這次啟動停在重新開啟畫面，
+            // 不產生任務、不同步、不啟動旅行引擎。
+            guard !localWipePending else { return }
             #if DEBUG
             let isScreenshotMode = ProcessInfo.processInfo.arguments.contains("-screenshotMode")
             // Write a throwaway FamilySync record so CloudKit registers the
@@ -449,7 +476,8 @@ struct ContentView: View {
                     // 在 Family 沒有 claim 時會自己 await 一輪家庭同步再決定要不要選舉。
                     let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
                     guard !code.isEmpty else { return }
-                    if await CloudKitSyncService.shared.isRemotelyDeleted(code: code) {
+                    // 1.16（R5）：只有驗證過的刪除標記才清本機（被忽略的舊版標記照常同步）。
+                    if await CloudKitSyncService.shared.remoteDeletionStatus(code: code).isDeleted {
                         await MainActor.run { wipeAllLocalDataDueToRemoteDelete() }
                         return
                     }
@@ -485,17 +513,21 @@ struct ContentView: View {
         // here in a sim.
         if ProcessInfo.processInfo.arguments.contains("-screenshotMode") || isRunningUnitTests { return }
         Task {
-            if await CloudKitSyncService.shared.isRemotelyDeleted(code: code) {
+            // 1.16（R5）：同冷啟動，只有 deletedByCreator／deletedLegacy 才清。
+            if await CloudKitSyncService.shared.remoteDeletionStatus(code: code).isDeleted {
                 await MainActor.run { wipeAllLocalDataDueToRemoteDelete() }
             }
         }
     }
 
     /// Mirrors SettingsView.deleteAllData minus the tombstone upsert —
-    /// the other device has already written the tombstone; this device
-    /// just needs to bring its local state in line.
+    /// the creator's device has already written the tombstone and deleted the
+    /// family record; this device just needs to bring its local state in line.
+    /// 1.16：本機刪除照舊經鏡射匯出——整個家庭已被建立者刪除，同 Apple ID 的
+    /// 其他裝置本來也要清。
     @MainActor
     private func wipeAllLocalDataDueToRemoteDelete() {
+        guard !localWipePending else { return }
         for family in families { modelContext.delete(family) }
         for profile in allProfiles { modelContext.delete(profile) }
         do {
@@ -513,6 +545,9 @@ struct ContentView: View {
         let wipedCode = familyCode
         familyCode = ""
         UserDefaults.standard.removeObject(forKey: "familyCode")
+        // 1.16：角色跟著家庭走；加入後待設 PIN 的旗標也作廢。
+        FamilyRoleStore.clear()
+        UserDefaults.standard.removeObject(forKey: FamilyRoleStore.needsPINSetupAfterJoinKey)
         NotificationService.cancelAllNotifications()
         // 1.15：縮圖與地圖快照也跟資料一起清（隱私）。
         TravelLocalCaches.removeAll()

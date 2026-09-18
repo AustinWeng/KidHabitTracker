@@ -427,6 +427,11 @@ struct OnboardingView: View {
                     childNames: validNames,
                     parentName: resolvedParentName
                 )
+                // 1.16 家庭刪除修正（R1）：建立新家庭的這台裝置是 creator——只有它有
+                // 「刪除整個家庭」。家庭代碼在設定頁第一次出現時才產生，角色先記下。
+                // 上一個家庭殘留的「加入後待設 PIN」旗標不屬於這個家庭，一併清掉。
+                FamilyRoleStore.set(.creator)
+                UserDefaults.standard.removeObject(forKey: FamilyRoleStore.needsPINSetupAfterJoinKey)
             } label: {
                 Text("開始使用")
                     .font(.headline)
@@ -618,15 +623,12 @@ struct OnboardingView: View {
                 let snap = try await CloudKitSyncService.shared.fetchSnapshot(code: code)
                 isSearching   = false
                 foundSnapshot = snap
-            } catch let ckError as CKError where ckError.code == .serverRejectedRequest {
-                isSearching = false
-                joinError   = String(localized: "雲端服務設定中，請稍後再試")
-            } catch CloudKitSyncService.SyncError.needsUpgrade {
-                isSearching = false
-                joinError   = String(localized: "對方的資料由較新版本的點點任務建立，請先更新 App 再加入。")
             } catch {
+                // 1.16（R6）：與 SettingsView.performJoin 同一份分類——家庭已被建立者
+                // 刪除、真的查不到、連線失敗、需要更新 App 各自說清楚（以前 generic
+                // catch 一律顯示「找不到此家庭代碼」）。
                 isSearching = false
-                joinError   = String(localized: "找不到此家庭代碼，請確認代碼是否正確")
+                joinError   = FamilyJoinFailure(error).message
             }
         }
     }
@@ -676,6 +678,9 @@ struct OnboardingView: View {
 
         // 4. Persist family code so future syncs use the same shared record
         UserDefaults.standard.set(code, forKey: "familyCode")
+        // 1.16 家庭刪除修正（R1）：用代碼加入的裝置是 member——只能離開家庭並清除
+        // 這台裝置，沒有刪除整個家庭的入口。
+        FamilyRoleStore.set(.member)
         // 1.16 旅行共享：換了家庭 → 引擎 state 作廢（冪等）、說明卡下次進旅行頁再看一次。
         TravelShareIntro.hasShown = false
         Task { await TravelShareEngine.shared.resetState() }
