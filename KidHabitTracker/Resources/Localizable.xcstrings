@@ -2257,6 +2257,30 @@
         }
       }
     },
+    "上次的「刪除整個家庭」沒有完成": {
+      "comment": "刪除整個家庭未完成 alert 標題——App 在途中被關閉（1.16）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Delete Entire Family” Didn't Finish"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前回の「ファミリー全体を削除」が完了していません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次的「刪除整個家庭」沒有完成"
+          }
+        }
+      }
+    },
     "上野動物園": {
       "comment": "旅行回憶：示範地點名（東京）",
       "extractionState": "manual",
@@ -3451,6 +3475,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "例如：第一次搭飛機"
+          }
+        }
+      }
+    },
+    "保留並使用新代碼": {
+      "comment": "建立者裝置收到不是自己發出的刪除——保留（1.16）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep and Use a New Code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残して新しいコードを使う"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留並使用新代碼"
           }
         }
       }
@@ -4874,6 +4922,30 @@
         }
       }
     },
+    "刪除不是從這台建立家庭的裝置發出的（可能是使用同一個 Apple ID 的其他裝置，或舊版點點任務）。這台的資料還在：可以保留並改用新的家庭代碼（其他家人需要用新代碼重新加入），或一起清除這台的資料。": {
+      "comment": "建立者裝置收到不是自己發出的刪除 alert 內文（1.16）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The deletion didn't come from this device, which created the family (it may have come from another device on the same Apple ID, or an older version of DotDot Tasks). This device's data is still here: you can keep it and switch to a new family code (your family will need to rejoin with the new code), or clear this device's data too."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この削除は、ファミリーを作成したこの端末から行われたものではありません（同じApple IDを使うほかの端末、または古いバージョンのポチポチクエストから行われた可能性があります）。この端末のデータはまだ残っています。残して新しい家族コードに切り替える（家族は新しいコードでもう一度参加する必要があります）か、この端末のデータも消去できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除不是從這台建立家庭的裝置發出的（可能是使用同一個 Apple ID 的其他裝置，或舊版點點任務）。這台的資料還在：可以保留並改用新的家庭代碼（其他家人需要用新代碼重新加入），或一起清除這台的資料。"
+          }
+        }
+      }
+    },
     "刪除後，其他裝置同步時也會一併移除。": {
       "comment": "刪除確認 dialog 訊息",
       "extractionState": "manual",
@@ -5230,6 +5302,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "刪除這趟旅行？"
+          }
+        }
+      }
+    },
+    "刪除雲端上的家庭資料時連線中斷（%@），目前無法確認雲端的狀態。請連上網路後重試；如果不想刪除了，也可以取消刪除，App 會先確認雲端狀態再把家庭恢復原狀。": {
+      "comment": "刪除整個家庭失敗——雲端狀態不確定（1.16 WholeFamilyDeletionFailure.cloudUncertain）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection dropped while deleting the family data in iCloud (%@), so the cloud's state can't be confirmed right now. Try again once you're online. If you no longer want to delete, you can cancel — the app will check the cloud first, then restore the family."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラウド上の家族データを削除している途中で接続が切れたため（%@）、クラウドの状態を今は確認できません。ネットワークにつないでからもう一度お試しください。削除をやめる場合は取り消すこともできます。アプリがクラウドの状態を確認してからファミリーを元に戻します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除雲端上的家庭資料時連線中斷（%@），目前無法確認雲端的狀態。請連上網路後重試；如果不想刪除了，也可以取消刪除，App 會先確認雲端狀態再把家庭恢復原狀。"
           }
         }
       }
@@ -6206,6 +6302,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "取消"
+          }
+        }
+      }
+    },
+    "取消刪除": {
+      "comment": "刪除整個家庭未完成 alert 按鈕——撤回（1.16）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Deletion"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除を取り消す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消刪除"
           }
         }
       }
@@ -7696,6 +7816,30 @@
         }
       }
     },
+    "如果共享的旅行照片存在另一位家長的 iCloud，會在那台裝置下次開啟點點任務時刪除。": {
+      "comment": "刪除整個家庭確認頁——旅行照片保管位置說明（1.16 DeleteWholeFamilySheet）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If shared travel photos are stored in another parent's iCloud, they'll be deleted the next time that device opens DotDot Tasks."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有の旅の写真がもう一人の保護者のiCloudに保存されている場合は、その端末で次にポチポチクエストを開いたときに削除されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果共享的旅行照片存在另一位家長的 iCloud，會在那台裝置下次開啟點點任務時刪除。"
+          }
+        }
+      }
+    },
     "字型授權": {
       "comment": "字型授權頁標題（大標＋toolbar principal）；也是 Settings 的入口列標題",
       "extractionState": "manual",
@@ -8099,6 +8243,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "家庭會繼續存在，其他裝置照常使用"
+          }
+        }
+      }
+    },
+    "家庭的雲端資料已被刪除": {
+      "comment": "建立者裝置收到不是自己發出的刪除 alert 標題（1.16 RemoteDeletionReaction.askCreator）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Family's Cloud Data Was Deleted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーのクラウドデータが削除されました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家庭的雲端資料已被刪除"
           }
         }
       }
@@ -9251,6 +9419,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "已加入"
+          }
+        }
+      }
+    },
+    "已取消刪除，家庭照常使用。": {
+      "comment": "刪除整個家庭撤回成功（1.16 WholeFamilyDeletionCancelResult.restored）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deletion canceled. The family is back to normal."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除を取り消しました。ファミリーはこれまでどおり使えます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消刪除，家庭照常使用。"
           }
         }
       }
@@ -14733,26 +14925,26 @@
         }
       }
     },
-    "清除這台裝置": {
-      "comment": "只清這台裝置確認鈕——不同 Apple ID、立即清除（1.16）",
+    "清除這台的資料": {
+      "comment": "建立者裝置收到不是自己發出的刪除——清除（1.16）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clear This Device"
+            "value": "Clear This Device's Data"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この端末を消去"
+            "value": "この端末のデータを消去"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "清除這台裝置"
+            "value": "清除這台的資料"
           }
         }
       }
@@ -14901,26 +15093,26 @@
         }
       }
     },
-    "無法刪除雲端上的家庭資料（%@）。你可以重試，或先刪除本機資料——但雲端副本會保留，直到之後成功刪除為止。": {
-      "comment": "雲端刪除失敗訊息；%@=錯誤描述（fallback 另 key）",
+    "無法刪除雲端上的家庭資料（%@），雲端上的家庭目前沒有任何變動。你可以重試、取消刪除，或只清除這台裝置：雲端上的家庭資料會保留、其他家人照常使用，而且清除後就無法再從這台刪除整個家庭。": {
+      "comment": "刪除整個家庭失敗——雲端沒有變動（1.16 WholeFamilyDeletionFailure.cloudUnchanged）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't delete the family data in the cloud (%@). You can retry, or delete local data first — the cloud copy remains until a later deletion succeeds."
+            "value": "The family data in iCloud couldn't be deleted (%@), and nothing in the cloud has changed. You can try again, cancel the deletion, or clear only this device: the family data in iCloud will stay, your family can keep using it, and you won't be able to delete the entire family from this device afterward."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "クラウド上の家族データを削除できませんでした（%@）。再試行するか、先に端末のデータを削除できます。ただしクラウドのコピーは、後で削除に成功するまで残ります。"
+            "value": "クラウド上の家族データを削除できませんでした（%@）。クラウド上のファミリーは何も変わっていません。もう一度試すか、削除を取り消すか、この端末だけを消去できます。この端末だけを消去すると、クラウド上の家族データは残って家族はこれまでどおり使えますが、この端末からファミリー全体を削除することはできなくなります。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法刪除雲端上的家庭資料（%@）。你可以重試，或先刪除本機資料——但雲端副本會保留，直到之後成功刪除為止。"
+            "value": "無法刪除雲端上的家庭資料（%@），雲端上的家庭目前沒有任何變動。你可以重試、取消刪除，或只清除這台裝置：雲端上的家庭資料會保留、其他家人照常使用，而且清除後就無法再從這台刪除整個家庭。"
           }
         }
       }
@@ -14969,6 +15161,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法存取檔案，請重試。"
+          }
+        }
+      }
+    },
+    "無法確認這台的 iCloud 帳號是否建立了這個家庭": {
+      "comment": "刪除整個家庭：權限預檢分不出 Apple ID 關係（1.16 markRemoteAsDeleted）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't confirm whether this device's iCloud account created this family"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末のiCloudアカウントがこのファミリーを作成したか確認できませんでした"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認這台的 iCloud 帳號是否建立了這個家庭"
+          }
+        }
+      }
+    },
+    "無法確認雲端資料是否已刪除": {
+      "comment": "刪除整個家庭未完成 alert 標題——雲端狀態不確定（1.16 WholeFamilyDeletionFailure）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't Confirm Cloud Deletion"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラウドのデータが削除されたか確認できません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認雲端資料是否已刪除"
           }
         }
       }
@@ -15884,6 +16124,30 @@
         }
       }
     },
+    "目前無法確認雲端狀態，請連上網路後再試一次。": {
+      "comment": "刪除整個家庭撤回——查不到雲端（1.16 WholeFamilyDeletionCancelResult.failed）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cloud can't be checked right now. Please try again once you're online."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラウドの状態を今は確認できません。ネットワークにつないでからもう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前無法確認雲端狀態，請連上網路後再試一次。"
+          }
+        }
+      }
+    },
     "目前頭像": {
       "comment": "小孩端頭像選擇 sheet 的預覽 Section 標題",
       "extractionState": "manual",
@@ -16432,6 +16696,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "移除這張照片？"
+          }
+        }
+      }
+    },
+    "稍後再說": {
+      "comment": "刪除整個家庭未完成 alert 按鈕——先不處理（1.16）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あとで"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稍後再說"
           }
         }
       }
@@ -17680,6 +17968,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "繼續"
+          }
+        }
+      }
+    },
+    "繼續刪除": {
+      "comment": "刪除整個家庭未完成 alert 按鈕（1.16）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue Deleting"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除を続ける"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續刪除"
           }
         }
       }
@@ -19075,26 +19387,26 @@
         }
       }
     },
-    "請輸入家庭代碼「%@」確認：": {
-      "comment": "刪除整個家庭 sheet 輸入代碼提示（%@＝家庭代碼）（1.16）",
+    "請輸入下面的家庭代碼確認：": {
+      "comment": "刪除整個家庭確認頁——輸入代碼提示（代碼另以等寬字顯示）（1.16）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To confirm, enter the family code “%@”:"
+            "value": "Type the family code below to confirm:"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "確認のため、家族コード「%@」を入力してください："
+            "value": "確認のため、下の家族コードを入力してください："
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "請輸入家庭代碼「%@」確認："
+            "value": "請輸入下面的家庭代碼確認："
           }
         }
       }
@@ -20022,6 +20334,54 @@
         }
       }
     },
+    "這個 Apple ID 在 iCloud 裡的本 App 資料會保留。": {
+      "comment": "離開家庭（無法確認 Apple ID）附加說明（1.16 DeviceClearPlan）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app's data in this Apple ID's iCloud will be kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このApple IDのiCloudにあるこのアプリのデータは残ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個 Apple ID 在 iCloud 裡的本 App 資料會保留。"
+          }
+        }
+      }
+    },
+    "這個 Apple ID 在 iCloud 裡的本 App 資料會保留。如果用這個 Apple ID 的裝置都不再使用點點任務，可以到 iOS「設定」>［你的名字］> iCloud >「管理帳號儲存空間」> 點點任務刪除。": {
+      "comment": "離開家庭（不同 Apple ID）附加說明：iCloud 資料保留與刪除方式（1.16 DeviceClearPlan）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app's data in this Apple ID's iCloud will be kept. If no device using this Apple ID will use DotDot Tasks anymore, you can delete it in the iOS Settings app > [your name] > iCloud > Manage Account Storage > DotDot Tasks."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このApple IDのiCloudにあるこのアプリのデータは残ります。このApple IDを使うどの端末でもポチポチクエストを使わなくなる場合は、iOSの「設定」>［ユーザ名］> iCloud >「アカウントのストレージを管理」> ポチポチクエスト から削除できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個 Apple ID 在 iCloud 裡的本 App 資料會保留。如果用這個 Apple ID 的裝置都不再使用點點任務，可以到 iOS「設定」>［你的名字］> iCloud >「管理帳號儲存空間」> 點點任務刪除。"
+          }
+        }
+      }
+    },
     "這個功能只給建立家庭的裝置使用。如果這個家庭是其他家長建立、你是之後用家庭代碼加入的，請改用「離開家庭並清除這台裝置」，家人的資料就不會受影響。": {
       "comment": "刪除整個家庭 sheet——unknown 角色的強烈提醒（1.16）",
       "extractionState": "manual",
@@ -20142,6 +20502,30 @@
         }
       }
     },
+    "這個家庭已被刪除，這台裝置上的家庭資料也一併清除了。": {
+      "comment": "家庭已被刪除 alert——舊版／unverified 標記，不說是誰刪的（1.16 RemoteDeletionStatus.wipeNotice）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This family has been deleted, and the family data on this device has been cleared too."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このファミリーは削除されました。この端末の家族データも消去しました。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個家庭已被刪除，這台裝置上的家庭資料也一併清除了。"
+          }
+        }
+      }
+    },
     "這個家庭已被建立者刪除。可以建立新的家庭，或請家人提供新的家庭代碼。": {
       "comment": "加入家庭錯誤——家庭已被建立者刪除（1.16 FamilyJoinFailure.familyDeleted）",
       "extractionState": "manual",
@@ -20155,7 +20539,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このファミリーは作成した保護者によって削除されました。新しいファミリーを作成するか、新しいファミリーコードを受け取ってください。"
+            "value": "このファミリーは作成した保護者によって削除されました。新しいファミリーを作成するか、家族から新しい家族コードをもらってください。"
           }
         },
         "zh-Hant": {
@@ -20166,26 +20550,26 @@
         }
       }
     },
-    "這個家庭是由另一個 Apple ID 建立的，只有建立家庭的裝置能刪除整個家庭。你可以改用「離開家庭並清除這台裝置」。": {
-      "comment": "刪除整個家庭被拒 alert 內文（1.16）",
+    "這個家庭是由另一個 Apple ID 建立的，這台目前登入的 iCloud 帳號沒有權限刪除整個家庭。你仍然可以只清除這台裝置的資料。": {
+      "comment": "無法刪除整個家庭——不是建立者的 Apple ID（1.16）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This family was created with a different Apple ID, and only the device that created it can delete the whole family. You can use “Leave Family and Clear This Device” instead."
+            "value": "This family was created with a different Apple ID, so the iCloud account on this device doesn't have permission to delete the entire family. You can still clear only this device's data."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このファミリーは別のApple IDで作成されたため、ファミリー全体を削除できるのは作成した端末だけです。代わりに「ファミリーから退出してこの端末を消去」をお使いください。"
+            "value": "このファミリーは別のApple IDで作成されたため、この端末でサインインしているiCloudアカウントにはファミリー全体を削除する権限がありません。この端末のデータだけを消去することはできます。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "這個家庭是由另一個 Apple ID 建立的，只有建立家庭的裝置能刪除整個家庭。你可以改用「離開家庭並清除這台裝置」。"
+            "value": "這個家庭是由另一個 Apple ID 建立的，這台目前登入的 iCloud 帳號沒有權限刪除整個家庭。你仍然可以只清除這台裝置的資料。"
           }
         }
       }
@@ -20286,50 +20670,50 @@
         }
       }
     },
-    "這台裝置上的家庭資料（包含日記與旅行照片）會被清除，這個 Apple ID 在 iCloud 裡的本 App 資料也會一併刪除。其他家長與孩子的裝置、以及家庭的雲端資料都不受影響，之後可以再用家庭代碼加入。": {
-      "comment": "離開家庭（不同 Apple ID、立即清除）確認內文（1.16）",
+    "這台會先關閉 iCloud 同步，再清除這台裝置上的資料，完成後需要重新開啟 App。這樣用同一個 Apple ID 登入的其他裝置（例如孩子的 iPad）不會被一起清空，其他家長與孩子的裝置、以及家庭的雲端資料也都不受影響，之後可以再用家庭代碼加入。": {
+      "comment": "離開家庭（與建立者不同 Apple ID）確認內文（1.16 DeviceClearPlan）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Family data on this device (including diaries and travel photos) will be cleared, along with this app's data in this Apple ID's iCloud. Other parents' and children's devices and the family's cloud data won't be affected, and you can rejoin later with the family code."
+            "value": "iCloud sync will be turned off on this device before its data is cleared, and you'll need to reopen the app to finish. That way, other devices signed in with the same Apple ID (such as a child's iPad) won't be cleared too, and other parents' and children's devices and the family's cloud data won't be affected. You can rejoin later with the family code."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この端末の家族データ（日記や旅行の写真を含む）を消去し、このApple IDのiCloudにあるこのアプリのデータも削除します。ほかの保護者やお子さまの端末、家族のクラウドデータには影響しません。あとで家族コードを使ってまた参加できます。"
+            "value": "この端末のiCloud同期をオフにしてからデータを消去します。完了するにはアプリを開き直す必要があります。こうすることで、同じApple IDでサインインしているほかの端末（お子さまのiPadなど）まで消去されることはなく、ほかの保護者やお子さまの端末、家族のクラウドデータにも影響しません。あとで家族コードを使ってまた参加できます。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "這台裝置上的家庭資料（包含日記與旅行照片）會被清除，這個 Apple ID 在 iCloud 裡的本 App 資料也會一併刪除。其他家長與孩子的裝置、以及家庭的雲端資料都不受影響，之後可以再用家庭代碼加入。"
+            "value": "這台會先關閉 iCloud 同步，再清除這台裝置上的資料，完成後需要重新開啟 App。這樣用同一個 Apple ID 登入的其他裝置（例如孩子的 iPad）不會被一起清空，其他家長與孩子的裝置、以及家庭的雲端資料也都不受影響，之後可以再用家庭代碼加入。"
           }
         }
       }
     },
-    "這台裝置上的家庭資料（包含日記與旅行照片）會被清除，這個 Apple ID 在 iCloud 裡的本 App 資料也會一併刪除。家庭會繼續存在，其他家長與孩子的裝置照常使用。": {
-      "comment": "creator 只清除這台（不同 Apple ID、立即清除）確認內文（1.16）",
+    "這台裝置上有不只一個家庭的資料（可能是 iCloud 從使用同一個 Apple ID 的其他裝置同步進來的）。為了不刪到其他家庭，無法從這台刪除整個家庭；你仍然可以只清除這台裝置的資料。": {
+      "comment": "無法刪除整個家庭——store 混了互不相干的家庭（1.16 FamilyDeletionPolicy.hasUnrelatedFamilies）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Family data on this device (including diaries and travel photos) will be cleared, along with this app's data in this Apple ID's iCloud. The family stays in place, and other parents' and children's devices keep working as usual."
+            "value": "This device has data from more than one family (possibly synced in by iCloud from another device using the same Apple ID). To avoid deleting another family, the entire family can't be deleted from this device. You can still clear only this device's data."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この端末の家族データ（日記や旅行の写真を含む）を消去し、このApple IDのiCloudにあるこのアプリのデータも削除します。ファミリーはそのまま残り、ほかの保護者やお子さまの端末はこれまでどおり使えます。"
+            "value": "この端末には複数のファミリーのデータがあります（同じApple IDを使うほかの端末からiCloudで同期された可能性があります）。ほかのファミリーを削除しないよう、この端末からファミリー全体を削除することはできません。この端末のデータだけを消去することはできます。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "這台裝置上的家庭資料（包含日記與旅行照片）會被清除，這個 Apple ID 在 iCloud 裡的本 App 資料也會一併刪除。家庭會繼續存在，其他家長與孩子的裝置照常使用。"
+            "value": "這台裝置上有不只一個家庭的資料（可能是 iCloud 從使用同一個 Apple ID 的其他裝置同步進來的）。為了不刪到其他家庭，無法從這台刪除整個家庭；你仍然可以只清除這台裝置的資料。"
           }
         }
       }
@@ -20358,26 +20742,50 @@
         }
       }
     },
-    "這台裝置在更新前就已使用這個家庭，無法確認是不是建立家庭的裝置。一般請選「離開家庭並清除這台裝置」；只有建立家庭的裝置才需要刪除整個家庭。": {
-      "comment": "關於與隱私 footer——unknown（舊版升上來）（1.16）",
+    "這台裝置在更新前就已使用這個家庭，App 無法確認它是不是建立家庭的那台。如果家庭是你在這台建立的，或只有你在使用，請選「刪除整個家庭」，雲端資料才會一起刪除；如果是用其他家長給的家庭代碼加入的，請選「離開家庭並清除這台裝置」。": {
+      "comment": "關於與隱私 footer——unknown 角色（1.16）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device was already using this family before the update, so we can't confirm whether it's the device that created the family. In most cases, choose “Leave Family and Clear This Device”; only the creator's device needs to delete the whole family."
+            "value": "This device was already using this family before the update, so the app can't tell whether it's the device that created the family. If you created the family on this device, or you're the only one using it, choose “Delete Entire Family” so the cloud data is deleted too. If you joined with a family code from another parent, choose “Leave Family and Clear This Device”."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この端末はアップデート前からこのファミリーを使っているため、ファミリーを作成した端末かどうかを確認できません。通常は「ファミリーから退出してこの端末を消去」を選んでください。ファミリー全体の削除が必要なのは、作成した端末だけです。"
+            "value": "この端末はアップデート前からこのファミリーを使っているため、ファミリーを作成した端末かどうかアプリでは確認できません。この端末でファミリーを作成した場合や、あなただけが使っている場合は、クラウドのデータも削除されるよう「ファミリー全体を削除」を選んでください。ほかの保護者からもらった家族コードで参加した場合は、「ファミリーから退出してこの端末を消去」を選んでください。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "這台裝置在更新前就已使用這個家庭，無法確認是不是建立家庭的裝置。一般請選「離開家庭並清除這台裝置」；只有建立家庭的裝置才需要刪除整個家庭。"
+            "value": "這台裝置在更新前就已使用這個家庭，App 無法確認它是不是建立家庭的那台。如果家庭是你在這台建立的，或只有你在使用，請選「刪除整個家庭」，雲端資料才會一起刪除；如果是用其他家長給的家庭代碼加入的，請選「離開家庭並清除這台裝置」。"
+          }
+        }
+      }
+    },
+    "這台裝置沒有登入 iCloud": {
+      "comment": "刪除整個家庭失敗原因（括號內）（1.16）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this device isn't signed in to iCloud"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末はiCloudにサインインしていません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置沒有登入 iCloud"
           }
         }
       }
@@ -21436,6 +21844,30 @@
         }
       }
     },
+    "還有部分雲端資料沒清完": {
+      "comment": "刪除整個家庭未完成 alert 標題——公開庫已刪、私有／旅行 zone 沒清完（1.16）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some Cloud Data Wasn't Cleared"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラウドのデータの一部が消去されていません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還有部分雲端資料沒清完"
+          }
+        }
+      }
+    },
     "還沒有任何約定記錄": {
       "comment": "記錄 tab 空狀態標題",
       "extractionState": "manual",
@@ -22444,26 +22876,50 @@
         }
       }
     },
-    "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響；要清掉雲端照片請用下方「刪除所有資料」。": {
-      "comment": "旅行共享：設定頁開關卡 footer（開關語意）",
+    "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響。共享照片存在建立共享區域那台裝置的 iCloud；離開家庭只會清除這台裝置上的照片。": {
+      "comment": "旅行共享：設定頁開關卡 footer——member／unknown（1.16 SettingsView.travelShareFooter）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turning this off only stops syncing on this device: photos already downloaded stay here, and the shared area and the other parent's photos are unaffected. To remove photos from iCloud, use “Delete All Data” below."
+            "value": "Turning this off only stops syncing on this device: photos already downloaded stay here, and the shared area and the other parent's photos are unaffected. Shared photos are stored in the iCloud of the device that created the shared area; leaving the family only clears the photos on this device."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "オフにするとこの端末の同期だけが止まります。ダウンロード済みの写真はこの端末に残り、共有エリアともう一人の保護者の写真には影響しません。クラウド上の写真を消すには下の「すべてのデータを削除」を使ってください。"
+            "value": "オフにするとこの端末の同期だけが止まります。ダウンロード済みの写真はこの端末に残り、共有エリアともう一人の保護者の写真には影響しません。共有写真は共有エリアを作成した端末のiCloudに保存されています。ファミリーから退出しても、消去されるのはこの端末の写真だけです。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響；要清掉雲端照片請用下方「刪除所有資料」。"
+            "value": "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響。共享照片存在建立共享區域那台裝置的 iCloud；離開家庭只會清除這台裝置上的照片。"
+          }
+        }
+      }
+    },
+    "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響；要清掉雲端上的共享照片，請用下方「刪除整個家庭」。": {
+      "comment": "旅行共享：設定頁開關卡 footer——creator（1.16 SettingsView.travelShareFooter）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning this off only stops syncing on this device: photos already downloaded stay here, and the shared area and the other parent's photos are unaffected. To remove the shared photos from iCloud, use “Delete Entire Family” below."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフにするとこの端末の同期だけが止まります。ダウンロード済みの写真はこの端末に残り、共有エリアともう一人の保護者の写真には影響しません。クラウド上の共有写真を消すには、下の「ファミリー全体を削除」を使ってください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響；要清掉雲端上的共享照片，請用下方「刪除整個家庭」。"
           }
         }
       }
@@ -22492,26 +22948,26 @@
         }
       }
     },
-    "關閉方式：從螢幕底部往上滑並稍微停住，打開 App 切換畫面，再把點點任務往上滑掉。": {
-      "comment": "DeviceWipePendingView 關閉方式（1.16）",
+    "關閉方式：從螢幕底部往上滑並稍微停住，打開 App 切換畫面，再把點點任務往上滑掉。有主畫面按鈕的機型：連按兩下主畫面按鈕，再把點點任務往上滑掉。": {
+      "comment": "重新開啟畫面——關閉 App 的方式（含主畫面按鈕機型）（1.16 DeviceWipePendingView）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To close it: swipe up from the bottom of the screen and pause to open the app switcher, then swipe DotDot Tasks up and away."
+            "value": "To close it: swipe up from the bottom of the screen and pause to open the app switcher, then swipe DotDot Tasks up and away. On devices with a Home button: double-click the Home button, then swipe DotDot Tasks up and away."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "閉じ方：画面の下端から上にスワイプして少し止め、アプリスイッチャーを開いてから、ポチポチクエストを上にスワイプします。"
+            "value": "閉じ方：画面の下端から上にスワイプして少し止め、アプリスイッチャーを開いてから、ポチポチクエストを上にスワイプします。ホームボタンのある機種では、ホームボタンをダブルクリックしてから、ポチポチクエストを上にスワイプします。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "關閉方式：從螢幕底部往上滑並稍微停住，打開 App 切換畫面，再把點點任務往上滑掉。"
+            "value": "關閉方式：從螢幕底部往上滑並稍微停住，打開 App 切換畫面，再把點點任務往上滑掉。有主畫面按鈕的機型：連按兩下主畫面按鈕，再把點點任務往上滑掉。"
           }
         }
       }
@@ -22683,26 +23139,26 @@
         }
       }
     },
-    "離開家庭時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。重新開啟後，這台會再同步這個 Apple ID 在 iCloud 上的資料（可能包含原本家庭的資料）。": {
+    "離開家庭時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這台會再同步這個 Apple ID 在 iCloud 上的資料（可能包含原本家庭的資料），這台之後建立的家庭也會同步到使用同一個 Apple ID 的其他裝置。": {
       "comment": "iCloud footer（離開家庭時關閉同步的原因）（1.16）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "iCloud sync was turned off on this device when you left the family, so other devices on the same Apple ID aren't affected. If you turn it back on, this device will sync this Apple ID's iCloud data again (which may include the previous family's data)."
+            "value": "iCloud sync was turned off on this device when you left the family, so other devices on the same Apple ID aren't affected. If you turn iCloud sync back on, this device will sync this Apple ID's iCloud data again (which may include the previous family's data), and any family you create on this device will also sync to other devices on the same Apple ID."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ファミリーから退出したとき、同じApple IDを使うほかの端末に影響しないよう、この端末のiCloud同期をオフにしました。再びオンにすると、このApple IDのiCloudにあるデータ（以前のファミリーのデータを含む場合があります）をこの端末でも同期します。"
+            "value": "ファミリーから退出したとき、同じApple IDを使うほかの端末に影響しないよう、この端末のiCloud同期をオフにしました。iCloud同期を再びオンにすると、このApple IDのiCloudにあるデータ（以前のファミリーのデータを含む場合があります）をこの端末でも同期し、この端末で作成したファミリーも同じApple IDを使うほかの端末に同期されます。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "離開家庭時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。重新開啟後，這台會再同步這個 Apple ID 在 iCloud 上的資料（可能包含原本家庭的資料）。"
+            "value": "離開家庭時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這台會再同步這個 Apple ID 在 iCloud 上的資料（可能包含原本家庭的資料），這台之後建立的家庭也會同步到使用同一個 Apple ID 的其他裝置。"
           }
         }
       }
@@ -22755,26 +23211,74 @@
         }
       }
     },
-    "雲端上的家庭資料、這台裝置的資料，以及其他家長與孩子裝置上的這個家庭，都會被清除，而且無法復原。": {
-      "comment": "刪除整個家庭 sheet 說明（1.16）",
+    "雲端上的家庭已經刪除，其他家人的裝置也會自動清除；但還有部分雲端資料沒清完（%@）。你可以重試，或先刪除這台裝置的資料，沒刪完的旅行照片會在之後自動再試。": {
+      "comment": "刪除整個家庭失敗——公開庫已刪（1.16 WholeFamilyDeletionFailure.familyAlreadyDeleted）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The family's cloud data, the data on this device, and this family on every other parent's and child's device will all be cleared. This can't be undone."
+            "value": "The family has been deleted from iCloud, and your family's other devices will clear it automatically, but some cloud data wasn't cleared yet (%@). You can try again, or delete this device's data now — leftover travel photos will be retried automatically later."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "クラウド上の家族データ、この端末のデータ、ほかの保護者やお子さまの端末にあるこのファミリーが、すべて消去されます。元に戻すことはできません。"
+            "value": "クラウド上のファミリーは削除され、家族のほかの端末も自動的に消去されます。ただし、クラウドのデータの一部がまだ消去されていません（%@）。もう一度試すか、先にこの端末のデータを削除できます。残った旅の写真はあとで自動的に再試行します。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "雲端上的家庭資料、這台裝置的資料，以及其他家長與孩子裝置上的這個家庭，都會被清除，而且無法復原。"
+            "value": "雲端上的家庭已經刪除，其他家人的裝置也會自動清除；但還有部分雲端資料沒清完（%@）。你可以重試，或先刪除這台裝置的資料，沒刪完的旅行照片會在之後自動再試。"
+          }
+        }
+      }
+    },
+    "雲端上的家庭已經刪除，無法取消。這台裝置上的家庭資料也會一併清除。": {
+      "comment": "刪除整個家庭撤回——家庭已刪（1.16 WholeFamilyDeletionCancelResult.alreadyDeleted）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The family has already been deleted from iCloud, so the deletion can't be canceled. The family data on this device will be cleared too."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラウド上のファミリーはすでに削除されているため、取り消せません。この端末の家族データも消去します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端上的家庭已經刪除，無法取消。這台裝置上的家庭資料也會一併清除。"
+          }
+        }
+      }
+    },
+    "雲端上的家庭資料、這台裝置的資料，以及其他家長與孩子裝置上的這個家庭（包含孩子的日記錄音、照片與旅行照片），都會被清除，而且無法復原。建議先到「日記備份」匯出。": {
+      "comment": "刪除整個家庭確認頁內文（1.16 DeleteWholeFamilySheet）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The family's data in iCloud, this device's data, and this family on other parents' and children's devices (including children's diary recordings, photos, and travel photos) will all be deleted, and this can't be undone. We recommend exporting from “Diary Backup” first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラウド上の家族データ、この端末のデータ、そしてほかの保護者やお子さまの端末にあるこのファミリー（お子さまの日記の録音、写真、旅の写真を含む）がすべて削除され、元に戻せません。先に「日記のバックアップ」から書き出しておくことをおすすめします。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端上的家庭資料、這台裝置的資料，以及其他家長與孩子裝置上的這個家庭（包含孩子的日記錄音、照片與旅行照片），都會被清除，而且無法復原。建議先到「日記備份」匯出。"
           }
         }
       }
@@ -23469,6 +23973,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "點點任務匯出"
+          }
+        }
+      }
+    },
+    "點點任務在刪除整個家庭的途中被關閉了。你可以繼續刪除；如果不想刪除了，也可以取消刪除，App 會先確認雲端狀態再把家庭恢復原狀。": {
+      "comment": "刪除整個家庭未完成——App 在途中被關閉（1.16 WholeFamilyDeletionFailure.interrupted）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DotDot Tasks was closed while deleting the entire family. You can continue the deletion. If you no longer want to delete, you can cancel — the app will check the cloud first, then restore the family."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリー全体を削除している途中でポチポチクエストが閉じられました。削除を続けることができます。削除をやめる場合は取り消すこともできます。アプリがクラウドの状態を確認してからファミリーを元に戻します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點點任務在刪除整個家庭的途中被關閉了。你可以繼續刪除；如果不想刪除了，也可以取消刪除，App 會先確認雲端狀態再把家庭恢復原狀。"
           }
         }
       }

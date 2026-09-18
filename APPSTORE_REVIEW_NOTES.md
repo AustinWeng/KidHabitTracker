@@ -3,7 +3,7 @@
 > **版本脈絡**：App Store 從 **1.13.0** 直接跳到 **1.16.0**，一次帶上 1.14（iOS 27 相容：錄音取消還原鎖屏、拔耳機／音訊重置收尾、播放後釋放音訊、前景通知）、1.15「旅行回憶」、1.16「旅行回憶全家共享」。1.15 只上過 TestFlight。
 > ASC 版本記錄沿用既有的 1.14.0（id `7d4c8458-3127-4f0a-8449-baa89de79dcc`，Prepare for Submission），送審前把 versionString 改成 1.16.0（見 SUBMISSION.md 1.16 節）。
 >
-> **貼到 ASC 的是英文純文字版**（本檔最後一節「ASC 貼上版」，同一份存在 session scratchpad `mkt/review_notes_1.16.txt`）：3,947 字元（換行以 CRLF 計為 3,983），低於 ASC 4,000 字元上限（python 驗證；2026-09-19 家庭刪除修正改寫 DATA DELETION 段後重算，scratchpad 那份 txt 需同步更新）。
+> **貼到 ASC 的是英文純文字版**（本檔最後一節「ASC 貼上版」）：3,938 字元（換行以 CRLF 計為 3,973），低於 ASC 4,000 字元上限（python 驗證；2026-09-19 家庭刪除審查修正改寫 DATA DELETION 段後重算）。**以本檔為準**：session scratchpad 的 `mkt/review_notes_1.16.txt` 仍是改版前的舊文字（寫的是已經不存在的 "Delete All Family Data"），送審前不要貼那份。
 > 「Demo Account」維持不需要（`demoAccountRequired = false`）；聯絡人欄位（Austin Weng、電話、Email）已在 ASC、不動。
 > 本檔所有按鈕文字都在 2026-09-19 對照程式碼與 `Localizable.xcstrings` 的 en 譯文確認過（對照表見「字串對照」一節）。
 
@@ -113,9 +113,9 @@ Info.plist 只有兩個 usage description：
 - 若本機是旅行共享的建立者，刪除整個 `TravelShare-<code>` 共享 zone（zoneNotFound 視為成功；失敗會阻止本機刪除並提示）；參與者只清本機 state
 - 清空本機 SwiftData（含獨立的 Travel store）、日記／旅行縮圖與地圖快照快取、本機家庭代碼、通知排程、PIN 冷卻狀態，回到 onboarding
 
-雲端刪除失敗會明確告知，提供「重試」（**Try Again**）或「仍要刪除本機」（**Delete Local Anyway**），不會靜默略過。
+雲端刪除失敗會明確告知並依雲端狀態給選項，不會靜默略過：雲端沒有變動時「重試」（**Try Again**）／「只清除這台裝置」（**Clear Only This Device**）／「取消刪除」（**Cancel Deletion**）；無法確認雲端狀態時「重試」／「取消刪除」／「稍後再說」（**Later**）；公開庫已刪、後續沒清完時「重試」／「仍要刪除本機」（**Delete Local Anyway**）。App 在刪除途中被關閉，下次開設定頁會出現「上次的『刪除整個家庭』沒有完成」，可「繼續刪除」（**Continue Deleting**）或「取消刪除」。
 
-建立者另有「只清除這台裝置」（**Clear Only This Device**）；用家庭代碼加入的家長只有「離開家庭並清除這台裝置」（**Leave Family and Clear This Device**）：清除這台裝置的本機資料（不同 Apple ID 時連同自己 iCloud 裡的本 App 資料），不動家庭的雲端資料與其他家人的裝置。這台與建立家庭的裝置同一個 Apple ID（或無法確認）時，會先關閉這台的 iCloud 同步並請使用者重新開啟 App，在下次啟動、開資料庫之前刪除本機檔案，避免刪除經 iCloud 鏡射傳到建立者的裝置。
+建立者另有「只清除這台裝置」（**Clear Only This Device**）；用家庭代碼加入的家長只有「離開家庭並清除這台裝置」（**Leave Family and Clear This Device**）：只清除這台裝置的本機資料，不動家庭的雲端資料與其他家人的裝置。兩者都會先關閉這台的 iCloud 同步並請使用者重新開啟 App，在下次啟動、開資料庫之前刪除本機檔案，避免刪除經 iCloud 鏡射傳到使用同一個 Apple ID 的其他裝置（例如建立者的手機或孩子的 iPad）。這個 Apple ID 在 iCloud 裡的本 App 資料不會被這個動作刪除；確認文案說明可到 iOS 設定的 iCloud 儲存空間刪除（僅在與建立者不同 Apple ID 時才提示）。
 
 ---
 
@@ -182,7 +182,7 @@ Info.plist 只有兩個 usage description：
 | 成長紀錄／約定／記約定 | Growth Tracking／Promises／New Promise | DashboardView、AgreementSheetView.swift |
 | 關於與隱私／刪除整個家庭／只清除這台裝置 | About & Privacy／Delete Entire Family／Clear Only This Device | SettingsView、DeleteWholeFamilySheet |
 | 離開家庭並清除這台裝置（加入的家長） | Leave Family and Clear This Device | SettingsView |
-| 重試／仍要刪除本機 | Try Again／Delete Local Anyway | SettingsView |
+| 重試／仍要刪除本機／取消刪除／繼續刪除／稍後再說 | Try Again／Delete Local Anyway／Cancel Deletion／Continue Deleting／Later | FamilyMembership.swift（WholeFamilyDeletionFailure）、SettingsView |
 
 已知字串問題（不影響審核路徑，備忘）：地點卡「加一個第一次」alert 的確認鈕用了 key「加入」，en 顯示 **Join**、ja 顯示「参加」（該 key 是「加入家庭」alert 的譯文）；應拆成獨立 key（例如 en「Add」）。審核備註刻意不提這顆按鈕。
 
@@ -226,5 +226,5 @@ PERMISSIONS (none new)
 Microphone and speech recognition (voice diary), notifications. No location, photo library or camera.
 
 DATA DELETION (5.1.1(v))
-Creator's device: Settings > About & Privacy > "Delete Entire Family" (PIN + family code) deletes the public family record, private CloudKit copy, creator's shared travel zone and local data; on failure: "Try Again" or "Delete Local Anyway". Joined parents get "Leave Family and Clear This Device" (this device only).
+Creator's device: Settings > About & Privacy > "Delete Entire Family" (PIN + family code) deletes the public family record, private CloudKit copy, shared travel zone and local data; cloud failures offer "Try Again" or "Cancel Deletion". Joined parents: "Leave Family and Clear This Device" (this device only).
 ```

@@ -239,7 +239,11 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]
-    @State private var showRemoteDeletedAlert = false
+    /// 家庭被刪除、這台清完本機後的提示（依標記種類，見 RemoteDeletionStatus.wipeNotice）。
+    @State private var remoteDeletionNotice: String?
+    /// 1.16（審查 DS-5）：這台是建立家庭的裝置，刪除卻不是這台發出的——不自動清，
+    /// 讓使用者選保留（改用新代碼）或清除。值是被刪除的那個代碼。
+    @State private var foreignDeletionCode: String?
     @AppStorage("familyCode") private var familyCode: String = ""
     /// 1.16 家庭刪除修正（R3）：同 Apple ID 的「離開／只清除這台」已確認、等重新開啟
     /// 在容器建立前刪檔。期間整棵樹換成 DeviceWipePendingView，所有會寫 store 的
@@ -275,11 +279,20 @@ struct ContentView: View {
         // 首幀佈局一起動畫化 —— 進度卡等內容從 navbar/tab bar 尚未定位的
         // 偏下位置「滑上來」，切換身分時整棵樹跟著動畫也造成卡頓。
         // 移除後切換直接呈現最終佈局（TabView 切 tab 本來就是硬切，一致）。
-        .alert("家庭已被刪除", isPresented: $showRemoteDeletedAlert) {
-            Button("好", role: .cancel) {}
+        .alert("家庭已被刪除", isPresented: remoteDeletionNoticeBinding) {
+            Button("好", role: .cancel) { remoteDeletionNotice = nil }
         } message: {
-            // 1.16：只有驗證過是建立者刪除的標記才會走到這裡（RemoteDeletionStatus）。
-            Text("建立這個家庭的家長已刪除整個家庭，這台裝置上的家庭資料也一併清除了。")
+            // 1.16：只有資料記錄已不在的刪除才會走到這裡（RemoteDeletionStatus）；
+            // 舊版／unverified 標記不說是誰刪的。
+            Text(remoteDeletionNotice ?? "")
+        }
+        .alert("家庭的雲端資料已被刪除", isPresented: foreignDeletionBinding, presenting: foreignDeletionCode) { code in
+            Button("保留並使用新代碼") { keepFamilyWithNewCode(replacing: code) }
+            Button("清除這台的資料", role: .destructive) {
+                wipeAllLocalDataDueToRemoteDelete(status: .deletedLegacy, notify: false)
+            }
+        } message: { _ in
+            Text("刪除不是從這台建立家庭的裝置發出的（可能是使用同一個 Apple ID 的其他裝置，或舊版點點任務）。這台的資料還在：可以保留並改用新的家庭代碼（其他家人需要用新代碼重新加入），或一起清除這台的資料。")
         }
         .onChange(of: scenePhase) { _, phase in
             // On every return to the foreground: check the remote-deletion
@@ -476,9 +489,10 @@ struct ContentView: View {
                     // 在 Family 沒有 claim 時會自己 await 一輪家庭同步再決定要不要選舉。
                     let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
                     guard !code.isEmpty else { return }
-                    // 1.16（R5）：只有驗證過的刪除標記才清本機（被忽略的舊版標記照常同步）。
-                    if await CloudKitSyncService.shared.remoteDeletionStatus(code: code).isDeleted {
-                        await MainActor.run { wipeAllLocalDataDueToRemoteDelete() }
+                    // 1.16（R5）：只有資料記錄已不在的刪除才算（被忽略的標記照常同步）；
+                    // 建立者裝置遇到不是自己發出的刪除先問（DS-5）。
+                    let check = await CloudKitSyncService.shared.remoteDeletionCheck(code: code)
+                    if await MainActor.run(body: { handleRemoteDeletion(check, code: code) }) {
                         return
                     }
                     if let family = families.first {
@@ -513,20 +527,87 @@ struct ContentView: View {
         // here in a sim.
         if ProcessInfo.processInfo.arguments.contains("-screenshotMode") || isRunningUnitTests { return }
         Task {
-            // 1.16（R5）：同冷啟動，只有 deletedByCreator／deletedLegacy 才清。
-            if await CloudKitSyncService.shared.remoteDeletionStatus(code: code).isDeleted {
-                await MainActor.run { wipeAllLocalDataDueToRemoteDelete() }
+            // 1.16（R5）：同冷啟動。
+            let check = await CloudKitSyncService.shared.remoteDeletionCheck(code: code)
+            _ = await MainActor.run(body: { handleRemoteDeletion(check, code: code) })
+        }
+    }
+
+    /// 回傳 true＝家庭已被刪除（已清本機，或已問建立者），呼叫端不要再同步。
+    @MainActor
+    private func handleRemoteDeletion(_ check: RemoteDeletionCheck, code: String) -> Bool {
+        // 等待期間代碼換了（加入別的家庭、刪除進行中）就不處理。
+        guard familyCode == code, !localWipePending else { return false }
+        switch RemoteDeletionReaction.decide(
+            status: check.status,
+            storedRole: FamilyRoleStore.stored(),
+            issuedByThisDevice: check.issuedByThisDevice
+        ) {
+        case .none:
+            return false
+        case .wipe:
+            wipeAllLocalDataDueToRemoteDelete(status: check.status, notify: true)
+            return true
+        case .askCreator:
+            if foreignDeletionCode == nil { foreignDeletionCode = code }
+            return true
+        }
+    }
+
+    /// 建立者選「保留」：舊代碼的公開記錄已被刪，不去跟那次刪除搶（不撤標記、不重建舊
+    /// 記錄）；這台保留資料、以新代碼重新上傳，角色維持 creator。舊家庭的旅行共享 claim
+    /// 指向已刪除家庭的共享區域，清掉讓新代碼重新選 owner；這台若是舊區域的 owner，
+    /// 刪掉它（失敗排進待清單，回前景重試）。
+    @MainActor
+    private func keepFamilyWithNewCode(replacing oldCode: String) {
+        guard familyCode == oldCode, !localWipePending else { return }
+        for family in families {
+            family.travelShareURL = nil
+            family.travelShareUpdatedAt = nil
+            family.travelShareGeneration = nil
+            family.travelOwnerRecordName = nil
+        }
+        do {
+            try modelContext.save()
+        } catch {
+            print("[RemoteDelete] clearing travel share claim failed: \(error)")
+        }
+        familyCode = CloudKitSyncService.shared.generateFamilyCode()
+        TravelShareIntro.hasShown = false
+        Task {
+            do {
+                try await TravelShareEngine.shared.wipeSharedZoneIfOwner(familyCode: oldCode, deferOnFailure: true)
+            } catch {
+                print("[RemoteDelete] old travel share zone wipe queued for retry: \(error)")
+                await TravelShareEngine.shared.resetState()
             }
         }
+        if let family = families.first {
+            CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
+        }
+    }
+
+    private var remoteDeletionNoticeBinding: Binding<Bool> {
+        Binding(
+            get: { remoteDeletionNotice != nil },
+            set: { if !$0 { remoteDeletionNotice = nil } }
+        )
+    }
+
+    private var foreignDeletionBinding: Binding<Bool> {
+        Binding(
+            get: { foreignDeletionCode != nil },
+            set: { if !$0 { foreignDeletionCode = nil } }
+        )
     }
 
     /// Mirrors SettingsView.deleteAllData minus the tombstone upsert —
     /// the creator's device has already written the tombstone and deleted the
     /// family record; this device just needs to bring its local state in line.
-    /// 1.16：本機刪除照舊經鏡射匯出——整個家庭已被建立者刪除，同 Apple ID 的
-    /// 其他裝置本來也要清。
+    /// 1.16：本機刪除照舊經鏡射匯出——公開庫的家庭資料記錄已不在（只有建立者的
+    /// Apple ID 刪得掉它），同 Apple ID 的其他裝置本來也要清。
     @MainActor
-    private func wipeAllLocalDataDueToRemoteDelete() {
+    private func wipeAllLocalDataDueToRemoteDelete(status: RemoteDeletionStatus, notify: Bool) {
         guard !localWipePending else { return }
         for family in families { modelContext.delete(family) }
         for profile in allProfiles { modelContext.delete(profile) }
@@ -566,6 +647,6 @@ struct ContentView: View {
             await TravelShareEngine.shared.resetState()
         }
         appState.logout()
-        showRemoteDeletedAlert = true
+        if notify { remoteDeletionNotice = status.wipeNotice }
     }
 }

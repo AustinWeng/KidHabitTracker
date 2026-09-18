@@ -38,9 +38,17 @@ struct DeleteWholeFamilySheet: View {
                         .parentInk()
                         .frame(maxWidth: .infinity)
 
-                    Text("雲端上的家庭資料、這台裝置的資料，以及其他家長與孩子裝置上的這個家庭，都會被清除，而且無法復原。")
+                    // 最不可逆的動作要點名孩子的日記錄音、照片與旅行照片，並引導先備份
+                    //（比照刪除單一小孩的 alert）。
+                    Text("雲端上的家庭資料、這台裝置的資料，以及其他家長與孩子裝置上的這個家庭（包含孩子的日記錄音、照片與旅行照片），都會被清除，而且無法復原。建議先到「日記備份」匯出。")
                         .parentFont(.doodleBody(15))
                         .parentInk()
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    // 共享旅行照片可能存在另一位家長的 iCloud（旅行共享 owner 不一定是這台）。
+                    Text("如果共享的旅行照片存在另一位家長的 iCloud，會在那台裝置下次開啟點點任務時刪除。")
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft(0.9)
                         .fixedSize(horizontal: false, vertical: true)
 
                     if !isVerifiedCreator {
@@ -62,9 +70,19 @@ struct DeleteWholeFamilySheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("請輸入家庭代碼「\(familyCode)」確認：")
+                        Text("請輸入下面的家庭代碼確認：")
                             .parentFont(.doodleHandwrite(16))
                             .parentInk()
+                        // 代碼用等寬字另外顯示：手寫字型裡 L／I、D／O 不好分辨。
+                        Text(familyCode)
+                            .font(.system(.title3, design: .monospaced).weight(.semibold))
+                            .parentInk()
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(theme.cream, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.ink.opacity(0.4), lineWidth: 1))
+                            .accessibilityLabel(Text(familyCode.map(String.init).joined(separator: " ")))
                         TextField("家庭代碼", text: $typedCode)
                             .font(.system(.body, design: .monospaced))
                             .textInputAutocapitalization(.characters)

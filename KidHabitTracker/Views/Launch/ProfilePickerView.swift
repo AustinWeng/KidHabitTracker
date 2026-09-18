@@ -422,6 +422,15 @@ struct OnboardingView: View {
             .padding(.horizontal, 40)
 
             Button {
+                // 1.16 家庭刪除修正（審查 DS-6）：先清掉上一個家庭殘留的代碼——本機家庭
+                // 被清空（鏡射、iCloud 帳號切換等）但代碼沒清時會回到這裡；不清的話設定頁
+                // 不會產生新代碼，新家庭會同步進舊代碼的雲端記錄，這台還會變成那個家庭的
+                // creator。沒做完的「刪除整個家庭」紀錄也屬於舊家庭，一併作廢；旅行引擎
+                // 的 state 同理。
+                UserDefaults.standard.removeObject(forKey: "familyCode")
+                WholeFamilyDeletionJournal.clear()
+                TravelShareIntro.hasShown = false
+                Task { await TravelShareEngine.shared.resetState() }
                 DataSeeder.seedInitialData(
                     in: modelContext,
                     childNames: validNames,
@@ -679,8 +688,9 @@ struct OnboardingView: View {
         // 4. Persist family code so future syncs use the same shared record
         UserDefaults.standard.set(code, forKey: "familyCode")
         // 1.16 家庭刪除修正（R1）：用代碼加入的裝置是 member——只能離開家庭並清除
-        // 這台裝置，沒有刪除整個家庭的入口。
+        // 這台裝置，沒有刪除整個家庭的入口。舊家庭沒做完的刪除紀錄一併作廢。
         FamilyRoleStore.set(.member)
+        WholeFamilyDeletionJournal.clear()
         // 1.16 旅行共享：換了家庭 → 引擎 state 作廢（冪等）、說明卡下次進旅行頁再看一次。
         TravelShareIntro.hasShown = false
         Task { await TravelShareEngine.shared.resetState() }

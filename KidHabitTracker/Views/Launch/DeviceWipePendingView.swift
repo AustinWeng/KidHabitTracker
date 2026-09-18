@@ -28,7 +28,7 @@ struct DeviceWipePendingView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     Label {
-                        Text("關閉方式：從螢幕底部往上滑並稍微停住，打開 App 切換畫面，再把點點任務往上滑掉。")
+                        Text("關閉方式：從螢幕底部往上滑並稍微停住，打開 App 切換畫面，再把點點任務往上滑掉。有主畫面按鈕的機型：連按兩下主畫面按鈕，再把點點任務往上滑掉。")
                             .fixedSize(horizontal: false, vertical: true)
                     } icon: {
                         Image(systemName: "hand.draw")
@@ -41,7 +41,8 @@ struct DeviceWipePendingView: View {
                     }
                 }
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                // 淺粉底上用主要文字色：次要灰字對比不足（UX 審查）。
+                .foregroundStyle(.primary)
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.appPrimary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))

@@ -2,9 +2,10 @@
 
 > 分支 `claude/family-delete-fix`（從 `claude/dian-dian-download-growth-b17590` 的 bd2b1f6 分出）。
 > 程式正本：`Services/FamilyMembership.swift`（純函式與決策表）、`Services/DeviceLocalWipe.swift`（R3 清除機制）、
-> `Services/CloudKitSyncService.swift`（標記 v2、驗證、Apple ID 比對）、`Views/Parent/SettingsView.swift`、
+> `Services/CloudKitSyncService.swift`（標記 v2、權限預檢、驗證、撤回、Apple ID 比對）、`Views/Parent/SettingsView.swift`、
 > `Views/Parent/DeleteWholeFamilySheet.swift`、`Views/Launch/DeviceWipePendingView.swift`、`Views/Launch/ProfilePickerView.swift`（OnboardingView）、
 > `App/KidHabitTrackerApp.swift`。測試：`KidHabitTrackerTests/FamilyMembershipTests.swift`。
+> 第二輪（資料安全＋體驗合規兩路審查後）的修正紀錄在第十三節。
 
 ## 一、事故（2026-09-19，已查證）
 
@@ -25,20 +26,19 @@ Austin 同意的修法：① 加入的裝置只能「離開家庭並清除這台
 ## 二、總覽
 
 ```
-            設定頁（依角色）                          雲端（公開庫 FamilySync）           其他裝置
+            設定頁（依角色）                          雲端（公開庫 FamilySync）                   其他裝置
  ┌──────────────────────────────┐
- │ creator  刪除整個家庭 ───────┼──► tombstone v2{issuer:creator} ─► 刪 family-<code> ─► 啟動／回前景：
- │          （PIN＋輸入家庭代碼）│      刪失敗 → 回滾 tombstone        │                  RemoteDeletionStatus
- │          只清除這台裝置 ──┐  │                                       │                  ├ 驗證過 → 清本機＋提示
- │ member   離開並清除這台 ──┤  │   （不寫標記、不刪 family-<code>）   │                  └ 其餘 → 忽略、照常同步
- │ unknown  離開並清除這台 ──┤  │
- │          刪除整個家庭（次要，強烈警告）                                                  加入家庭：
- └───────────────────────────┼──┘                                                        已刪除／找不到／連線失敗
-                             ▼                                                             各自說清楚
-          比對 Apple ID（這台 vs family-<code> 的 creatorUserRecordID）
-            ├ 不同 → 立即清：本機刪除（鏡射到**自己的**私有庫）＋刪自己的私有 zone
-            └ 相同／拿不到 → 關 iCloud 同步＋記旗標 → 「請重新開啟」畫面
-                              → 下次啟動在建立 ModelContainer 之前直接刪 store 檔
+ │ creator  刪除整個家庭 ───────┼─► 進行中紀錄 ─► 預檢：這個 Apple ID 是記錄建立者？       啟動／回前景：
+ │          （PIN＋輸入家庭代碼）│   (代碼+發出者)   ├ 不是 → 擋下，什麼都不寫                RemoteDeletionStatus
+ │          只清除這台裝置 ──┐  │                   └ 是 → tombstone v2 ─► 刪 family-<code>    ├ 資料記錄已不在 → 清本機＋提示
+ │ member   離開並清除這台 ──┤  │                          刪失敗 → 確認記錄還在才撤標記        │  （建立者裝置遇到別台的刪除 → 先問）
+ │ unknown  離開並清除這台 ──┤  │                   ─► 私有 zone ─► 旅行 owner zone ─► 本機   └ 其餘 → 忽略、照常同步
+ │          刪除整個家庭（次要，強烈警告）          任何一步沒完成：保留紀錄、依雲端狀態給選項
+ └───────────────────────────┼──┘                   （重試／只清這台／取消刪除／稍後／仍要刪除本機）     加入家庭：
+                             ▼                                                                    已刪除／找不到／連線失敗
+          一律：關 iCloud 同步＋記旗標 → 「請重新開啟」畫面                                      各自說清楚
+                → 下次啟動在建立 ModelContainer 之前直接刪 store 檔
+            （不寫標記、不刪 family-<code>、不刪私有 zone、不刪旅行 zone；Apple ID 關係只決定說明文案）
 ```
 
 ## 三、R1 裝置角色
@@ -47,11 +47,10 @@ Austin 同意的修法：① 加入的裝置只能「離開家庭並清除這台
 
 | 時機 | 寫入 | 位置 |
 |---|---|---|
-| Onboarding「建立新家庭」→「開始使用」 | `creator`（並清掉殘留的 `needsPINSetupAfterJoin`） | `OnboardingView.createContent` |
-| Onboarding「加入家庭」成功 | `member` | `OnboardingView.joinFamily` |
+| Onboarding「建立新家庭」→「開始使用」 | 先清掉殘留的 `familyCode`、進行中刪除紀錄、旅行引擎 state，再寫 `creator`（並清 `needsPINSetupAfterJoin`） | `OnboardingView.createContent` |
+| Onboarding「加入家庭」成功 | `member`（並作廢舊家庭的進行中刪除紀錄） | `OnboardingView.joinFamily` |
 | 設定頁「加入其他家庭代碼」合併成功 | `member`（原本是 creator 也改——那是舊家庭的身分） | `SettingsView.applyImport` 加入分支 |
-| 刪除整個家庭被 CloudKit 拒絕（permissionFailure） | `member`（證明不是建立者的 Apple ID） | `SettingsView.runCloudDeletionThenLocal` |
-| 刪除整個家庭／立即清除這台／同 Apple ID 清除（arm）／被遠端清除 | 清除 | `deleteLocalData`、`DeviceLocalWipe.arm`、`wipeAllLocalDataDueToRemoteDelete` |
+| 刪除整個家庭完成／離開（arm）／被遠端清除 | 清除 | `deleteLocalData`、`DeviceLocalWipe.arm`、`wipeAllLocalDataDueToRemoteDelete` |
 
 **舊版推定規則**（`FamilyRolePolicy.resolve`；先找過程式裡能區分「建立」與「加入」的既有痕跡）：
 
@@ -59,8 +58,11 @@ Austin 同意的修法：① 加入的裝置只能「離開家庭並清除這台
 |---|---|---|
 | 已有 `familyRole` | 照標記 | 否 |
 | `needsPINSetupAfterJoin` 還在（兩條加入路徑都會設、設完 PIN 才清） | member | 是 |
-| `family-<code>` 的 `creatorUserRecordID` 是別的 Apple ID（設定頁出現時非同步查） | member | 是 |
+| `family-<code>` 的 `creatorUserRecordID` 是別的 Apple ID（設定頁出現時非同步查） | member | **否**（只在這次畫面有效，見下） |
 | 其他（含同 Apple ID、查不到） | **unknown** | 否（下次再推） |
+
+Apple ID 比對與「刪除整個家庭被拒（notPermitted）」都**不寫回** member：Apple ID 會變（登出換帳號），寫回後切回建立者的帳號就
+永遠失去刪除入口。這兩種結果只放在設定頁的 `inferredCreatorRelation`（@State），畫面重開會再查一次。
 
 家庭代碼其實是設定頁第一次出現時才產生（`handleOnAppear`），但**刻意不在產生代碼時設 creator**：同一個 Apple ID 的新裝置
 經私有庫鏡射拿到家庭、本機沒有代碼時也會走到那裡，它不是建立家庭的裝置。1.16 以後建立的家庭在 onboarding 就已標好 creator。
@@ -75,35 +77,52 @@ Austin 同意的修法：① 加入的裝置只能「離開家庭並清除這台
 |---|---|---|---|
 | creator | 刪除整個家庭 | 只清除這台裝置 | 兩個動作各自的範圍 |
 | member | 離開家庭並清除這台裝置 | （沒有） | 其他人不受影響；刪整個家庭請由建立家庭的裝置操作 |
-| unknown | 離開家庭並清除這台裝置 | 刪除整個家庭（限建立家庭的裝置） | 更新前就在用、無法確認，一般請選離開 |
+| unknown | 離開家庭並清除這台裝置 | 刪除整個家庭（限建立家庭的裝置） | 無法確認；**家庭是在這台建立或只有你在用 → 選刪除整個家庭**；用別人代碼加入 → 選離開 |
 
-流程：點列 →（`beginDeletion` 再守一次：動作不在這個角色的選項裡就不動）→ PIN（`VerifyDeletePINView`，說明依動作不同）→
-- 刪除整個家庭：`DeleteWholeFamilySheet`——說明雲端與所有家長、孩子裝置都會清空且無法復原；unknown 另顯示紅框提醒
-  「如果你是之後加入的，請改用離開家庭」；輸入家庭代碼（去空白、不分大小寫、一字不差）才能按「刪除整個家庭」→ R7。
-- 只清除這台／離開：先查 Apple ID 關係（列上轉圈），再跳確認 alert，文案依做法不同（`DeviceClearPlan`，5 種內文）：
-  不同 Apple ID 說明「連同這個 Apple ID 在 iCloud 裡的本 App 資料」；同 Apple ID 說明「為了不動到另一台，先關 iCloud 同步，
-  完成後要重新開啟 App」；查不到說明「無法確認，為了保險」。creator 只清這台另加一句「清除後這台就不再是建立家庭的裝置，
-  之後無法從這台刪除整個家庭」。按鈕：「清除這台裝置」／「關閉同步並清除」。
+unknown 的 footer 不再一律推薦「離開」：從 1.13 升上來的單機建立者全部落在 unknown，離開只清本機，雲端家庭快照與私有庫都會留著。
+
+流程：點列 →（`beginDeletion` 再守三次：動作不在這個角色的選項裡就不動；有沒做完的「刪除整個家庭」就先處理它；刪整個家庭時
+store 裡混了互不相干的家庭就擋下，見 R7）→ PIN（`VerifyDeletePINView`，說明依動作不同）→
+- 刪除整個家庭：`DeleteWholeFamilySheet`——說明雲端與所有家長、孩子裝置上的這個家庭（**點名孩子的日記錄音、照片與旅行照片**）
+  都會清除且無法復原、**建議先到「日記備份」匯出**；另一行說明存在另一位家長 iCloud 的共享旅行照片會在那台下次開 App 時刪除；
+  unknown 另顯示紅框提醒「如果你是之後加入的，請改用離開家庭」；家庭代碼另以等寬字顯示（手寫字型裡 L／I、D／O 不好分辨），
+  輸入代碼（去空白、不分大小寫、一字不差）才能按「刪除整個家庭」→ R7。
+- 只清除這台／離開：先查 Apple ID 關係（列上轉圈），再跳確認 alert（`DeviceClearPlan`）。做法一律是重新開啟清除，按鈕一律
+  「關閉同步並清除」；關係只決定說明：
+  - creator 只清這台（不論關係）：不動 iCloud 上的家庭資料與同 Apple ID 的其他裝置＋「清除後這台就不再是建立家庭的裝置，之後無法
+    從這台刪除整個家庭」。
+  - 離開、同 Apple ID：和建立家庭的裝置同一個 Apple ID，為了不動到另一台，先關同步。
+  - 離開、不同 Apple ID：用同一個 Apple ID 的其他裝置（例如孩子的 iPad）不會被一起清空；**這個 Apple ID 在 iCloud 裡的本 App
+    資料會保留**，如果用這個 Apple ID 的裝置都不再用點點任務，可到 iOS 設定 > iCloud > 管理帳號儲存空間刪除。
+  - 離開、無法確認：為了保險先關同步；iCloud 裡的資料會保留（不教刪除——那可能也是建立者在用的）。
+
+旅行共享卡片的開關說明（原本指向已經不存在的「刪除所有資料」）改成依角色：creator「要清掉雲端上的共享照片，請用下方『刪除整個
+家庭』」；member／unknown「共享照片存在建立共享區域那台裝置的 iCloud；離開家庭只會清除這台裝置上的照片」（`travelShareFooter`）。
 
 ## 五、R3 只清除這台裝置（不讓刪除經鏡射傳到別台）
 
-**Apple ID 關係**（`CloudKitSyncService.creatorRelation`）：讀 `family-<code>` 的 `creatorUserRecordID.recordName`；
-是 `__defaultOwner__`（CloudKit 對「自己建立的記錄」的回法）或等於 `CKContainer.userRecordID()` → 同；不同 → 不同；
-未登入、離線、記錄不存在、欄位缺 → unknown，**一律比照同 Apple ID**（`FamilyDeletionPolicy.clearMethod`）。
+**一律重新開啟清除**，不論 Apple ID 關係。私有庫鏡射是「同一個 Apple ID 的所有裝置」共用，跟這個 Apple ID 是不是建立者無關：
+和建立者不同 Apple ID 的家長，如果在這次 process 裡刪資料，刪除一樣會經鏡射傳到**他自己的**其他裝置（例如用同一個 Apple ID 的
+孩子 iPad），只存在那裡的日記（錄音、照片不在家庭快照裡）會永久消失。R3 對不同 Apple ID 只說「可以」照舊清除，改走重新開啟清除
+仍然符合 R3 第一句「不得把刪除透過 iCloud 私有庫鏡射傳到其他裝置」。代價：不同 Apple ID 家長自己 iCloud 裡的本 App 資料不會被
+這個動作刪除，確認文案說明並指到 iOS 設定的刪除方式（限不同 Apple ID）。
 
-| 關係 | 做法 | 本機 | 私有 zone | 標記／family-<code> | 旅行共享 zone |
-|---|---|---|---|---|---|
-| 不同 Apple ID | 立即 | `modelContext` 刪除（鏡射匯出到**他自己的**私有庫） | best-effort 刪**他自己的** | 不寫／不刪 | 不刪（只清本機 state） |
-| 同 Apple ID／無法確認 | 重新開啟後 | 這次 process **不刪任何一列**；下次啟動容器建立前刪檔 | **不刪**（是建立者也在用的） | 不寫／不刪 | 不刪（只清本機 state） |
+**Apple ID 關係**（`CloudKitSyncService.creatorRelation`，只用於說明文案與 R1 推定）：讀 `family-<code>` 的
+`creatorUserRecordID.recordName`；是 `__defaultOwner__`（CloudKit 對「自己建立的記錄」的回法）或等於 `CKContainer.userRecordID()`
+→ 同；不同 → 不同；未登入、離線、記錄不存在、欄位缺 → unknown。
 
-**同 Apple ID 的做法**（比照 `LegacyTravelMigration` 在容器工廠前偵測）：
+| 做法 | 本機 | 私有 zone | 標記／family-<code> | 旅行共享 zone |
+|---|---|---|---|---|
+| 重新開啟後刪檔（所有情況） | 這次 process **不刪任何一列**；下次啟動容器建立前刪檔 | **不刪** | 不寫／不刪 | 不刪（只清本機 state） |
+
+**做法**（比照 `LegacyTravelMigration` 在容器工廠前偵測）：
 
 1. `DeviceLocalWipe.arm()`：`iCloudSyncEnabled=false`（先寫）、`iCloudSyncOffAfterLeavingFamily=true`、清家庭代碼／角色／
    `needsPINSetupAfterJoin`、最後設 `deviceLocalWipePending=true`。同時清不在 store 裡的本機狀態（通知排程、PIN 冷卻、
    縮圖與地圖快取、旅行引擎 state、說明卡旗標）。
 2. ContentView 的 `@AppStorage(deviceLocalWipePending)` 一變成 true，整棵樹換成 `DeviceWipePendingView`：「還差一步就完成」＋
-   關閉方式＋為何關掉 iCloud 同步。**沒有任何寫資料的入口**；回前景的產生今日任務、家庭同步、旅行引擎、提醒、跨日重產任務全部
-   跳過；`wipeAllLocalDataDueToRemoteDelete` 也不動作。
+   關閉方式（含有主畫面按鈕的機型）＋為何關掉 iCloud 同步。**沒有任何寫資料的入口**；回前景的產生今日任務、家庭同步、旅行引擎、
+   提醒、跨日重產任務全部跳過；`wipeAllLocalDataDueToRemoteDelete` 也不動作。
 3. 下次啟動，`KidHabitTrackerApp.container` 工廠**第一步**（在讀 iCloud 開關、偵測舊旅行列、建立任何 ModelContainer 之前）
    `DeviceLocalWipe.performIfPending`：用 `FileManager` 刪 `KidHabitTracker.store-wal`／`-shm`／`.store`／`.KidHabitTracker_SUPPORT`
    （external storage：日記音檔與照片、頭像）、Travel.store 同一組、同目錄的 `ckAssetFiles`；同時再寫一次 iCloud 關閉、再清一次
@@ -121,34 +140,37 @@ Austin 同意的修法：① 加入的裝置只能「離開家庭並清除這台
   接著匯出。
 - arm 之後、重新開啟之前，這次 process 裡的鏡射容器還開著，但這台沒有任何本機刪除可以匯出（見限制 3）。
 
-**不同 Apple ID**：先清代碼、`deleteLocalData()`（save 失敗就還原代碼、不刪 zone）、再 best-effort `wipePrivateZone()`
-（先本機後 zone：鏡射若因 zone 消失而重建，本機已經沒有資料可上傳；zone 刪不掉也沒關係，本機刪除本來就會匯出到他自己的私有庫）。
-
 **旅行共享**：離開時**絕不刪**旅行共享 zone，就算這台是 owner 也只 `resetState()`。限制見十一-4。
 
-## 六、R4 刪除標記 v2 與回滾
+## 六、R4 刪除標記 v2、權限預檢與回滾
 
 `family-<code>-tombstone` 的既有 BYTES 欄位 `dataJSON`（不改 Production schema）寫
 `{"deviceId":"…","issuedAt":"2026-09-19T17:04:08Z","issuer":"creator","v":2}`（`FamilyDeletionMarker`，sortedKeys＋ISO8601）。
 issuer：角色 creator → `creator`；角色 unknown（次要入口）→ `unverified`；member 沒有這個動作。
 
-`markRemoteAsDeleted(code:issuer:) -> RemoteFamilyDeleteResult`：
+`markRemoteAsDeleted(code:issuer:) -> RemoteFamilyDeleteResult`（`.deleted`／`.notPermitted`／`.failed(cloudUncertain:)`）：
 
 | 步驟 | 結果 | 處理 |
 |---|---|---|
+| 0. 讀 `family-<code>`，比對 Apple ID | 別的 Apple ID | `.notPermitted`，**什麼都不寫** |
+| | 分不出（拿不到自己的 user record）／讀取失敗（離線） | `.failed(cloudUncertain: false)`，什麼都不寫 |
+| | 同 Apple ID／記錄本來就不在 | 繼續 |
 | 1. upsert 標記 | 成功 | 記住「是我寫的」 |
 | | permissionFailure（別的 Apple ID 早建了標記，改不動也刪不掉） | 照樣做第 2 步——建立者刪得掉資料記錄，舊標記＋資料記錄不在＝其他裝置視為已刪除 |
-| | 其他錯誤 | `.failed`（什麼都沒動） |
+| | 其他錯誤 | `.failed(cloudUncertain: true)`（回應沒收到＝可能寫進去了） |
 | 2. 刪 `family-<code>` | 成功／unknownItem | `.deleted` |
-| | permissionFailure（不是建立者的 Apple ID） | 回滾我寫的標記 → `.notPermitted`（UI：無法刪除整個家庭，改用離開；角色寫成 member） |
-| | 其他錯誤 | 回滾我寫的標記 → `.failed`（UI：重試／仍要刪除本機） |
+| | 失敗 → **先確認資料記錄還在** | 已不在（刪除其實成功、回應沒收到）→ `.deleted` |
+| | 還在 → 刪掉我寫的標記 | 成功 → permissionFailure 時 `.notPermitted`，否則 `.failed(cloudUncertain: false)` |
+| | 確認不了／撤不掉 | `.failed(cloudUncertain: true)` |
 
-回滾刪除的是「剛寫的那筆」；若第 1 步是改寫同 Apple ID 留下的舊標記（例如事故那種），回滾也一併把它清掉——正好修好。
-回滾本身失敗只記 log：標記留著但資料記錄還在，R5 只在兩筆出自同一個 Apple ID 時才採信，重試會再走完整流程。
+第 0 步是審查 DS-4 的修正：原本先寫標記、刪資料記錄被拒才知道沒權限——不同 Apple ID、離線時角色還推不出（unknown）的舊版成員
+走次要入口就會寫出標記，家裡的 1.13 裝置一看到就自清。現在不同 Apple ID 的 1.16 裝置永遠寫不出標記。
+第 2 步「先確認還在才撤」：刪除其實成功、回應沒收到時如果照撤標記，別台會看到「沒標記、沒資料記錄」而把家庭以自己的 Apple ID 重建。
 
 ## 七、R5 標記驗證（`RemoteDeletionStatus.classify`）
 
-`remoteDeletionStatus(code:)` 先查標記；**有標記才查**資料記錄（沒有標記的常態仍只有一次 fetch）。
+`remoteDeletionCheck(code:)` 先查標記；**有標記才查**資料記錄（沒有標記的常態仍只有一次 fetch），並回報標記是不是這台發出的
+（`deviceId` 相同）。`remoteDeletionStatus(code:)` 只取狀態（同步閘門、加入家庭用）。
 
 | 標記 | `family-<code>` | 結果 | 清本機？ |
 |---|---|---|---|
@@ -156,19 +178,35 @@ issuer：角色 creator → `creator`；角色 unknown（次要入口）→ `unv
 | 查詢失敗 | （不查） | `checkFailed` | 否（fail-safe） |
 | 有 | 查詢失敗 | `checkFailed` | 否（fail-safe） |
 | v2 creator | 不存在 | `deletedByCreator` | **是** |
-| v2 creator | 存在，且兩筆 creatorUserRecordID 相同（非空） | `deletedByCreator` | **是** |
-| v2 creator | 存在，建立者不同或拿不到 | `ignoredUnverified` | 否 |
-| 舊版（沒有 v2 內容） | 不存在 | `deletedLegacy` | **是**（只有建立者的 Apple ID 刪得掉資料記錄；1.13 建立者刪家庭仍要生效） |
+| v2（creator 或 unverified） | 存在 | `ignoredUnverified` | 否 |
+| 舊版（沒有 v2 內容）／v2 unverified／不認得的 issuer | 不存在 | `deletedLegacy` | **是**（只有建立者的 Apple ID 刪得掉資料記錄；1.13 建立者刪家庭仍要生效） |
 | 舊版 | 存在 | `ignoredLegacy`（**事故那筆**） | 否 |
-| v2 unverified／不認得的 issuer | 不存在 | `deletedLegacy` | **是** |
-| v2 unverified／不認得的 issuer | 存在 | `ignoredUnverified` | 否 |
 
-四個呼叫點都改用 `.isDeleted`：冷啟動、回前景（`ContentView`）、同步閘門（`performSync`，被忽略的標記不再擋同步）、
+**與 R5 字面的差異（審查 DS-2）**：R5 寫「v2 且 issuer=creator → 視為刪除」。第一輪實作再加「資料記錄還在但兩筆同一個 Apple ID
+也採信」，結果建立者刪除途中被打斷（App 被殺、撤回也失敗）時，其他裝置全部自清，建立者自己卻重試不了、公開記錄永久留著。現在
+**只有資料記錄已經不在才算刪除**：R4 保證刪除成功一定刪掉資料記錄，「標記在、資料記錄也在」只可能是進行中／被打斷／回滾失敗，
+交給建立者重試或撤回（R7 的進行中紀錄）。v2 creator 與舊版的差別只剩提示文案與建立者裝置的反應。
+
+**這台怎麼反應**（`RemoteDeletionReaction.decide`，冷啟動與回前景）：
+
+| 狀態 | 這台的角色 | 標記是這台發的？ | 反應 |
+|---|---|---|---|
+| 不是已刪除 | 任何 | — | 照常同步 |
+| 已刪除 | member／unknown | — | 清本機＋提示 |
+| 已刪除 | creator | 是 | 清本機＋提示 |
+| 已刪除 | creator | **否** | **先問**：「保留並使用新代碼」或「清除這台的資料」（審查 DS-5） |
+
+建立者裝置能確定「這不是我發出的刪除」（例如同 Apple ID 的 1.13 成員用舊版刪除、或 unknown 裝置走了次要入口），依需求③不自動清。
+「保留」**不去撤標記、不重建舊代碼的資料記錄**（不跟那次刪除搶，也避免從備份還原出兩台 creator 時把真正想刪的家庭復活），改用新代碼
+重新上傳，角色維持 creator；舊家庭的旅行共享 claim 清掉讓新代碼重新選 owner，這台若是舊共享區域的 owner 就刪掉它（失敗排進待清單）。
+「清除」照一般遠端刪除清本機。附帶限制：刪除那台若也在本機刪資料（1.13 會），刪除仍可能經鏡射傳過來，這裡只擋得掉 App 邏輯主動自清。
+
+提示文案（`RemoteDeletionStatus.wipeNotice`）：`deletedByCreator`「建立這個家庭的家長已刪除整個家庭……」；`deletedLegacy`
+改成中性的「這個家庭已被刪除……」——舊版／unverified 標記可能是同 Apple ID 的其他裝置發的，不把事情算到建立者頭上。
+
+四個呼叫點都改用新結果：冷啟動、回前景（`ContentView.handleRemoteDeletion`）、同步閘門（`performSync`，被忽略的標記不再擋同步）、
 加入家庭（`fetchSnapshot`）。同步閘門另加一道：狀態不是 `none`（有標記、或剛才查不到）而 `family-<code>` 讀到 unknownItem
-時**不建新記錄**——那可能是建立者剛刪掉，建新記錄會以這台的 Apple ID 讓家庭復活；只有確認沒有標記時才做「新代碼第一次上傳」。「家庭已被刪除」alert 內文改成「建立這個家庭的家長已刪除整個家庭，這台裝置上的家庭資料也一併清除了。」
-
-「v2 creator＋資料記錄還在＋同一個 Apple ID」也採信，是依 R5 的「v2 且 issuer=creator → 視為刪除」再加一道 Apple ID 比對：
-這個狀態只會出現在建立者寫完標記、還沒刪掉資料記錄的那一瞬間，或回滾失敗後。代價見限制 5。
+時**不建新記錄**——那可能是建立者剛刪掉，建新記錄會以這台的 Apple ID 讓家庭復活；只有確認沒有標記時才做「新代碼第一次上傳」。
 
 ## 八、R6 加入家庭錯誤（`FamilyJoinFailure`，兩條加入路徑共用）
 
@@ -184,81 +222,120 @@ issuer：角色 creator → `creator`；角色 unknown（次要入口）→ `unv
 
 `OnboardingView.searchFamily` 與 `SettingsView.performJoin` 的 catch 都只剩 `FamilyJoinFailure(error).message`；設定頁原本
 自己那句「找不到代碼「…」的家庭資料」拿掉，兩處一致。`SyncError` 搬成 file-scope 的 `FamilySyncError`（保留
-`CloudKitSyncService.SyncError` 別名），非 MainActor 的分類函式才能比對。
+`CloudKitSyncService.SyncError` 別名），非 MainActor 的分類函式才能比對。R6 明訂的「已被建立者刪除」保留（包含 `deletedLegacy`：
+資料記錄只有建立者的 Apple ID 刪得掉）；日文改用「家族コード」統一用語。
 
-## 九、R7 creator 刪除整個家庭
+## 九、R7 刪除整個家庭
 
-`deleteAllData`（member 再守一次）→ 先清家庭代碼（防同步復活）→ `runCloudDeletionThenLocal`：
+`deleteAllData`（member 再守一次；有沒做完的刪除就不開新的；store 裡混了互不相干的家庭就擋下）→
+**先寫進行中紀錄** `WholeFamilyDeletionJournal`（UserDefaults `pendingWholeFamilyDeletion`：代碼＋發出者）→ 清家庭代碼（家庭同步與
+旅行引擎都比對代碼，會立刻停手）→ `runCloudDeletionThenLocal`（代碼與發出者從紀錄讀，不靠 @State）：
 
-1. `markRemoteAsDeleted`（R4，含回滾）；
+1. `markRemoteAsDeleted`（R4，含預檢與回滾）；
 2. **只有第 1 步成功**才 `wipePrivateZone()`；
 3. 再 `TravelShareEngine.wipeSharedZoneIfOwner`；
-4. 全部成功 → `deleteLocalData()`；任何一步失敗 → 還原家庭代碼，`notPermitted` 顯示「無法刪除整個家庭」、其他顯示既有的
-   「雲端資料刪除失敗：重試／仍要刪除本機」。
+4. 全部成功 → `deleteLocalData()`（清掉紀錄）；`notPermitted` → 清紀錄、還原代碼、提示「這台目前登入的 iCloud 帳號沒有權限」
+   （不寫回 member）；其他失敗 → **保留紀錄、代碼維持清空**，依雲端狀態顯示選項：
+
+| 狀態（`WholeFamilyDeletionFailure`） | 何時 | 選項 |
+|---|---|---|
+| `cloudUnchanged` | 預檢失敗、或標記已確認撤回 | 重試／**只清除這台裝置**（走 R3 重新開啟清除，不經鏡射）／取消刪除（直接還原） |
+| `cloudUncertain` | 寫標記或撤回時回應沒收到 | 重試／取消刪除（先查雲端）／稍後再說 |
+| `familyAlreadyDeleted` | 公開庫已刪，私有 zone 或旅行 zone 沒清完 | 重試／仍要刪除本機（經鏡射刪除，此時正確；旅行 zone 排進待清單）；系統另加的「取消」只關掉 alert（紀錄保留，下次開設定頁再問） |
+| `interrupted` | App 在途中被關閉，下次開設定頁 | 繼續刪除／取消刪除（先查雲端）／稍後再說 |
+
+「取消刪除（先查雲端）」＝`cancelWholeFamilyDeletion`：資料記錄還在 → 刪掉這台可能留下的標記 → 還原代碼、家庭照常；資料記錄
+已刪且有標記 → 家庭已刪、無法撤回，說明後清本機；資料記錄不在也沒有標記（從沒上傳過）→ 還原；查不到 → 請連上網路再試。
+
+「仍要刪除本機」只在公開庫已刪之後出現（審查 DS-3）：第一輪在家庭還活著時也給這個選項，直接用 `modelContext` 刪，刪除會經鏡射
+傳到同 Apple ID 的其他裝置（可能正是建立者的手機），而「雲端副本會保留直到之後成功刪除」的承諾也沒有程式實現。現在家庭還活著時
+改給「只清除這台裝置」（重新開啟清除），文案說清楚雲端家庭會保留、清除後就無法再從這台刪除整個家庭。
+
+進行中紀錄存在時：設定頁不產生新代碼（否則家庭悄悄換代碼、原本的雲端記錄再也刪不到）、開設定頁就跳 `interrupted`、刪除列與
+「加入其他家庭代碼」都先導回它（加入新家庭後再繼續刪，會連新家庭一起刪）；Onboarding 建立／加入新家庭時作廢它（屬於舊家庭）。
+
+**互不相干的家庭**（審查 DS-7，`FamilyDeletionPolicy.hasUnrelatedFamilies`）：把 store 裡「共用任何一個成員 id」的 Family 併成
+一組，超過一組就擋下刪除整個家庭（`deleteLocalData` 會刪掉 store 裡所有 Family、`wipePrivateZone` 會刪掉整個共用 zone，經鏡射
+連別的家庭一起刪）。同一個家庭的多份複本（同 Apple ID 用代碼加入時新建 F2 再合併快照，孩子 id 沿用）算同一組，照常可刪。
 
 和 1.13 的差別：以前公開庫刪除失敗仍**無條件**刪私有 zone（事故時同 Apple ID 的主手機也在用那個 zone）；現在失敗就停。
 
 ## 十、R8 測試
 
-`FamilyMembershipTests`（全部 `.none`、不碰真 CloudKit、UserDefaults 用獨立 suite）：
+`FamilyMembershipTests`（55 題，全部 `.none`、不碰真 CloudKit、UserDefaults 用獨立 suite）：
 
-- 角色推定矩陣（標記優先、PIN 旗標、不同 Apple ID、同 Apple ID／查不到＝unknown）、`familyRole` key 與值、不認得的值。
+- 角色推定矩陣（標記優先、PIN 旗標、不同 Apple ID＝只在這次當 member 不寫回、同 Apple ID／查不到＝unknown）、`familyRole` key 與值。
 - 刪除選項（三種角色）、member 沒有任何整個家庭的入口與 issuer、刪除代碼確認（空白、大小寫、長短、空代碼）。
-- Apple ID 關係分類（`__defaultOwner__`、相同、不同、缺值）、清除做法、`DeviceClearPlan` 5 種內文與 creator 附加提醒。
+- 互不相干家庭：複本（共用孩子 id）不算、空家庭不算、獨立家庭算、鏈狀共用併成一組。
+- Apple ID 關係分類、所有清除說明都是「關閉同步並清除」、說明 4 種、creator 附加提醒、不同 Apple ID 不再說「iCloud 資料也會一併刪除」。
 - 標記 v2 的 JSON 形狀（四個 key、ISO8601）、round trip、舊版／空／快照 JSON／v1／未知 issuer。
-- R5 矩陣逐格（含事故情境：舊版標記＋資料記錄還在＝忽略）、只有兩種狀態會清本機。
+- R5 矩陣逐格（**任何標記＋資料記錄還在＝忽略**、事故情境、只有兩種狀態會清本機）、提示文案依狀態、建立者對別台刪除的反應矩陣。
+- 進行中紀錄 round trip／壞資料、四種未完成狀態的選項（經鏡射的本機刪除只在公開庫已刪時出現）、撤回是否先查雲端、文案互不相同且帶原因、按鈕角色。
 - 加入錯誤分類（SyncError、CKError 各類、partialFailure、URLError、DecodingError）、只有 unknownItem 說「找不到」。
-- 所有新文案在 app bundle 的 zh-Hant／en／ja `Localizable.strings` 都有非空值。
+- 所有新文案在 app bundle 的 zh-Hant／en／ja `Localizable.strings` 都有非空值；「刪除所有資料」的舊說明已不在。
 - DeviceLocalWipe：arm 只改 UserDefaults；沒旗標不動檔；真 SwiftData store（含 512 KB external storage blob）＋Travel.store＋
   `ckAssetFiles` 全部刪除、重開 0 個家庭 0 趟旅行；**1.15 真機 fixture**（含 `ATRANSACTION` 與 18 張 `ANSCK*` 鏡射表）刪除後
   重開沒有鏡射 metadata；目錄唯讀刪不掉 → 旗標保留、錯誤記錄、iCloud 仍是關；正式工廠刪的路徑＝`.automatic` 開的路徑。
-- 呼叫點結構（View 不易單元測試）：兩條加入路徑都用 `FamilyJoinFailure`、三個角色寫入點都在、四個刪除檢查都用 `.isDeleted`
-  （同步閘門有「有標記就不建新記錄」）、
-  工廠裡 `performIfPending` 在讀 iCloud 開關／偵測舊旅行列／第一個 ModelContainer 之前、離開路徑的函式本體不含
-  `markRemoteAsDeleted`／`wipeSharedZoneIfOwner`，同 Apple ID 路徑不含 `modelContext.delete`／`wipePrivateZone`／`deleteLocalData`。
+- 呼叫點結構（View 不易單元測試）：兩條加入路徑都用 `FamilyJoinFailure`；設定頁只有加入路徑寫 member；Onboarding 建立先清舊代碼；
+  冷啟動與回前景都走 `remoteDeletionCheck`＋`RemoteDeletionReaction`；標記只在權限預檢之後寫；工廠在讀 iCloud 開關／偵測舊旅行列／
+  第一個 ModelContainer 之前刪檔；離開路徑不含 `modelContext.delete`／`wipePrivateZone`／`deleteLocalData`／標記／旅行 zone，
+  不同 Apple ID 的立即清除已移除；雲端失敗後「只清這台」走 arm、經鏡射的刪除只走 `finishLocalDeletionAfterCloudDeletion`；
+  進行中紀錄先於清代碼寫入、設定頁不產生新代碼、加入前先處理。
 
-回歸：`SnapshotMergeTests`、所有名稱含 Travel 的測試類、`DataSeederRestoreTests`。
+回歸：全部單元測試（第十三節記錄當次數字）。
 
-**模擬器實測（2026-09-19，iPhone 17 Pro 模擬器，Debug build）**：
+**模擬器實測（第一輪，2026-09-19，iPhone 17 Pro 模擬器，Debug build）**：
 - 刪檔機制端到端：以截圖模式種好示範資料（主 store 1 個家庭、3 個 profile，Travel.store 4 趟旅行，兩個 `_SUPPORT` 資料夾都在）→
   以 `-deviceLocalWipePending YES` 啟動 → 工廠在開容器前刪檔 → 結束後主 store 0／0、Travel.store 0、兩個 `_SUPPORT` 消失、新 store 沒有
   `ANSCK*` 表、`iCloudSyncEnabled=false`、旗標已從 app 的 plist 移除；畫面停在「還差一步就完成」。
-- 畫面：設定頁三種角色（creator 中文、member 英文、unknown 日文）、刪除整個家庭 sheet（unknown 日文含提醒框、creator 英文）、
-  離開／只清這台確認 alert（同 Apple ID 中文、creator 日文含附加提醒、不同 Apple ID 英文）、重新開啟畫面（中文）都截圖確認。
-  DEBUG 截圖鉤子：`-screenshotPush=deleteWholeFamily`、`=leaveSame`／`=leaveUnknown`／`=leaveOther`／`=clearCreator`，
-  角色用 `-familyRole creator|member` 啟動參數（UserDefaults argument domain）。
+- 畫面：設定頁三種角色、刪除整個家庭 sheet、離開／只清這台確認 alert、重新開啟畫面都截圖確認。DEBUG 截圖鉤子：
+  `-screenshotPush=deleteWholeFamily`、`=leaveSame`／`=leaveUnknown`／`=leaveOther`／`=clearCreator`，角色用 `-familyRole creator|member`
+  啟動參數（UserDefaults argument domain）。
 
-**實機腳本（CloudKit 行為單元測試測不到，送審前請跑）**：
+**實機腳本（CloudKit 行為單元測試測不到，送審前請跑；需要兩個 Apple ID）**：
 1. A（Apple ID X）建立家庭；B（同 Apple ID X）用代碼加入 → B 設定頁只有「離開家庭並清除這台裝置」→ 確認文案是同 Apple ID 版 →
    「關閉同步並清除」→ 重新開啟畫面 → 殺掉重開 → Onboarding。A 過 5 分鐘、並冷啟動一次後資料完整；Console：沒有 tombstone、
    `family-<code>` 還在；B 的 iCloud 同步是關、footer 有說明。
-2. C（Apple ID Y）加入 → 離開 → 文案是不同 Apple ID 版、立即清除；A 不受影響。
-3. A「刪除整個家庭」→ Console：tombstone 的 dataJSON 是 v2 creator、`family-<code>` 已刪 → C（若還在）回前景自動清除並提示。
-4. Development 環境用另一個 Apple ID 手動建一筆沒有 dataJSON 的 tombstone（家庭資料記錄保留）→ 1.16 裝置冷啟動、回前景、
+2. C（Apple ID Y）加入 → 離開 → 文案是不同 Apple ID 版、同樣重新開啟清除；A 不受影響；Y 登入的另一台裝置（若有）資料完整。
+3. C 在 1.16 以 unknown 角色（清掉 `familyRole` 模擬舊版）走次要入口刪除整個家庭 → 出現「沒有權限」→ Console：**沒有** tombstone。
+4. A「刪除整個家庭」→ Console：tombstone 的 dataJSON 是 v2 creator、`family-<code>` 已刪 → C（若還在）回前景自動清除並提示。
+5. A 在刪除途中切飛航模式 → 依步驟出現「無法確認雲端資料是否已刪除」或「雲端資料刪除失敗」→ 恢復網路後「取消刪除」→ Console
+   沒有 tombstone、家庭照常；再試一次「刪除整個家庭」並在寫完標記後殺 App → 重開設定頁出現「上次的『刪除整個家庭』沒有完成」→ 繼續刪除完成。
+6. Development 環境用另一個 Apple ID 手動建一筆沒有 dataJSON 的 tombstone（家庭資料記錄保留）→ 1.16 裝置冷啟動、回前景、
    用代碼加入都不受影響（驗 `ignoredLegacy`）。
-5. 核對：`creatorUserRecordID` 對自己的記錄回 `__defaultOwner__`、刪別人的記錄回 `permissionFailure`、鏡射暫存資料夾名稱
-   `ckAssetFiles`——這三點依 CloudKit 文件與慣例實作，尚未在實機上看到。
+7. 核對：`creatorUserRecordID` 對自己的記錄回 `__defaultOwner__`、刪別人的記錄回 `permissionFailure`、鏡射暫存資料夾名稱
+   `ckAssetFiles`——這三點依 CloudKit 文件與慣例實作，尚未在實機上看到。事故中「同 Apple ID 照理刪得掉家庭記錄卻失敗」的原因至今沒有
+   解釋（比較像是兩個不同 Apple ID），新設計兩種情況都能處理，但請在實機確認。
 
 ## 十一、舊版相容與已知限制
 
 1. **1.13 App Store 客戶端**仍照舊：任何人都能寫舊版標記，看到任何標記就清本機。1.16 裝置能做的是：自己**不再寫**（member
-   沒有入口）、**不採信**資料記錄還在的舊版標記、同步不被它擋住。1.13 裝置只能靠更新。
+   沒有入口、不同 Apple ID 的預檢擋下）、**不採信**資料記錄還在的任何標記、同步不被它擋住。1.13 裝置只能靠更新。
 2. **不同 Apple ID 的 1.13 成員**寫的標記：刪資料記錄會失敗（沒有 Write），標記卻留著，而且建立者改不動也刪不掉
    （`_creator`＝Write 只屬於標記的建立者）。1.16 裝置忽略它；**家庭裡的 1.13 裝置每次啟動都會清空自己**，直到更新或由開發者在
    CloudKit Console（Production → Public → FamilySync → `family-<code>-tombstone`）刪掉。
-3. **同 Apple ID 的 1.13 成員**按刪除：資料記錄刪得掉（權限上就是建立者）→ 所有裝置（含 1.16）判定 `deletedLegacy` 而清除。
-   伺服器端無法區分同一個 Apple ID 的兩台裝置，只能靠更新。
+3. **同 Apple ID 的 1.13 成員**按刪除：資料記錄刪得掉（權限上就是建立者）→ member／unknown 的 1.16 裝置判定 `deletedLegacy` 而清除；
+   建立者裝置（1.16、角色 creator）改為先問（保留並改用新代碼／清除）。伺服器端無法區分同一個 Apple ID 的兩台裝置；1.13 那台自己的
+   本機刪除仍可能經鏡射傳到同 Apple ID 的其他裝置。
 4. **旅行共享**：離開時不刪 zone。離開的裝置若是旅行共享 owner（owner 是 Apple ID 層級），zone 留在該 Apple ID 的 travel 容器
    私有庫、仍分享給家人；要刪只能由建立者「刪除整個家庭」（若建立者就是 owner）或在 iOS 設定 → iCloud → 管理儲存空間刪除。
-5. **R5 的時間窗**：建立者寫完 v2 標記、刪資料記錄之前，另一台剛好檢查 → 採信並清除；若建立者接著刪除失敗並回滾，那一台已被
-   清空（與建立者當下的意圖一致，建立者會看到「重試」）。若那一台和建立者同 Apple ID，它的本機刪除也會經鏡射傳回建立者裝置。
-6. **同 Apple ID 離開後 iCloud 同步維持關閉**。使用者之後自己打開，這台會匯入該 Apple ID 私有庫的資料（可能是建立者的家庭，
-   而且沒有家庭代碼）；iCloud 區塊 footer 事先說明。同 Apple ID 共用鏡射是既有架構，本修正不改。
+   建立者只是參與者、owner 是成員時，「刪除整個家庭」只清建立者本機的共享 state，共享 zone 要等 owner 那台（1.16）開 App 處理到刪除
+   才會刪；那台若不再開啟就會一直留著——確認頁已說明「存在另一位家長 iCloud 的共享旅行照片，會在那台裝置下次開啟時刪除」。
+5. **刪除進行中的時間窗**：建立者寫完 v2 標記、刪資料記錄之前，其他 1.16 裝置一律忽略（資料記錄還在）；1.13 裝置看到標記就會自清。
+   刪除中斷後（進行中紀錄還在、標記可能留著）若建立者一直不開設定頁處理，1.13 裝置會持續自清——撤回或繼續刪除都在設定頁。
+6. **離開後 iCloud 同步維持關閉**。使用者之後自己打開，這台會匯入該 Apple ID 私有庫的資料（可能是建立者的家庭，而且沒有家庭代碼），
+   這台之後建立的家庭也會同步到同 Apple ID 的其他裝置；iCloud 區塊 footer 事先說明。同 Apple ID 共用鏡射是既有架構，本修正不改。
 7. **arm 之後、重新開啟之前**，正在跑的一輪家庭同步仍可能把雲端快照 merge 進本機（新增／更新，以及雲端 tombstone 帶來、其他
    裝置本來就會套用的刪除）並經鏡射匯出；它不會上傳（race guard 比對家庭代碼），也不會產生「這台離開」造成的刪除。
-8. **不同 Apple ID 立即清除**會經鏡射清掉同一位家長（同一個成員 Apple ID）其他裝置上的資料——需求明訂「他自己的私有庫是他的
-   資料，可以照舊清除」。
+8. **不同 Apple ID 的家長離開後，他自己 iCloud 裡的本 App 資料保留**（重新開啟清除不碰私有庫）。確認文案指到 iOS 設定的刪除方式；
+   沒有做「連 iCloud 一起刪」的 App 內選項（那會清掉同一個 Apple ID 的其他裝置，要另做明確選項與文案）。
 9. creator「只清除這台裝置」之後，沒有任何裝置是 creator：家庭記錄會一直留在公開庫，除非某台 unknown 角色的裝置用次要入口刪。
+10. **同 Apple ID 的新裝置經鏡射拿到家庭、本機沒有代碼**（全新安裝、換手機沒從備份還原）：設定頁仍會產生新代碼並上傳（1.8 起的既有行為，
+    家庭會分成兩個代碼），角色是 unknown、看得到次要入口。它的 store 若只有這一個家庭，刪除整個家庭會連同 Apple ID 其他裝置一起清
+    （PIN＋輸入代碼＋強烈警告擋在前面）；混了別的家庭則被 R7 擋下。根治要把家庭代碼綁進 Family 模型（改私有庫 schema）或不在鏡射來的
+    家庭上自動產生代碼（產品行為改變），不在本次範圍。
+11. **互不相干家庭的判斷**以成員 id 是否有交集為準；兩個家庭若都沒有成員（空家庭）不算，極端情況（某個複本的孩子全被刪光）會被當成
+    不相干而擋下刪除，此時可先「只清除這台裝置」。
 
 ## 十二、觀察到但不在本次範圍
 
@@ -267,3 +344,40 @@ issuer：角色 creator → `creator`；角色 unknown（次要入口）→ `unv
   共享的 owner 選舉靠 `syncAndWait` 上傳成功，成員那台也贏不了。建議另開任務用兩個 Apple ID 實機確認，再決定調整 security role
   （例如讓 `_icloud` 有 Write）或改資料模型。
 - `ProfilePickerView.swift` 的 `import CloudKit` 在本修正後已無用途（保留，不影響建置）。
+- 時間軸封面：縮圖 task 只看 trip 的欄位，封面照片下載完成後不一定自動換上（舊行為）；可把封面照片的 `imageFetchedAt` 納入 task id。
+- 日文「家族コード」／「ファミリーコード」、「家族に参加」／「ファミリーから退出」在既有字串裡仍混用，建議另開任務統一。
+
+## 十三、第二輪審查修正紀錄（2026-09-19）
+
+收到兩路審查：資料安全 10 條（must 1、should 6、nit 3）、體驗合規 13 條（must 1、should 7、nit 5）。
+
+驗證：建置 0 warning；`FamilyMembershipTests` 55／55 通過；全部單元測試 521 題通過、0 失敗（另以 `-skip-testing` 跳過 4 題需要
+麥克風權限的真錄測試——模擬器跳出麥克風權限對話框會卡住整輪，與本修正無關）。模擬器（3E3A14AF，未登入 iCloud、截圖模式）截圖確認：
+刪除整個家庭確認頁（新內文、等寬代碼框）、四種未完成 alert 其中三種（zh／en／ja）、不同 Apple ID 離開確認（en）、旅行共享卡片說明
+（member／creator）、unknown 角色刪除列（ja）。
+
+| # | 發現 | 處理 |
+|---|---|---|
+| DS-1 must | 不同 Apple ID 的立即清除會經鏡射清掉這位家長自己的其他裝置 | 修：一律重新開啟清除；移除 `clearThisDeviceImmediately`／`DeviceClearMethod`；文案改寫（§五） |
+| DS-2 should | 建立者刪除中途被打斷 → 其他裝置自清、公開記錄變孤兒 | 修：R5 改成資料記錄不在才算刪除；進行中紀錄＋設定頁接回（§七、§九） |
+| DS-3 should | 「仍要刪除本機」經鏡射清同 Apple ID 其他裝置、承諾不實 | 修：家庭還活著時改「只清除這台裝置」（重新開啟清除）＋實話文案；經鏡射刪除只在公開庫已刪後 |
+| DS-4 should | 標記寫在確認權限之前 | 修：寫任何東西前先比對 Apple ID（§六） |
+| DS-5 should | 建立者被別台的刪除清空 | 修：建立者裝置先問，保留時改用新代碼（不撤標記、不重建舊記錄，理由見 §七） |
+| DS-6 should | Onboarding 建立新家庭沒清舊代碼 | 修：建立前清代碼、進行中紀錄、旅行 state |
+| DS-7 should | 刪本機會刪掉 store 裡所有家庭 | 部分修：互不相干家庭擋下刪除整個家庭、iCloud footer 補說明；「有家庭沒代碼時不產生代碼」不做（產品行為改變，見限制 10） |
+| DS-8 nit | notPermitted 永久寫成 member | 修：不寫回；Apple ID 推定也只在這次畫面有效 |
+| DS-9 nit | 參與者身分的建立者刪不到 owner 的共享 zone | 文案說明（確認頁新增一行）；程式行為不變（參與者沒有權限刪 owner 的 zone） |
+| DS-10 nit | `firstPhoto` 全部展開 | 修：`lazy`；封面刷新是舊行為，列入第十二節 |
+| UX-1 must | 旅行共享卡片指向不存在的「刪除所有資料」 | 修：依角色兩種說明，三語 |
+| UX-2 should | unknown footer 一律推薦離開 | 修：依情況引導 |
+| UX-3 should | deletedLegacy 也說是建立者刪的 | 修：依狀態兩種提示（R6 加入錯誤文案依需求保留） |
+| UX-4 should | 立即清除文案說其他裝置不受影響 | 修：立即清除已移除（同 DS-1） |
+| UX-5 should | 「仍要刪除本機」沒走 R3、承諾不實 | 修（同 DS-3） |
+| UX-6 should | 查不到 Apple ID 關係時沒有說 iCloud 資料不會刪 | 修：說明補上；「稍後再試」不需要——做法已不依關係而變 |
+| UX-7 should | 刪除確認頁沒點名日記錄音、照片、旅行照片與備份 | 修：三語 |
+| UX-8 should | scratchpad 的審核備註 txt 仍是舊入口 | 修 repo 版（ASC 英文段重寫，3,938 字元／CRLF 3,973）；scratchpad txt 不在本 worktree，未改，檔頭註明以 repo 版為準 |
+| UX nit 日文用語 | 「ファミリーコード」 | 修該句；其餘既有混用列入第十二節 |
+| UX nit 重新開啟畫面 | 只寫 Face ID 手勢、灰字對比低 | 修：補主畫面按鈕機型、改主要文字色 |
+| UX nit iCloud footer | 「重新開啟後」有歧義 | 修：「重新打開 iCloud 同步後」 |
+| UX nit 口吻 | 「離開家庭」偏重 | 不改：R1／R2 明訂按鈕名稱「離開家庭並清除這台裝置」 |
+| UX nit 代碼字型 | 手寫字型難分辨 | 修：代碼另以等寬字＋底色顯示 |

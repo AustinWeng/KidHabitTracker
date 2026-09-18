@@ -161,12 +161,13 @@ enum TravelPhotoRemoval {
     /// 同 firstPhotoID，回傳照片本身（時間軸封面備援要它的 updatedAt／imageFetchedAt
     /// 當縮圖 key，見 TravelCoverResolver）。記憶體內走 trip.places → photos，
     /// 不用跨兩層 optional 關聯的 #Predicate（SQLite store 會丟 ObjC 例外閃退）。
+    /// lazy：逐一走地點、找到第一張就停，不把整趟照片都讀進來排序。
     nonisolated static func firstPhoto(
         in trip: TravelTrip,
         excludingPhotoIDs: Set<UUID> = [],
         excludingPlaceIDs: Set<UUID> = []
     ) -> TravelPhoto? {
-        trip.sortedPlaces
+        trip.sortedPlaces.lazy
             .filter { !excludingPlaceIDs.contains($0.id) }
             .flatMap(\.sortedPhotos)
             .first { !excludingPhotoIDs.contains($0.id) }

@@ -336,32 +336,49 @@ final class CloudKitSyncService {
     /// 與 unknown 角色（member 在 UI 上沒有入口，見 FamilyDeletionOptions）。
     ///
     /// 順序：
+    ///   0. 先讀 `family-<code>`，確認這台登入的 Apple ID 就是資料記錄的建立者（公開庫
+    ///      _creator＝Write）。不同 Apple ID → `.notPermitted`、**什麼都不寫**；讀不到
+    ///      （離線）或分不出 → `.failed`、什麼都不寫。資料記錄本來就不在 → 照常繼續
+    ///      （沒有家庭資料可保護，標記讓其他裝置的狀態一致）。
     ///   1. upsert `family-<code>-tombstone`，dataJSON 帶 v2 標記
     ///      `{"v":2,"issuer":…,"deviceId":…,"issuedAt":…}`（既有 BYTES 欄位，
     ///      不改 Production schema）。
     ///   2. 刪 `family-<code>` 資料記錄（unknownItem＝已經不在，算成功）。
-    ///   3. 第 2 步失敗 → **回滾**：刪掉第 1 步剛寫的標記再回報失敗——不能留下「標記
-    ///      在、資料也在」讓其他裝置自己把自己清空（事故就是這樣）。
+    ///   3. 第 2 步失敗 → **回滾**：先確認資料記錄還在（刪除請求其實成功、只是回應沒
+    ///      收到時，撤回標記會讓別台以為家庭還在、重建資料記錄），還在才刪掉第 1 步寫的
+    ///      標記。不能留下「標記在、資料也在」讓舊版裝置自己把自己清空（事故就是這樣）。
     ///
-    /// 公開庫權限是 _icloud＝Create、_creator＝Write：
-    /// * 別的 Apple ID 已經建過一筆標記（例如 1.13 的成員寫的）→ 第 1 步改寫會拿到
-    ///   permissionFailure；照樣做第 2 步——建立者刪得掉資料記錄，那筆舊標記＋資料記錄
-    ///   不在＝其他裝置視為已刪除（RemoteDeletionStatus.deletedLegacy）。這時沒有自己
-    ///   寫的標記可回滾。
-    /// * 第 2 步 permissionFailure＝這個 Apple ID 不是資料記錄的建立者 → `.notPermitted`，
-    ///   UI 引導改用「離開家庭並清除這台裝置」。
+    /// 別的 Apple ID 已經建過一筆標記（例如 1.13 的成員寫的）→ 第 1 步改寫會拿到
+    /// permissionFailure；照樣做第 2 步——建立者刪得掉資料記錄，那筆舊標記＋資料記錄
+    /// 不在＝其他裝置視為已刪除（RemoteDeletionStatus.deletedLegacy）。
     ///
     /// 不在這裡碰私有 zone 與旅行 zone：呼叫端只有在這一步成功後才繼續（R7）。
     func markRemoteAsDeleted(code: String, issuer: FamilyDeletionMarker.Issuer) async -> RemoteFamilyDeleteResult {
         guard !code.isEmpty else { return .deleted }
-        // 未登入 iCloud：不碰 CKContainer（init 會 trap）。回 failed 讓呼叫端的
-        // 「雲端刪除失敗 → 重試／仍要刪除本機」既有流程接手。
-        guard Self.isICloudSignedIn else { return .failed }
+        // 未登入 iCloud：不碰 CKContainer（init 會 trap）。什麼都沒寫。
+        guard Self.isICloudSignedIn else { return .failed(cloudUncertain: false) }
         isSyncing = true
         syncError = nil
         defer { isSyncing = false }
 
+        let dataID = CKRecord.ID(recordName: "family-\(code)")
         let tombstoneID = CKRecord.ID(recordName: "family-\(code)-tombstone")
+
+        // ---- 0. 權限預檢（寫任何東西之前）------------------------------------
+        switch await familyRecordOwnership(dataID) {
+        case .found(.sameAsCreator), .missing:
+            break
+        case .found(.differentFromCreator):
+            return .notPermitted
+        case .found(.unknown):
+            syncError = String(localized: "無法確認這台的 iCloud 帳號是否建立了這個家庭")
+            return .failed(cloudUncertain: false)
+        case .failed(let error):
+            syncError = String(localized: "刪除雲端資料失敗：\(error.localizedDescription)")
+            return .failed(cloudUncertain: false)
+        }
+
+        // ---- 1. 標記 -------------------------------------------------------
         var wroteTombstone = false
         do {
             let tombstone = CKRecord(recordType: recordType, recordID: tombstoneID)
@@ -374,90 +391,167 @@ final class CloudKitSyncService {
         } catch let ckError as CKError where Self.effectiveCode(ckError) == .permissionFailure {
             // 另一個 Apple ID 建的標記已經在了：改不動也刪不掉，照樣去刪資料記錄。
         } catch {
+            // 寫入的回應沒收到＝可能已經寫進去了。
             syncError = String(localized: "刪除雲端資料失敗：\(error.localizedDescription)")
-            return .failed
+            return .failed(cloudUncertain: true)
         }
 
-        let dataID = CKRecord.ID(recordName: "family-\(code)")
+        // ---- 2. 資料記錄 -----------------------------------------------------
         do {
             _ = try await publicDB.deleteRecord(withID: dataID)
         } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
             // already gone
         } catch {
-            if wroteTombstone {
-                do {
-                    _ = try await publicDB.deleteRecord(withID: tombstoneID)
-                } catch {
-                    // 回滾失敗：標記留著，但資料記錄還在——其他 1.16 裝置只在標記與資料
-                    // 記錄出自同一個 Apple ID 時才採信（RemoteDeletionStatus）。重試會再
-                    // 走一次完整流程。
-                    print("[FamilyDelete] tombstone rollback failed: \(error)")
-                }
+            let permissionDenied = (error as? CKError).map { Self.effectiveCode($0) == .permissionFailure } ?? false
+            switch await rollbackTombstone(tombstoneID, wroteTombstone: wroteTombstone, dataID: dataID) {
+            case .familyRecordGone:
+                // 刪除其實成功了（只是回應沒收到）。
+                lastSyncTime = Date()
+                return .deleted
+            case .rolledBack:
+                if permissionDenied { return .notPermitted }
+                syncError = String(localized: "刪除雲端資料失敗：\(error.localizedDescription)")
+                return .failed(cloudUncertain: false)
+            case .unverified:
+                syncError = String(localized: "刪除雲端資料失敗：\(error.localizedDescription)")
+                return .failed(cloudUncertain: true)
             }
-            if let ckError = error as? CKError, Self.effectiveCode(ckError) == .permissionFailure {
-                return .notPermitted
-            }
-            syncError = String(localized: "刪除雲端資料失敗：\(error.localizedDescription)")
-            return .failed
         }
 
         lastSyncTime = Date()
         return .deleted
     }
 
-    /// 1.16（R5）：取代 1.13 的 `isRemotelyDeleted -> Bool`。先查標記；有標記才查資料
-    /// 記錄，交給 `RemoteDeletionStatus.classify` 決定（矩陣見 FamilyMembership.swift
-    /// 與 spec）。網路錯誤一律 `.checkFailed`（isDeleted＝false，沿用 fail-safe）。
+    private enum TombstoneRollback { case rolledBack, familyRecordGone, unverified }
+
+    private func rollbackTombstone(_ tombstoneID: CKRecord.ID, wroteTombstone: Bool, dataID: CKRecord.ID) async -> TombstoneRollback {
+        do {
+            _ = try await publicDB.record(for: dataID)
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            return .familyRecordGone
+        } catch {
+            return .unverified
+        }
+        guard wroteTombstone else { return .rolledBack }
+        do {
+            _ = try await publicDB.deleteRecord(withID: tombstoneID)
+            return .rolledBack
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            return .rolledBack
+        } catch {
+            // 標記留著、資料記錄還在：1.16 裝置忽略它（RemoteDeletionStatus 只在資料記錄
+            // 不在時才採信）；進行中紀錄保留，設定頁會再請使用者重試或撤回。
+            print("[FamilyDelete] tombstone rollback failed: \(error)")
+            return .unverified
+        }
+    }
+
+    /// 1.16（R7）：撤回沒做完的「刪除整個家庭」。先看資料記錄：
+    /// * 還在 → 刪掉這台可能留下的標記（別的 Apple ID 建的刪不掉，那不是這次造成的，
+    ///   1.16 裝置本來就忽略它）→ `.restored`。
+    /// * 不在、但有標記 → 家庭已從雲端刪除，無法撤回 → `.alreadyDeleted`。
+    /// * 不在、也沒有標記 → 從沒上傳過，沒有東西被刪 → `.restored`。
+    /// * 查不到 → `.failed`。
+    func cancelWholeFamilyDeletion(code: String) async -> WholeFamilyDeletionCancelResult {
+        guard !code.isEmpty else { return .restored }
+        guard Self.isICloudSignedIn else { return .failed }
+        let dataID = CKRecord.ID(recordName: "family-\(code)")
+        let tombstoneID = CKRecord.ID(recordName: "family-\(code)-tombstone")
+        do {
+            _ = try await publicDB.record(for: dataID)
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            do {
+                _ = try await publicDB.record(for: tombstoneID)
+                return .alreadyDeleted
+            } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+                return .restored
+            } catch {
+                return .failed
+            }
+        } catch {
+            return .failed
+        }
+        do {
+            _ = try await publicDB.deleteRecord(withID: tombstoneID)
+        } catch let ckError as CKError where [CKError.Code.unknownItem, .permissionFailure].contains(Self.effectiveCode(ckError)) {
+            // 沒有標記，或不是這個 Apple ID 建的。
+        } catch {
+            return .failed
+        }
+        return .restored
+    }
+
+    /// 1.16（R5）：取代 1.13 的 `isRemotelyDeleted -> Bool`。只要狀態的呼叫點（同步閘門、
+    /// 加入家庭）用這個。
     func remoteDeletionStatus(code: String) async -> RemoteDeletionStatus {
+        await remoteDeletionCheck(code: code).status
+    }
+
+    /// 先查標記；有標記才查資料記錄，交給 `RemoteDeletionStatus.classify` 決定（矩陣見
+    /// FamilyMembership.swift 與 spec）。網路錯誤一律 `.checkFailed`（isDeleted＝false，
+    /// 沿用 fail-safe）。另外回報標記是不是這台發出的（建立者裝置用來分辨「自己的刪除」）。
+    func remoteDeletionCheck(code: String) async -> RemoteDeletionCheck {
         // 未登入 iCloud：cold start / 回前景都會經過這裡，守門避免
         // 「加入家庭後登出 iCloud」的裝置一開 app 就 trap。
-        guard Self.isICloudSignedIn else { return .none }
-        guard !code.isEmpty else { return .none }
+        guard Self.isICloudSignedIn else { return .notDeleted }
+        guard !code.isEmpty else { return .notDeleted }
 
-        let tombstone: TombstoneLookup
+        let marker: FamilyDeletionMarker?
         do {
             let record = try await publicDB.record(for: CKRecord.ID(recordName: "family-\(code)-tombstone"))
-            tombstone = .found(
-                marker: FamilyDeletionMarker.decode(record["dataJSON"] as? Data),
-                creatorName: record.creatorUserRecordID?.recordName
-            )
+            marker = FamilyDeletionMarker.decode(record["dataJSON"] as? Data)
         } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
-            return .none
+            return .notDeleted
         } catch {
-            return .checkFailed
+            return RemoteDeletionCheck(status: .checkFailed, issuedByThisDevice: false)
         }
 
         let familyRecord: FamilyRecordLookup
         do {
-            let record = try await publicDB.record(for: CKRecord.ID(recordName: "family-\(code)"))
-            familyRecord = .found(creatorName: record.creatorUserRecordID?.recordName)
+            _ = try await publicDB.record(for: CKRecord.ID(recordName: "family-\(code)"))
+            familyRecord = .found
         } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
             familyRecord = .missing
         } catch {
             familyRecord = .failed
         }
 
-        let status = RemoteDeletionStatus.classify(tombstone: tombstone, familyRecord: familyRecord)
+        let status = RemoteDeletionStatus.classify(tombstone: .found(marker: marker), familyRecord: familyRecord)
         if status == .ignoredLegacy || status == .ignoredUnverified {
             print("[FamilyDelete] tombstone for \(code) ignored: \(status)")
         }
-        return status
+        return RemoteDeletionCheck(status: status, issuedByThisDevice: marker?.deviceId == deviceIdentifier)
     }
 
     /// 1.16（R1／R3）：這台裝置的 iCloud 帳號是不是 `family-<code>` 資料記錄的建立者。
-    /// 拿不到（未登入、離線、記錄不存在）→ `.unknown`，呼叫端一律比照同 Apple ID。
+    /// 拿不到（未登入、離線、記錄不存在）→ `.unknown`。只用在說明文案與角色推定。
     func creatorRelation(code: String) async -> AppleIDRelation {
         guard Self.isICloudSignedIn, !code.isEmpty else { return .unknown }
+        if case .found(let relation) = await familyRecordOwnership(CKRecord.ID(recordName: "family-\(code)")) {
+            return relation
+        }
+        return .unknown
+    }
+
+    private enum FamilyRecordOwnership {
+        case found(AppleIDRelation)
+        case missing
+        case failed(Error)
+    }
+
+    private func familyRecordOwnership(_ id: CKRecord.ID) async -> FamilyRecordOwnership {
         let creatorName: String?
         do {
-            let record = try await publicDB.record(for: CKRecord.ID(recordName: "family-\(code)"))
+            let record = try await publicDB.record(for: id)
             creatorName = record.creatorUserRecordID?.recordName
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            return .missing
         } catch {
-            return .unknown
+            return .failed(error)
         }
-        if creatorName == CKCurrentUserDefaultName { return .sameAsCreator }
+        if creatorName == CKCurrentUserDefaultName { return .found(.sameAsCreator) }
         let currentUserName = try? await container.userRecordID().recordName
-        return AppleIDRelation.classify(recordCreatorName: creatorName, currentUserName: currentUserName)
+        return .found(AppleIDRelation.classify(recordCreatorName: creatorName, currentUserName: currentUserName))
     }
 
     /// 單筆操作的錯誤有時包在 partialFailure 裡。
@@ -476,9 +570,8 @@ final class CloudKitSyncService {
     /// mirrored to CloudKit are actually deleted — not just removed locally.
     /// Must run AFTER `markRemoteAsDeleted` succeeded so the public tombstone
     /// is in place (1.16 R7: the delete-whole-family flow stops before this
-    /// when the public deletion fails). Also used, best-effort, by the
-    /// different-Apple-ID "leave and clear this device" path — never by the
-    /// same-Apple-ID path (that zone is shared with the creator's device).
+    /// when the public deletion fails). Never used by "leave / clear only this
+    /// device" — that zone is shared by every device on this Apple ID.
     ///
     /// Called unconditionally by the delete-all flow (even when no family
     /// code was ever shared) — `zoneNotFound` counts as success. Returns
@@ -532,10 +625,11 @@ enum FamilySyncError: Error, Sendable {
 enum RemoteFamilyDeleteResult: Equatable, Sendable {
     /// 標記在、資料記錄已刪。
     case deleted
-    /// 這個 Apple ID 不是資料記錄的建立者（刪除被拒）；自己寫的標記已回滾。
+    /// 這個 Apple ID 不是資料記錄的建立者：什麼都沒留下（預檢就擋下，或自己寫的標記已撤回）。
     case notPermitted
-    /// 網路／CloudKit 錯誤；自己寫的標記已嘗試回滾。
-    case failed
+    /// 網路／CloudKit 錯誤。`cloudUncertain` false＝確定雲端沒有變動（沒寫東西，或標記
+    /// 已確認撤回）；true＝可能留下了標記（寫入或撤回的回應沒收到），要重試或撤回才確定。
+    case failed(cloudUncertain: Bool)
 }
 
 // MARK: - Keychain helper (device-scoped strings)

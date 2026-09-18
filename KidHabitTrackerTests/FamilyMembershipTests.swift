@@ -5,15 +5,16 @@ import SwiftData
 
 /// 1.16 家庭刪除修正（FAMILY_DELETE_1.16_SPEC）的決策表與清除機制：
 ///
-/// 1. 角色推定（R1）、刪除選項（R1／R2）、刪除代碼確認、清除做法（R3）。
-/// 2. 刪除標記 v2 的格式（R4）與驗證矩陣（R5）。
+/// 1. 角色推定（R1）、刪除選項（R1／R2）、刪除代碼確認、互不相干家庭的擋法、清除說明（R3）。
+/// 2. 刪除標記 v2 的格式（R4）、驗證矩陣（R5）、建立者對別台刪除的反應、刪除整個家庭的
+///    進行中紀錄與未完成選項（R7）。
 /// 3. 加入家庭錯誤對照（R6）與所有新文案三語齊全。
 /// 4. DeviceLocalWipe（R3）：arm 只改 UserDefaults、容器建立前刪 store 檔——用真的
 ///    SwiftData store（含 external storage blob）與 1.15 真機 fixture（含 ANSCK* 鏡射
 ///    metadata 表）驗證整組檔案消失、重開是空的，並驗刪不掉時旗標保留。
 /// 5. 呼叫點結構（SettingsView／OnboardingView／ContentView／容器工廠不易單元測試）：
-///    讀原始碼確認兩條加入路徑共用 FamilyJoinFailure、三處都用新的刪除狀態、工廠在讀
-///    iCloud 開關之前先刪檔。
+///    讀原始碼確認兩條加入路徑共用 FamilyJoinFailure、刪除狀態的呼叫點、工廠在讀
+///    iCloud 開關之前先刪檔、離開路徑不在這次 process 刪任何一列。
 ///
 /// 全部 `cloudKitDatabase: .none`、不碰真 CloudKit；UserDefaults 用獨立 suite。
 @MainActor
@@ -57,9 +58,11 @@ final class FamilyMembershipTests: XCTestCase {
         XCTAssertEqual(resolution, .init(role: .member, roleToPersist: .member))
     }
 
-    func testLegacyDeviceOnDifferentAppleIDThanRecordCreatorIsMember() {
+    func testDifferentAppleIDMakesAMemberForThisSessionOnly() {
+        // 審查 DS-8：Apple ID 會變（登出換帳號）。寫回的話，切回建立者的帳號後就永遠
+        // 失去刪除入口——只在這次畫面當 member。
         let resolution = FamilyRolePolicy.resolve(stored: nil, hasPendingJoinPINSetup: false, creatorRelation: .differentFromCreator)
-        XCTAssertEqual(resolution, .init(role: .member, roleToPersist: .member))
+        XCTAssertEqual(resolution, .init(role: .member, roleToPersist: nil))
     }
 
     func testLegacyDeviceWithoutEvidenceStaysUnknown() {
@@ -118,7 +121,30 @@ final class FamilyMembershipTests: XCTestCase {
         XCTAssertFalse(FamilyDeletionPolicy.confirmationCodeMatches(typed: "", familyCode: ""), "沒有代碼時不能確認")
     }
 
-    // MARK: - Apple ID 關係與清除做法（R3）
+    // MARK: - 互不相干的家庭（審查 DS-7）
+
+    func testCopiesOfTheSameFamilyAreNotUnrelated() {
+        let child = UUID(), parentA = UUID(), parentB = UUID()
+        // 同 Apple ID 用代碼加入：F2 新建後合併快照，孩子 id 沿用 → 同一組。
+        XCTAssertFalse(FamilyDeletionPolicy.hasUnrelatedFamilies(memberIDsPerFamily: [[child, parentA], [child, parentB]]))
+        XCTAssertFalse(FamilyDeletionPolicy.hasUnrelatedFamilies(memberIDsPerFamily: [[child, parentA]]))
+        XCTAssertFalse(FamilyDeletionPolicy.hasUnrelatedFamilies(memberIDsPerFamily: []))
+        XCTAssertFalse(FamilyDeletionPolicy.hasUnrelatedFamilies(memberIDsPerFamily: [[child], []]), "沒有成員的空家庭不算")
+    }
+
+    func testIndependentFamiliesAreUnrelated() {
+        // 離開後自己建新家庭、又打開 iCloud 同步匯入建立者的家庭。
+        XCTAssertTrue(FamilyDeletionPolicy.hasUnrelatedFamilies(memberIDsPerFamily: [[UUID(), UUID()], [UUID()]]))
+    }
+
+    func testSharedMembersChainIntoOneGroup() {
+        let a = UUID(), b = UUID(), c = UUID()
+        // A∩B、B∩C 有交集、A∩C 沒有：仍是同一個家庭的三份。
+        XCTAssertFalse(FamilyDeletionPolicy.hasUnrelatedFamilies(memberIDsPerFamily: [[a], [c], [a, b], [b, c]]))
+        XCTAssertTrue(FamilyDeletionPolicy.hasUnrelatedFamilies(memberIDsPerFamily: [[a], [c], [a, b]]))
+    }
+
+    // MARK: - Apple ID 關係與清除說明（R3）
 
     func testAppleIDRelationClassification() {
         XCTAssertEqual(AppleIDRelation.classify(recordCreatorName: CKCurrentUserDefaultName, currentUserName: nil), .sameAsCreator,
@@ -130,35 +156,53 @@ final class FamilyMembershipTests: XCTestCase {
         XCTAssertEqual(AppleIDRelation.classify(recordCreatorName: "", currentUserName: "_1095e3d7"), .unknown)
     }
 
-    func testClearMethodOnlyImmediateForProvenDifferentAppleID() {
-        XCTAssertEqual(FamilyDeletionPolicy.clearMethod(for: .differentFromCreator), .immediate)
-        XCTAssertEqual(FamilyDeletionPolicy.clearMethod(for: .sameAsCreator), .afterRelaunch)
-        XCTAssertEqual(FamilyDeletionPolicy.clearMethod(for: .unknown), .afterRelaunch, "拿不到就當同 Apple ID")
-    }
-
-    func testDeviceClearPlanCopyFollowsMethod() {
-        let actions: [FamilyDeletionAction] = [.clearThisDevice, .leaveAndClearThisDevice]
-        let relations: [AppleIDRelation] = [.sameAsCreator, .differentFromCreator, .unknown]
-        var messages = Set<String>()
-        for action in actions {
-            for relation in relations {
-                let plan = DeviceClearPlan(action: action, relation: relation)
-                XCTAssertEqual(plan.method, FamilyDeletionPolicy.clearMethod(for: relation))
-                XCTAssertFalse(plan.title.isEmpty)
-                XCTAssertFalse(plan.message.isEmpty)
-                XCTAssertNotEqual(plan.confirmButtonTitle,
-                                  DeviceClearPlan(action: action, relation: relation == .differentFromCreator ? .unknown : .differentFromCreator).confirmButtonTitle,
-                                  "立即清除與重新開啟清除的按鈕要說清楚不同")
-                messages.insert(plan.message)
+    private static let allClearPlans: [DeviceClearPlan] = {
+        var plans: [DeviceClearPlan] = []
+        for action in [FamilyDeletionAction.clearThisDevice, .leaveAndClearThisDevice] {
+            for relation in [AppleIDRelation.sameAsCreator, .differentFromCreator, .unknown] {
+                plans.append(DeviceClearPlan(action: action, relation: relation))
             }
         }
-        // creator：立即／重新開啟 2 種；member：立即／同 Apple ID／無法確認 3 種。
-        XCTAssertEqual(messages.count, 5)
-        let creatorPlan = DeviceClearPlan(action: .clearThisDevice, relation: .sameAsCreator)
-        let memberPlan = DeviceClearPlan(action: .leaveAndClearThisDevice, relation: .sameAsCreator)
-        let warning = String(localized: "清除後這台就不再是建立家庭的裝置，之後無法從這台刪除整個家庭。")
-        XCTAssertTrue(creatorPlan.message.hasSuffix(warning), "creator 只清這台要提醒之後無法刪除整個家庭")
-        XCTAssertFalse(memberPlan.message.contains(warning))
+        return plans
+    }()
+
+    func testEveryDeviceClearPlanTurnsOffSyncAndRelaunches() {
+        // 審查 DS-1：不同 Apple ID 也不能在這次 process 裡刪——鏡射會傳到這位家長自己的
+        // 其他裝置（例如用同一個 Apple ID 的孩子 iPad）。
+        let button = String(localized: "關閉同步並清除")
+        for plan in Self.allClearPlans {
+            XCTAssertEqual(plan.confirmButtonTitle, button, plan.id)
+            XCTAssertFalse(plan.title.isEmpty)
+            XCTAssertTrue(plan.message.contains("iCloud"), plan.id)
+        }
+    }
+
+    func testDeviceClearPlanCopyPerRelation() {
+        var messages = Set<String>()
+        for plan in Self.allClearPlans { messages.insert(plan.message) }
+        // creator 只清這台：一種（不論關係）；離開：同 Apple ID／不同／無法確認三種。
+        XCTAssertEqual(messages.count, 4)
+        let creatorWarning = String(localized: "清除後這台就不再是建立家庭的裝置，之後無法從這台刪除整個家庭。")
+        for relation in [AppleIDRelation.sameAsCreator, .differentFromCreator, .unknown] {
+            XCTAssertEqual(DeviceClearPlan(action: .clearThisDevice, relation: relation).paragraphs.last, creatorWarning,
+                           "creator 只清這台要提醒之後無法刪除整個家庭")
+            XCTAssertFalse(DeviceClearPlan(action: .leaveAndClearThisDevice, relation: relation).message.contains(creatorWarning))
+        }
+    }
+
+    func testDifferentAppleIDCopyNoLongerPromisesOtherDevicesAreUntouchedByAnICloudWipe() {
+        // 審查 DS-1／UX：舊文案寫「這個 Apple ID 在 iCloud 裡的本 App 資料也會一併刪除……其他
+        // 家長與孩子的裝置都不受影響」，實際會清掉同 Apple ID 的其他裝置。
+        let other = DeviceClearPlan(action: .leaveAndClearThisDevice, relation: .differentFromCreator)
+        XCTAssertEqual(other.paragraphs.count, 2)
+        XCTAssertEqual(other.paragraphs[1],
+                       String(localized: "這個 Apple ID 在 iCloud 裡的本 App 資料會保留。如果用這個 Apple ID 的裝置都不再使用點點任務，可以到 iOS「設定」>［你的名字］> iCloud >「管理帳號儲存空間」> 點點任務刪除。"))
+        let unknown = DeviceClearPlan(action: .leaveAndClearThisDevice, relation: .unknown)
+        XCTAssertEqual(unknown.paragraphs.last, String(localized: "這個 Apple ID 在 iCloud 裡的本 App 資料會保留。"),
+                       "無法確認時也說清楚 iCloud 裡的資料沒刪（但不教刪——可能是建立者也在用的）")
+        let same = DeviceClearPlan(action: .leaveAndClearThisDevice, relation: .sameAsCreator)
+        XCTAssertFalse(same.message.contains(String(localized: "這個 Apple ID 在 iCloud 裡的本 App 資料會保留。")),
+                       "同 Apple ID 不提 iCloud 刪除方式：那是建立者的資料")
     }
 
     // MARK: - 2. 刪除標記 v2（R4）
@@ -204,64 +248,141 @@ final class FamilyMembershipTests: XCTestCase {
     func testNoTombstoneMeansNotDeleted() {
         XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .missing, familyRecord: nil), .none)
         XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .missing, familyRecord: .missing), .none)
+        XCTAssertEqual(RemoteDeletionCheck.notDeleted.status, .none)
+        XCTAssertFalse(RemoteDeletionCheck.notDeleted.issuedByThisDevice)
     }
 
     func testNetworkErrorsAreFailSafe() {
         XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .failed, familyRecord: nil), .checkFailed)
-        let found = TombstoneLookup.found(marker: creatorMarker(), creatorName: CKCurrentUserDefaultName)
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: found, familyRecord: .failed), .checkFailed)
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: found, familyRecord: nil), .checkFailed)
+        for marker in [creatorMarker(), unverifiedMarker(), nil] {
+            let found = TombstoneLookup.found(marker: marker)
+            XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: found, familyRecord: .failed), .checkFailed)
+            XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: found, familyRecord: nil), .checkFailed)
+        }
         XCTAssertFalse(RemoteDeletionStatus.checkFailed.isDeleted)
     }
 
     func testCreatorMarkerWithFamilyRecordGoneIsDeleted() {
-        let found = TombstoneLookup.found(marker: creatorMarker(), creatorName: "_creator")
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: found, familyRecord: .missing), .deletedByCreator)
+        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .found(marker: creatorMarker()), familyRecord: .missing), .deletedByCreator)
         XCTAssertTrue(RemoteDeletionStatus.deletedByCreator.isDeleted)
     }
 
-    func testCreatorMarkerFromSameAppleIDAsFamilyRecordIsDeleted() {
-        // R4 的寫標記→刪資料記錄之間，或回滾失敗時：兩筆出自同一個 Apple ID 才採信。
-        let found = TombstoneLookup.found(marker: creatorMarker(), creatorName: "_creator")
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: found, familyRecord: .found(creatorName: "_creator")), .deletedByCreator)
-        let own = TombstoneLookup.found(marker: creatorMarker(), creatorName: CKCurrentUserDefaultName)
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: own, familyRecord: .found(creatorName: CKCurrentUserDefaultName)), .deletedByCreator)
-    }
-
-    func testCreatorMarkerFromAnotherAppleIDIsIgnoredWhileFamilyRecordExists() {
-        let forged = TombstoneLookup.found(marker: creatorMarker(), creatorName: "_joiner")
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: forged, familyRecord: .found(creatorName: "_creator")), .ignoredUnverified)
-        let unknownCreator = TombstoneLookup.found(marker: creatorMarker(), creatorName: nil)
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: unknownCreator, familyRecord: .found(creatorName: nil)), .ignoredUnverified,
-                       "對不上就不採信")
+    func testAnyMarkerIsIgnoredWhileFamilyRecordExists() {
+        // 審查 DS-2：v2 creator 標記＋資料記錄還在＝刪除進行中／被打斷／回滾失敗。採信的話
+        // 其他裝置自清，建立者卻重試不了、公開記錄變孤兒——所以不論是否同一個 Apple ID 都忽略。
+        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .found(marker: creatorMarker()), familyRecord: .found), .ignoredUnverified)
+        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .found(marker: unverifiedMarker()), familyRecord: .found), .ignoredUnverified)
         XCTAssertFalse(RemoteDeletionStatus.ignoredUnverified.isDeleted)
     }
 
     func testIncidentLegacyTombstoneIsIgnoredWhileFamilyRecordExists() {
         // 2026-09-19 事故：第二支手機（1.16.0 (1)，舊寫法沒有 dataJSON）寫了標記，
         // 刪 family-4EE7QP 失敗、資料記錄完整留存。
-        let legacy = TombstoneLookup.found(marker: nil, creatorName: "_1095e3d7")
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: legacy, familyRecord: .found(creatorName: "_1095e3d7")), .ignoredLegacy)
+        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .found(marker: nil), familyRecord: .found), .ignoredLegacy)
         XCTAssertFalse(RemoteDeletionStatus.ignoredLegacy.isDeleted)
     }
 
-    func testLegacyTombstoneWithFamilyRecordGoneIsDeleted() {
+    func testLegacyOrUnverifiedTombstoneWithFamilyRecordGoneIsDeleted() {
         // 只有建立者的 Apple ID 刪得掉資料記錄：1.13 建立者刪家庭仍要生效。
-        let legacy = TombstoneLookup.found(marker: nil, creatorName: "_x")
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: legacy, familyRecord: .missing), .deletedLegacy)
+        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .found(marker: nil), familyRecord: .missing), .deletedLegacy)
+        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: .found(marker: unverifiedMarker()), familyRecord: .missing), .deletedLegacy)
         XCTAssertTrue(RemoteDeletionStatus.deletedLegacy.isDeleted)
-    }
-
-    func testUnverifiedMarkerFollowsLegacyRule() {
-        let unverified = TombstoneLookup.found(marker: unverifiedMarker(), creatorName: "_x")
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: unverified, familyRecord: .missing), .deletedLegacy)
-        XCTAssertEqual(RemoteDeletionStatus.classify(tombstone: unverified, familyRecord: .found(creatorName: "_x")), .ignoredUnverified,
-                       "unknown 角色寫的標記：資料記錄還在就不採信，即使同一個 Apple ID")
     }
 
     func testOnlyTwoStatusesTriggerAWipe() {
         let all: [RemoteDeletionStatus] = [.none, .checkFailed, .deletedByCreator, .deletedLegacy, .ignoredLegacy, .ignoredUnverified]
         XCTAssertEqual(all.filter(\.isDeleted), [.deletedByCreator, .deletedLegacy])
+    }
+
+    func testWipeNoticeOnlyNamesTheCreatorForVerifiedMarkers() {
+        // UX 審查：舊版／unverified 標記可能是同 Apple ID 的其他裝置發的，不把事情算到建立者頭上。
+        XCTAssertEqual(RemoteDeletionStatus.deletedByCreator.wipeNotice,
+                       String(localized: "建立這個家庭的家長已刪除整個家庭，這台裝置上的家庭資料也一併清除了。"))
+        XCTAssertEqual(RemoteDeletionStatus.deletedLegacy.wipeNotice,
+                       String(localized: "這個家庭已被刪除，這台裝置上的家庭資料也一併清除了。"))
+    }
+
+    // MARK: - 建立者裝置對「不是自己發出的刪除」（審查 DS-5）
+
+    func testCreatorDeviceAsksInsteadOfWipingForAForeignDeletion() {
+        for status in [RemoteDeletionStatus.deletedByCreator, .deletedLegacy] {
+            XCTAssertEqual(RemoteDeletionReaction.decide(status: status, storedRole: .creator, issuedByThisDevice: false), .askCreator, "\(status)")
+            XCTAssertEqual(RemoteDeletionReaction.decide(status: status, storedRole: .creator, issuedByThisDevice: true), .wipe,
+                           "自己發出的刪除照常清")
+            for role in [FamilyRole?.none, .member] {
+                XCTAssertEqual(RemoteDeletionReaction.decide(status: status, storedRole: role, issuedByThisDevice: false), .wipe)
+            }
+        }
+    }
+
+    func testNothingHappensWhenNotDeleted() {
+        for status in [RemoteDeletionStatus.none, .checkFailed, .ignoredLegacy, .ignoredUnverified] {
+            for role in [FamilyRole?.none, .creator, .member] {
+                for own in [false, true] {
+                    XCTAssertEqual(RemoteDeletionReaction.decide(status: status, storedRole: role, issuedByThisDevice: own), .none)
+                }
+            }
+        }
+    }
+
+    // MARK: - 刪除整個家庭：進行中紀錄與未完成選項（審查 DS-2／DS-3）
+
+    func testJournalRoundTripAndClear() {
+        XCTAssertNil(WholeFamilyDeletionJournal.pending(in: defaults))
+        WholeFamilyDeletionJournal(code: "4EE7QP", issuer: .creator).save(in: defaults)
+        XCTAssertEqual(WholeFamilyDeletionJournal.pending(in: defaults), .init(code: "4EE7QP", issuer: .creator))
+        WholeFamilyDeletionJournal(code: "ABCDEFGH23", issuer: .unverified).save(in: defaults)
+        XCTAssertEqual(WholeFamilyDeletionJournal.pending(in: defaults)?.issuer, .unverified, "發出者跟著紀錄走，重試不看當下角色")
+        WholeFamilyDeletionJournal.clear(in: defaults)
+        XCTAssertNil(WholeFamilyDeletionJournal.pending(in: defaults))
+        defaults.set(Data("garbage".utf8), forKey: WholeFamilyDeletionJournal.key)
+        XCTAssertNil(WholeFamilyDeletionJournal.pending(in: defaults), "壞掉的紀錄當作沒有")
+    }
+
+    func testMirroredLocalDeletionIsOnlyOfferedOnceTheFamilyIsGoneFromTheCloud() {
+        // 審查 DS-3：家庭還活著時「仍要刪除本機」會經鏡射清掉同 Apple ID 的其他裝置。
+        let all: [WholeFamilyDeletionFailure] = [.cloudUnchanged, .cloudUncertain, .familyAlreadyDeleted, .interrupted]
+        for failure in all {
+            XCTAssertEqual(failure.options.contains(.deleteLocalNow), failure == .familyAlreadyDeleted, "\(failure)")
+            XCTAssertTrue(failure.options.contains(.retry), "\(failure)")
+        }
+        XCTAssertEqual(WholeFamilyDeletionFailure.cloudUnchanged.options, [.retry, .clearThisDeviceOnly, .cancelDeletion],
+                       "雲端沒變動：只清這台走重新開啟清除")
+        XCTAssertEqual(WholeFamilyDeletionFailure.cloudUncertain.options, [.retry, .cancelDeletion, .later],
+                       "雲端不確定：先弄清楚（重試或撤回），不給只清本機")
+        XCTAssertEqual(WholeFamilyDeletionFailure.interrupted.options, [.retry, .cancelDeletion, .later])
+        XCTAssertEqual(WholeFamilyDeletionFailure.familyAlreadyDeleted.options, [.retry, .deleteLocalNow], "家庭已刪：不能撤回")
+    }
+
+    func testCancelChecksTheCloudUnlessNothingChanged() {
+        XCTAssertFalse(WholeFamilyDeletionFailure.cloudUnchanged.cancelNeedsCloudCheck)
+        XCTAssertTrue(WholeFamilyDeletionFailure.cloudUncertain.cancelNeedsCloudCheck)
+        XCTAssertTrue(WholeFamilyDeletionFailure.interrupted.cancelNeedsCloudCheck)
+    }
+
+    func testFailureCopyIsDistinctAndCarriesTheDetail() {
+        let all: [WholeFamilyDeletionFailure] = [.cloudUnchanged, .cloudUncertain, .familyAlreadyDeleted, .interrupted]
+        XCTAssertEqual(Set(all.map(\.title)).count, all.count)
+        for failure in [WholeFamilyDeletionFailure.cloudUnchanged, .cloudUncertain, .familyAlreadyDeleted] {
+            XCTAssertTrue(failure.message(detail: "DETAIL-42").contains("DETAIL-42"), "\(failure)")
+        }
+        XCTAssertNotEqual(WholeFamilyDeletionFailure.interrupted.buttonTitle(for: .retry),
+                          WholeFamilyDeletionFailure.cloudUnchanged.buttonTitle(for: .retry), "被打斷時叫「繼續刪除」")
+        for failure in all {
+            let titles = failure.options.map(failure.buttonTitle(for:))
+            XCTAssertEqual(Set(titles).count, titles.count, "\(failure)")
+        }
+        let results: [WholeFamilyDeletionCancelResult] = [.restored, .alreadyDeleted, .failed]
+        XCTAssertEqual(Set(results.map(\.message)).count, 3)
+    }
+
+    func testButtonRolesKeepDestructiveActionsMarked() {
+        XCTAssertEqual(SettingsView.buttonRole(for: .clearThisDeviceOnly, in: .cloudUnchanged), .destructive)
+        XCTAssertEqual(SettingsView.buttonRole(for: .deleteLocalNow, in: .familyAlreadyDeleted), .destructive)
+        XCTAssertEqual(SettingsView.buttonRole(for: .cancelDeletion, in: .cloudUnchanged), .cancel)
+        XCTAssertNil(SettingsView.buttonRole(for: .cancelDeletion, in: .cloudUncertain), "要查雲端的撤回不是單純取消")
+        XCTAssertEqual(SettingsView.buttonRole(for: .later, in: .interrupted), .cancel)
+        XCTAssertNil(SettingsView.buttonRole(for: .retry, in: .cloudUnchanged))
     }
 
     // MARK: - 3. 加入家庭錯誤對照（R6）
@@ -322,6 +443,11 @@ final class FamilyMembershipTests: XCTestCase {
             XCTFail("「\(runtime)」不在任何一語的 Localizable.strings", file: file, line: line)
             return
         }
+        assertKeyLocalized(key, in: tables, file: file, line: line)
+    }
+
+    private func assertKeyLocalized(_ key: String, in tables: [String: [String: String]],
+                                    file: StaticString = #filePath, line: UInt = #line) {
         for lang in Self.languages {
             XCTAssertFalse((tables[lang]?[key] ?? "").isEmpty, "key「\(key)」缺 \(lang)", file: file, line: line)
         }
@@ -330,12 +456,8 @@ final class FamilyMembershipTests: XCTestCase {
     func testAllNewCopyExistsInThreeLanguages() throws {
         let tables = try localizationTables()
         var strings: [String] = FamilyJoinFailure.allCases.map(\.message)
-        for action in [FamilyDeletionAction.clearThisDevice, .leaveAndClearThisDevice] {
-            for relation in [AppleIDRelation.sameAsCreator, .differentFromCreator, .unknown] {
-                let plan = DeviceClearPlan(action: action, relation: relation)
-                strings += [plan.title, plan.confirmButtonTitle]
-                strings += plan.message.components(separatedBy: "\n\n")
-            }
+        for plan in Self.allClearPlans {
+            strings += [plan.title, plan.confirmButtonTitle] + plan.paragraphs
         }
         for action in [FamilyDeletionAction.deleteWholeFamily, .clearThisDevice, .leaveAndClearThisDevice] {
             for role in [EffectiveFamilyRole.creator, .member, .unknown] {
@@ -346,10 +468,48 @@ final class FamilyMembershipTests: XCTestCase {
         }
         for role in [EffectiveFamilyRole.creator, .member, .unknown] {
             strings.append(SettingsView.deletionFooter(for: role))
+            strings.append(SettingsView.travelShareFooter(for: role))
         }
+        strings += [RemoteDeletionStatus.deletedByCreator.wipeNotice, RemoteDeletionStatus.deletedLegacy.wipeNotice]
+        for failure in [WholeFamilyDeletionFailure.cloudUnchanged, .cloudUncertain, .familyAlreadyDeleted, .interrupted] {
+            strings.append(failure.title)
+            strings += failure.options.map(failure.buttonTitle(for:))
+        }
+        strings += [WholeFamilyDeletionCancelResult.restored, .alreadyDeleted, .failed].map(\.message)
+        strings += [SettingsView.unrelatedFamiliesBlockedMessage, SettingsView.notCreatorAppleIDMessage]
         for text in Set(strings) {
             assertLocalized(text, in: tables)
         }
+        // 帶插值的 key 與 View 裡的字面值（LocalizedStringKey）直接查 key。
+        let keys = [
+            "無法刪除雲端上的家庭資料（%@），雲端上的家庭目前沒有任何變動。你可以重試、取消刪除，或只清除這台裝置：雲端上的家庭資料會保留、其他家人照常使用，而且清除後就無法再從這台刪除整個家庭。",
+            "刪除雲端上的家庭資料時連線中斷（%@），目前無法確認雲端的狀態。請連上網路後重試；如果不想刪除了，也可以取消刪除，App 會先確認雲端狀態再把家庭恢復原狀。",
+            "雲端上的家庭已經刪除，其他家人的裝置也會自動清除；但還有部分雲端資料沒清完（%@）。你可以重試，或先刪除這台裝置的資料，沒刪完的旅行照片會在之後自動再試。",
+            "點點任務在刪除整個家庭的途中被關閉了。你可以繼續刪除；如果不想刪除了，也可以取消刪除，App 會先確認雲端狀態再把家庭恢復原狀。",
+            "家庭的雲端資料已被刪除",
+            "保留並使用新代碼",
+            "清除這台的資料",
+            "刪除不是從這台建立家庭的裝置發出的（可能是使用同一個 Apple ID 的其他裝置，或舊版點點任務）。這台的資料還在：可以保留並改用新的家庭代碼（其他家人需要用新代碼重新加入），或一起清除這台的資料。",
+            "雲端上的家庭資料、這台裝置的資料，以及其他家長與孩子裝置上的這個家庭（包含孩子的日記錄音、照片與旅行照片），都會被清除，而且無法復原。建議先到「日記備份」匯出。",
+            "如果共享的旅行照片存在另一位家長的 iCloud，會在那台裝置下次開啟點點任務時刪除。",
+            "請輸入下面的家庭代碼確認：",
+            "關閉方式：從螢幕底部往上滑並稍微停住，打開 App 切換畫面，再把點點任務往上滑掉。有主畫面按鈕的機型：連按兩下主畫面按鈕，再把點點任務往上滑掉。",
+            "離開家庭時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這台會再同步這個 Apple ID 在 iCloud 上的資料（可能包含原本家庭的資料），這台之後建立的家庭也會同步到使用同一個 Apple ID 的其他裝置。",
+            "這台裝置沒有登入 iCloud",
+            "無法確認這台的 iCloud 帳號是否建立了這個家庭",
+        ]
+        for key in keys {
+            assertKeyLocalized(key, in: tables)
+        }
+    }
+
+    func testRetiredCopyIsGone() throws {
+        // UX 審查 must：旅行共享卡片說明還指向已經不存在的「刪除所有資料」按鈕。
+        let tables = try localizationTables()
+        for (_, value) in tables["zh-Hant"] ?? [:] {
+            XCTAssertFalse(value.contains("「刪除所有資料」"), value)
+        }
+        XCTAssertNil(tables["zh-Hant"]?["清除這台裝置"], "立即清除的按鈕已移除")
     }
 
     func testSettingsCopyDistinguishesTheActions() {
@@ -363,6 +523,12 @@ final class FamilyMembershipTests: XCTestCase {
         let footers = [EffectiveFamilyRole.creator, .member, .unknown].map(SettingsView.deletionFooter(for:))
         XCTAssertEqual(Set(footers).count, 3)
         XCTAssertNotEqual(SettingsView.pinPrompt(for: .deleteWholeFamily), SettingsView.pinPrompt(for: .leaveAndClearThisDevice))
+        XCTAssertNotEqual(SettingsView.travelShareFooter(for: .creator), SettingsView.travelShareFooter(for: .member))
+        XCTAssertEqual(SettingsView.travelShareFooter(for: .member), SettingsView.travelShareFooter(for: .unknown))
+        // UX 審查：unknown 多半是單機的舊版建立者——footer 要把「刪除整個家庭」講清楚，不一律推薦離開。
+        let unknownFooter = SettingsView.deletionFooter(for: .unknown)
+        XCTAssertTrue(unknownFooter.contains(SettingsView.deletionTitle(for: .deleteWholeFamily, role: .creator)))
+        XCTAssertTrue(unknownFooter.contains(SettingsView.deletionTitle(for: .leaveAndClearThisDevice, role: .unknown)))
     }
 
     // MARK: - 4. DeviceLocalWipe（R3）
@@ -494,6 +660,7 @@ final class FamilyMembershipTests: XCTestCase {
         XCTAssertFalse(DeviceLocalWipe.isEnabledForThisProcess, "測試進程不在啟動時刪正式 store")
     }
 
+
     // MARK: - 5. 呼叫點結構（View 不易單元測試的部分）
 
     private func source(_ relativePath: String) throws -> String {
@@ -506,15 +673,41 @@ final class FamilyMembershipTests: XCTestCase {
         return text
     }
 
+    /// `private func name(` 到下一個 `private func`／型別內 `func`／`static func` 之前的本體。
+    private func body(of function: String, in text: String) throws -> String {
+        let start = try XCTUnwrap(text.range(of: "private func \(function)("), function)
+        let rest = text[start.upperBound...]
+        let ends = ["\n    private func ", "\n    static func ", "\n    func ", "\n    private enum ", "\n    private var "]
+            .compactMap { rest.range(of: $0)?.lowerBound }
+        let end = ends.min() ?? rest.endIndex
+        return String(rest[..<end])
+    }
+
+    private func settingsSource() throws -> String { try source("KidHabitTracker/Views/Parent/SettingsView.swift") }
+
     func testBothJoinPathsShareTheSameErrorMapping() throws {
         let onboarding = try source("KidHabitTracker/Views/Launch/ProfilePickerView.swift")
-        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        let settings = try settingsSource()
         XCTAssertTrue(onboarding.contains("joinError   = FamilyJoinFailure(error).message"))
         XCTAssertTrue(settings.contains("joinErrorAlert = FamilyJoinFailure(error).message"))
         XCTAssertFalse(settings.contains("找不到代碼「"), "SettingsView 不再有自己的「找不到」文案")
         XCTAssertTrue(onboarding.contains("FamilyRoleStore.set(.creator)"), "建立新家庭設 creator")
         XCTAssertTrue(onboarding.contains("FamilyRoleStore.set(.member)"), "onboarding 加入設 member")
-        XCTAssertTrue(settings.contains("FamilyRoleStore.set(.member)"), "設定頁加入設 member")
+        XCTAssertEqual(settings.components(separatedBy: "FamilyRoleStore.set(.member)").count - 1, 1,
+                       "設定頁只有加入路徑寫 member；刪除被拒（notPermitted）不寫回（審查 DS-8）")
+    }
+
+    func testOnboardingCreateDropsTheStaleFamilyCodeFirst() throws {
+        // 審查 DS-6：家庭消失但代碼還在時回到 Onboarding；不清掉的話新家庭會同步進舊代碼的
+        // 雲端記錄，這台還變成那個家庭的 creator。
+        let onboarding = try source("KidHabitTracker/Views/Launch/ProfilePickerView.swift")
+        let clearCode = try XCTUnwrap(onboarding.range(of: "UserDefaults.standard.removeObject(forKey: \"familyCode\")"))
+        let seed = try XCTUnwrap(onboarding.range(of: "DataSeeder.seedInitialData("))
+        let creator = try XCTUnwrap(onboarding.range(of: "FamilyRoleStore.set(.creator)"))
+        XCTAssertLessThan(clearCode.lowerBound, seed.lowerBound)
+        XCTAssertLessThan(clearCode.lowerBound, creator.lowerBound)
+        XCTAssertEqual(onboarding.components(separatedBy: "WholeFamilyDeletionJournal.clear()").count - 1, 2,
+                       "建立與加入都作廢舊家庭沒做完的刪除紀錄")
     }
 
     func testEveryRemoteDeletionCheckUsesTheVerifiedStatus() throws {
@@ -522,12 +715,28 @@ final class FamilyMembershipTests: XCTestCase {
         let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
         XCTAssertFalse(app.contains("isRemotelyDeleted("))
         XCTAssertFalse(sync.contains("isRemotelyDeleted(code"))
-        XCTAssertEqual(app.components(separatedBy: "remoteDeletionStatus(code: code).isDeleted").count - 1, 2, "冷啟動＋回前景")
+        XCTAssertEqual(app.components(separatedBy: "remoteDeletionCheck(code: code)").count - 1, 2, "冷啟動＋回前景")
+        XCTAssertEqual(app.components(separatedBy: "handleRemoteDeletion(check, code: code)").count - 1, 2)
+        XCTAssertTrue(app.contains("RemoteDeletionReaction.decide("), "建立者對別台的刪除先問（審查 DS-5）")
         XCTAssertEqual(sync.components(separatedBy: "remoteDeletionStatus(code: code).isDeleted").count - 1, 1, "加入家庭")
         XCTAssertTrue(sync.contains("let deletionStatus = await remoteDeletionStatus(code: code)\n        if deletionStatus.isDeleted { return false }"),
                       "同步閘門")
         XCTAssertTrue(sync.contains("guard deletionStatus == .none else { return false }"),
                       "有標記時資料記錄不見不能建新記錄（不讓家庭以這台的 Apple ID 復活）")
+    }
+
+    func testMarkerIsOnlyWrittenAfterThePermissionPreCheck() throws {
+        // 審查 DS-4：不同 Apple ID 的裝置不能寫出標記（1.13 裝置看到任何標記就自清）。
+        let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
+        let fn = try XCTUnwrap(sync.range(of: "func markRemoteAsDeleted("))
+        let rest = sync[fn.upperBound...]
+        let preCheck = try XCTUnwrap(rest.range(of: "await familyRecordOwnership(dataID)"))
+        let save = try XCTUnwrap(rest.range(of: "try await saveOverwriting(tombstone)"))
+        XCTAssertLessThan(preCheck.lowerBound, save.lowerBound)
+        let notPermitted = try XCTUnwrap(rest.range(of: "case .found(.differentFromCreator):\n            return .notPermitted"))
+        XCTAssertLessThan(notPermitted.lowerBound, save.lowerBound)
+        XCTAssertTrue(sync.contains("rollbackTombstone(tombstoneID, wroteTombstone: wroteTombstone, dataID: dataID)"),
+                      "刪資料記錄失敗先確認記錄還在再撤標記")
     }
 
     func testFactoryWipesBeforeReadingTheICloudSwitch() throws {
@@ -541,23 +750,50 @@ final class FamilyMembershipTests: XCTestCase {
         XCTAssertLessThan(wipe.lowerBound, firstContainer.lowerBound)
     }
 
-    func testLeavePathsNeverWriteATombstone() throws {
-        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
-        func body(of function: String) throws -> String {
-            let start = try XCTUnwrap(settings.range(of: "private func \(function)("), function)
-            let rest = settings[start.upperBound...]
-            let end = rest.range(of: "\n    private func ") ?? rest.range(of: "\n    }\n")!
-            return String(rest[..<end.lowerBound])
-        }
-        for function in ["clearThisDeviceImmediately", "armDeferredDeviceWipe", "performDeviceClear", "deleteLocalData"] {
-            let text = try body(of: function)
+    func testLeavePathsNeverDeleteRowsInThisProcess() throws {
+        let settings = try settingsSource()
+        XCTAssertFalse(settings.contains("clearThisDeviceImmediately"), "審查 DS-1：不同 Apple ID 的立即清除已移除")
+        for function in ["armDeferredDeviceWipe", "performDeviceClear"] {
+            let text = try body(of: function, in: settings)
             XCTAssertFalse(text.contains("markRemoteAsDeleted"), "\(function) 不寫刪除標記")
             XCTAssertFalse(text.contains("wipeSharedZoneIfOwner"), "\(function) 不刪旅行共享 zone")
+            XCTAssertFalse(text.contains("modelContext.delete"), "\(function)：這次 process 不刪任何一列")
+            XCTAssertFalse(text.contains("wipePrivateZone"), "\(function)：私有 zone 是同 Apple ID 所有裝置共用的")
+            XCTAssertFalse(text.contains("deleteLocalData"), function)
         }
-        let deferred = try body(of: "armDeferredDeviceWipe")
-        XCTAssertFalse(deferred.contains("modelContext.delete"), "同 Apple ID：這次 process 不刪任何一列")
-        XCTAssertFalse(deferred.contains("wipePrivateZone"), "同 Apple ID：私有 zone 是建立者也在用的")
-        XCTAssertFalse(deferred.contains("deleteLocalData"))
+        XCTAssertTrue(try body(of: "performDeviceClear", in: settings).contains("armDeferredDeviceWipe()"))
+    }
+
+    func testLocalOnlyClearAfterACloudFailureNeverMirrors() throws {
+        // 審查 DS-3：雲端家庭還在時「只清除這台」走重新開啟清除；經鏡射的本機刪除只在
+        // 家庭已從雲端刪除後才做。
+        let settings = try settingsSource()
+        let handler = try body(of: "handleWholeFamilyDeletionOption", in: settings)
+        let clearOnly = try XCTUnwrap(handler.range(of: "case .clearThisDeviceOnly:"))
+        let deleteNow = try XCTUnwrap(handler.range(of: "case .deleteLocalNow:"))
+        let clearOnlyBody = String(handler[clearOnly.upperBound..<deleteNow.lowerBound])
+        XCTAssertTrue(clearOnlyBody.contains("armDeferredDeviceWipe()"))
+        XCTAssertFalse(clearOnlyBody.contains("deleteLocalData"))
+        XCTAssertTrue(handler[deleteNow.upperBound...].contains("finishLocalDeletionAfterCloudDeletion()"))
+    }
+
+    func testWholeFamilyDeletionIsJournaledBeforeTheCodeIsCleared() throws {
+        // 審查 DS-2：代碼先清掉（擋同步復活家庭），但要先把代碼與發出者記下來，App 被殺也接得回去。
+        let settings = try settingsSource()
+        let deleteAll = try body(of: "deleteAllData", in: settings)
+        let journal = try XCTUnwrap(deleteAll.range(of: "WholeFamilyDeletionJournal(code: familyCode, issuer: issuer).save()"))
+        let clear = try XCTUnwrap(deleteAll.range(of: "familyCode = \"\""))
+        XCTAssertLessThan(journal.lowerBound, clear.lowerBound)
+        XCTAssertTrue(deleteAll.contains("wholeFamilyDeletionBlocker"), "互不相干的家庭擋下（審查 DS-7）")
+        let cloud = try body(of: "runCloudDeletionThenLocal", in: settings)
+        XCTAssertTrue(cloud.contains("WholeFamilyDeletionJournal.pending()"), "代碼與發出者從紀錄讀，不靠 @State")
+        let onAppear = try body(of: "handleOnAppear", in: settings)
+        XCTAssertTrue(onAppear.contains("if familyCode.isEmpty && !isDeletingAll && pendingDeletion == nil {"),
+                      "刪除進行中不產生新代碼")
+        XCTAssertTrue(onAppear.contains("wholeFamilyDeletionFailure = .interrupted"), "開設定頁時接回沒做完的刪除")
+        let join = try body(of: "performJoin", in: settings)
+        XCTAssertTrue(join.contains("WholeFamilyDeletionJournal.pending() != nil"), "刪除沒做完前不能加入別的家庭")
+        XCTAssertTrue(try body(of: "deleteLocalData", in: settings).contains("WholeFamilyDeletionJournal.clear()"))
     }
 
     // MARK: - helpers
