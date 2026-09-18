@@ -37,6 +37,13 @@ struct TravelMemoryView: View {
     @State private var showAddSheet = false
     @State private var selectedPlace: TravelPlace?
 
+    // 1.16 旅行回憶家庭共享（PR2-U）：頂部狀態列、錯誤時 push 共享詳情頁、
+    // 首次進頁的一次性說明卡（N 張／約 X MB 由本機 Travel store 背景算）。
+    @AppStorage("iCloudSyncEnabled") private var iCloudSyncEnabled = true
+    @AppStorage(TravelShareSettings.enabledKey) private var travelShareEnabled = true
+    @State private var showShareDetail = false
+    @State private var shareIntroStats: (count: Int, megabytes: Int)?
+
     #if DEBUG
     /// 截圖鉤子（-screenshotTravel=…）：強制空狀態／push 旅程詳情／開手動選地點。
     @State private var forceEmpty = false
@@ -63,6 +70,12 @@ struct TravelMemoryView: View {
             )
             .padding(.horizontal, 20)
             .padding(.top, 12)
+
+            // 1.16：共享狀態列（只在等待建立者／同步中／錯誤時出現）。
+            TravelShareStatusBar {
+                showShareDetail = true
+            }
+            .padding(.horizontal, 20)
 
             if isEmpty {
                 emptyState
@@ -115,6 +128,22 @@ struct TravelMemoryView: View {
         }
         .sheet(item: $selectedPlace) { place in
             TravelPlaceCardView(place: place)
+        }
+        // 1.16 旅行共享：狀態列「打開設定」→ 共享詳情頁；首次說明卡；進頁觸發同步。
+        .navigationDestination(isPresented: $showShareDetail) {
+            TravelShareDetailView()
+        }
+        .sheet(isPresented: Binding(
+            get: { shareIntroStats != nil },
+            set: { if !$0 { shareIntroStats = nil } }
+        )) {
+            if let stats = shareIntroStats {
+                TravelShareIntroSheet(photoCount: stats.count, megabytes: stats.megabytes,
+                                      onStart: acceptShareIntro, onLater: declineShareIntro)
+            }
+        }
+        .task {
+            await triggerTravelShareOnOpen()
         }
         .task {
             // 1.15：清掉已刪照片留下的縮圖快取（背景、只列目錄；同 DiaryListView）。
@@ -262,14 +291,59 @@ struct TravelMemoryView: View {
         }
     }
 
+    // MARK: 旅行回憶家庭共享（1.16 PR2-U）
+
+    /// 進旅行頁：還沒看過說明卡（且 iCloud 同步與共享開關都開）→ 先在背景算本機
+    /// 照片張數／大小再彈一次性說明卡，「開始共享」才觸發引擎；看過了 → 直接
+    /// 觸發一輪（reason .travelPageOpened，引擎自己節流）。截圖模式不觸發引擎；
+    /// `-screenshotTravelShare=intro` 強制顯示說明卡（示範 12 張／約 6 MB）。
+    private func triggerTravelShareOnOpen() async {
+        #if DEBUG
+        if let mode = TravelShareScreenshotHook.requestedMode {
+            if mode == "intro" {
+                shareIntroStats = (count: 12, megabytes: 6)
+            }
+            return
+        }
+        #endif
+        guard !ProcessInfo.processInfo.arguments.contains("-screenshotMode") else { return }
+        guard iCloudSyncEnabled, travelShareEnabled else { return }
+        if TravelShareIntro.hasShown {
+            await TravelShareEngine.shared.syncNow(reason: .travelPageOpened)
+            return
+        }
+        let stats = await TravelShareIntro.localPhotoStats(container: modelContext.container)
+        guard !Task.isCancelled else { return }
+        shareIntroStats = (count: stats.count, megabytes: TravelShareUIText.megabytes(fromBytes: stats.bytes))
+    }
+
+    private func acceptShareIntro() {
+        TravelShareIntro.hasShown = true
+        shareIntroStats = nil
+        Task {
+            await TravelShareEngine.shared.setEnabled(true)
+            await TravelShareEngine.shared.syncNow(reason: .travelPageOpened)
+        }
+    }
+
+    private func declineShareIntro() {
+        TravelShareIntro.hasShown = true
+        shareIntroStats = nil
+        travelShareEnabled = false
+        Task { await TravelShareEngine.shared.setEnabled(false) }
+    }
+
     // MARK: 截圖鉤子
 
     #if DEBUG
     /// `-screenshotTravel=map|timeline|trip|place|add|pick|empty`（配 -screenshotMode）：
     /// simctl 能截圖不能點，直接呈現對應狀態。`-screenshotTravelIndex=N` 可選
     /// 第 N 趟（0 起、依 startDate 降冪；預設 0）給 trip／place 用。
+    /// 1.16：`-screenshotTravelShare=waiting|syncing|error` 撥共享狀態列
+    /// （TravelShareScreenshotHook），與 -screenshotTravel 可並用。
     private func applyScreenshotHook() {
         let args = ProcessInfo.processInfo.arguments
+        TravelShareScreenshotHook.applyIfRequested()
         guard args.contains("-screenshotMode"),
               let raw = args.first(where: { $0.hasPrefix("-screenshotTravel=") }) else { return }
         let mode = String(raw.dropFirst("-screenshotTravel=".count))
