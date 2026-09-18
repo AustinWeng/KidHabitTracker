@@ -234,6 +234,16 @@ final class CloudKitSyncService {
     /// 不是建立者的人刪掉後，用這台的資料重建，不受刪除標記閘門限制）。
     private enum SyncMode { case normal, creatorRestore }
 
+    /// WP2（稽核 snapshot A13）：await 回來之後、合併之前再確認一次——代碼沒換、Family 還在
+    /// store 裡、這一輪沒被取消、同步沒被關掉／停在「已被刪除」頁。
+    static func mayStillMerge(family: Family, code: String, defaults: UserDefaults = .standard) -> Bool {
+        !Task.isCancelled
+            && defaults.string(forKey: "familyCode") == code
+            && FamilySyncGate.allows(code: code, defaults: defaults)
+            && !family.isDeleted
+            && family.modelContext != nil
+    }
+
     /// WP1：同步被開關擋下時，設定頁「雲端共享」卡顯示的說明（nil＝不是開關的關係）。
     static var syncPausedMessage: String? {
         TravelShareSettings.isICloudSyncEnabled ? nil : String(localized: "iCloud 同步已關閉，這台不會和其他家人同步。")
@@ -297,6 +307,9 @@ final class CloudKitSyncService {
                         return false
                     }
                     // ---- 3. Merge into local store (silent) --------------
+                    // WP2（稽核 snapshot A13）：fetch 期間家庭可能已經換了（離開、清除、刪除整個
+                    // 家庭會先清代碼）或被刪掉——不要把遠端資料合併進已經不在的 Family。
+                    guard Self.mayStillMerge(family: family, code: code) else { return false }
                     try SnapshotMergeService.mergeRemote(remote, into: family, context: context)
                 }
                 syncBlockedNeedsUpgrade = false

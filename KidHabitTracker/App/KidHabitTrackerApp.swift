@@ -254,6 +254,9 @@ struct ContentView: View {
     /// WP1 item 1：偵測到遠端刪除時**不再自動清空**，改存這個狀態、整棵樹換成
     /// FamilyDeletedView（冷啟動離線時仍擋著；家庭同步與旅行引擎期間停手）。
     @AppStorage(FamilyDeletedNotice.key) private var deletedNoticeData: Data?
+    /// WP2：另一台裝置刪除、等這台家長決定的小孩（PendingChildDeletions）。正在用這台的
+    /// 小孩剛好被放進去時回到「誰在使用？」（那個小孩在這台先隱藏）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
     /// WP1 item 5：store 空的時候先等 iCloud 匯入（ICloudImportGate）。
     @State private var importWait: ICloudImportGate.Phase = .idle
     /// WP1 item 3：建立者的 Apple ID 處理了不是建立者發出的刪除之後的提示。
@@ -346,7 +349,8 @@ struct ContentView: View {
                     // (never relaunched), onAppear never fires again and
                     // reminders would silently stop — this is the restore
                     // point the NotificationService doc comment promises.
-                    let childNames = allProfiles.filter { $0.role == .child }.map(\.name)
+                    let childNames = allProfiles.filter { $0.role == .child }
+                        .excludingPendingDeletion(pendingChildDeletionsRaw).map(\.name)
                     NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
                     if let family = families.first {
                         CloudKitSyncService.shared.syncIfStale(
@@ -363,6 +367,12 @@ struct ContentView: View {
             .receive(on: DispatchQueue.main)) { _ in
             guard !localWipePending else { return }
             regenerateTodaysTasks()
+        }
+        .onChange(of: pendingChildDeletionsRaw) { _, raw in
+            if let current = appState.currentProfile, current.role == .child,
+               PendingChildDeletions.parse(raw).contains(current.id) {
+                appState.logout()
+            }
         }
         .onAppear {
             // 1.16（R3）：容器工廠刪檔失敗、旗標還在時，這次啟動停在重新開啟畫面，
@@ -417,6 +427,8 @@ struct ContentView: View {
                 // feature so UserProfile.levelName has something to return
                 // from the database instead of the hardcoded fallback.
                 DataSeeder.ensureLevelDefinitions(for: family, in: modelContext)
+                // WP2（稽核 mirror A7）：鏡射匯入途中種出的重複預設等級收斂成一列。
+                DataSeeder.dedupeBuiltinLevels(for: family, in: modelContext)
                 // 1.10: claim stable builtinKeys on pre-1.10 rows (idempotent;
                 // matches by exact original zh-Hant title, leaves renamed /
                 // parent-created rows nil, never bumps updatedAt).
@@ -428,12 +440,21 @@ struct ContentView: View {
             // Settings-toggle request). Here we only re-arm the repeating
             // daily reminder if a one-day suppression consumed it.
             if !isScreenshotMode && !isRunningUnitTests {
-                let childNames = allProfiles.filter { $0.role == .child }.map(\.name)
+                let childNames = allProfiles.filter { $0.role == .child }
+                    .excludingPendingDeletion(pendingChildDeletionsRaw).map(\.name)
                 NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
             }
             #if DEBUG
             if isScreenshotMode, let family = families.first {
                 let args = ProcessInfo.processInfo.arguments
+                // WP2 截圖鉤子：-screenshotPendingChildDeletion 把 demo 的哥哥（有日記）放進
+                // 「另一台裝置刪除、等這台決定」清單，總覽頂端出現決定卡。
+                if args.contains("-screenshotPendingChildDeletion"),
+                   let elder = (family.profiles ?? []).first(where: { $0.role == .child && $0.name == DataSeeder.demoElderChildName }) {
+                    PendingChildDeletions.replace(with: [elder.id])
+                } else {
+                    PendingChildDeletions.replace(with: [])
+                }
                 if let mode = args.first(where: { $0.hasPrefix("-screenshotRole=") }) {
                     let value = String(mode.dropFirst("-screenshotRole=".count))
                     if value == "parent", let parent = (family.profiles ?? []).first(where: { $0.role == .parent }) {
@@ -555,6 +576,11 @@ struct ContentView: View {
         TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
         TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
         TaskSchedulerService.expireOldPendingTasks(in: modelContext, for: family)
+        DataSeeder.dedupeBuiltinLevels(for: family, in: modelContext)
+        // WP2：另一台刪除、等這台決定的小孩已經不在 store（別台刪了、經鏡射過來）就收掉。
+        if !allProfiles.isEmpty {
+            PendingChildDeletions.prune(keeping: Set(allProfiles.map(\.id)))
+        }
     }
 
     private func checkForRemoteDeletion() {

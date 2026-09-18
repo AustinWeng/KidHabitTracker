@@ -9,6 +9,9 @@
 > **WP1（同步安全稽核後，第十四節）**：遠端刪除不再自動清空、以釘住的建立者 Apple ID 判斷、家庭代碼不再自動產生、首次啟動等 iCloud 匯入、
 > 設定頁加入要先離開、同步開關關掉不碰雲端。新檔：`Services/ICloudImportGate.swift`、`Views/Launch/FamilyDeletedView.swift`、
 > `Views/Launch/ICloudImportWaitingView.swift`、`KidHabitTrackerTests/FamilyLifecycleTests.swift`。§三／§六／§七／§十一 與第十四節衝突處以第十四節為準。
+> **WP2（合併語意，第十五節）**：退回不再被同步蓋回、另一台傳來的小孩刪除改兩段式（家長總覽決定）、判刪看整個活動時鐘、
+> 鏡射匯入中關聯還沒接上時不停用指派、同一秒停用＋標記、合併前再確認家庭還在。新檔：`Services/PendingChildDeletion.swift`、
+> `Views/Parent/PendingChildDeletionCard.swift`、`KidHabitTrackerTests/MergeSemanticsTests.swift`。
 
 ## 一、事故（2026-09-19，已查證）
 
@@ -530,3 +533,104 @@ Write 下成員刪除不算建立者、沒有任何反應會清本機、結構�
    另一台選「清除」→ 重新開啟畫面 → Onboarding。
 4. 同 Apple ID 的新裝置首次開啟（家庭有日記照片）：先看到「正在從 iCloud 載入」，資料到了直接進「誰在使用？」，不用重開。
 5. 關掉「啟用 iCloud 同步」→ Console 看 `family-<code>` 的 modificationDate 不再變動；重新打開後恢復。
+
+## 十五、WP2 合併語意（2026-09-19，同步安全稽核後）
+
+> 對應稽核：snapshot A3／A7／A13／A15、destructive A5／A15、mirror A6／A7。
+> 前提同 §14.0：公開庫 `_icloud` 可能是 Write（不同 Apple ID 的成員寫得回，積了幾個月的刪除標記會一次湧進來）也可能退回
+> Create（成員上傳 permissionFailure、只能單向同步）。WP2 全部在「merge／apply／UI」這一層，不動 CloudKit schema、不動權限，
+> 兩種權限下行為一樣；差別只在「另一個 Apple ID 的變更會不會送到」。
+
+### 15.1 退回不會被同步蓋回（snapshot A7）
+
+以前 instance 只比 `mergeRank`（approved 4 > partial 3 > submitted 2 > rejected／expired 1 > pending 0）。小孩交任務後
+submitted 已上傳；家長按退回觸發同步，抓回雲端的 submitted，rank 較高 → 本機改回 submitted、reviewedAt 清掉，再上傳。
+**只要有代碼、登入 iCloud 就必定發生（包括只有一台裝置的家庭）**，退回等於失效。
+
+`SnapshotMergeService.instanceWinner`：只有「一邊 submitted、另一邊是對同一次提交的裁決（rejected，或補救任務被撤銷的 expired）」
+這一對改比 `submittedAt`——裁決那一邊保留了它審的那次提交時間，兩個值都出自小孩那台的時鐘，不受兩台時鐘誤差影響：
+
+```
+ submitted.submittedAt − 裁決.submittedAt ≥ 1 秒 → 退回後重新提交 → submitted 贏
+ 否則（同一次提交；快照日期只到秒，差距在 1 秒內）   → 裁決贏
+ 裁決那邊沒有 submittedAt：rejected 改比 reviewedAt（沒有就 updatedAt）與提交時間，同秒裁決贏；
+                         expired ＝ 從沒交過就被七天自動過期的待辦 → 維持 rank（小孩真的交了就算數）
+ 其他組合 → 照 mergeRank（TaskSchedulerService 同日去重用的 mergeRank 不動）
+```
+
+其他狀態轉移逐一確認過：核准（含退回後改判通過）、部分完成都是 rank 往上，不受影響；七天自動過期只作用在 pending；
+兌換「已決定贏過未決定」、約定 `active → redeemed` 單向 rank，都沒有同類問題。
+退回原因也跟著同步：`InstanceSnap.rejectionReason`（optional 新 key，v4 相容；舊版解碼時忽略）只在 rejected 時寫，
+`""`＝沒寫原因、`nil`＝舊版裝置寫的（套用時不動本機的值）；狀態不是 rejected 就清掉（和本機重交／改判通過一致）。
+
+### 15.2 另一台傳來的小孩刪除改兩段式（snapshot A3／destructive A5／mirror A6）
+
+以前 merge 判定小孩被另一台刪了就 `context.delete(child)`，cascade 帶走這台上那個小孩的**日記錄音與照片**（日記不進家庭快照、
+其他裝置沒有副本）、成長紀錄、任務紀錄，再經鏡射刪到同 Apple ID 的其他裝置；刪除端的警語只提醒刪除端自己的日記。
+
+```
+ merge：profile 刪除標記 ≥ 小孩的活動時鐘（整秒比較，同秒標記贏）
+   │  活動時鐘＝max(profile／星星／連續天數時鐘、成長紀錄、約定、兌換、任務的提交與審核時間、這台最新一篇日記)
+   │  （不看 instance.updatedAt：每天自動產生的待辦與七天自動過期也寫它，算進來的話刪掉的小孩每天都會被排程復活）
+   ├ 活動晚於標記 → 小孩活著、updatedAt 帶上活動時間、標記丟掉（別台看不到這台的日記，要靠這個時鐘才會一起復活）
+   └ 判刪 → 不刪，放進 PendingChildDeletions（UserDefaults `pendingRemoteChildDeletions`，只在這台）
+         ├ 這台：各清單（誰在使用、總覽、審核、兌換、任務管理、成長、設定、旅行勾選、提醒名單）隱藏；
+         │       快照上傳與「匯出家庭資料」排除（連同任務紀錄、兌換、約定、徽章）；「日記備份」照樣列出
+         ├ 正在用這台的小孩剛好被放進去 → 回到「誰在使用？」
+         ├ 家長總覽頂端：PendingChildDeletionCard「另一台裝置刪除了『X』」
+         │    ├ 先匯出日記備份（有日記才顯示；預選這個小孩）
+         │    ├ 保留（會恢復到其他裝置）→ updatedAt＝max(現在, 標記＋1 秒)、移除這台的標記 → 下一輪依規則 2 復活並推回
+         │    └ 刪除 → 確認後跟設定頁刪小孩同一條路（寫以現在為準的標記、刪列、cascade）
+         └ 自動收掉：小孩已不在 store（別台刪了、經鏡射同步過來）／合併結果又出現這個小孩（別台按了保留、刪除後又有活動）
+```
+
+- apply 不再刪任何小孩；隱藏中的列也不讓同名的新小孩認領（另一台刪了又建一個同名的，新的拿新列，舊的日記不會跑過去）。
+- 清單只在 apply 存檔成功後才寫；清除這台（`DeviceLocalWipe.arm`）時一起清掉。
+- 口吻中性：只說「另一台裝置」，不說是哪位家長。本機家長自己在設定頁刪小孩的流程不變。
+- 同 Apple ID 的兩台：各自的清單各自決定；一台按刪除 → 經鏡射刪到另一台 → 另一台自動收掉；一台按保留 → 上傳後另一台合併到復活的小孩自動收掉。
+
+| 情境 | `_icloud`＝Write | `_icloud`＝Create |
+|---|---|---|
+| 不同 Apple ID 的成員（1.16）刪小孩 | 標記上傳成功 → 其他 1.16 裝置出現決定卡；有活動的小孩直接復活並推回 | 成員上傳失敗，標記只在成員那台；建立者照常 |
+| 1.13 成員刪小孩 | 同左（1.13 那台自己照舊硬刪） | 同左 |
+| 1.13 裝置收到別台的刪除 | 仍會當場硬刪（改不了，只能靠更新） | 同左 |
+| 1.16 裝置按「保留」 | 復活上傳，所有裝置（含 1.13）依規則 2 復活 | 成員按保留只在自己那台復活；建立者按保留全家復活 |
+
+### 15.3 鏡射匯入中關聯還沒接上（destructive A15／mirror A7）
+
+- `TaskSchedulerService.reconcileAssignments`：template 是 nil 的指派**完全不動**（以前停用並寫 updatedAt＝現在，這個較新的時鐘
+  經鏡射與家庭快照贏過全家）。`generateTodaysTasks` 本來就不替沒有 template 的指派產生任務，真正刪掉的範本（isActive＝false）照樣停用。
+- 合併：assignment 的 `templateId`／`templateTitle` 在 LWW 贏家是 nil／空白時沿用另一邊（懸空那台匯出的空值不是使用者的修改）。
+- `DataSeeder.dedupeBuiltinLevels`（冷啟動與每次回前景）：同一個 builtinKey 兩列以上時，只刪「沒被改過的預設等級」——
+  組內有改過的就刪全部沒改過的、改過的都留；全都沒改過就留 updatedAt 最早的（原本那組）。每刪一列寫 `.level` 標記，其他
+  Apple ID 的裝置（含舊版）也跟著刪。規則只看列本身，同 Apple ID 的每台各自算結果相同。
+
+### 15.4 其他
+
+- **同一秒停用＋寫標記**（snapshot A15）：`killingTombstone` 兩邊都截到整秒比，同秒標記贏（`>=`）。以前本機存標記也會經過
+  snapshot encoder 截掉小數，下一輪就判「已復活」把標記丟掉。下一秒以後的編輯照樣算「刪除後重建」。
+- **合併前再確認**（snapshot A13）：`performSync` 在 fetch 回來、`mergeRemote` 之前檢查 `mayStillMerge`——沒被取消、代碼沒換
+  （離開／清除／刪除整個家庭都先清代碼）、同步閘門仍開、Family 沒被刪。以前只在上傳前擋，合併會寫進已經不在的 Family。
+
+### 15.5 刻意不修（已知限制與後續方向）
+
+- **星星群組 LWW 丟掉另一台同時段的加扣**（snapshot A6、destructive A9）：既有設計（檔頭規則 5）。後續方向：每台依代碼＋小孩記
+  上次合併後的 (currentStars, totalStarsEarned, starsClock) 當 base，兩邊都動過時做三方合併（遠端＋本機差額）；不改 wire format。
+- **時鐘被調快／停在過去**（snapshot A10、destructive A12）：所有 LWW 與標記都用裝置時鐘。後續方向：merge 前把遠端時間戳夾到
+  `record.modificationDate + 5 分鐘`、匯出時夾到 now＋容忍值、丟掉未來時間的標記。活動時鐘同樣受影響（未來時間的活動會讓刪除一直不生效）。
+- **超過 180 天沒開的裝置復活已刪資料**（snapshot A12）：標記修剪後的復活。後續方向：記 `lastSuccessfulUploadAt`，只有本機有、
+  又早於上次上傳成功的實體當成遠端已刪（比照 15.2 兩段式）。
+- **檔案匯入合併的同名小孩**（snapshot A11 檔案路徑）、**旅行共享欄位被舊版剝掉時的選舉**（snapshot A14）：不在 WP2 範圍。
+- **公開庫 index**（snapshot A2）：要到 Console 確認並移除 queryable index，不是程式能做的。
+- **快照 apply 遇到懸空的列**：匯入途中若小孩／指派的上層關聯還沒接上，apply 找不到它會另建一列同 id 的資料。WP1 的「等 iCloud 匯入」
+  已擋掉最常見的首次匯入；徹底修要依 id 全域認領孤兒列，牽涉每一種 model，列為後續。
+- 週／月摘要與兌換歷史仍會列出隱藏中小孩的舊紀錄（只讀、不可操作）；決定卡處理完就一致。
+- 按「保留」時，已經硬刪的裝置（1.13、或已確認刪除的 1.16）會從快照拿回小孩與快照帶得到的紀錄；它們自己的日記已經刪了，救不回。
+
+### 15.6 測試
+
+`MergeSemanticsTests`（新）：退回整段流程（小孩交→雲端→家長退回→雲端→小孩那台，JSON 來回模擬快照只到秒）、重交贏、稽核原始重現資料、
+沒有 submittedAt 的退回、核准／部分完成照 rank、補救撤銷 vs 自動過期、退回原因（純函式與 store）；判刪活動時鐘（成長、日記、交任務算，
+自動待辦不算）、復活在刪除端收斂；兩段式 store 測試（判刪不刪只隱藏、匯出排除、保留後推回、確認刪除、別處保留自動收掉、同名新小孩不認領、
+刪除後寫的日記讓小孩留下）；reconcile 懸空 template、合併沿用範本參照、重複預設等級收斂；同一秒標記；合併前再確認；三語文案與接線。
+`SnapshotMergeTests`、`FamilyLifecycleTests`、`FamilyMembershipTests` 全綠。數字見 commit 訊息。

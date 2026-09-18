@@ -18,9 +18,12 @@ struct ProfilePickerView: View {
     /// (snapshots no longer carry one, so the family sits on the well-known
     /// default until this sheet completes).
     @State private var showForcedPINSetup = false
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
     private var children: [UserProfile] {
         (family.profiles ?? []).filter { $0.role == .child }
+            .excludingPendingDeletion(pendingChildDeletionsRaw)
     }
 
     private var parentProfile: UserProfile? {

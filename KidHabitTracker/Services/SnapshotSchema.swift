@@ -240,13 +240,18 @@ struct FamilySnapshotData: Codable {
         let makeupPointValue: Int?
         /// Owning child for a standalone makeup instance.
         let childId: UUID?
+        /// WP2（1.16）：退回原因——退回終於會跟著同步到小孩那台（稽核 snapshot A7），原因也一起帶。
+        /// 只在 rejected 時寫：""＝這次退回沒有寫原因；nil＝舊版裝置寫的（不知道），套用時不動本機的值。
+        /// optional 新 key：舊快照解碼成 nil，1.13／1.16.0 (1) 解碼時忽略。
+        let rejectionReason: String?
 
         init(
             id: UUID, assignmentId: UUID?, date: Date, status: String,
             pointsAwarded: Int, submittedAt: Date?, reviewedAt: Date?,
             updatedAt: Date?,
             isMakeup: Bool? = nil, makeupTitle: String? = nil,
-            makeupPointValue: Int? = nil, childId: UUID? = nil
+            makeupPointValue: Int? = nil, childId: UUID? = nil,
+            rejectionReason: String? = nil
         ) {
             self.id = id
             self.assignmentId = assignmentId
@@ -260,6 +265,7 @@ struct FamilySnapshotData: Codable {
             self.makeupTitle = makeupTitle
             self.makeupPointValue = makeupPointValue
             self.childId = childId
+            self.rejectionReason = rejectionReason
         }
     }
 
@@ -352,13 +358,25 @@ extension FamilySnapshotData {
 extension FamilySnapshotData {
     /// How far back task instances travel in the snapshot.
     static let instanceWindowDays = 30
+    /// WP2：rejected 才帶原因（沒寫原因＝""，讓收到的一方分得出「沒寫」和「舊版不知道」）。
+    static func exportedRejectionReason(of instance: TaskInstance) -> String? {
+        instance.status == .rejected ? (instance.rejectionReason ?? "") : nil
+    }
+
     /// How far back redemptions travel in the snapshot.
     static let redemptionWindowDays = 90
 
     /// Builds the v4 snapshot of the family's current local state.
     /// `profiles` is passed by callers holding a @Query; it must contain the
     /// family's profiles (parents are skipped, children exported).
-    init(from family: Family, profiles: [UserProfile]) {
+    /// `hiddenChildIds`（WP2）：另一台裝置刪除、還在等這台家長決定的小孩——不上傳、
+    /// 不匯出（連同他們的任務紀錄、兌換、約定、徽章）。預設讀 `PendingChildDeletions`，
+    /// 所以同步上傳與「匯出家庭資料」都自動排除；mergeRemote 自己過濾後傳 []。
+    init(
+        from family: Family,
+        profiles: [UserProfile],
+        hiddenChildIds: Set<UUID> = PendingChildDeletions.ids()
+    ) {
         let now = Date()
         self.version = Self.currentVersion
         self.exportedAt = now
@@ -399,7 +417,7 @@ extension FamilySnapshotData {
                 )
             }
 
-        let children = profiles.filter { $0.role == .child }
+        let children = profiles.filter { $0.role == .child && !hiddenChildIds.contains($0.id) }
 
         self.children = children.map { child in
             // All assignments are exported (active AND retired) so an
@@ -468,7 +486,8 @@ extension FamilySnapshotData {
                             pointsAwarded: $0.pointsAwarded,
                             submittedAt: $0.submittedAt,
                             reviewedAt: $0.reviewedAt,
-                            updatedAt: $0.updatedAt
+                            updatedAt: $0.updatedAt,
+                            rejectionReason: Self.exportedRejectionReason(of: $0)
                         )
                     }
             }
@@ -496,7 +515,8 @@ extension FamilySnapshotData {
                         isMakeup: true,
                         makeupTitle: $0.makeupTitle,
                         makeupPointValue: $0.makeupPointValue,
-                        childId: child.id
+                        childId: child.id,
+                        rejectionReason: Self.exportedRejectionReason(of: $0)
                     )
                 }
         }

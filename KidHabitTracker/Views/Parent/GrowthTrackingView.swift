@@ -56,13 +56,15 @@ struct GrowthTrackingView: View {
     @State private var showChildEditor = false
     @State private var pendingDeleteIds: [UUID] = []
     @State private var showDeleteConfirm = false
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
     init(initialChild: UserProfile? = nil) {
         _selectedChildId = State(initialValue: initialChild?.id)
     }
 
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }
+        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
     }
 
     private var selectedChild: UserProfile? {

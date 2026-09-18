@@ -33,6 +33,56 @@ struct DataSeeder {
         }
     }
 
+    /// WP2（稽核 mirror A7）：同一個 builtinKey 出現兩列以上的等級時收斂成一列。
+    ///
+    /// 來源：同 Apple ID 的裝置在私有庫鏡射匯入途中冷啟動，Family 到了、等級還沒接上，
+    /// `ensureLevelDefinitions` 看到空的就再種一組預設等級；鏡射與家庭快照再把這組重複的
+    /// 帶到全家（快照 apply 只能一對一認領，多出來的會變成新列）。
+    ///
+    /// 只刪「沒被改過的預設等級」（名稱、門檻、圖示都等於出廠值）：
+    ///   * 同一組裡有改過的 → 刪掉全部沒改過的，改過的全部留著（不猜哪個才對）；
+    ///   * 全都沒改過 → 留 updatedAt 最早的一列（原本那組；同時間比 id），其餘刪掉。
+    /// 規則只看列本身的內容，同 Apple ID 的每台裝置各自算都刪同一批；每刪一列就寫 `.level`
+    /// 刪除標記，其他 Apple ID 的裝置（含舊版）也會跟著刪，不會再推回來。
+    /// 回傳刪掉幾列；有刪才存檔。
+    @discardableResult
+    static func dedupeBuiltinLevels(for family: Family, in context: ModelContext) -> Int {
+        let levels = family.levelDefinitions ?? []
+        let groups = Dictionary(grouping: levels.filter { $0.builtinKey != nil }) { $0.builtinKey ?? "" }
+        var victims: [LevelDefinition] = []
+        for (key, rows) in groups where rows.count > 1 {
+            guard let seed = LevelDefinition.defaults.first(where: { $0.key == key }) else { continue }
+            let isPristine: (LevelDefinition) -> Bool = { level in
+                (level.name == seed.name || level.name == localizedSeedTitle(seed.name))
+                    && level.requiredStars == seed.required
+                    && level.iconName == seed.icon
+            }
+            let pristine = rows.filter(isPristine)
+            if pristine.count < rows.count {
+                victims += pristine
+            } else {
+                let keeper = rows.min { a, b in
+                    if a.updatedAt != b.updatedAt { return a.updatedAt < b.updatedAt }
+                    return a.id.uuidString < b.id.uuidString
+                }
+                victims += rows.filter { $0 !== keeper }
+            }
+        }
+        guard !victims.isEmpty else { return 0 }
+        for victim in victims {
+            family.appendTombstone(id: victim.id, kind: .level)
+            context.delete(victim)
+        }
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            print("[DataSeeder] dedupeBuiltinLevels save failed: \(error)")
+            return 0
+        }
+        return victims.count
+    }
+
     /// Runs a catalog constant through the String Catalog at seed time (the
     /// zh-Hant constant IS the key, so an untranslated key falls back to the
     /// original). ONLY for seeding new rows — `backfillBuiltinKeys` must keep

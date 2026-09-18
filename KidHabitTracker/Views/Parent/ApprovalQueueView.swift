@@ -12,9 +12,17 @@ struct ApprovalQueueView: View {
     @Query(sort: \TaskInstance.submittedAt) private var allTaskInstances: [TaskInstance]
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
+
+    /// WP2：隱藏中的小孩的任務也不出現在審核清單。
+    private func isVisible(_ task: TaskInstance) -> Bool {
+        guard let owner = task.owningChild else { return true }
+        return !PendingChildDeletions.parse(pendingChildDeletionsRaw).contains(owner.id)
+    }
 
     private var pendingTasks: [TaskInstance] {
-        allTaskInstances.filter { $0.status == .submitted }
+        allTaskInstances.filter { $0.status == .submitted && isVisible($0) }
     }
 
     /// Tasks reviewed (approved/rejected/partial) within the current week,
@@ -27,7 +35,7 @@ struct ApprovalQueueView: View {
         ) ?? Date()
         let reviewedStatuses: Set<TaskStatus> = [.approved, .rejected, .partial]
         return allTaskInstances
-            .filter { reviewedStatuses.contains($0.status) }
+            .filter { reviewedStatuses.contains($0.status) && isVisible($0) }
             .filter { ($0.reviewedAt ?? Date.distantPast) >= weekStart }
             .sorted { ($0.reviewedAt ?? Date.distantPast) > ($1.reviewedAt ?? Date.distantPast) }
     }
@@ -257,6 +265,7 @@ struct ApprovalQueueView: View {
     /// no tasks scheduled today don't block the check.
     private func suppressDailyReminderIfEveryoneDone() {
         let children = allProfiles.filter { $0.role == .child }
+            .excludingPendingDeletion(pendingChildDeletionsRaw)
         guard !children.isEmpty else { return }
         let everyoneDone = children.allSatisfy { child in
             TaskSchedulerService.todaysTotalCount(for: child) == 0

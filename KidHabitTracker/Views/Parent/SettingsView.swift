@@ -62,6 +62,8 @@ struct SettingsView: View {
     @State private var activeSheet: ActiveSheet?
     @State private var showDeleteConfirm = false
     @State private var childToDelete: UserProfile?
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
     /// Drives the 已封存 push (replaces the plain NavigationLink row so the
     /// row itself can be a doodle card).
     @State private var showArchivedItems = false
@@ -165,7 +167,7 @@ struct SettingsView: View {
     }
 
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }
+        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
     }
 
     private var parents: [UserProfile] {

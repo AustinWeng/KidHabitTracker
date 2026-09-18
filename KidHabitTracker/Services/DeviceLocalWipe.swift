@@ -78,6 +78,8 @@ enum DeviceLocalWipe {
         defaults.removeObject(forKey: FamilyRoleStore.needsPINSetupAfterJoinKey)
         // WP1：「這個家庭已被刪除」頁選了清除——頁面狀態跟著家庭一起作廢。
         FamilyDeletedNotice.clear(in: defaults)
+        // WP2：等決定的小孩跟著這台的資料一起清掉。
+        defaults.removeObject(forKey: PendingChildDeletions.key)
         defaults.removeObject(forKey: lastErrorKey)
         defaults.set(true, forKey: pendingKey)
     }

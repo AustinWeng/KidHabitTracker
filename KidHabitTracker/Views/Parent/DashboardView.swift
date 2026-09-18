@@ -23,17 +23,38 @@ struct DashboardView: View {
 
     /// Non-nil presents the agreement sheet for that child (1.9 約定).
     @State private var agreementChild: UserProfile?
+    /// WP2：另一台裝置刪除、等這台家長決定的小孩（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
+
+    private var hiddenChildIds: Set<UUID> {
+        PendingChildDeletions.parse(pendingChildDeletionsRaw)
+    }
 
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }
+        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+    }
+
+    /// WP2：總覽頂端的決定卡——只列 store 裡還在的小孩。
+    private var childrenAwaitingDeletionDecision: [UserProfile] {
+        let hidden = hiddenChildIds
+        guard !hidden.isEmpty else { return [] }
+        return allProfiles
+            .filter { $0.role == .child && hidden.contains($0.id) }
+            .sorted { $0.createdAt < $1.createdAt }
     }
 
     private var pendingApprovals: [TaskInstance] {
-        allTaskInstances.filter { $0.status == .submitted }
+        let hidden = hiddenChildIds
+        return allTaskInstances.filter { instance in
+            instance.status == .submitted && !(instance.owningChild.map { hidden.contains($0.id) } ?? false)
+        }
     }
 
     private var pendingRedemptions: [RewardRedemption] {
-        allRedemptions.filter { $0.status == .requested }
+        let hidden = hiddenChildIds
+        return allRedemptions.filter { redemption in
+            redemption.status == .requested && !(redemption.redeemedBy.map { hidden.contains($0.id) } ?? false)
+        }
     }
 
     private var recentRedemptions: [RewardRedemption] {
@@ -58,6 +79,11 @@ struct DashboardView: View {
                     // until the underlying init failure is resolved.
                     if cloudKitFellBack {
                         cloudKitFallbackBanner
+                    }
+
+                    // WP2：另一台裝置刪除的小孩，等這台家長決定（刪除／保留）。
+                    ForEach(childrenAwaitingDeletionDecision, id: \.id) { child in
+                        PendingChildDeletionCard(child: child)
                     }
 
                     // Pending approvals banner

@@ -126,8 +126,10 @@ struct TravelTripFormSheet: View {
     /// profile——鏡射時序或 join rollback 殘骸——不會混進勾選清單），在開 sheet
     /// 時算好傳進 init。
     static func children(from profiles: [UserProfile]) -> [UserProfile] {
-        profiles
-            .filter { $0.role == .child }
+        // WP2：另一台裝置刪除、等家長決定的小孩不出現在勾選清單。
+        let hidden = PendingChildDeletions.ids()
+        return profiles
+            .filter { $0.role == .child && !hidden.contains($0.id) }
             .sorted { a, b in
                 if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
                 return a.id.uuidString < b.id.uuidString

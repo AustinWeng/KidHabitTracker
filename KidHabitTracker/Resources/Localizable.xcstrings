@@ -2065,6 +2065,30 @@
         }
       }
     },
+    "「%@」會回到這台的畫面，並恢復到家裡的其他裝置。": {
+      "comment": "總覽決定卡：保留確認訊息；%@=小孩名（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” will reappear on this device and be restored on your family’s other devices."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」はこの端末に再び表示され、家族のほかの端末にも戻ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」會回到這台的畫面，並恢復到家裡的其他裝置。"
+          }
+        }
+      }
+    },
     "「%@」的兌換被拒絕了。": {
       "comment": "推播 body——%@=獎勵名",
       "extractionState": "manual",
@@ -3503,6 +3527,54 @@
         }
       }
     },
+    "保留": {
+      "comment": "總覽決定卡：保留確認按鈕（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留"
+          }
+        }
+      }
+    },
+    "保留「%@」？": {
+      "comment": "總覽決定卡：保留確認標題；%@=小孩名（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep “%@”?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を残しますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留「%@」？"
+          }
+        }
+      }
+    },
     "保留這台的資料並離開這個家庭": {
       "comment": "「這個家庭已被刪除」頁——保留並離開按鈕（WP1 家庭生命週期與遠端刪除（1.16））",
       "extractionState": "manual",
@@ -3547,6 +3619,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "保留這台的資料並離開這個家庭？"
+          }
+        }
+      }
+    },
+    "保留（會恢復到其他裝置）": {
+      "comment": "總覽決定卡：保留按鈕（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep (Restores on Other Devices)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残す（ほかの端末にも戻ります）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留（會恢復到其他裝置）"
           }
         }
       }
@@ -3930,6 +4026,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "先匯出備份（建議）"
+          }
+        }
+      }
+    },
+    "先匯出日記備份": {
+      "comment": "總覽決定卡：前往日記備份（預選這個小孩）（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Diary Backup First"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先に日記をバックアップ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先匯出日記備份"
           }
         }
       }
@@ -5018,6 +5138,30 @@
         }
       }
     },
+    "刪除「%@」？": {
+      "comment": "總覽決定卡：刪除確認標題；%@=小孩名（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete “%@”?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を削除しますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除「%@」？"
+          }
+        }
+      }
+    },
     "刪除後，其他裝置同步時也會一併移除。": {
       "comment": "刪除確認 dialog 訊息",
       "extractionState": "manual",
@@ -5206,6 +5350,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "刪除的任務範本與獎勵會保留在這裡，隨時可以重新上架。"
+          }
+        }
+      }
+    },
+    "刪除的話，這台上「%@」的日記（含錄音與照片）與成長紀錄也會一起刪除；保留的話，「%@」會恢復到其他裝置。": {
+      "comment": "總覽決定卡說明；兩個 %@ 都是小孩名（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you delete, “%1$@”’s diary (including recordings and photos) and growth records on this device will be deleted too. If you keep, “%2$@” will come back on your other devices."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除すると、この端末にある「%1$@」の日記（録音と写真を含む）と成長記録も一緒に削除されます。残すと、「%2$@」はほかの端末にも戻ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除的話，這台上「%1$@」的日記（含錄音與照片）與成長紀錄也會一起刪除；保留的話，「%2$@」會恢復到其他裝置。"
           }
         }
       }
@@ -6542,6 +6710,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "另一台裝置使用較新版本的點點任務，請先更新 App 才能繼續同步。"
+          }
+        }
+      }
+    },
+    "另一台裝置刪除了「%@」": {
+      "comment": "總覽決定卡標題；%@=小孩名（口吻中性，不說是哪位家長）（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another device deleted “%@”"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別の端末で「%@」が削除されました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一台裝置刪除了「%@」"
           }
         }
       }
@@ -21222,6 +21414,30 @@
         }
       }
     },
+    "這台先把「%@」隱藏起來，等你決定。": {
+      "comment": "總覽決定卡副標；%@=小孩名（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is hidden on this device until you decide."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末では、決めるまで「%@」を非表示にしています。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台先把「%@」隱藏起來，等你決定。"
+          }
+        }
+      }
+    },
     "這台會先關閉 iCloud 同步，再清除這台裝置上的資料（包含孩子的日記錄音、照片與旅行照片），完成後需要重新開啟 App。其他裝置不受影響。清除後無法復原，建議先匯出備份。": {
       "comment": "「這個家庭已被刪除」頁——清除的確認內文（WP1 家庭生命週期與遠端刪除（1.16））",
       "extractionState": "manual",
@@ -21290,6 +21506,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "這台會用新的家庭代碼，把目前的家庭資料上傳到 iCloud，其他家人要用新代碼重新加入。如果原本的家庭還在其他裝置上使用，兩邊之後不會互相同步。"
+          }
+        }
+      }
+    },
+    "這台裝置上「%@」的任務、成長紀錄與日記（含錄音與照片）會一起刪除，無法復原。": {
+      "comment": "總覽決定卡：刪除確認訊息；%@=小孩名（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”’s tasks, growth records, and diary (including recordings and photos) on this device will be deleted. This can’t be undone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末にある「%@」のタスク、成長記録、日記（録音と写真を含む）がすべて削除されます。元に戻すことはできません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置上「%@」的任務、成長紀錄與日記（含錄音與照片）會一起刪除，無法復原。"
           }
         }
       }

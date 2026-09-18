@@ -40,6 +40,11 @@ struct DiaryExportView: View {
     }
     @State private var statsByChild: [UUID: DiaryStats] = [:]
 
+    /// WP2：從總覽「另一台裝置刪除了『X』」卡進來時先選好那個小孩。
+    init(preselectedChildID: UUID? = nil) {
+        _selectedChildID = State(initialValue: preselectedChildID)
+    }
+
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }
     }
