@@ -369,10 +369,9 @@ struct TravelTripDetailView: View {
             dismiss()
             return
         }
-        modelContext.delete(trip)
-        try? modelContext.save()
-        // 1.16：刪旅行 → 家庭共享引擎排一輪（push 端 stamps 有、本機沒有 → 雲端刪）。
-        TravelShareEngine.poke(.localChange)
+        // WP3：走 TravelPhotoRemoval.removeTrip——存檔成功後記進本機刪除清單，家庭共享引擎
+        // 才會把這趟旅行（連同地點與照片）從共享區域刪掉；它也負責排一輪同步。
+        _ = try? TravelPhotoRemoval.removeTrip(id: tripID, in: modelContext)
         dismiss()
     }
 }

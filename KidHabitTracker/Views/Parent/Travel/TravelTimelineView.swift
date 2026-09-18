@@ -47,39 +47,12 @@ private struct TravelTripCard: View {
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.modelContext) private var modelContext
 
-    /// 封面照片（id＋updatedAt 當縮圖 key）；在 task 裡用單筆 fetch 算，
-    /// body 不再 `sortedPlaces.flatMap(\.sortedPhotos)` 把整趟照片列 fault 進主 context。
-    @State private var cover: CoverRef?
-
-    private struct CoverRef: Equatable {
-        let id: UUID
-        let updatedAt: Date
-        let imageFetchedAt: Date?
-    }
+    /// 封面照片（id＋updatedAt＋imageFetchedAt 當縮圖 key）；在 task 裡算，不在 body。
+    @State private var cover: TravelCoverResolver.Cover?
 
     /// coverPhotoId（存檔時就寫好）或 trip 改過 → 重新解析封面。
     private var coverKey: String {
         "\(trip.coverPhotoId?.uuidString ?? "-")-\(Int(trip.updatedAt.timeIntervalSince1970))"
-    }
-
-    /// coverPhotoId 指到的照片 → 找不到（地點被刪／舊資料沒設）就退回這趟
-    /// sortOrder／takenAt 最前的一張（fetchLimit 1，不 fault 整批）。
-    private func resolveCover() -> CoverRef? {
-        if let coverID = trip.coverPhotoId {
-            var byID = FetchDescriptor<TravelPhoto>(predicate: #Predicate { $0.id == coverID })
-            byID.fetchLimit = 1
-            if let photo = try? modelContext.fetch(byID).first {
-                return CoverRef(id: photo.id, updatedAt: photo.updatedAt, imageFetchedAt: photo.imageFetchedAt)
-            }
-        }
-        let tripID = trip.id
-        var fallback = FetchDescriptor<TravelPhoto>(
-            predicate: #Predicate { $0.place?.trip?.id == tripID },
-            sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.takenAt)]
-        )
-        fallback.fetchLimit = 1
-        guard let photo = try? modelContext.fetch(fallback).first else { return nil }
-        return CoverRef(id: photo.id, updatedAt: photo.updatedAt, imageFetchedAt: photo.imageFetchedAt)
     }
 
     var body: some View {
@@ -120,7 +93,9 @@ private struct TravelTripCard: View {
         .padding(.bottom, DoodleTokens.shadowOffset.height)
         .accessibilityElement(children: .combine)
         .task(id: coverKey) {
-            cover = resolveCover()
+            // coverPhotoId 優先、沒有就退回第一個地點的第一張；見 TravelCoverResolver
+            // （1.16.0 (1) 備援用跨兩層 optional 關聯的 #Predicate 閃退）。
+            cover = TravelCoverResolver.resolve(for: trip, in: modelContext)
         }
     }
 

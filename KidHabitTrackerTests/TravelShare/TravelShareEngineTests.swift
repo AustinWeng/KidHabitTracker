@@ -68,7 +68,7 @@ final class TravelShareEngineTests: XCTestCase {
     private static let defaultsKeys = [
         TravelShareSettings.enabledKey, TravelShareSettings.allowsCellularKey,
         TravelShareSettings.iCloudSyncKey, TravelShareSettings.introShownKey,
-        TravelShareSettings.pendingZoneWipesKey,
+        TravelShareSettings.pendingZoneWipesKey, TravelShareSettings.localDeletionsKey,
     ]
 
     override func setUp() async throws {
@@ -81,6 +81,7 @@ final class TravelShareEngineTests: XCTestCase {
         // 決策 (a)：引擎在說明卡確認前不跑；測試預設已確認，個別測試再翻回去。
         TravelShareSettings.hasConfirmedIntro = true
         TravelShareSettings.pendingZoneWipes = []
+        TravelShareSettings.clearLocalDeletions()
     }
 
     override func tearDown() async throws {
@@ -119,7 +120,10 @@ final class TravelShareEngineTests: XCTestCase {
             isAvailable: { true },
             familyCode: { codeBox.code },
             throttleInterval: 0,
-            localChangeDebounce: localChangeDebounce
+            localChangeDebounce: localChangeDebounce,
+            // 假容器是單一 in-memory configuration（沒有名為 Travel 的 store）：關掉 WP3 的
+            // Travel.store 守門；守門本身由 TravelShareSafetyTests 用真正的版圖驗。
+            requiresPersistentTravelStore: false
         ))
         await engine.configure(container: container)
         return Harness(container: container, gateway: gateway, familySync: familySync, status: status, store: store, engine: engine, family: family, codeBox: codeBox)
@@ -228,7 +232,7 @@ final class TravelShareEngineTests: XCTestCase {
         let gw9 = await h.gateway.ownerZoneID(familyCode: Self.familyCode)
         XCTAssertEqual(deleted.first?.zoneID, gw9)
         let gw10 = await h.gateway.metadataURLs
-        XCTAssertEqual(gw10, [winnerURL])
+        XCTAssertEqual(Set(gw10), [winnerURL], "WP3：落選前先確認贏家是這個家庭的 zone，再加入")
         let gw11 = await h.gateway.acceptedURLs.isEmpty
         XCTAssertTrue(gw11, "已 accepted 就不用再 accept")
         let state = h.state
@@ -387,11 +391,9 @@ final class TravelShareEngineTests: XCTestCase {
         XCTAssertEqual(try context.fetch(FetchDescriptor<TravelPlace>()).count, 0)
         XCTAssertEqual(try context.fetch(FetchDescriptor<TravelPhoto>()).count, 0)
         XCTAssertNil(h.state.pushedStamps[tripID])
-        // 本機沒了但 place／photo 的 stamps 還在 → 這一輪的 push 會送刪除（雲端早已 cascade，unknownItem 視為成功）
+        // WP3：本機 cascade 掉的地點／照片也對齊 stamp（雲端的 deleteSelf 已刪），不再推論成「本機刪了」
         let deleted = Set(await h.gateway.deletedIDs)
-        XCTAssertTrue(deleted.contains(seeded.place.id.uuidString))
-        XCTAssertTrue(deleted.contains(seeded.photo.id.uuidString))
-        XCTAssertFalse(deleted.contains(tripID), "旅行本身是遠端刪的，不該再推一次刪除")
+        XCTAssertTrue(deleted.isEmpty, "遠端刪的旅程與 cascade 的地點／照片都不該再推刪除：\(deleted)")
         XCTAssertTrue(h.state.pushedStamps.isEmpty)
         XCTAssertEqual(h.status.phase, .idle)
     }
@@ -449,14 +451,16 @@ final class TravelShareEngineTests: XCTestCase {
         await h.engine.syncNow(reason: .manual)
         XCTAssertEqual(Set(h.state.pushedStamps.keys), Set(ids))
 
-        h.container.mainContext.delete(seeded.trip)
-        try h.container.mainContext.save()
+        // WP3：使用者刪除一律走 TravelPhotoRemoval（存檔成功後記進本機刪除清單）
+        XCTAssertTrue(try TravelPhotoRemoval.removeTrip(id: seeded.trip.id, in: h.container.mainContext))
+        XCTAssertEqual(Set(TravelShareSettings.localDeletions.keys), Set(ids))
         await h.engine.syncNow(reason: .manual)
 
         let gw22 = await h.gateway.deletedIDs
         XCTAssertEqual(Set(gw22), Set(ids), "本機 cascade 刪掉的三筆都要推刪除")
         XCTAssertTrue(h.state.pushedStamps.isEmpty)
         XCTAssertTrue(h.state.pendingDeletes.isEmpty)
+        XCTAssertTrue(TravelShareSettings.localDeletions.isEmpty, "推成功就從清單移除")
         let gw23 = await h.gateway.serverStore.isEmpty
         XCTAssertTrue(gw23)
     }
@@ -1131,10 +1135,12 @@ final class TravelShareEngineTests: XCTestCase {
         } catch let error as TravelShareError {
             XCTAssertEqual(error, .network)
         }
+        let shareURL = await h.gateway.shareURL
+        let me = await h.gateway.me
         XCTAssertEqual(
             TravelShareSettings.pendingZoneWipes,
-            [TravelSharePendingZoneWipe(familyCode: Self.familyCode, zoneID: zoneID)],
-            "zoneID 直接進待清單，之後不需要 state 檔"
+            [TravelSharePendingZoneWipe(familyCode: Self.familyCode, zoneID: zoneID, shareURL: shareURL, userRecordName: me)],
+            "zoneID 直接進待清單，之後不需要 state 檔；WP3 另記 share URL 與 Apple ID（重試前確認還是同一個 zone）"
         )
         // KidHabitTrackerApp 接著 resetState：state 檔沒了，待清單還在
         await h.engine.resetState()

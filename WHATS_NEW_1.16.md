@@ -4,10 +4,11 @@
 > 背景：1.13.0（品質版）已於 2026-09-03 上架；1.14 的 Xcode 27 遷移與錄音／通知修正、1.15 旅行回憶（只上 TestFlight，不單獨送審）與 1.16 旅行回憶全家共享，一起在 1.16.0 送審。
 > 定稿說明與其他商店文案（描述、推廣文字、關鍵字、截圖標題）見 APPSTORE_COPY_1.16.md。本檔三語與 APPSTORE_COPY_1.16.md 第四節一字不差。
 > 示範人名與截圖一致：en Alex／Penny、ja あおい／ひなた（App 內 demo 資料的在地化名字）；zh 版不放示範人名與精確年齡。
+> 2026-09-19 家庭刪除與同步安全修正後，「也包含」多一條（中性描述、不提事故；按鈕名稱照 App 內字串）；字元數已重算（python len()，與 UTF-16 長度相同）。
 
 ---
 
-## zh-Hant（繁體中文，主要語言）　898 字元
+## zh-Hant（繁體中文，主要語言）　971 字元
 
 全新「旅行回憶」——把全家一起去過的地方，和孩子那時候的年紀，一起留下來；還能和另一位家長一起整理！
 
@@ -32,6 +33,7 @@
 - 播放日記後釋放音訊，不再壓住其他 App 的音樂
 - App 在前景時，任務審核與獎勵結果的通知也會顯示
 - 支援 iOS 27
+- 家庭資料的刪除與同步更安全：「刪除整個家庭」與「離開家庭並清除這台裝置」分成兩個清楚的選項；清除任何資料前都會先請家長確認，並提醒先備份日記
 
 一直都在的好幫手，還沒用過的話也試試看：
 - 成長紀錄：記下身高體重，對照 WHO 生長曲線看孩子的百分位
@@ -39,7 +41,7 @@
 
 ---
 
-## en-US（English）　2635 字元
+## en-US（English）　2874 字元
 
 Introducing Travel Memories: keep the places your family has been, along with how old your children were at the time, and build them together with the other parent.
 
@@ -64,6 +66,7 @@ Also in this release:
 - Audio is released after diary playback, so it no longer keeps other apps' music quiet
 - Task approvals and reward results now appear as notifications while the app is open
 - Ready for iOS 27
+- Safer family data deletion and syncing: "Delete Entire Family" and "Leave Family and Clear This Device" are now two clearly separate options, and nothing is cleared without a parent's confirmation and a reminder to back up diaries first
 
 Already in DotDot Tasks, if you haven't tried them yet:
 - Growth Tracking: log height and weight and see where your child sits on the WHO growth curves
@@ -71,7 +74,7 @@ Already in DotDot Tasks, if you haven't tried them yet:
 
 ---
 
-## ja（日本語）　1246 字元
+## ja（日本語）　1351 字元
 
 新しい「旅の思い出」——家族で行った場所と、そのときのお子さんの年齢をいっしょに残せます。もうひとりの保護者といっしょに整理することもできます。
 
@@ -96,6 +99,7 @@ Already in DotDot Tasks, if you haven't tried them yet:
 - 日記の再生後にオーディオを解放するようになり、ほかのアプリの音楽を小さくしたままにしません
 - アプリを開いているあいだも、タスクの承認結果やごほうびの通知が表示されます
 - iOS 27 に対応しました
+- 家族データの削除と同期がより安全になりました。「ファミリー全体を削除」と「ファミリーから退出してこの端末を消去」をはっきり分け、データを消去する前には必ず保護者に確認し、日記のバックアップもおすすめします
 
 すでにあるこんな機能も、まだの方はぜひ：
 - 成長記録：身長・体重を記録して、WHO成長曲線でお子さんの成長を見守れます

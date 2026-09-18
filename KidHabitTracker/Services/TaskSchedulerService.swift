@@ -142,10 +142,15 @@ struct TaskSchedulerService {
     }
 
     /// Self-healing pass run on launch, before `generateTodaysTasks`:
-    /// - Assignments whose template was deleted (isActive == false) or is
-    ///   dangling (nil) get deactivated, and their **today + pending**
-    ///   instances are removed. Submitted/approved/partial instances are
-    ///   kept so pending reviews and history survive.
+    /// - Assignments whose template was deleted (isActive == false) get
+    ///   deactivated, and their **today + pending** instances are removed.
+    ///   Submitted/approved/partial instances are kept so pending reviews and
+    ///   history survive.
+    /// - WP2（稽核 destructive A15／mirror A7）：template 是 nil 的指派**完全不動**。
+    ///   私有庫鏡射分批匯入時，assignment 可能比它的 template 先到，關聯暫時懸空；
+    ///   以前這裡會把它停用並寫 updatedAt＝現在，這個較新的時鐘再經鏡射與家庭快照
+    ///   贏過所有裝置，孩子的例行任務就在全家消失。generateTodaysTasks 本來就不替
+    ///   沒有 template 的指派產生任務，跳過不會讓已刪的範本繼續出任務。
     /// - Today's pending instances whose recurrence rule no longer includes
     ///   today are removed, so schedule edits take effect the same day.
     /// - Today's pending instances left behind by an already-deactivated
@@ -168,7 +173,9 @@ struct TaskSchedulerService {
                 }
             }
             for assignment in (profile.assignments ?? []) where assignment.isActive {
-                if assignment.template?.isActive != true {
+                // Dangling (nil) template = relationship not connected yet — leave it alone.
+                guard let template = assignment.template else { continue }
+                if !template.isActive {
                     assignment.isActive = false
                     assignment.updatedAt = Date()
                     for instance in (assignment.instances ?? [])

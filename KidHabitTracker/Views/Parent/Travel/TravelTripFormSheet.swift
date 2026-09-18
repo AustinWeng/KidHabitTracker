@@ -126,8 +126,10 @@ struct TravelTripFormSheet: View {
     /// profile——鏡射時序或 join rollback 殘骸——不會混進勾選清單），在開 sheet
     /// 時算好傳進 init。
     static func children(from profiles: [UserProfile]) -> [UserProfile] {
-        profiles
-            .filter { $0.role == .child }
+        // WP2：另一台裝置刪除、等家長決定的小孩不出現在勾選清單。
+        let hidden = PendingChildDeletions.ids()
+        return profiles
+            .filter { $0.role == .child && !hidden.contains($0.id) }
             .sorted { a, b in
                 if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
                 return a.id.uuidString < b.id.uuidString
@@ -1027,8 +1029,9 @@ struct TravelTripFormSheet: View {
             } catch {
                 if isNewTrip {
                     // 旅行本體已存進去但地點沒寫成：撤掉空旅行，讓重試時再建。
-                    modelContext.delete(target)
-                    try? modelContext.save()
+                    // WP3：走 removeTrip（記進本機刪除清單）——中間若有一輪共享同步已把空旅行
+                    // 推上去，也會跟著從共享區域刪掉，不會被當成遺失又拉回來。
+                    _ = try? TravelPhotoRemoval.removeTrip(id: target.id, in: modelContext)
                 }
                 isSaving = false
                 showSaveError = true

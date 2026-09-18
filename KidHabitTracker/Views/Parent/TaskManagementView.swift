@@ -9,9 +9,11 @@ struct TaskManagementView: View {
     private var templates: [TaskTemplate]
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }
+        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
     }
     @State private var showCreateSheet = false
     @State private var editingAssignment: TaskAssignment?
@@ -202,9 +204,11 @@ struct TaskCreationView: View {
            sort: templateSort)
     private var templates: [TaskTemplate]
     @Query private var allProfiles: [UserProfile]
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }
+        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
     }
     @Query private var families: [Family]
 

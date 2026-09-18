@@ -256,8 +256,9 @@ New: Travel Memories, shared with the other parent via iCloud. We never access t
 - （QA 修正）共享隱私條：「只有拿到家庭代碼的家人看得到」→「拿到家庭代碼的人就看得到旅行回憶，請只把代碼給家人」：照 TRAVEL_SHARE_1.16_SPEC §七把限制講清楚，不寫成保證（en／ja 同步）。
 - （QA 修正）「已針對 iOS 27 完整測試」→「支援 iOS 27」（en Ready for iOS 27、ja iOS 27 に対応しました）：只有模擬器實測，沒有實機與 iPad 多尺寸目視，不宣稱完整測試。
 - （QA 修正）zh 拿掉示範人名與精確年齡（「阿倢 7 歲 0 個月、沛沛 3 歲 4 個月」→「例如 7 歲 0 個月」、一句話回憶範例拿掉「阿倢說」）；en「holiday photos」隨第一條改寫一併拿掉、「Cancelling」→ 美式「Canceling」；ja 一句話回憶範例改成和 App 示範資料一致的「あおい『ジンベエザメはバスみたい！』」。
+- 2026-09-19 家庭刪除與同步安全修正後，「也包含」多一條「家庭資料的刪除與同步更安全」：按鈕名稱照 App 內字串（刪除整個家庭／Delete Entire Family／ファミリー全体を削除；離開家庭並清除這台裝置／Leave Family and Clear This Device／ファミリーから退出してこの端末を消去），中性描述、不提事故。
 
-### zh-Hant（繁體中文，主要語言）　898 字元
+### zh-Hant（繁體中文，主要語言）　971 字元
 
 ```
 全新「旅行回憶」——把全家一起去過的地方，和孩子那時候的年紀，一起留下來；還能和另一位家長一起整理！
@@ -283,13 +284,14 @@ New: Travel Memories, shared with the other parent via iCloud. We never access t
 - 播放日記後釋放音訊，不再壓住其他 App 的音樂
 - App 在前景時，任務審核與獎勵結果的通知也會顯示
 - 支援 iOS 27
+- 家庭資料的刪除與同步更安全：「刪除整個家庭」與「離開家庭並清除這台裝置」分成兩個清楚的選項；清除任何資料前都會先請家長確認，並提醒先備份日記
 
 一直都在的好幫手，還沒用過的話也試試看：
 - 成長紀錄：記下身高體重，對照 WHO 生長曲線看孩子的百分位
 - 語音日記：不會打字的孩子按一下就能用說的寫日記，原聲完整保留
 ```
 
-### en-US（English）　2635 字元
+### en-US（English）　2874 字元
 
 ```
 Introducing Travel Memories: keep the places your family has been, along with how old your children were at the time, and build them together with the other parent.
@@ -315,13 +317,14 @@ Also in this release:
 - Audio is released after diary playback, so it no longer keeps other apps' music quiet
 - Task approvals and reward results now appear as notifications while the app is open
 - Ready for iOS 27
+- Safer family data deletion and syncing: "Delete Entire Family" and "Leave Family and Clear This Device" are now two clearly separate options, and nothing is cleared without a parent's confirmation and a reminder to back up diaries first
 
 Already in DotDot Tasks, if you haven't tried them yet:
 - Growth Tracking: log height and weight and see where your child sits on the WHO growth curves
 - Voice Diary: kids who can't type yet tap once and talk to write their diary, and the original recording is kept
 ```
 
-### ja（日本語）　1246 字元
+### ja（日本語）　1351 字元
 
 ```
 新しい「旅の思い出」——家族で行った場所と、そのときのお子さんの年齢をいっしょに残せます。もうひとりの保護者といっしょに整理することもできます。
@@ -347,6 +350,7 @@ Already in DotDot Tasks, if you haven't tried them yet:
 - 日記の再生後にオーディオを解放するようになり、ほかのアプリの音楽を小さくしたままにしません
 - アプリを開いているあいだも、タスクの承認結果やごほうびの通知が表示されます
 - iOS 27 に対応しました
+- 家族データの削除と同期がより安全になりました。「ファミリー全体を削除」と「ファミリーから退出してこの端末を消去」をはっきり分け、データを消去する前には必ず保護者に確認し、日記のバックアップもおすすめします
 
 すでにあるこんな機能も、まだの方はぜひ：
 - 成長記録：身長・体重を記録して、WHO成長曲線でお子さんの成長を見守れます
@@ -528,7 +532,7 @@ Already in DotDot Tasks, if you haven't tried them yet:
 |---|---|---|---|---|
 | description | 1298 | 3343 | 1601 | 4000 |
 | promotionalText | 101 | 160 | 101 | 170 |
-| whatsNew | 898 | 2635 | 1246 | 4000 |
+| whatsNew | 971 | 2874 | 1351 | 4000 |
 | keywords | 99 | 96 | 97 | 100 |
 
 截圖標題每行字數見第一節表格；全部通過（驗證腳本 `mkt/build_copy.py`，含鐵則字詞掃描：排行榜／比誰／看不到／轉蛋／圖鑑／收集等）。

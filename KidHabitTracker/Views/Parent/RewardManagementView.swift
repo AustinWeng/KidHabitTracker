@@ -10,9 +10,15 @@ struct RewardManagementView: View {
     @Query(sort: \RewardRedemption.requestedAt) private var allRedemptions: [RewardRedemption]
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
     private var pendingRedemptions: [RewardRedemption] {
-        allRedemptions.filter { $0.status == .requested }
+        let hidden = PendingChildDeletions.parse(pendingChildDeletionsRaw)
+        return allRedemptions.filter { redemption in
+            redemption.status == .requested
+                && !(redemption.redeemedBy.map { hidden.contains($0.id) } ?? false)
+        }
     }
 
     @State private var showCreateSheet = false

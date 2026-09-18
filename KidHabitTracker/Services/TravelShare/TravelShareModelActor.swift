@@ -34,15 +34,42 @@ actor TravelShareModelActor {
     /// 本機全部旅行／地點／照片的 DTO（不含 asset）。孤兒地點／照片略過。
     /// 1.16 PR2 之前建的照片沒有 imageFetchedAt：先分批補上（見 backfillImageFetchedAt），
     /// 之後 `hasImage` 就不必再碰 imageData。
+    ///
+    /// WP3（稽核 travel A10）：`foreignIDs` 標出屬於別的家庭的旅行——familyId 有值、卻不是
+    /// 這台 store 裡任何一個 Family（舊家庭的 Family 已刪、Travel.store 不會跟著鏡射刪除，
+    /// 之後在 onboarding 建立或加入新家庭）——以及它們底下的地點與照片。familyId 為 nil 的
+    /// 舊旅行算目前家庭（1.16 之前建的、或搬遷時沒有 Family）。有多個 Family 列（同 Apple ID
+    /// 兩台各自建立、鏡射合在一起）時每一個都算目前家庭。
     func snapshot(familyCode: String) throws -> TravelShareLocalSnapshot {
         try backfillImageFetchedAt()
+        let familyIDs = Set(try modelContext.fetch(FetchDescriptor<Family>()).map(\.id))
         let trips = try modelContext.fetch(FetchDescriptor<TravelTrip>())
         let places = try modelContext.fetch(FetchDescriptor<TravelPlace>())
         let photos = try modelContext.fetch(FetchDescriptor<TravelPhoto>())
+        var foreignTripIDs = Set<UUID>()
+        for trip in trips {
+            if let familyId = trip.familyId, !familyIDs.contains(familyId) {
+                foreignTripIDs.insert(trip.id)
+            }
+        }
+        var foreign = Set(foreignTripIDs.map(\.uuidString))
+        if !foreignTripIDs.isEmpty {
+            for place in places {
+                if let tripID = place.trip?.id, foreignTripIDs.contains(tripID) {
+                    foreign.insert(place.id.uuidString)
+                }
+            }
+            for photo in photos {
+                if let tripID = photo.place?.trip?.id, foreignTripIDs.contains(tripID) {
+                    foreign.insert(photo.id.uuidString)
+                }
+            }
+        }
         return TravelShareLocalSnapshot(
             trips: trips.map { TravelShareCodec.dto(from: $0, familyCode: familyCode) },
             places: places.compactMap { TravelShareCodec.dto(from: $0) },
-            photos: photos.compactMap { TravelShareCodec.dto(from: $0, assetFileURL: nil) }
+            photos: photos.compactMap { TravelShareCodec.dto(from: $0, assetFileURL: nil) },
+            foreignIDs: foreign
         )
     }
 

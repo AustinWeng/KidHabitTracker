@@ -23,6 +23,10 @@ enum TravelShareGatewayError: Error, Sendable, Equatable {
     case quotaExceeded
     case permissionFailure
     case zoneNotFound
+    /// WP3（稽核 travel A9）：使用者在「設定」App 刪了這個 App 的 iCloud 資料（CKError
+    /// userDeletedZone）。以前併進 zoneNotFound，owner 會在同一次呼叫裡立刻重建 zone
+    /// 並把整本相簿重傳；Apple 的指引是這種情況要先問使用者，不能自動重新上傳。
+    case userDeletedZone
     case changeTokenExpired
     /// share 不存在（owner 刪了 zone）或記錄不存在。
     case unknownItem
@@ -48,6 +52,8 @@ struct TravelShareDatabaseChanges: Sendable, Equatable {
     var changedZones: [TravelShareZoneID]
     var deletedZones: [TravelShareZoneID]
     var token: Data?
+    /// deletedZones 裡被使用者在「設定」App 清掉的（Deletion.reason == .purged，WP3）。
+    var purgedZones: [TravelShareZoneID] = []
 }
 
 struct TravelShareDeletion: Sendable, Equatable, Hashable {
@@ -61,6 +67,12 @@ struct TravelShareZoneChanges: Sendable, Equatable {
     var token: Data?
     /// id → encodeSystemFields（change tag），引擎存進 state 讓下次推送帶 tag。
     var systemFields: [String: Data] = [:]
+    /// WP3（稽核 travel A14）：伺服器有、這一版解不開的記錄 id（未知 record type、
+    /// place／photo 缺 Reference）。全量重抓補算刪除時視為「還在」，不刪本機副本。
+    var undecodableIDs: [String] = []
+    /// WP3（稽核 travel A14）：這一輪單筆沒抓成的記錄 id（逐筆 modification 失敗、
+    /// 加密欄位重抓失敗）。視為還在；有這種記錄時引擎不前進 zone token，下輪重抓。
+    var unavailableIDs: [String] = []
 }
 
 struct TravelShareModifyResult: Sendable, Equatable {
@@ -88,7 +100,13 @@ protocol TravelShareGateway: Sendable {
     func accountAvailable() async throws -> Bool
     func userRecordName() async throws -> String
     /// 冪等：zone 已存在就用、share 已存在就取回 URL。
-    func ensureZoneAndShare(zoneName: String) async throws -> (zoneID: TravelShareZoneID, shareURL: String)
+    /// `recreateIfUserDeleted`：zone 被使用者在「設定」App 刪掉（userDeletedZone）時要不要
+    /// 重建。false → 丟 `.userDeletedZone`（引擎停下、等使用者按「重新同步」）；
+    /// true → 使用者已明確要求，重建 zone 與 share（WP3，稽核 travel A9）。
+    func ensureZoneAndShare(zoneName: String, recreateIfUserDeleted: Bool) async throws -> (zoneID: TravelShareZoneID, shareURL: String)
+    /// 私有庫裡這個 zone 目前的 share URL；zone 或 share 不在 → nil（不建立任何東西）。
+    /// 待清單重試前用來確認「還是當初那個 zone」（WP3，稽核 travel A2／mirror A5）。
+    func currentShareURL(zoneName: String) async throws -> String?
     /// zoneID 是 owner 端的（ownerName = owner 的 record name）——participant 直接拿它打 sharedDB。
     func fetchShareMetadata(url: String) async throws -> (status: TravelShareParticipantStatus, zoneID: TravelShareZoneID)
     func acceptShare(url: String) async throws
@@ -110,6 +128,13 @@ protocol TravelShareGateway: Sendable {
     func removeParticipant(zoneID: TravelShareZoneID, id: String) async throws
     /// zoneNotFound 視為成功。
     func deleteZone(scope: TravelShareScope, zoneID: TravelShareZoneID) async throws
+}
+
+extension TravelShareGateway {
+    /// 一般路徑：不重建被使用者刪掉的 zone。
+    func ensureZoneAndShare(zoneName: String) async throws -> (zoneID: TravelShareZoneID, shareURL: String) {
+        try await ensureZoneAndShare(zoneName: zoneName, recreateIfUserDeleted: false)
+    }
 }
 
 // MARK: - 執行環境守門
@@ -242,13 +267,17 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
 
     // MARK: zone／share
 
-    func ensureZoneAndShare(zoneName: String) async throws -> (zoneID: TravelShareZoneID, shareURL: String) {
+    func ensureZoneAndShare(zoneName: String, recreateIfUserDeleted: Bool) async throws -> (zoneID: TravelShareZoneID, shareURL: String) {
         let db = container.privateCloudDatabase
         let zoneID = CKRecordZone.ID(zoneName: zoneName, ownerName: CKCurrentUserDefaultName)
         do {
             do {
                 _ = try await db.recordZone(for: zoneID)
             } catch let ckError as CKError where ckError.code == .zoneNotFound {
+                _ = try await db.save(CKRecordZone(zoneID: zoneID))
+            } catch let ckError as CKError where ckError.code == .userDeletedZone {
+                // WP3：使用者在「設定」App 刪掉的 zone——沒有明確同意就不重建。
+                guard recreateIfUserDeleted else { throw TravelShareGatewayError.userDeletedZone }
                 _ = try await db.save(CKRecordZone(zoneID: zoneID))
             }
             // 一個 zone 只能有一個 share：先抓既有的（重複建會 serverRecordChanged）。
@@ -271,6 +300,19 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
             return (TravelShareZoneID(zoneID), url.absoluteString)
         } catch let gatewayError as TravelShareGatewayError {
             throw gatewayError
+        } catch {
+            throw Self.map(error)
+        }
+    }
+
+    func currentShareURL(zoneName: String) async throws -> String? {
+        let db = container.privateCloudDatabase
+        let zoneID = CKRecordZone.ID(zoneName: zoneName, ownerName: CKCurrentUserDefaultName)
+        let shareID = CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: zoneID)
+        do {
+            return try await Self.fetchShare(shareID, in: db)?.url?.absoluteString
+        } catch let ckError as CKError where ckError.code == .zoneNotFound || ckError.code == .userDeletedZone {
+            return nil
         } catch {
             throw Self.map(error)
         }
@@ -333,12 +375,15 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
         var serverToken = TravelShareState.token(from: token)
         var changed: [TravelShareZoneID] = []
         var deleted: [TravelShareZoneID] = []
+        var purged: [TravelShareZoneID] = []
         do {
             var moreComing = true
             while moreComing {
                 let result = try await db.databaseChanges(since: serverToken)
                 changed += result.modifications.map { TravelShareZoneID($0.zoneID) }
                 deleted += result.deletions.map { TravelShareZoneID($0.zoneID) }
+                // WP3：使用者在「設定」App 清掉的 zone 回報成 purged。
+                purged += result.deletions.filter { $0.reason == .purged }.map { TravelShareZoneID($0.zoneID) }
                 serverToken = result.changeToken
                 moreComing = result.moreComing
             }
@@ -346,7 +391,8 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
             throw Self.map(error)
         }
         return TravelShareDatabaseChanges(
-            changedZones: changed, deletedZones: deleted, token: TravelShareState.tokenData(serverToken)
+            changedZones: changed, deletedZones: deleted, token: TravelShareState.tokenData(serverToken),
+            purgedZones: purged
         )
     }
 
@@ -356,6 +402,8 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
         var records: [TravelShareRecordDTO] = []
         var deletions: [TravelShareDeletion] = []
         var systemFields: [String: Data] = [:]
+        var undecodable: [String] = []
+        var unavailable: [String] = []
         /// 加密欄位一個都沒回來的記錄（desiredKeys 對 encryptedValues 是否有效 Apple 沒
         /// 明說）：不設 desiredKeys 重抓一次再解。
         var suspicious: [CKRecord.ID] = []
@@ -365,8 +413,11 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
                 let result = try await db.recordZoneChanges(
                     inZoneWith: zoneID.ckZoneID, since: serverToken, desiredKeys: desiredKeys
                 )
-                for (_, modification) in result.modificationResultsByID {
-                    guard case .success(let change) = modification else { continue }
+                for (recordID, modification) in result.modificationResultsByID {
+                    guard case .success(let change) = modification else {
+                        unavailable.append(recordID.recordName)   // WP3：沒抓成≠被刪
+                        continue
+                    }
                     if desiredKeys != nil, TravelShareCodec.isMissingEncryptedPayload(change.record) {
                         suspicious.append(change.record.recordID)
                         continue
@@ -374,6 +425,8 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
                     if let dto = TravelShareCodec.decode(change.record) {
                         records.append(dto)
                         systemFields[dto.id] = TravelShareCodec.systemFieldsData(of: change.record)
+                    } else {
+                        undecodable.append(change.record.recordID.recordName)
                     }
                 }
                 deletions += result.deletions.map { TravelShareDeletion(id: $0.recordID.recordName, recordType: $0.recordType) }
@@ -384,8 +437,15 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
                 // 旅行／地點沒有 asset，整筆重抓很便宜；照片只有 takenAt／座標是加密欄位，
                 // 一樣整筆抓（asset 會跟著下來，但這是保險路徑，不是常態）。
                 let refetched = try await db.records(for: suspicious)
-                for (_, item) in refetched {
-                    guard case .success(let record) = item, let dto = TravelShareCodec.decode(record) else { continue }
+                for recordID in suspicious {
+                    guard case .success(let record)? = refetched[recordID] else {
+                        unavailable.append(recordID.recordName)   // WP3：重抓單筆失敗≠被刪
+                        continue
+                    }
+                    guard let dto = TravelShareCodec.decode(record) else {
+                        undecodable.append(recordID.recordName)
+                        continue
+                    }
                     records.append(dto)
                     systemFields[dto.id] = TravelShareCodec.systemFieldsData(of: record)
                 }
@@ -394,7 +454,8 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
             throw Self.map(error)
         }
         return TravelShareZoneChanges(
-            records: records, deletions: deletions, token: TravelShareState.tokenData(serverToken), systemFields: systemFields
+            records: records, deletions: deletions, token: TravelShareState.tokenData(serverToken), systemFields: systemFields,
+            undecodableIDs: undecodable, unavailableIDs: unavailable
         )
     }
 
@@ -626,7 +687,7 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
     func deleteZone(scope: TravelShareScope, zoneID: TravelShareZoneID) async throws {
         do {
             _ = try await database(scope).deleteRecordZone(withID: zoneID.ckZoneID)
-        } catch let ckError as CKError where ckError.code == .zoneNotFound {
+        } catch let ckError as CKError where ckError.code == .zoneNotFound || ckError.code == .userDeletedZone {
             return
         } catch {
             throw Self.map(error)
@@ -676,8 +737,10 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
             return .quotaExceeded
         case .permissionFailure:
             return .permissionFailure
-        case .zoneNotFound, .userDeletedZone:
+        case .zoneNotFound:
             return .zoneNotFound
+        case .userDeletedZone:
+            return .userDeletedZone
         case .changeTokenExpired:
             return .changeTokenExpired
         case .unknownItem:
@@ -706,7 +769,7 @@ final class CloudKitTravelShareGateway: TravelShareGateway, @unchecked Sendable 
         case .permissionFailure: return 2
         case .containerUnavailable: return 3
         case .serverRejected: return 4
-        case .zoneNotFound: return 5
+        case .zoneNotFound, .userDeletedZone: return 5
         case .network: return 6
         case .participantMayNeedVerification: return 7
         case .changeTokenExpired: return 8

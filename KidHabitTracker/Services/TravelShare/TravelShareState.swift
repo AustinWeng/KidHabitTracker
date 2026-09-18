@@ -21,6 +21,15 @@ import Foundation
 //   removedByOwner        participant 被 owner 移出（zone 消失、share 還在）：不再自動加入
 //   ownerMissingStrikes   participant 連續幾輪確認 share 本身不存在（≥2 才接手）
 //   lastRunAt             上一輪開始時間（診斷）
+//   userRecordName        寫這份 state 的 travel 容器帳號（WP3，稽核 travel A12）：每輪開頭
+//                         與目前帳號比對，不同＝兩次啟動之間換了 Apple ID → 整份作廢，
+//                         比對通過前不做任何 deleteZone
+//   userDeletedZone       owner 的 zone 被使用者在「設定」App 刪掉（WP3，稽核 travel A9）：
+//                         不自動重建，等使用者按「重新同步」或重新打開共享開關
+//   tokenHoldRounds       連續幾輪因為有記錄沒抓成而不前進 token（WP3，稽核 travel A14；
+//                         上限 3 輪，之後照樣前進，免得永久失敗的記錄讓每輪都重抓）
+//
+// 本機刪除的意圖不在這裡：見 TravelShareSettings.localDeletions（WP3）。
 
 struct TravelShareState: Codable, Sendable, Equatable {
     var role: TravelShareRole = .none
@@ -39,6 +48,9 @@ struct TravelShareState: Codable, Sendable, Equatable {
     var removedByOwner: Bool = false
     var ownerMissingStrikes: Int = 0
     var lastRunAt: Date?
+    var userRecordName: String?
+    var userDeletedZone: Bool = false
+    var tokenHoldRounds: Int = 0
 
     init() {}
 
@@ -59,6 +71,9 @@ struct TravelShareState: Codable, Sendable, Equatable {
         removedByOwner = try c.decodeIfPresent(Bool.self, forKey: .removedByOwner) ?? false
         ownerMissingStrikes = try c.decodeIfPresent(Int.self, forKey: .ownerMissingStrikes) ?? 0
         lastRunAt = try c.decodeIfPresent(Date.self, forKey: .lastRunAt)
+        userRecordName = try c.decodeIfPresent(String.self, forKey: .userRecordName)
+        userDeletedZone = try c.decodeIfPresent(Bool.self, forKey: .userDeletedZone) ?? false
+        tokenHoldRounds = try c.decodeIfPresent(Int.self, forKey: .tokenHoldRounds) ?? 0
     }
 
     /// 記下一筆推送成功（stamp＋型別），並把 pendingDelete 清掉（重生的記錄）。
@@ -91,7 +106,8 @@ struct TravelShareState: Codable, Sendable, Equatable {
     }
 
     /// 換 zone（落選改 participant、owner 接手）：token 與 stamps 全部作廢，
-    /// 本機所有記錄下一輪視為新增全部重推。
+    /// 本機所有記錄下一輪視為新增全部重推。帳號（userRecordName）不變、留著；
+    /// 本機刪除清單在 UserDefaults，不受影響（稽核 A13）。
     mutating func resetForNewZone(role: TravelShareRole, zoneID: TravelShareZoneID?, shareURL: String?) {
         self.role = role
         self.zoneID = zoneID
@@ -106,6 +122,8 @@ struct TravelShareState: Codable, Sendable, Equatable {
         haltedByQuota = false
         removedByOwner = false
         ownerMissingStrikes = 0
+        userDeletedZone = false
+        tokenHoldRounds = 0
     }
 
     // MARK: change token ↔ Data

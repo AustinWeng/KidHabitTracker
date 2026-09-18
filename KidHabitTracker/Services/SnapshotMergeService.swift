@@ -20,8 +20,10 @@ struct MergeResolution {
     var deactivateRewardIds: Set<UUID>
     /// Local assignments that lost to a tombstone → set isActive = false.
     var deactivateAssignmentIds: Set<UUID>
-    /// Local child profiles that lost to a tombstone → hard delete
-    /// (cascades assignments/instances/streak/achievements/redemptions).
+    /// Local child profiles that lost to a tombstone. WP2: never hard-deleted
+    /// by the merge — `mergeRemote` parks them in `PendingChildDeletions`
+    /// (hidden, not exported) until a parent on this device confirms, because
+    /// the cascade also takes this device's diaries, which no snapshot carries.
     var deleteProfileIds: Set<UUID>
     /// Local level definitions that lost to a tombstone → hard delete.
     var deleteLevelIds: Set<UUID>
@@ -49,13 +51,26 @@ struct MergeResolution {
 ///    (nil counts as .distantPast; ties keep local). One-sided entities are
 ///    kept — unless a tombstone kills them.
 /// 2. Tombstones: an entity matching a tombstone with
-///    `deletedAt > entity.updatedAt` is deleted/retired. An entity edited
-///    *after* the tombstone survives ("deleted then re-created") and the
-///    tombstone is dropped. Both sides' tombstone lists are unioned.
+///    `deletedAt >= entity.updatedAt` (both truncated to whole seconds —
+///    the wire format drops sub-seconds, WP2 / audit snapshot A15) is
+///    deleted/retired. An entity edited in a *later second* than the
+///    tombstone survives ("deleted then re-created") and the tombstone is
+///    dropped. Both sides' tombstone lists are unioned. A child profile is
+///    judged on its whole activity clock (`childActivityClock`: profile,
+///    stars, streak, growth, agreements, redemptions, submitted/reviewed
+///    task times, plus the caller's local-only diary times); a child revived
+///    that way carries the activity time as its updatedAt so every device
+///    agrees. Sentenced profiles are NOT hard-deleted by `apply`:
+///    `mergeRemote` parks them in `PendingChildDeletions` until a parent on
+///    this device confirms (WP2 / audit snapshot A3).
 /// 3. Task instances merge by `TaskStatus.mergeRank` (deeper progress wins;
-///    equal rank → newer updatedAt). Local instances are NEVER deleted —
-///    history is sacred. Same-assignment same-day duplicates across devices
-///    converge via TaskSchedulerService.generateTodaysTasks de-dup.
+///    equal rank → newer updatedAt), except a `submitted` copy against a
+///    `rejected`/`expired` verdict on that same submission: the verdict
+///    wins unless the submitted copy is a later re-submission
+///    (`instanceWinner`, WP2 / audit snapshot A7). Local instances are
+///    NEVER deleted — history is sacred. Same-assignment same-day
+///    duplicates across devices converge via
+///    TaskSchedulerService.generateTodaysTasks de-dup.
 /// 4. Redemptions: a decided one (decidedAt != nil) beats an undecided one;
 ///    both decided → newer updatedAt wins.
 /// 5. Child stars: the stars group (currentStars + totalStarsEarned)
@@ -77,7 +92,14 @@ struct SnapshotMergeService {
 
     // MARK: Pure merge
 
-    static func merge(local: FamilySnapshotData, remote: FamilySnapshotData) -> MergeResolution {
+    /// - Parameter localActivity: per-child activity the snapshot cannot
+    ///   carry (latest diary time on this device — diaries never enter the
+    ///   family snapshot). Only the profile-tombstone decision reads it.
+    static func merge(
+        local: FamilySnapshotData,
+        remote: FamilySnapshotData,
+        localActivity: [UUID: Date] = [:]
+    ) -> MergeResolution {
         // -- Tombstones: union first; resurrections subtract later. --------
         let unionTombstones = Tombstone.normalized(
             (local.tombstones ?? []).map { Tombstone(id: $0.id, kind: $0.kind, deletedAt: $0.deletedAt) }
@@ -97,17 +119,40 @@ struct SnapshotMergeService {
 
         /// Returns nil when the entity survives; the matching tombstone when
         /// it must die. Survivors edited after the tombstone resurrect and
-        /// erase it (rule 2).
+        /// erase it (rule 2). Compared in whole seconds with the tombstone
+        /// winning ties: the snapshot coder truncates to seconds, so a
+        /// "retire + tombstone" written in the same instant would otherwise
+        /// read as "edited after the delete" on the next pass (audit
+        /// snapshot A15).
         func killingTombstone(id: UUID?, kind: Tombstone.Kind, updatedAt: Date?) -> Tombstone? {
             guard let id else { return nil }
             let key = "\(id.uuidString)|\(kind.rawValue)"
             guard let tomb = tombstonesByKey[key] else { return nil }
-            if tomb.deletedAt > (updatedAt ?? distantPast) {
+            if Self.wholeSeconds(tomb.deletedAt) >= Self.wholeSeconds(updatedAt ?? distantPast) {
                 return tomb
             }
             // Entity is newer than its tombstone — revived; drop the marker.
             resurrectedKeys.insert(key)
             return nil
+        }
+
+        /// WP2（稽核 snapshot A3／destructive A5）：小孩 profile 對上刪除標記時，看整個
+        /// 活動時鐘（`childActivityClock`），不只 profile.updatedAt——只寫日記、量身高、
+        /// 交任務的小孩 updatedAt 不會動。因活動而復活時把活動時間帶進 updatedAt：
+        /// 其他裝置看不到這台的日記，要靠這個時鐘才會一起復活、丟掉標記（否則兩邊
+        /// 一邊復活、一邊刪，永遠收斂不了）。
+        func profileVerdict(
+            id: UUID?, child: FamilySnapshotData.ChildSnap, activity: Date
+        ) -> ProfileVerdict {
+            guard let id else { return .lives(child) }
+            let ownClock = child.updatedAt ?? distantPast
+            let clock = max(ownClock, activity)
+            if killingTombstone(id: id, kind: .profile, updatedAt: clock) != nil { return .dies }
+            let key = "\(id.uuidString)|\(Tombstone.Kind.profile.rawValue)"
+            if resurrectedKeys.contains(key), clock > ownClock {
+                return .lives(withUpdatedAt(child, clock))
+            }
+            return .lives(child)
         }
 
         var deactivateTemplateIds: Set<UUID> = []
@@ -274,14 +319,22 @@ struct SnapshotMergeService {
                     hasLocalOnly: &hasLocalOnly,
                     killingTombstone: killingTombstone
                 )
-                if killingTombstone(id: canonicalId, kind: .profile, updatedAt: merged.updatedAt) != nil {
+                let activity = max(
+                    childActivityClock(l, in: local, extra: l.id.flatMap { localActivity[$0] }),
+                    childActivityClock(r, in: remote, extra: nil)
+                )
+                switch profileVerdict(id: canonicalId, child: merged, activity: activity) {
+                case .dies:
                     if let localId = l.id { deleteProfileIds.insert(localId) }
-                } else {
-                    mergedChildren.append(merged)
+                case .lives(let survivor):
+                    mergedChildren.append(survivor)
                 }
             }
-            for r in pairing.remoteOnly {
-                if killingTombstone(id: r.id, kind: .profile, updatedAt: r.updatedAt) != nil { continue }
+            for remoteChild in pairing.remoteOnly {
+                let activity = childActivityClock(remoteChild, in: remote, extra: nil)
+                guard case .lives(let r) = profileVerdict(
+                    id: remoteChild.id, child: remoteChild, activity: activity
+                ) else { continue }
                 // Still run assignment/growth tombstone checks inside the child.
                 let assignments = r.assignments.filter {
                     killingTombstone(id: $0.id, kind: .assignment, updatedAt: $0.updatedAt) == nil
@@ -293,9 +346,14 @@ struct SnapshotMergeService {
                     replacingCollections(of: r, assignments: assignments, growthRecords: growth, id: r.id)
                 )
             }
-            for l in pairing.localOnly {
-                if killingTombstone(id: l.id, kind: .profile, updatedAt: l.updatedAt) != nil {
-                    if let localId = l.id { deleteProfileIds.insert(localId) }
+            for localChild in pairing.localOnly {
+                let activity = childActivityClock(
+                    localChild, in: local, extra: localChild.id.flatMap { localActivity[$0] }
+                )
+                guard case .lives(let l) = profileVerdict(
+                    id: localChild.id, child: localChild, activity: activity
+                ) else {
+                    if let localId = localChild.id { deleteProfileIds.insert(localId) }
                     continue
                 }
                 var assignments: [FamilySnapshotData.AssignmentSnap] = []
@@ -333,15 +391,7 @@ struct SnapshotMergeService {
                 idOf: { $0.id }, fallbackKeyOf: { _ in nil }
             )
             for (l, r) in pairing.both {
-                let lRank = (TaskStatus(rawValue: l.status) ?? .pending).mergeRank
-                let rRank = (TaskStatus(rawValue: r.status) ?? .pending).mergeRank
-                let winner: FamilySnapshotData.InstanceSnap
-                if lRank != rRank {
-                    winner = rRank > lRank ? r : l
-                } else {
-                    winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
-                }
-                mergedInstances.append(winner)
+                mergedInstances.append(instanceWinner(local: l, remote: r))
             }
             mergedInstances.append(contentsOf: pairing.remoteOnly)
             if !pairing.localOnly.isEmpty { hasLocalOnly = true }
@@ -641,12 +691,18 @@ struct SnapshotMergeService {
         )
         var mergedAssignments: [FamilySnapshotData.AssignmentSnap] = []
         for (la, ra) in pairing.both {
-            let winner = (ra.updatedAt ?? distantPast) > (la.updatedAt ?? distantPast) ? ra : la
+            let remoteWins = (ra.updatedAt ?? distantPast) > (la.updatedAt ?? distantPast)
+            let winner = remoteWins ? ra : la
+            let loser = remoteWins ? la : ra
             let canonicalAid = ra.id ?? la.id ?? UUID()
             if let localAid = la.id, localAid != canonicalAid { assignmentIdRemap[localAid] = canonicalAid }
             let snap = FamilySnapshotData.AssignmentSnap(
-                id: canonicalAid, templateId: winner.templateId,
-                templateTitle: winner.templateTitle,
+                id: canonicalAid,
+                // WP2（稽核 destructive A15／mirror A7）：鏡射分批匯入時本機的
+                // assignment.template 可能暫時是 nil，匯出成 templateId nil／標題空白；
+                // 這是「還沒接上」不是使用者的修改，不能 LWW 掉另一邊的範本參照。
+                templateId: winner.templateId ?? loser.templateId,
+                templateTitle: winner.templateTitle.isEmpty ? loser.templateTitle : winner.templateTitle,
                 recurrenceRule: winner.recurrenceRule,
                 isActive: winner.isActive, updatedAt: winner.updatedAt
             )
@@ -752,7 +808,8 @@ struct SnapshotMergeService {
             pointsAwarded: i.pointsAwarded, submittedAt: i.submittedAt,
             reviewedAt: i.reviewedAt, updatedAt: i.updatedAt,
             isMakeup: i.isMakeup, makeupTitle: i.makeupTitle,
-            makeupPointValue: i.makeupPointValue, childId: mappedChild
+            makeupPointValue: i.makeupPointValue, childId: mappedChild,
+            rejectionReason: i.rejectionReason
         )
     }
 
@@ -801,6 +858,136 @@ struct SnapshotMergeService {
             bonusHistory: child.bonusHistory, birthDate: child.birthDate,
             gender: child.gender, growthRecords: growthRecords
         )
+    }
+
+    private static func withUpdatedAt(
+        _ child: FamilySnapshotData.ChildSnap, _ updatedAt: Date
+    ) -> FamilySnapshotData.ChildSnap {
+        FamilySnapshotData.ChildSnap(
+            id: child.id, name: child.name, avatarName: child.avatarName,
+            currentStars: child.currentStars, totalStarsEarned: child.totalStarsEarned,
+            currentStreak: child.currentStreak, longestStreak: child.longestStreak,
+            assignments: child.assignments,
+            updatedAt: updatedAt, streakUpdatedAt: child.streakUpdatedAt,
+            starsUpdatedAt: child.starsUpdatedAt,
+            lastCompletedDate: child.lastCompletedDate,
+            lastDailyBonusDate: child.lastDailyBonusDate,
+            lastDailyBonusAmount: child.lastDailyBonusAmount,
+            bonusHistory: child.bonusHistory, birthDate: child.birthDate,
+            gender: child.gender, growthRecords: child.growthRecords
+        )
+    }
+
+    // MARK: WP2 — clocks & verdicts
+
+    /// 刪除標記的判定結果（小孩 profile）。
+    enum ProfileVerdict {
+        case dies
+        /// 活下來；帶的是要寫進 merged 的版本（可能把活動時間帶進 updatedAt）。
+        case lives(FamilySnapshotData.ChildSnap)
+    }
+
+    /// Snapshot timestamps travel as whole seconds (`.iso8601` truncates);
+    /// compare in the same unit so a local full-precision value and its own
+    /// round-tripped copy never disagree.
+    static func wholeSeconds(_ date: Date) -> TimeInterval {
+        date.timeIntervalSinceReferenceDate.rounded(.down)
+    }
+
+    /// WP2（稽核 snapshot A3／destructive A5／mirror A6）：這個小孩最近一次「有人動過」
+    /// 的時間。只算使用者的動作：profile／星星／連續天數時鐘、成長紀錄、約定、兌換，
+    /// 以及任務的**提交與審核時間**——不看 instance.updatedAt：每天自動產生的待辦與
+    /// 七天自動過期也會寫它，算進來的話刪掉的小孩每天都會被自己的排程復活。
+    /// `extra`：快照帶不到的本機活動（這台的日記時間）。
+    static func childActivityClock(
+        _ child: FamilySnapshotData.ChildSnap,
+        in snap: FamilySnapshotData,
+        extra: Date?
+    ) -> Date {
+        var latest = [child.updatedAt, child.starsUpdatedAt, child.streakUpdatedAt, extra]
+            .compactMap { $0 }.max() ?? distantPast
+        func bump(_ date: Date?) {
+            if let date, date > latest { latest = date }
+        }
+        for g in child.growthRecords ?? [] { bump(g.updatedAt) }
+        guard let cid = child.id else { return latest }
+        let assignmentIds = Set(child.assignments.compactMap(\.id))
+        for i in snap.instances ?? [] {
+            let belongs = i.childId == cid || (i.assignmentId.map { assignmentIds.contains($0) } ?? false)
+            guard belongs else { continue }
+            bump(i.submittedAt)
+            bump(i.reviewedAt)
+        }
+        for p in snap.penalties ?? [] where p.childId == cid {
+            bump(p.createdAt)
+            bump(p.updatedAt)
+        }
+        for r in snap.redemptions ?? [] where r.childId == cid {
+            bump(r.requestedAt)
+            bump(r.decidedAt)
+        }
+        return latest
+    }
+
+    /// WP2（稽核 snapshot A7）：同一個 instance 兩邊狀態不同時誰贏。
+    ///
+    /// 基本規則是 `mergeRank`（進度較深者贏，同 rank 比 updatedAt）。例外是「一邊還是
+    /// submitted、另一邊是對**同一次提交**的裁決（rejected，或補救任務被撤銷的 expired）」：
+    /// rank 會讓 submitted 蓋掉退回（家長按退回、同步抓回雲端的 submitted、退回就被改回來）。
+    /// 這一對改比兩邊帶的 `submittedAt`——裁決那一邊保留了它審的那次提交時間，所以
+    /// 兩個值都來自同一台（小孩那台）的時鐘，不受兩台時鐘誤差影響：
+    ///   * submitted 那邊的 submittedAt 晚一秒以上 → 那是退回後**重新提交** → submitted 贏；
+    ///   * 否則（同一次提交；快照只到秒，差距在一秒內）→ 裁決贏。
+    /// 裁決那邊沒有 submittedAt 時：rejected 改比「審核時間」與「提交時間」（跨裝置時鐘，
+    /// 退而求其次）；expired 沒有 submittedAt ＝ 從沒交過就被自動過期的待辦，小孩真的交了
+    /// 就算數，維持 rank（submitted 贏）。
+    static func instanceWinner(
+        local l: FamilySnapshotData.InstanceSnap,
+        remote r: FamilySnapshotData.InstanceSnap
+    ) -> FamilySnapshotData.InstanceSnap {
+        let lStatus = TaskStatus(rawValue: l.status) ?? .pending
+        let rStatus = TaskStatus(rawValue: r.status) ?? .pending
+        if let verdictWins = submissionVerdictWins(
+            local: (l, lStatus), remote: (r, rStatus)
+        ) {
+            return verdictWins ? (lStatus == .submitted ? r : l) : (lStatus == .submitted ? l : r)
+        }
+        if lStatus.mergeRank != rStatus.mergeRank {
+            return rStatus.mergeRank > lStatus.mergeRank ? r : l
+        }
+        return (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
+    }
+
+    /// nil ＝ 不是「submitted 對上裁決」這一對（照 rank）；true ＝ 裁決贏；false ＝ submitted 贏。
+    private static func submissionVerdictWins(
+        local: (snap: FamilySnapshotData.InstanceSnap, status: TaskStatus),
+        remote: (snap: FamilySnapshotData.InstanceSnap, status: TaskStatus)
+    ) -> Bool? {
+        let submitted: FamilySnapshotData.InstanceSnap
+        let verdict: (snap: FamilySnapshotData.InstanceSnap, status: TaskStatus)
+        switch (local.status, remote.status) {
+        case (.submitted, .rejected), (.submitted, .expired):
+            submitted = local.snap
+            verdict = remote
+        case (.rejected, .submitted), (.expired, .submitted):
+            submitted = remote.snap
+            verdict = local
+        default:
+            return nil
+        }
+        if let judged = verdict.snap.submittedAt {
+            // 同一台時鐘的兩個值：晚一秒以上才是重新提交。
+            let resubmitted = submitted.submittedAt.map { $0.timeIntervalSince(judged) >= 1 } ?? false
+            return !resubmitted
+        }
+        switch verdict.status {
+        case .rejected:
+            let decidedAt = verdict.snap.reviewedAt ?? verdict.snap.updatedAt ?? distantPast
+            let submittedAt = submitted.submittedAt ?? submitted.updatedAt ?? distantPast
+            return wholeSeconds(decidedAt) >= wholeSeconds(submittedAt)
+        default:
+            return nil
+        }
     }
 
     // MARK: Generic multi-pass pairing (id, then builtinKey, then fallback)
@@ -877,28 +1064,75 @@ extension SnapshotMergeService {
     ///
     /// Unit tests target the pure `merge(local:remote:)` directly — this
     /// wrapper only adds the export/apply plumbing.
+    ///
+    /// WP2 two-stage child deletion (audit snapshot A3 / destructive A5 /
+    /// mirror A6): children waiting in `PendingChildDeletions` stay out of the
+    /// local snapshot (so they are neither re-uploaded nor re-sentenced);
+    /// children this merge sentences join them instead of being deleted; and a
+    /// pending child that comes back in the merged result (another device
+    /// kept or restored it) leaves the list and shows again. The list is only
+    /// written after `apply` saved.
     @MainActor
     @discardableResult
     static func mergeRemote(
         _ remote: FamilySnapshotData,
         into family: Family,
-        context: ModelContext
+        context: ModelContext,
+        pendingDefaults: UserDefaults = .standard
     ) throws -> Bool {
         let profiles = family.profiles ?? []
-        let localSnapshot = FamilySnapshotData(from: family, profiles: profiles)
-        let resolution = merge(local: localSnapshot, remote: remote)
-        try apply(resolution, to: family, context: context)
+        let pending = PendingChildDeletions.ids(in: pendingDefaults)
+        let visible = profiles.filter { !pending.contains($0.id) }
+        let localSnapshot = FamilySnapshotData(from: family, profiles: visible, hiddenChildIds: [])
+        let resolution = merge(
+            local: localSnapshot, remote: remote,
+            localActivity: localDiaryActivity(of: visible)
+        )
+        let mergedIds = Set(resolution.merged.children.compactMap(\.id))
+        let stillPending = pending.subtracting(mergedIds).union(resolution.deleteProfileIds)
+        try apply(resolution, to: family, context: context, hiddenChildIds: stillPending)
+        let existing = Set(((try? context.fetch(FetchDescriptor<UserProfile>())) ?? []).map(\.id))
+        PendingChildDeletions.replace(with: stillPending.intersection(existing), in: pendingDefaults)
         return resolution.hasLocalOnlyContent
+    }
+
+    /// WP2：退回原因跟著狀態走——不是 rejected 就清掉（本機重交／改判通過也是這樣清）；
+    /// rejected 而快照帶 nil（舊版寫的，不知道原因）就留著本機的值。
+    @MainActor
+    static func applyRejectionReason(_ snap: FamilySnapshotData.InstanceSnap, to instance: TaskInstance) {
+        guard snap.status == TaskStatus.rejected.rawValue else {
+            instance.rejectionReason = nil
+            return
+        }
+        guard let reason = snap.rejectionReason else { return }
+        instance.rejectionReason = reason.isEmpty ? nil : reason
+    }
+
+    /// Latest diary time per child on this device (diaries are private to the
+    /// Apple ID's mirror and never enter the snapshot, so the merge cannot see
+    /// them). Reads row metadata only — no externalStorage blob is touched.
+    @MainActor
+    static func localDiaryActivity(of profiles: [UserProfile]) -> [UUID: Date] {
+        var result: [UUID: Date] = [:]
+        for child in profiles where child.role == .child {
+            let latest = (child.diaryEntries ?? []).map { max($0.createdAt, $0.updatedAt) }.max()
+            if let latest { result[child.id] = latest }
+        }
+        return result
     }
 
     /// Converges the local store onto `resolution.merged`. Never deletes a
     /// TaskInstance; deletions of other kinds happen only for entities the
-    /// merge explicitly sentenced (tombstone arbitration).
+    /// merge explicitly sentenced (tombstone arbitration). Child profiles are
+    /// never deleted here (WP2): `hiddenChildIds` (pending decisions,
+    /// including this merge's `deleteProfileIds`) are left untouched and are
+    /// never claimed by a same-name snapshot child.
     @MainActor
     static func apply(
         _ resolution: MergeResolution,
         to family: Family,
-        context: ModelContext
+        context: ModelContext,
+        hiddenChildIds: Set<UUID> = []
     ) throws {
         let merged = resolution.merged
 
@@ -1095,13 +1329,11 @@ extension SnapshotMergeService {
             merged.taskTemplates.compactMap { snap in snap.builtinKey.map { (snap.title, $0) } },
             uniquingKeysWith: { first, _ in first }
         )
-        var localChildren = (family.profiles ?? []).filter { $0.role == .child }
-        for id in resolution.deleteProfileIds {
-            if let victim = localChildren.first(where: { $0.id == id }) {
-                context.delete(victim)   // cascades streak/assignments/instances/…
-                localChildren.removeAll { $0 === victim }
-            }
-        }
+        // WP2: sentenced / pending children are parked, not deleted — and kept
+        // out of the claim pool so a re-created same-name child from the other
+        // device gets its own row instead of inheriting this one's diaries.
+        let parked = hiddenChildIds.union(resolution.deleteProfileIds)
+        var localChildren = (family.profiles ?? []).filter { $0.role == .child && !parked.contains($0.id) }
         var childrenById: [UUID: UserProfile] = [:]
         var assignmentsById: [UUID: TaskAssignment] = [:]
         do {
@@ -1251,6 +1483,7 @@ extension SnapshotMergeService {
                     existing.submittedAt = snap.submittedAt
                     existing.reviewedAt = snap.reviewedAt
                     existing.updatedAt = snap.updatedAt ?? .distantPast
+                    applyRejectionReason(snap, to: existing)
                     if snap.isMakeup == true {
                         if let title = snap.makeupTitle { existing.makeupTitle = title }
                         if let points = snap.makeupPointValue { existing.makeupPointValue = points }
@@ -1272,6 +1505,7 @@ extension SnapshotMergeService {
                     instance.submittedAt = snap.submittedAt
                     instance.reviewedAt = snap.reviewedAt
                     instance.updatedAt = snap.updatedAt ?? .distantPast
+                    applyRejectionReason(snap, to: instance)
                     context.insert(instance)
                 } else {
                     guard let aid = snap.assignmentId, let assignment = assignmentsById[aid] else { continue }
@@ -1282,6 +1516,7 @@ extension SnapshotMergeService {
                     instance.submittedAt = snap.submittedAt
                     instance.reviewedAt = snap.reviewedAt
                     instance.updatedAt = snap.updatedAt ?? .distantPast
+                    applyRejectionReason(snap, to: instance)
                     context.insert(instance)
                 }
             }

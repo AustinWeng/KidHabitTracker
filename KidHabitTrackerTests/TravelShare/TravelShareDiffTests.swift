@@ -47,7 +47,9 @@ final class TravelShareDiffTests: XCTestCase {
         XCTAssertTrue(plan.deletes.isEmpty)
     }
 
-    func testPushPlanDeletesWhatStampsHaveButLocalLacksPlusPendingDeletes() {
+    /// WP3（稽核 travel A1）：只推明確的刪除（本機刪除清單＋pendingDeletes）；stamps 有、本機沒有、
+    /// 清單也沒有的 → unexplainedMissing（不推刪除，引擎改成全量重抓）。
+    func testPushPlanDeletesOnlyExplicitDeletionsAndReportsUnexplainedMissing() {
         var state = TravelShareState()
         state.markPushed(id: "gone-trip", type: "TravelTrip", updatedAt: base)
         state.markPushed(id: "gone-photo", type: "TravelPhoto", updatedAt: base)
@@ -57,16 +59,46 @@ final class TravelShareDiffTests: XCTestCase {
         state.pendingDeletes["revived"] = "TravelTrip"
         let local = TravelShareLocalSnapshot(trips: [trip("still-here"), trip("revived", updatedAt: base.addingTimeInterval(5))])
 
-        let plan = TravelShareDiff.pushPlan(local: local, state: state)
+        let plan = TravelShareDiff.pushPlan(
+            local: local, state: state,
+            localDeletions: ["gone-trip": "TravelTrip", "never-pushed": "TravelPhoto", "still-here": "TravelTrip"]
+        )
         XCTAssertEqual(
             plan.deletes,
             [
                 TravelShareDeletion(id: "earlier-failed", recordType: "TravelPlace"),
-                TravelShareDeletion(id: "gone-photo", recordType: "TravelPhoto"),
                 TravelShareDeletion(id: "gone-trip", recordType: "TravelTrip"),
-            ]
+                TravelShareDeletion(id: "never-pushed", recordType: "TravelPhoto"),
+            ],
+            "清單裡的刪除（含離線刪除後換 zone、沒有 stamp 的）照推；gone-photo 沒有刪除意圖"
         )
+        XCTAssertEqual(plan.unexplainedMissing, ["gone-photo"])
+        XCTAssertEqual(plan.staleLocalDeletions, ["still-here"], "清單裡本機卻還在的 → 移出清單、不刪")
         XCTAssertEqual(plan.upserts.map(\.id), ["revived"])
+    }
+
+    /// 稽核 travel A1 重現資料：本機快照全空（Travel.store 被換成記憶體／全新空檔）而 stamps 還在
+    /// → 一筆刪除都不推。
+    func testPushPlanWithEmptyLocalStoreAndSurvivingStampsNeverDeletes() {
+        var state = TravelShareState()
+        for id in ["t", "p", "ph"] { state.markPushed(id: id, type: "TravelTrip", updatedAt: base) }
+        let plan = TravelShareDiff.pushPlan(local: TravelShareLocalSnapshot(), state: state)
+        XCTAssertTrue(plan.deletes.isEmpty)
+        XCTAssertEqual(plan.unexplainedMissing, ["p", "ph", "t"])
+    }
+
+    /// WP3（稽核 travel A10）：別的家庭的旅行不推，也不算「本機沒有」。
+    func testPushPlanSkipsForeignFamilyRecordsWithoutTreatingThemAsMissing() {
+        var state = TravelShareState()
+        state.markPushed(id: "old", type: "TravelTrip", updatedAt: base)
+        let local = TravelShareLocalSnapshot(
+            trips: [trip("mine"), trip("old", updatedAt: base.addingTimeInterval(9)), trip("foreign")],
+            foreignIDs: ["old", "foreign"]
+        )
+        let plan = TravelShareDiff.pushPlan(local: local, state: state)
+        XCTAssertEqual(plan.upserts.map(\.id), ["mine"])
+        XCTAssertTrue(plan.deletes.isEmpty)
+        XCTAssertTrue(plan.unexplainedMissing.isEmpty)
     }
 
     func testPushPlanOrdersTripsPlacesPhotos() {
@@ -202,11 +234,54 @@ final class TravelShareDiffTests: XCTestCase {
         // 從雲端拉下來、asset 還沒下載：有 stamp、hasImage=false
         state.markPushed(id: "cloud", type: "TravelPhoto", updatedAt: base)
         let edited = photo("cloud", placeId: "p", hasImage: false, updatedAt: base.addingTimeInterval(30))
-        // 本機自己的舊照片沒 bytes（沒 stamp）：照舊只推 metadata
-        let legacy = photo("legacy", placeId: "p", hasImage: false)
-        let plan = TravelShareDiff.pushPlan(local: TravelShareLocalSnapshot(photos: [edited, legacy]), state: state)
-        XCTAssertEqual(plan.upserts.map(\.id), ["legacy"], "asset 未到的雲端照片先不推，免得把 hasImage=false 蓋上去")
+        // 換 zone 後 stamps 清空的 metadata-only 照片（沒 stamp、沒 bytes）：WP3 起也不推（稽核 A7）
+        let noStamp = photo("legacy", placeId: "p", hasImage: false)
+        let plan = TravelShareDiff.pushPlan(local: TravelShareLocalSnapshot(photos: [edited, noStamp]), state: state)
+        XCTAssertTrue(plan.upserts.isEmpty, "沒有 bytes 的照片一律不推，由有 bytes 的裝置負責（免得 hasImage=false 搶先寫進新 zone）")
         XCTAssertTrue(plan.deletes.isEmpty, "被延後的照片不算「本機沒有」")
+        XCTAssertTrue(plan.unexplainedMissing.isEmpty)
+    }
+
+    /// WP3（稽核 A7）：雲端的照片沒有 asset、本機有 bytes → pull 排補傳；衝突仲裁在時間相等時改覆寫。
+    func testMissingCloudAssetIsReuploadedFromDeviceWithBytes() {
+        let localPhoto = photo("ph", placeId: "p", hasImage: true, updatedAt: base)
+        let local = TravelShareLocalSnapshot(photos: [localPhoto])
+        let remoteEqual = photo("ph", placeId: "p", hasImage: false, updatedAt: base)
+        let plan = TravelShareDiff.pullPlan(local: local, remote: [.photo(remoteEqual)], deletions: [])
+        XCTAssertEqual(plan.assetReuploads, ["ph"])
+        XCTAssertTrue(plan.assetDownloads.isEmpty)
+
+        let remoteNewer = photo("ph", placeId: "p", hasImage: false, updatedAt: base.addingTimeInterval(60))
+        let plan2 = TravelShareDiff.pullPlan(local: local, remote: [.photo(remoteNewer)], deletions: [])
+        XCTAssertEqual(plan2.upserts.map(\.id), ["ph"], "較新的 metadata 照樣套用")
+        XCTAssertEqual(plan2.assetReuploads, ["ph"], "但照片由這台補傳")
+
+        XCTAssertEqual(TravelShareDiff.arbitrate(local: .photo(localPhoto), server: .photo(remoteEqual)), .overwriteServer)
+        let bothHave = photo("ph", placeId: "p", hasImage: true, updatedAt: base)
+        XCTAssertEqual(TravelShareDiff.arbitrate(local: .photo(localPhoto), server: .photo(bothHave)), .alreadyInSync)
+        let localMissing = photo("ph", placeId: "p", hasImage: false, updatedAt: base)
+        XCTAssertFalse(TravelShareDiff.needsAssetReupload(local: .photo(localMissing), remote: .photo(remoteEqual)))
+        XCTAssertFalse(TravelShareDiff.needsAssetReupload(local: nil, remote: .photo(remoteEqual)))
+    }
+
+    /// WP3：這台刪了、刪除還沒推成的記錄，遠端版本不套回本機（刪除永遠贏）。
+    func testPullPlanSkipsRecordsPendingLocalDeletion() {
+        let remote = trip("deleted-here", updatedAt: base.addingTimeInterval(99))
+        let plan = TravelShareDiff.pullPlan(
+            local: TravelShareLocalSnapshot(), remote: [.trip(remote), .trip(trip("other"))], deletions: [],
+            pendingLocalDeletions: ["deleted-here"]
+        )
+        XCTAssertEqual(plan.upserts.map(\.id), ["other"])
+    }
+
+    /// WP3（稽核 A14）：全量重抓時解不開／沒抓成的記錄不算遠端刪除。
+    func testFullFetchDeletionsIgnoreRecordsStillPresentButUnreadable() {
+        var state = TravelShareState()
+        for id in ["gone", "undecodable", "unavailable"] { state.markPushed(id: id, type: "TravelPlace", updatedAt: base) }
+        let deletions = TravelShareDiff.fullFetchDeletions(
+            state: state, remote: [], stillPresent: ["undecodable", "unavailable"]
+        )
+        XCTAssertEqual(deletions.map(\.id), ["gone"])
     }
 
     func testPhotoCountCountsOnlyPhotoRecords() {
