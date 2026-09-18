@@ -127,7 +127,13 @@ struct TravelMapView: View {
         self.locatedPlaces = located
         self.countryCodes = TravelText.countryCodes(in: trips)
         self.placeCount = trips.reduce(0) { $0 + $1.placeCount }
-        let region = TravelMapGeometry.region(fitting: located.compactMap(\.coordinate))
+        let fitted = TravelMapGeometry.region(fitting: located.compactMap(\.coordinate))
+        #if DEBUG
+        // 截圖鉤子 -screenshotTravelMapFocus=N：沒帶參數時回 nil，鏡頭與正式版相同。
+        let region = TravelMapScreenshotHook.focusRegion(in: trips) ?? fitted
+        #else
+        let region = fitted
+        #endif
         _position = State(initialValue: .region(region))
         _visibleRegion = State(initialValue: region)
         _cellDegrees = State(initialValue: TravelMapGeometry.clusterCellDegrees(for: region))
@@ -344,6 +350,38 @@ struct TravelMapView: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+// MARK: - 截圖鉤子：地圖聚焦單趟旅行
+
+#if DEBUG
+/// `-screenshotTravelMapFocus=<tripIndex>`（配 -screenshotMode）：地圖初始鏡頭改對準
+/// 第 N 趟旅行的地點（0 起；`trips` 就是 TravelMemoryView 的 @Query 順序＝startDate
+/// 降冪，與 `-screenshotTravelIndex` 同口徑。示範資料：0 回阿嬤家、1 台東暑假、
+/// 2 東京春假、3 沖繩親子遊）。預設鏡頭的 1.5° 最小跨度會把同一趟的地點併成
+/// 數字群集，這裡把最小跨度降到 0.05°，沖繩三站（約 50 km）各自是一張照片貼紙。
+/// 沒帶參數、索引越界或那趟沒有座標時回 nil，走原本的全體地點鏡頭。
+enum TravelMapScreenshotHook {
+    static let argumentPrefix = "-screenshotTravelMapFocus="
+
+    static var requestedTripIndex: Int? {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("-screenshotMode"),
+              let raw = args.first(where: { $0.hasPrefix(argumentPrefix) }) else { return nil }
+        return Int(raw.dropFirst(argumentPrefix.count))
+    }
+
+    static func focusRegion(in trips: [TravelTrip]) -> MKCoordinateRegion? {
+        guard let index = requestedTripIndex, trips.indices.contains(index) else { return nil }
+        let coordinates = trips[index].sortedPlaces.compactMap(\.coordinate)
+        guard !coordinates.isEmpty else { return nil }
+        var region = TravelMapGeometry.region(fitting: coordinates, paddingFraction: 0.45, minimumSpan: 0.05)
+        // 貼紙以尾巴尖端（anchor .bottom）釘在座標上、往上長 54pt：鏡頭中心略往北移，
+        // 最北那張貼紙才不會頂到地圖卡上緣。
+        region.center.latitude += region.span.latitudeDelta * 0.05
+        return region
+    }
+}
+#endif
 
 // MARK: - 國旗列
 

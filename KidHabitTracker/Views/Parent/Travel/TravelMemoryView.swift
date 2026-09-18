@@ -338,6 +338,8 @@ struct TravelMemoryView: View {
     /// 第 N 趟（0 起、依 startDate 降冪；預設 0）給 trip／place 用。
     /// 1.16：`-screenshotTravelShare=waiting|syncing|error` 撥共享狀態列
     /// （TravelShareScreenshotHook），與 -screenshotTravel 可並用。
+    /// 地圖鏡頭對準單趟旅行：`-screenshotTravelMapFocus=N`（同樣依 startDate 降冪），
+    /// 在 TravelMapView.init 讀（TravelMapScreenshotHook），不經過這裡。
     private func applyScreenshotHook() {
         let args = ProcessInfo.processInfo.arguments
         TravelShareScreenshotHook.applyIfRequested()

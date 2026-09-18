@@ -1,6 +1,7 @@
 import XCTest
 import SwiftData
 import CoreLocation
+import UIKit
 @testable import KidHabitTracker
 
 /// 1.15 旅行回憶：資料模型測試（TravelTrip／TravelPlace／TravelPhoto）——
@@ -418,6 +419,27 @@ final class TravelModelTests: XCTestCase {
     }
 
     // MARK: 示範資料
+
+    /// 截圖模式的旅行示範照片是依地點畫的插畫明信片：1200×900 px JPEG、
+    /// 每個地點都不一樣；有兩張照片的地點第二張換構圖（seed 出來的 11 張全不同），
+    /// 不再是同一張漸層色塊。
+    func testDemoPostcardsAreDistinctIllustrations() throws {
+        var blobs = Set<Data>()
+        for postcard in DataSeeder.DemoPostcard.allCases {
+            let data = try XCTUnwrap(DataSeeder.demoPostcardData(postcard, variant: 0))
+            let image = try XCTUnwrap(UIImage(data: data))
+            XCTAssertEqual(image.size.width * image.scale, 1200)
+            XCTAssertEqual(image.size.height * image.scale, 900)
+            blobs.insert(data)
+        }
+        XCTAssertEqual(blobs.count, DataSeeder.DemoPostcard.allCases.count)
+
+        let container = try makeContainer()
+        let context = ModelContext(container)
+        DataSeeder.seedScreenshotDemoData(in: context)
+        let photos = try context.fetch(FetchDescriptor<TravelPhoto>())
+        XCTAssertEqual(Set(photos.compactMap(\.imageData)).count, photos.count)
+    }
 
     func testScreenshotDemoDataSeedsFourTrips() throws {
         let container = try makeContainer()

@@ -2,6 +2,7 @@ import Foundation
 import SwiftData
 #if DEBUG
 import AVFoundation
+import UIKit
 #endif
 
 struct DataSeeder {
@@ -513,7 +514,8 @@ struct DataSeeder {
         context.insert(diary2)
 
         // 1.15 旅行回憶 demo：四趟家庭旅行（阿倢＋沛沛都是參與者）。日期用絕對
-        // 日期（不相對今天）、座標為真實地標、照片用漸層 demo 圖、geocodeStatus done。
+        // 日期（不相對今天）、座標為真實地標、照片用依地點程式畫的插畫明信片
+        //（DemoPostcard，無外部素材）、geocodeStatus done。
         seedDemoTrips(familyId: family.id, participants: [jie, pei], in: context)
 
         try? context.save()
@@ -539,6 +541,8 @@ struct DataSeeder {
             let quote: String
             let firstTags: [String]
             let photoCount: Int
+            /// 示範照片的插畫主題；同地點第 k 張用 variant k（換構圖／配色）。
+            let postcard: DemoPostcard
         }
         struct TripSpec {
             let title: String
@@ -556,13 +560,16 @@ struct DataSeeder {
                               countryCode: "JP", adminArea: String(localized: "沖繩縣"), locality: String(localized: "本部町"),
                               visited: demoDay(2025, 7, 21),
                               quote: String(localized: "阿倢說鯨鯊像一台公車！"),
-                              firstTags: [String(localized: "第一次看鯨鯊")], photoCount: 2),
+                              firstTags: [String(localized: "第一次看鯨鯊")], photoCount: 2,
+                              postcard: .aquarium),
                     PlaceSpec(name: String(localized: "萬座毛"), latitude: 26.505, longitude: 127.851,
                               countryCode: "JP", adminArea: String(localized: "沖繩縣"), locality: String(localized: "恩納村"),
-                              visited: demoDay(2025, 7, 22), quote: "", firstTags: [], photoCount: 1),
+                              visited: demoDay(2025, 7, 22), quote: "", firstTags: [], photoCount: 1,
+                              postcard: .manzamo),
                     PlaceSpec(name: String(localized: "那霸國際通"), latitude: 26.215, longitude: 127.687,
                               countryCode: "JP", adminArea: String(localized: "沖繩縣"), locality: String(localized: "那霸市"),
-                              visited: demoDay(2025, 7, 23), quote: "", firstTags: [], photoCount: 1),
+                              visited: demoDay(2025, 7, 23), quote: "", firstTags: [], photoCount: 1,
+                              postcard: .kokusaiStreet),
                 ]
             ),
             TripSpec(
@@ -571,10 +578,12 @@ struct DataSeeder {
                 places: [
                     PlaceSpec(name: String(localized: "淺草寺"), latitude: 35.7148, longitude: 139.7967,
                               countryCode: "JP", adminArea: String(localized: "東京都"), locality: String(localized: "台東區"),
-                              visited: demoDay(2026, 3, 29), quote: "", firstTags: [], photoCount: 2),
+                              visited: demoDay(2026, 3, 29), quote: "", firstTags: [], photoCount: 2,
+                              postcard: .sensoji),
                     PlaceSpec(name: String(localized: "上野動物園"), latitude: 35.7166, longitude: 139.7714,
                               countryCode: "JP", adminArea: String(localized: "東京都"), locality: String(localized: "台東區"),
-                              visited: demoDay(2026, 3, 30), quote: "", firstTags: [], photoCount: 1),
+                              visited: demoDay(2026, 3, 30), quote: "", firstTags: [], photoCount: 1,
+                              postcard: .uenoZoo),
                 ]
             ),
             TripSpec(
@@ -583,10 +592,12 @@ struct DataSeeder {
                 places: [
                     PlaceSpec(name: String(localized: "三仙台"), latitude: 23.123, longitude: 121.410,
                               countryCode: "TW", adminArea: String(localized: "台東縣"), locality: String(localized: "成功鎮"),
-                              visited: demoDay(2026, 8, 9), quote: "", firstTags: [], photoCount: 2),
+                              visited: demoDay(2026, 8, 9), quote: "", firstTags: [], photoCount: 2,
+                              postcard: .sanxiantai),
                     PlaceSpec(name: String(localized: "池上伯朗大道"), latitude: 23.098, longitude: 121.212,
                               countryCode: "TW", adminArea: String(localized: "台東縣"), locality: String(localized: "池上鄉"),
-                              visited: demoDay(2026, 8, 10), quote: "", firstTags: [], photoCount: 1),
+                              visited: demoDay(2026, 8, 10), quote: "", firstTags: [], photoCount: 1,
+                              postcard: .brownAvenue),
                 ]
             ),
             TripSpec(
@@ -595,7 +606,8 @@ struct DataSeeder {
                 places: [
                     PlaceSpec(name: String(localized: "台南安平"), latitude: 22.996, longitude: 120.160,
                               countryCode: "TW", adminArea: String(localized: "台南市"), locality: String(localized: "安平區"),
-                              visited: demoDay(2026, 9, 13), quote: "", firstTags: [], photoCount: 1),
+                              visited: demoDay(2026, 9, 13), quote: "", firstTags: [], photoCount: 1,
+                              postcard: .anpingGrandma),
                 ]
             ),
         ]
@@ -637,7 +649,7 @@ struct DataSeeder {
                     let takenAt = TravelPhotoMetadata.parseExifWallClock(literal)
                     let photo = TravelPhoto(
                         place: place,
-                        imageData: DiaryComposeView.demoGradientPhotoData(),
+                        imageData: demoPostcardData(p.postcard, variant: k),
                         takenAt: takenAt,
                         latitude: p.latitude,
                         longitude: p.longitude,
@@ -646,6 +658,526 @@ struct DataSeeder {
                     context.insert(photo)
                 }
             }
+        }
+    }
+
+    // MARK: 旅行示範照片：插畫明信片（截圖模式專用）
+
+    /// 旅行回憶 demo 的照片主題（一個地點一種）。截圖模式用程式畫的手繪粉彩
+    /// 插畫明信片取代漸層色塊：柔和天空漸層＋地面／海面色帶＋一個大的主題
+    /// SF Symbol（深紫描邊＋硬陰影，同 Doodle 貼紙）＋星星點點。不用外部圖片、
+    /// 不畫人臉、不寫字。主角放在中央 900×900 內——地圖貼紙（44pt）與地點卡
+    /// 縮圖都是正方形 scaledToFill，會裁掉左右各 150px。
+    enum DemoPostcard: CaseIterable {
+        case aquarium       // 美麗海水族館
+        case manzamo        // 萬座毛
+        case kokusaiStreet  // 那霸國際通
+        case sensoji        // 淺草寺
+        case uenoZoo        // 上野動物園
+        case sanxiantai     // 三仙台
+        case brownAvenue    // 池上伯朗大道
+        case anpingGrandma  // 台南安平（回阿嬤家）
+    }
+
+    static let demoPostcardSize = CGSize(width: 1200, height: 900)
+
+    /// 1200×900 px、JPEG 0.8。`variant` 是同地點第幾張（0 起；奇數換構圖與配色）。
+    /// 只用 UIGraphicsImageRenderer／UIImage／CGContext（非 MainActor API），
+    /// seedScreenshotDemoData 在哪個 isolation 呼叫都能跑。
+    static func demoPostcardData(_ postcard: DemoPostcard, variant: Int) -> Data? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1          // 以像素計，不跟螢幕 @3x
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: demoPostcardSize, format: format)
+        let image = renderer.image { ctx in
+            PostcardPainter(cg: ctx.cgContext, size: demoPostcardSize)
+                .paint(postcard, alternate: variant % 2 == 1)
+        }
+        return image.jpegData(compressionQuality: 0.8)
+    }
+
+    /// 明信片畫筆：配色取自 DoodleTheme 的 shared 粉彩色＋粉紅主題 ink（深紫）。
+    private struct PostcardPainter {
+        let cg: CGContext
+        let size: CGSize
+
+        // DoodleTheme 粉彩色（sharedRed … sharedGold）＋ pink 主題 neutrals
+        static let ink = hex(0x4A2F5C)
+        static let red = hex(0xF8A5A5)
+        static let orange = hex(0xF5C89C)
+        static let yellow = hex(0xF7E6A0)
+        static let lime = hex(0xC8E6B0)
+        static let green = hex(0xA8D8D0)
+        static let blue = hex(0xB8D4F0)
+        static let purple = hex(0xD4BFED)
+        static let pink = hex(0xF5C4DC)
+        static let gold = hex(0xE8D090)
+        static let paper = hex(0xFFFBF8)
+        static let cream = hex(0xFFF0F5)
+        static let hotPink = hex(0xFF8FD2)
+        static let skyBlue = hex(0xC5EDFF)
+        static let peach = hex(0xFFE8D6)
+        static let mint = hex(0xC8F0E0)
+        static let lilac = hex(0xE8D6F5)
+        static let periwinkle = hex(0xD6E4FF)
+
+        static func hex(_ value: UInt32) -> UIColor {
+            UIColor(
+                red: CGFloat((value >> 16) & 0xFF) / 255,
+                green: CGFloat((value >> 8) & 0xFF) / 255,
+                blue: CGFloat(value & 0xFF) / 255,
+                alpha: 1
+            )
+        }
+
+        var width: CGFloat { size.width }
+        var height: CGFloat { size.height }
+
+        func paint(_ postcard: DemoPostcard, alternate: Bool) {
+            cg.setLineJoin(.round)
+            cg.setLineCap(.round)
+            switch postcard {
+            case .aquarium: alternate ? aquariumB() : aquariumA()
+            case .manzamo: manzamo()
+            case .kokusaiStreet: kokusaiStreet()
+            case .sensoji: alternate ? sensojiB() : sensojiA()
+            case .uenoZoo: uenoZoo()
+            case .sanxiantai: alternate ? sanxiantaiB() : sanxiantaiA()
+            case .brownAvenue: brownAvenue()
+            case .anpingGrandma: anpingGrandma()
+            }
+        }
+
+        // MARK: 各地點構圖
+
+        /// 水族館 A：水中藍漸層、黃沙、橘色大魚往左游、氣泡往上冒。
+        private func aquariumA() {
+            sky(Self.skyBlue, Self.hex(0x8FC6EE))
+            symbol("leaf.fill", at: CGPoint(x: 215, y: 690), size: 230, fill: Self.green, rotation: -18)
+            symbol("leaf.fill", at: CGPoint(x: 1000, y: 700), size: 190, fill: Self.lime, rotation: 14, flipped: true)
+            band(top: 770, amplitude: 14, wavelength: 260, phase: 0.4, fill: Self.yellow)
+            symbol("fish.fill", at: CGPoint(x: 590, y: 430), size: 600, fill: Self.orange, rotation: -6)
+            bubble(CGPoint(x: 830, y: 250), 30)
+            bubble(CGPoint(x: 880, y: 165), 20)
+            bubble(CGPoint(x: 905, y: 100), 13)
+            bubble(CGPoint(x: 330, y: 230), 17)
+            bubble(CGPoint(x: 300, y: 160), 11)
+            star(CGPoint(x: 175, y: 150), 36, fill: Self.yellow, rotation: -12)
+            star(CGPoint(x: 1045, y: 390), 26, fill: Self.pink, rotation: 10)
+            dot(CGPoint(x: 1080, y: 130), 12, fill: Self.paper)
+            dot(CGPoint(x: 120, y: 420), 10, fill: Self.pink)
+        }
+
+        /// 水族館 B：藍綠深水、紫色大魚往右游＋粉紅小魚、粉色沙地、左側氣泡。
+        private func aquariumB() {
+            sky(Self.green, Self.hex(0x7FB2DC))
+            band(top: 790, amplitude: 12, wavelength: 200, phase: 1.3, fill: Self.pink)
+            symbol("leaf.fill", at: CGPoint(x: 1010, y: 690), size: 220, fill: Self.lime, rotation: 16, flipped: true)
+            symbol("fish.fill", at: CGPoint(x: 560, y: 390), size: 560, fill: Self.purple, rotation: 5, flipped: true)
+            symbol("fish.fill", at: CGPoint(x: 760, y: 700), size: 170, fill: Self.red, rotation: -8)
+            symbol("fish.fill", at: CGPoint(x: 290, y: 680), size: 120, fill: Self.yellow, rotation: 6, flipped: true)
+            bubble(CGPoint(x: 250, y: 290), 28)
+            bubble(CGPoint(x: 215, y: 205), 18)
+            bubble(CGPoint(x: 240, y: 135), 12)
+            bubble(CGPoint(x: 880, y: 200), 15)
+            star(CGPoint(x: 1050, y: 140), 34, fill: Self.yellow, rotation: 14)
+            star(CGPoint(x: 140, y: 470), 22, fill: Self.paper, rotation: -8)
+            dot(CGPoint(x: 1090, y: 470), 11, fill: Self.pink)
+        }
+
+        /// 萬座毛：粉桃夕陽天空、黃色大夕陽、右側綠色斷崖、兩層海浪。
+        private func manzamo() {
+            sky(Self.pink, Self.orange)
+            symbol("sun.horizon.fill", at: CGPoint(x: 560, y: 420), size: 560, fill: Self.yellow, rotation: -3)
+            hill(centerX: 1080, baseY: 640, width: 520, height: 230, fill: Self.lime)
+            band(top: 600, amplitude: 12, wavelength: 240, phase: 0, fill: Self.blue)
+            band(top: 735, amplitude: 14, wavelength: 200, phase: 1.1, fill: Self.green)
+            symbol("water.waves", at: CGPoint(x: 330, y: 670), size: 150, fill: Self.paper, rotation: -4)
+            symbol("water.waves", at: CGPoint(x: 830, y: 815), size: 140, fill: Self.paper, rotation: 3)
+            star(CGPoint(x: 185, y: 140), 32, fill: Self.yellow, rotation: -10)
+            star(CGPoint(x: 1010, y: 175), 24, fill: Self.paper, rotation: 12)
+            dot(CGPoint(x: 870, y: 95), 11, fill: Self.paper)
+            dot(CGPoint(x: 110, y: 330), 9, fill: Self.yellow)
+        }
+
+        /// 國際通：粉藍天空、彩旗串、粉紅店面、兩側行道樹、暖色街道。
+        private func kokusaiStreet() {
+            sky(Self.periwinkle, Self.cream)
+            bunting(from: CGPoint(x: -20, y: 70), to: CGPoint(x: 1220, y: 70), sag: 120)
+            band(top: 710, amplitude: 6, wavelength: 300, phase: 0, fill: Self.orange)
+            symbol("tree.fill", fallback: "leaf.fill", at: CGPoint(x: 190, y: 560), size: 280, fill: Self.lime, rotation: -3)
+            symbol("tree.fill", fallback: "leaf.fill", at: CGPoint(x: 1010, y: 570), size: 260, fill: Self.green, rotation: 4)
+            symbol("storefront.fill", at: CGPoint(x: 600, y: 490), size: 540, fill: Self.pink, rotation: -3)
+            star(CGPoint(x: 150, y: 260), 26, fill: Self.yellow, rotation: -10)
+            star(CGPoint(x: 1060, y: 250), 30, fill: Self.hotPink, rotation: 12)
+            dot(CGPoint(x: 330, y: 800), 10, fill: Self.paper)
+            dot(CGPoint(x: 900, y: 820), 12, fill: Self.yellow)
+        }
+
+        /// 淺草寺 A：桃粉天空、紅色大寺、滿天粉紅櫻花點。
+        private func sensojiA() {
+            sky(Self.peach, Self.hex(0xF5D6F0))
+            band(top: 745, amplitude: 8, wavelength: 280, phase: 0.6, fill: Self.lilac)
+            symbol("building.columns.fill", at: CGPoint(x: 600, y: 450), size: 560, fill: Self.red, rotation: -2)
+            for (x, y, r) in [(180.0, 150.0, 30.0), (330, 90, 22), (880, 110, 26), (1040, 210, 32),
+                              (130, 380, 20), (1080, 440, 22), (250, 820, 18), (960, 830, 20)] {
+                blossom(CGPoint(x: x, y: y), r)
+            }
+            dot(CGPoint(x: 470, y: 130), 9, fill: Self.hotPink)
+            dot(CGPoint(x: 760, y: 170), 8, fill: Self.pink)
+            star(CGPoint(x: 700, y: 820), 22, fill: Self.yellow, rotation: 8)
+        }
+
+        /// 淺草寺 B：晴朗藍天、金色寺偏右下、左上一枝櫻花樹枝、花瓣飄落。
+        private func sensojiB() {
+            sky(Self.periwinkle, Self.cream)
+            band(top: 760, amplitude: 10, wavelength: 220, phase: 2.0, fill: Self.pink)
+            symbol("building.columns.fill", at: CGPoint(x: 660, y: 500), size: 480, fill: Self.gold, rotation: 3)
+            branch(from: CGPoint(x: -30, y: 110), control: CGPoint(x: 260, y: 300), to: CGPoint(x: 520, y: 150))
+            for (x, y, r) in [(90.0, 150.0, 30.0), (210, 220, 34), (340, 230, 28), (450, 170, 30),
+                              (300, 150, 20), (520, 160, 20)] {
+                blossom(CGPoint(x: x, y: y), r)
+            }
+            for (x, y) in [(260.0, 440.0), (380, 560), (200, 640), (980, 250), (1060, 420)] {
+                dot(CGPoint(x: x, y: y), 10, fill: Self.hotPink)
+            }
+            star(CGPoint(x: 1040, y: 130), 34, fill: Self.yellow, rotation: -12)
+        }
+
+        /// 上野動物園：薄荷天空、綠丘、橘色大腳印、白兔、小鳥、腳印步道。
+        private func uenoZoo() {
+            sky(Self.mint, Self.hex(0xE8F5D4))
+            hill(centerX: 280, baseY: 830, width: 820, height: 170, fill: Self.green)
+            hill(centerX: 960, baseY: 850, width: 760, height: 140, fill: Self.lime)
+            band(top: 800, amplitude: 8, wavelength: 260, phase: 0.2, fill: Self.lime)
+            symbol("pawprint.fill", at: CGPoint(x: 560, y: 400), size: 480, fill: Self.orange, rotation: -12)
+            symbol("hare.fill", at: CGPoint(x: 930, y: 630), size: 240, fill: Self.paper, rotation: 4)
+            symbol("bird.fill", at: CGPoint(x: 950, y: 180), size: 120, fill: Self.blue, rotation: -8)
+            symbol("pawprint.fill", at: CGPoint(x: 190, y: 700), size: 70, fill: Self.gold, rotation: 20)
+            symbol("pawprint.fill", at: CGPoint(x: 280, y: 610), size: 70, fill: Self.gold, rotation: 10)
+            star(CGPoint(x: 170, y: 160), 32, fill: Self.yellow, rotation: 10)
+            star(CGPoint(x: 1070, y: 380), 22, fill: Self.pink, rotation: -6)
+            dot(CGPoint(x: 400, y: 120), 10, fill: Self.pink)
+        }
+
+        /// 三仙台 A：紫粉日出天空、黃色大日出、藍色海面、橘紅八拱橋。
+        private func sanxiantaiA() {
+            sky(Self.purple, Self.orange)
+            symbol("sunrise.fill", at: CGPoint(x: 600, y: 380), size: 520, fill: Self.yellow, rotation: 2)
+            band(top: 590, amplitude: 12, wavelength: 230, phase: 0.8, fill: Self.blue)
+            archBridge(fromX: 110, toX: 1090, baseY: 790, arches: 5, archHeight: 80, color: Self.red)
+            band(top: 800, amplitude: 10, wavelength: 180, phase: 0.2, fill: Self.green)
+            star(CGPoint(x: 160, y: 130), 30, fill: Self.paper, rotation: -10)
+            star(CGPoint(x: 1050, y: 170), 26, fill: Self.yellow, rotation: 12)
+            dot(CGPoint(x: 330, y: 80), 9, fill: Self.paper)
+            dot(CGPoint(x: 920, y: 90), 10, fill: Self.pink)
+        }
+
+        /// 三仙台 B：白天藍天、右上大太陽、白雲、綠色小島、跨海大拱橋在中央。
+        private func sanxiantaiB() {
+            sky(Self.blue, Self.skyBlue)
+            symbol("sun.max.fill", at: CGPoint(x: 800, y: 220), size: 340, fill: Self.yellow, rotation: 8)
+            symbol("cloud.fill", at: CGPoint(x: 330, y: 190), size: 230, fill: Self.paper, rotation: -3)
+            hill(centerX: 1010, baseY: 560, width: 420, height: 190, fill: Self.lime)
+            band(top: 540, amplitude: 10, wavelength: 260, phase: 1.7, fill: Self.green)
+            archBridge(fromX: 170, toX: 1010, baseY: 690, arches: 3, archHeight: 150, color: Self.orange)
+            symbol("water.waves", at: CGPoint(x: 330, y: 800), size: 150, fill: Self.paper, rotation: -3)
+            symbol("water.waves", at: CGPoint(x: 870, y: 810), size: 130, fill: Self.paper, rotation: 4)
+            star(CGPoint(x: 150, y: 420), 24, fill: Self.pink, rotation: 10)
+            dot(CGPoint(x: 1090, y: 100), 11, fill: Self.paper)
+        }
+
+        /// 伯朗大道：藍天白雲、遠山、綠色稻田、筆直小路、粉紅腳踏車、一棵樹。
+        private func brownAvenue() {
+            sky(Self.blue, Self.hex(0xE6F3FF))
+            symbol("cloud.fill", at: CGPoint(x: 880, y: 160), size: 220, fill: Self.paper, rotation: 4)
+            hill(centerX: 260, baseY: 540, width: 700, height: 150, fill: Self.purple)
+            hill(centerX: 900, baseY: 540, width: 820, height: 120, fill: Self.lilac)
+            band(top: 530, amplitude: 4, wavelength: 400, phase: 0, fill: Self.lime)
+            fieldRows(horizon: 535)
+            road(horizon: 535, topWidth: 30, bottomWidth: 440, fill: Self.yellow)
+            symbol("tree.fill", fallback: "leaf.fill", at: CGPoint(x: 220, y: 430), size: 270, fill: Self.green, rotation: -2)
+            symbol("bicycle", at: CGPoint(x: 610, y: 660), size: 500, fill: Self.pink, rotation: -4)
+            symbol("leaf.fill", at: CGPoint(x: 1010, y: 690), size: 90, fill: Self.green, rotation: 30)
+            star(CGPoint(x: 160, y: 120), 28, fill: Self.yellow, rotation: -8)
+            star(CGPoint(x: 1060, y: 360), 22, fill: Self.pink, rotation: 12)
+            dot(CGPoint(x: 560, y: 90), 10, fill: Self.paper)
+        }
+
+        /// 回阿嬤家（安平）：暖桃天空、紅磚牆地面、奶油色大房子、愛心、榕樹。
+        private func anpingGrandma() {
+            sky(Self.peach, Self.hex(0xFFD9E4))
+            symbol("tree.fill", fallback: "leaf.fill", at: CGPoint(x: 1010, y: 520), size: 300, fill: Self.lime, rotation: 3)
+            band(top: 700, amplitude: 5, wavelength: 360, phase: 0.3, fill: Self.red)
+            bricks(top: 712)
+            symbol("house.fill", at: CGPoint(x: 580, y: 430), size: 540, fill: Self.yellow, rotation: -3)
+            symbol("heart.fill", at: CGPoint(x: 830, y: 200), size: 150, fill: Self.hotPink, rotation: 12)
+            symbol("heart.fill", at: CGPoint(x: 330, y: 170), size: 80, fill: Self.pink, rotation: -10)
+            star(CGPoint(x: 160, y: 300), 30, fill: Self.yellow, rotation: -12)
+            star(CGPoint(x: 1070, y: 130), 24, fill: Self.paper, rotation: 8)
+            dot(CGPoint(x: 540, y: 110), 10, fill: Self.paper)
+            dot(CGPoint(x: 150, y: 560), 9, fill: Self.pink)
+        }
+
+        // MARK: 筆觸
+
+        private var inkWidth: CGFloat { 9 }
+
+        /// 整張天空（或水中）上下漸層。
+        private func sky(_ top: UIColor, _ bottom: UIColor) {
+            guard let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [top.cgColor, bottom.cgColor] as CFArray,
+                locations: [0, 1]
+            ) else { return }
+            cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: height), options: [])
+        }
+
+        /// 從 `top` 到底部的色帶；上緣是正弦波，只描上緣的 ink 線。
+        private func band(top: CGFloat, amplitude: CGFloat, wavelength: CGFloat, phase: CGFloat, fill: UIColor) {
+            func edgeY(_ x: CGFloat) -> CGFloat { top + amplitude * sin(phase + x / wavelength * 2 * .pi) }
+            let edge = CGMutablePath()
+            var x: CGFloat = -20
+            edge.move(to: CGPoint(x: x, y: edgeY(x)))
+            while x <= width + 20 {
+                x += 10
+                edge.addLine(to: CGPoint(x: x, y: edgeY(x)))
+            }
+            let area = CGMutablePath()
+            area.addPath(edge)
+            area.addLine(to: CGPoint(x: width + 20, y: height + 20))
+            area.addLine(to: CGPoint(x: -20, y: height + 20))
+            area.closeSubpath()
+            cg.addPath(area)
+            cg.setFillColor(fill.cgColor)
+            cg.fillPath()
+            cg.addPath(edge)
+            cg.setStrokeColor(Self.ink.cgColor)
+            cg.setLineWidth(inkWidth)
+            cg.strokePath()
+        }
+
+        /// 圓頂小丘（二次曲線），填色＋ink 描邊。
+        private func hill(centerX: CGFloat, baseY: CGFloat, width w: CGFloat, height h: CGFloat, fill: UIColor) {
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: centerX - w / 2, y: baseY + 40))
+            path.addLine(to: CGPoint(x: centerX - w / 2, y: baseY))
+            path.addQuadCurve(to: CGPoint(x: centerX + w / 2, y: baseY), control: CGPoint(x: centerX, y: baseY - 2 * h))
+            path.addLine(to: CGPoint(x: centerX + w / 2, y: baseY + 40))
+            path.closeSubpath()
+            fillAndStroke(path, fill: fill)
+        }
+
+        private func fillAndStroke(_ path: CGPath, fill: UIColor, lineWidth: CGFloat? = nil) {
+            cg.addPath(path)
+            cg.setFillColor(fill.cgColor)
+            cg.setStrokeColor(Self.ink.cgColor)
+            cg.setLineWidth(lineWidth ?? inkWidth)
+            cg.drawPath(using: .fillStroke)
+        }
+
+        /// SF Symbol 貼紙：ink 硬陰影 → 一圈 ink 描邊 → 填色本體。`size` 是長邊像素。
+        private func symbol(
+            _ name: String,
+            fallback: String? = nil,
+            at center: CGPoint,
+            size: CGFloat,
+            fill: UIColor,
+            rotation: CGFloat = 0,
+            flipped: Bool = false
+        ) {
+            let config = UIImage.SymbolConfiguration(pointSize: size * 0.7, weight: .bold)
+            guard let base = UIImage(systemName: name, withConfiguration: config)
+                ?? fallback.flatMap({ UIImage(systemName: $0, withConfiguration: config) }),
+                  base.size.width > 0, base.size.height > 0 else { return }
+            let aspect = base.size.width / base.size.height
+            let drawSize = aspect >= 1
+                ? CGSize(width: size, height: size / aspect)
+                : CGSize(width: size * aspect, height: size)
+            let rect = CGRect(x: -drawSize.width / 2, y: -drawSize.height / 2,
+                              width: drawSize.width, height: drawSize.height)
+            let inkImage = base.withTintColor(Self.ink, renderingMode: .alwaysOriginal)
+            let fillImage = base.withTintColor(fill, renderingMode: .alwaysOriginal)
+            let outline = max(5, size * 0.022)
+            let shadow = CGSize(width: max(5, size * 0.026), height: max(7, size * 0.036))
+
+            func stamp(_ image: UIImage, offset: CGSize) {
+                cg.saveGState()
+                cg.translateBy(x: center.x + offset.width, y: center.y + offset.height)
+                cg.rotate(by: rotation * .pi / 180)
+                if flipped { cg.scaleBy(x: -1, y: 1) }
+                image.draw(in: rect)
+                cg.restoreGState()
+            }
+
+            stamp(inkImage, offset: shadow)
+            for i in 0..<16 {
+                let angle = CGFloat(i) / 16 * 2 * .pi
+                stamp(inkImage, offset: CGSize(width: cos(angle) * outline, height: sin(angle) * outline))
+            }
+            stamp(fillImage, offset: .zero)
+        }
+
+        private func starPath(center: CGPoint, radius: CGFloat, rotation: CGFloat) -> CGPath {
+            let path = CGMutablePath()
+            for i in 0..<10 {
+                let r = i.isMultiple(of: 2) ? radius : radius * 0.48
+                let angle = (CGFloat(i) * 36 - 90 + rotation) * .pi / 180
+                let point = CGPoint(x: center.x + cos(angle) * r, y: center.y + sin(angle) * r)
+                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            path.closeSubpath()
+            return path
+        }
+
+        private func star(_ center: CGPoint, _ radius: CGFloat, fill: UIColor, rotation: CGFloat) {
+            fillAndStroke(starPath(center: center, radius: radius, rotation: rotation), fill: fill, lineWidth: 6)
+        }
+
+        private func dot(_ center: CGPoint, _ radius: CGFloat, fill: UIColor) {
+            let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+            fillAndStroke(CGPath(ellipseIn: rect, transform: nil), fill: fill, lineWidth: 5)
+        }
+
+        /// 氣泡：半透明白＋ink 圈＋左上小亮點。
+        private func bubble(_ center: CGPoint, _ radius: CGFloat) {
+            dot(center, radius, fill: Self.paper.withAlphaComponent(0.55))
+            let shine = CGRect(x: center.x - radius * 0.5, y: center.y - radius * 0.55,
+                               width: radius * 0.4, height: radius * 0.4)
+            cg.setFillColor(UIColor.white.cgColor)
+            cg.fillEllipse(in: shine)
+        }
+
+        /// 櫻花：五片粉紅花瓣＋黃色花心。
+        private func blossom(_ center: CGPoint, _ radius: CGFloat) {
+            let petal = radius * 0.5
+            for i in 0..<5 {
+                let angle = (CGFloat(i) * 72 - 90) * .pi / 180
+                let c = CGPoint(x: center.x + cos(angle) * radius * 0.55, y: center.y + sin(angle) * radius * 0.55)
+                let rect = CGRect(x: c.x - petal, y: c.y - petal, width: petal * 2, height: petal * 2)
+                fillAndStroke(CGPath(ellipseIn: rect, transform: nil),
+                              fill: i.isMultiple(of: 2) ? Self.pink : Self.hotPink, lineWidth: 4)
+            }
+            let core = radius * 0.28
+            fillAndStroke(
+                CGPath(ellipseIn: CGRect(x: center.x - core, y: center.y - core, width: core * 2, height: core * 2),
+                       transform: nil),
+                fill: Self.yellow, lineWidth: 4
+            )
+        }
+
+        /// 櫻花樹枝：粗 ink 曲線。
+        private func branch(from start: CGPoint, control: CGPoint, to end: CGPoint) {
+            let path = CGMutablePath()
+            path.move(to: start)
+            path.addQuadCurve(to: end, control: control)
+            cg.addPath(path)
+            cg.setStrokeColor(Self.ink.cgColor)
+            cg.setLineWidth(16)
+            cg.strokePath()
+        }
+
+        /// 彩旗串：下垂的線＋交錯粉彩三角旗。
+        private func bunting(from start: CGPoint, to end: CGPoint, sag: CGFloat) {
+            let control = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 + sag * 2)
+            func point(_ t: CGFloat) -> CGPoint {
+                let u = 1 - t
+                return CGPoint(
+                    x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
+                    y: u * u * start.y + 2 * u * t * control.y + t * t * end.y
+                )
+            }
+            let line = CGMutablePath()
+            line.move(to: start)
+            line.addQuadCurve(to: end, control: control)
+            cg.addPath(line)
+            cg.setStrokeColor(Self.ink.cgColor)
+            cg.setLineWidth(6)
+            cg.strokePath()
+            let colors = [Self.pink, Self.yellow, Self.blue, Self.lime, Self.purple, Self.orange]
+            let count = 11
+            for i in 1..<count {
+                let t = CGFloat(i) / CGFloat(count)
+                let left = point(t - 0.03)
+                let right = point(t + 0.03)
+                let tip = CGPoint(x: (left.x + right.x) / 2, y: max(left.y, right.y) + 62)
+                let flag = CGMutablePath()
+                flag.move(to: left)
+                flag.addLine(to: right)
+                flag.addLine(to: tip)
+                flag.closeSubpath()
+                fillAndStroke(flag, fill: colors[i % colors.count], lineWidth: 5)
+            }
+        }
+
+        /// 拱橋：粗 ink 底線＋彩色拱帶（三仙台八拱橋的簡化版）。
+        private func archBridge(fromX: CGFloat, toX: CGFloat, baseY: CGFloat, arches: Int, archHeight: CGFloat, color: UIColor) {
+            let path = CGMutablePath()
+            let span = (toX - fromX) / CGFloat(arches)
+            path.move(to: CGPoint(x: fromX, y: baseY))
+            for i in 0..<arches {
+                let x0 = fromX + CGFloat(i) * span
+                path.addQuadCurve(
+                    to: CGPoint(x: x0 + span, y: baseY),
+                    control: CGPoint(x: x0 + span / 2, y: baseY - archHeight * 2)
+                )
+            }
+            cg.addPath(path)
+            cg.setStrokeColor(Self.ink.cgColor)
+            cg.setLineWidth(40)
+            cg.strokePath()
+            cg.addPath(path)
+            cg.setStrokeColor(color.cgColor)
+            cg.setLineWidth(24)
+            cg.strokePath()
+        }
+
+        /// 稻田田埂：從地平線往下放射的淡 ink 線。
+        private func fieldRows(horizon: CGFloat) {
+            cg.setStrokeColor(Self.ink.withAlphaComponent(0.28).cgColor)
+            cg.setLineWidth(5)
+            let vanishing = CGPoint(x: width / 2, y: horizon - 40)
+            for i in -7...7 where i != 0 {
+                let bottomX = width / 2 + CGFloat(i) * 190
+                let t: CGFloat = 0.12
+                cg.move(to: CGPoint(x: vanishing.x + (bottomX - vanishing.x) * t,
+                                    y: vanishing.y + (height - vanishing.y) * t))
+                cg.addLine(to: CGPoint(x: bottomX, y: height))
+            }
+            cg.strokePath()
+        }
+
+        /// 往地平線收窄的小路（梯形），填色＋ink 描邊。
+        private func road(horizon: CGFloat, topWidth: CGFloat, bottomWidth: CGFloat, fill: UIColor) {
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: width / 2 - topWidth / 2, y: horizon))
+            path.addLine(to: CGPoint(x: width / 2 + topWidth / 2, y: horizon))
+            path.addLine(to: CGPoint(x: width / 2 + bottomWidth / 2, y: height + 10))
+            path.addLine(to: CGPoint(x: width / 2 - bottomWidth / 2, y: height + 10))
+            path.closeSubpath()
+            fillAndStroke(path, fill: fill, lineWidth: 7)
+        }
+
+        /// 紅磚牆紋：交錯的淡 ink 磚縫。
+        private func bricks(top: CGFloat) {
+            cg.setStrokeColor(Self.ink.withAlphaComponent(0.3).cgColor)
+            cg.setLineWidth(4)
+            let rowHeight: CGFloat = 48
+            var row = 0
+            var y = top + rowHeight
+            while y < height + rowHeight {
+                cg.move(to: CGPoint(x: 0, y: y))
+                cg.addLine(to: CGPoint(x: width, y: y))
+                var x: CGFloat = row.isMultiple(of: 2) ? 0 : 60
+                while x < width {
+                    cg.move(to: CGPoint(x: x, y: y - rowHeight))
+                    cg.addLine(to: CGPoint(x: x, y: y))
+                    x += 120
+                }
+                y += rowHeight
+                row += 1
+            }
+            cg.strokePath()
         }
     }
 
