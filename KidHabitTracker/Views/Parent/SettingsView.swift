@@ -1225,7 +1225,8 @@ struct SettingsView: View {
         } else {
             subtitle = [TravelShareUIText.roleText(status.role),
                         TravelShareUIText.participantCountText(status.participantCount),
-                        TravelShareUIText.lastSyncText(status.lastSyncAt)].joined(separator: "・")
+                        TravelShareUIText.lastSyncText(status.lastSyncAt)]
+                .joined(separator: String(localized: "・"))   // en 是 " · "
         }
         return Button {
             if needsIntro {

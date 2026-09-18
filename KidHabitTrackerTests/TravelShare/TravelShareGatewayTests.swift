@@ -178,4 +178,59 @@ final class TravelShareGatewayTests: XCTestCase {
         XCTAssertNotNil(records[0]["coverPhotoId"], "可選欄位也要有值")
         XCTAssertNotNil(records[2].encryptedValues["takenAt"])
     }
+
+    // MARK: canUseCloudKit 真值表（1.16 審查修正）
+    //
+    // computed property 版在測試進程裡一定回 false（isRunningUnitTests 恆真），
+    // 所以驗的是同名的純函式。重點是「截圖模式一律 false，且不依賴 iCloud 登入
+    // 狀態」——舊排序把 -screenshotMode 放在 guard 之後，沒登入 iCloud 的模擬器
+    // 根本走不到那一行。
+
+    /// 全綠（真機、已登入、容器 provision、非測試）= 唯一回 true 的組合。
+    private func canUse(
+        screenshot: Bool = false, syncEnabled: Bool = true, signedIn: Bool = true,
+        provisioned: Bool = true, unitTests: Bool = false,
+        simulator: Bool = false, force: Bool = false
+    ) -> Bool {
+        TravelShareEnvironment.canUseCloudKit(
+            isScreenshotMode: screenshot, isICloudSyncEnabled: syncEnabled, isICloudSignedIn: signedIn,
+            isContainerProvisioned: provisioned, isRunningUnitTests: unitTests,
+            isSimulator: simulator, forcesCloudKitOnSimulator: force
+        )
+    }
+
+    func testCanUseCloudKitAllGreenOnDevice() {
+        XCTAssertTrue(canUse())
+    }
+
+    func testScreenshotModeBlocksEvenWhenEverythingElseIsGreen() {
+        // 這一條就是舊排序驗不到的：已登入 iCloud 的真機跑截圖模式也必須零 CloudKit。
+        XCTAssertFalse(canUse(screenshot: true))
+        XCTAssertFalse(canUse(screenshot: true, simulator: true, force: true))
+    }
+
+    func testScreenshotModeBlocksIndependentlyOfICloudSignIn() {
+        // 沒登入時也回 false，但那是 guard 的功勞；兩種登入狀態都 false 才代表
+        // 截圖模式這道守門本身有效。
+        XCTAssertFalse(canUse(screenshot: true, signedIn: false))
+        XCTAssertFalse(canUse(screenshot: true, signedIn: true))
+    }
+
+    func testEachGuardConditionBlocksOnItsOwn() {
+        XCTAssertFalse(canUse(syncEnabled: false), "主開關關 → 不碰雲端")
+        XCTAssertFalse(canUse(signedIn: false), "沒登入 iCloud → 不碰雲端")
+        XCTAssertFalse(canUse(provisioned: false), "容器沒 provision → 不建 gateway")
+        XCTAssertFalse(canUse(unitTests: true), "單元測試 → 不碰雲端")
+    }
+
+    func testSimulatorNeedsForceFlag() {
+        XCTAssertFalse(canUse(simulator: true), "模擬器預設不碰真 CloudKit")
+        XCTAssertTrue(canUse(simulator: true, force: true), "-forceCloudKitOnSimulator 才放行")
+    }
+
+    func testForceFlagDoesNotBypassTheOtherGates() {
+        XCTAssertFalse(canUse(signedIn: false, simulator: true, force: true))
+        XCTAssertFalse(canUse(provisioned: false, simulator: true, force: true))
+        XCTAssertFalse(canUse(unitTests: true, simulator: true, force: true))
+    }
 }

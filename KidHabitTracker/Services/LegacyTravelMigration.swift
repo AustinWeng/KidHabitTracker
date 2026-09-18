@@ -209,8 +209,14 @@ enum LegacyTravelMigration {
 
     // MARK: ① 偵測（sqlite 只跑 SELECT，不開容器）
 
-    /// 主 store 檔存在且三張旅行表任一張有列。表不存在（1.14 以前建的 store 直升
-    /// 1.16）、檔不存在（全新安裝）、sqlite 開不起來（本次啟動不搬、下次再試）都回 false。
+    /// 主 store 檔存在且三張旅行表任一張有列。回 false 的四種情形：
+    /// ① 表在但 0 列——**全新安裝與搬遷完成後的常態**。Core Data 用同一份 managed
+    ///    object model 開每一個 store，主 store 檔照樣會建出 ZTRAVELTRIP／ZTRAVELPLACE
+    ///    ／ZTRAVELPHOTO 三張空表（1.16 乾淨安裝實測），所以「沒有殘留」走的是這條，
+    ///    每次啟動仍會開一條 sqlite 連線＋三次 SELECT（極低成本，但不是不開檔）。
+    /// ② 表不存在——1.14 以前建的 store 直升 1.16 的**第一次**啟動，此時 Core Data 還
+    ///    沒開過這個檔；開過之後就變成 ①。
+    /// ③ 檔不存在。④ sqlite 開不起來（本次啟動不搬、下次再試）。
     ///
     /// 連線用 READWRITE（不帶 CREATE）但只跑 SELECT：Core Data 的 store 是 WAL 模式，
     /// -wal／-shm 不在時（乾淨關閉後常見）READONLY 連線在第一句查詢就會回

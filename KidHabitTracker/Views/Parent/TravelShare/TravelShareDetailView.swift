@@ -233,7 +233,9 @@ struct TravelShareDetailView: View {
             icon: participant.isOwner ? "crown.fill" : "person.fill",
             iconFill: participant.isOwner ? theme.gold : theme.green.opacity(0.6),
             title: TravelShareUIText.participantName(participant),
-            subtitle: "\(TravelShareUIText.acceptanceText(participant.acceptanceStatus))・\(TravelShareUIText.permissionText(participant.permission))"
+            // 分隔符走既有的 "%@・%@" key（en 譯成 " · "），不要硬串「・」——
+            // 同畫面的「待上傳 N・待下載 M」在 en 就是 " · "。
+            subtitle: String(localized: "\(TravelShareUIText.acceptanceText(participant.acceptanceStatus))・\(TravelShareUIText.permissionText(participant.permission))")
         ) {
             HStack(spacing: 6) {
                 if participant.isOwner {

@@ -135,18 +135,49 @@ enum TravelShareEnvironment {
         #endif
     }
 
-    /// 真 CKContainer 可不可以建：主開關「啟用 iCloud 同步」開、已登入 iCloud、
-    /// 容器已 provision、不是單元測試、不是模擬器（模擬器只在
-    /// `-forceCloudKitOnSimulator` 時放行，與主 store 的旗標一致）。
+    /// 真 CKContainer 可不可以建：截圖模式一律不碰雲端（排最前面，與 iCloud 登入狀態
+    /// 無關）；其餘看主開關「啟用 iCloud 同步」開、已登入 iCloud、容器已 provision、
+    /// 不是單元測試、不是模擬器（模擬器只在 `-forceCloudKitOnSimulator` 時放行，
+    /// 與主 store 的旗標一致）。
     static var canUseCloudKit: Bool {
-        guard TravelShareSettings.isICloudSyncEnabled, CloudKitSyncService.isICloudSignedIn,
-              isContainerProvisioned, !isRunningUnitTests else { return false }
-        if ProcessInfo.processInfo.arguments.contains("-screenshotMode") { return false }
         #if targetEnvironment(simulator)
-        return ProcessInfo.processInfo.arguments.contains("-forceCloudKitOnSimulator")
+        let isSimulator = true
         #else
-        return true
+        let isSimulator = false
         #endif
+        let arguments = ProcessInfo.processInfo.arguments
+        return canUseCloudKit(
+            isScreenshotMode: arguments.contains("-screenshotMode"),
+            isICloudSyncEnabled: TravelShareSettings.isICloudSyncEnabled,
+            isICloudSignedIn: CloudKitSyncService.isICloudSignedIn,
+            isContainerProvisioned: isContainerProvisioned,
+            isRunningUnitTests: isRunningUnitTests,
+            isSimulator: isSimulator,
+            forcesCloudKitOnSimulator: arguments.contains("-forceCloudKitOnSimulator")
+        )
+    }
+
+    /// 上面那顆的純函式版本，也是單元測試唯一驗得到的入口（測試進程裡
+    /// `isRunningUnitTests` 恆真，computed property 一定回 false）。
+    ///
+    /// 1.16 審查修正：`-screenshotMode` 原本排在 guard 之後，而
+    /// `CloudKitSyncService.isICloudSignedIn` 是 `ubiquityIdentityToken != nil`——
+    /// 沒登入 iCloud 的模擬器一律 false，函式在第一個 guard 就回 false，
+    /// 截圖模式那一行**永遠走不到**。結果雖然對（截圖模式零 CloudKit），
+    /// 卻無法歸因到這道守門。現在截圖模式最優先、且與其他條件解耦，
+    /// 真值表由 TravelShareGatewayTests 覆蓋。
+    static func canUseCloudKit(
+        isScreenshotMode: Bool,
+        isICloudSyncEnabled: Bool,
+        isICloudSignedIn: Bool,
+        isContainerProvisioned: Bool,
+        isRunningUnitTests: Bool,
+        isSimulator: Bool,
+        forcesCloudKitOnSimulator: Bool
+    ) -> Bool {
+        if isScreenshotMode { return false }
+        guard isICloudSyncEnabled, isICloudSignedIn, isContainerProvisioned, !isRunningUnitTests else { return false }
+        return isSimulator ? forcesCloudKitOnSimulator : true
     }
 }
 

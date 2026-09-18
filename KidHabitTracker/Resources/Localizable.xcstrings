@@ -374,7 +374,7 @@
       }
     },
     "%@・%@": {
-      "comment": "旅行回憶：旅程詳情地點列副標（地區・月日）＋地點卡副標（旅行標題・章日期）；兩個 %@ 依序",
+      "comment": "旅行回憶：旅程詳情地點列副標（地區・月日）＋地點卡副標（旅行標題・章日期）；兩個 %@ 依序；1.16 起旅行共享詳情頁參與者列副標（接受狀態・權限）也用這個 key",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2090,7 +2090,7 @@
       }
     },
     "・": {
-      "comment": "旅行回憶：地圖頁合計卡兩組數字間的分隔符 Text；en 用空格＋middle dot",
+      "comment": "旅行回憶：地圖頁合計卡兩組數字間的分隔符 Text；en 用空格＋middle dot；設定頁「共享狀態」列三段副標的 joined separator 也用它",
       "extractionState": "manual",
       "localizations": {
         "en": {

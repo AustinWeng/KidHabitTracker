@@ -67,6 +67,12 @@
 
 owner 選舉（同時首開只留一個 zone）／participant 自動接受／照片分批補抓中途殺 App 續傳／同時編輯不同欄位／刪除永遠贏＋封面重算／encryptedValues 在 Console 不可讀／owner 刪除所有資料／配額不足文案／owner 消失接手／換家庭代碼／開關／行動網路政策／版本閘門／TestFlight＋Production 重跑核心項／300 張效能與記憶體。
 
+**加一項：`-screenshotMode` 在已登入 iCloud 的裝置上零 CloudKit 流量。**（1.16 審查補）
+`TravelShareEnvironment.canUseCloudKit` 的真值表已由單元測試覆蓋（截圖模式最優先、與登入狀態解耦），
+但「整個 app 跑起來、已登入 iCloud、帶 `-screenshotMode`，travel 容器一行流量都沒有」只有實機驗得到——
+模擬器沒登入 iCloud（`ubiquityIdentityToken == nil`），觀察到的零流量無法歸因到這道守門。
+做法：實機 Debug build 加啟動參數 `-screenshotMode`，Console 過濾 `KidHabitTracker.travel` 與 `cloudd`，應為 0 行。
+
 ### 1.15 → 1.16 升級腳本（PR3 上 TestFlight 前必跑；PR1 的模擬器驗證只覆蓋主 store `.none`）
 
 1. **鏡射 store 升級**：Austin 的實機（1.15 build、有旅行資料、同 Apple ID）**覆蓋安裝** 1.16 build → 正常啟動；設定頁「同步診斷卡」的本機儲存狀態為已啟用、**沒有「錯誤詳情」**（cloudKitInitErrorKey／localStoreInitErrorKey 都空）；家庭／小孩／任務／日記完好；旅行頁為空（PR1 不搬遷，搬遷 PR 之後應看到舊旅行）。真機主 store 是 NSPersistentCloudKitContainer `.automatic` 建的（persistent history＋CloudKit metadata 表、CD_TravelTrip／Place／Photo 已鏡射到私有庫），1.16 以 `.automatic` 開同一 store 但 configuration 少 3 個 entity、容器內混一個 `.none` 的 Travel store——PR1 只在 iPhone 17 模擬器以 `-forceCloudKitOnSimulator`（`.automatic`、無 iCloud 帳號）覆蓋安裝驗過容器初始化＋就地遷移正常（狀態「CloudKit 已啟用 (.automatic)」、無 init error、4／8／11 筆舊列保留、Travel.store 建立）；帳號存在時的鏡射行為零證據，只能實機驗。
