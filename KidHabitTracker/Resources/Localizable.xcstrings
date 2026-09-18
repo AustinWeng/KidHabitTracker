@@ -727,6 +727,30 @@
         }
       }
     },
+    "%lld 位": {
+      "comment": "旅行共享：詳情頁「參與者」行的值（標籤在左側）；%lld=人數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld人"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 位"
+          }
+        }
+      }
+    },
     "%lld 個任務等待審核": {
       "comment": "待審核 banner 標題；%lld=待審核任務數",
       "extractionState": "manual",
@@ -1509,6 +1533,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "PIN 碼錯誤，請重試（剩餘嘗試：%lld）"
+          }
+        }
+      }
+    },
+    "TravelShare-%@（建立者的 iCloud）": {
+      "comment": "旅行共享：診斷卡共享區域 participant；%@=家庭代碼",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TravelShare-%@ (creator's iCloud)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TravelShare-%@（作成者のiCloud）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TravelShare-%@（建立者的 iCloud）"
+          }
+        }
+      }
+    },
+    "TravelShare-%@（我的 iCloud）": {
+      "comment": "旅行共享：診斷卡共享區域 owner；%@=家庭代碼",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TravelShare-%@ (my iCloud)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TravelShare-%@（自分のiCloud）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TravelShare-%@（我的 iCloud）"
           }
         }
       }
@@ -2305,6 +2377,30 @@
         }
       }
     },
+    "之後可以在「設定 → iCloud 同步」隨時開關。": {
+      "comment": "旅行共享：首次啟用說明卡第三句",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can turn this on or off anytime in Settings → iCloud Sync."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あとから「設定 → iCloud同期」でいつでもオン／オフできます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "之後可以在「設定 → iCloud 同步」隨時開關。"
+          }
+        }
+      }
+    },
     "也可以用雙指縮放、拖曳移動": {
       "comment": "裁切 sheet 的操作提示小字",
       "extractionState": "manual",
@@ -3001,6 +3097,30 @@
         }
       }
     },
+    "你的 iCloud 空間不足": {
+      "comment": "旅行共享：錯誤標題——自己是 owner、配額不足",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your iCloud storage is full"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたのiCloudの空き容量が不足しています"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 iCloud 空間不足"
+          }
+        }
+      }
+    },
     "你的名字（選填）": {
       "comment": "onboarding 家長名 TextField placeholder＋join 流程欄位標題",
       "extractionState": "manual",
@@ -3139,6 +3259,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "使用條款"
+          }
+        }
+      }
+    },
+    "使用行動網路下載照片": {
+      "comment": "旅行共享：設定頁開關標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download Photos over Cellular"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モバイルデータで写真をダウンロード"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用行動網路下載照片"
           }
         }
       }
@@ -3570,6 +3714,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "儲存資料時發生錯誤，請重試。"
+          }
+        }
+      }
+    },
+    "先不要": {
+      "comment": "旅行共享：首次啟用說明卡次按鈕（關掉開關）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今はしない"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先不要"
           }
         }
       }
@@ -4176,6 +4344,78 @@
           "stringUnit": {
             "state": "translated",
             "value": "共 %lld 篇"
+          }
+        }
+      }
+    },
+    "共享區域不存在": {
+      "comment": "旅行共享：錯誤標題——zone 不見了",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared area not found"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有エリアが見つかりません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享區域不存在"
+          }
+        }
+      }
+    },
+    "共享區域：%@": {
+      "comment": "旅行共享：診斷卡；%@=zone 描述",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared zone: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有領域：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享區域：%@"
+          }
+        }
+      }
+    },
+    "共享狀態": {
+      "comment": "旅行共享：設定頁列標題／詳情頁狀態區標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing Status"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有の状態"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享狀態"
           }
         }
       }
@@ -5804,6 +6044,100 @@
         }
       }
     },
+    "參與者": {
+      "comment": "旅行共享：詳情頁參與者區標題／狀態卡行標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Participants"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参加者"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "參與者"
+          }
+        }
+      }
+    },
+    "參與者 %lld 位": {
+      "comment": "旅行共享：設定頁「共享狀態」列與詳情頁；%lld=人數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg participant"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg participants"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参加者 %lld 人"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "參與者 %lld 位"
+          }
+        }
+      }
+    },
+    "參與者：%lld 位": {
+      "comment": "旅行共享：診斷卡；%lld=人數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Participants: %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参加者：%lld人"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "參與者：%lld 位"
+          }
+        }
+      }
+    },
     "取消": {
       "comment": "通用取消按鈕（alert/confirmationDialog/toolbar，全批多處）",
       "extractionState": "manual",
@@ -5852,6 +6186,30 @@
         }
       }
     },
+    "另一位家長": {
+      "comment": "旅行共享：參與者列：一般參與者（非自己）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The other parent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一人の保護者"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一位家長"
+          }
+        }
+      }
+    },
     "另一位家長已在他的裝置上刪除此家庭的所有資料，本機資料也一併清除。": {
       "comment": "家庭已被刪除 alert 的內文",
       "extractionState": "manual",
@@ -5872,6 +6230,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "另一位家長已在他的裝置上刪除此家庭的所有資料，本機資料也一併清除。"
+          }
+        }
+      }
+    },
+    "另一位家長的 App 比較新，請到 App Store 更新後再同步。": {
+      "comment": "旅行共享：錯誤提示——schemaNewer",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The other parent's app is newer. Update from the App Store, then sync again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一方の保護者のアプリの方が新しいバージョンです。App Storeで更新してから同期してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一位家長的 App 比較新，請到 App Store 更新後再同步。"
           }
         }
       }
@@ -5920,6 +6302,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "只改變家長端頁面的樣子；小孩的畫面維持手繪可愛風。"
+          }
+        }
+      }
+    },
+    "可編輯": {
+      "comment": "旅行共享：參與者權限 readWrite",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can edit"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "編集可"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可編輯"
           }
         }
       }
@@ -6164,6 +6570,30 @@
         }
       }
     },
+    "同步問題": {
+      "comment": "旅行共享：詳情頁錯誤卡區標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync Problem"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期の問題"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步問題"
+          }
+        }
+      }
+    },
     "同步失敗：%@": {
       "comment": "同步錯誤字；%@=系統錯誤訊息",
       "extractionState": "manual",
@@ -6184,6 +6614,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "同步失敗：%@"
+          }
+        }
+      }
+    },
+    "同步已停用": {
+      "comment": "旅行共享：開關關閉或 iCloud 同步關閉",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sharing off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有オフ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步已停用"
           }
         }
       }
@@ -6400,6 +6854,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "哈囉，%@！"
+          }
+        }
+      }
+    },
+    "唯讀": {
+      "comment": "旅行共享：參與者權限 readOnly",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read only"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閲覧のみ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "唯讀"
           }
         }
       }
@@ -8021,6 +8499,54 @@
         }
       }
     },
+    "對方將看不到旅行回憶，也不能再新增；重新輸入家庭代碼可以再加入。": {
+      "comment": "旅行共享：移除參與者 confirmationDialog 說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "They'll no longer see or add travel memories. Entering the family code again lets them rejoin."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手は旅の思い出を見たり追加したりできなくなります。家族コードを再入力すると再参加できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對方將看不到旅行回憶，也不能再新增；重新輸入家庭代碼可以再加入。"
+          }
+        }
+      }
+    },
+    "對方的 iCloud 空間不足": {
+      "comment": "旅行共享：錯誤標題——owner（對方）配額不足",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The other parent's iCloud storage is full"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手のiCloudの空き容量が不足しています"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對方的 iCloud 空間不足"
+          }
+        }
+      }
+    },
     "對方的資料由較新版本的點點任務建立，請先更新 App 再加入。": {
       "comment": "加入時 schema 過新錯誤；含品牌名",
       "extractionState": "manual",
@@ -8369,6 +8895,78 @@
         }
       }
     },
+    "尚未同步": {
+      "comment": "旅行共享：還沒跑過任何一輪",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not synced yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ同期していません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未同步"
+          }
+        }
+      }
+    },
+    "尚未啟用": {
+      "comment": "旅行共享：角色 none",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not set up"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未設定"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未啟用"
+          }
+        }
+      }
+    },
+    "尚未建立": {
+      "comment": "旅行共享：診斷卡共享區域：role none",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not created"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未作成"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未建立"
+          }
+        }
+      }
+    },
     "尚未有紀錄": {
       "comment": "成長卡小孩列副標（無量測）",
       "extractionState": "manual",
@@ -8389,6 +8987,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "尚未有紀錄"
+          }
+        }
+      }
+    },
+    "尚未登入 iCloud": {
+      "comment": "旅行共享：錯誤標題——未登入 iCloud",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not signed in to iCloud"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloudにサインインしていません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未登入 iCloud"
           }
         }
       }
@@ -8417,6 +9039,30 @@
         }
       }
     },
+    "已停用": {
+      "comment": "旅行共享：診斷卡階段短字 disabled",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已停用"
+          }
+        }
+      }
+    },
     "已兌換": {
       "comment": "兌換狀態章（approved）",
       "extractionState": "manual",
@@ -8437,6 +9083,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "已兌換"
+          }
+        }
+      }
+    },
+    "已加入": {
+      "comment": "旅行共享：角色 participant／參與者接受狀態 accepted",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Joined"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参加済み"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已加入"
           }
         }
       }
@@ -8627,6 +9297,30 @@
         }
       }
     },
+    "已是最新": {
+      "comment": "旅行共享：階段 idle（詳情頁狀態行）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to date"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最新の状態です"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已是最新"
+          }
+        }
+      }
+    },
     "已登入": {
       "comment": "帳號狀態值",
       "extractionState": "manual",
@@ -8647,6 +9341,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "已登入"
+          }
+        }
+      }
+    },
+    "已移除": {
+      "comment": "旅行共享：參與者接受狀態 removed",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除済み"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移除"
           }
         }
       }
@@ -8985,6 +9703,54 @@
         }
       }
     },
+    "建立共享的家長": {
+      "comment": "旅行共享：參與者列：owner（非自己）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parent who created the share"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有を作成した保護者"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立共享的家長"
+          }
+        }
+      }
+    },
+    "建立共享的家長可能已刪除資料；下一次同步會嘗試重新建立共享區域。": {
+      "comment": "旅行共享：錯誤提示——zone 不見了",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The parent who set up sharing may have deleted their data. The next sync will try to create the shared area again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有を作成した保護者がデータを削除した可能性があります。次回の同期で共有エリアの再作成を試みます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立共享的家長可能已刪除資料；下一次同步會嘗試重新建立共享區域。"
+          }
+        }
+      }
+    },
     "建立新家庭": {
       "comment": "onboarding 模式切換 segment 選項 1",
       "extractionState": "manual",
@@ -9005,6 +9771,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "建立新家庭"
+          }
+        }
+      }
+    },
+    "建立者": {
+      "comment": "旅行共享：參與者列 owner pill",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creator"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作成者"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立者"
+          }
+        }
+      }
+    },
+    "待上傳 %lld・待下載 %lld": {
+      "comment": "旅行共享：詳情頁與診斷卡；第一個 %lld=待上傳張數、第二個=待下載",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld to upload · %lld to download"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アップロード待ち %lld・ダウンロード待ち %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待上傳 %lld・待下載 %lld"
           }
         }
       }
@@ -9417,6 +10231,30 @@
         }
       }
     },
+    "我": {
+      "comment": "旅行共享：參與者列：自己（名稱與 pill）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Me"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自分"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我"
+          }
+        }
+      }
+    },
     "我們可能會不定期更新本條款。變更後繼續使用 App 即表示你接受新條款。": {
       "comment": "使用條款 §5 內文（legal）",
       "extractionState": "manual",
@@ -9563,6 +10401,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "我們的旅行"
+          }
+        }
+      }
+    },
+    "我是建立者": {
+      "comment": "旅行共享：角色 owner",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I created the share"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自分が作成者"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我是建立者"
           }
         }
       }
@@ -9875,6 +10737,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "打開地點卡"
+          }
+        }
+      }
+    },
+    "打開旅行共享設定": {
+      "comment": "旅行共享：狀態列「打開設定」VoiceOver label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open travel sharing settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の共有設定を開く"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開旅行共享設定"
           }
         }
       }
@@ -10947,6 +11833,54 @@
         }
       }
     },
+    "旅行共享": {
+      "comment": "旅行共享：同步診斷卡區塊標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の思い出の共有"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行共享"
+          }
+        }
+      }
+    },
+    "旅行共享同步失敗": {
+      "comment": "旅行共享：錯誤標題——其他未知錯誤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel sharing sync failed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行の共有の同期に失敗しました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行共享同步失敗"
+          }
+        }
+      }
+    },
     "旅行名稱": {
       "comment": "旅行回憶：表單「旅行名稱」欄位標籤＋TextField a11y",
       "extractionState": "manual",
@@ -10995,6 +11929,102 @@
         }
       }
     },
+    "旅行回憶全家共享": {
+      "comment": "旅行共享：首次啟用說明卡標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share Travel Memories"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の思い出を家族で共有"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行回憶全家共享"
+          }
+        }
+      }
+    },
+    "旅行回憶共享": {
+      "comment": "旅行共享：詳情頁標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel Sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の思い出の共有"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行回憶共享"
+          }
+        }
+      }
+    },
+    "旅行回憶家庭共享": {
+      "comment": "旅行共享：設定頁子開關標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share Travel Memories with Family"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の思い出を家族と共有"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行回憶家庭共享"
+          }
+        }
+      }
+    },
+    "旅行回憶會存在建立共享那位家長的 iCloud，只與輸入相同家庭代碼的家長共享；我們不會存取你的照片。": {
+      "comment": "旅行共享：首次啟用說明卡第一句",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel memories are stored in the iCloud of the parent who creates the share and are shared only with parents who enter the same family code. We never access your photos."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の思い出は共有を作成した保護者のiCloudに保存され、同じ家族コードを入力した保護者とだけ共有されます。私たちがあなたの写真にアクセスすることはありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行回憶會存在建立共享那位家長的 iCloud，只與輸入相同家庭代碼的家長共享；我們不會存取你的照片。"
+          }
+        }
+      }
+    },
     "旅行回憶資料庫開啟失敗，本次啟動的旅行資料不會保存": {
       "comment": "ModelContainer 診斷——本機模式也開不起來（Travel.store 損毀／權限）時的狀態字；旅行 store 改記憶體模式（1.16 PR1）",
       "extractionState": "manual",
@@ -11015,6 +12045,78 @@
           "stringUnit": {
             "state": "translated",
             "value": "旅行回憶資料庫開啟失敗，本次啟動的旅行資料不會保存"
+          }
+        }
+      }
+    },
+    "旅行照片存在你的 iCloud。請清理空間或升級方案後，再重新同步。": {
+      "comment": "旅行共享：錯誤提示——自己是 owner、配額不足",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel photos are stored in your iCloud. Free up space or upgrade your plan, then sync again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の写真はあなたのiCloudに保存されます。空き容量を確保するかプランをアップグレードしてから、もう一度同期してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行照片存在你的 iCloud。請清理空間或升級方案後，再重新同步。"
+          }
+        }
+      }
+    },
+    "旅行照片存在建立共享那位家長的 iCloud。請他清理空間或升級方案後，再重新同步。": {
+      "comment": "旅行共享：錯誤提示——owner（對方）配額不足",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel photos are stored in the iCloud of the parent who set up sharing. Ask them to free up space or upgrade their plan, then sync again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の写真は共有を作成した保護者のiCloudに保存されます。空き容量を確保するかプランをアップグレードしてから、もう一度同期してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行照片存在建立共享那位家長的 iCloud。請他清理空間或升級方案後，再重新同步。"
+          }
+        }
+      }
+    },
+    "旅行照片：%@": {
+      "comment": "旅行共享：雲端刪除失敗括號內原因（共享 zone 刪不掉）；%@=錯誤標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "travel photos: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の写真：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行照片：%@"
           }
         }
       }
@@ -11760,6 +12862,78 @@
         }
       }
     },
+    "最後一輪：%@・%@": {
+      "comment": "旅行共享：診斷卡；第一個 %@=時間或「尚未同步」、第二個=階段短字",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last run: %1$@ · %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最終同期：%1$@・%2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最後一輪：%@・%@"
+          }
+        }
+      }
+    },
+    "最後同步": {
+      "comment": "旅行共享：詳情頁狀態卡行標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last synced"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最終同期"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最後同步"
+          }
+        }
+      }
+    },
+    "最後同步 %@": {
+      "comment": "旅行共享：「共享狀態」列；%@=日期時間",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last synced %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最終同期 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最後同步 %@"
+          }
+        }
+      }
+    },
     "最後更新日期：2026 年 4 月": {
       "comment": "使用條款更新日期行",
       "extractionState": "manual",
@@ -12240,26 +13414,26 @@
         }
       }
     },
-    "本機與雲端共享的所有家庭成員、任務、星星、獎勵紀錄都會被永久刪除，家庭代碼會重新生成。此操作無法復原。": {
-      "comment": "全刪確認訊息",
+    "本機與雲端共享的所有家庭成員、任務、星星、獎勵紀錄與旅行照片都會被永久刪除，家庭代碼會重新生成。此操作無法復原。": {
+      "comment": "旅行共享：全刪確認訊息（1.16 起點名旅行照片）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "All family members, tasks, stars, and reward records — on this device and shared in the cloud — will be permanently deleted, and the family code regenerated. This cannot be undone."
+            "value": "All family members, tasks, stars, reward records and travel photos — on this device and shared in the cloud — will be permanently deleted, and the family code regenerated. This cannot be undone."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "端末とクラウドで共有しているすべての家族メンバー・タスク・ほし・ごほうび記録が完全に削除され、家族コードは再生成されます。この操作は元に戻せません。"
+            "value": "端末とクラウドで共有しているすべての家族メンバー・タスク・ほし・ごほうび記録・旅の写真が完全に削除され、家族コードは再生成されます。この操作は元に戻せません。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "本機與雲端共享的所有家庭成員、任務、星星、獎勵紀錄都會被永久刪除，家庭代碼會重新生成。此操作無法復原。"
+            "value": "本機與雲端共享的所有家庭成員、任務、星星、獎勵紀錄與旅行照片都會被永久刪除，家庭代碼會重新生成。此操作無法復原。"
           }
         }
       }
@@ -13032,6 +14206,30 @@
         }
       }
     },
+    "沒有共享權限": {
+      "comment": "旅行共享：錯誤標題——permissionDenied",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sharing permission"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有の権限がありません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有共享權限"
+          }
+        }
+      }
+    },
     "沒有可匯出的日記。": {
       "comment": "DiaryExportError.noEntries 錯誤文案",
       "extractionState": "manual",
@@ -13463,6 +14661,30 @@
         }
       }
     },
+    "無法移除參與者": {
+      "comment": "旅行共享：移除失敗 alert 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't Remove Participant"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参加者を削除できません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法移除參與者"
+          }
+        }
+      }
+    },
     "無法聯繫 iCloud：%@": {
       "comment": "iCloud 診斷 summary；%@=系統錯誤訊息",
       "extractionState": "manual",
@@ -13583,6 +14805,54 @@
         }
       }
     },
+    "照片存在建立共享那位家長的 iCloud": {
+      "comment": "旅行共享：設定頁子開關副標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos live in the sharing parent's iCloud"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真は共有を作成した保護者のiCloudに保存されます"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "照片存在建立共享那位家長的 iCloud"
+          }
+        }
+      }
+    },
+    "照片存在建立共享那位家長的 iCloud 空間。換家庭代碼後，這台裝置的旅行回憶會以新增方式推進新家庭。我們不會存取你的旅行資料。": {
+      "comment": "旅行共享：詳情頁 footer",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos are stored in the iCloud of the parent who created the share. After switching family codes, this device's travel memories are added to the new family. We never access your travel data."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真は共有を作成した保護者のiCloudに保存されます。家族コードを変更すると、この端末の旅の思い出は新しい家族に追加されます。私たちがあなたの旅のデータにアクセスすることはありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "照片存在建立共享那位家長的 iCloud 空間。換家庭代碼後，這台裝置的旅行回憶會以新增方式推進新家庭。我們不會存取你的旅行資料。"
+          }
+        }
+      }
+    },
     "照片與地點只會存在這台裝置和你的 iCloud，不會上傳給我們。": {
       "comment": "旅行回憶：地點卡與新增旅行 sheet 底部隱私說明",
       "extractionState": "manual",
@@ -13650,6 +14920,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "版本"
+          }
+        }
+      }
+    },
+    "狀態": {
+      "comment": "旅行共享：詳情頁狀態卡行標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "状態"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "狀態"
           }
         }
       }
@@ -14662,6 +15956,54 @@
         }
       }
     },
+    "移除這位參與者": {
+      "comment": "旅行共享：參與者列「移除」按鈕 VoiceOver label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this participant"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この参加者を削除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除這位參與者"
+          }
+        }
+      }
+    },
+    "移除這位參與者？": {
+      "comment": "旅行共享：owner 移除參與者 confirmationDialog 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this participant?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この参加者を削除しますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除這位參與者？"
+          }
+        }
+      }
+    },
     "移除這個地點": {
       "comment": "旅行回憶：新增旅行草稿地點列 contextMenu／展開區 pill 鈕／VoiceOver 動作",
       "extractionState": "manual",
@@ -14946,6 +16288,78 @@
           "stringUnit": {
             "state": "translated",
             "value": "等小孩在日記本錄下第一篇日記，就可以在這裡備份。"
+          }
+        }
+      }
+    },
+    "等待另一位家長開啟 App 完成共享": {
+      "comment": "旅行共享：階段 waitingForOwner（旅行頁狀態列）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the other parent to open the app"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一人の保護者がAppを開くのを待っています"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待另一位家長開啟 App 完成共享"
+          }
+        }
+      }
+    },
+    "等待建立者": {
+      "comment": "旅行共享：診斷卡階段短字 waitingForOwner",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for creator"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作成者を待機中"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待建立者"
+          }
+        }
+      }
+    },
+    "等待接受": {
+      "comment": "旅行共享：參與者接受狀態 pending",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invitation pending"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認待ち"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待接受"
           }
         }
       }
@@ -15474,6 +16888,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "網路或 iCloud 暫時無法連線"
+          }
+        }
+      }
+    },
+    "網路連線不穩": {
+      "comment": "旅行共享：錯誤標題——網路",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unstable network connection"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ネットワーク接続が不安定です"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "網路連線不穩"
           }
         }
       }
@@ -16329,6 +17767,30 @@
         }
       }
     },
+    "角色：%@": {
+      "comment": "旅行共享：診斷卡；%@=角色文案",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Role: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "役割：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "角色：%@"
+          }
+        }
+      }
+    },
     "記下孩子在這裡的第一次；不設數量、不設完成度。": {
       "comment": "旅行回憶：加第一次 alert 訊息",
       "extractionState": "manual",
@@ -16953,6 +18415,30 @@
         }
       }
     },
+    "請到「設定」最上方登入 Apple 帳號並啟用 iCloud，旅行回憶才能全家共享。": {
+      "comment": "旅行共享：錯誤提示——未登入 iCloud",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with your Apple Account at the top of Settings and turn on iCloud so travel memories can be shared with the whole family."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「設定」の一番上でAppleアカウントにサインインし、iCloudをオンにすると、旅の思い出を家族みんなで共有できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請到「設定」最上方登入 Apple 帳號並啟用 iCloud，旅行回憶才能全家共享。"
+          }
+        }
+      }
+    },
     "請大人到「設定」裡打開麥克風，\n星寶才能幫你記日記喔。": {
       "comment": "麥克風權限被拒的提示卡說明（含換行）",
       "extractionState": "manual",
@@ -17045,6 +18531,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "請檢查網路連線，並確認 iCloud 已在系統設定中登入。"
+          }
+        }
+      }
+    },
+    "請檢查網路連線，稍後會自動重試。": {
+      "comment": "旅行共享：錯誤提示——網路",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your network connection. We'll retry automatically."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ネットワーク接続を確認してください。あとで自動的に再試行します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查網路連線，稍後會自動重試。"
           }
         }
       }
@@ -17225,6 +18735,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "讀不到這張照片，請確認已從 iCloud 下載後再試一次。"
+          }
+        }
+      }
+    },
+    "讀取中…": {
+      "comment": "旅行共享：詳情頁參與者清單載入中",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み込み中…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "讀取中…"
           }
         }
       }
@@ -18124,6 +19658,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "這個地點的照片與回憶章會一起移除。"
+          }
+        }
+      }
+    },
+    "這個家庭的共享區域不接受你的寫入，請確認家庭代碼正確，或請建立共享的家長重新開啟共享。": {
+      "comment": "旅行共享：錯誤提示——permissionDenied",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This family's shared area doesn't accept your changes. Check that the family code is correct, or ask the parent who set up sharing to turn it on again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この家族の共有エリアはあなたの変更を受け付けません。家族コードが正しいか確認するか、共有を作成した保護者に共有をもう一度オンにしてもらってください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個家庭的共享區域不接受你的寫入，請確認家庭代碼正確，或請建立共享的家長重新開啟共享。"
           }
         }
       }
@@ -19206,6 +20764,30 @@
         }
       }
     },
+    "還沒有其他家長加入": {
+      "comment": "旅行共享：詳情頁參與者清單空狀態",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No other parent has joined yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ他の保護者は参加していません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還沒有其他家長加入"
+          }
+        }
+      }
+    },
     "還沒有地點": {
       "comment": "旅行回憶：時間軸旅程卡貼紙（地點數 0）＋旅程詳情空地點列標題",
       "extractionState": "manual",
@@ -19590,6 +21172,30 @@
         }
       }
     },
+    "重新同步": {
+      "comment": "旅行共享：詳情頁按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync Now"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今すぐ同期"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新同步"
+          }
+        }
+      }
+    },
     "重新說": {
       "comment": "重錄確認：確定",
       "extractionState": "manual",
@@ -19926,6 +21532,30 @@
         }
       }
     },
+    "開始共享": {
+      "comment": "旅行共享：首次啟用說明卡主按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有を始める"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始共享"
+          }
+        }
+      }
+    },
     "開始日期": {
       "comment": "旅行回憶：表單開始日期 DatePicker 標籤",
       "extractionState": "manual",
@@ -19970,6 +21600,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "開心"
+          }
+        }
+      }
+    },
+    "閒置": {
+      "comment": "旅行共享：診斷卡階段短字 idle",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Idle"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待機中"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閒置"
           }
         }
       }
@@ -20042,6 +21696,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "關閉"
+          }
+        }
+      }
+    },
+    "關閉時只在 Wi-Fi 下載另一位家長的照片": {
+      "comment": "旅行共享：設定頁開關副標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When off, the other parent's photos download only over Wi-Fi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフのときは、もう一人の保護者の写真をWi-Fi接続時のみダウンロードします"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉時只在 Wi-Fi 下載另一位家長的照片"
           }
         }
       }
@@ -20309,6 +21987,30 @@
         }
       }
     },
+    "需要更新 App": {
+      "comment": "旅行共享：錯誤標題——遠端記錄 schemaVersion 更高",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App update required"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリの更新が必要です"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要更新 App"
+          }
+        }
+      }
+    },
     "需要重新啟動": {
       "comment": "iCloud 開關 alert 標題",
       "extractionState": "manual",
@@ -20449,6 +22151,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "顯示 %@ 的照片"
+          }
+        }
+      }
+    },
+    "首次啟用會上傳 %lld 張照片（約 %lld MB）。": {
+      "comment": "旅行共享：首次啟用說明卡第二句（本機 0 張時不顯示）；第一個 %lld=張數、第二個=MB",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning this on uploads %#@photos@ (about %2$lld MB)."
+          },
+          "substitutions": {
+            "photos": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg photo"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg photos"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "初回は写真 %lld 枚（約 %lld MB）をアップロードします。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首次啟用會上傳 %lld 張照片（約 %lld MB）。"
           }
         }
       }
