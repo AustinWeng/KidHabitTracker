@@ -14,6 +14,7 @@ final class PartialCompletionTests: XCTestCase {
             RewardRedemption.self, StreakRecord.self, Achievement.self,
             LevelDefinition.self, GrowthRecord.self, PenaltyRecord.self,
             DiaryEntry.self,
+            TravelTrip.self, TravelPlace.self, TravelPhoto.self,
         ])
         return try ModelContainer(for: schema,
                                   configurations: [ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)])

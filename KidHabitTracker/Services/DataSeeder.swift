@@ -512,7 +512,133 @@ struct DataSeeder {
         diary2.createdAt = diary2Date
         context.insert(diary2)
 
+        // 1.15 旅行回憶 demo：四趟家庭旅行（阿倢＋沛沛都是參與者）。日期用絕對
+        // 日期（不相對今天）、座標為真實地標、照片用漸層 demo 圖、geocodeStatus done。
+        seedDemoTrips(family: family, participants: [jie, pei], in: context)
+
         try? context.save()
+    }
+
+    /// 絕對日期（當地時區 00:00）—— demo 旅行不相對今天，截圖與測試才穩定。
+    private static func demoDay(_ year: Int, _ month: Int, _ day: Int) -> Date {
+        Calendar.current.date(from: DateComponents(year: year, month: month, day: day)) ?? Date()
+    }
+
+    /// 1.15 旅行回憶 demo：四趟旅行（沖繩／東京／台東／回阿嬤家），每個地點
+    /// 1～2 張 TravelPhoto。家庭層級的回憶，兩個小孩都列為參與者、不做比較。
+    private static func seedDemoTrips(family: Family, participants: [UserProfile], in context: ModelContext) {
+        struct PlaceSpec {
+            let name: String
+            let latitude: Double
+            let longitude: Double
+            let countryCode: String
+            let adminArea: String
+            let locality: String
+            let visited: Date
+            let quote: String
+            let firstTags: [String]
+            let photoCount: Int
+        }
+        struct TripSpec {
+            let title: String
+            let start: Date
+            let end: Date
+            let places: [PlaceSpec]
+        }
+
+        let trips: [TripSpec] = [
+            TripSpec(
+                title: String(localized: "沖繩親子遊"),
+                start: demoDay(2025, 7, 20), end: demoDay(2025, 7, 24),
+                places: [
+                    PlaceSpec(name: String(localized: "美麗海水族館"), latitude: 26.694, longitude: 127.878,
+                              countryCode: "JP", adminArea: String(localized: "沖繩縣"), locality: String(localized: "本部町"),
+                              visited: demoDay(2025, 7, 21),
+                              quote: String(localized: "阿倢說鯨鯊像一台公車！"),
+                              firstTags: [String(localized: "第一次看鯨鯊")], photoCount: 2),
+                    PlaceSpec(name: String(localized: "萬座毛"), latitude: 26.505, longitude: 127.851,
+                              countryCode: "JP", adminArea: String(localized: "沖繩縣"), locality: String(localized: "恩納村"),
+                              visited: demoDay(2025, 7, 22), quote: "", firstTags: [], photoCount: 1),
+                    PlaceSpec(name: String(localized: "那霸國際通"), latitude: 26.215, longitude: 127.687,
+                              countryCode: "JP", adminArea: String(localized: "沖繩縣"), locality: String(localized: "那霸市"),
+                              visited: demoDay(2025, 7, 23), quote: "", firstTags: [], photoCount: 1),
+                ]
+            ),
+            TripSpec(
+                title: String(localized: "東京春假"),
+                start: demoDay(2026, 3, 28), end: demoDay(2026, 4, 2),
+                places: [
+                    PlaceSpec(name: String(localized: "淺草寺"), latitude: 35.7148, longitude: 139.7967,
+                              countryCode: "JP", adminArea: String(localized: "東京都"), locality: String(localized: "台東區"),
+                              visited: demoDay(2026, 3, 29), quote: "", firstTags: [], photoCount: 2),
+                    PlaceSpec(name: String(localized: "上野動物園"), latitude: 35.7166, longitude: 139.7714,
+                              countryCode: "JP", adminArea: String(localized: "東京都"), locality: String(localized: "台東區"),
+                              visited: demoDay(2026, 3, 30), quote: "", firstTags: [], photoCount: 1),
+                ]
+            ),
+            TripSpec(
+                title: String(localized: "台東暑假"),
+                start: demoDay(2026, 8, 8), end: demoDay(2026, 8, 10),
+                places: [
+                    PlaceSpec(name: String(localized: "三仙台"), latitude: 23.123, longitude: 121.410,
+                              countryCode: "TW", adminArea: String(localized: "台東縣"), locality: String(localized: "成功鎮"),
+                              visited: demoDay(2026, 8, 9), quote: "", firstTags: [], photoCount: 2),
+                    PlaceSpec(name: String(localized: "池上伯朗大道"), latitude: 23.098, longitude: 121.212,
+                              countryCode: "TW", adminArea: String(localized: "台東縣"), locality: String(localized: "池上鄉"),
+                              visited: demoDay(2026, 8, 10), quote: "", firstTags: [], photoCount: 1),
+                ]
+            ),
+            TripSpec(
+                title: String(localized: "回阿嬤家"),
+                start: demoDay(2026, 9, 13), end: demoDay(2026, 9, 13),
+                places: [
+                    PlaceSpec(name: String(localized: "台南安平"), latitude: 22.996, longitude: 120.160,
+                              countryCode: "TW", adminArea: String(localized: "台南市"), locality: String(localized: "安平區"),
+                              visited: demoDay(2026, 9, 13), quote: "", firstTags: [], photoCount: 1),
+                ]
+            ),
+        ]
+
+        for spec in trips {
+            let trip = TravelTrip(
+                family: family,
+                title: spec.title,
+                startDate: spec.start,
+                endDate: spec.end,
+                participantIds: participants.map(\.id)
+            )
+            context.insert(trip)
+            for (index, p) in spec.places.enumerated() {
+                let place = TravelPlace(
+                    trip: trip,
+                    name: p.name,
+                    countryCode: p.countryCode,
+                    adminArea: p.adminArea,
+                    locality: p.locality,
+                    latitude: p.latitude,
+                    longitude: p.longitude,
+                    visitedAt: p.visited,
+                    sortOrder: index,
+                    geocodeStatus: .done,
+                    firstTags: p.firstTags,
+                    quote: p.quote
+                )
+                context.insert(place)
+                for k in 0..<p.photoCount {
+                    // 拍攝時間：當地 10:00 起每張隔一小時（同地點照片排序用）。
+                    let takenAt = Calendar.current.date(byAdding: .hour, value: 10 + k, to: p.visited)
+                    let photo = TravelPhoto(
+                        place: place,
+                        imageData: DiaryComposeView.demoGradientPhotoData(),
+                        takenAt: takenAt,
+                        latitude: p.latitude,
+                        longitude: p.longitude,
+                        sortOrder: k
+                    )
+                    context.insert(photo)
+                }
+            }
+        }
     }
 
     /// 程式生成 1.2 秒 660Hz 柔和嗶聲的 m4a（AAC 32kbps 單聲道）——

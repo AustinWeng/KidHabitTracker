@@ -61,6 +61,11 @@ final class Family {
     @Relationship(deleteRule: .cascade, inverse: \LevelDefinition.family)
     var levelDefinitions: [LevelDefinition]? = nil
 
+    /// 1.15 旅行回憶（家庭層級）。Optional array per CloudKit rules。只走
+    /// 私有庫鏡射、不進家庭公有快照（SnapshotSchema 不認識 TravelTrip）。
+    @Relationship(deleteRule: .cascade, inverse: \TravelTrip.family)
+    var trips: [TravelTrip]? = nil
+
     init(name: String, parentPIN: String) {
         self.id = UUID()
         self.name = name
