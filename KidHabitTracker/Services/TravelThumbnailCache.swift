@@ -121,6 +121,15 @@ enum TravelThumbnailCache {
         return removed
     }
 
+    /// 移除單一 key（記憶體＋磁碟的縮圖檔與「讀不到」標記）：照片被移除時
+    /// 立刻清，不等下次 prune。
+    static func remove(key: String) {
+        memory.removeObject(forKey: key as NSString)
+        let base = directory.appendingPathComponent(key)
+        try? FileManager.default.removeItem(at: base.appendingPathExtension(imageExtension))
+        try? FileManager.default.removeItem(at: base.appendingPathExtension(noPhotoExtension))
+    }
+
     /// 清空整個快取（記憶體＋磁碟）：測試、「刪除所有資料」、遠端刪除 wipe 用。
     static func removeAll() {
         memory.removeAllObjects()

@@ -5,8 +5,10 @@ import MapKit
 /// 1.15 旅行回憶：旅程詳情（TripDetail artboard）。
 /// 摘要卡（日期＋「當時」年齡貼紙）、局部地圖卡 180pt（固定顯示該旅程地點，
 /// 小尺寸圖釘）、依日期排的地點列（小回憶章＋地名＋行政區・日期＋照片列＋
-/// 一句話回憶）；點地點 → 地點卡；左滑刪地點；toolbar plus → 把照片加進這趟旅行；
+/// 一句話回憶）；點地點 → 地點卡；左滑刪地點；照片列縮圖長按／VoiceOver 動作
+/// 「移除這張照片」；toolbar plus → 把照片加進這趟旅行；
 /// 底部 danger 按鈕「刪除這趟旅行」（confirmationDialog）。
+/// 移除照片／刪地點走 TravelPhotoRemoval（與地點卡共用：封面重算、updatedAt、縮圖快取）。
 struct TravelTripDetailView: View {
     let trip: TravelTrip
 
@@ -20,6 +22,10 @@ struct TravelTripDetailView: View {
     @State private var selectedPlace: TravelPlace?
     @State private var showAddSheet = false
     @State private var showDeleteTripConfirm = false
+    /// 照片列縮圖長按／VoiceOver 選了「移除這張照片」→ 先問一次。
+    @State private var pendingPhotoRemoval: TravelPhoto?
+    /// TravelPhotoRemoval save 失敗（已 rollback）→ alert「移除失敗」。
+    @State private var showRemovalError = false
     /// 刪除旅行後 model 物件已失效——body 不再碰 trip，立刻 dismiss。
     @State private var isDeleted = false
 
@@ -95,6 +101,25 @@ struct TravelTripDetailView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("旅行裡的地點、照片與回憶章會一起移除。")
+        }
+        .confirmationDialog(
+            "移除這張照片？",
+            isPresented: Binding(
+                get: { pendingPhotoRemoval != nil },
+                set: { if !$0 { pendingPhotoRemoval = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingPhotoRemoval
+        ) { photo in
+            Button("移除", role: .destructive) { removePhoto(photo) }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("這張照片會從這個地點移除，你相簿裡的原始照片不受影響。")
+        }
+        .alert("移除失敗", isPresented: $showRemovalError) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("儲存資料時發生錯誤，請重試。")
         }
     }
 
@@ -230,21 +255,58 @@ struct TravelTripDetailView: View {
 
     private var placesSection: some View {
         Section {
+            if places.isEmpty {
+                // 地點全刪光旅程仍保留：提示還沒有地點（右上 plus 可再加照片）。
+                emptyPlacesRow
+            }
             ForEach(places, id: \.id) { place in
-                Button {
-                    selectedPlace = place
-                } label: {
-                    TravelPlaceRow(place: place)
-                        .padding(parentStyle == .classic ? 0 : 16)
-                        .doodleCardStyle(background: theme.paper)
+                let rowPhotos = Array(place.sortedPhotos.prefix(TravelPlaceRow.maxPhotos))
+                // 整列不包成 Button：Button label 裡的子 view 掛 .contextMenu 會被
+                // 按鈕的觸控攔截、長按不彈（照片列「移除這張照片」就靠這條）。改用
+                // onTapGesture 開地點卡；縮圖的 contextMenu 是獨立的 UIKit 互動，
+                // 長按與點列互不干擾。
+                TravelPlaceRow(place: place, photos: rowPhotos) { photo in
+                    pendingPhotoRemoval = photo
                 }
-                .buttonStyle(.plain)
+                .padding(parentStyle == .classic ? 0 : 16)
+                .doodleCardStyle(background: theme.paper)
+                .contentShape(Rectangle())
+                .onTapGesture { selectedPlace = place }
+                // VoiceOver：整列合成一個按鈕元素（點一下開地點卡）；照片列本身
+                // accessibilityHidden，逐張移除用自訂動作。
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint(String(localized: "開啟地點卡"))
+                .accessibilityAction { selectedPlace = place }
+                .accessibilityActions {
+                    ForEach(Array(rowPhotos.enumerated()), id: \.element.id) { index, photo in
+                        Button(String(localized: "移除第 \(index + 1) 張照片")) {
+                            pendingPhotoRemoval = photo
+                        }
+                    }
+                }
                 .doodleListRow(vertical: 6)
             }
             .onDelete { offsets in
                 deletePlaces(at: offsets)
             }
         }
+    }
+
+    private var emptyPlacesRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("還沒有地點")
+                .parentFont(.doodleHandwrite(16))
+                .parentInk()
+            Text("點右上角的＋，把照片加進這趟旅行。")
+                .parentFont(.doodleBody(13))
+                .parentInkSoft()
+        }
+        .padding(parentStyle == .classic ? 0 : 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.paper)
+        .doodleListRow(vertical: 6)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: ④ 刪除旅行
@@ -262,23 +324,25 @@ struct TravelTripDetailView: View {
 
     // MARK: Actions
 
+    /// 左滑刪地點：封面重算、updatedAt、縮圖快取都在 TravelPhotoRemoval；
+    /// 刪到最後一個地點旅程仍保留。多個 offset（日後 EditMode 多選）一次 delete、
+    /// 單次 save——要嘛全成功、要嘛全 rollback，不會半刪。
     private func deletePlaces(at offsets: IndexSet) {
         let current = places
         let victims = offsets.compactMap { current.indices.contains($0) ? current[$0] : nil }
         guard !victims.isEmpty else { return }
-        // 封面照片跟著地點一起走：清掉讓時間軸卡退回「第一張」fallback。
-        if let coverID = trip.coverPhotoId,
-           victims.contains(where: { ($0.photos ?? []).contains { $0.id == coverID } }) {
-            trip.coverPhotoId = nil
-        }
-        for victim in victims {
-            modelContext.delete(victim)
-        }
-        trip.updatedAt = Date()
         do {
-            try modelContext.save()
+            try TravelPhotoRemoval.removePlaces(victims, in: modelContext)
         } catch {
-            modelContext.rollback()
+            showRemovalError = true
+        }
+    }
+
+    private func removePhoto(_ photo: TravelPhoto) {
+        do {
+            try TravelPhotoRemoval.removePhoto(photo, in: modelContext)
+        } catch {
+            showRemovalError = true
         }
     }
 
@@ -292,14 +356,19 @@ struct TravelTripDetailView: View {
 
 // MARK: - 地點列
 
-/// 小回憶章（只放地名）＋地名＋「行政區・M月d日」＋照片列（56pt）＋一句話回憶。
+/// 小回憶章（只放地名）＋地名＋「行政區・M月d日」＋照片列（56pt，長按可移除）＋一句話回憶。
 private struct TravelPlaceRow: View {
+    /// 照片列最多幾張（其餘在地點卡看）。
+    static let maxPhotos = 5
+
     let place: TravelPlace
+    /// 呼叫端已依 sortedPhotos 取前 maxPhotos 張（同時餵 VoiceOver 動作）。
+    let photos: [TravelPhoto]
+    /// 縮圖長按「移除這張照片」（呼叫端負責 confirmationDialog）。
+    var onRemovePhoto: (TravelPhoto) -> Void
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
-
-    private var photos: [TravelPhoto] { Array(place.sortedPhotos.prefix(5)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -330,6 +399,14 @@ private struct TravelPlaceRow: View {
                             .frame(width: 56, height: 56)
                             .clipShape(shape)
                             .overlay(shape.stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
+                            .contentShape(shape)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    onRemovePhoto(photo)
+                                } label: {
+                                    Label("移除這張照片", systemImage: "trash")
+                                }
+                            }
                     }
                 }
                 .accessibilityHidden(true)

@@ -12,9 +12,11 @@ import MapKit
 //
 // 流程：旅行名稱＋日期 → 誰一起去（小孩 chip 多選）→「選照片」PhotosPicker
 // （最多 40 張）→ TravelImportService 在背景讀 EXIF／壓縮／聚類／查地名 →
-// 「找到 N 個地點」草稿列（可改名、可換地點）＋「K 張照片沒有位置資訊」
-// banner（手動選地點）→ 儲存＝旅行本體在主 context 存好後，地點＋照片交給
-// TravelTripSaver（背景 ModelActor）一次寫入，主執行緒不扛 40 個 blob。
+// 「找到 N 個地點」草稿列（可改名、可換地點；點列展開照片縮圖、每張右上
+// 「×」逐張移除；長按／展開區「移除這個地點」）＋「K 張照片沒有位置資訊」
+// banner（手動選地點；照片同樣可逐張移除）→ 儲存＝旅行本體在主 context 存好後，
+// 地點＋照片交給 TravelTripSaver（背景 ModelActor）一次寫入，主執行緒不扛 40 個 blob。
+// 草稿的移除操作是純函數 TravelDraftEditing（值型別進、值型別出）。
 //
 // 鐵則：不做進度百分比（只顯示「第 k／n 張」）、不做上傳／分享、口吻正向；
 // 縮圖從記憶體裡的壓縮 Data 產生，不碰 SwiftData 的 imageData；
@@ -84,8 +86,15 @@ struct TravelTripFormSheet: View {
     @State private var places: [TravelDraftPlace] = []
     @State private var unlocated: [TravelDraftPhoto] = []
     @State private var skippedCount = 0
-    /// 縮圖：地點 id → 第一張照片；沒位置的照片 id → 自己。
+    /// 縮圖：草稿照片 id → 176px 縮圖。地點列顯示第一張照片的縮圖；展開列／
+    /// 沒位置 banner 逐張顯示（展開時才補產生，沒展開的地點只產第一張）。
     @State private var thumbnails: [UUID: UIImage] = [:]
+    /// 展開顯示照片縮圖的地點列。
+    @State private var expandedPlaceIDs: Set<UUID> = []
+    /// 「移除這個地點」先問一次（連同照片）。
+    @State private var pendingDraftPlaceRemoval: TravelDraftPlace?
+    /// 匯入過至少一次：地點被移到 0 個時顯示「至少要有一個地點」。
+    @State private var hasImported = false
     @State private var pickTarget: PickTarget?
     @State private var showSaveError = false
     @State private var loadDemoOnAppear = false
@@ -119,8 +128,18 @@ struct TravelTripFormSheet: View {
 
     private var isEditingExisting: Bool { trip != nil }
 
+    /// 目前草稿的值型別快照（給 TravelDraftEditing 純函數用）。
+    private var draftResult: TravelImportResult {
+        TravelImportResult(places: places, unlocated: unlocated, skipped: skippedCount)
+    }
+
     private var totalPhotoCount: Int {
-        places.reduce(0) { $0 + $1.photos.count } + unlocated.count
+        TravelDraftEditing.photoCount(of: draftResult)
+    }
+
+    /// 匯入過但地點被移光（沒位置的照片不算地點）：儲存鈕停用＋提示。
+    private var showsNeedsPlaceHint: Bool {
+        !isEditingExisting && hasImported && places.isEmpty && !isImporting
     }
 
     private var canSave: Bool {
@@ -232,6 +251,20 @@ struct TravelTripFormSheet: View {
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("先幫這些照片手動選地點，它們才會留在這趟旅行裡。")
+            }
+            .confirmationDialog(
+                "移除這個地點？",
+                isPresented: Binding(
+                    get: { pendingDraftPlaceRemoval != nil },
+                    set: { if !$0 { pendingDraftPlaceRemoval = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingDraftPlaceRemoval
+            ) { place in
+                Button("移除", role: .destructive) { removeDraftPlace(id: place.id) }
+                Button("取消", role: .cancel) {}
+            } message: { _ in
+                Text("這個地點的照片會一起從這次匯入拿掉，之後可以再選一次。")
             }
             .interactiveDismissDisabled(isSaving)
             .sheet(item: $pickTarget) { target in
@@ -427,6 +460,13 @@ struct TravelTripFormSheet: View {
                 .opacity(isImporting || isSaving || isAtPhotoCap ? 0.5 : 1)
                 .accessibilityLabel(String(localized: "選照片"))
             }
+            if !places.isEmpty && !isImporting {
+                // 「點列展開照片」的 affordance 只有 10pt 小箭頭，補一行指路。
+                Text("點地點可以看照片、拿掉不要的。")
+                    .parentFont(.doodleHandwrite(12))
+                    .parentInkSoft()
+                    .padding(.top, 2)
+            }
             if isAtPhotoCap {
                 // 軟上限：正向口吻，不做進度／百分比。
                 Text("這趟已經很豐富了！一趟最多 \(TravelTrip.maxPhotosPerTrip) 張照片。")
@@ -446,12 +486,30 @@ struct TravelTripFormSheet: View {
                 .padding(.top, 2)
                 .accessibilityElement(children: .combine)
             }
+            if showsNeedsPlaceHint {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "mappin.circle")
+                        .font(.system(size: 12, weight: .bold))
+                        .accessibilityHidden(true)
+                    // 正向口吻、直接指路：下方若還有沒位置的照片，就請家長幫它們選地點。
+                    Text(unlocated.isEmpty
+                         ? String(localized: "再選幾張有位置的照片吧")
+                         : String(localized: "再選幾張有位置的照片，或幫下面的照片選個地點"))
+                        .parentFont(.doodleHandwrite(13))
+                }
+                .parentInkSoft()
+                .padding(.top, 2)
+                .accessibilityElement(children: .combine)
+            }
             if isImporting {
                 importingRow
             } else if !places.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(places) { place in
                         placeRow(place)
+                        if expandedPlaceIDs.contains(place.id) {
+                            draftPhotoStrip(place)
+                        }
                         if place.id != places.last?.id {
                             DoodleDashedLine()
                         }
@@ -500,8 +558,31 @@ struct TravelTripFormSheet: View {
     }
 
     private func placeRow(_ place: TravelDraftPlace) -> some View {
-        HStack(spacing: 12) {
-            placeThumbnail(place)
+        let expanded = expandedPlaceIDs.contains(place.id)
+        return HStack(spacing: 12) {
+            // 縮圖＝展開／收起鈕（44pt）；VoiceOver 另掛「移除這個地點」動作。
+            Button {
+                toggleExpanded(place)
+            } label: {
+                placeThumbnail(place)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            // 帶地名：三個地點列讀起來才分得出是哪一個，「移除這個地點」也才有明確對象。
+            .accessibilityLabel(
+                expanded
+                    ? String(localized: "收起 \(place.name) 的照片")
+                    : String(localized: "顯示 \(place.name) 的照片")
+            )
+            .accessibilityAction(named: Text("移除這個地點")) { pendingDraftPlaceRemoval = place }
+            // 長按縮圖「移除這個地點」——掛在整列會蓋到地名欄，長按地名會先跳系統文字選單。
+            .contextMenu {
+                Button(role: .destructive) {
+                    pendingDraftPlaceRemoval = place
+                } label: {
+                    Label("移除這個地點", systemImage: "trash")
+                }
+            }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     TextField(String(localized: "地名"), text: nameBinding(for: place.id))
@@ -514,9 +595,16 @@ struct TravelTripFormSheet: View {
                         .parentInkSoft()
                         .accessibilityHidden(true)
                 }
-                Text("\(dateText(place.visitedAt))・\(place.photos.count) 張照片")
-                    .parentFont(.doodleHandwrite(13))
-                    .parentInkSoft()
+                HStack(spacing: 4) {
+                    Text("\(dateText(place.visitedAt))・\(place.photos.count) 張照片")
+                        .parentFont(.doodleHandwrite(13))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .heavy))
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .animation(.easeOut(duration: 0.18), value: expanded)
+                        .accessibilityHidden(true)
+                }
+                .parentInkSoft()
             }
             Button {
                 pickTarget = .place(place.id)
@@ -532,11 +620,15 @@ struct TravelTripFormSheet: View {
             .accessibilityLabel(String(localized: "換地點"))
         }
         .padding(.vertical, 8)
+        .contentShape(Rectangle())
+        // 點列（地名欄與換地點鈕以外的地方）展開／收起照片。
+        .onTapGesture { toggleExpanded(place) }
     }
 
+    /// 地點列縮圖：第一張照片（移除後自動換成下一張）；還沒產生就先放回憶章。
     @ViewBuilder
     private func placeThumbnail(_ place: TravelDraftPlace) -> some View {
-        if let image = thumbnails[place.id] {
+        if let first = place.photos.first, let image = thumbnails[first.id] {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
@@ -548,6 +640,72 @@ struct TravelTripFormSheet: View {
                 )
         } else {
             TravelStampView(name: place.name, dateText: nil, size: 44)
+        }
+    }
+
+    /// 展開的照片縮圖列（44pt、可換行）＋「移除這個地點」。
+    private func draftPhotoStrip(_ place: TravelDraftPlace) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            draftPhotoFlow(place.photos)
+            Button {
+                pendingDraftPlaceRemoval = place
+            } label: {
+                DoodlePill(label: String(localized: "移除這個地點"), icon: "trash", fill: theme.red)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "移除這個地點"))
+        }
+        .padding(.leading, 56)
+        .padding(.bottom, 10)
+    }
+
+    /// 草稿照片縮圖（44pt）換行排列，每張右上角一顆 ink 邊圓形「×」（觸控區 44pt）。
+    /// 間距 16／上緣留 10：相鄰「×」的 44pt 命中區不重疊、也不蓋到上一列。
+    private func draftPhotoFlow(_ photos: [TravelDraftPhoto]) -> some View {
+        TravelFlowLayout(spacing: 16) {
+            ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
+                draftPhotoCell(photo, index: index)
+            }
+        }
+        .padding(.top, 10)
+        .padding(.trailing, 8)
+    }
+
+    private func draftPhotoCell(_ photo: TravelDraftPhoto, index: Int) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let classic = parentStyle == .classic
+        return ZStack(alignment: .topTrailing) {
+            Group {
+                if let image = thumbnails[photo.id] {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Rectangle().fill(theme.pink)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(shape)
+            .overlay(shape.stroke(classic ? Color.clear : theme.ink, lineWidth: 2))
+            .accessibilityHidden(true)
+            Button {
+                removeDraftPhoto(id: photo.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .heavy))
+                    .foregroundStyle(classic ? Color.white : theme.ink)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(classic ? Color.appDanger : theme.paper))
+                    .overlay(Circle().stroke(classic ? Color.clear : theme.ink, lineWidth: 2))
+                    // 視覺 22pt、命中 44pt；圓心落在縮圖右上角內縮 4pt。
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .offset(x: 14, y: -14)
+            .accessibilityLabel(String(localized: "移除第 \(index + 1) 張照片"))
         }
     }
 
@@ -572,29 +730,35 @@ struct TravelTripFormSheet: View {
     // MARK: 沒有位置的照片（orange banner）
 
     private var unlocatedBanner: some View {
-        Button {
-            pickTarget = .unlocated
-        } label: {
-            HStack(spacing: 12) {
-                DoodleIconBadge(systemName: "mappin.and.ellipse", tint: theme.ink, fill: theme.paper)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(unlocated.count) 張照片沒有位置資訊")
-                        .parentFont(.doodleHandwrite(16))
-                        .parentInk()
-                    Text("手動選地點")
-                        .parentFont(.doodleHandwrite(13))
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                pickTarget = .unlocated
+            } label: {
+                HStack(spacing: 12) {
+                    DoodleIconBadge(systemName: "mappin.and.ellipse", tint: theme.ink, fill: theme.paper)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(unlocated.count) 張照片沒有位置資訊")
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                        Text("手動選地點")
+                            .parentFont(.doodleHandwrite(13))
+                            .parentInk()
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .heavy))
                         .parentInk()
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .heavy))
-                    .parentInk()
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            // 不想留的照片可以逐張拿掉（× 在 Button 外面，不跟整卡的點擊打架）。
+            draftPhotoFlow(unlocated)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 14)
         }
-        .buttonStyle(.plain)
         .doodleCardStyle(background: theme.orange, classicBackground: theme.orange.opacity(0.45))
         .padding(.trailing, DoodleTokens.shadowOffset.width)
         .padding(.bottom, DoodleTokens.shadowOffset.height)
@@ -630,15 +794,56 @@ struct TravelTripFormSheet: View {
         places.append(contentsOf: result.places)
         unlocated.append(contentsOf: result.unlocated)
         skippedCount += result.skipped
-        for place in result.places {
-            if let first = place.photos.first {
-                loadThumbnail(key: place.id, data: first.compressed)
-            }
+        if !result.places.isEmpty || !result.unlocated.isEmpty { hasImported = true }
+        ensureThumbnails(for: result.places.compactMap { $0.photos.first })
+        ensureThumbnails(for: result.unlocated)
+        autoFillDates()
+    }
+
+    // MARK: 草稿移除（純函數 TravelDraftEditing，UI 只負責指派回來與縮圖收尾）
+
+    private func toggleExpanded(_ place: TravelDraftPlace) {
+        if expandedPlaceIDs.contains(place.id) {
+            expandedPlaceIDs.remove(place.id)
+        } else {
+            expandedPlaceIDs.insert(place.id)
+            ensureThumbnails(for: place.photos)
         }
-        for photo in result.unlocated {
+    }
+
+    /// 移除一張草稿照片（地點內或沒位置列）。地點只剩這一張時不直接拿掉——依
+    /// TravelDraftEditing 規則整個地點會跟著消失，所以改走「移除這個地點？」確認，
+    /// 與其他刪地點入口一致，不會一指誤觸「×」整列就無聲不見。
+    private func removeDraftPhoto(id: UUID) {
+        if let place = places.first(where: { $0.photos.contains { $0.id == id } }), place.photos.count == 1 {
+            pendingDraftPlaceRemoval = place
+            return
+        }
+        applyDraft(TravelDraftEditing.removePhoto(id: id, from: draftResult))
+        thumbnails[id] = nil
+    }
+
+    /// 移除一個草稿地點（連同照片；confirmationDialog 已確認）。
+    private func removeDraftPlace(id: UUID) {
+        let victimPhotoIDs = places.first { $0.id == id }?.photos.map(\.id) ?? []
+        applyDraft(TravelDraftEditing.removePlace(id: id, from: draftResult))
+        for photoID in victimPhotoIDs { thumbnails[photoID] = nil }
+    }
+
+    /// 把純函數的結果指派回 @State；收掉已不存在的展開列、補第一張縮圖
+    /// （被移除的若是第一張，列縮圖要換成下一張）。
+    private func applyDraft(_ result: TravelImportResult) {
+        places = result.places
+        unlocated = result.unlocated
+        expandedPlaceIDs = expandedPlaceIDs.filter { id in places.contains { $0.id == id } }
+        ensureThumbnails(for: places.compactMap { $0.photos.first })
+    }
+
+    /// 還沒有縮圖的照片才產生（避免展開／合併時重做）。
+    private func ensureThumbnails(for photos: [TravelDraftPhoto]) {
+        for photo in photos where thumbnails[photo.id] == nil {
             loadThumbnail(key: photo.id, data: photo.compressed)
         }
-        autoFillDates()
     }
 
     /// 使用者沒動過日期時，用地點的造訪日補起訖。
@@ -655,10 +860,14 @@ struct TravelTripFormSheet: View {
     private func loadThumbnail(key: UUID, data: Data) {
         Task {
             let image = await Self.makeThumbnail(data)
-            if let image {
-                thumbnails[key] = image
-            }
+            // 產生期間這張可能已被移除：不回填，免得字典留著孤兒。
+            guard let image, stillHasDraftPhoto(id: key) else { return }
+            thumbnails[key] = image
         }
+    }
+
+    private func stillHasDraftPhoto(id: UUID) -> Bool {
+        unlocated.contains { $0.id == id } || places.contains { place in place.photos.contains { $0.id == id } }
     }
 
     nonisolated private static func makeThumbnail(_ data: Data) async -> UIImage? {
@@ -682,7 +891,8 @@ struct TravelTripFormSheet: View {
     private func pickContextThumbnails(for target: PickTarget) -> [UIImage] {
         switch target {
         case .place(let id):
-            return thumbnails[id].map { [$0] } ?? []
+            guard let first = places.first(where: { $0.id == id })?.photos.first else { return [] }
+            return thumbnails[first.id].map { [$0] } ?? []
         case .unlocated:
             return unlocated.compactMap { thumbnails[$0.id] }
         }
@@ -720,9 +930,6 @@ struct TravelTripFormSheet: View {
                 geocodeStatus: .manual
             )
             places.append(place)
-            if let first = photos.first, let image = thumbnails[first.id] {
-                thumbnails[place.id] = image
-            }
             unlocated = []
             autoFillDates()
         }

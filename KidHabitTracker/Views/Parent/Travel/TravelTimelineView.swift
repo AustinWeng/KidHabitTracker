@@ -92,8 +92,11 @@ private struct TravelTripCard: View {
                 .parentFont(.doodleBody(13))
                 .parentInkSoft()
             HStack(spacing: 10) {
+                // 地點全刪光旅程仍保留：貼紙改寫「還沒有地點」而不是「0 個地方」。
                 DoodleStickerChip(
-                    text: String(localized: "\(trip.placeCount) 個地方"),
+                    text: trip.placeCount == 0
+                        ? String(localized: "還沒有地點")
+                        : String(localized: "\(trip.placeCount) 個地方"),
                     fill: theme.blue,
                     textColor: theme.ink,
                     tilt: -1.2,

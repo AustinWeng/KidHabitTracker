@@ -4394,6 +4394,54 @@
         }
       }
     },
+    "再選幾張有位置的照片吧": {
+      "comment": "旅行回憶：新增旅行草稿地點被移到 0 個、且沒有「沒位置」照片時的提示（儲存鈕停用）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a few more photos with location."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位置情報のある写真をもう何枚か選んでみてください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再選幾張有位置的照片吧"
+          }
+        }
+      }
+    },
+    "再選幾張有位置的照片，或幫下面的照片選個地點": {
+      "comment": "旅行回憶：新增旅行草稿地點被移到 0 個、下方還有「沒位置」照片 banner 時的提示（儲存鈕停用）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a few photos with location, or choose a place for the ones below."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位置情報のある写真を選ぶか、下の写真に場所を決めてあげてください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再選幾張有位置的照片，或幫下面的照片選個地點"
+          }
+        }
+      }
+    },
     "出生年月日": {
       "comment": "生日 sheet 的 Section 標題",
       "extractionState": "manual",
@@ -4774,6 +4822,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "刪除範本？"
+          }
+        }
+      }
+    },
+    "刪除這個地點": {
+      "comment": "旅行回憶：地點卡底部 danger 鈕 Label",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete This Place"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この場所を削除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除這個地點"
+          }
+        }
+      }
+    },
+    "刪除這個地點？": {
+      "comment": "旅行回憶：地點卡刪除地點 confirmationDialog 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete This Place?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この場所を削除しますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除這個地點？"
           }
         }
       }
@@ -10443,6 +10539,30 @@
         }
       }
     },
+    "收起 %@ 的照片": {
+      "comment": "旅行回憶：新增旅行草稿地點列縮圖鈕 a11y（已展開）；%@=地名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide photos of %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@の写真を閉じる"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起 %@ 的照片"
+          }
+        }
+      }
+    },
     "收進日記本": {
       "comment": "編輯頁存檔 CTA（darkInk）",
       "extractionState": "manual",
@@ -14375,7 +14495,7 @@
       }
     },
     "移除": {
-      "comment": "旅行回憶：地點卡「第一次」pill 的 contextMenu／VoiceOver 動作",
+      "comment": "旅行回憶：地點卡「第一次」pill 的 contextMenu／VoiceOver 動作＋移除照片／移除草稿地點 confirmationDialog 按鈕",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -14446,6 +14566,30 @@
         }
       }
     },
+    "移除失敗": {
+      "comment": "旅行回憶：移除照片／刪除地點 save 失敗 alert 標題（已 rollback）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Remove"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除できませんでした"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除失敗"
+          }
+        }
+      }
+    },
     "移除照片": {
       "comment": "頭像 sheet——移除已選照片（destructive）",
       "extractionState": "manual",
@@ -14466,6 +14610,126 @@
           "stringUnit": {
             "state": "translated",
             "value": "移除照片"
+          }
+        }
+      }
+    },
+    "移除第 %lld 張照片": {
+      "comment": "旅行回憶：旅程詳情地點列 VoiceOver 自訂動作＋新增旅行草稿縮圖「×」a11y；n=第幾張",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove photo %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 枚目の写真を削除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除第 %lld 張照片"
+          }
+        }
+      }
+    },
+    "移除這個地點": {
+      "comment": "旅行回憶：新增旅行草稿地點列 contextMenu／展開區 pill 鈕／VoiceOver 動作",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove This Place"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この場所を削除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除這個地點"
+          }
+        }
+      }
+    },
+    "移除這個地點？": {
+      "comment": "旅行回憶：新增旅行草稿移除地點 confirmationDialog 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove This Place?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この場所を削除しますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除這個地點？"
+          }
+        }
+      }
+    },
+    "移除這張照片": {
+      "comment": "旅行回憶：地點卡照片格／旅程詳情照片列 contextMenu 與 VoiceOver 動作、全螢幕看圖右上鈕 a11y",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove This Photo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この写真を削除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除這張照片"
+          }
+        }
+      }
+    },
+    "移除這張照片？": {
+      "comment": "旅行回憶：移除單張照片 confirmationDialog 標題（地點卡／旅程詳情／全螢幕看圖）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove This Photo?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この写真を削除しますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除這張照片？"
           }
         }
       }
@@ -17792,6 +18056,54 @@
         }
       }
     },
+    "這個地點的照片會一起從這次匯入拿掉，之後可以再選一次。": {
+      "comment": "旅行回憶：新增旅行草稿移除地點 confirmationDialog 訊息",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its photos will be removed from this import too. You can pick them again later."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この場所の写真も今回の取り込みから外れます。あとでもう一度選べます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個地點的照片會一起從這次匯入拿掉，之後可以再選一次。"
+          }
+        }
+      }
+    },
+    "這個地點的照片與回憶章會一起移除。": {
+      "comment": "旅行回憶：地點卡刪除地點 confirmationDialog 訊息",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The photos and memory stamp of this place will be removed too."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この場所の写真と思い出スタンプも一緒に削除されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個地點的照片與回憶章會一起移除。"
+          }
+        }
+      }
+    },
     "這個月還沒有活動紀錄": {
       "comment": "月總覽空狀態",
       "extractionState": "manual",
@@ -17884,6 +18196,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "這台裝置還沒登入 iCloud。請到「設定」最上方登入 Apple 帳號，登入後回到這裡就能繼續。"
+          }
+        }
+      }
+    },
+    "這張照片會從這個地點移除，你相簿裡的原始照片不受影響。": {
+      "comment": "旅行回憶：移除單張照片 confirmationDialog 訊息（地點卡照片格／全螢幕看圖／旅程詳情照片列共用）；說明手機相簿原檔不受影響",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This photo will be removed from this place. Your original photo in the Photos library stays untouched."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この写真はこの場所から削除されます。写真アプリの元の写真はそのまま残ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這張照片會從這個地點移除，你相簿裡的原始照片不受影響。"
           }
         }
       }
@@ -18846,6 +19182,30 @@
         }
       }
     },
+    "還沒有地點": {
+      "comment": "旅行回憶：時間軸旅程卡貼紙（地點數 0）＋旅程詳情空地點列標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No places yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ場所がありません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還沒有地點"
+          }
+        }
+      }
+    },
     "還沒有小孩的資料，先到設定新增吧。": {
       "comment": "旅行回憶：表單參與小孩區：家庭沒有小孩時的提示",
       "extractionState": "manual",
@@ -18962,6 +19322,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "還沒有日記"
+          }
+        }
+      }
+    },
+    "還沒有照片": {
+      "comment": "旅行回憶：地點卡照片格為 0 張時的空狀態文字",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No photos yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ写真がありません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還沒有照片"
           }
         }
       }
@@ -19442,6 +19826,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "門檻必須小於下一級的 %lld 星"
+          }
+        }
+      }
+    },
+    "開啟地點卡": {
+      "comment": "旅行回憶：旅程詳情地點列 VoiceOver hint（點一下開地點卡）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens the place card"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "場所カードを開きます"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟地點卡"
           }
         }
       }
@@ -19997,6 +20405,30 @@
         }
       }
     },
+    "顯示 %@ 的照片": {
+      "comment": "旅行回憶：新增旅行草稿地點列縮圖鈕 a11y（未展開）；%@=地名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show photos of %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@の写真を表示"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顯示 %@ 的照片"
+          }
+        }
+      }
+    },
     "體重": {
       "comment": "指標名（segmented picker／百分位 chip／表單欄位標籤）",
       "extractionState": "manual",
@@ -20137,6 +20569,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "點一下拉近"
+          }
+        }
+      }
+    },
+    "點右上角的＋，把照片加進這趟旅行。": {
+      "comment": "旅行回憶：旅程詳情空地點列說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap + in the top right to add photos to this trip."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右上の＋をタップして、この旅に写真を追加しましょう。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點右上角的＋，把照片加進這趟旅行。"
+          }
+        }
+      }
+    },
+    "點地點可以看照片、拿掉不要的。": {
+      "comment": "旅行回憶：新增旅行「找到 N 個地點」標題下的指路 caption（點列展開照片、× 移除）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap a place to see its photos and remove any you don't want."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "場所をタップすると写真を見たり、いらない写真を外したりできます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點地點可以看照片、拿掉不要的。"
           }
         }
       }

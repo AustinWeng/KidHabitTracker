@@ -5,7 +5,11 @@ import PhotosUI
 /// 1.15 旅行回憶：地點卡（PlaceCard artboard，.sheet、presentationDetents [.large]）。
 /// 大回憶章（gold）＋地名＋行政區＋國旗＋「旅程名・yyyy.MM.dd」；「當時」年齡貼紙；
 /// 「第一次」pill 列＋「＋ 加一個第一次」（alert 帶 TextField）；照片格 3 欄
-/// （縮圖；＋格 PhotosPicker 單張加照片）；「一句話回憶」TextField；隱私 caption。
+/// （縮圖；右上「×」／長按／VoiceOver 動作「移除這張照片」；＋格 PhotosPicker 單張加照片）；
+/// 「一句話回憶」TextField；「刪除這個地點」danger 鈕；隱私 caption。
+/// 移除照片／刪地點都先 confirmationDialog，實際動作走 TravelPhotoRemoval（與旅程詳情共用）。
+/// init 不碰 model：父層 `.sheet(item:)` 每次重繪都會重跑 init，地點若正被刪
+/// （本機或 iCloud 鏡射）就會碰到已失效的物件；一句話回憶改在第一次出現時讀。
 struct TravelPlaceCardView: View {
     let place: TravelPlace
 
@@ -15,13 +19,25 @@ struct TravelPlaceCardView: View {
     @Environment(\.dismiss) private var dismiss
     @Query private var allProfiles: [UserProfile]
 
-    @State private var quote: String
+    @State private var quote = ""
+    /// 一句話回憶只從 model 讀一次（@State 跨父層重繪保留，不會被重設）。
+    @State private var hasLoadedQuote = false
     @State private var showAddFirstAlert = false
     @State private var newFirstTag = ""
     @State private var pickerItem: PhotosPickerItem?
     @State private var isAddingPhoto = false
     @State private var addPhotoError: AddPhotoError?
     @State private var fullScreenPhoto: TravelPhoto?
+    /// 照片格長按／VoiceOver 選了「移除這張照片」→ 先問一次。
+    @State private var pendingPhotoRemoval: TravelPhoto?
+    /// 全螢幕看圖裡按了移除：等 cover 收完（onDismiss）再真的刪，
+    /// 避免 cover 還在收場動畫時 body 碰到已刪的 model。
+    @State private var removeAfterFullScreenDismiss: TravelPhoto?
+    @State private var showDeletePlaceConfirm = false
+    /// TravelPhotoRemoval save 失敗（已 rollback）→ alert「移除失敗」。
+    @State private var showRemovalError = false
+    /// 地點已刪：body 不再碰 place，立刻 dismiss（同旅程詳情 isDeleted）。
+    @State private var isDeleted = false
 
     /// 「加照片」失敗原因（讀不到／存不進去）；alert 用。
     private enum AddPhotoError: Identifiable {
@@ -41,10 +57,8 @@ struct TravelPlaceCardView: View {
     /// 「第一次」標籤最長字數（超過會把 pill 列撐爆）。
     private static let maxFirstTagLength = 20
 
-    init(place: TravelPlace) {
-        self.place = place
-        _quote = State(initialValue: place.quote)
-    }
+    /// 本機刪了、或另一台裝置刪了再經 iCloud 鏡射合併進來：body 都不再碰 place。
+    private var isGone: Bool { isDeleted || place.isDeleted }
 
     private var photos: [TravelPhoto] { place.sortedPhotos }
 
@@ -61,6 +75,16 @@ struct TravelPlaceCardView: View {
     }
 
     var body: some View {
+        if isGone {
+            Color.clear
+                .background { DoodlePaperBackground() }
+                .presentationDetents([.large])
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         ZStack {
             DoodlePaperBackground()
             ScrollView {
@@ -71,6 +95,11 @@ struct TravelPlaceCardView: View {
                     }
                     section("第一次") { firstTags }
                     section("照片") {
+                        if photos.isEmpty {
+                            Text("還沒有照片")
+                                .parentFont(.doodleHandwrite(14))
+                                .parentInkSoft()
+                        }
                         photoGrid
                         if isAtPhotoCap {
                             Text("這趟已經很豐富了！一趟最多 \(TravelTrip.maxPhotosPerTrip) 張照片。")
@@ -79,6 +108,7 @@ struct TravelPlaceCardView: View {
                         }
                     }
                     section("一句話回憶") { quoteField }
+                    deletePlaceButton
                     Text("照片與地點只會存在這台裝置和你的 iCloud，不會上傳給我們。")
                         .parentFont(.doodleBody(12))
                         .parentInkSoft()
@@ -112,12 +142,50 @@ struct TravelPlaceCardView: View {
         .onChange(of: pickerItem) { _, item in
             if let item { addPhoto(item) }
         }
+        .confirmationDialog(
+            "移除這張照片？",
+            isPresented: Binding(
+                get: { pendingPhotoRemoval != nil },
+                set: { if !$0 { pendingPhotoRemoval = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingPhotoRemoval
+        ) { photo in
+            Button("移除", role: .destructive) { removePhoto(photo) }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("這張照片會從這個地點移除，你相簿裡的原始照片不受影響。")
+        }
+        .confirmationDialog(
+            "刪除這個地點？",
+            isPresented: $showDeletePlaceConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("刪除", role: .destructive) { deletePlace() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("這個地點的照片與回憶章會一起移除。")
+        }
+        .alert("移除失敗", isPresented: $showRemovalError) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("儲存資料時發生錯誤，請重試。")
+        }
         // 一句話回憶：打字期間只動 @State，寫回 model＋bump updatedAt 留到
         // saveIfNeeded()（onSubmit／onDisappear 各一次）——否則每個字元都會
         // 觸發 autosave＋CloudKit 匯出，trip.updatedAt 也是迷你地圖快照 key。
+        .onAppear { loadQuoteIfNeeded() }
         .onDisappear { saveIfNeeded() }
-        .fullScreenCover(item: $fullScreenPhoto) { photo in
-            TravelFullPhotoView(photo: photo)
+        .fullScreenCover(item: $fullScreenPhoto, onDismiss: {
+            // 全螢幕看圖裡確認過的移除：cover 收完才動 model。
+            if let photo = removeAfterFullScreenDismiss {
+                removeAfterFullScreenDismiss = nil
+                removePhoto(photo)
+            }
+        }) { photo in
+            TravelFullPhotoView(photo: photo, isRemoveDisabled: isAddingPhoto) {
+                removeAfterFullScreenDismiss = photo
+            }
         }
     }
 
@@ -255,17 +323,35 @@ struct TravelPlaceCardView: View {
         let photoCount = photos.count
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
             ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
-                Button {
-                    fullScreenPhoto = photo
-                } label: {
-                    TravelPhotoThumbnail(photoID: photo.id, updatedAt: photo.updatedAt)
-                        .aspectRatio(1, contentMode: .fit)
-                        .clipShape(shape)
-                        .overlay(shape.stroke(ink, lineWidth: isClassic ? 0 : 2.5))
+                ZStack(alignment: .topTrailing) {
+                    Button {
+                        fullScreenPhoto = photo
+                    } label: {
+                        TravelPhotoThumbnail(photoID: photo.id, updatedAt: photo.updatedAt)
+                            .aspectRatio(1, contentMode: .fit)
+                            .clipShape(shape)
+                            .overlay(shape.stroke(ink, lineWidth: isClassic ? 0 : 2.5))
+                    }
+                    .buttonStyle(.plain)
+                    // 不小心加進來的照片可以拿掉：右上「×」／長按／VoiceOver 動作
+                    // 「移除這張照片」→ 先問一次。加照片進行中先停用（addPhoto 的
+                    // Task 回來會對 place 寫欄位，不讓地點／照片在這期間被動）。
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            pendingPhotoRemoval = photo
+                        } label: {
+                            Label("移除這張照片", systemImage: "trash")
+                        }
+                        .disabled(isAddingPhoto)
+                    }
+                    .accessibilityLabel(String(localized: "第 \(index + 1) 張照片，共 \(photoCount) 張"))
+                    .accessibilityHint(String(localized: "全螢幕檢視"))
+                    .accessibilityAction(named: Text("移除這張照片")) {
+                        guard !isAddingPhoto else { return }
+                        pendingPhotoRemoval = photo
+                    }
+                    removePhotoBadge(photo)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "第 \(index + 1) 張照片，共 \(photoCount) 張"))
-                .accessibilityHint(String(localized: "全螢幕檢視"))
             }
             if isAtPhotoCap {
                 // 軟上限：不放「＋」格（正向口吻在下方 caption）。
@@ -296,6 +382,31 @@ struct TravelPlaceCardView: View {
         }
     }
 
+    /// 照片格右上的「×」（同新增旅行草稿 draftPhotoCell 的樣式）：視覺 24pt 貼在
+    /// 角落內縮 4pt，命中 44pt 往格子內延伸、全部落在格子裡（不壓到相鄰格、也不
+    /// 靠 LazyVGrid 外的區域能不能被點）。VoiceOver 不另列這顆鈕——照片格已有
+    /// 「移除這張照片」自訂動作，免得每張照片要滑兩個元素。
+    private func removePhotoBadge(_ photo: TravelPhoto) -> some View {
+        let isClassic = parentStyle == .classic
+        return Button {
+            pendingPhotoRemoval = photo
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 11, weight: .heavy))
+                .foregroundStyle(isClassic ? Color.white : theme.ink)
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(isClassic ? Color.appDanger : theme.paper))
+                .overlay(Circle().stroke(isClassic ? Color.clear : theme.ink, lineWidth: 2))
+                .frame(width: 44, height: 44, alignment: .topTrailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(4)
+        .disabled(isAddingPhoto)
+        .opacity(isAddingPhoto ? 0.5 : 1)
+        .accessibilityHidden(true)
+    }
+
     // MARK: ⑤ 一句話回憶
 
     private var quoteField: some View {
@@ -305,6 +416,24 @@ struct TravelPlaceCardView: View {
             .doodleFieldBox()
             .submitLabel(.done)
             .onSubmit { saveIfNeeded() }
+    }
+
+    // MARK: ⑥ 刪除這個地點（同旅程詳情的「刪除這趟旅行」）
+
+    private var deletePlaceButton: some View {
+        Button(role: .destructive) {
+            showDeletePlaceConfirm = true
+        } label: {
+            Label("刪除這個地點", systemImage: "trash")
+                .parentFont(.doodleHandwrite(17))
+        }
+        .buttonStyle(.doodle(.danger, fullWidth: true))
+        // 加照片進行中停用：addPhoto 的 Task 回來會對這個 place 建關係、寫欄位。
+        .disabled(isAddingPhoto)
+        .opacity(isAddingPhoto ? 0.5 : 1)
+        // 與上方「一句話回憶」輸入框拉開（鍵盤彈出時這顆正好在拇指區），降低誤觸。
+        .padding(.top, 24)
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
     }
 
     // MARK: Actions
@@ -337,8 +466,17 @@ struct TravelPlaceCardView: View {
         }
     }
 
+    /// 一句話回憶只在第一次出現時從 model 讀一次；hasLoadedQuote 是 @State，
+    /// 父層重繪重跑 init 也不會再讀、也不會把打到一半的字沖掉。
+    private func loadQuoteIfNeeded() {
+        guard !hasLoadedQuote, !isGone else { return }
+        hasLoadedQuote = true
+        quote = place.quote
+    }
+
     /// 一句話回憶：只在這裡寫回 model（trim 後真的變了才 bump updatedAt）。
     private func saveIfNeeded() {
+        guard hasLoadedQuote, !isGone else { return }
         let trimmed = quote.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed != place.quote {
             place.quote = trimmed
@@ -350,6 +488,32 @@ struct TravelPlaceCardView: View {
             try modelContext.save()
         } catch {
             modelContext.rollback()
+        }
+    }
+
+    /// 移除一張照片（confirmationDialog 已確認）：刪 model、bump updatedAt、
+    /// 封面重算、清縮圖快取全在 TravelPhotoRemoval；失敗已 rollback → alert。
+    private func removePhoto(_ photo: TravelPhoto) {
+        do {
+            try TravelPhotoRemoval.removePhoto(photo, in: modelContext)
+        } catch {
+            showRemovalError = true
+        }
+    }
+
+    /// 刪除這個地點（cascade 刪照片；旅程保留）。先標 isDeleted 讓 body 不再碰
+    /// place，失敗再復原並提示。
+    private func deletePlace() {
+        // 鈕已停用；再守一次，addPhoto 的 Task 回來不會對已刪的 place 寫東西。
+        guard !isAddingPhoto, !isGone else { return }
+        saveIfNeeded()
+        isDeleted = true
+        do {
+            try TravelPhotoRemoval.removePlace(place, in: modelContext)
+            dismiss()
+        } catch {
+            isDeleted = false
+            showRemovalError = true
         }
     }
 
@@ -375,6 +539,10 @@ struct TravelPlaceCardView: View {
                 addPhotoError = .unreadable
                 return
             }
+            // 兩次 await 期間地點可能已經不在了（本機刪地點鈕雖已停用，iCloud 鏡射
+            // 仍可能刪掉）：不對已刪的 place 建關係、寫欄位——iOS 18+ 會踩到
+            // SwiftData「backing data could no longer be found」，最好也是留孤兒照片。
+            guard !isGone else { return }
             let photo = TravelPhoto(
                 place: place,
                 imageData: compressed,
@@ -401,10 +569,15 @@ struct TravelPlaceCardView: View {
 
 private struct TravelFullPhotoView: View {
     let photo: TravelPhoto
+    /// 地點卡正在加照片：先不讓移除（呼叫端的 addPhoto Task 回來會對 place 寫欄位）。
+    var isRemoveDisabled = false
+    /// 底部「移除這張照片」確認後呼叫（呼叫端等 cover 收完再真的刪）。
+    var onRemove: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @State private var image: UIImage?
+    @State private var showRemoveConfirm = false
 
     var body: some View {
         ZStack {
@@ -419,17 +592,51 @@ private struct TravelFullPhotoView: View {
             }
         }
         .overlay(alignment: .topTrailing) {
+            // 右上只留「關閉」：關圖時慣性伸向右上角，破壞性的移除不放旁邊。
             Button {
                 dismiss()
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 30))
                     .foregroundStyle(.white.opacity(0.9))
-                    .padding(20)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("關閉")
+            .padding(.top, 8)
+            .padding(.trailing, 12)
+        }
+        .overlay(alignment: .bottom) {
+            // 移除放畫面底部中央（相簿 app 慣例），帶文字、離「關閉」遠，不會順手誤按。
+            Button {
+                showRemoveConfirm = true
+            } label: {
+                Label("移除這張照片", systemImage: "trash")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .frame(minHeight: 44)
+                    .background(Capsule().fill(.white.opacity(0.18)))
+                    .contentShape(Capsule())
+            }
+            .disabled(isRemoveDisabled)
+            .opacity(isRemoveDisabled ? 0.5 : 1)
+            .padding(.bottom, 24)
         }
         .onTapGesture { dismiss() }
+        .confirmationDialog(
+            "移除這張照片？",
+            isPresented: $showRemoveConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("移除", role: .destructive) {
+                onRemove()
+                dismiss()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("這張照片會從這個地點移除，你相簿裡的原始照片不受影響。")
+        }
         .task {
             image = await TravelThumbnailLoader.loadFullImage(
                 photoID: photo.id, container: modelContext.container
