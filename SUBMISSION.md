@@ -58,7 +58,8 @@
 - [ ] 審核備註（APPSTORE_REVIEW_NOTES.md）補兩段：1.15 旅行回憶只讀使用者選取照片的 EXIF、不用定位權限；1.16 共享走第二個 iCloud 容器的 CKShare，資料只在使用者之間的 iCloud，開發者不存取；App Privacy 維持「不收集資料」。
 - [ ] 行銷截圖：旅行地圖＋旅程詳情（1.15 鉤子 `-screenshotTab=travel`）＋共享狀態（`-screenshotTravelShare=waiting|syncing|error|intro`），三語 × iPhone 6.9"／iPad 13"。
 - [ ] ASC：1.14.0 版本記錄改名 1.16.0 → 掛 build → 三語 What's New → 送審。
-- [ ] TestFlight 上傳流程照下方「CLI 備忘」（bump `CURRENT_PROJECT_VERSION` → `xcodegen generate` → archive → export → upload）。
+- [x] TestFlight 上傳：**1.16.0 (1) 已於 2026-09-19 00:08 上傳成功**（archive 內含兩個 iCloud 容器；正式簽章 aps-environment=production、icloud-container-environment=Production、beta-reports-active=1）。
+  ⚠️ **坑**：entitlements 新增 iCloud 容器後，第一次 export 用 App Manager 金鑰 `CW4SRXXJ36` 會失敗——「Cloud signing permission error」＋本機快取的「iOS Team Store Provisioning Profile」不含新容器。App Manager 沒有重新產生描述檔的權限，要改用 **Admin 金鑰 `AX4U24N8CU`** 跑 `-exportArchive -allowProvisioningUpdates`，Xcode 才會產生含新容器的 App Store 描述檔。之後同一組 capability 不變時，App Manager 金鑰又能照常上傳。
 
 ---
 
