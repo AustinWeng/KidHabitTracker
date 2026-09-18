@@ -123,12 +123,13 @@ struct KidHabitTrackerApp: App {
         // 旅行 store 不隨 iCloud 開關變動：1.16 的雲端路徑是第二個容器的
         // CKShare 共享區域（PR2 的同步引擎），不走鏡射。
         let travel = ModelStoreLayout.travelConfiguration()
-        // 1.16 搬遷 PR：正式容器開主 store **之前**，先把 1.15 殘留的旅行列讀成 DTO
-        //（sqlite 只跑 SELECT 偵測，App Store 使用者永遠是 0 列、什麼都不開；有殘留才開暫時
-        // 容器就地遷移＋讀取，讀完釋放）。寫進 Travel.store 與刪主 store 舊列在
-        // ContentView.onAppear 的背景 Task（設計與 crash-safe 順序見 LegacyTravelMigration）。
+        // 1.16 搬遷 PR：這裡**只**用 sqlite 查一次「主 store 三張旅行表有沒有列」並記一個
+        // Bool（App Store 使用者永遠是 0 列）。讀照片 bytes、寫 Travel.store、刪主 store
+        // 舊列全部在 ContentView.onAppear 的背景 Task——容器工廠在靜音推播的背景啟動也會
+        // 跑，那裡讀進來的 bytes 會掛著整個 process 生命期卻永遠等不到 onAppear 去用掉
+        //（設計與 crash-safe 順序見 LegacyTravelMigration）。
         if LegacyTravelMigration.isEnabledForThisProcess {
-            LegacyTravelMigration.stageForLaunch(primaryURL: primary.url)
+            LegacyTravelMigration.noteLegacyRowsAtLaunch(primaryURL: primary.url)
         }
         // Try with CloudKit first. Surface the error via UserDefaults so the
         // settings-page diagnostics can tell the user if initialization
@@ -424,10 +425,10 @@ struct ContentView: View {
                 // 家庭快照 sync 之後才排（owner 選舉要讀 merge 後的 Family）。
                 let container = modelContext.container
                 Task {
-                    // 1.16 搬遷 PR：先把啟動時暫存的 1.15 旅行列寫進 Travel.store、再刪主
-                    // store 舊列（沒有批次立刻返回）。放在引擎 configure 之前——第一輪
-                    // push 才會帶上搬進來的旅行。
-                    await LegacyTravelMigration.completeStagedIfNeeded(container: container)
+                    // 1.16 搬遷 PR：把 1.15 殘留在主 store 的旅行列逐趟讀進 Travel.store、
+                    // 再刪主 store 舊列（啟動時沒偵測到殘留就立刻返回）。放在引擎
+                    // configure 之前——第一輪 push 才會帶上搬進來的旅行。
+                    await LegacyTravelMigration.runIfNeeded(container: container)
                     await TravelShareEngine.shared.configure(container: container)
                     #if DEBUG
                     // `-seedTravelShareSchema`：在 travel 容器的 Development 環境寫齊三種

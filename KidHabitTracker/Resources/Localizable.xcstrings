@@ -14589,6 +14589,30 @@
         }
       }
     },
+    "清理中…": {
+      "comment": "1.16 搬遷：手動重試進行中的按鈕文字",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleaning up…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理中…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理中…"
+          }
+        }
+      }
+    },
     "清除搜尋": {
       "comment": "旅行回憶：手動選地點清除搜尋鈕 a11y",
       "extractionState": "manual",
@@ -17643,6 +17667,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "與上月相比"
+          }
+        }
+      }
+    },
+    "舊版旅行資料清理未完成：%@": {
+      "comment": "1.16 搬遷：主 store 的 1.15 舊旅行列刪不掉；%@=錯誤內容",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleaning up old travel data didn’t finish: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以前の旅行データの整理が完了していません：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "舊版旅行資料清理未完成：%@"
           }
         }
       }
@@ -21408,6 +21456,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "重試"
+          }
+        }
+      }
+    },
+    "重試清理": {
+      "comment": "1.16 搬遷：設定頁同步診斷卡的手動重試按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry cleanup"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理をやり直す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重試清理"
           }
         }
       }

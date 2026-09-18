@@ -71,6 +71,11 @@ struct SettingsView: View {
     @State private var lastSyncCheck: Date?
     @State private var syncDiagnostics: CloudKitSharingService.SyncDiagnostics?
     @State private var isCheckingSync = false
+    /// 1.16 搬遷 PR：主 store 的 1.15 舊旅行列刪不掉時的錯誤（LegacyTravelMigration
+    /// 寫進 UserDefaults）。實機 TestFlight 沒接 Xcode，只 print 等於沒回報——隱私承諾
+    /// （「刪除所有資料」刪不到主 store 殘留的照片 blob）會一直破著而沒人知道。
+    @State private var legacyCleanupError: String?
+    @State private var isRetryingLegacyCleanup = false
     @State private var showImporter = false
     @State private var importError: String?
     /// 1.12.1 (3)：加入代碼的錯誤改用當場 alert 呈現。先前借用 importError
@@ -427,6 +432,7 @@ struct SettingsView: View {
     /// the alert bindings above are hoisted).
     private func handleOnAppear() {
         checkNotificationStatus()
+        legacyCleanupError = UserDefaults.standard.string(forKey: LegacyTravelMigration.cleanupErrorKey)
         // Generate family code on first launch
         if familyCode.isEmpty {
             familyCode = syncService.generateFamilyCode()
@@ -1073,7 +1079,8 @@ struct SettingsView: View {
         // （工廠保證同時只有一個有值），同一行「錯誤詳情」顯示；哪一種看狀態列。
         let initError = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitInitErrorKey)
             ?? UserDefaults.standard.string(forKey: KidHabitTrackerApp.localStoreInitErrorKey)
-        if lastSyncCheck != nil || syncDiagnostics != nil || storeStatus != nil || initError != nil {
+        if lastSyncCheck != nil || syncDiagnostics != nil || storeStatus != nil || initError != nil
+            || legacyCleanupError != nil {
             VStack(alignment: .leading, spacing: 8) {
                 if let lastSyncCheck {
                     HStack {
@@ -1119,9 +1126,48 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                legacyTravelCleanupBlock
                 travelShareDiagnosticsBlock
             }
             .settingsCardRow(background: theme.cream)
+        }
+    }
+
+    /// 1.16 搬遷 PR：主 store 的 1.15 舊旅行列刪不掉時才出現。連續失敗
+    /// `LegacyTravelMigration.maxCleanupAttempts` 次後自動重試會停掉，只剩這顆按鈕。
+    @ViewBuilder
+    private var legacyTravelCleanupBlock: some View {
+        if let legacyCleanupError {
+            VStack(alignment: .leading, spacing: 4) {
+                DoodleDashedLine()
+                    .padding(.vertical, 2)
+                Text("舊版旅行資料清理未完成：\(legacyCleanupError)")
+                    .parentFont(.doodleBody(11))
+                    .foregroundStyle(Color.appDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    retryLegacyTravelCleanup()
+                } label: {
+                    Text(isRetryingLegacyCleanup ? "清理中…" : "重試清理")
+                        .parentFont(.doodleBody(12))
+                        .foregroundStyle(theme.blue)
+                }
+                .buttonStyle(.plain)
+                .disabled(isRetryingLegacyCleanup)
+            }
+        }
+    }
+
+    private func retryLegacyTravelCleanup() {
+        guard !isRetryingLegacyCleanup else { return }
+        isRetryingLegacyCleanup = true
+        let container = modelContext.container
+        Task {
+            _ = await LegacyTravelMigration.retryCleanup(container: container)
+            await MainActor.run {
+                legacyCleanupError = UserDefaults.standard.string(forKey: LegacyTravelMigration.cleanupErrorKey)
+                isRetryingLegacyCleanup = false
+            }
         }
     }
 
