@@ -275,6 +275,9 @@ struct ContentView: View {
                             family: family, profiles: allProfiles, context: modelContext
                         )
                     }
+                    // 1.16：旅行回憶家庭共享——回前景排一輪（引擎自己 60 秒節流；
+                    // 開關關／未登入 iCloud 在 poke 裡擋掉）。
+                    TravelShareEngine.poke(.appForeground)
                 }
             }
         }
@@ -410,6 +413,12 @@ struct ContentView: View {
             // remote snapshot?" alert + forced logout flow is gone; merging
             // happens in place and losing nothing means asking nothing.
             if !isScreenshotMode && !isRunningUnitTests {
+                // 1.16：旅行回憶家庭共享引擎拿容器（冪等）；冷啟動那一輪在下面的
+                // 家庭快照 sync 之後才排（owner 選舉要讀 merge 後的 Family）。
+                let container = modelContext.container
+                Task {
+                    await TravelShareEngine.shared.configure(container: container)
+                }
                 Task {
                     let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
                     guard !code.isEmpty else { return }
@@ -422,6 +431,7 @@ struct ContentView: View {
                             family: family, profiles: allProfiles, context: modelContext
                         )
                     }
+                    TravelShareEngine.poke(.appForeground)
                 }
             }
         }

@@ -130,6 +130,11 @@ struct TravelMemoryView: View {
         .task(id: trips.count) {
             await retryUnresolvedGeocodes()
         }
+        .onAppear {
+            // 1.16：進旅行頁排一輪家庭共享同步（引擎 60 秒節流；開關關／未登入
+            // iCloud 在 poke 裡擋掉）。
+            TravelShareEngine.poke(.travelPageOpened)
+        }
         #if DEBUG
         .navigationDestination(item: $screenshotTrip) { trip in
             TravelTripDetailView(trip: trip)

@@ -1003,6 +1003,9 @@ struct TravelTripFormSheet: View {
 
         let drafts = places
         guard !drafts.isEmpty else {
+            // 1.16：只改旅行本體（標題／日期／參加者）也要推；有地點的那條由
+            // TravelTripSaver 存檔成功後觸發。
+            TravelShareEngine.poke(.localChange)
             onSaved()
             dismiss()
             return

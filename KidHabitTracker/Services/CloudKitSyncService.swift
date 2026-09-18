@@ -141,7 +141,9 @@ final class CloudKitSyncService {
     /// trap-assert（publicDB 的 lazy 註解記載的同一行為，實機也會發生，
     /// Swift catch 接不住）。所以任何要碰 CloudKit 的進入點都必須先過
     /// 這個檢查——ubiquityIdentityToken 不經過 CKContainer，不會 trap。
-    static var isICloudSignedIn: Bool {
+    /// nonisolated（1.16）：旅行共享引擎（actor）與 gateway 工廠也要在非 MainActor
+    /// 的情境守門；FileManager 這個查詢本身執行緒安全。
+    nonisolated static var isICloudSignedIn: Bool {
         FileManager.default.ubiquityIdentityToken != nil
     }
 
@@ -178,6 +180,31 @@ final class CloudKitSyncService {
     func syncIfStale(family: Family, profiles: [UserProfile], context: ModelContext, interval: TimeInterval = 60) {
         if let last = lastSyncAttempt, Date().timeIntervalSince(last) < interval { return }
         sync(family: family, profiles: profiles, context: context)
+    }
+
+    /// 1.16 旅行共享 owner 選舉用：**同一條** read-merge-write（不另開第二條寫
+    /// FamilySync 的路徑），只是把完成點暴露出來——引擎把 URL／generation 寫進
+    /// Family 後要等這一輪 conditional save 做完，再讀 Family 看自己有沒有贏。
+    /// 有一輪在跑：掛 followUp 讓它重跑一次（帶上剛寫的欄位），並等到它結束。
+    /// 守門與 sync() 一致：截圖模式、沒家庭代碼、未登入 iCloud 都直接返回。
+    func syncAndWait(family: Family, profiles: [UserProfile], context: ModelContext) async {
+        if ProcessInfo.processInfo.arguments.contains("-screenshotMode") { return }
+        let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
+        guard !code.isEmpty, Self.isICloudSignedIn else { return }
+        if syncInFlight {
+            followUpRequested = true
+            while syncInFlight {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            return
+        }
+        syncInFlight = true
+        lastSyncAttempt = Date()
+        defer { syncInFlight = false }
+        repeat {
+            followUpRequested = false
+            await performSync(family: family, profiles: profiles, context: context, code: code)
+        } while followUpRequested
     }
 
     private func performSync(family: Family, profiles: [UserProfile], context: ModelContext, code: String) async {

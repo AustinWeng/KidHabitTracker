@@ -87,6 +87,9 @@ actor TravelTripSaver {
             modelContext.rollback()
             throw error
         }
+        // 1.16：存檔成功 → 家庭共享引擎排一輪 push（5 秒 debounce；單元測試與
+        // 模擬器在 poke 裡就被擋掉）。
+        TravelShareEngine.poke(.localChange)
         return Summary(placeCount: drafts.count, photoCount: photoCount, coverPhotoId: assignedCover)
     }
 }

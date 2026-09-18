@@ -354,6 +354,8 @@ struct TravelTripDetailView: View {
         isDeleted = true
         modelContext.delete(trip)
         try? modelContext.save()
+        // 1.16：刪旅行 → 家庭共享引擎排一輪（push 端 stamps 有、本機沒有 → 雲端刪）。
+        TravelShareEngine.poke(.localChange)
         dismiss()
     }
 }

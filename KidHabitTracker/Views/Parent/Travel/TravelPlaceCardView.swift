@@ -461,6 +461,7 @@ struct TravelPlaceCardView: View {
         place.trip?.updatedAt = Date()
         do {
             try modelContext.save()
+            TravelShareEngine.poke(.localChange)
         } catch {
             modelContext.rollback()
         }
@@ -486,6 +487,8 @@ struct TravelPlaceCardView: View {
         guard modelContext.hasChanges else { return }
         do {
             try modelContext.save()
+            // 1.16：一句話回憶存好 → 家庭共享引擎排一輪 push。
+            TravelShareEngine.poke(.localChange)
         } catch {
             modelContext.rollback()
         }
@@ -557,6 +560,7 @@ struct TravelPlaceCardView: View {
             }
             do {
                 try modelContext.save()
+                TravelShareEngine.poke(.localChange)
             } catch {
                 modelContext.rollback()
                 addPhotoError = .saveFailed

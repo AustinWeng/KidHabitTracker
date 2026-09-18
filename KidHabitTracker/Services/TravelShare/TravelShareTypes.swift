@@ -1,0 +1,159 @@
+import Foundation
+import Observation
+
+// MARK: - 旅行回憶家庭共享（1.16 PR2）：兩人共用契約
+//
+// 這個檔案是引擎（E）與 UI（U）之間的契約：enum／struct／狀態物件／設定 key
+// 一字不差照 PR2 分工說明。UI 只透過 `TravelShareStatus.shared` 讀狀態、
+// 透過 `TravelShareEngine.shared` 觸發動作；引擎只透過 `TravelShareStatus`
+// 回報。所有型別都是值型別或 @MainActor 物件，跨 actor 傳遞安全。
+
+/// 第二個 iCloud 容器（TRAVEL_SHARE_1.16_SPEC 決策 1）。Developer Portal 尚未
+/// 建立、entitlements 也還沒加——程式碼一律經這個常數引用，協調者之後補
+/// entitlement 時只要對得上這個字串。
+enum TravelShareContainer {
+    static let identifier = "iCloud.com.austinweng.KidHabitTracker.travel"
+
+    /// 共享 zone 的名稱：一個家庭代碼一個 zone（owner 私有庫），participant 端
+    /// 的 zoneID 同名、ownerName 為 owner 的 user record name。
+    static func zoneName(familyCode: String) -> String {
+        "TravelShare-\(familyCode)"
+    }
+}
+
+/// CKRecord 上 `schemaVersion` 欄位的目前版本。讀到更高版本的記錄→忽略、不刪
+/// 本機、不回推（決策二「schemaVersion 閘門」）。Production 一旦部署，欄位型別
+/// 不能改，只能加欄位並 bump 這裡。
+enum TravelShareSchema {
+    static let version = 1
+}
+
+// MARK: - 角色／階段／錯誤
+
+enum TravelShareRole: String, Codable, Sendable {
+    case none
+    case owner
+    case participant
+}
+
+enum TravelSharePhase: Sendable, Equatable {
+    /// 開關關閉、未登入 iCloud、沒有家庭代碼、或在模擬器／單元測試中。
+    case disabled
+    case idle
+    /// participant 已看到分享 URL 但還無法加入（owner 的 zone 尚未建好／
+    /// share 尚未接受成功／自己才剛被加進去）；下一輪再試。
+    case waitingForOwner
+    case syncing(progress: Double?)
+    case error(TravelShareError)
+}
+
+enum TravelShareError: Error, Sendable, Equatable {
+    case notSignedIn
+    case network
+    /// 照片存在建立共享那位家長的 iCloud；他的空間滿了，我這邊也存不進去。
+    case ownerQuotaExceeded
+    /// 我就是 owner，我的 iCloud 空間滿了。
+    case myQuotaExceeded
+    case permissionDenied
+    /// 另一台裝置跑的是更新的 App 版本，寫出的記錄這一版看不懂。
+    case schemaNewer
+    /// 共享區域不存在（owner 刪除了所有資料，或 zone 還沒建好）。
+    case zoneMissing
+    case unknown(String)
+
+    /// 標題（狀態列／設定頁診斷用）。key comment 前綴「旅行共享：」。
+    var localizedTitle: String {
+        switch self {
+        case .notSignedIn:        return String(localized: "尚未登入 iCloud")
+        case .network:            return String(localized: "網路連線不穩")
+        case .ownerQuotaExceeded: return String(localized: "對方的 iCloud 空間不足")
+        case .myQuotaExceeded:    return String(localized: "你的 iCloud 空間不足")
+        case .permissionDenied:   return String(localized: "沒有共享權限")
+        case .schemaNewer:        return String(localized: "需要更新 App")
+        case .zoneMissing:        return String(localized: "共享區域不存在")
+        case .unknown:            return String(localized: "旅行共享同步失敗")
+        }
+    }
+
+    /// 提示（怎麼辦）。
+    var localizedHint: String {
+        switch self {
+        case .notSignedIn:
+            return String(localized: "請到「設定」最上方登入 Apple 帳號並啟用 iCloud，旅行回憶才能全家共享。")
+        case .network:
+            return String(localized: "請檢查網路連線，稍後會自動重試。")
+        case .ownerQuotaExceeded:
+            return String(localized: "旅行照片存在建立共享那位家長的 iCloud。請他清理空間或升級方案後，再重新同步。")
+        case .myQuotaExceeded:
+            return String(localized: "旅行照片存在你的 iCloud。請清理空間或升級方案後，再重新同步。")
+        case .permissionDenied:
+            return String(localized: "這個家庭的共享區域不接受你的寫入，請確認家庭代碼正確，或請建立共享的家長重新開啟共享。")
+        case .schemaNewer:
+            return String(localized: "另一位家長的 App 比較新，請到 App Store 更新後再同步。")
+        case .zoneMissing:
+            return String(localized: "建立共享的家長可能已刪除資料；下一次同步會嘗試重新建立共享區域。")
+        case .unknown(let detail):
+            return String(localized: "同步失敗：\(detail)")
+        }
+    }
+}
+
+// MARK: - 參與者
+
+struct TravelShareParticipant: Identifiable, Sendable, Equatable {
+    /// participant 的 user record name（CKShare.Participant.userIdentity.userRecordID）。
+    let id: String
+    let isOwner: Bool
+    let isMe: Bool
+    /// CKShare.Participant.AcceptanceStatus 的字串（pending／accepted／removed／unknown）。
+    let acceptanceStatus: String
+    /// CKShare.Participant.Permission 的字串（none／readOnly／readWrite／unknown）。
+    let permission: String
+}
+
+// MARK: - 狀態（UI 唯一讀取點）
+
+/// 引擎回報、UI 觀察。所有欄位只在 MainActor 上改（引擎 hop 過來寫）。
+@MainActor
+@Observable
+final class TravelShareStatus {
+    static let shared = TravelShareStatus()
+
+    var role: TravelShareRole = .none
+    var phase: TravelSharePhase = .disabled
+    var participantCount: Int = 0
+    var lastSyncAt: Date?
+    var pendingUploadCount: Int = 0
+    var pendingDownloadCount: Int = 0
+
+    init() {}
+}
+
+// MARK: - 設定（UserDefaults）
+
+enum TravelShareSettings {
+    /// 旅行回憶家庭共享開關；預設開。
+    static let enabledKey = "travelShareEnabled"
+    /// 照片可用行動網路下載／上傳；預設只走 Wi-Fi。
+    static let allowsCellularKey = "travelShareAllowsCellular"
+
+    static var isEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
+    }
+
+    static var allowsCellular: Bool {
+        get { UserDefaults.standard.object(forKey: allowsCellularKey) as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: allowsCellularKey) }
+    }
+}
+
+// MARK: - 同步觸發原因
+
+enum TravelShareSyncReason: String, Sendable, CaseIterable {
+    case appForeground
+    case travelPageOpened
+    case localChange
+    case settingsChanged
+    case manual
+}

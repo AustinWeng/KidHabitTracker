@@ -3001,6 +3001,30 @@
         }
       }
     },
+    "你的 iCloud 空間不足": {
+      "comment": "旅行共享：錯誤標題——自己是 owner、配額不足",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your iCloud storage is full"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたのiCloudの空き容量が不足しています"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的 iCloud 空間不足"
+          }
+        }
+      }
+    },
     "你的名字（選填）": {
       "comment": "onboarding 家長名 TextField placeholder＋join 流程欄位標題",
       "extractionState": "manual",
@@ -4176,6 +4200,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "共 %lld 篇"
+          }
+        }
+      }
+    },
+    "共享區域不存在": {
+      "comment": "旅行共享：錯誤標題——zone 不見了",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared area not found"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有エリアが見つかりません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享區域不存在"
           }
         }
       }
@@ -5872,6 +5920,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "另一位家長已在他的裝置上刪除此家庭的所有資料，本機資料也一併清除。"
+          }
+        }
+      }
+    },
+    "另一位家長的 App 比較新，請到 App Store 更新後再同步。": {
+      "comment": "旅行共享：錯誤提示——schemaNewer",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The other parent's app is newer. Update from the App Store, then sync again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一方の保護者のアプリの方が新しいバージョンです。App Storeで更新してから同期してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一位家長的 App 比較新，請到 App Store 更新後再同步。"
           }
         }
       }
@@ -8021,6 +8093,30 @@
         }
       }
     },
+    "對方的 iCloud 空間不足": {
+      "comment": "旅行共享：錯誤標題——owner（對方）配額不足",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The other parent's iCloud storage is full"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手のiCloudの空き容量が不足しています"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對方的 iCloud 空間不足"
+          }
+        }
+      }
+    },
     "對方的資料由較新版本的點點任務建立，請先更新 App 再加入。": {
       "comment": "加入時 schema 過新錯誤；含品牌名",
       "extractionState": "manual",
@@ -8389,6 +8485,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "尚未有紀錄"
+          }
+        }
+      }
+    },
+    "尚未登入 iCloud": {
+      "comment": "旅行共享：錯誤標題——未登入 iCloud",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not signed in to iCloud"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloudにサインインしていません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未登入 iCloud"
           }
         }
       }
@@ -8981,6 +9101,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "建立"
+          }
+        }
+      }
+    },
+    "建立共享的家長可能已刪除資料；下一次同步會嘗試重新建立共享區域。": {
+      "comment": "旅行共享：錯誤提示——zone 不見了",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The parent who set up sharing may have deleted their data. The next sync will try to create the shared area again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有を作成した保護者がデータを削除した可能性があります。次回の同期で共有エリアの再作成を試みます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立共享的家長可能已刪除資料；下一次同步會嘗試重新建立共享區域。"
           }
         }
       }
@@ -10947,6 +11091,30 @@
         }
       }
     },
+    "旅行共享同步失敗": {
+      "comment": "旅行共享：錯誤標題——其他未知錯誤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel sharing sync failed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行の共有の同期に失敗しました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行共享同步失敗"
+          }
+        }
+      }
+    },
     "旅行名稱": {
       "comment": "旅行回憶：表單「旅行名稱」欄位標籤＋TextField a11y",
       "extractionState": "manual",
@@ -11015,6 +11183,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "旅行回憶資料庫開啟失敗，本次啟動的旅行資料不會保存"
+          }
+        }
+      }
+    },
+    "旅行照片存在你的 iCloud。請清理空間或升級方案後，再重新同步。": {
+      "comment": "旅行共享：錯誤提示——自己是 owner、配額不足",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel photos are stored in your iCloud. Free up space or upgrade your plan, then sync again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の写真はあなたのiCloudに保存されます。空き容量を確保するかプランをアップグレードしてから、もう一度同期してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行照片存在你的 iCloud。請清理空間或升級方案後，再重新同步。"
+          }
+        }
+      }
+    },
+    "旅行照片存在建立共享那位家長的 iCloud。請他清理空間或升級方案後，再重新同步。": {
+      "comment": "旅行共享：錯誤提示——owner（對方）配額不足",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travel photos are stored in the iCloud of the parent who set up sharing. Ask them to free up space or upgrade their plan, then sync again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅の写真は共有を作成した保護者のiCloudに保存されます。空き容量を確保するかプランをアップグレードしてから、もう一度同期してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旅行照片存在建立共享那位家長的 iCloud。請他清理空間或升級方案後，再重新同步。"
           }
         }
       }
@@ -13028,6 +13244,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "沒有位置的照片可以手動選"
+          }
+        }
+      }
+    },
+    "沒有共享權限": {
+      "comment": "旅行共享：錯誤標題——permissionDenied",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sharing permission"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有の権限がありません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有共享權限"
           }
         }
       }
@@ -15478,6 +15718,30 @@
         }
       }
     },
+    "網路連線不穩": {
+      "comment": "旅行共享：錯誤標題——網路",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unstable network connection"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ネットワーク接続が不安定です"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "網路連線不穩"
+          }
+        }
+      }
+    },
     "線": {
       "comment": "Chart .value series 標識（內部分組用，不顯示）",
       "extractionState": "manual",
@@ -16953,6 +17217,30 @@
         }
       }
     },
+    "請到「設定」最上方登入 Apple 帳號並啟用 iCloud，旅行回憶才能全家共享。": {
+      "comment": "旅行共享：錯誤提示——未登入 iCloud",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with your Apple Account at the top of Settings and turn on iCloud so travel memories can be shared with the whole family."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「設定」の一番上でAppleアカウントにサインインし、iCloudをオンにすると、旅の思い出を家族みんなで共有できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請到「設定」最上方登入 Apple 帳號並啟用 iCloud，旅行回憶才能全家共享。"
+          }
+        }
+      }
+    },
     "請大人到「設定」裡打開麥克風，\n星寶才能幫你記日記喔。": {
       "comment": "麥克風權限被拒的提示卡說明（含換行）",
       "extractionState": "manual",
@@ -17045,6 +17333,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "請檢查網路連線，並確認 iCloud 已在系統設定中登入。"
+          }
+        }
+      }
+    },
+    "請檢查網路連線，稍後會自動重試。": {
+      "comment": "旅行共享：錯誤提示——網路",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your network connection. We'll retry automatically."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ネットワーク接続を確認してください。あとで自動的に再試行します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查網路連線，稍後會自動重試。"
           }
         }
       }
@@ -18124,6 +18436,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "這個地點的照片與回憶章會一起移除。"
+          }
+        }
+      }
+    },
+    "這個家庭的共享區域不接受你的寫入，請確認家庭代碼正確，或請建立共享的家長重新開啟共享。": {
+      "comment": "旅行共享：錯誤提示——permissionDenied",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This family's shared area doesn't accept your changes. Check that the family code is correct, or ask the parent who set up sharing to turn it on again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この家族の共有エリアはあなたの変更を受け付けません。家族コードが正しいか確認するか、共有を作成した保護者に共有をもう一度オンにしてもらってください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個家庭的共享區域不接受你的寫入，請確認家庭代碼正確，或請建立共享的家長重新開啟共享。"
           }
         }
       }
@@ -20305,6 +20641,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "需要拍照證明"
+          }
+        }
+      }
+    },
+    "需要更新 App": {
+      "comment": "旅行共享：錯誤標題——遠端記錄 schemaVersion 更高",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App update required"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリの更新が必要です"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要更新 App"
           }
         }
       }

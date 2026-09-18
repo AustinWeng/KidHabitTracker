@@ -22,6 +22,11 @@ final class TravelPhoto {
     var sortOrder: Int = 0
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
+    /// 1.16 PR2：imageData 落地的時間。nil＝還沒有照片 bytes——家庭共享 pull 先建
+    /// metadata、asset 稍後分批下載，這個欄位讓引擎與縮圖判斷「還沒下載」而不用
+    /// 讀 imageData。本機新增（有 imageData）時＝建立時間；下載完成時＝當時。
+    /// **不是** LWW 時鐘：下載完成不 bump updatedAt。optional 以利輕量遷移。
+    var imageFetchedAt: Date?
 
     var coordinate: CLLocationCoordinate2D? {
         guard let latitude, let longitude else { return nil }
@@ -45,5 +50,6 @@ final class TravelPhoto {
         self.sortOrder = sortOrder
         self.createdAt = Date()
         self.updatedAt = Date()
+        self.imageFetchedAt = imageData == nil ? nil : Date()
     }
 }

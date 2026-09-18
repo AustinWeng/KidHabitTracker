@@ -47,6 +47,7 @@ enum TravelPhotoRemoval {
             throw error
         }
         evictThumbnails([key])
+        TravelShareEngine.poke(.localChange)
         return key
     }
 
@@ -103,13 +104,17 @@ enum TravelPhotoRemoval {
             throw error
         }
         evictThumbnails(keys)
+        TravelShareEngine.poke(.localChange)
         return keys
     }
 
     /// 旅程「剩餘」的第一張照片（地點依 visitedAt／sortOrder、照片依 sortOrder／
     /// takenAt，與 TravelTripSaver 補封面時同口徑）。呼叫端在 delete 之前算；
     /// 仍用 id 明確排除被刪的地點／照片，不靠 SwiftData 的時序。
-    static func firstPhotoID(
+    /// nonisolated（1.16 PR2）：家庭共享引擎在背景 ModelActor 套用遠端刪除時重用
+    /// 同一支重算封面——只讀傳入 model 的欄位，呼叫端負責在持有該 model 的
+    /// context／actor 上呼叫。
+    nonisolated static func firstPhotoID(
         in trip: TravelTrip,
         excludingPhotoIDs: Set<UUID>,
         excludingPlaceID: UUID?
@@ -121,7 +126,7 @@ enum TravelPhotoRemoval {
         )
     }
 
-    static func firstPhotoID(
+    nonisolated static func firstPhotoID(
         in trip: TravelTrip,
         excludingPhotoIDs: Set<UUID>,
         excludingPlaceIDs: Set<UUID>
@@ -137,7 +142,8 @@ enum TravelPhotoRemoval {
     /// 安全）。刪除前已啟動的縮圖 load 可能在這之後才把 .jpg／.nophoto 寫回去——
     /// key 含已刪照片的 id、之後不會再被查到，功能無害，最多在 Caches 暫留一張
     /// ≤200px 縮圖，等下次進旅行回憶頁的 prune 掃掉。
-    private static func evictThumbnails(_ keys: [String]) {
+    /// nonisolated（1.16 PR2）：家庭共享引擎套用遠端刪除／下載完 asset 也用它清。
+    nonisolated static func evictThumbnails(_ keys: [String]) {
         guard !keys.isEmpty else { return }
         Task.detached(priority: .utility) {
             for key in keys {
