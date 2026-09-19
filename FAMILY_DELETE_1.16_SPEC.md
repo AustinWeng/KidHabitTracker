@@ -402,8 +402,7 @@ issuer：角色 creator → `creator`；角色 unknown（次要入口）→ `unv
 
 ### 14.0 前提：公開庫權限兩種都要安全
 
-2026-09-19 起 Production 的 FamilySync 是 `_icloud`＝Write（任何 Apple ID 都能改寫或刪除 `family-<code>` 與標記），之後可能退回
-`_icloud`＝Create（不同 Apple ID 只能建立、不能改寫或刪除別人的記錄，成員只能單向同步）。§一～§十三 的設計假設「只有建立者的
+2026-09-19 02:04 起 Production 的 FamilySync 曾是 `_icloud`＝Write（任何 Apple ID 都能改寫或刪除 `family-<code>` 與標記），**同日 12:21 已退回** `_icloud`＝Create 並部署 Production（Console diff 只有這一行：`GRANT CREATE, WRITE TO "_icloud"` → `GRANT CREATE TO "_icloud"`；部署後在 Production 的 Security Roles 頁確認 FamilySync 的 _icloud 只剩 Create）（不同 Apple ID 只能建立、不能改寫或刪除別人的記錄，成員只能單向同步）。§一～§十三 的設計假設「只有建立者的
 Apple ID 刪得掉資料記錄」，Write 下不成立：1.13 的成員按刪除會寫舊版標記**並且真的刪掉**資料記錄，R5 判 `deletedLegacy` →
 1.16 裝置照樣自清（稽核 snapshot A1 等 4 條）。App Store 的 1.13 與 TestFlight 1.16.0 (1) 的行為改不了，1.16 新版要能防禦。
 
@@ -910,7 +909,7 @@ claim 比對（同 Apple ID 別代碼、claim 清空、同 zone 新 URL、空白
 
 | # | 嚴重度 | 處理 | 說明 |
 |---|---|---|---|
-| A1 | must | 已修 0e0b991；權限退回 Create 需 Austin | 1.13 成員在 Write 下刪掉資料記錄 → 1.16 不再自動清空，改「已被刪除」頁；建立者以釘住的 Apple ID 修復。1.13 裝置仍會自清（只能靠更新）。修法 (1) 把 `_icloud` 退回 Create 是 Production 設定，程式兩種權限都安全（§14.8、§17.9） |
+| A1 | must | 已修 0e0b991；權限已於 2026-09-19 12:21 退回 Create | 1.13 成員在 Write 下刪掉資料記錄 → 1.16 不再自動清空，改「已被刪除」頁；建立者以釘住的 Apple ID 修復。1.13 裝置仍會自清（只能靠更新）。修法 (1) 把 `_icloud` 退回 Create 是 Production 設定，程式兩種權限都安全（§14.8、§17.9） |
 | A2 | should | 需 Austin | Console 確認 FamilySync 的 familyCode／updatedAt／recordName 沒有 QUERYABLE／SORTABLE／SEARCHABLE index，有就移除後部署 |
 | A3 | must | 已修 9eb7f1e | 另一台傳來的小孩刪除改兩段式（隱藏＋家長總覽決定卡）；本次讓匯出帶上等決定的小孩、決定卡不承諾一定恢復 |
 | A4 | must | 已修 0e0b991；schema 部分不修 | 不再自動產生代碼、「家庭代碼遺失」卡。Family 加 shareCode 欄位需要部署 schema，本次不做（§14.9） |
@@ -930,7 +929,7 @@ claim 比對（同 Apple ID 別代碼、claim 清空、同 zone 新 URL、空白
 
 | # | 嚴重度 | 處理 | 說明 |
 |---|---|---|---|
-| A1 | must | 已修 0e0b991；權限退回 Create 需 Austin | 同 snapshot A1 |
+| A1 | must | 已修 0e0b991；權限已於 2026-09-19 12:21 退回 Create | 同 snapshot A1 |
 | A2 | must | 已處理（Console＋0e0b991） | 事故標記已由 Austin 在 Console 刪除（§一.6）；之後非建立者寫的標記由建立者的裝置在 Write 下刪掉。1.13 裝置看到任何標記仍會自清 |
 | A3 | must | 已修 0e0b991 | R1／R4／R5 改以釘住的建立者判斷，不再依賴 permissionFailure |
 | A4 | must | 已修 0e0b991＋本次 | 遠端刪除不再自動清空；本次讓「已被刪除」頁的每個動作都要家長 PIN、加「稍後再說」 |
@@ -987,5 +986,5 @@ claim 比對（同 Apple ID 別代碼、claim 清空、同 zone 新 URL、空白
 
 統計（python 依上表「處理」欄計）：已修 43 條、已緩解 2 條（snapshot A14、destructive A16）、部分處理 2 條（destructive A14、mirror A12）、
 不修 8 條（snapshot A6／A10／A12、destructive A9／A12／A13、travel A8、mirror A9）、需 Austin 決定 3 條（snapshot A2、destructive A7、mirror A14）、
-Console 已處理 1 條（destructive A2），共 59 條。snapshot A1／destructive A1 的程式修正已完成，其中「把 `_icloud` 退回 Create」仍由 Austin 決定；
+Console 已處理 1 條（destructive A2），共 59 條。snapshot A1／destructive A1 的程式修正已完成，其中「把 `_icloud` 退回 Create」已於 2026-09-19 12:21 完成（Austin 授權、部署 Production）；
 第四輪審查另有 1 條需 Austin 決定（17.8 第一點）。

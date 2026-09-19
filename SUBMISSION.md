@@ -1,7 +1,7 @@
 # 點點任務 — App Store 上架進度
 
 > 上次更新：2026-09-18
-> 目前版本：**1.13.0** 已上架（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審（WAITING_FOR_REVIEW，發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節
+> 目前版本：**1.13.0** 已上架（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節
 > 下次打開時請說：「**繼續上架點點任務**」
 
 ---
@@ -28,7 +28,8 @@
 
 ## 🧭 1.16.0 旅行回憶全家共享（2026-09-19 已 Submit，build 2）
 
-> **送審紀錄（2026-09-19）**：1.16.0 (2)（commit 153891d，含 family-delete-fix）上傳 → VALID → asc_push_116.py 推版號、三語文案、審核備註（3,943 字元）、60 張截圖、releaseType MANUAL、掛 build → 獨立唯讀驗收全數一致 → 07:33 送審，reviewSubmission `8d990eae-0363-4039-8bef-4b6ed2893c32`（WAITING_FOR_REVIEW）。build 1 只留 TestFlight（它有「加入的家長能刪整個家庭」的問題，不要再裝）。
+> **送審紀錄（2026-09-19）**：1.16.0 (2)（commit 153891d，含 family-delete-fix）上傳 → VALID → asc_push_116.py 推版號、三語文案、審核備註（3,943 字元）、60 張截圖、releaseType MANUAL、掛 build → 獨立唯讀驗收全數一致 → 07:33 送審，reviewSubmission `8d990eae-0363-4039-8bef-4b6ed2893c32`（WAITING_FOR_REVIEW）→ 同日中午 reviewSubmission COMPLETE、版本 **PENDING_DEVELOPER_RELEASE**，等 Austin 兩機實測後手動發布。build 1 只留 TestFlight（它有「加入的家長能刪整個家庭」的問題，不要再裝）。
+> **同日 12:2x–12:3x（Austin 授權，經 Console／ASC 網頁）**：CloudKit FamilySync `_icloud` 退回 Create 並部署 Production；App Privacy 標籤改為 5 種資料（Device ID、Photos or Videos、Health、Name、Other User Content，全部 Not Linked／App Functionality／非追蹤）並發布。
 
 ### 發布策略（Austin 2026-09-18 決定）
 - **App Store 直接出 1.16.0**，1.15 只留 TestFlight（1.15.0 (1)(2)），不單獨送審。1.16.0 一車帶三件事：**1.14** iOS 27／Xcode 27 修正（錄音取消還原鎖屏、拔耳機／音訊重置收尾、播放後釋放音訊、前景通知）、**1.15** 旅行回憶、**1.16** 旅行回憶全家共享（CKShare 共享區域，TRAVEL_SHARE_1.16_SPEC.md）。

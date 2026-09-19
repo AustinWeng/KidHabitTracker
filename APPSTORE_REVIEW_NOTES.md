@@ -8,7 +8,7 @@
 > 本檔所有按鈕文字都在 2026-09-19 對照程式碼與 `Localizable.xcstrings` 的 en 譯文確認過（對照表見「字串對照」一節）。
 
 > **送審前待辦（2026-09-19 驗證後補）**
-> 1. **Austin 手動**：ASC 網頁 App Privacy 頁把 Photos or Videos 的用途從 Analytics 改成 App Functionality，並補 Identifiers → Device ID（見最後一節）。沒改的話，審核備註與描述的「No analytics／沒有分析」會和公開標籤互相矛盾。API 不能改這一頁。
+> 1. ~~ASC 網頁 App Privacy 頁把 Photos or Videos 的用途從 Analytics 改成 App Functionality，並補 Identifiers → Device ID~~ → **2026-09-19 12:3x 已發布**（Austin 授權，經 ASC 網頁）：5 種資料全部 Not Linked、App Functionality、非追蹤——Device ID、Photos or Videos、Health（Austin 決定加上）、Name、Other User Content。見最後一節。
 > 2. **Austin 決定**：「For Kids」類字眼保留給 Kids 類別（Guideline 2.3.8），App 在 Education＋Lifestyle，所以 1.16 文案已拿掉 en「Made for kids aged 4 to 12」、ja「4〜12歳のお子さま向け」與 FOR KIDS／こども向け 小標。
 > 3. **下一個 build**：成長紀錄頁「身高贏過約 N% 的同齡孩子」（`GrowthTrackingView.swift` percentileBlock）是同齡比較的輸贏說法；1.16 截圖 04 改拍曲線卡避開它，App 字串建議下一版改成中性的 WHO 百分位描述。另外地點卡隱私句「…你的 iCloud，不會上傳給我們」建議改成「…你們家的 iCloud，我們不會存取」。
 
@@ -146,7 +146,9 @@ Info.plist 只有兩個 usage description：
 
 **PrivacyInfo.xcprivacy 宣告**（全部 Linked = No、Tracking = No、Purpose = App Functionality）：Name、Other User Content、Photos or Videos、**Device ID**。
 
-**對照結果（需要 Austin 在 ASC 網頁的 App Privacy 頁手動處理，API 不能改）**：
+**2026-09-19 12:3x 已處理並發布**（ASC 網頁；App Privacy 的資料類型變更立即生效，不需新版本）：現在是 Data Not Linked to You → Identifiers（Device ID）、User Content（Photos or Videos、Other User Content）、Health & Fitness（Health）、Contact Info（Name），全部 Used for App Functionality、不用於追蹤。以下是處理前的對照紀錄：
+
+**對照結果（處理前）**：
 1. **Photos or Videos 的用途勾成 Analytics，應改成 App Functionality**。App 沒有任何分析，這個勾選和審核備註「No analytics」互相矛盾。
 2. xcprivacy 有 Device ID，公開標籤沒有 Identifiers。程式碼確認：`CloudKitSyncService` 把 `syncDeviceId`（identifierForVendor 衍生值）寫進 public DB family record 與 tombstone 的 `deviceName` 欄位（CloudKitSyncService.swift:279、:360），開發者從 Console 讀得到，所以 xcprivacy 是對的、標籤少了。建議標籤補 **Identifiers → Device ID**（Not Linked、App Functionality）。
 3. 舊版本檔曾列 Health（身高體重），xcprivacy 與公開標籤都沒有。程式碼確認：public DB 的家庭快照**包含**小孩生日與成長紀錄（`SnapshotSchema` 的 `birthDate`、`growthRecords`），不是只在私有庫。現行標籤只能靠「Other User Content」涵蓋；是否另列 **Health**（Not Linked、App Functionality）由 Austin 決定，建議列上，與「成長紀錄」的行銷主打一致、也避免被認定漏報。
