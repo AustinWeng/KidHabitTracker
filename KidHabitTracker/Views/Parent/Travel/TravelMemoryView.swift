@@ -94,7 +94,7 @@ struct TravelMemoryView: View {
                 .foregroundStyle(.primary)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.appDanger.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                .background(Color.appDangerFill.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
                 .padding(.horizontal, 20)
             }
 

@@ -1132,7 +1132,7 @@ struct SettingsView: View {
                                     ForEach(0..<family.dailyCompletionBonusStars, id: \.self) { _ in
                                         Image(systemName: "star.fill")
                                             .font(.caption)
-                                            .foregroundStyle(theme.gold)
+                                            .foregroundStyle(theme.starIcon)
                                     }
                                 }
                             }
@@ -1192,7 +1192,7 @@ struct SettingsView: View {
                                         .parentInk()
                                     Image(systemName: "star.fill")
                                         .font(.caption)
-                                        .foregroundStyle(theme.gold)
+                                        .foregroundStyle(theme.starIcon)
                                 }
                             }
                         }
@@ -1477,7 +1477,7 @@ struct SettingsView: View {
                 } label: {
                     Text(isRetryingLegacyCleanup ? "清理中…" : "重試清理")
                         .parentFont(.doodleBody(12))
-                        .foregroundStyle(theme.blue)
+                        .foregroundStyle(theme.blueText)
                 }
                 .buttonStyle(.plain)
                 .disabled(isRetryingLegacyCleanup)
@@ -1869,7 +1869,7 @@ struct SettingsView: View {
             DoodleSettingsRow(
                 icon: Self.deletionIcon(for: action),
                 iconFill: isPrimary
-                    ? (parentStyle == .classic ? Color.appDanger.opacity(0.35) : .white.opacity(0.75))
+                    ? (parentStyle == .classic ? Color.appDangerFill.opacity(0.35) : .white.opacity(0.75))
                     : theme.red.opacity(0.35),
                 title: Self.deletionTitle(for: action, role: effectiveRole, hasFamilyCode: hasFamilyCodeForDeletion),
                 subtitle: Self.deletionSubtitle(for: action),
@@ -1885,7 +1885,7 @@ struct SettingsView: View {
         }
         .buttonStyle(.plain)
         .disabled(isDeletingAll || isPreparingDeviceClear)
-        .settingsCardRow(background: isPrimary ? Color.appDanger : theme.paper)
+        .settingsCardRow(background: isPrimary ? Color.appDangerFill : theme.paper)
     }
 
     static func deletionIcon(for action: FamilyDeletionAction) -> String {

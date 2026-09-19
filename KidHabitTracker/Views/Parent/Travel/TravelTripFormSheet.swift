@@ -1116,7 +1116,7 @@ struct TravelSmallGhostButtonLabel: View {
                 Text(text)
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(theme.primary)
+            .foregroundStyle(theme.primaryText)
             .padding(.horizontal, 14)
             .frame(minHeight: 44)
             .background(

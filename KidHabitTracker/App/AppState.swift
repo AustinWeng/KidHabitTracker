@@ -20,19 +20,29 @@ final class AppState {
         currentProfile != nil
     }
 
+    // 1.17：換人時同步把 ThemeManager 綁到新的人（同一個 transaction），
+    // 第一幀就是這個人的風格——經典簡約家長進家長區不會先閃一幀糖果貼紙。
+    // DoodleThemeHost 的 .task 仍保留當冷啟動／遠端重建的備援。
+
+    @MainActor
     func switchToChild(_ child: UserProfile) {
+        ThemeManager.shared.bind(ownerID: child.id.uuidString, role: child.role)
         currentProfile = child
         isParentMode = false
         selectedChildTab = 0
     }
 
+    @MainActor
     func switchToParent(_ parent: UserProfile) {
+        ThemeManager.shared.bind(ownerID: parent.id.uuidString, role: parent.role)
         currentProfile = parent
         isParentMode = true
         selectedParentTab = 0
     }
 
+    @MainActor
     func logout() {
+        ThemeManager.shared.bind(ownerID: nil, role: nil)
         currentProfile = nil
         isParentMode = false
         selectedParentTab = 0

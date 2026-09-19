@@ -88,13 +88,18 @@ struct DoodlePaletteSwitcher: View {
 /// The choice is app-wide for the parent area only; the child side never
 /// changes. Persisted via @AppStorage and injected by ParentTabView, so
 /// switching re-renders the whole parent tree immediately.
+///
+/// 1.17 過渡：風格改存在每個家長自己的 `visualStyle.<ownerID>`。第 4 批的
+/// `VisualStyleSwitcher`（三張卡）上線前，這兩張卡直接寫 ThemeManager：
+/// 「手繪塗鴉」→ 清爽繪本、「經典簡約」→ 經典簡約；不再寫 1.16 的全域
+/// `parentUIStyle`（那個 key 只剩遷移來源）。
 struct ParentStyleSwitcher: View {
-    @AppStorage(ParentUIStyle.storageKey) private var parentUIStyleRaw: String = ParentUIStyle.doodle.rawValue
+    @Bindable private var manager = ThemeManager.shared
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
 
     private var selection: ParentUIStyle {
-        ParentUIStyle(rawValue: parentUIStyleRaw) ?? .doodle
+        manager.style.parentUIStyle
     }
 
     var body: some View {
@@ -123,8 +128,11 @@ struct ParentStyleSwitcher: View {
         let selected = selection == style
 
         Button {
-            guard parentUIStyleRaw != style.rawValue else { return }
-            parentUIStyleRaw = style.rawValue
+            // 比對實際的 VisualStyle（不是推出來的 parentUIStyle）：candy 也會被
+            // 當成「手繪塗鴉」選中，但點下去仍要能切到清爽繪本。
+            let target: VisualStyle = style == .classic ? .classic : .storybook
+            guard manager.style != target else { return }
+            manager.chooseStyle(target)
             let haptic = UIImpactFeedbackGenerator(style: .light)
             haptic.impactOccurred()
         } label: {

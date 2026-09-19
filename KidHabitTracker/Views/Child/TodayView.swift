@@ -526,6 +526,11 @@ struct TodayView: View {
     private func presentAgreementNoticeIfNeeded() {
         guard !showCelebration, agreementNotice == nil,
               let childId = child?.id else { return }
+        #if DEBUG
+        // 截圖掛鉤：-screenshotSkipAgreementNotice 不彈約定提示（示範資料每次
+        // 重裝都有「今天的約定」，會整頁蓋住今天頁，拍不到任務卡）。
+        if ProcessInfo.processInfo.arguments.contains("-screenshotSkipAgreementNotice") { return }
+        #endif
         let todays = todaysAgreements
         guard !todays.isEmpty else { return }
 
@@ -597,9 +602,26 @@ struct TaskCardView: View {
     let task: TaskInstance
     let onComplete: () -> Void
     @Environment(\.doodleTheme) private var theme
+    /// 1.17：已完成卡改用依風格的明亮完成樣式（不再蓋 0.65 半透明遮罩）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    private var isApproved: Bool { task.status == .approved }
+    /// 糖果貼紙／清爽繪本（小孩端只會是這兩種；`.classic` 維持 1.16 畫法）。
+    private var isStyled: Bool { visualStyle != .classic }
+
+    /// 已完成卡：B 整張萊姆綠 #9BE38F＋白邊；C 主題淡底＋淡描邊、不加柔影。
+    private var cardBackground: Color {
+        guard isApproved else { return theme.paper }
+        return isStyled ? tokens.doneFill : theme.lime.opacity(0.35)
+    }
 
     var body: some View {
-        DoodleCard(background: task.status == .approved ? theme.lime.opacity(0.35) : theme.paper) {
+        DoodleCard(
+            background: cardBackground,
+            border: isApproved && isStyled ? tokens.doneBorder : nil,
+            flat: isApproved && visualStyle == .storybook
+        ) {
             HStack(spacing: 14) {
                 // Category icon — 56pt hard-bordered circle
                 Image(systemName: task.taskIcon)
@@ -616,10 +638,11 @@ struct TaskCardView: View {
                 // Task info
                 VStack(alignment: .leading, spacing: 6) {
                     // 補救任務（1.9 約定）帶 🤝 前綴，其餘外觀同一般任務卡。
+                    // 1.17：B／C 不再畫刪除線，完成改由整張卡換色＋徽章表示。
                     Text(task.isMakeup ? "🤝 \(task.taskTitle)" : task.taskTitle)
                         .font(.doodleDisplay(19))
                         .foregroundStyle(theme.ink)
-                        .strikethrough(task.status == .approved)
+                        .strikethrough(isApproved && !isStyled)
 
                     HStack(spacing: 8) {
                         // Stars
@@ -627,7 +650,7 @@ struct TaskCardView: View {
                             ForEach(0..<task.maxPoints, id: \.self) { _ in
                                 Image(systemName: "star.fill")
                                     .font(.system(size: 14))
-                                    .foregroundStyle(theme.gold)
+                                    .foregroundStyle(theme.starIcon)
                             }
                         }
                         statusBadge
@@ -657,7 +680,8 @@ struct TaskCardView: View {
             }
             .padding(14)
         }
-        .opacity(task.status == .approved ? 0.65 : 1.0)
+        // 1.16 的半透明遮罩只留給 classic（小孩端實際上不會走到）。
+        .opacity(isApproved && !isStyled ? 0.65 : 1.0)
     }
 
     @ViewBuilder
@@ -666,15 +690,22 @@ struct TaskCardView: View {
         case .submitted:
             Text("審核中…")
                 .font(.doodleHandwrite(13))
-                .foregroundStyle(theme.orange)
+                .foregroundStyle(theme.orangeText)
         case .approved:
-            Text("✓ 完成")
-                .font(.doodleHandwrite(13))
-                .foregroundStyle(theme.green)
+            if isStyled {
+                // B：墨色 13/900；C：主題文字色（對淡底 ≥ 4.59）。
+                Text("完成了！")
+                    .font(.styleCaption(13).weight(.heavy))
+                    .foregroundStyle(tokens.doneText)
+            } else {
+                Text("✓ 完成")
+                    .font(.doodleHandwrite(13))
+                    .foregroundStyle(theme.greenText)
+            }
         case .rejected:
             Text("再試試")
                 .font(.doodleHandwrite(13))
-                .foregroundStyle(theme.red)
+                .foregroundStyle(theme.redText)
         case .expired:
             Text("過期了")
                 .font(.doodleHandwrite(13))
@@ -682,7 +713,7 @@ struct TaskCardView: View {
         case .partial:
             Text("部分完成")
                 .font(.doodleHandwrite(13))
-                .foregroundStyle(theme.orange)
+                .foregroundStyle(theme.orangeText)
         default:
             EmptyView()
         }
@@ -693,13 +724,41 @@ struct TaskCardView: View {
         switch task.status {
         case .pending:
             Button(action: onComplete) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 22, weight: .heavy))
-                    .foregroundStyle(theme.ink)
-                    .frame(width: 48, height: 48)
-                    .background(Circle().fill(theme.lime))
-                    .overlay(Circle().stroke(theme.ink, lineWidth: 3))
-                    .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
+                switch visualStyle {
+                case .candy:
+                    // B（B-today）：52pt 糖果色圓＋4pt 白邊＋帶色柔影、墨色勾。
+                    // 和已完成的白色徽章（綠勾）底色相反，不會被看成已完成。
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 20, weight: .black))
+                        .foregroundStyle(tokens.ink)
+                        .frame(width: 52, height: 52)
+                        .background(
+                            Circle()
+                                .fill(tokens.candy)
+                                .shadow(color: tokens.shadowTint.opacity(0.40), radius: 6, x: 0, y: 6)
+                        )
+                        .overlay(Circle().strokeBorder(Color.white, lineWidth: 4))
+                case .storybook:
+                    // C（C-today）：52pt 白圓＋2.5pt 按鈕色框、按鈕色勾、淡柔影。
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 20, weight: .black))
+                        .foregroundStyle(tokens.button)
+                        .frame(width: 52, height: 52)
+                        .background(
+                            Circle()
+                                .fill(tokens.surface)
+                                .shadow(color: tokens.shadowTint.opacity(0.18), radius: 5, x: 0, y: 4)
+                        )
+                        .overlay(Circle().strokeBorder(tokens.button, lineWidth: 2.5))
+                case .classic:
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 22, weight: .heavy))
+                        .foregroundStyle(theme.ink)
+                        .frame(width: 48, height: 48)
+                        .background(Circle().fill(theme.lime))
+                        .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+                        .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
+                }
             }
             .buttonStyle(.plain)
 
@@ -712,12 +771,50 @@ struct TaskCardView: View {
                 .overlay(Circle().stroke(theme.ink, lineWidth: 3))
 
         case .approved:
-            Image(systemName: "checkmark")
-                .font(.system(size: 22, weight: .heavy))
-                .foregroundStyle(theme.ink)
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(theme.green))
-                .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+            switch visualStyle {
+            case .candy:
+                // B：44pt 白色徽章＋深綠勾 #1F7A3A，旋轉 −8°、綠色柔影。
+                Image(systemName: "checkmark")
+                    .font(.system(size: 20, weight: .black))
+                    .foregroundStyle(tokens.doneCheck)
+                    .frame(width: 44, height: 44)
+                    .background(
+                        Circle()
+                            .fill(tokens.doneBadgeFill)
+                            .shadow(color: Color(red: 70 / 255, green: 170 / 255, blue: 60 / 255).opacity(0.30),
+                                    radius: 5, x: 0, y: 4)
+                    )
+                    .rotationEffect(.degrees(-8))
+                    .frame(width: 52, height: 52)
+                    .accessibilityElement()
+                    .accessibilityLabel(Text("已完成"))
+            case .storybook:
+                // C：44pt 主題按鈕色實心圓＋白勾，右上角小星星。
+                Image(systemName: "checkmark")
+                    .font(.system(size: 20, weight: .black))
+                    .foregroundStyle(tokens.doneCheck)
+                    .frame(width: 44, height: 44)
+                    .background(
+                        Circle()
+                            .fill(tokens.doneBadgeFill)
+                            .shadow(color: tokens.shadowTint.opacity(0.30), radius: 5, x: 0, y: 4)
+                    )
+                    .frame(width: 52, height: 52)
+                    .overlay(alignment: .topTrailing) {
+                        StarShape()
+                            .fill(tokens.starFill)
+                            .frame(width: 12, height: 12)
+                    }
+                    .accessibilityElement()
+                    .accessibilityLabel(Text("已完成"))
+            case .classic:
+                Image(systemName: "checkmark")
+                    .font(.system(size: 22, weight: .heavy))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(theme.green))
+                    .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+            }
 
         case .rejected:
             // 被退回的任務（一般或補救）都可直接重做——按鈕重新提交（1.12.2）。

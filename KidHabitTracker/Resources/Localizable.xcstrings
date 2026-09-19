@@ -8535,6 +8535,30 @@
         }
       }
     },
+    "完成了！": {
+      "comment": "1.17 任務卡狀態小字——已核可（糖果貼紙／清爽繪本）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done!"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "できた！"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成了！"
+          }
+        }
+      }
+    },
     "完成任務": {
       "comment": "週/月總覽的統計方塊標籤——完成任務數",
       "extractionState": "manual",
@@ -10067,6 +10091,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "已取消刪除，家庭照常使用。"
+          }
+        }
+      }
+    },
+    "已完成": {
+      "comment": "1.17 任務卡已完成徽章的 VoiceOver 標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Completed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成"
           }
         }
       }
@@ -15789,6 +15837,30 @@
         }
       }
     },
+    "清爽繪本": {
+      "comment": "1.17 VisualStyle.displayName——畫面風格 C",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Storybook"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すっきり絵本"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清爽繪本"
+          }
+        }
+      }
+    },
     "清理中…": {
       "comment": "1.16 搬遷：手動重試進行中的按鈕文字",
       "extractionState": "manual",
@@ -18160,6 +18232,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "粉藍"
+          }
+        }
+      }
+    },
+    "糖果貼紙": {
+      "comment": "1.17 VisualStyle.displayName——畫面風格 B",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Candy Stickers"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンディシール"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "糖果貼紙"
           }
         }
       }

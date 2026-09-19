@@ -121,7 +121,7 @@ struct AgreementNoticeView: View {
                     .foregroundStyle(AgreementSheetView.deductionWarm)
                 Image(systemName: "star.fill")
                     .font(.system(size: 28))
-                    .foregroundStyle(theme.gold)
+                    .foregroundStyle(theme.starIcon)
             }
 
             encouragement
@@ -177,7 +177,7 @@ struct AgreementNoticeView: View {
                             .foregroundStyle(AgreementSheetView.deductionWarm)
                         Image(systemName: "star.fill")
                             .font(.system(size: 11))
-                            .foregroundStyle(theme.gold)
+                            .foregroundStyle(theme.starIcon)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -357,7 +357,7 @@ struct TodayAgreementCard: View {
                             .foregroundStyle(AgreementSheetView.deductionWarm)
                         Image(systemName: "star.fill")
                             .font(.system(size: 12))
-                            .foregroundStyle(theme.gold)
+                            .foregroundStyle(theme.starIcon)
                     }
                 }
                 if redeemed {

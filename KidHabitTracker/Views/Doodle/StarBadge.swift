@@ -11,7 +11,7 @@ struct StarBadge: View {
         HStack(spacing: 6) {
             Image(systemName: "star.fill")
                 .font(.system(size: size, weight: .heavy))
-                .foregroundStyle(theme.gold)
+                .foregroundStyle(theme.starIcon)
                 .overlay(
                     Image(systemName: "star")
                         .font(.system(size: size, weight: .heavy))

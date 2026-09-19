@@ -209,7 +209,7 @@ struct RewardShopView: View {
                     HStack(spacing: 12) {
                         Image(systemName: task.taskIcon)
                             .font(.title3)
-                            .foregroundStyle(Color.forCategory(task.taskCategory))
+                            .foregroundStyle(Color.forCategoryText(task.taskCategory))
                             .frame(width: 32, height: 32)
                             .background(
                                 Circle().fill(Color.forCategory(task.taskCategory).opacity(0.15))
@@ -467,7 +467,7 @@ struct RewardCardView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "star.fill")
                             .font(.caption)
-                            .foregroundStyle(theme.gold)
+                            .foregroundStyle(theme.starIcon)
                         Text("\(reward.cost)")
                             .font(.doodleHandwrite(16))
                             .foregroundStyle(theme.ink)

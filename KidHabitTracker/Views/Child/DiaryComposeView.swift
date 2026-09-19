@@ -458,7 +458,7 @@ struct DiarySaveBurst: View {
             ForEach(0..<Self.directions.count, id: \.self) { i in
                 let d = Self.directions[i]
                 StarShape(points: 5, innerRatio: 0.45)
-                    .fill(theme.gold)
+                    .fill(theme.starIcon)
                     .overlay(
                         StarShape(points: 5, innerRatio: 0.45)
                             .stroke(theme.ink, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))

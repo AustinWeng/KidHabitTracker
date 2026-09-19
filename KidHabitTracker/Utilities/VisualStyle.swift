@@ -1,0 +1,421 @@
+import SwiftUI
+import UIKit
+
+// 1.17 畫面風格（DESIGN_1.17_STYLES.md §4）。
+//
+// 每個人各自選「風格 × 主題色」：
+//   • candy     — B 糖果貼紙（小孩與選人畫面的預設）
+//   • storybook — C 清爽繪本（家長的預設）
+//   • classic   — 1.8 經典簡約（只有家長能選；畫面與 1.16 一模一樣）
+//
+// 風格存在 `visualStyle.<ownerID>`（和 `doodlePalette.<ownerID>` 同一套 ownerID），
+// 只存本機、不進 CloudKit。讀寫與遷移集中在 ThemeManager（DoodleTheme.swift）。
+//
+// 元件的分支規則（第 1 批起一律照這個順序判斷）：
+//   1. `\.parentUIStyle == .classic` → 原生 iOS 分支（1.8 起就有，原封不動）
+//   2. `\.visualStyle` 是 .candy / .storybook → 新畫法
+//   3. `\.visualStyle == .classic`（家長選經典簡約、但畫面在 ParentTabView 之外，
+//      例如 PIN 閘門）→ 1.16 的手繪 A 畫法，維持和 1.16 逐像素一致
+
+// MARK: - Style model
+
+enum VisualStyle: String, CaseIterable, Identifiable, Sendable {
+    case candy       // B 糖果貼紙
+    case storybook   // C 清爽繪本
+    case classic     // 原生 iOS（僅家長端可選）
+
+    var id: String { rawValue }
+
+    /// 小孩「我的」頁可選的風格。
+    static let childChoices: [VisualStyle] = [.candy, .storybook]
+    /// 家長設定 → 外觀可選的風格（多一個經典簡約）。
+    static let parentChoices: [VisualStyle] = [.candy, .storybook, .classic]
+
+    /// UserDefaults key：`visualStyle.<ownerID>`。
+    static func storageKey(forOwnerID ownerID: String) -> String {
+        "visualStyle.\(ownerID)"
+    }
+
+    /// 沒存過值時的預設：家長＝清爽繪本；小孩與 `"default"`（選人畫面、
+    /// 新手引導、PIN 閘門）＝糖果貼紙。
+    static func defaultStyle(for role: UserRole?) -> VisualStyle {
+        role == .parent ? .storybook : .candy
+    }
+
+    /// 經典簡約只給家長：小孩與 `"default"` 拿到 `.classic`（例如截圖掛鉤
+    /// 強制指定、或資料被改壞）一律退回糖果貼紙。
+    func clamped(for role: UserRole?) -> VisualStyle {
+        if self == .classic && role != .parent { return .candy }
+        return self
+    }
+
+    /// 純函數版的「讀出這個人的風格」，含 1.16 升級遷移規則：
+    /// - 存過合法值 → 用它（經典簡約依角色夾住）
+    /// - 家長沒存過 → 看 1.16 的全域 key `parentUIStyle`：`classic` → 經典簡約；
+    ///   `doodle` 或不存在 → 清爽繪本
+    /// - 小孩／`"default"` 沒存過 → 糖果貼紙
+    static func resolveStored(
+        storedRaw: String?,
+        role: UserRole?,
+        legacyParentStyleRaw: String?
+    ) -> VisualStyle {
+        if let raw = storedRaw, let stored = VisualStyle(rawValue: raw) {
+            return stored.clamped(for: role)
+        }
+        if role == .parent {
+            return legacyParentStyleRaw == ParentUIStyle.classic.rawValue ? .classic : .storybook
+        }
+        return defaultStyle(for: role)
+    }
+
+    /// 家長端的 1.8 環境值：只有經典簡約注入 `.classic`，其他（B／C）維持 `.doodle`，
+    /// 實際畫法由 `\.visualStyle` 決定。
+    var parentUIStyle: ParentUIStyle {
+        self == .classic ? .classic : .doodle
+    }
+
+    var displayName: String {
+        switch self {
+        case .candy:     return String(localized: "糖果貼紙")
+        case .storybook: return String(localized: "清爽繪本")
+        case .classic:   return String(localized: "經典簡約")
+        }
+    }
+}
+
+// MARK: - Style tokens
+
+/// 第 1 節色票＋第 2 節形狀／陰影規格，依「風格 × 主題色」解析成一組值。
+/// 新元件讀 `\.styleTokens`；舊元件照舊讀 `\.doodleTheme`（其欄位也已依風格換色）。
+///
+/// B 與 C 的語意不完全對稱，欄位命名以規格表為準，對方沒有的欄位填最接近的值：
+/// 例如 B 沒有 `vivid`／`button`，填 `ringStrong`；C 沒有 `candy`，填 `tint`。
+/// `classic` 的值由 1.16 色票推出，只供新元件在經典簡約下不至於拿到空值；
+/// 經典簡約的畫面本身不讀 StyleTokens。
+struct StyleTokens: Sendable {
+    let style: VisualStyle
+    let palette: DoodlePalette
+
+    // 中性色
+    let bg: Color            // 全頁底色
+    let surface: Color       // 白卡、圓鈕、膠囊
+    let warmGray: Color      // C 的暖灰（色帶、膠囊、ghost 按鈕）；B 填 surface
+    let ink: Color           // 主要文字
+    let inkSoft: Color       // 次要文字
+    let inkButtonFill: Color // 深色主按鈕底
+    let inkButtonText: Color // 深色主按鈕字
+    let inkButtonIcon: Color // 深色主按鈕圖示
+    let divider: Color       // 分隔線（B #D6E6F5、C #ECE6DC）
+
+    // 主題色（依 palette 變）
+    let candy: Color         // B 糖果色；C 填 tint
+    let ringStrong: Color    // B 進度環前景；C 填 vivid
+    let ringTrack: Color     // B 進度環軌道；C 填 track
+    let vivid: Color         // C 鮮明；B 填 ringStrong
+    let button: Color        // C 按鈕色；B 填 ringStrong
+    let text: Color          // C 文字色；B 填 ink
+    let tint: Color          // C 淡底；B 填 ringTrack
+    let tintBorder: Color    // C 淡描邊；B 填白
+    let track: Color         // C 軌道；B 填 ringTrack
+    let hero: Color          // C 小孩頁頂部色帶；B 填 bg
+    let shadowTint: Color    // 帶色柔影的 RGB（透明度由呼叫端決定）
+
+    // 卡片
+    let cardBorder: Color
+    let cardBorderWidth: CGFloat
+    let cardShadowColor: Color     // 白卡的柔影色（已含透明度）
+    let cardShadowRadius: CGFloat
+    let cardShadowY: CGFloat
+    let cardRadiusLg: CGFloat
+    let cardRadius: CGFloat
+    let bannerRadius: CGFloat
+    let tileRadius: CGFloat
+    let tabItemRadius: CGFloat
+    let buttonRadius: CGFloat
+
+    // 狀態色
+    let doneFill: Color        // 已完成卡底
+    let doneBorder: Color      // 已完成卡邊
+    let doneBadgeFill: Color   // 已完成徽章底
+    let doneCheck: Color       // 已完成徽章的勾
+    let doneText: Color        // 「完成了！」字
+    let reviewFill: Color      // 審核中卡底
+    let reviewBorder: Color    // 審核中卡邊（C 為虛線色）
+    let reviewText: Color      // 「審核中…」字
+    let starFill: Color
+    let starStroke: Color
+    let starPillText: Color    // 星星數膠囊的數字
+    let yellow: Color          // B 黃色（塗痕、橫幅）；C 螢光筆黃
+    let orange: Color          // B 橘色格；C 用掉格底
+    let dangerBadge: Color     // 未讀徽章底（白字）
+    let dangerFill: Color      // 刪除按鈕底
+    let dangerText: Color      // 刪除按鈕字
+    let dangerBorder: Color    // 刪除按鈕邊（B 無邊，填 dangerFill）
+
+    /// 依風格與主題色解析。純函數、不讀任何全域狀態。12 組在第一次存取時
+    /// 算好快取，每次回傳同一組 Color（環境值比得出相等，不會整棵樹失效）。
+    static func resolve(style: VisualStyle, palette: DoodlePalette) -> StyleTokens {
+        cache[style]?[palette] ?? make(style: style, palette: palette)
+    }
+
+    private static let cache: [VisualStyle: [DoodlePalette: StyleTokens]] = {
+        var cache: [VisualStyle: [DoodlePalette: StyleTokens]] = [:]
+        for style in VisualStyle.allCases {
+            var row: [DoodlePalette: StyleTokens] = [:]
+            for palette in DoodlePalette.allCases {
+                row[palette] = make(style: style, palette: palette)
+            }
+            cache[style] = row
+        }
+        return cache
+    }()
+
+    private static func make(style: VisualStyle, palette: DoodlePalette) -> StyleTokens {
+        switch style {
+        case .candy:     return candyTokens(palette)
+        case .storybook: return storybookTokens(palette)
+        case .classic:   return classicTokens(palette)
+        }
+    }
+
+    // MARK: B 糖果貼紙
+
+    private static func candyTokens(_ palette: DoodlePalette) -> StyleTokens {
+        let (candy, strong, track, shadow): (String, String, String, String) = {
+            switch palette {
+            case .pink:   return ("FF9EC4", "E0337A", "FFE0EC", "FF64A0")
+            case .blue:   return ("7FD8FF", "1E88D0", "D6F1FF", "1E96DC")
+            case .green:  return ("9BE38F", "2E8B3E", "D6F5CF", "46AA3C")
+            case .purple: return ("C9B6FF", "7A4FE0", "EDE6FF", "785ADC")
+            }
+        }()
+        let ink = Color(hex: "1F2A44")
+        return StyleTokens(
+            style: .candy, palette: palette,
+            bg: Color(hex: "EAF6FF"),
+            surface: .white,
+            warmGray: .white,
+            ink: ink,
+            inkSoft: Color(hex: "4A5578"),
+            inkButtonFill: ink,
+            inkButtonText: .white,
+            inkButtonIcon: Color(hex: "FFE066"),
+            divider: Color(hex: "D6E6F5"),
+            candy: Color(hex: candy),
+            ringStrong: Color(hex: strong),
+            ringTrack: Color(hex: track),
+            vivid: Color(hex: strong),
+            button: Color(hex: strong),
+            text: ink,
+            tint: Color(hex: track),
+            tintBorder: .white,
+            track: Color(hex: track),
+            hero: Color(hex: "EAF6FF"),
+            shadowTint: Color(hex: shadow),
+            cardBorder: .white,
+            cardBorderWidth: 4,
+            cardShadowColor: Color(red: 40 / 255, green: 120 / 255, blue: 200 / 255).opacity(0.14),
+            cardShadowRadius: 9,
+            cardShadowY: 8,
+            cardRadiusLg: 28,
+            cardRadius: 24,
+            bannerRadius: 22,
+            tileRadius: 18,
+            tabItemRadius: 20,
+            buttonRadius: 22,
+            doneFill: Color(hex: "9BE38F"),
+            doneBorder: .white,
+            doneBadgeFill: .white,
+            doneCheck: Color(hex: "1F7A3A"),
+            doneText: ink,
+            reviewFill: Color(hex: "7FD8FF"),
+            reviewBorder: .white,
+            reviewText: ink,
+            starFill: Color(hex: "FFB800"),
+            starStroke: ink,
+            starPillText: ink,
+            yellow: Color(hex: "FFE066"),
+            orange: Color(hex: "FFC98A"),
+            dangerBadge: Color(hex: "C4245B"),
+            dangerFill: Color(hex: "FFE0EC"),
+            dangerText: Color(hex: "A3173F"),
+            dangerBorder: Color(hex: "FFE0EC")
+        )
+    }
+
+    // MARK: C 清爽繪本
+
+    private static func storybookTokens(_ palette: DoodlePalette) -> StyleTokens {
+        let (vivid, button, text, tint, tintBorder, track, hero, shadow):
+            (String, String, String, String, String, String, String, String) = {
+            switch palette {
+            case .pink:   return ("FF6B8B", "E8486F", "C92F55", "FFEDF1", "FFD0DA", "FFE1E8", "FFF3F5", "E8486F")
+            case .blue:   return ("3D8BFF", "2F6FD6", "1F63CC", "E7F0FF", "CFE0FF", "DCE8FF", "F2F7FF", "2F6FD6")
+            case .green:  return ("2EC4A0", "12917A", "0E7C66", "E2F7F1", "BDEBDD", "D3F2E8", "EFFAF6", "12917A")
+            case .purple: return ("9B6BFF", "7A4FE0", "6B3FD6", "F1EAFF", "DCCCFF", "EDE6FF", "F7F3FF", "7A4FE0")
+            }
+        }()
+        let ink = Color(hex: "2B2438")
+        return StyleTokens(
+            style: .storybook, palette: palette,
+            bg: .white,
+            surface: .white,
+            warmGray: Color(hex: "F6F3EE"),
+            ink: ink,
+            inkSoft: Color(hex: "6B6275"),
+            inkButtonFill: ink,
+            inkButtonText: .white,
+            inkButtonIcon: Color(hex: "FFC83D"),
+            divider: Color(hex: "ECE6DC"),
+            candy: Color(hex: tint),
+            ringStrong: Color(hex: vivid),
+            ringTrack: Color(hex: track),
+            vivid: Color(hex: vivid),
+            button: Color(hex: button),
+            text: Color(hex: text),
+            tint: Color(hex: tint),
+            tintBorder: Color(hex: tintBorder),
+            track: Color(hex: track),
+            hero: Color(hex: hero),
+            shadowTint: Color(hex: shadow),
+            cardBorder: Color(hex: "ECE6DC"),
+            cardBorderWidth: 1.5,
+            cardShadowColor: Color(red: 43 / 255, green: 36 / 255, blue: 56 / 255).opacity(0.06),
+            cardShadowRadius: 8,
+            cardShadowY: 6,
+            cardRadiusLg: 24,
+            cardRadius: 22,
+            bannerRadius: 20,
+            tileRadius: 16,
+            tabItemRadius: 18,
+            buttonRadius: 18,
+            doneFill: Color(hex: tint),
+            doneBorder: Color(hex: tintBorder),
+            doneBadgeFill: Color(hex: button),
+            doneCheck: .white,
+            doneText: Color(hex: text),
+            reviewFill: .white,
+            reviewBorder: Color(hex: "F2C766"),
+            reviewText: Color(hex: "8A5A00"),
+            starFill: Color(hex: "FFB930"),
+            starStroke: Color(hex: "FFB930"),
+            starPillText: Color(hex: "8A5A00"),
+            yellow: Color(hex: "FFE08A"),
+            orange: Color(hex: "FFF1E3"),
+            dangerBadge: Color(hex: "C92F55"),
+            dangerFill: Color(hex: "FFEDF1"),
+            dangerText: Color(hex: "B0254A"),
+            dangerBorder: Color(hex: "FFD0DA")
+        )
+    }
+
+    // MARK: 經典簡約（由 1.16 色票推出）
+
+    private static func classicTokens(_ palette: DoodlePalette) -> StyleTokens {
+        let t = DoodleTheme.legacy(palette)
+        return StyleTokens(
+            style: .classic, palette: palette,
+            bg: t.bgBase,
+            surface: t.paper,
+            warmGray: t.cream,
+            ink: t.ink,
+            inkSoft: t.inkSoft,
+            inkButtonFill: t.ink,
+            inkButtonText: t.yellow,
+            inkButtonIcon: t.yellow,
+            divider: t.ink.opacity(0.25),
+            candy: t.primary,
+            ringStrong: t.primary,
+            ringTrack: t.creamDeep,
+            vivid: t.primary,
+            button: t.primary,
+            text: t.ink,
+            tint: t.cream,
+            tintBorder: t.creamDeep,
+            track: t.creamDeep,
+            hero: t.bgBase,
+            shadowTint: t.shadow,
+            cardBorder: t.ink,
+            cardBorderWidth: DoodleTokens.borderWidth,
+            cardShadowColor: t.ink,
+            cardShadowRadius: 0,
+            cardShadowY: DoodleTokens.shadowOffset.height,
+            cardRadiusLg: DoodleTokens.cardRadius,
+            cardRadius: DoodleTokens.cardRadius,
+            bannerRadius: DoodleTokens.cardRadius,
+            tileRadius: DoodleTokens.chipRadius,
+            tabItemRadius: DoodleTokens.chipRadius,
+            buttonRadius: DoodleTokens.buttonRadius,
+            doneFill: t.lime.opacity(0.35),
+            doneBorder: t.ink,
+            doneBadgeFill: t.green,
+            doneCheck: t.ink,
+            doneText: t.ink,
+            reviewFill: t.paper,
+            reviewBorder: t.ink,
+            reviewText: t.ink,
+            starFill: t.gold,
+            starStroke: t.ink,
+            starPillText: t.ink,
+            yellow: t.yellow,
+            orange: t.orange,
+            dangerBadge: t.red,
+            dangerFill: t.red,
+            dangerText: t.ink,
+            dangerBorder: t.ink
+        )
+    }
+}
+
+// MARK: - Environment keys
+
+private struct VisualStyleKey: EnvironmentKey {
+    // 沒經過 DoodleThemeHost 的 preview／測試畫面拿糖果貼紙（選人畫面的預設）。
+    static let defaultValue: VisualStyle = .candy
+}
+
+private struct StyleTokensKey: EnvironmentKey {
+    static let defaultValue: StyleTokens = .resolve(style: .candy, palette: .pink)
+}
+
+extension EnvironmentValues {
+    var visualStyle: VisualStyle {
+        get { self[VisualStyleKey.self] }
+        set { self[VisualStyleKey.self] = newValue }
+    }
+    var styleTokens: StyleTokens {
+        get { self[StyleTokensKey.self] }
+        set { self[StyleTokensKey.self] = newValue }
+    }
+}
+
+// MARK: - 帶色柔影
+
+extension Color {
+    /// B 糖果貼紙「色取自填色」的柔影：把填色的飽和度拉高、亮度壓低，
+    /// 近白（飽和度很低）或幾乎透明的填色回 nil，呼叫端改用白卡的藍色柔影。
+    /// 例：粉 #FF9EC4 → 約 rgb(217,43,120)，與設計稿的 rgba(255,100,160) 同色系。
+    ///
+    /// 卡片與按鈕每次 render 都會問，結果依填色快取（填色只有十幾種）。
+    /// 快取只在主執行緒讀寫，所以保留 @MainActor（呼叫端都是 view body）。
+    @MainActor
+    func candyShadowTint() -> Color? {
+        if let hit = CandyShadowCache.values[self] { return hit.tint }
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        let tint: Color?
+        if UIColor(self).getHue(&h, saturation: &s, brightness: &b, alpha: &a), s > 0.12, a > 0.3 {
+            tint = Color(hue: Double(h), saturation: Double(min(1, s * 1.6 + 0.2)), brightness: Double(b * 0.85))
+        } else {
+            tint = nil
+        }
+        if CandyShadowCache.values.count > 64 { CandyShadowCache.values.removeAll() }
+        CandyShadowCache.values[self] = CandyShadowCache.Entry(tint: tint)
+        return tint
+    }
+}
+
+@MainActor
+private enum CandyShadowCache {
+    struct Entry { let tint: Color? }
+    static var values: [Color: Entry] = [:]
+}

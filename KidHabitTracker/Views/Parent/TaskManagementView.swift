@@ -182,7 +182,7 @@ struct AssignmentRow: View {
                 ForEach(0..<(assignment.template?.pointValue ?? 1), id: \.self) { _ in
                     Image(systemName: "star.fill")
                         .font(.caption2)
-                        .foregroundStyle(theme.gold)
+                        .foregroundStyle(theme.starIcon)
                 }
             }
 
@@ -488,7 +488,7 @@ struct TaskCreationView: View {
                 if let conflict = conflictingAssignment, let child = selectedChild {
                     Text("\(child.name) 已經有「\(conflict.template?.title ?? "")」這個任務了")
                         .parentFont(.doodleBody(13))
-                        .foregroundStyle(theme.red)
+                        .foregroundStyle(theme.redText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -792,7 +792,7 @@ struct TemplateSelectorRow: View {
             if isSelected {
                 Image(systemName: "checkmark")
                     .font(.body.weight(.heavy))
-                    .foregroundStyle(theme.primary)
+                    .foregroundStyle(theme.primaryText)
             }
             // Tapping the row still selects the template for assignment, so
             // editing gets its own trailing affordance.

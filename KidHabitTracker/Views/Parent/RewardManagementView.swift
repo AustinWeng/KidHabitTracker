@@ -297,7 +297,7 @@ struct RewardCatalogRow: View {
             HStack(spacing: 3) {
                 Image(systemName: "star.fill")
                     .font(.caption)
-                    .foregroundStyle(theme.gold)
+                    .foregroundStyle(theme.starIcon)
                 Text("\(reward.cost)")
                     .parentFont(.doodleHandwrite(16))
                     .parentInk()

@@ -168,7 +168,7 @@ struct AgreementSheetView: View {
                         .parentInk()
                     Image(systemName: "star.fill")
                         .font(.footnote)
-                        .foregroundStyle(theme.gold)
+                        .foregroundStyle(theme.starIcon)
                 }
                 if let family, family.dailyPenaltyCapEnabled {
                     DoodlePill(
@@ -282,7 +282,7 @@ struct AgreementSheetView: View {
                         .foregroundStyle(Self.deductionWarm)
                     Image(systemName: "star.fill")
                         .font(.title3)
-                        .foregroundStyle(theme.gold)
+                        .foregroundStyle(theme.starIcon)
                 }
                 .frame(minWidth: 74)
                 AgreementStepButton(systemName: "plus") {
@@ -338,7 +338,7 @@ struct AgreementSheetView: View {
                             .parentInk()
                         Image(systemName: "star.fill")
                             .font(.footnote)
-                            .foregroundStyle(theme.gold)
+                            .foregroundStyle(theme.starIcon)
                     }
                     .frame(minWidth: 52)
                     AgreementStepButton(systemName: "plus", size: 28) {
@@ -572,7 +572,7 @@ struct AgreementRecordCard: View {
                         .foregroundStyle(AgreementSheetView.deductionWarm)
                     Image(systemName: "star.fill")
                         .font(.footnote)
-                        .foregroundStyle(theme.gold)
+                        .foregroundStyle(theme.starIcon)
                 }
             }
             text(timeLine, body: 12, soft: true)
@@ -652,7 +652,7 @@ struct AgreementStepButton: View {
             if parentStyle == .classic {
                 Image(systemName: systemName)
                     .font(.system(size: size * 0.42, weight: .bold))
-                    .foregroundStyle(theme.primary)
+                    .foregroundStyle(theme.primaryText)
                     .frame(width: size, height: size)
                     .background(Circle().fill(theme.primary.opacity(0.15)))
             } else {

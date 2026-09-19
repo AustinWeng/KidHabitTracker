@@ -267,7 +267,7 @@ struct GrowthTrackingView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "info.circle.fill")
-                    .foregroundStyle(theme.secondary)
+                    .foregroundStyle(theme.secondaryText)
                 Text("設定性別與生日後可顯示 WHO 百分位")
                     .parentFont(.doodleHandwrite(16))
                     .parentInk()
@@ -380,6 +380,9 @@ struct DoodleNavCircleButton: View {
     /// 1.8 家長介面風格: classic parent mode renders a plain system toolbar
     /// icon button instead of the gold doodle circle.
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17：B／C 改白圓＋柔影、不加墨框與硬陰影（§3 DoodleNavCircleButton）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if parentStyle == .classic {
@@ -390,6 +393,30 @@ struct DoodleNavCircleButton: View {
                     .contentShape(Rectangle())
             }
             .tint(theme.primary)
+            .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
+        } else if visualStyle != .classic {
+            // B：白圓＋藍柔影、墨色圖示；C：白圓＋1.5pt 邊＋中性柔影。
+            // 規格是 48／44pt，放在導覽列裡縮成 36pt，命中區由系統或 hitSize 補足。
+            Button(action: action) {
+                Image(systemName: systemName)
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundStyle(tokens.ink)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        Circle()
+                            .fill(tokens.surface)
+                            .shadow(color: tokens.cardShadowColor, radius: 5, x: 0, y: 3)
+                    )
+                    .overlay(
+                        Circle().strokeBorder(
+                            visualStyle == .storybook ? tokens.cardBorder : Color.clear,
+                            lineWidth: 1.5
+                        )
+                    )
+                    .frame(width: hitSize, height: hitSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
         } else {
             Button(action: action) {
@@ -958,7 +985,7 @@ private struct GrowthChartCard: View {
                     x: .value("日期", m.date),
                     y: .value(metric.displayName, m.value)
                 )
-                .foregroundStyle(theme.primary)
+                .foregroundStyle(theme.primaryText)
                 .lineStyle(StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
                 .interpolationMethod(.monotone)
             }
@@ -1034,7 +1061,7 @@ private struct GrowthChartCard: View {
                 y: .value(metric.displayName, m.value),
                 series: .value("線", "實測")
             )
-            .foregroundStyle(theme.primary)
+            .foregroundStyle(theme.primaryText)
             .lineStyle(StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
             .interpolationMethod(.monotone)
         }
@@ -1052,7 +1079,7 @@ private struct GrowthChartCard: View {
     private func measurementSymbol(isLatest: Bool) -> some View {
         if isLatest {
             StarShape()
-                .fill(theme.gold)
+                .fill(theme.starIcon)
                 .overlay(
                     StarShape().stroke(theme.ink, style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
                 )

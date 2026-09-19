@@ -6,6 +6,7 @@ struct ChildTabView: View {
     /// re-evaluates body — so `.tint(Color.doodleInk)` re-resolves — and
     /// feeds `.onChange` below to restyle the UIKit tab bar.
     @Environment(\.doodlePalette) private var doodlePalette
+    @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
         @Bindable var appState = appState
@@ -51,6 +52,8 @@ struct ChildTabView: View {
         .tint(Color.doodleInk)
         .onAppear { DoodleTabBarStyler.apply() }
         .onChange(of: doodlePalette) { DoodleTabBarStyler.apply() }
+        // 1.17：切換畫面風格時也即時重畫分頁列（墨色與紙色隨風格變）。
+        .onChange(of: visualStyle) { DoodleTabBarStyler.apply() }
     }
 }
 

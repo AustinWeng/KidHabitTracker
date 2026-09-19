@@ -180,7 +180,7 @@ struct CompletedTaskRow: View {
         HStack(spacing: 12) {
             Image(systemName: task.taskIcon)
                 .font(.title3)
-                .foregroundStyle(Color.forCategory(task.taskCategory))
+                .foregroundStyle(Color.forCategoryText(task.taskCategory))
                 .frame(width: 36, height: 36)
                 .background(
                     Circle().fill(Color.forCategory(task.taskCategory).opacity(0.15))

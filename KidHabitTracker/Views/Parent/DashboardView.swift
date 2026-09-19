@@ -6,6 +6,7 @@ struct DashboardView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
     @Query private var allProfiles: [UserProfile]
     @Query private var allTaskInstances: [TaskInstance]
     @Query(sort: \RewardRedemption.requestedAt, order: .reverse)
@@ -142,12 +143,18 @@ struct DashboardView: View {
             // Agreement sheet (1.9): themed with the RECORDED child's palette
             // so chips/CTA/makeup accents follow the kid's personal colors —
             // the parent's own palette elsewhere is untouched.
+            // 1.17：風格仍是家長自己的（\.visualStyle 不換），只換主題色；
+            // doodleTheme 與 styleTokens 一起換，元件拿到的色票才一致。
             .sheet(item: $agreementChild) { child in
+                let childPalette = ThemeManager.storedPalette(forOwnerID: child.id.uuidString)
                 AgreementSheetView(child: child)
                     .environment(
                         \.doodleTheme,
-                        DoodleTheme.forPalette(
-                            ThemeManager.storedPalette(forOwnerID: child.id.uuidString))
+                        DoodleTheme.resolve(style: visualStyle, palette: childPalette)
+                    )
+                    .environment(
+                        \.styleTokens,
+                        StyleTokens.resolve(style: visualStyle, palette: childPalette)
                     )
                     .environment(
                         \.doodlePalette,
@@ -298,6 +305,10 @@ struct DashboardView: View {
                     Text("\(child.levelName) · \(child.currentStars) 星")
                         .parentFont(.doodleBody(13))
                         .parentInkSoft()
+                        // 1.17：B／C 的 SF Rounded 比手寫字寬，右邊兩顆膠囊並排時
+                        // 「星」會被擠到第二行；只在非經典簡約時限一行、允許縮小。
+                        .lineLimit(parentStyle == .classic ? nil : 1)
+                        .minimumScaleFactor(parentStyle == .classic ? 1 : 0.8)
                 }
                 Spacer()
                 if diaryCount > 0 {
@@ -357,10 +368,10 @@ struct DashboardView: View {
                 if parentStyle == .classic {
                     Image(systemName: "chart.line.uptrend.xyaxis")
                         .font(.headline)
-                        .foregroundStyle(theme.primary)
+                        .foregroundStyle(theme.primaryText)
                 } else {
                     StarShape()
-                        .fill(theme.gold)
+                        .fill(theme.starIcon)
                         .overlay(
                             StarShape().stroke(theme.ink, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
                         )
@@ -403,7 +414,7 @@ struct DashboardView: View {
                 if parentStyle == .classic {
                     Image(systemName: "map.fill")
                         .font(.headline)
-                        .foregroundStyle(theme.primary)
+                        .foregroundStyle(theme.primaryText)
                 } else {
                     DoodleIconBadge(systemName: "map.fill", tint: theme.ink, fill: theme.creamDeep)
                         .rotationEffect(.degrees(-6))
@@ -449,7 +460,7 @@ struct DashboardView: View {
                 if parentStyle == .classic {
                     Image(systemName: "hands.clap.fill")
                         .font(.headline)
-                        .foregroundStyle(theme.primary)
+                        .foregroundStyle(theme.primaryText)
                 } else {
                     Text("🤝")
                         .font(.system(size: 22))
@@ -858,7 +869,7 @@ private struct DoodleRedemptionRow: View {
                 HStack(spacing: 3) {
                     Image(systemName: "star.fill")
                         .font(.caption2)
-                        .foregroundStyle(theme.gold)
+                        .foregroundStyle(theme.starIcon)
                     Text("\(redemption.pointsSpent)")
                         .parentFont(.doodleHandwrite(15))
                         .parentInk()

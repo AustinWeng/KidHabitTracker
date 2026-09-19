@@ -91,7 +91,7 @@ struct ApprovalQueueView: View {
         VStack(spacing: 12) {
             Image(systemName: "checkmark.seal.fill")
                 .font(.system(size: 44))
-                .foregroundStyle(theme.green)
+                .foregroundStyle(theme.greenText)
             Text("沒有待審核的任務")
                 .parentFont(.doodleHandwrite(18))
                 .parentInk()
@@ -456,7 +456,7 @@ struct ApprovalRow: View {
                     ForEach(0..<min(task.maxPoints, 5), id: \.self) { _ in
                         Image(systemName: "star.fill")
                             .font(.caption2)
-                            .foregroundStyle(theme.gold)
+                            .foregroundStyle(theme.starIcon)
                     }
                 }
             }

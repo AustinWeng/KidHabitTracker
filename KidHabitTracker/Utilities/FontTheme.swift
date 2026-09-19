@@ -90,3 +90,53 @@ extension Font {
         doodleFont(primary: .caveat, fallbackWeight: .heavy, size: size)
     }
 }
+
+// MARK: - 1.17 糖果貼紙／清爽繪本字型（DESIGN_1.17_STYLES.md §2.5）
+//
+// 兩種新風格不再用 Gaegu／Caveat 手寫字。中文一律 SF Rounded（繁中落到
+// PingFang TC，粗細接近設計稿的 900／700）——Zen Maru Gothic 缺 35 個繁中專用字，
+// 不能當繁中主字型；日文介面維持 japaneseCounterpart 規則改用 Zen Maru Bold。
+// 數字（`2 / 6`、`+23`、`42`）用 Fredoka Bold。
+
+private func styleFont(weight: Font.Weight, size: CGFloat) -> Font {
+    if isJapaneseUI, DoodleFontFamily.isRegistered(DoodleFontFamily.zenMaruBold.rawValue) {
+        return .custom(DoodleFontFamily.zenMaruBold.rawValue, size: size)
+    }
+    return .system(size: size, weight: weight, design: .rounded)
+}
+
+extension Font {
+    /// 頁面大標 h1（B 24–28／C 26，900）。
+    static func styleDisplay(_ size: CGFloat = 26) -> Font {
+        styleFont(weight: .heavy, size: size)
+    }
+
+    /// 區塊標題 h2（B 21／C 20，900）。
+    static func styleHeadline(_ size: CGFloat = 20) -> Font {
+        styleFont(weight: .heavy, size: size)
+    }
+
+    /// 卡片標題、獎勵名、橫幅標題（B 17–18／C 15–17，900）。
+    static func styleTitle(_ size: CGFloat = 17) -> Font {
+        styleFont(weight: .heavy, size: size)
+    }
+
+    /// 內文、副標（B 15／C 14，700）。
+    static func styleBody(_ size: CGFloat = 15) -> Font {
+        styleFont(weight: .bold, size: size)
+    }
+
+    /// 次要說明（B 13–14／C 12.5–13，700）。
+    static func styleCaption(_ size: CGFloat = 13) -> Font {
+        styleFont(weight: .bold, size: size)
+    }
+
+    /// 數字：Fredoka Bold（fallback SF Rounded bold）。只放數字與符號，
+    /// Fredoka 沒有中日文字形。
+    static func styleNumber(_ size: CGFloat = 20) -> Font {
+        if DoodleFontFamily.isRegistered(DoodleFontFamily.fredoka.rawValue) {
+            return .custom(DoodleFontFamily.fredoka.rawValue, size: size)
+        }
+        return .system(size: size, weight: .bold, design: .rounded)
+    }
+}

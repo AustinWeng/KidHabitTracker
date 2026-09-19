@@ -22,20 +22,28 @@ import SwiftUI
 /// The standard parent-screen backdrop. Doodle: `theme.paper` + ruled
 /// notebook lines edge to edge (mirrors GrowthTrackingView's
 /// paperBackground). Classic: the plain grouped-list background.
+///
+/// 1.17：糖果貼紙＝天空藍＋星點、清爽繪本＝白底＋頂部暖灰色帶（高 250、
+/// 下緣圓角 36），兩者都拿掉格線；visualStyle `.classic`（經典簡約的家長在
+/// ParentTabView 之外）維持 1.16 的格線紙。
 struct DoodlePaperBackground: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
+    @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
-        ZStack {
-            if style == .classic {
-                ParentClassicColors.background
-            } else {
+        if style == .classic {
+            ParentClassicColors.background
+                .ignoresSafeArea()
+        } else if visualStyle != .classic {
+            StyleBackdrop(band: .parent)
+        } else {
+            ZStack {
                 theme.paper
                 RuledPaperBackground()
             }
+            .ignoresSafeArea()
         }
-        .ignoresSafeArea()
     }
 }
 
