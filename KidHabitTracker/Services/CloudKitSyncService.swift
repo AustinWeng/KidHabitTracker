@@ -60,6 +60,17 @@ final class CloudKitSyncService {
     /// (snapshot version > 4). We must neither apply nor overwrite it —
     /// the UI should tell the user to update the app.
     var syncBlockedNeedsUpgrade = false
+    /// 1.17：這台是用家庭代碼加入、和建立者不同 Apple ID 的家長——讀得到、合併得進來，
+    /// 但寫回 family-<code> 被公開庫權限擋下（_icloud＝Create）。不是錯誤：設定頁顯示中性
+    /// 說明、不顯示紅字（判定見 FamilyUploadRejection）。
+    var memberUploadNotAllowed = false
+    /// 1.17：最後一次成功讀到並合併 family-<code> 的時間（成員寫回被拒時，設定頁顯示這個）。
+    var lastDownloadSyncTime: Date?
+    /// 1.17：最近一次要上傳的家庭快照超過 700 KB（CloudKit 單筆上限 1 MB）。不阻擋上傳。
+    var familyDataSizeWarning = false
+    /// 上面三個 1.17 狀態屬於哪個家庭代碼：換代碼（離開、清除、加入另一個家庭）時一起重設，
+    /// 不讓上一個家庭的說明與時間留在設定頁。
+    private var familyStatusCode: String?
 
     // MARK: - Private
 
@@ -256,6 +267,7 @@ final class CloudKitSyncService {
         isSyncing = true
         syncError = nil
         defer { isSyncing = false }
+        resetFamilyStatusIfCodeChanged(code)
 
         // WP1：開關或「已被刪除」頁在這一輪開始前才關上時，也不碰雲端。
         guard FamilySyncGate.allows(code: code) else {
@@ -312,6 +324,7 @@ final class CloudKitSyncService {
                     // 家庭會先清代碼）或被刪掉——不要把遠端資料合併進已經不在的 Family。
                     guard Self.mayStillMerge(family: family, code: code) else { return false }
                     try SnapshotMergeService.mergeRemote(remote, into: family, context: context)
+                    lastDownloadSyncTime = Date()
                 }
                 syncBlockedNeedsUpgrade = false
 
@@ -319,6 +332,13 @@ final class CloudKitSyncService {
                 // Re-export AFTER the merge so the upload carries the union.
                 let mergedSnapshot = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles)
                 let jsonData = try JSONEncoder.snapshotEncoder.encode(mergedSnapshot)
+                // 1.17：家庭資料大小預警（不阻擋，照樣上傳）。只在警告剛出現時印一次；
+                // log 不帶家庭代碼（代碼等於加入家庭的憑證）。
+                let sizeWarning = FamilySnapshotSizeCheck.shouldWarn(byteCount: jsonData.count)
+                if sizeWarning && !familyDataSizeWarning {
+                    print("[FamilySync] family snapshot is \(jsonData.count) bytes (\(FamilySnapshotSizeCheck.level(byteCount: jsonData.count))); CloudKit record limit is \(FamilySnapshotSizeCheck.recordLimitBytes) bytes")
+                }
+                familyDataSizeWarning = sizeWarning
 
                 // Race guard — deleteAllData clears familyCode before tearing
                 // down; a late in-flight sync must not resurrect the family.
@@ -334,6 +354,7 @@ final class CloudKitSyncService {
                 do {
                     _ = try await publicDB.save(record)   // default policy: fails on stale change tag
                     lastSyncTime = Date()
+                    memberUploadNotAllowed = false
                     if isNewRecord {
                         // WP1：這台建立了 family-<code>（新家庭第一次上傳、或建立者修復）——
                         // 釘住自己是建立者（還沒釘才寫）。
@@ -351,6 +372,17 @@ final class CloudKitSyncService {
                     serverRecord = fresher
                     await pinCreator(of: fresher, code: code)
                     continue
+                } catch let ckError as CKError {
+                    // 1.17：用代碼加入的家長寫回被拒＝預期中的狀態，不是錯誤（下載與合併已經做完）。
+                    // 其他錯誤照 1.16 往外丟，由下面的一般錯誤處理接。
+                    if await isMemberUploadRejection(ckError, code: code) {
+                        // 問 Apple ID 的 await 期間 MainActor 可重入：家庭可能已經被離開／清除／刪除，
+                        // 這時不要再把旗標設回去（和上面的 race guard 同一種檢查）。
+                        guard UserDefaults.standard.string(forKey: "familyCode") == code else { return false }
+                        memberUploadNotAllowed = true
+                        return false
+                    }
+                    throw ckError
                 }
             }
         } catch let ckError as CKError where ckError.code == .serverRejectedRequest {
@@ -737,13 +769,33 @@ final class CloudKitSyncService {
         FamilyCreatorPin.pinIfAbsent(AppleIDRelation.resolvedName(raw, currentUserName: me), code: code)
     }
 
+    /// 1.17：換了家庭代碼（或第一次同步）時，把上一個家庭留下的 1.17 狀態清掉。
+    private func resetFamilyStatusIfCodeChanged(_ code: String) {
+        guard familyStatusCode != code else { return }
+        familyStatusCode = code
+        memberUploadNotAllowed = false
+        lastDownloadSyncTime = nil
+        familyDataSizeWarning = false
+    }
+
+    /// 1.17：寫回 family-<code> 的錯誤是不是「成員沒有寫入權限」（純判定在 FamilyUploadRejection）。
+    /// 只有權限類錯誤才去問這台的 Apple ID，其他錯誤不多打一次 CloudKit。
+    private func isMemberUploadRejection(_ error: CKError, code: String) async -> Bool {
+        let effective = Self.effectiveCode(error)
+        guard effective == .permissionFailure || effective == .serverRejectedRequest else { return false }
+        let me = await currentUserRecordName()
+        let relation = AppleIDRelation.classify(pinnedCreator: FamilyCreatorPin.pinned(code: code), currentUserName: me)
+        return FamilyUploadRejection.isMemberUploadRejection(code: effective, relation: relation)
+    }
+
     private func currentUserRecordName() async -> String? {
         guard Self.isICloudSignedIn else { return nil }
         return try? await container.userRecordID().recordName
     }
 
     /// 單筆操作的錯誤有時包在 partialFailure 裡。
-    private static func effectiveCode(_ error: CKError) -> CKError.Code {
+    /// internal（非 private）：FamilyUploadStatusTests 驗「先拆 partialFailure 再判斷」。
+    static func effectiveCode(_ error: CKError) -> CKError.Code {
         if error.code == .partialFailure,
            let inner = error.partialErrorsByItemID?.values.first as? CKError {
             return inner.code

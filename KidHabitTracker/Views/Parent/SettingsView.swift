@@ -866,7 +866,8 @@ struct SettingsView: View {
         } header: {
             DoodleSectionHeader(text: String(localized: "家長帳號共享"))
         } footer: {
-            DoodleSectionFooter(text: String(localized: "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可即時同步家庭資料。兩台裝置使用相同代碼後，任何資料變更都會自動推送。"))
+            // 1.17：用代碼加入的家長（不同 Apple ID）寫不回公開庫——不再承諾「任何變更都會自動推送」。
+            DoodleSectionFooter(text: String(localized: "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可加入。建立家庭的裝置所做的變更會自動同步給其他家長；用代碼加入的家長所做的修改，目前只保存在自己的裝置。"))
         }
     }
 
@@ -1006,19 +1007,30 @@ struct SettingsView: View {
         }
     }
 
+    /// 1.17：這台是用代碼加入、寫回被拒的家長（有真正的錯誤時紅字優先；需要更新 App 時
+    /// 下載已經停了，「建立家庭的裝置所做的變更會同步到這台」不成立，也不顯示）。
+    private var showsMemberUploadNote: Bool {
+        syncService.memberUploadNotAllowed && syncService.syncError == nil && !syncService.syncBlockedNeedsUpgrade
+    }
+
+    /// 雲端共享卡右側的時間：成員寫回被拒時顯示最後一次成功下載同步的時間。
+    private var syncStatusTime: Date? {
+        showsMemberUploadNote ? syncService.lastDownloadSyncTime : syncService.lastSyncTime
+    }
+
     /// Public-DB sync status (+ error / needs-upgrade notes on the same card).
     private var syncStatusCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             DoodleSettingsRow(
-                icon: syncService.isSyncing ? "icloud.fill" : "checkmark.icloud",
+                icon: syncService.isSyncing ? "icloud.fill" : (showsMemberUploadNote ? "icloud.and.arrow.down" : "checkmark.icloud"),
                 iconFill: syncService.syncError != nil
                     ? theme.red.opacity(0.7)
-                    : theme.green.opacity(0.6),
+                    : (showsMemberUploadNote ? theme.blue.opacity(0.55) : theme.green.opacity(0.6)),
                 title: syncService.isSyncing ? String(localized: "同步中…") : String(localized: "雲端共享")
             ) {
                 if syncService.isSyncing {
                     ProgressView().controlSize(.small).tint(theme.inkSoft)
-                } else if let t = syncService.lastSyncTime {
+                } else if let t = syncStatusTime {
                     Text(t.formatted(date: .omitted, time: .shortened))
                         .parentFont(.doodleBody(13))
                         .parentInkSoft()
@@ -1029,6 +1041,12 @@ struct SettingsView: View {
                 Text(err)
                     .parentFont(.doodleBody(12))
                     .foregroundStyle(Color.appDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if showsMemberUploadNote {
+                // 1.17：成員寫回被拒是預期中的狀態，中性說明、不是紅字（不承諾之後一定會同步）。
+                Text(String(localized: "你是用家庭代碼加入的家長。建立家庭的裝置所做的變更會同步到這台；在這台做的修改目前只保存在這台裝置。"))
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -2006,8 +2024,8 @@ struct SettingsView: View {
 
     // MARK: - Actions
 
-    /// 1.13 (#6)：家長端編輯小孩／家長／等級、新增小孩後立即推送——頁尾承諾
-    /// 「任何資料變更都會自動推送」，以前這四條路徑只靠下次進設定頁、其他
+    /// 1.13 (#6)：家長端編輯小孩／家長／等級、新增小孩後立即推送（1.17 起只有建立者或
+    /// 同一個 Apple ID 的裝置寫得回去，用代碼加入的成員只會下載），以前這四條路徑只靠下次進設定頁、其他
     /// mutation 或回前景（60 秒節流）才順便帶上。sync() 本身會合併 in-flight
     /// 的請求並補跑一次，多叫不會重複上傳。
     private func syncAfterEdit() {

@@ -3217,6 +3217,30 @@
         }
       }
     },
+    "你是用家庭代碼加入的家長。建立家庭的裝置所做的變更會同步到這台；在這台做的修改目前只保存在這台裝置。": {
+      "comment": "設定頁雲端共享卡——用代碼加入、不同 Apple ID 的家長寫回被公開庫權限擋下（中性說明，不是錯誤）（1.17）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You joined this family with the family code. Changes made on the device that created the family sync to this device; changes you make here are currently kept only on this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたは家族コードで参加した保護者です。ファミリーを作成した端末での変更はこの端末に同期されます。この端末での変更は、現在はこの端末にだけ保存されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你是用家庭代碼加入的家長。建立家庭的裝置所做的變更會同步到這台；在這台做的修改目前只保存在這台裝置。"
+          }
+        }
+      }
+    },
     "你的 iCloud 空間不足": {
       "comment": "旅行共享：錯誤標題——自己是 owner、配額不足",
       "extractionState": "manual",
@@ -9159,26 +9183,26 @@
         }
       }
     },
-    "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可即時同步家庭資料。兩台裝置使用相同代碼後，任何資料變更都會自動推送。": {
-      "comment": "共享區段 footer",
+    "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可加入。建立家庭的裝置所做的變更會自動同步給其他家長；用代碼加入的家長所做的修改，目前只保存在自己的裝置。": {
+      "comment": "共享區段 footer——用代碼加入的家長寫不回公開庫，不再承諾雙向推送（1.17）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Send the family code to the other parent; entering it in the app syncs your family data in real time. Once both devices share the code, every change pushes automatically."
+            "value": "Send the family code to the other parent; they can join by entering it in the app. Changes made on the device that created the family sync to the other parents automatically. Changes made by a parent who joined with the code are currently kept only on their own device."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「家族コード」をもう一人の保護者に送り、アプリでコードを入力するとすぐに家族データが同期されます。両方の端末が同じコードを使うと、変更はすべて自動で送信されます。"
+            "value": "「家族コード」をもう一人の保護者に送り、アプリでコードを入力すると参加できます。ファミリーを作成した端末での変更は、ほかの保護者に自動で同期されます。家族コードで参加した保護者の変更は、現在はその保護者の端末にだけ保存されます。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可即時同步家庭資料。兩台裝置使用相同代碼後，任何資料變更都會自動推送。"
+            "value": "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可加入。建立家庭的裝置所做的變更會自動同步給其他家長；用代碼加入的家長所做的修改，目前只保存在自己的裝置。"
           }
         }
       }
