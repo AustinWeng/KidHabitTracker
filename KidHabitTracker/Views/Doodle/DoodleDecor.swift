@@ -425,9 +425,12 @@ struct DashedStarRing: View {
                             y: CGFloat(sin(rad)) * size / 2)
             }
         }
-        .rotationEffect(.degrees(spin))
-        // 值綁定動畫（見 MascotView 同處註解）。
-        .animation(.linear(duration: rotationPeriod).repeatForever(autoreverses: false), value: spin)
+        // 動畫只套在旋轉上（iOS 17 animation(_:body:)）。以前用 .animation(_:value:) 會把同一次更新裡的
+        // 位移也變成無限重複動畫：1.17「誰在使用？」量到寬度後重排卡片，星環就一直在舊位置和新位置
+        // 之間飄（iPad 與小螢幕單張一排時明顯）。
+        .animation(.linear(duration: rotationPeriod).repeatForever(autoreverses: false)) { content in
+            content.rotationEffect(.degrees(spin))
+        }
         .onAppear {
             spin = 360
         }

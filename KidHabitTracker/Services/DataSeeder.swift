@@ -384,6 +384,22 @@ struct DataSeeder {
         pei.birthDate = Calendar.current.date(byAdding: .month, value: -(4 * 12 + 6), to: Date())
         context.insert(pei)
 
+        // 1.17 版面測試：-screenshotExtraChildren=N 多加 N 個小孩（超過 5 只取前 5 個），驗證「誰在使用？」
+        // 3 個以上小孩時的分排（ChildCardGridLayout）。整個 seedScreenshotDemoData 已在 #if DEBUG 內。
+        if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("-screenshotExtraChildren=") }),
+           let extra = Int(arg.dropFirst("-screenshotExtraChildren=".count)), extra > 0 {
+            let extras: [(name: String, icon: String)] = [
+                ("小宇", "hare.fill"), ("安安", "tortoise.fill"), ("樂樂", "leaf.fill"),
+                ("朵朵", "sun.max.fill"), ("阿寶", "moon.stars.fill"),
+            ]
+            for (index, item) in extras.prefix(extra).enumerated() {
+                let kid = UserProfile(family: family, name: item.name, role: .child, avatarName: item.icon)
+                kid.currentStars = 5 * (index + 1)
+                kid.birthDate = Calendar.current.date(byAdding: .year, value: -(3 + index), to: Date())
+                context.insert(kid)
+            }
+        }
+
         // Growth history for the S4 screenshots: ~9 measurements over the
         // last year each, tracking just above the WHO girls median (P50–P60)
         // so the chart shows a natural, believable curve.

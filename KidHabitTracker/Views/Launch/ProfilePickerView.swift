@@ -21,9 +21,12 @@ struct ProfilePickerView: View {
     /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
     @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
+    /// 1.17：依建立時間（同時間再比名字）固定順序。profiles 關聯沒有順序，以前每次啟動卡片位置
+    /// 可能不同，孩子要重新找自己的頭像。
     private var children: [UserProfile] {
         (family.profiles ?? []).filter { $0.role == .child }
             .excludingPendingDeletion(pendingChildDeletionsRaw)
+            .sorted { ($0.createdAt, $0.name) < ($1.createdAt, $1.name) }
     }
 
     /// 體驗審查 nit：另一台刪除、等家長決定而先隱藏的小孩。小孩找不到自己的頭像時要有一句說明
@@ -34,6 +37,40 @@ struct ProfilePickerView: View {
 
     private var parentProfile: UserProfile? {
         (family.profiles ?? []).first { $0.role == .parent }
+    }
+
+    /// 小孩卡片區的可用寬度（量到之前是 0，見 ChildCardGridLayout）。
+    @State private var cardAreaWidth: CGFloat = 0
+
+    /// 1.17：小孩卡片依可用寬度分排。以前是單一 HStack，3 個以上小孩時每張卡片被擠得比星環
+    /// 還窄、內容被截掉又不能左右滑（Austin 2026-09-19 回報）。現在一排放得下幾張就放幾張
+    /// （iPhone 2 張、iPad 最多 4 張），其餘換到下一排並置中；1–2 個小孩維持原本並排的樣子。
+    private var childCardRows: some View {
+        let kids = children
+        let layout = ChildCardGridLayout(count: kids.count, availableWidth: cardAreaWidth)
+        return VStack(spacing: 20) {
+            ForEach(layout.rows, id: \.self) { row in
+                HStack(spacing: ChildCardGridLayout.spacing) {
+                    ForEach(row, id: \.self) { index in
+                        let child = kids[index]
+                        ChildPickerCard(
+                            child: child,
+                            tilt: index.isMultiple(of: 2) ? -2.5 : 2.5,
+                            ringSize: layout.ringSize
+                        ) {
+                            appState.switchToChild(child)
+                        }
+                        .frame(width: layout.cardWidth)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            cardAreaWidth = width
+        }
     }
 
     var body: some View {
@@ -116,17 +153,8 @@ struct ProfilePickerView: View {
                     .padding(.top, -8)
 
                     // Child cards
-                    HStack(spacing: 16) {
-                        ForEach(Array(children.enumerated()), id: \.element.id) { pair in
-                            ChildPickerCard(
-                                child: pair.element,
-                                tilt: pair.offset.isMultiple(of: 2) ? -2.5 : 2.5
-                            ) {
-                                appState.switchToChild(pair.element)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 20)
+                    childCardRows
+                        .padding(.horizontal, 20)
 
                     if hasHiddenChildren {
                         Text("有小孩等家長在「家長管理」確認")
@@ -181,12 +209,60 @@ struct ProfilePickerView: View {
     }
 }
 
+// MARK: - Child card rows
+
+/// 「誰在使用？」小孩卡片的分排計算（純值型別，單元測試見 ChildCardGridLayoutTests）。
+struct ChildCardGridLayout: Equatable {
+    static let spacing: CGFloat = 16
+    /// 卡片最窄寬度：星環縮到最小仍放得下，左右內距與傾斜也有餘裕。
+    static let minCardWidth: CGFloat = 150
+    static let maxPerRow = 4
+    static let fullRingSize: CGFloat = 136
+    static let minRingSize: CGFloat = 104
+
+    /// 每排張數。
+    let perRow: Int
+    /// 每排放 children 的哪幾個（索引範圍，依序）。
+    let rows: [Range<Int>]
+    /// 每張卡片寬度；nil＝還沒量到寬度，卡片自己撐滿（原本的並排行為）。
+    let cardWidth: CGFloat?
+    /// 星環直徑（頭像依比例跟著縮）。
+    let ringSize: CGFloat
+
+    init(count: Int, availableWidth: CGFloat) {
+        guard count > 0 else {
+            perRow = 1; rows = []; cardWidth = nil; ringSize = Self.fullRingSize
+            return
+        }
+        let n: Int
+        if availableWidth > 0 {
+            let fit = Int((availableWidth + Self.spacing) / (Self.minCardWidth + Self.spacing))
+            n = max(1, min(count, Self.maxPerRow, fit))
+            let width = (availableWidth - Self.spacing * CGFloat(n - 1)) / CGFloat(n)
+            cardWidth = width
+            // 扣掉卡片左右內距 14×2。現有 iPhone（卡寬 ≥164）都維持原本 136，只有更窄的螢幕才縮。
+            ringSize = min(Self.fullRingSize, max(Self.minRingSize, width - 28))
+        } else {
+            // 第一次排版還沒量到寬度：先照舊最多兩張並排，量到後立刻重排。
+            n = min(count, 2)
+            cardWidth = nil
+            ringSize = Self.fullRingSize
+        }
+        perRow = n
+        rows = stride(from: 0, to: count, by: n).map { $0..<min($0 + n, count) }
+    }
+}
+
 // MARK: - Child picker card
 
 private struct ChildPickerCard: View {
     let child: UserProfile
     let tilt: Double
+    var ringSize: CGFloat = ChildCardGridLayout.fullRingSize
     let onTap: () -> Void
+
+    /// 頭像跟著星環等比例縮放（原設計 136 的星環配 92 的頭像）。
+    private var avatarSize: CGFloat { (ringSize * 92 / 136).rounded() }
 
     @Environment(\.doodleTheme) private var theme
 
@@ -226,7 +302,7 @@ private struct ChildPickerCard: View {
 
                 VStack(spacing: 12) {
                     ZStack {
-                        DashedStarRing(size: 136)
+                        DashedStarRing(size: ringSize)
                         // showLabel: false 是必要的——名字由下方的 Text 畫，
                         // AvatarView 內建標籤會在頭像下方多一個空 Text 加 8pt
                         // 間距，讓 ZStack 置中時頭像比星環中心高出約 15pt
@@ -234,7 +310,7 @@ private struct ChildPickerCard: View {
                         AvatarView(
                             name: "",
                             iconName: child.avatarName,
-                            size: 92,
+                            size: avatarSize,
                             showLabel: false,
                             imageData: child.avatarImageData
                         )
@@ -244,6 +320,8 @@ private struct ChildPickerCard: View {
                     Text(child.name)
                         .font(.doodleDisplay(26))
                         .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
 
                     HStack(spacing: 6) {
                         DoodlePill(
