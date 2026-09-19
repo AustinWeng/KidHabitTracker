@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import SwiftData
 import UserNotifications
 
@@ -13,7 +14,12 @@ import UserNotifications
         case editLevel(LevelDefinition)
         case termsOfUse
         case fontsLicense
-        case verifyDeletePIN
+        /// 1.16 家庭刪除修正：PIN 驗證帶著要做的刪除動作（刪除整個家庭／只清這台／離開）。
+        case verifyDeletePIN(FamilyDeletionAction)
+        /// 1.16（R2）：刪除整個家庭——輸入家庭代碼確認。
+        case deleteWholeFamily
+        /// 1.16 旅行共享：開關第一次打開時的一次性說明卡（N 張／約 X MB）。
+        case travelShareIntro(photoCount: Int, megabytes: Int)
 
         var id: String {
             switch self {
@@ -25,10 +31,22 @@ import UserNotifications
             case .editLevel(let l): return "editLevel-\(l.id)"
             case .termsOfUse: return "termsOfUse"
             case .fontsLicense: return "fontsLicense"
-            case .verifyDeletePIN: return "verifyDeletePIN"
+            case .verifyDeletePIN(let action): return "verifyDeletePIN-\(action.rawValue)"
+            case .deleteWholeFamily: return "deleteWholeFamily"
+            case .travelShareIntro: return "travelShareIntro"
             }
         }
     }
+
+/// 刪除整個家庭撤回／確認後的提示（SettingsView）。
+struct WholeFamilyDeletionInfo: Identifiable, Equatable {
+    let id = UUID()
+    let message: String
+    /// 家庭已從雲端刪除、撤回不了：給「保留這台的資料／刪除這台的資料」兩個選項。
+    /// 第四輪審查：以前唯一的「好」會直接刪本機（經鏡射傳到同 Apple ID 的其他裝置），
+    /// 使用者選的卻是「取消刪除」。
+    let offersKeepOrDeleteLocal: Bool
+}
 
 struct SettingsView: View {
     /// Hosted Privacy Policy URL (also set in App Store Connect metadata).
@@ -46,6 +64,8 @@ struct SettingsView: View {
     @State private var activeSheet: ActiveSheet?
     @State private var showDeleteConfirm = false
     @State private var childToDelete: UserProfile?
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
     /// Drives the 已封存 push (replaces the plain NavigationLink row so the
     /// row itself can be a doodle card).
     @State private var showArchivedItems = false
@@ -58,17 +78,26 @@ struct SettingsView: View {
     @AppStorage(NotificationService.reminderHourKey) private var reminderHour = 16
     @AppStorage(NotificationService.reminderMinuteKey) private var reminderMinute = 0
     @State private var iCloudAvailable = false
-    @State private var showDeleteAllConfirm = false
     @State private var saveError: String?
-    @AppStorage("iCloudSyncEnabled") private var iCloudSyncEnabled = true
+    @AppStorage(TravelShareSettings.iCloudSyncKey) private var iCloudSyncEnabled = true
     @State private var showICloudRestartAlert = false
+    /// 第四輪審查（稽核 mirror A3 fix (3)）：打開「啟用 iCloud 同步」前先確認。
+    @State private var showEnableICloudConfirm = false
     @State private var showExporter = false
     @State private var exportData: Data?
     @State private var lastSyncCheck: Date?
     @State private var syncDiagnostics: CloudKitSharingService.SyncDiagnostics?
     @State private var isCheckingSync = false
+    /// 1.16 搬遷 PR：主 store 的 1.15 舊旅行列刪不掉時的錯誤（LegacyTravelMigration
+    /// 寫進 UserDefaults）。實機 TestFlight 沒接 Xcode，只 print 等於沒回報——隱私承諾
+    /// （「刪除所有資料」刪不到主 store 殘留的照片 blob）會一直破著而沒人知道。
+    @State private var legacyCleanupError: String?
+    @State private var isRetryingLegacyCleanup = false
     @State private var showImporter = false
     @State private var importError: String?
+    /// 1.12.1 (3)：加入代碼的錯誤改用當場 alert 呈現。先前借用 importError
+    /// 顯示在頁面更下方的「資料管理」區塊，使用者看起來就是「沒反應」。
+    @State private var joinErrorAlert: String?
     @State private var pendingImportSnapshot: FamilySnapshotData?
     @State private var showImportConfirm = false
     /// Join flow only: the fetched-but-not-yet-confirmed family code. Written
@@ -78,20 +107,71 @@ struct SettingsView: View {
     /// write our data into *their* cloud record.
     @State private var pendingJoinCode: String?
     @AppStorage("familyCode") private var familyCode: String = ""
+    /// WP1 item 4：「家庭代碼遺失」卡的「輸入原本的家庭代碼」（設定頁唯一的加入入口）。
     @State private var showJoinAlert = false
     @State private var joinCode = ""
+    /// WP1 item 6：本機已有家庭時不能直接加入別的家庭（會把兩個家庭合併），要先離開。
+    @State private var showLeaveFirstAlert = false
+    /// WP1 item 4：「建立新的家庭代碼」的確認。
+    @State private var showNewCodeConfirm = false
     @State private var isDeletingAll = false
-    /// Family code held across delete-all retries (familyCode itself is
-    /// cleared eagerly to close the resurrect-by-concurrent-sync race).
-    @State private var pendingCloudDeleteCode = ""
-    @State private var showCloudDeleteFailedAlert = false
+    /// 1.16：「刪除整個家庭」沒做完時的狀態與選項（進行中紀錄存在
+    /// WholeFamilyDeletionJournal，代碼在開始時就先清掉以擋同步復活家庭）。
+    @State private var wholeFamilyDeletionFailure: WholeFamilyDeletionFailure?
     @State private var restoreResultMessage: String?
     private let syncService = CloudKitSyncService.shared
 
+    // 1.16 家庭刪除修正（FAMILY_DELETE_1.16_SPEC）：角色決定刪除入口（R1／R2）。
+    @AppStorage(FamilyRoleStore.key) private var familyRoleRaw: String = ""
+    /// 離開家庭時為了保護同 Apple ID 的其他裝置而關掉 iCloud 同步（R3）：iCloud 區塊說明原因。
+    @AppStorage(DeviceLocalWipe.iCloudOffNoticeKey) private var iCloudOffAfterLeaving = false
+    /// 查完 Apple ID 關係後的「只清這台／離開」確認（文案依 Apple ID 關係而不同）。
+    @State private var deviceClearPlan: DeviceClearPlan?
+    /// PIN 驗證後查 Apple ID 關係的那一兩秒。
+    @State private var isPreparingDeviceClear = false
+    /// 刪除整個家庭被擋下的原因（不是建立者的 Apple ID、store 裡混了別的家庭）。
+    @State private var wholeFamilyBlockedReason: String?
+    /// 刪除整個家庭的撤回／確認結果提示；`offersKeepOrDeleteLocal`＝家庭已從雲端刪除，
+    /// 由使用者選保留或刪除這台的資料。
+    @State private var wholeFamilyDeletionInfo: WholeFamilyDeletionInfo?
+    /// 雲端比對出的 Apple ID 關係（R1 推定用）：**只在這次畫面有效、不寫回**——Apple ID
+    /// 會變，寫回後切回原帳號就永遠失去刪除入口。
+    @State private var inferredCreatorRelation: AppleIDRelation?
+
+    // 1.16 旅行回憶家庭共享（PR2-U）：兩個子開關走契約的 UserDefaults key
+    //（TravelShareSettings；缺值＝開／只 Wi-Fi），「共享狀態」列 push 詳情頁。
+    @AppStorage(TravelShareSettings.enabledKey) private var travelShareEnabled = true
+    @AppStorage(TravelShareSettings.allowsCellularKey) private var travelShareAllowsCellular = false
+    /// 說明卡旗標（決策 (a)）：確認前「共享狀態」列點下去先彈說明卡，不 push 詳情頁。
+    @AppStorage(TravelShareSettings.introShownKey) private var travelShareIntroShown = false
+    @State private var showTravelShareDetail = false
+    /// 刪除所有資料：owner 刪共享 zone 失敗的原因（阻止本機刪除並提示，比照私有 zone）。
+    @State private var travelShareDeleteError: String?
+
     private var family: Family? { families.first }
 
+    /// 這台裝置在家庭裡的角色（R1）。沒有標記時只用本機痕跡推（雲端的 Apple ID 比對
+    /// 在 resolveFamilyRoleIfNeeded 非同步補上並寫回），推不出就是 unknown。
+    private var effectiveRole: EffectiveFamilyRole {
+        FamilyRolePolicy.resolve(
+            stored: FamilyRole(rawValue: familyRoleRaw),
+            hasPendingJoinPINSetup: UserDefaults.standard.bool(forKey: FamilyRoleStore.needsPINSetupAfterJoinKey),
+            creatorRelation: inferredCreatorRelation
+        ).role
+    }
+
+    /// WP1：沒有家庭代碼（遺失、或保留資料離開了家庭）時只剩清除這台；刪除進行中代碼雖然
+    /// 先清掉了，入口照舊（beginDeletion 會先導回沒做完的刪除）。
+    private var hasFamilyCodeForDeletion: Bool {
+        !familyCode.isEmpty || isDeletingAll || WholeFamilyDeletionJournal.pending() != nil
+    }
+
+    private var deletionOptions: FamilyDeletionOptions {
+        .forRole(effectiveRole, hasFamilyCode: hasFamilyCodeForDeletion)
+    }
+
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }
+        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
     }
 
     private var parents: [UserProfile] {
@@ -115,6 +195,18 @@ struct SettingsView: View {
         )
     }
 
+    /// 「雲端資料刪除失敗」括號內的原因：旅行共享 zone 刪不掉優先點名，
+    /// 否則沿用家庭同步的錯誤，再退回通用文案。
+    private var cloudDeleteFailureDetail: String {
+        if let travelShareDeleteError {
+            return String(localized: "旅行照片：\(travelShareDeleteError)")
+        }
+        if !CloudKitSyncService.isICloudSignedIn {
+            return String(localized: "這台裝置沒有登入 iCloud")
+        }
+        return syncService.syncError ?? String(localized: "網路或 iCloud 暫時無法連線")
+    }
+
     // The modifier stack is split into layers (each a separate computed
     // property) so the type-checker verifies each chain independently — the
     // single flat chain blew its time budget once S2 added more alerts
@@ -128,7 +220,7 @@ struct SettingsView: View {
 
     /// Layer 3: file export/import + import/join alerts.
     private var listWithFilePorts: some View {
-        listWithDataAlerts
+        listWithFamilyCodeAlerts
             .fileExporter(
                 isPresented: $showExporter,
                 document: exportData.map { FamilyExportDocument(data: $0) },
@@ -149,13 +241,13 @@ struct SettingsView: View {
                     importError = String(localized: "無法開啟檔案：\(error.localizedDescription)")
                 }
             }
-            .alert("確認匯入", isPresented: $showImportConfirm) {
+            .alert(importConfirmTitle, isPresented: $showImportConfirm) {
                 Button("取消", role: .cancel) {
                     pendingImportSnapshot = nil
                     // Cancelled join: keep the original familyCode untouched.
                     pendingJoinCode = nil
                 }
-                Button("匯入並合併") {
+                Button(importConfirmButtonTitle) {
                     if let snapshot = pendingImportSnapshot {
                         applyImport(snapshot)
                         pendingImportSnapshot = nil
@@ -163,7 +255,12 @@ struct SettingsView: View {
                 }
             } message: {
                 if let snapshot = pendingImportSnapshot {
-                    Text("將把「\(snapshot.familyName)」的資料（匯出於 \(snapshot.exportedAt.formatted(date: .abbreviated, time: .shortened))）與現有資料合併：任務、星星與獎勵會以較新的變更為準，不會整批覆蓋。")
+                    if let code = pendingJoinCode {
+                        // WP1：設定頁的加入只剩「輸入原本的家庭代碼」——和原本的家庭重新連結。
+                        Text("將這台裝置上的家庭和「\(snapshot.familyName)」（家庭代碼 \(code)）重新連結：兩邊的任務、星星與獎勵會合併，以較新的變更為準，之後照常和其他家人同步。")
+                    } else {
+                        Text("將把「\(snapshot.familyName)」的資料（匯出於 \(snapshot.exportedAt.formatted(date: .abbreviated, time: .shortened))）與現有資料合併：任務、星星與獎勵會以較新的變更為準，不會整批覆蓋。")
+                    }
                 }
             }
             .alert("恢復預設項目", isPresented: restoreResultAlertBinding) {
@@ -171,19 +268,51 @@ struct SettingsView: View {
             } message: {
                 Text(restoreResultMessage ?? "")
             }
-            .alert("加入家庭", isPresented: $showJoinAlert) {
+            .alert("輸入原本的家庭代碼", isPresented: $showJoinAlert) {
                 TextField("家庭代碼（英大寫 + 數字）", text: $joinCode)
                     .autocorrectionDisabled()
-                Button("加入") { performJoin() }
+                Button("重新連結") { performJoin() }
                 Button("取消", role: .cancel) { joinCode = "" }
             } message: {
-                Text("輸入另一位家長分享的家庭代碼（6–12 碼），即可同步對方的家庭資料。")
+                Text("輸入這個家庭原本的家庭代碼（6–12 碼，可以在其他家人點點任務的「設定」裡找到），這台會和原本的家庭重新連結。")
             }
+            .alert("無法加入家庭", isPresented: Binding(
+                get: { joinErrorAlert != nil },
+                set: { if !$0 { joinErrorAlert = nil } }
+            )) {
+                Button("好", role: .cancel) { joinErrorAlert = nil }
+            } message: {
+                Text(joinErrorAlert ?? "")
+            }
+    }
+
+    /// Layer 2.5（WP1）：加入其他家庭前要先離開、建立新的家庭代碼的確認。
+    private var listWithFamilyCodeAlerts: some View {
+        listWithDataAlerts
+            .alert("要先離開目前的家庭", isPresented: $showLeaveFirstAlert) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(Self.leaveFirstMessage(for: effectiveRole))
+            }
+            .alert("建立新的家庭代碼？", isPresented: $showNewCodeConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("建立新的家庭代碼") { createNewFamilyCode() }
+            } message: {
+                Text(Self.newFamilyCodeMessage)
+            }
+    }
+
+    private var importConfirmTitle: String {
+        pendingJoinCode == nil ? String(localized: "確認匯入") : String(localized: "重新連結原本的家庭")
+    }
+
+    private var importConfirmButtonTitle: String {
+        pendingJoinCode == nil ? String(localized: "匯入並合併") : String(localized: "重新連結")
     }
 
     /// Layer 2: deletion / save / restart alerts.
     private var listWithDataAlerts: some View {
-        listWithSheet
+        listWithFamilyDeletionAlerts
             .alert("確定要刪除嗎？", isPresented: $showDeleteConfirm) {
                 Button("取消", role: .cancel) {}
                 Button("刪除", role: .destructive) {
@@ -193,22 +322,23 @@ struct SettingsView: View {
                 }
             } message: {
                 if let child = childToDelete {
-                    Text("將會刪除「\(child.name)」的所有任務和記錄，此操作無法復原。")
+                    // 1.13：日記只存本機＋私有庫、不進家庭快照——刪小孩會 cascade
+                    // 清光且另一台裝置沒有副本，警語必須點名並引導先備份。
+                    Text("將會刪除「\(child.name)」的所有任務和記錄；這個小孩的日記（含錄音與照片）也會一併刪除，建議先到「日記備份」匯出。此操作無法復原。")
                 }
             }
-            .alert("刪除所有家庭資料？", isPresented: $showDeleteAllConfirm) {
-                Button("取消", role: .cancel) {}
-                Button("全部刪除", role: .destructive) {
-                    deleteAllData()
+            .alert(
+                wholeFamilyDeletionFailure?.title ?? "",
+                isPresented: wholeFamilyDeletionFailureBinding,
+                presenting: wholeFamilyDeletionFailure
+            ) { failure in
+                ForEach(failure.options, id: \.self) { option in
+                    Button(failure.buttonTitle(for: option), role: Self.buttonRole(for: option, in: failure)) {
+                        handleWholeFamilyDeletionOption(option, failure: failure)
+                    }
                 }
-            } message: {
-                Text("本機與雲端共享的所有家庭成員、任務、星星、獎勵紀錄都會被永久刪除，家庭代碼會重新生成。此操作無法復原。")
-            }
-            .alert("雲端資料刪除失敗", isPresented: $showCloudDeleteFailedAlert) {
-                Button("重試") { runCloudDeletionThenLocal() }
-                Button("仍要刪除本機", role: .destructive) { deleteLocalData() }
-            } message: {
-                Text("無法刪除雲端上的家庭資料（\(syncService.syncError ?? String(localized: "網路或 iCloud 暫時無法連線"))）。你可以重試，或先刪除本機資料——但雲端副本會保留，直到之後成功刪除為止。")
+            } message: { failure in
+                Text(failure.message(detail: cloudDeleteFailureDetail))
             }
             .alert("儲存失敗", isPresented: saveErrorAlertBinding) {
                 Button("重試") {
@@ -223,6 +353,85 @@ struct SettingsView: View {
             } message: {
                 Text("iCloud 同步設定已更新，請重新啟動 App 讓變更生效。")
             }
+            .alert("打開 iCloud 同步？", isPresented: $showEnableICloudConfirm) {
+                Button("取消", role: .cancel) {}
+                Button("打開") { iCloudSyncEnabled = true }
+            } message: {
+                Text(Self.enableICloudSyncMessage(offAfterLeaving: iCloudOffAfterLeaving))
+            }
+    }
+
+    /// Layer 1.5（1.16 家庭刪除修正）：只清這台／離開的確認（文案依 Apple ID 關係與做法
+    /// 而不同，見 DeviceClearPlan），以及刪除整個家庭被 CloudKit 拒絕的說明。
+    private var listWithFamilyDeletionAlerts: some View {
+        listWithSheet
+            .alert(
+                deviceClearPlan?.title ?? "",
+                isPresented: deviceClearAlertBinding,
+                presenting: deviceClearPlan
+            ) { plan in
+                Button("取消", role: .cancel) { deviceClearPlan = nil }
+                Button(plan.confirmButtonTitle, role: .destructive) {
+                    deviceClearPlan = nil
+                    performDeviceClear(plan)
+                }
+            } message: { plan in
+                Text(plan.message)
+            }
+            .alert("無法刪除整個家庭", isPresented: wholeFamilyBlockedBinding) {
+                Button("好", role: .cancel) { wholeFamilyBlockedReason = nil }
+            } message: {
+                Text(wholeFamilyBlockedReason ?? "")
+            }
+            .alert(
+                "刪除整個家庭",
+                isPresented: wholeFamilyDeletionInfoBinding,
+                presenting: wholeFamilyDeletionInfo
+            ) { info in
+                if info.offersKeepOrDeleteLocal {
+                    // 第四輪審查：撤回時家庭已從雲端刪除——不再自動刪本機，由使用者選。
+                    Button("保留這台的資料") {
+                        wholeFamilyDeletionInfo = nil
+                        keepLocalDataAfterCloudDeletion()
+                    }
+                    Button("刪除這台的資料", role: .destructive) {
+                        wholeFamilyDeletionInfo = nil
+                        finishLocalDeletionAfterCloudDeletion()
+                    }
+                } else {
+                    Button("好", role: .cancel) { wholeFamilyDeletionInfo = nil }
+                }
+            } message: { info in
+                Text(info.message)
+            }
+    }
+
+    private var deviceClearAlertBinding: Binding<Bool> {
+        Binding(
+            get: { deviceClearPlan != nil },
+            set: { if !$0 { deviceClearPlan = nil } }
+        )
+    }
+
+    private var wholeFamilyDeletionFailureBinding: Binding<Bool> {
+        Binding(
+            get: { wholeFamilyDeletionFailure != nil },
+            set: { if !$0 { wholeFamilyDeletionFailure = nil } }
+        )
+    }
+
+    private var wholeFamilyBlockedBinding: Binding<Bool> {
+        Binding(
+            get: { wholeFamilyBlockedReason != nil },
+            set: { if !$0 { wholeFamilyBlockedReason = nil } }
+        )
+    }
+
+    private var wholeFamilyDeletionInfoBinding: Binding<Bool> {
+        Binding(
+            get: { wholeFamilyDeletionInfo != nil },
+            set: { if !$0 { wholeFamilyDeletionInfo = nil } }
+        )
     }
 
     /// Layer 1: the settings list itself + navigation chrome + sheet host.
@@ -268,6 +477,10 @@ struct SettingsView: View {
         .navigationDestination(isPresented: $showDiaryExport) {
             DiaryExportView()
         }
+        // 1.16 旅行共享：「共享狀態」列 → 參與者／重新同步／錯誤說明。
+        .navigationDestination(isPresented: $showTravelShareDetail) {
+            TravelShareDetailView()
+        }
         #if DEBUG
         // Same hook family as DashboardView: "-screenshotScroll=bottom"
         // scrolls to the last settings card so simulator captures can verify
@@ -283,9 +496,23 @@ struct SettingsView: View {
                     scrollProxy.scrollTo("settingsBottom", anchor: .bottom)
                 }
             }
+            // WP1：家庭代碼卡（含「家庭代碼遺失」）。
+            if args.contains("-screenshotScroll=familyCode") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    scrollProxy.scrollTo("settingsFamilyCode", anchor: .top)
+                }
+            }
             if args.contains("-screenshotScroll=sync") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                     scrollProxy.scrollTo("settingsSync", anchor: .center)
+                }
+            }
+            // 1.16："=travelShare" bottoms the sharing-status row — en/ja copy is
+            // longer and "=sync" (centered on the iCloud card) leaves that row
+            // under the tab bar.
+            if args.contains("-screenshotScroll=travelShare") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    scrollProxy.scrollTo("settingsTravelShare", anchor: .bottom)
                 }
             }
             if args.contains("-screenshotPush=archived") {
@@ -304,6 +531,70 @@ struct SettingsView: View {
                     activeSheet = .fontsLicense
                 }
             }
+            // 1.16 旅行共享：撥假狀態（-screenshotTravelShare=…）＋ push 詳情頁。
+            TravelShareScreenshotHook.applyIfRequested()
+            if args.contains("-screenshotPush=travelShare") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    showTravelShareDetail = true
+                }
+            }
+            if args.contains("-screenshotPush=travelShareIntro") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    activeSheet = .travelShareIntro(photoCount: 12, megabytes: 6)
+                }
+            }
+            // 1.16 家庭刪除修正：驗證「刪除整個家庭」確認頁與「離開／只清這台」確認 alert
+            //（simctl 可截圖但不能點）。alert 用 "=leaveSame"／"=leaveUnknown"／"=leaveOther"／
+            // "=clearCreator" 選文案版本。
+            if args.contains("-screenshotPush=deleteWholeFamily") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    activeSheet = .deleteWholeFamily
+                }
+            }
+            // WP1：加入其他家庭前要先離開／建立新的家庭代碼確認／輸入原本的家庭代碼。
+            if args.contains("-screenshotPush=leaveFirst") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { showLeaveFirstAlert = true }
+            }
+            if args.contains("-screenshotPush=newFamilyCode") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { showNewCodeConfirm = true }
+            }
+            if args.contains("-screenshotPush=rejoin") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { showJoinAlert = true }
+            }
+            // 第四輪審查：打開 iCloud 同步前的確認、撤回時家庭已被刪的「保留／刪除」提示。
+            if args.contains("-screenshotPush=enableICloudConfirm") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { showEnableICloudConfirm = true }
+            }
+            if args.contains("-screenshotPush=cancelAlreadyDeleted") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    wholeFamilyDeletionInfo = WholeFamilyDeletionInfo(
+                        message: WholeFamilyDeletionCancelResult.alreadyDeleted.message, offersKeepOrDeleteLocal: true
+                    )
+                }
+            }
+            let clearPlans: [String: DeviceClearPlan] = [
+                "-screenshotPush=leaveSame": .init(action: .leaveAndClearThisDevice, relation: .sameAsCreator),
+                "-screenshotPush=leaveUnknown": .init(action: .leaveAndClearThisDevice, relation: .unknown),
+                "-screenshotPush=leaveOther": .init(action: .leaveAndClearThisDevice, relation: .differentFromCreator),
+                "-screenshotPush=clearCreator": .init(action: .clearThisDevice, relation: .sameAsCreator),
+            ]
+            if let plan = clearPlans.first(where: { args.contains($0.key) })?.value {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    deviceClearPlan = plan
+                }
+            }
+            // 刪除整個家庭沒做完時的四種 alert（只顯示；按鈕要有進行中紀錄才會動作）。
+            let failures: [String: WholeFamilyDeletionFailure] = [
+                "-screenshotPush=deleteUnchanged": .cloudUnchanged,
+                "-screenshotPush=deleteUncertain": .cloudUncertain,
+                "-screenshotPush=deleteAlreadyDeleted": .familyAlreadyDeleted,
+                "-screenshotPush=deleteInterrupted": .interrupted,
+            ]
+            if let failure = failures.first(where: { args.contains($0.key) })?.value {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    wholeFamilyDeletionFailure = failure
+                }
+            }
         }
         #endif
         .sheet(item: $activeSheet) { sheet in
@@ -318,28 +609,52 @@ struct SettingsView: View {
                         UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
                     }
                 }
+            // 1.13 (#6)：四條編輯路徑儲存成功後立即推送同步（onSaved）。
             case .addChild:
-                if let family { AddChildView(family: family) }
+                if let family { AddChildView(family: family, onSaved: syncAfterEdit) }
             case .editChild(let child):
-                EditChildView(child: child)
+                EditChildView(child: child, onSaved: syncAfterEdit)
             case .editParent(let parent):
-                EditParentView(parent: parent)
+                EditParentView(parent: parent, onSaved: syncAfterEdit)
             case .editLevel(let level):
-                EditLevelView(level: level)
+                EditLevelView(level: level, onSaved: syncAfterEdit)
             case .termsOfUse:
                 TermsOfUseView()
             case .fontsLicense:
                 FontsLicenseView()
-            case .verifyDeletePIN:
+            case .verifyDeletePIN(let action):
                 if let family {
-                    VerifyDeletePINView(family: family) {
-                        // Defer the destructive alert past the sheet
-                        // dismissal animation so SwiftUI doesn't swallow
-                        // the `isPresented` change during the transition.
+                    VerifyDeletePINView(family: family, prompt: Self.pinPrompt(for: action)) {
+                        // Defer the next sheet/alert past the sheet dismissal
+                        // animation so SwiftUI doesn't swallow the presentation
+                        // change during the transition.
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                            showDeleteAllConfirm = true
+                            continueDeletion(after: action)
                         }
                     }
+                }
+            case .deleteWholeFamily:
+                DeleteWholeFamilySheet(
+                    familyCode: familyCode,
+                    isVerifiedCreator: effectiveRole == .creator
+                ) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        deleteAllData()
+                    }
+                }
+            case .travelShareIntro(let photoCount, let megabytes):
+                // 1.16：開關第一次打開的一次性說明卡。「開始共享」保持開、觸發
+                // 引擎（setEnabled(true) 內部已跑一輪，不再多叫 syncNow）；「先不要」
+                // 把開關關回去。兩者都記錄已顯示。
+                TravelShareIntroSheet(photoCount: photoCount, megabytes: megabytes) {
+                    TravelShareIntro.hasShown = true
+                    activeSheet = nil
+                    travelShareEnabled = true
+                    Task { await TravelShareEngine.shared.setEnabled(true) }
+                } onLater: {
+                    TravelShareIntro.hasShown = true
+                    activeSheet = nil
+                    travelShareEnabled = false
                 }
             }
         }
@@ -351,9 +666,15 @@ struct SettingsView: View {
     /// the alert bindings above are hoisted).
     private func handleOnAppear() {
         checkNotificationStatus()
-        // Generate family code on first launch
-        if familyCode.isEmpty {
-            familyCode = syncService.generateFamilyCode()
+        legacyCleanupError = UserDefaults.standard.string(forKey: LegacyTravelMigration.cleanupErrorKey)
+        // WP1 item 4：**不再自動產生家庭代碼**。同 Apple ID 的新裝置（或重裝 App）經鏡射拿到
+        // 家庭、本機沒有代碼時，以前會悄悄換一個新代碼上傳，家庭就分成兩個（審查 snapshot A4／
+        // destructive A6）。代碼空白時家庭代碼卡改成「家庭代碼遺失」，由使用者選「輸入原本的
+        // 家庭代碼」或「建立新的家庭代碼」；沒有代碼期間不同步。
+        // 1.16：刪除整個家庭進行中（代碼已先清掉、記在進行中紀錄裡）→ 提示繼續刪除或撤回。
+        let pendingDeletion = WholeFamilyDeletionJournal.pending()
+        if pendingDeletion != nil, !isDeletingAll, wholeFamilyDeletionFailure == nil {
+            wholeFamilyDeletionFailure = .interrupted
         }
         // Screenshot mode: skip CloudKit network calls so the UI never
         // shows sync errors ("CREATE operation not permitted" etc.) in
@@ -366,6 +687,7 @@ struct SettingsView: View {
         Task {
             iCloudAvailable = await CloudKitSharingService.shared.checkAccountStatus()
         }
+        resolveFamilyRoleIfNeeded()
         // Full sync pass (fetch → merge → push). The 1.7 build did an
         // unconditional upload here, which could clobber the cloud
         // with stale local state; read-merge-write can't.
@@ -548,15 +870,78 @@ struct SettingsView: View {
         }
     }
 
-    /// Family code — display and copy.
+    /// Family code — display and copy. WP1：代碼空白（而且不是刪除進行中）→「家庭代碼遺失」卡。
+    @ViewBuilder
     private var familyCodeRow: some View {
+        if familyCode.isEmpty && !isDeletingAll && WholeFamilyDeletionJournal.pending() == nil {
+            familyCodeMissingRows
+        } else {
+            familyCodeValueRow
+        }
+    }
+
+    /// WP1 item 4：本機有家庭、卻沒有家庭代碼（重新安裝、同 Apple ID 的新裝置、保留資料離開了
+    /// 家庭）。不自動產生新代碼——讓使用者輸入原本的代碼（合併回原本的家庭），或明確建立新的。
+    @ViewBuilder
+    private var familyCodeMissingRows: some View {
+        DoodleSettingsRow(
+            icon: "questionmark.circle.fill",
+            iconFill: theme.orange.opacity(0.55),
+            title: String(localized: "家庭代碼遺失"),
+            subtitle: Self.familyCodeMissingMessage
+        ) {
+            EmptyView()
+        }
+        .settingsCardRow(background: theme.cream)
+        .id("settingsFamilyCode")
+
+        Button {
+            joinCode = ""
+            showJoinAlert = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "link",
+                iconFill: theme.blue.opacity(0.55),
+                title: String(localized: "輸入原本的家庭代碼")
+            ) {
+                rowChevron
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(syncService.isSyncing)
+        .settingsCardRow(background: theme.paper)
+
+        Button {
+            showNewCodeConfirm = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "plus.circle",
+                iconFill: theme.blue.opacity(0.55),
+                title: String(localized: "建立新的家庭代碼")
+            ) {
+                rowChevron
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.paper)
+    }
+
+    private var familyCodeValueRow: some View {
+        familyCodeValueContent
+            .id("settingsFamilyCode")
+    }
+
+    private var familyCodeValueContent: some View {
         DoodleSettingsRow(
             icon: "person.2.fill",
             iconFill: theme.blue.opacity(0.55),
             title: String(localized: "家庭代碼")
         ) {
             if familyCode.isEmpty {
-                Text("生成中…")
+                // 刪除整個家庭進行中：代碼已先清掉（記在進行中紀錄）。
+                Text(verbatim: "—")
                     .parentFont(.doodleBody(14))
                     .parentInkSoft()
             } else {
@@ -584,7 +969,7 @@ struct SettingsView: View {
         // Invite via share sheet
         if !familyCode.isEmpty {
             ShareLink(
-                item: String(localized: "使用點點任務 App 加入我們的家庭！代碼：\(familyCode)"),
+                item: String(localized: "使用點點任務 App 加入我們的家庭！代碼：\(familyCode)\n下載 App：https://apps.apple.com/app/id6762136582"),
                 subject: Text("點點任務家庭邀請")
             ) {
                 DoodleSettingsRow(
@@ -600,22 +985,25 @@ struct SettingsView: View {
             .settingsCardRow(background: theme.paper)
         }
 
-        // Join a different family
-        Button {
-            showJoinAlert = true
-        } label: {
-            DoodleSettingsRow(
-                icon: "link.badge.plus",
-                iconFill: theme.blue.opacity(0.55),
-                title: String(localized: "加入其他家庭代碼")
-            ) {
-                rowChevron
+        // Join a different family — WP1 item 6（審查 snapshot A11）：本機已有家庭時不能直接加入
+        // （會把對方快照合併進這台的家庭：同名的孩子被併成一位、兩家資料混在一起、這台的資料
+        // 還會推進對方的家庭），改成說明要先離開。代碼遺失時改由上面的卡片「輸入原本的家庭代碼」。
+        if !familyCode.isEmpty {
+            Button {
+                showLeaveFirstAlert = true
+            } label: {
+                DoodleSettingsRow(
+                    icon: "link.badge.plus",
+                    iconFill: theme.blue.opacity(0.55),
+                    title: String(localized: "加入其他家庭代碼")
+                ) {
+                    rowChevron
+                }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
         }
-        .buttonStyle(.plain)
-        .disabled(syncService.isSyncing)
-        .settingsCardRow(background: theme.paper)
     }
 
     /// Public-DB sync status (+ error / needs-upgrade notes on the same card).
@@ -820,10 +1208,40 @@ struct SettingsView: View {
         children.map(\.name)
     }
 
+    /// 1.13 (#5/#10)：通知開關的副作用只在使用者親手切換時發生。以前掛在
+    /// onChange(of: notificationsEnabled)，checkNotificationStatus 非同步回寫
+    /// 的程式性狀態也會觸發：回寫 true 就重排每日提醒，把「今天已抑制、只剩
+    /// 明天單次」的提醒換回今天也會響的重複提醒；回寫 false（抑制後的單次已
+    /// 被消耗、pending 暫時是空的）就 cancelAllNotifications 順手把
+    /// dailyReminderEnabled 關掉，之後 restoreDailyReminderIfNeeded 永遠 guard
+    /// 掉。現在程式性回寫直接改 @State、不經過這個 setter，也就沒有副作用。
+    private var notificationsToggleBinding: Binding<Bool> {
+        Binding(
+            get: { notificationsEnabled },
+            set: { newValue in
+                guard newValue != notificationsEnabled else { return }
+                notificationsEnabled = newValue
+                userDidToggleNotifications(newValue)
+            }
+        )
+    }
+
+    private func userDidToggleNotifications(_ enabled: Bool) {
+        if enabled {
+            NotificationService.requestPermission()
+            NotificationService.scheduleDailyReminder(
+                hour: reminderHour, minute: reminderMinute,
+                childNames: reminderChildNames
+            )
+        } else {
+            NotificationService.cancelAllNotifications()
+        }
+    }
+
     private var notificationSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
-                Toggle(isOn: $notificationsEnabled) {
+                Toggle(isOn: notificationsToggleBinding) {
                     DoodleSettingsRow(
                         icon: "bell.fill",
                         iconFill: theme.yellow.opacity(0.7),
@@ -833,17 +1251,6 @@ struct SettingsView: View {
                     }
                 }
                 .tint(theme.primary)
-                .onChange(of: notificationsEnabled) { _, newValue in
-                    if newValue {
-                        NotificationService.requestPermission()
-                        NotificationService.scheduleDailyReminder(
-                            hour: reminderHour, minute: reminderMinute,
-                            childNames: reminderChildNames
-                        )
-                    } else {
-                        NotificationService.cancelAllNotifications()
-                    }
-                }
 
                 if notificationsEnabled {
                     DoodleDashedLine()
@@ -895,7 +1302,7 @@ struct SettingsView: View {
     private var syncSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
-                Toggle(isOn: $iCloudSyncEnabled) {
+                Toggle(isOn: iCloudSyncToggleBinding) {
                     DoodleSettingsRow(
                         icon: "icloud.fill",
                         iconFill: theme.blue.opacity(0.55),
@@ -905,8 +1312,16 @@ struct SettingsView: View {
                     }
                 }
                 .tint(theme.primary)
-                .onChange(of: iCloudSyncEnabled) { _, _ in
-                    showICloudRestartAlert = true
+                .onChange(of: iCloudSyncEnabled) { _, enabled in
+                    // 打開要先經過確認框：等它收起來再跳「需要重新啟動」（兩個 alert 接連出現時
+                    // SwiftUI 會吞掉後一個）。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showICloudRestartAlert = true }
+                    // 1.16（R3）：使用者自己重新打開同步 → 「為何被關掉」的說明功成身退。之後使用者
+                    // 若再親手關掉，就是真的「只存本機」（家庭快照同步也停，FamilySyncGate）。
+                    if enabled { iCloudOffAfterLeaving = false }
+                    // 1.16：主開關是旅行共享的前提——關掉時引擎那輪會在守門處撥到
+                    // disabled（不碰雲端）；打開則照常跑一輪。
+                    Task { await TravelShareEngine.shared.syncNow(reason: .settingsChanged) }
                 }
 
                 DoodleDashedLine()
@@ -929,6 +1344,10 @@ struct SettingsView: View {
             }
             .settingsCardRow(background: theme.paper)
             .id("settingsSync")
+
+            travelShareCard
+            travelShareStatusRow
+                .id("settingsTravelShare")
 
             Button {
                 runSyncCheck()
@@ -954,9 +1373,7 @@ struct SettingsView: View {
         } header: {
             DoodleSectionHeader(text: String(localized: "iCloud 同步"))
         } footer: {
-            DoodleSectionFooter(text: iCloudSyncEnabled
-                 ? String(localized: "資料會自動透過 iCloud 在你的所有裝置間同步。停用後需重啟 App 才能生效。")
-                 : String(localized: "iCloud 同步已停用，資料僅儲存於本機。重新啟用後需重啟 App 才能生效。"))
+            DoodleSectionFooter(text: syncSectionFooterText)
         }
     }
 
@@ -967,8 +1384,12 @@ struct SettingsView: View {
     @ViewBuilder
     private var syncDiagnosticsCard: some View {
         let storeStatus = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitStatusKey)
+        // 1.16 PR1：CloudKit 初始化錯誤與本機（Travel.store）初始化錯誤分兩個 key
+        // （工廠保證同時只有一個有值），同一行「錯誤詳情」顯示；哪一種看狀態列。
         let initError = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitInitErrorKey)
-        if lastSyncCheck != nil || syncDiagnostics != nil || storeStatus != nil || initError != nil {
+            ?? UserDefaults.standard.string(forKey: KidHabitTrackerApp.localStoreInitErrorKey)
+        if lastSyncCheck != nil || syncDiagnostics != nil || storeStatus != nil || initError != nil
+            || legacyCleanupError != nil {
             VStack(alignment: .leading, spacing: 8) {
                 if let lastSyncCheck {
                     HStack {
@@ -1013,8 +1434,212 @@ struct SettingsView: View {
                         .foregroundStyle(Color.appDanger)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+
+                legacyTravelCleanupBlock
+                travelShareDiagnosticsBlock
             }
             .settingsCardRow(background: theme.cream)
+        }
+    }
+
+    /// 1.16 搬遷 PR：主 store 的 1.15 舊旅行列刪不掉時才出現。連續失敗
+    /// `LegacyTravelMigration.maxCleanupAttempts` 次後自動重試會停掉，只剩這顆按鈕。
+    @ViewBuilder
+    private var legacyTravelCleanupBlock: some View {
+        if let legacyCleanupError {
+            VStack(alignment: .leading, spacing: 4) {
+                DoodleDashedLine()
+                    .padding(.vertical, 2)
+                Text("舊版旅行資料清理未完成：\(legacyCleanupError)")
+                    .parentFont(.doodleBody(11))
+                    .foregroundStyle(Color.appDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    retryLegacyTravelCleanup()
+                } label: {
+                    Text(isRetryingLegacyCleanup ? "清理中…" : "重試清理")
+                        .parentFont(.doodleBody(12))
+                        .foregroundStyle(theme.blue)
+                }
+                .buttonStyle(.plain)
+                .disabled(isRetryingLegacyCleanup)
+            }
+        }
+    }
+
+    private func retryLegacyTravelCleanup() {
+        guard !isRetryingLegacyCleanup else { return }
+        isRetryingLegacyCleanup = true
+        let container = modelContext.container
+        Task {
+            _ = await LegacyTravelMigration.retryCleanup(container: container)
+            await MainActor.run {
+                legacyCleanupError = UserDefaults.standard.string(forKey: LegacyTravelMigration.cleanupErrorKey)
+                isRetryingLegacyCleanup = false
+            }
+        }
+    }
+
+    /// 1.16 旅行共享診斷（角色／共享區域／參與者數／最後一輪）：只讀
+    /// TravelShareStatus.shared，不碰引擎內部。
+    private var travelShareDiagnosticsBlock: some View {
+        let status = TravelShareStatus.shared
+        let featureOn = iCloudSyncEnabled && travelShareEnabled
+        return VStack(alignment: .leading, spacing: 3) {
+            DoodleDashedLine()
+                .padding(.vertical, 2)
+            Text("旅行共享")
+                .parentFont(.doodleBody(12))
+                .parentInkSoft()
+            Text("角色：\(featureOn ? TravelShareUIText.roleText(status.role) : TravelShareUIText.diagnosticsPhaseText(.disabled))")
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+            Text("共享區域：\(TravelShareUIText.zoneText(role: status.role, familyCode: familyCode))")
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("參與者：\(status.participantCount) 位")
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+            Text("最後一輪：\(status.lastSyncAt.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? String(localized: "尚未同步"))・\(TravelShareUIText.diagnosticsPhaseText(featureOn ? status.phase : .disabled))")
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+            if status.pendingUploadCount + status.pendingDownloadCount > 0 {
+                Text("待上傳 \(status.pendingUploadCount)・待下載 \(status.pendingDownloadCount)")
+                    .parentFont(.doodleBody(11))
+                    .parentInkSoft(0.8)
+            }
+        }
+    }
+
+    // MARK: - 旅行回憶家庭共享（1.16 PR2-U）
+
+    /// 子開關卡：「旅行回憶家庭共享」（只在 iCloud 同步開啟時可用）＋
+    /// 「使用行動網路下載照片」（預設只 Wi-Fi）。
+    private var travelShareCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(isOn: $travelShareEnabled) {
+                DoodleSettingsRow(
+                    icon: "airplane.departure",
+                    iconFill: theme.green.opacity(0.6),
+                    title: String(localized: "旅行回憶家庭共享"),
+                    subtitle: String(localized: "照片存在建立共享那位家長的 iCloud")
+                ) {
+                    EmptyView()
+                }
+            }
+            .tint(theme.primary)
+            .disabled(!iCloudSyncEnabled)
+            .onChange(of: travelShareEnabled) { _, enabled in
+                handleTravelShareToggle(enabled)
+            }
+
+            DoodleDashedLine()
+
+            Toggle(isOn: $travelShareAllowsCellular) {
+                DoodleSettingsRow(
+                    icon: "antenna.radiowaves.left.and.right",
+                    iconFill: theme.orange.opacity(0.55),
+                    title: String(localized: "使用行動網路下載照片"),
+                    subtitle: String(localized: "關閉時只在 Wi-Fi 下載另一位家長的照片")
+                ) {
+                    EmptyView()
+                }
+            }
+            .tint(theme.primary)
+            .disabled(!iCloudSyncEnabled || !travelShareEnabled)
+            .onChange(of: travelShareAllowsCellular) { _, _ in
+                Task { await TravelShareEngine.shared.syncNow(reason: .settingsChanged) }
+            }
+
+            DoodleDashedLine()
+
+            // 開關語意：關掉只停這台裝置的同步，不撤回共享、不刪對方看得到的照片。
+            // 1.16 家庭刪除修正：清掉雲端照片的指引依角色而不同（member 刪不到共享區域）。
+            Text(Self.travelShareFooter(for: effectiveRole))
+                .parentFont(.doodleBody(12))
+                .parentInkSoft(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .opacity(iCloudSyncEnabled ? 1 : 0.55)
+        .settingsCardRow(background: theme.paper)
+    }
+
+    /// 「共享狀態」列：角色・參與者 N 位・最後同步時間 → 詳情頁。
+    /// 說明卡還沒確認（決策 (a)：引擎不會跑）：副標寫「等待你確認共享說明」，點下去
+    /// 先彈說明卡（算完 N／X MB）而不是 push 詳情頁。
+    private var travelShareStatusRow: some View {
+        let status = TravelShareStatus.shared
+        let featureOn = iCloudSyncEnabled && travelShareEnabled
+        let needsIntro = featureOn && !travelShareIntroShown
+        let subtitle: String
+        if !featureOn {
+            subtitle = String(localized: "同步已停用")
+        } else if needsIntro {
+            subtitle = TravelShareUIText.waitingForIntroText
+        } else {
+            subtitle = [TravelShareUIText.roleText(status.role),
+                        TravelShareUIText.participantCountText(status.participantCount),
+                        TravelShareUIText.lastSyncText(status.lastSyncAt)]
+                .joined(separator: String(localized: "・"))   // en 是 " · "
+        }
+        return Button {
+            if needsIntro {
+                presentTravelShareIntro()
+            } else {
+                showTravelShareDetail = true
+            }
+        } label: {
+            DoodleSettingsRow(
+                icon: "person.2.fill",
+                iconFill: theme.blue.opacity(0.55),
+                title: String(localized: "共享狀態"),
+                subtitle: subtitle
+            ) {
+                HStack(spacing: 6) {
+                    if case .syncing = status.phase, featureOn {
+                        ProgressView().controlSize(.small).tint(theme.inkSoft)
+                            .accessibilityLabel(Text("同步中"))
+                    } else if case .error = status.phase, featureOn {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Color.appDanger)
+                            .accessibilityLabel(Text("同步發生問題"))
+                    } else if status.phase == .waitingForOwner, featureOn {
+                        Image(systemName: "hourglass")
+                            .parentInkSoft(0.7)
+                            .accessibilityLabel(Text("等待建立者"))
+                    }
+                    rowChevron
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.paper)
+        .id("settingsTravelShare")
+    }
+
+    /// 開關切換：打開且還沒看過說明卡 → 先算本機照片張數／大小再彈一次性說明卡
+    /// （「開始共享」才真的觸發引擎；「先不要」關回去）；已看過 → 直接通知引擎
+    /// （setEnabled(true) 內部已跑一輪，不再多叫 syncNow）。
+    private func handleTravelShareToggle(_ enabled: Bool) {
+        if enabled, !TravelShareIntro.hasShown {
+            presentTravelShareIntro()
+            return
+        }
+        Task { await TravelShareEngine.shared.setEnabled(enabled) }
+    }
+
+    /// 背景算本機照片張數／大小 → 彈一次性說明卡。
+    private func presentTravelShareIntro() {
+        let container = modelContext.container
+        Task {
+            let stats = await TravelShareIntro.localPhotoStats(container: container)
+            activeSheet = .travelShareIntro(
+                photoCount: stats.count,
+                megabytes: TravelShareUIText.megabytes(fromBytes: stats.bytes)
+            )
         }
     }
 
@@ -1196,26 +1821,181 @@ struct SettingsView: View {
             }
             .settingsCardRow(background: theme.paper)
 
-            // 危險動作維持 appDanger 紅（pastel red card, ink text）。
-            Button {
-                activeSheet = .verifyDeletePIN
-            } label: {
-                DoodleSettingsRow(
-                    icon: "trash.fill",
-                    iconFill: parentStyle == .classic ? Color.appDanger.opacity(0.35) : .white.opacity(0.75),
-                    title: String(localized: "刪除所有家庭資料"),
-                    isDestructive: true
-                ) {
-                    rowChevron
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow(background: Color.appDanger)
-            .id("settingsBottom")
+            // 1.16 家庭刪除修正（R2）：依角色顯示刪除入口，兩個動作分開、各自說明範圍。
+            familyDeletionRows
         } header: {
             DoodleSectionHeader(text: String(localized: "關於與隱私"))
+        } footer: {
+            DoodleSectionFooter(text: Self.deletionFooter(for: effectiveRole, hasFamilyCode: hasFamilyCodeForDeletion))
         }
+    }
+
+    // MARK: - Family deletion rows（1.16 FAMILY_DELETE_1.16_SPEC R1／R2）
+
+    @ViewBuilder
+    private var familyDeletionRows: some View {
+        let options = deletionOptions
+        familyDeletionRow(options.primary, isPrimary: true)
+            .id(options.secondary == nil ? "settingsBottom" : "settingsDeletePrimary")
+        if let secondary = options.secondary {
+            familyDeletionRow(secondary, isPrimary: false)
+                .id("settingsBottom")
+        }
+    }
+
+    /// 主要動作維持 appDanger 紅卡（pastel red card, ink text）；次要動作是一般紙卡。
+    private func familyDeletionRow(_ action: FamilyDeletionAction, isPrimary: Bool) -> some View {
+        Button {
+            beginDeletion(action)
+        } label: {
+            DoodleSettingsRow(
+                icon: Self.deletionIcon(for: action),
+                iconFill: isPrimary
+                    ? (parentStyle == .classic ? Color.appDanger.opacity(0.35) : .white.opacity(0.75))
+                    : theme.red.opacity(0.35),
+                title: Self.deletionTitle(for: action, role: effectiveRole, hasFamilyCode: hasFamilyCodeForDeletion),
+                subtitle: Self.deletionSubtitle(for: action),
+                isDestructive: true
+            ) {
+                if isPreparingDeviceClear && action != .deleteWholeFamily {
+                    ProgressView().controlSize(.small).tint(theme.inkSoft)
+                } else {
+                    rowChevron
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDeletingAll || isPreparingDeviceClear)
+        .settingsCardRow(background: isPrimary ? Color.appDanger : theme.paper)
+    }
+
+    static func deletionIcon(for action: FamilyDeletionAction) -> String {
+        switch action {
+        case .deleteWholeFamily: return "trash.fill"
+        case .clearThisDevice: return "iphone.slash"
+        case .leaveAndClearThisDevice: return "rectangle.portrait.and.arrow.right"
+        }
+    }
+
+    /// `hasFamilyCode` false（體驗審查 nit）：這台沒有連上任何家庭，「離開家庭」說不通 → 「清除這台裝置的資料」。
+    static func deletionTitle(for action: FamilyDeletionAction, role: EffectiveFamilyRole, hasFamilyCode: Bool = true) -> String {
+        switch action {
+        case .deleteWholeFamily:
+            return role == .creator
+                ? String(localized: "刪除整個家庭")
+                : String(localized: "刪除整個家庭（限建立家庭的裝置）")
+        case .clearThisDevice:
+            return String(localized: "只清除這台裝置")
+        case .leaveAndClearThisDevice:
+            return hasFamilyCode
+                ? String(localized: "離開家庭並清除這台裝置")
+                : String(localized: "清除這台裝置的資料")
+        }
+    }
+
+    static func deletionSubtitle(for action: FamilyDeletionAction) -> String {
+        switch action {
+        case .deleteWholeFamily:
+            return String(localized: "雲端上的家庭與這台裝置的資料都會清除")
+        case .clearThisDevice:
+            return String(localized: "家庭會繼續存在，其他裝置照常使用")
+        case .leaveAndClearThisDevice:
+            return String(localized: "其他家人的裝置與雲端資料都不受影響")
+        }
+    }
+
+    /// WP1：沒有家庭代碼時只剩清除這台。
+    static func deletionFooter(for role: EffectiveFamilyRole, hasFamilyCode: Bool) -> String {
+        guard hasFamilyCode else {
+            return String(localized: "這台裝置目前沒有連上任何家庭代碼，不會和其他家人同步。清除只會影響這台裝置的資料。")
+        }
+        return deletionFooter(for: role)
+    }
+
+    static func deletionFooter(for role: EffectiveFamilyRole) -> String {
+        switch role {
+        case .creator:
+            return String(localized: "刪除整個家庭：雲端上的家庭資料與這台裝置的資料都會清除，其他家長的裝置會收到通知，由他們決定保留或清除那台裝置上的資料。只清除這台裝置：家庭會繼續存在，其他裝置照常使用。")
+        case .member:
+            return String(localized: "離開家庭只會清除這台裝置的資料，其他家長與孩子的裝置、以及家庭的雲端資料都不受影響。刪除整個家庭請由建立家庭的裝置操作。")
+        case .unknown:
+            return String(localized: "這台裝置在更新前就已使用這個家庭，App 無法確認它是不是建立家庭的那台。如果家庭是你在這台建立的，或只有你在使用，請選「刪除整個家庭」，雲端資料才會一起刪除；如果是用其他家長給的家庭代碼加入的，請選「離開家庭並清除這台裝置」。")
+        }
+    }
+
+    /// 旅行共享卡片的開關說明：清掉雲端照片的方式依角色而不同（UX 審查：舊版寫的
+    /// 「刪除所有資料」按鈕已經不在；member 刪不到共享區域）。
+    static func travelShareFooter(for role: EffectiveFamilyRole) -> String {
+        switch role {
+        case .creator:
+            return String(localized: "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響；要清掉雲端上的共享照片，請用下方「刪除整個家庭」。")
+        case .member, .unknown:
+            return String(localized: "關閉只會停止這台裝置的同步：已下載的照片留在這台裝置，共享區域和另一位家長的照片不受影響。共享照片存在建立共享區域那台裝置的 iCloud；離開家庭只會清除這台裝置上的照片。")
+        }
+    }
+
+    /// WP1 item 6：「加入其他家庭代碼」改成說明要先離開（離開的按鈕名稱依角色）。
+    static func leaveFirstMessage(for role: EffectiveFamilyRole) -> String {
+        let leaveAction: FamilyDeletionAction = role == .creator ? .clearThisDevice : .leaveAndClearThisDevice
+        let leaveTitle = deletionTitle(for: leaveAction, role: role)
+        return String(localized: "加入另一個家庭時，對方的資料會和這台裝置上的家庭合併：名字相同的孩子可能被當成同一位，兩個家庭的資料也會混在一起。請先用下方的「\(leaveTitle)」離開目前的家庭，重新開啟 App 後再輸入家庭代碼加入。")
+    }
+
+    /// WP1 item 4：「家庭代碼遺失」卡的說明。
+    static var familyCodeMissingMessage: String {
+        String(localized: "這台裝置上有家庭資料，但找不到家庭代碼（例如重新安裝 App、換了新裝置，或保留資料離開了家庭）。找回代碼之前，這台不會和其他家人同步。")
+    }
+
+    /// WP1 item 4：「建立新的家庭代碼」的確認說明。第四輪審查：同一個 Apple ID 的裝置共用同一份
+    /// 鏡射資料，不會「兩邊不互相同步」——另一台若還在原本的家庭，同一份資料會同時上傳到新舊兩個代碼。
+    static var newFamilyCodeMessage: String {
+        String(localized: "這台會用新的家庭代碼，把目前的家庭資料上傳到 iCloud，其他家人要用新代碼重新加入。使用同一個 Apple ID 的其他裝置會繼續共用這份資料；如果那些裝置還在原本的家庭，同一份資料會同時出現在新舊兩個家庭代碼，這種情況建議改用「輸入原本的家庭代碼」。")
+    }
+
+    /// 第四輪審查（稽核 mirror A3 fix (3)）：打開「啟用 iCloud 同步」前的確認。主 store 會以 .automatic
+    /// 鏡射開起來、匯入這個 Apple ID 私有庫裡的全部資料——清除過的裝置會把原本的家庭帶回來。
+    static func enableICloudSyncMessage(offAfterLeaving: Bool) -> String {
+        offAfterLeaving
+            ? String(localized: "這台在離開家庭或清除資料時關閉了 iCloud 同步。打開後，這個 Apple ID 在 iCloud 上原本的點點任務資料（可能包含之前的家庭）會回到這台，可能出現兩個家庭或重複的孩子；這台現在的家庭也會同步到使用同一個 Apple ID 的其他裝置。和其他家人的家庭同步不需要打開這個開關。需要重新開啟 App 才會生效。")
+            : String(localized: "打開後，這台會和使用同一個 Apple ID 的其他裝置同步，並恢復和其他家人的家庭同步。如果這個 Apple ID 在 iCloud 上還有別的家庭資料，也會回到這台，可能出現兩個家庭。需要重新開啟 App 才會生效。")
+    }
+
+    /// 關 → 開要先確認（`showEnableICloudConfirm`）；開 → 關照舊直接生效。
+    private var iCloudSyncToggleBinding: Binding<Bool> {
+        Binding(
+            get: { iCloudSyncEnabled },
+            set: { newValue in
+                if newValue && !iCloudSyncEnabled {
+                    showEnableICloudConfirm = true
+                } else {
+                    iCloudSyncEnabled = newValue
+                }
+            }
+        )
+    }
+
+    /// WP1 item 4／6：「輸入原本的家庭代碼」查到的家庭和這台沒有相同的孩子。
+    static var rejoinDifferentFamilyMessage: String {
+        String(localized: "這個家庭代碼的家庭和這台裝置上的家庭沒有相同的孩子，看起來不是原本的家庭。為了不把兩個家庭的資料混在一起，無法用這個代碼重新連結；如果要加入另一個家庭，請先離開目前的家庭。")
+    }
+
+    static func pinPrompt(for action: FamilyDeletionAction) -> String {
+        action == .deleteWholeFamily
+            ? String(localized: "刪除整個家庭前，請再次輸入家長 PIN。")
+            : String(localized: "清除這台裝置的資料前，請再次輸入家長 PIN。")
+    }
+
+    private var syncSectionFooterText: String {
+        if iCloudSyncEnabled {
+            return String(localized: "資料會自動透過 iCloud 在你的所有裝置間同步。停用後需重啟 App 才能生效。")
+        }
+        if iCloudOffAfterLeaving {
+            // 1.16（R3）：說明為什麼被關掉，以及重新打開會發生什麼。第四輪審查：家庭代碼的同步照常
+            // （FamilySyncGate），不需要為了和家人同步而打開。
+            return String(localized: "離開家庭或清除資料時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。家庭代碼的同步不受影響，這台照常和其他家人同步，只是這台的資料不會同步到使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這個 Apple ID 在 iCloud 上原本的資料（可能包含原本家庭的資料）會回到這台。")
+        }
+        return String(localized: "iCloud 同步已停用，資料僅儲存於本機。重新啟用後需重啟 App 才能生效。")
     }
 
     private var appVersion: String {
@@ -1225,6 +2005,15 @@ struct SettingsView: View {
     }
 
     // MARK: - Actions
+
+    /// 1.13 (#6)：家長端編輯小孩／家長／等級、新增小孩後立即推送——頁尾承諾
+    /// 「任何資料變更都會自動推送」，以前這四條路徑只靠下次進設定頁、其他
+    /// mutation 或回前景（60 秒節流）才順便帶上。sync() 本身會合併 in-flight
+    /// 的請求並補跑一次，多叫不會重複上傳。
+    private func syncAfterEdit() {
+        guard let fam = family else { return }
+        syncService.sync(family: fam, profiles: allProfiles, context: modelContext)
+    }
 
     private func deleteChild(_ child: UserProfile) {
         // Record the tombstone BEFORE deleting so the other parent's device
@@ -1237,82 +2026,422 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - Family deletion flows（1.16 FAMILY_DELETE_1.16_SPEC）
+
+    private func beginDeletion(_ action: FamilyDeletionAction) {
+        // member 沒有刪除整個家庭的入口（UI 不會出現；這裡再守一次）。
+        guard deletionOptions.actions.contains(action) else { return }
+        // 上一次「刪除整個家庭」還沒做完：先處理它（繼續或撤回），不疊新的動作。
+        if WholeFamilyDeletionJournal.pending() != nil {
+            wholeFamilyDeletionFailure = .interrupted
+            return
+        }
+        if action == .deleteWholeFamily, let reason = wholeFamilyDeletionBlocker {
+            wholeFamilyBlockedReason = reason
+            return
+        }
+        activeSheet = .verifyDeletePIN(action)
+    }
+
+    /// store 裡混了互不相干的家庭時不能刪整個家庭（會連別的家庭一起刪、經鏡射傳出去）。
+    private var wholeFamilyDeletionBlocker: String? {
+        let memberIDs = families.map { Set(($0.profiles ?? []).map(\.id)) }
+        guard FamilyDeletionPolicy.hasUnrelatedFamilies(memberIDsPerFamily: memberIDs) else { return nil }
+        return Self.unrelatedFamiliesBlockedMessage
+    }
+
+    static var unrelatedFamiliesBlockedMessage: String {
+        String(localized: "這台裝置上有不只一個家庭的資料（可能是 iCloud 從使用同一個 Apple ID 的其他裝置同步進來的）。為了不刪到其他家庭，無法從這台刪除整個家庭；你仍然可以只清除這台裝置的資料。")
+    }
+
+    static var notCreatorAppleIDMessage: String {
+        String(localized: "這個家庭是由另一個 Apple ID 建立的，這台目前登入的 iCloud 帳號沒有權限刪除整個家庭。你仍然可以只清除這台裝置的資料。")
+    }
+
+    /// PIN 驗證通過後：刪除整個家庭 → 輸入代碼確認；只清這台／離開 → 先查 Apple ID
+    /// 關係，再顯示對應做法的確認（R3）。
+    private func continueDeletion(after action: FamilyDeletionAction) {
+        switch action {
+        case .deleteWholeFamily:
+            activeSheet = .deleteWholeFamily
+        case .clearThisDevice, .leaveAndClearThisDevice:
+            prepareDeviceClear(action)
+        }
+    }
+
+    private func prepareDeviceClear(_ action: FamilyDeletionAction) {
+        guard !isPreparingDeviceClear, !isDeletingAll else { return }
+        isPreparingDeviceClear = true
+        let code = familyCode
+        let isScreenshotMode = ProcessInfo.processInfo.arguments.contains("-screenshotMode")
+        Task { @MainActor in
+            // 拿不到（未登入、離線、模擬器）＝unknown → 比照同 Apple ID 走重新開啟清除。
+            let relation: AppleIDRelation = isScreenshotMode
+                ? .unknown
+                : await syncService.creatorRelation(code: code)
+            isPreparingDeviceClear = false
+            inferredCreatorRelation = relation
+            deviceClearPlan = DeviceClearPlan(action: action, relation: relation)
+        }
+    }
+
+    /// 舊版升上來沒有角色標記：本機痕跡推得出 member 就寫回；雲端 Apple ID 比對的結果
+    /// 只放在這次畫面（inferredCreatorRelation），不寫回（R1）。
+    private func resolveFamilyRoleIfNeeded() {
+        guard FamilyRole(rawValue: familyRoleRaw) == nil else { return }
+        let local = FamilyRolePolicy.resolve(
+            stored: nil,
+            hasPendingJoinPINSetup: UserDefaults.standard.bool(forKey: FamilyRoleStore.needsPINSetupAfterJoinKey),
+            creatorRelation: nil
+        )
+        if let role = local.roleToPersist {
+            FamilyRoleStore.set(role)
+            return
+        }
+        let code = familyCode
+        // WP1 item 7：使用者親手關掉「啟用 iCloud 同步」時不為了推角色去碰雲端（按刪除時才查）；
+        // App 為了清除這台而關的照常（第四輪審查，FamilySyncGate.publicSyncConsented）。
+        guard !code.isEmpty, CloudKitSyncService.isICloudSignedIn, FamilySyncGate.publicSyncConsented(),
+              !ProcessInfo.processInfo.arguments.contains("-screenshotMode") else { return }
+        Task { @MainActor in
+            let relation = await syncService.creatorRelation(code: code)
+            // 查詢期間換了家庭（加入別的代碼）就不採用。
+            guard familyCode == code else { return }
+            inferredCreatorRelation = relation
+        }
+    }
+
+    /// 只清這台／離開（R3）：不論 Apple ID 關係都走重新開啟清除——私有庫鏡射是同一個
+    /// Apple ID 的所有裝置共用，這次 process 裡刪任何一列都會傳到那些裝置（不同 Apple ID
+    /// 的成員也一樣：傳到的是他自己的其他裝置，例如用同一個 Apple ID 的孩子 iPad）。
+    private func performDeviceClear(_ plan: DeviceClearPlan) {
+        armDeferredDeviceWipe()
+    }
+
+    /// 這次 process **不刪任何一列**，不寫刪除標記、不刪 family-<code>、不刪私有 zone、
+    /// 不刪旅行共享 zone（就算這台是旅行 owner，也只清本機 state）。只清不在 store 裡的
+    /// 本機狀態，關掉 iCloud 同步並記旗標；ContentView 立刻換成「請重新開啟」畫面，
+    /// 下次啟動由容器工廠在建立 ModelContainer 前刪檔（DeviceLocalWipe）。
+    private func armDeferredDeviceWipe() {
+        guard !isDeletingAll else { return }
+        travelShareDeleteError = nil
+        // 通知、PIN 冷卻、快取、旅行引擎 state（不刪任何 zone，spec §R3 限制）＋ arm；
+        // 和「這個家庭已被刪除」頁的清除同一條路。
+        DeviceLocalWipe.armClearingLocalState()
+        appState.logout()
+    }
+
+    /// 刪除整個家庭（R7）：只有 creator／unknown（輸入代碼確認後）會走到這裡。
     private func deleteAllData() {
         // Re-entrancy guard — destructive alerts can re-fire if taps
         // register twice while the alert dismisses.
-        guard !isDeletingAll else { return }
+        guard !isDeletingAll, WholeFamilyDeletionJournal.pending() == nil else { return }
+        // member 沒有這個動作（R1）；UI 不會出現，這裡再守一次。
+        guard let issuer = FamilyDeletionPolicy.markerIssuer(for: effectiveRole) else { return }
+        if let reason = wholeFamilyDeletionBlocker {
+            wholeFamilyBlockedReason = reason
+            return
+        }
 
-        pendingCloudDeleteCode = familyCode
+        // 進行中紀錄先落盤（代碼＋發出者），再清家庭代碼：App 在途中被殺，下次開設定頁
+        // 還接得回去（繼續刪除或撤回），不會讓公開記錄變成孤兒。
+        WholeFamilyDeletionJournal(code: familyCode, issuer: issuer).save()
 
         // Eagerly clear the family code FIRST so any concurrent sync()
         // from onAppear / scene-active observers short-circuits and cannot
         // upload a fresh snapshot while we're tearing down. This closes
-        // the race window that would otherwise resurrect the family.
+        // the race window that would otherwise resurrect the family. 旅行
+        // 引擎也比對代碼，會在下一個寫入點停手。
         familyCode = ""
         UserDefaults.standard.removeObject(forKey: "familyCode")
 
         runCloudDeletionThenLocal()
     }
 
-    /// Cloud phase of delete-all (S2.1.3): tombstone the public record (when
-    /// a family code exists) and ALWAYS attempt the private-zone wipe —
-    /// photos/PIN hashes mirror to the private zone even for families that
-    /// never shared a code. Failures surface a retry alert instead of being
-    /// silently swallowed; local deletion only proceeds on success or on the
-    /// user's explicit "delete local anyway".
+    /// Cloud phase of delete-whole-family (S2.1.3 → 1.16 R4／R7):
+    ///   1. 標記 v2 → 刪資料記錄（先驗權限；失敗就回滾標記，見 markRemoteAsDeleted）；
+    ///   2. **只有第 1 步成功**才刪私有 zone（照片／PIN 雜湊等鏡射資料）與旅行 owner zone；
+    ///   3. 全部成功才刪本機並清掉進行中紀錄。
+    /// 任何一步失敗都停下、保留進行中紀錄（代碼維持清空、同步不會復活家庭），依雲端狀態
+    /// 給選項（WholeFamilyDeletionFailure）——不再像 1.13 那樣公開庫刪除失敗仍去刪私有
+    /// zone（同 Apple ID 時那個 zone 是別台裝置也在用的）。
     private func runCloudDeletionThenLocal() {
-        guard !isDeletingAll else { return }
+        guard !isDeletingAll, let journal = WholeFamilyDeletionJournal.pending() else { return }
         isDeletingAll = true
         Task { @MainActor in
-            var cloudOK = true
-            if !pendingCloudDeleteCode.isEmpty {
-                cloudOK = await syncService.markRemoteAsDeleted(code: pendingCloudDeleteCode)
-            }
-            // Unconditional: zoneNotFound counts as success inside.
-            let zoneOK = await syncService.wipePrivateZone()
-            cloudOK = cloudOK && zoneOK
-
+            let outcome = await runWholeFamilyCloudPhase(journal)
             isDeletingAll = false
-            if cloudOK {
+            switch outcome {
+            case .completed:
                 deleteLocalData()
-            } else {
-                showCloudDeleteFailedAlert = true
+            case .notPermitted:
+                // 雲端什麼都沒留下：撤回進行中紀錄、還原代碼。只在這次畫面當成 member
+                // （不寫回：Apple ID 會變）。
+                WholeFamilyDeletionJournal.clear()
+                restoreFamilyCode(journal.code)
+                inferredCreatorRelation = .differentFromCreator
+                wholeFamilyBlockedReason = Self.notCreatorAppleIDMessage
+            case .failed(let failure):
+                wholeFamilyDeletionFailure = failure
             }
         }
     }
 
-    /// Local phase of delete-all. Runs after the cloud phase succeeded, or
-    /// when the user chooses 仍要刪除本機 despite a cloud failure.
-    private func deleteLocalData() {
+    private enum WholeFamilyCloudOutcome {
+        case completed
+        case notPermitted
+        case failed(WholeFamilyDeletionFailure)
+    }
+
+    private func runWholeFamilyCloudPhase(_ journal: WholeFamilyDeletionJournal) async -> WholeFamilyCloudOutcome {
+        travelShareDeleteError = nil
+        if !journal.code.isEmpty {
+            switch await syncService.markRemoteAsDeleted(code: journal.code, issuer: journal.issuer) {
+            case .deleted:
+                break
+            case .notPermitted:
+                return .notPermitted
+            case .failed(let cloudUncertain):
+                return .failed(cloudUncertain ? .cloudUncertain : .cloudUnchanged)
+            }
+        }
+        // 公開庫的家庭已刪（或從沒上傳過）：後面的失敗只剩「沒清完」。
+        let laterFailure: WholeFamilyDeletionFailure = journal.code.isEmpty ? .cloudUnchanged : .familyAlreadyDeleted
+        // zoneNotFound counts as success inside.
+        guard await syncService.wipePrivateZone() else { return .failed(laterFailure) }
+        // 1.16 旅行共享：owner 刪整個共享 zone（zoneNotFound 視為成功；participant 內部
+        // 只清 state）。失敗比照私有 zone——停下並提示，不然照片會留在另一位家長看得到
+        // 的共享區域裡。familyCode 已在 deleteAllData 清掉，所以用進行中紀錄的代碼（引擎
+        // 用它載 state；失敗時 state 檔保留給「重試」）。
+        do {
+            try await TravelShareEngine.shared.wipeSharedZoneIfOwner(familyCode: journal.code)
+        } catch let error as TravelShareError {
+            travelShareDeleteError = error.localizedTitle
+            return .failed(laterFailure)
+        } catch {
+            travelShareDeleteError = error.localizedDescription
+            return .failed(laterFailure)
+        }
+        return .completed
+    }
+
+    static func buttonRole(for option: WholeFamilyDeletionFailure.Option, in failure: WholeFamilyDeletionFailure) -> ButtonRole? {
+        switch option {
+        case .retry: return nil
+        case .clearThisDeviceOnly, .deleteLocalNow: return .destructive
+        case .cancelDeletion: return failure.cancelNeedsCloudCheck ? nil : .cancel
+        case .later: return .cancel
+        }
+    }
+
+    private func handleWholeFamilyDeletionOption(_ option: WholeFamilyDeletionFailure.Option, failure: WholeFamilyDeletionFailure) {
+        guard let journal = WholeFamilyDeletionJournal.pending() else { return }
+        switch option {
+        case .retry:
+            runCloudDeletionThenLocal()
+        case .later:
+            break
+        case .cancelDeletion:
+            if failure.cancelNeedsCloudCheck {
+                verifyAndCancelWholeFamilyDeletion(journal)
+            } else {
+                finishCancelledWholeFamilyDeletion(journal)
+            }
+        case .clearThisDeviceOnly:
+            // 雲端家庭沒有任何變動：和「只清除這台裝置」同一條路（重新開啟後刪檔，
+            // 不經鏡射傳到同 Apple ID 的其他裝置）。家庭照常存在。
+            WholeFamilyDeletionJournal.clear()
+            armDeferredDeviceWipe()
+        case .deleteLocalNow:
+            finishLocalDeletionAfterCloudDeletion()
+        }
+    }
+
+    /// 雲端狀態不確定時的撤回：先查資料記錄與標記（cancelWholeFamilyDeletion）。
+    private func verifyAndCancelWholeFamilyDeletion(_ journal: WholeFamilyDeletionJournal) {
+        guard !isDeletingAll else { return }
+        isDeletingAll = true
+        Task { @MainActor in
+            let result = await syncService.cancelWholeFamilyDeletion(code: journal.code)
+            isDeletingAll = false
+            switch result {
+            case .restored:
+                finishCancelledWholeFamilyDeletion(journal)
+            case .alreadyDeleted:
+                // 第四輪審查：不自動刪本機（以前按「好」就刪、經鏡射傳出去），由使用者選保留或刪除。
+                wholeFamilyDeletionInfo = WholeFamilyDeletionInfo(message: result.message, offersKeepOrDeleteLocal: true)
+            case .deletedByOther:
+                // 第四輪審查：標記不是這台（釘住的建立者）寫的——別的裝置刪的，不是這次的刪除。
+                // 還原代碼、撤回進行中紀錄，用這台的資料重建家庭（WP1 item 3 的建立者修復）。
+                repairAfterCancelledWholeFamilyDeletion(journal, message: result.message)
+            case .failed:
+                wholeFamilyDeletionInfo = WholeFamilyDeletionInfo(message: result.message, offersKeepOrDeleteLocal: false)
+            }
+        }
+    }
+
+    private func finishCancelledWholeFamilyDeletion(_ journal: WholeFamilyDeletionJournal) {
+        WholeFamilyDeletionJournal.clear()
+        restoreFamilyCode(journal.code)
+        wholeFamilyDeletionInfo = WholeFamilyDeletionInfo(
+            message: WholeFamilyDeletionCancelResult.restored.message, offersKeepOrDeleteLocal: false
+        )
+        if let fam = family {
+            syncService.sync(family: fam, profiles: allProfiles, context: modelContext)
+        }
+    }
+
+    /// 撤回時發現家庭是被別的裝置刪的（`.deletedByOther`）：還原代碼、撤回進行中紀錄，再用這台的資料
+    /// 重建家庭並刪掉那筆標記（`repairForeignDeletion`；只有釘住的建立者 Apple ID 做得了，否則什麼都不做）。
+    /// 修復失敗（離線）也不清任何資料：代碼已還原，回前景時 ContentView 會再試。
+    private func repairAfterCancelledWholeFamilyDeletion(_ journal: WholeFamilyDeletionJournal, message: String) {
+        WholeFamilyDeletionJournal.clear()
+        restoreFamilyCode(journal.code)
+        wholeFamilyDeletionInfo = WholeFamilyDeletionInfo(message: message, offersKeepOrDeleteLocal: false)
+        guard let fam = family else { return }
+        let profiles = allProfiles
+        Task { @MainActor in
+            let repair = await syncService.repairForeignDeletion(
+                code: journal.code, family: fam, profiles: profiles, context: modelContext
+            )
+            if case .removed = repair, familyCode == journal.code {
+                syncService.sync(family: fam, profiles: allProfiles, context: modelContext)
+            }
+        }
+    }
+
+    /// 第四輪審查：撤回時家庭已從雲端刪除，使用者選「保留這台的資料」——離開這個家庭（清代碼、角色、
+    /// 進行中紀錄），本機資料全部留著、不經 modelContext 刪任何一列；之後設定頁顯示「家庭代碼遺失」卡。
+    /// 家庭既然已從雲端刪除，這台若是旅行共享的建立者，共享區域照原本的刪除流程收掉（失敗排進待清單），
+    /// 其他家長不再看得到；這台 Travel.store 裡的旅行不受影響。
+    private func keepLocalDataAfterCloudDeletion() {
+        guard !isDeletingAll, let journal = WholeFamilyDeletionJournal.pending() else { return }
+        isDeletingAll = true
+        Task { @MainActor in
+            do {
+                try await TravelShareEngine.shared.wipeSharedZoneIfOwner(familyCode: journal.code, deferOnFailure: true)
+            } catch {
+                print("[FamilyDelete] travel share zone wipe deferred: \(error)")
+            }
+            isDeletingAll = false
+            FamilyDetach.keepDataAndLeave()
+            inferredCreatorRelation = nil
+            travelShareDeleteError = nil
+            TravelShareIntro.hasShown = false
+            Task { await TravelShareEngine.shared.resetState() }
+        }
+    }
+
+    /// 家庭已從雲端刪除（其他裝置會各自清除）：本機照常刪（經鏡射傳到同 Apple ID 的
+    /// 其他裝置也正確）。沒刪完的旅行 owner zone 排進待清單，回前景自動重試。
+    private func finishLocalDeletionAfterCloudDeletion() {
+        guard !isDeletingAll, let journal = WholeFamilyDeletionJournal.pending() else { return }
+        isDeletingAll = true
+        Task { @MainActor in
+            do {
+                try await TravelShareEngine.shared.wipeSharedZoneIfOwner(familyCode: journal.code, deferOnFailure: true)
+            } catch {
+                print("[FamilyDelete] travel share zone wipe deferred: \(error)")
+            }
+            isDeletingAll = false
+            deleteLocalData()
+        }
+    }
+
+    private func restoreFamilyCode(_ code: String) {
+        guard !code.isEmpty else { return }
+        familyCode = code
+        UserDefaults.standard.set(code, forKey: "familyCode")
+    }
+
+    /// Local phase of delete-whole-family — only after the family is gone from
+    /// the public DB (cloud phase succeeded, or 仍要刪除本機 once the public
+    /// record is already deleted). This runs through modelContext, so the
+    /// mirror exports the deletions to every device on this Apple ID — correct
+    /// here, the whole family is deleted. Returns false when the save failed
+    /// (the saveError alert is showing; the in-progress journal stays so the
+    /// next visit can retry).
+    @discardableResult
+    private func deleteLocalData() -> Bool {
+        familyCode = ""
+        UserDefaults.standard.removeObject(forKey: "familyCode")
         for family in families { modelContext.delete(family) }
         for profile in allProfiles { modelContext.delete(profile) }
+        do {
+            // 1.16 PR1：旅行住獨立的 Travel store，刪家庭不會 cascade 到旅行——
+            // 明確整批刪除（旅行→地點→照片），盡量與家庭刪除同一次 save（跨
+            // store 不保證原子，見 TravelStore.deleteAllTravelData；1.15 升級裝置
+            // 在主 store 殘留的舊旅行列已由首次啟動的 LegacyTravelMigration 清掉）。
+            try TravelStore.deleteAllTravelData(in: modelContext)
+            try modelContext.save()
+        } catch {
+            saveError = error.localizedDescription
+            return false
+        }
+
+        NotificationService.cancelAllNotifications()
+        // Also clear PIN-lockout state so a fresh install on the same
+        // device isn't stuck behind the previous install's attempts.
+        // （1.13：key 統一由 PINLockoutPolicy 管理，含 1.12.2 新增的
+        // pinLastAttemptEpoch。）
+        PINLockoutPolicy.clearPersistedState()
+        WholeFamilyDeletionJournal.clear()
+        // 1.16 家庭刪除修正：角色跟著家庭走；加入後待設 PIN 的旗標也作廢。
+        FamilyRoleStore.clear()
+        UserDefaults.standard.removeObject(forKey: FamilyRoleStore.needsPINSetupAfterJoinKey)
+        // 1.15：Caches 裡的日記／旅行照片縮圖與去過地點的地圖快照一併清掉（隱私）。
+        TravelLocalCaches.removeAll()
+        // 1.16 旅行共享：本機 engine state 作廢、說明卡重置（下一個家庭再看一次）。
+        travelShareDeleteError = nil
+        TravelShareIntro.hasShown = false
+        Task { await TravelShareEngine.shared.resetState() }
+
+        appState.logout()
+        return true
+    }
+
+    /// 家庭資料 JSON——設定頁「匯出家庭資料」與「這個家庭已被刪除」頁（WP1）共用。
+    /// 第四輪審查（資料安全 nit）：這是備份，另一台刪除、還在等這台決定的小孩也要帶走
+    /// （`hiddenChildIds: []`）；只有上傳到家庭的快照才排除他們（PendingChildDeletions）。
+    static func familyExportData(family: Family, profiles: [UserProfile]) -> Data? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return try? encoder.encode(FamilySnapshotData(from: family, profiles: profiles, hiddenChildIds: []))
+    }
+
+    private func exportFamilyData() {
+        guard let family = families.first,
+              let data = Self.familyExportData(family: family, profiles: allProfiles) else { return }
+        exportData = data
+        showExporter = true
+    }
+
+    /// WP1 item 4：「家庭代碼遺失」卡的「建立新的家庭代碼」（確認後才做，不再自動）。
+    private func createNewFamilyCode() {
+        guard familyCode.isEmpty, !isDeletingAll, WholeFamilyDeletionJournal.pending() == nil else { return }
+        // 舊家庭的旅行共享 claim 指向別的共享區域：清掉，讓新代碼重新選 owner。
+        for fam in families {
+            fam.travelShareURL = nil
+            fam.travelShareUpdatedAt = nil
+            fam.travelShareGeneration = nil
+            fam.travelOwnerRecordName = nil
+        }
         do {
             try modelContext.save()
         } catch {
             saveError = error.localizedDescription
             return
         }
-
-        NotificationService.cancelAllNotifications()
-        // Also clear PIN-lockout state so a fresh install on the same
-        // device isn't stuck behind the previous install's attempts.
-        UserDefaults.standard.removeObject(forKey: "pinAttempts")
-        UserDefaults.standard.removeObject(forKey: "pinLockedUntilEpoch")
-        UserDefaults.standard.removeObject(forKey: "pinPermanentLock")
-        pendingCloudDeleteCode = ""
-
-        appState.logout()
-    }
-
-    private func exportFamilyData() {
-        guard let family = families.first else { return }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        let snapshot = FamilySnapshotData(from: family, profiles: allProfiles)
-        if let data = try? encoder.encode(snapshot) {
-            exportData = data
-            showExporter = true
+        familyCode = syncService.generateFamilyCode()
+        // 這台建立了新的雲端家庭 → creator；建立者的 Apple ID 在第一次上傳成功時釘住。
+        FamilyRoleStore.set(.creator)
+        inferredCreatorRelation = nil
+        FamilyDeletedNotice.clear()
+        TravelShareIntro.hasShown = false
+        Task { await TravelShareEngine.shared.resetState() }
+        if let fam = family {
+            syncService.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
 
@@ -1324,6 +2453,13 @@ struct SettingsView: View {
         defer { url.stopAccessingSecurityScopedResource() }
         do {
             let data = try Data(contentsOf: url)
+            // 1.13 (#7)：與雲端同步／加入代碼相同的版本閘門。較新版本的匯出檔
+            // 用 synthesized Codable 解會「成功」但靜默丟掉我們不認識的欄位，
+            // 再以 v4 格式合併回去——所以先探版本，太新就請使用者更新 App。
+            if SnapshotVersionProbe.isFromNewerApp(data) {
+                importError = String(localized: "這個匯出檔由較新版本的點點任務建立，請先更新 App 再匯入。")
+                return
+            }
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             let snapshot = try decoder.decode(FamilySnapshotData.self, from: data)
@@ -1344,12 +2480,37 @@ struct SettingsView: View {
             // Both paths (join by code, file import) go through the same
             // merge engine — nothing is wholesale-deleted, newer edits win,
             // and no logout is needed: @Query views refresh in place.
-            try SnapshotMergeService.mergeRemote(snapshot, into: currentFamily, context: modelContext)
+            // 1.16 決策 (b)：檔案匯入（不是加入代碼）在 merge 前把四個 travelShare
+            // 欄位剝成 nil——匯出檔不視為家庭代碼等級的信任，不能讓本機引擎去
+            // accept 別家的 CKShare 或被較高的 generation 搶走 owner。
+            let incoming = pendingJoinCode == nil ? snapshot.strippingTravelShare() : snapshot
+            try SnapshotMergeService.mergeRemote(incoming, into: currentFamily, context: modelContext)
             if let code = pendingJoinCode {
+                // WP3（稽核 travel A4）：旅行共享的 claim 以這個家庭的雲端快照為準，不和本機的
+                // claim 仲裁——本機若留著別的家庭（較早建立）的 claim，它會贏、被上傳到這個家庭的
+                // 公開記錄，這個家庭的 owner 下一輪就刪掉自己的共享區域、改加入別家的共享。
+                currentFamily.travelShareURL = snapshot.travelShareURL
+                currentFamily.travelShareUpdatedAt = snapshot.travelShareUpdatedAt
+                currentFamily.travelShareGeneration = snapshot.travelShareGeneration
+                currentFamily.travelOwnerRecordName = snapshot.travelOwnerRecordName
+                try modelContext.save()
                 // Join path: only now — after the user confirmed and the
                 // merge applied successfully — commit to the new family code.
                 familyCode = code
                 pendingJoinCode = nil
+                // WP1 item 4／6：設定頁的加入只剩「家庭代碼遺失」卡的「輸入原本的家庭代碼」——
+                // 回到原本的家庭，不是加入別人的家庭。這台的家庭資料來自同一個 Apple ID 的鏡射，
+                // 分不出是不是建立家庭的那台 → 角色清成 unknown（刪除整個家庭仍要通過釘住建立者的
+                // Apple ID 預檢；不同 Apple ID 在設定頁推定為 member）。
+                FamilyRoleStore.clear()
+                inferredCreatorRelation = nil
+                FamilyDeletedNotice.clear()
+                // 1.16 旅行共享：換家庭代碼 → 本機 engine state 作廢；說明卡（N 張／約 X MB）
+                // 再看一次。WP3：重新加入這個代碼 → 待清單裡同代碼的舊項目作廢（否則回前景的
+                // 重試會把重新加入後正在用的共享區域刪掉，稽核 travel A2／mirror A5）。
+                TravelShareSettings.removePendingZoneWipe(familyCode: code)
+                TravelShareIntro.hasShown = false
+                Task { await TravelShareEngine.shared.resetState() }
                 // S2.1.1: snapshots don't carry the parent PIN anymore, so a
                 // join must not leave this device on the well-known default.
                 // Delay past the confirm-alert dismissal animation, same
@@ -1381,22 +2542,47 @@ struct SettingsView: View {
         let code = joinCode.uppercased().trimmingCharacters(in: .whitespaces)
         guard !code.isEmpty else { return }
         joinCode = ""
+        // WP1 item 6：本機已連上一個家庭時不能加入別的家庭（要先離開）。
+        guard familyCode.isEmpty else {
+            showLeaveFirstAlert = true
+            return
+        }
         // 6-char legacy codes and 10-char (1.8+) codes are both valid.
         guard CloudKitSyncService.familyCodeAcceptedLengths.contains(code.count) else {
-            importError = String(localized: "家庭代碼長度不正確（應為 6–12 碼），請再確認。")
+            joinErrorAlert = String(localized: "家庭代碼長度不正確（應為 6–12 碼），請再確認。")
+            return
+        }
+        // 1.12.1：與 Onboarding 同一個守門——未登入 iCloud 碰 CloudKit
+        // 會在 CKContainer init 直接閃退。
+        guard CloudKitSyncService.isICloudSignedIn else {
+            joinErrorAlert = String(localized: "這台裝置還沒登入 iCloud。請先到「設定」App 登入 iCloud，再回來加入家庭")
+            return
+        }
+        // 1.16：上一次「刪除整個家庭」還沒做完——先處理它。加入新家庭後再繼續刪除，
+        // 會連新家庭一起刪（私有 zone 與本機所有 Family）。
+        if WholeFamilyDeletionJournal.pending() != nil {
+            wholeFamilyDeletionFailure = .interrupted
             return
         }
         Task {
             do {
                 let snapshot = try await CloudKitSyncService.shared.fetchSnapshot(code: code)
+                // WP1（審查 snapshot A11）：只能重新連結**同一個**家庭——兩邊都有孩子時至少要有
+                // 一位相同（id）。不相干的家庭合併會把同名的孩子併成一位、兩家資料混在一起。
+                let localChildIDs = Set(allProfiles.filter { $0.role == .child }.map(\.id))
+                let remoteChildIDs = Set(snapshot.children.compactMap(\.id))
+                guard FamilyRejoinPolicy.looksLikeSameFamily(localChildIDs: localChildIDs, remoteChildIDs: remoteChildIDs) else {
+                    joinErrorAlert = Self.rejoinDifferentFamilyMessage
+                    return
+                }
                 // Don't persist the code yet — see `pendingJoinCode`.
                 pendingJoinCode = code
                 pendingImportSnapshot = snapshot
                 showImportConfirm = true
-            } catch CloudKitSyncService.SyncError.needsUpgrade {
-                importError = String(localized: "對方的資料由較新版本的點點任務建立，請先更新 App 再加入。")
             } catch {
-                importError = String(localized: "找不到代碼「\(code)」的家庭資料，請確認代碼正確。")
+                // 1.16（R6）：與 OnboardingView.searchFamily 同一份分類與文案——家庭已被
+                // 建立者刪除、真的查不到、連線失敗各自說清楚。
+                joinErrorAlert = FamilyJoinFailure(error).message
             }
         }
     }
@@ -1422,8 +2608,15 @@ struct SettingsView: View {
     private func checkNotificationStatus() {
         Task {
             let requests = await UNUserNotificationCenter.current().pendingNotificationRequests()
+            let pendingHasReminder = requests.contains { $0.identifier == NotificationService.dailyReminderId }
+            // 1.13 (#10)：以使用者的偏好（dailyReminderEnabled）為主。抑制後的
+            // 「明天單次」被消耗、或還沒拿到通知授權時，pending 會暫時是空的——
+            // 那不代表使用者關掉了提醒；restore 路徑會在下次回前景補排。
+            let preferenceEnabled = UserDefaults.standard.bool(forKey: NotificationService.reminderEnabledKey)
             await MainActor.run {
-                notificationsEnabled = requests.contains { $0.identifier == "daily-reminder" }
+                // 程式性回寫：直接改 @State，不經 notificationsToggleBinding，
+                // 所以不會重排／取消任何通知。
+                notificationsEnabled = preferenceEnabled || pendingHasReminder
             }
         }
     }
@@ -1476,6 +2669,8 @@ struct ChangePINView: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.dismiss) private var dismiss
+    /// 1.13 (#9)：新 PIN 要明確 save()，不再只靠 autosave。
+    @Environment(\.modelContext) private var modelContext
     @State private var currentPIN = ""
     @State private var newPIN = ""
     @State private var confirmPIN = ""
@@ -1602,18 +2797,38 @@ struct ChangePINView: View {
             confirmPIN += digit
             if confirmPIN.count == 4 {
                 if confirmPIN == newPIN {
-                    if isForcedSetup && confirmPIN == "0000" {
+                    if confirmPIN == "0000" {
                         // Forced setup exists to get OFF the default PIN —
                         // re-entering it would defeat the whole point.
+                        // 1.13 (#9)：一般流程也不准設回 0000——設回預設值等於讓
+                        // 下一次 join 再被強制改一次，也讓「預設 PIN」提示重新出現。
                         showError = true
                         errorMessage = String(localized: "請設定 0000 以外的 PIN")
                         newPIN = ""
                         confirmPIN = ""
                         step = 1
                     } else {
+                        // 1.13 (#9)：明確儲存。失敗就留在畫面上重來、不呼叫
+                        // onCompleted（強制流程靠它清 needsPINSetupAfterJoin）——
+                        // 不能讓「以為設好了」的 PIN 只活在記憶體裡。失敗時把
+                        // 雜湊與鹽還原，否則使用者看到「儲存失敗」後取消離開，
+                        // 留在 context 裡的新 PIN 仍會被下一次 autosave 偷偷寫入。
+                        let previousHash = family.parentPIN
+                        let previousSalt = family.parentPINSalt
                         family.setPIN(newPIN)
-                        onCompleted?()
-                        dismiss()
+                        do {
+                            try modelContext.save()
+                            onCompleted?()
+                            dismiss()
+                        } catch {
+                            family.parentPIN = previousHash
+                            family.parentPINSalt = previousSalt
+                            showError = true
+                            errorMessage = String(localized: "PIN 儲存失敗，請再試一次")
+                            newPIN = ""
+                            confirmPIN = ""
+                            step = 1
+                        }
                     }
                 } else {
                     showError = true
@@ -1640,6 +2855,8 @@ struct ChangePINView: View {
 
 struct EditLevelView: View {
     let level: LevelDefinition
+    /// 1.13 (#6)：儲存成功後由設定頁立即推送同步。
+    var onSaved: (() -> Void)? = nil
     /// Subscribes this view to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
@@ -1649,6 +2866,41 @@ struct EditLevelView: View {
     @State private var requiredStars: Int = 0
     @State private var iconName: String = "leaf"
     @State private var saveError: String?
+
+    /// 其他階的門檻（不含自己）——驗證「嚴格遞增」用（1.13 #1）。
+    private var siblingLadder: [(order: Int, requiredStars: Int)] {
+        LevelDefinition.ladder(excluding: level, in: level.family?.levelDefinitions ?? [])
+    }
+
+    private var thresholdBounds: LevelDefinition.ThresholdBounds {
+        LevelDefinition.thresholdBounds(forOrder: level.order, ladder: siblingLadder)
+    }
+
+    /// nil = 目前輸入的門檻合法。
+    private var thresholdError: LevelDefinition.ThresholdError? {
+        LevelDefinition.thresholdError(for: requiredStars, order: level.order, ladder: siblingLadder)
+    }
+
+    private func thresholdErrorMessage(_ error: LevelDefinition.ThresholdError) -> String {
+        switch error {
+        case .baseMustBeZero:
+            return String(localized: "最低等級固定從 0 星開始，無法修改。")
+        case .notAbovePrevious(let previous):
+            return String(localized: "門檻必須大於上一級的 \(previous) 星")
+        case .notBelowNext(let next):
+            return String(localized: "門檻必須小於下一級的 \(next) 星")
+        case .neighboursInverted(let previous, let next):
+            return String(localized: "上一級（\(previous) 星）已不低於下一級（\(next) 星），請先修正相鄰等級。")
+        }
+    }
+
+    private var thresholdHint: String {
+        let bounds = thresholdBounds
+        if let maximum = bounds.maximum {
+            return String(localized: "可設定範圍：\(bounds.minimum)～\(maximum) 星")
+        }
+        return String(localized: "至少 \(bounds.minimum) 星")
+    }
 
     /// Icon choices appropriate for a growth ladder.
     private let iconOptions = [
@@ -1678,6 +2930,8 @@ struct EditLevelView: View {
                                 .parentFont(.doodleDisplay(18))
                                 .parentInk()
                                 .doodleFieldBox(fill: theme.cream)
+                                // 1.13 (#1)：order 0 存檔時本來就鎖 0，欄位不該還能打字。
+                                .disabled(level.order == 0)
                             Text("星")
                                 .parentFont(.doodleBody(14))
                                 .parentInkSoft()
@@ -1691,6 +2945,18 @@ struct EditLevelView: View {
                                 Text("微調 (±1)")
                                     .parentFont(.doodleHandwrite(15))
                                     .parentInk()
+                            }
+                            // 1.13 (#1)：門檻必須依等級嚴格遞增——不合法就當場說明
+                            // 並擋下儲存（以前只做 max(1, n)，可以存成 0/50/40/…）。
+                            if let thresholdError {
+                                Text(thresholdErrorMessage(thresholdError))
+                                    .parentFont(.doodleBody(13))
+                                    .foregroundStyle(Color.appDanger)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Text(thresholdHint)
+                                    .parentFont(.doodleBody(13))
+                                    .parentInkSoft()
                             }
                         }
                     }
@@ -1730,7 +2996,7 @@ struct EditLevelView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) { save() }
-                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || thresholdError != nil)
                 }
             }
             .parentTint()
@@ -1752,7 +3018,8 @@ struct EditLevelView: View {
 
     private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
+        // 1.13 (#1)：不合法的門檻不儲存（按鈕已 disabled，這裡是第二道防線）。
+        guard !trimmed.isEmpty, thresholdError == nil else { return }
         level.name = trimmed
         // Order-0 tier is pinned at 0 so existing kids don't suddenly fall
         // off the bottom of the ladder.
@@ -1761,6 +3028,7 @@ struct EditLevelView: View {
         level.updatedAt = Date()
         do {
             try modelContext.save()
+            onSaved?()
             dismiss()
         } catch {
             saveError = error.localizedDescription
@@ -1772,11 +3040,16 @@ struct EditLevelView: View {
 
 struct EditParentView: View {
     let parent: UserProfile
+    /// 1.13 (#6)：儲存成功後由設定頁立即推送同步。
+    var onSaved: (() -> Void)? = nil
     /// Subscribes this view to palette switches so the doodle colors below
     /// re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+    /// 1.13 (#6)：改完明確 save() 再同步，不再只靠 autosave。
+    @Environment(\.modelContext) private var modelContext
     @State private var name: String = ""
+    @State private var saveError: String?
 
     var body: some View {
         NavigationStack {
@@ -1806,18 +3079,33 @@ struct EditParentView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) {
-                        let trimmed = name.trimmingCharacters(in: .whitespaces)
-                        if !trimmed.isEmpty {
-                            parent.name = trimmed
-                            parent.updatedAt = Date()
-                            dismiss()
-                        }
-                    }
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) { save() }
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
             .onAppear { name = parent.name }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("確定", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
+            }
+        }
+    }
+
+    private func save() {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        parent.name = trimmed
+        parent.updatedAt = Date()
+        do {
+            try modelContext.save()
+            onSaved?()
+            dismiss()
+        } catch {
+            saveError = error.localizedDescription
         }
     }
 }
@@ -1826,15 +3114,20 @@ struct EditParentView: View {
 
 struct EditChildView: View {
     let child: UserProfile
+    /// 1.13 (#6)：儲存成功後由設定頁立即推送同步。
+    var onSaved: (() -> Void)? = nil
     /// Subscribes this view to palette switches so the doodle colors below
     /// re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+    /// 1.13 (#6)：改完明確 save() 再同步，不再只靠 autosave。
+    @Environment(\.modelContext) private var modelContext
     @State private var name: String = ""
     @State private var selectedAvatar: String = ""
     @State private var hasBirthDate: Bool = false
     @State private var birthDate: Date = Date()
     @State private var gender: Gender?
+    @State private var saveError: String?
 
     private let avatarOptions = ChildAvatarCatalog.options
 
@@ -1877,18 +3170,8 @@ struct EditChildView: View {
                         .parentInk()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) {
-                        let trimmed = name.trimmingCharacters(in: .whitespaces)
-                        if !trimmed.isEmpty {
-                            child.name = trimmed
-                            child.avatarName = selectedAvatar
-                            child.birthDate = hasBirthDate ? birthDate : nil
-                            child.genderEnum = gender
-                            child.updatedAt = Date()
-                            dismiss()
-                        }
-                    }
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    DoodleToolbarTextButton(text: String(localized: "儲存"), fill: theme.gold) { save() }
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
             .parentTint()
@@ -1899,6 +3182,31 @@ struct EditChildView: View {
                 birthDate = child.birthDate ?? Calendar.current.date(byAdding: .year, value: -5, to: Date()) ?? Date()
                 gender = child.genderEnum
             }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("確定", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
+            }
+        }
+    }
+
+    private func save() {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        child.name = trimmed
+        child.avatarName = selectedAvatar
+        child.birthDate = hasBirthDate ? birthDate : nil
+        child.genderEnum = gender
+        child.updatedAt = Date()
+        do {
+            try modelContext.save()
+            onSaved?()
+            dismiss()
+        } catch {
+            saveError = error.localizedDescription
         }
     }
 }
@@ -1969,6 +3277,8 @@ struct GenderPickerSection: View {
 
 struct AddChildView: View {
     let family: Family
+    /// 1.13 (#6)：新增成功後由設定頁立即推送同步。
+    var onSaved: (() -> Void)? = nil
     /// Subscribes this view to palette switches so the doodle colors below
     /// re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
@@ -2075,6 +3385,7 @@ struct AddChildView: View {
             try modelContext.save()
             TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
             TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
+            onSaved?()
             dismiss()
         } catch {
             saveError = error.localizedDescription
@@ -2173,6 +3484,8 @@ struct TermsOfUseView: View {
 /// one destructive action and hands control back via `onVerified`.
 struct VerifyDeletePINView: View {
     let family: Family
+    /// 1.16：依刪除動作說明（刪除整個家庭／清除這台裝置）。
+    var prompt: String = String(localized: "刪除整個家庭前，請再次輸入家長 PIN。")
     let onVerified: () -> Void
     /// Subscribes this view to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
@@ -2208,7 +3521,7 @@ struct VerifyDeletePINView: View {
                     Text("確認家長身份")
                         .parentFont(.doodleTitle(24))
                         .parentInk()
-                    Text("刪除所有家庭資料前，請再次輸入家長 PIN。")
+                    Text(prompt)
                         .parentFont(.doodleBody(14))
                         .parentInkSoft()
                         .multilineTextAlignment(.center)

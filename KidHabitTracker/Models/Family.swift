@@ -46,6 +46,25 @@ final class Family {
     /// pre-1.8 CloudKit-mirrored records stay schema-compatible.
     var tombstonesData: Data?
 
+    // MARK: - 旅行回憶家庭共享（1.16，TRAVEL_SHARE_1.16_SPEC 決策 3／4）
+    //
+    // owner 建好 CKShare 後把分享 URL 寫進 Family，並隨家庭快照（v4 optional
+    // 欄位）傳給其他裝置；participant 讀到 URL 就能自動接受。四個欄位全部
+    // optional：CloudKit 鏡射 schema 相容（1.15 裝置的 CD_Family 少這幾欄照樣
+    // 同步），1.15 裝置的快照少這幾個 key 也不會把本機值清掉（merge 仲裁：
+    // remote nil 輸給本機非 nil）。PR1 只放欄位，不含同步引擎。
+    /// zone-wide CKShare 的 URL（`CKShare.url`）；nil = 還沒有任何裝置建立共享。
+    var travelShareURL: String? = nil
+    /// 這組 URL／owner 寫入的時間；同 generation 時**較早者**贏（owner 選舉：
+    /// 先建好的人是 owner，後到者刪掉自己的 zone 改走 participant）。
+    var travelShareUpdatedAt: Date? = nil
+    /// owner 世代：owner 消失（zone 被刪）時 participant 接手寫 generation+1，
+    /// 高者贏；nil 輸給任何值。
+    var travelShareGeneration: Int? = nil
+    /// owner 的 CKRecord.ID.recordName（`CKCurrentUserDefaultName` 對映的實際
+    /// 使用者記錄名）；participant 用它判斷自己是不是 owner。
+    var travelOwnerRecordName: String? = nil
+
     // CloudKit requires toMany relationships to be Optional arrays so the
     // schema validator sees them as nullable. `.automatic` CloudKit mode
     // rejects non-optional `[Model] = []` declarations.
@@ -60,6 +79,11 @@ final class Family {
 
     @Relationship(deleteRule: .cascade, inverse: \LevelDefinition.family)
     var levelDefinitions: [LevelDefinition]? = nil
+
+    // 1.15 的 `trips: [TravelTrip]?` 關係在 1.16 PR1 移除：旅行三個 model 搬到
+    // 獨立的 Travel store（ModelStoreLayout），跨 configuration 不能有關係；
+    // TravelTrip 改存 `familyId`。刪家庭時旅行不再 cascade——刪除路徑要自己
+    // 呼叫 TravelStore.deleteAllTravelData(in:)。
 
     init(name: String, parentPIN: String) {
         self.id = UUID()

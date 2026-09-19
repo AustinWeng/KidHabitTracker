@@ -10,25 +10,51 @@ struct DashboardView: View {
     @Query private var allTaskInstances: [TaskInstance]
     @Query(sort: \RewardRedemption.requestedAt, order: .reverse)
     private var allRedemptions: [RewardRedemption]
+    /// 1.15 旅行回憶：家庭層級的旅行（入口卡的迷你地圖與合計）。
+    @Query(sort: \TravelTrip.startDate, order: .reverse)
+    private var trips: [TravelTrip]
 
     #if DEBUG
     /// Drives the S4 smoke-test deep link ("-screenshotTab=growth").
     @State private var screenshotPushGrowth = false
+    /// 1.15: "-screenshotTab=travel" lands directly on TravelMemoryView.
+    @State private var screenshotPushTravel = false
     #endif
 
     /// Non-nil presents the agreement sheet for that child (1.9 約定).
     @State private var agreementChild: UserProfile?
+    /// WP2：另一台裝置刪除、等這台家長決定的小孩（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
+
+    private var hiddenChildIds: Set<UUID> {
+        PendingChildDeletions.parse(pendingChildDeletionsRaw)
+    }
 
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }
+        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+    }
+
+    /// WP2：總覽頂端的決定卡——只列 store 裡還在的小孩。
+    private var childrenAwaitingDeletionDecision: [UserProfile] {
+        let hidden = hiddenChildIds
+        guard !hidden.isEmpty else { return [] }
+        return allProfiles
+            .filter { $0.role == .child && hidden.contains($0.id) }
+            .sorted { $0.createdAt < $1.createdAt }
     }
 
     private var pendingApprovals: [TaskInstance] {
-        allTaskInstances.filter { $0.status == .submitted }
+        let hidden = hiddenChildIds
+        return allTaskInstances.filter { instance in
+            instance.status == .submitted && !(instance.owningChild.map { hidden.contains($0.id) } ?? false)
+        }
     }
 
     private var pendingRedemptions: [RewardRedemption] {
-        allRedemptions.filter { $0.status == .requested }
+        let hidden = hiddenChildIds
+        return allRedemptions.filter { redemption in
+            redemption.status == .requested && !(redemption.redeemedBy.map { hidden.contains($0.id) } ?? false)
+        }
     }
 
     private var recentRedemptions: [RewardRedemption] {
@@ -55,6 +81,11 @@ struct DashboardView: View {
                         cloudKitFallbackBanner
                     }
 
+                    // WP2：另一台裝置刪除的小孩，等這台家長決定（刪除／保留）。
+                    ForEach(childrenAwaitingDeletionDecision, id: \.id) { child in
+                        PendingChildDeletionCard(child: child)
+                    }
+
                     // Pending approvals banner
                     if !pendingApprovals.isEmpty {
                         pendingBanner
@@ -75,6 +106,10 @@ struct DashboardView: View {
 
                     // Growth tracking (S3.4.1)
                     growthCard
+
+                    // Travel memories (1.15 旅行回憶)
+                    travelCard
+                        .id("travelCard")
 
                     // Agreements (1.9 約定機制)
                     agreementCard
@@ -125,12 +160,22 @@ struct DashboardView: View {
             // GrowthTrackingView, because `simctl` can screenshot but not
             // tap. DEBUG-only launch argument — zero release impact.
             .navigationDestination(isPresented: $screenshotPushGrowth) {
-                GrowthTrackingView()
+                // 固定開大的孩子（@Query 未排序，children.first 每次重裝可能不同）
+                GrowthTrackingView(initialChild: children.first(where: { $0.name == DataSeeder.demoElderChildName }))
+            }
+            .navigationDestination(isPresented: $screenshotPushTravel) {
+                TravelMemoryView()
             }
             .onAppear {
                 if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
                    ProcessInfo.processInfo.arguments.contains("-screenshotTab=growth") {
                     screenshotPushGrowth = true
+                }
+                // 1.15 旅行回憶：同一家族的鉤子，直接落在 TravelMemoryView
+                // （再由它讀 -screenshotTravel=… 決定分頁／sheet）。
+                if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
+                   ProcessInfo.processInfo.arguments.contains("-screenshotTab=travel") {
+                    screenshotPushTravel = true
                 }
                 // 約定 sheet 驗證鉤子：-screenshotAgreement=sheet 直接打開
                 // 第一位小孩的約定 sheet（simctl 可截圖但不能點）。
@@ -146,6 +191,14 @@ struct DashboardView: View {
                    ProcessInfo.processInfo.arguments.contains("-screenshotScroll=bottom") {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                         scrollProxy.scrollTo("redemptionHistory", anchor: .bottom)
+                    }
+                }
+                // 1.15: "-screenshotScroll=travel" centres the travel entry
+                // card so the mini map snapshot can be captured whole.
+                if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
+                   ProcessInfo.processInfo.arguments.contains("-screenshotScroll=travel") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        scrollProxy.scrollTo("travelCard", anchor: .center)
                     }
                 }
             }
@@ -231,7 +284,7 @@ struct DashboardView: View {
         let submitted = tasks.filter { $0.status == .submitted }.count
         let total = tasks.count
         let progress = total > 0 ? Double(completed) / Double(total) : 0
-        let streak = child.streakRecord?.currentStreak ?? 0
+        let streak = child.streakRecord?.effectiveStreak ?? 0
         // 1.11 匯出批：日記篇數小計數（有日記才顯示；點擊不做事 V1）。
         let diaryCount = child.diaryEntries?.count ?? 0
 
@@ -335,6 +388,44 @@ struct DashboardView: View {
         }
         .padding()
         .doodleCardStyle(background: theme.cream)
+        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        .padding(.bottom, DoodleTokens.shadowOffset.height)
+    }
+
+    /// 1.15 旅行回憶 entry card (Dashboard artboard): title row with a map
+    /// icon badge, then one NavigationLink covering the mini map snapshot,
+    /// the family-level totals ("我們家去過 N 個國家／地區・M 個地方"), the
+    /// latest trip line, the flag row and a chevron. No trips: a single
+    /// invitation line ("還沒有旅行回憶，來加第一趟吧") + chevron.
+    private var travelCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                if parentStyle == .classic {
+                    Image(systemName: "map.fill")
+                        .font(.headline)
+                        .foregroundStyle(theme.primary)
+                } else {
+                    DoodleIconBadge(systemName: "map.fill", tint: theme.ink, fill: theme.creamDeep)
+                        .rotationEffect(.degrees(-6))
+                }
+                Text("旅行回憶")
+                    .parentFont(.doodleTitle(18))
+                    .parentInk()
+                Spacer()
+            }
+            // VoiceOver：不覆寫 label，讓「我們家去過 N 個國家／地區・M 個地方」
+            //「最近一趟…」與國旗（各旗有 localizedString(forRegionCode:) 標籤）
+            // 合併朗讀；「打開旅行回憶」只當 hint。
+            NavigationLink {
+                TravelMemoryView()
+            } label: {
+                TravelDashboardEntry(trips: trips)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("打開旅行回憶")
+        }
+        .padding()
+        .doodleCardStyle(background: theme.paper)
         .padding(.trailing, DoodleTokens.shadowOffset.width)
         .padding(.bottom, DoodleTokens.shadowOffset.height)
     }
@@ -497,18 +588,15 @@ struct DashboardView: View {
         .padding(.bottom, DoodleTokens.shadowOffset.height)
     }
 
+    // 1.13 (#3)：與 WeeklySummaryView 共用同一個計算函式與時間窗（今天 00:00
+    // 往前 7 天）。以前這裡只走 child.assignments→instances 且用 Date()-7 天，
+    // 補救任務（掛在 makeupInstances）被漏掉、起點也和明細頁差一段。
     private var weeklyCompletedCount: Int {
-        let weekAgo = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        return children.flatMap { ($0.assignments ?? []).flatMap { $0.instances ?? [] } }
-            .filter { $0.status == .approved && ($0.reviewedAt ?? Date.distantPast) >= weekAgo }
-            .count
+        ActivitySummary.approvedTasks(in: allTaskInstances, from: ActivitySummary.weekStart()).count
     }
 
     private var weeklyRedemptionCount: Int {
-        let weekAgo = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
-        return children.flatMap { $0.redemptions ?? [] }
-            .filter { $0.status == .approved && $0.requestedAt >= weekAgo }
-            .count
+        ActivitySummary.approvedRedemptions(in: allRedemptions, from: ActivitySummary.weekStart()).count
     }
 }
 
@@ -583,22 +671,18 @@ private struct AgreementDashboardRow: View {
 private struct GrowthDashboardRow: View {
     let child: UserProfile
 
+    /// 1.13: deterministic order (date → updatedAt → id, same as the growth
+    /// page), and everything on the row — values, date, percentile — comes
+    /// from this one record, so the date never carries an older record's
+    /// numbers. A value it lacks prints "身高 —" / "體重 —".
     private var latestRecord: GrowthRecord? {
-        child.sortedGrowthRecords.last
-    }
-
-    private var latestHeight: GrowthRecord? {
-        child.sortedGrowthRecords.last(where: { $0.heightCm != nil })
-    }
-
-    private var latestWeight: GrowthRecord? {
-        child.sortedGrowthRecords.last(where: { $0.weightKg != nil })
+        GrowthMath.chronological(child.growthRecords ?? []).last
     }
 
     private var heightPercentile: Double? {
         guard let gender = child.genderEnum,
               let birthDate = child.birthDate,
-              let record = latestHeight,
+              let record = latestRecord,
               let height = record.heightCm,
               let ageDays = record.ageDays(birthDate: birthDate)
         else { return nil }
@@ -649,14 +733,73 @@ private struct GrowthDashboardRow: View {
     }
 
     private var measurementSummary: String {
-        var parts: [String] = []
-        if let h = latestHeight?.heightCm { parts.append(String(format: "%.1f cm", h)) }
-        if let w = latestWeight?.weightKg { parts.append(String(format: "%.1f kg", w)) }
-        let values = parts.joined(separator: "・")
-        if let date = latestRecord?.date {
-            return String(localized: "\(values)（\(date.formatted(date: .abbreviated, time: .omitted))）")
+        guard let record = latestRecord else { return "" }
+        let height = record.heightCm.map { String(format: "%.1f cm", $0) }
+            ?? String(localized: "身高 —")
+        let weight = record.weightKg.map { String(format: "%.1f kg", $0) }
+            ?? String(localized: "體重 —")
+        let values = "\(height)・\(weight)"
+        return String(localized: "\(values)（\(record.date.formatted(date: .abbreviated, time: .omitted))）")
+    }
+}
+
+/// 1.15 旅行回憶 entry body (everything under the title row is one link):
+/// mini map snapshot + totals + latest trip + flags + chevron.
+private struct TravelDashboardEntry: View {
+    let trips: [TravelTrip]
+
+    @Environment(\.doodleTheme) private var theme
+
+    private var placeCount: Int { trips.reduce(0) { $0 + $1.placeCount } }
+    private var countryCodes: [String] { TravelText.countryCodes(in: trips) }
+
+    /// 「我們家去過 2 個國家／地區・8 個地方」；沒有國碼時只講地方數。
+    private var summaryLine: String {
+        if countryCodes.isEmpty {
+            return String(localized: "我們家去過 \(placeCount) 個地方")
         }
-        return values
+        return String(localized: "我們家去過 \(countryCodes.count) 個國家／地區・\(placeCount) 個地方")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !trips.isEmpty {
+                TravelMiniMapView(trips: trips)
+            }
+            // 國旗列＋chevron 只和總數那行並排；「最近一趟」獨占整行寬——
+            // 經典風字型較寬，擠在國旗列左邊會被 lineLimit(1) 截成「2026 年…」。
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 12) {
+                    if trips.isEmpty {
+                        Text("還沒有旅行回憶，來加第一趟吧")
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                    } else {
+                        Text(summaryLine)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                            // 直接當 HStack 子項時，塗鴉手寫字型的兩行高度會被
+                            // 提案高度砍成「…」；鎖直向 ideal 才會照寬度完整換行。
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    if !countryCodes.isEmpty {
+                        TravelFlagRow(countryCodes: Array(countryCodes.prefix(3)))
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .parentInkSoft(0.7)
+                        .accessibilityHidden(true)
+                }
+                if !trips.isEmpty, let recent = TravelText.recentTripLine(in: trips) {
+                    Text(recent)
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft()
+                        .lineLimit(1)
+                }
+            }
+        }
+        .contentShape(Rectangle())
     }
 }
 

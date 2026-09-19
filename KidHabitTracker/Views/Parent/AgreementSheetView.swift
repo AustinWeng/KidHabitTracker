@@ -348,10 +348,19 @@ struct AgreementSheetView: View {
                     .disabled(makeupPoints >= 20)
                     Spacer()
                 }
-                Text("完成「\(makeupTitle.isEmpty ? String(localized: "補救任務") : makeupTitle)」並通過審核後賺回 +\(makeupPoints) ⭐")
-                    .parentFont(.doodleBody(12))
-                    .foregroundStyle(parentStyle == .classic ? Color.secondary : Color(hex: "3D5226"))
-                    .fixedSize(horizontal: false, vertical: true)
+                if previewEarnBack > 0 {
+                    Text("完成「\(makeupTitle.isEmpty ? String(localized: "補救任務") : makeupTitle)」並通過審核後賺回 +\(previewEarnBack) ⭐")
+                        .parentFont(.doodleBody(12))
+                        .foregroundStyle(parentStyle == .classic ? Color.secondary : Color(hex: "3D5226"))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    // 1.13：實扣 0（餘額 0 / 已達每日上限）→ 不會建立補救任務，
+                    // 先講清楚，別讓小孩看到 ⭐⭐⭐ 卻只賺回 0。
+                    Text("這次扣不到星星，不會建立補救任務")
+                        .parentFont(.doodleBody(12))
+                        .foregroundStyle(Self.deductionWarm)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Text("這次不指派補救任務")
                     .parentFont(.doodleBody(12))
@@ -372,6 +381,25 @@ struct AgreementSheetView: View {
         }
     }
 
+    /// What the deduction will actually be, given the cap and the child's
+    /// balance (applyPenalty floors at 0). Drives the earn-back preview so
+    /// the sheet promises the same number the makeup task will carry.
+    private var expectedDeduction: Int {
+        min(starsToDeduct, remainingAllowance, max(0, child.currentStars))
+    }
+
+    private var previewEarnBack: Int {
+        Self.makeupEarnBack(requested: makeupPoints, actualDeduction: expectedDeduction)
+    }
+
+    /// Stars a makeup task may promise (1.13): never more than what was
+    /// actually deducted — a promise the record can't honour would show
+    /// ⭐⭐⭐ on the child's card and pay back 0. Returns 0 (= no makeup task)
+    /// when nothing was deducted. Pure so it is unit-testable.
+    static func makeupEarnBack(requested: Int, actualDeduction: Int) -> Int {
+        max(0, min(requested, actualDeduction))
+    }
+
     // MARK: - Record action
 
     private func record() {
@@ -381,12 +409,15 @@ struct AgreementSheetView: View {
         let requested = min(starsToDeduct, PointsService.remainingPenaltyAllowanceToday(for: family))
         let actual = PointsService.applyPenalty(child: child, stars: max(0, requested))
         let record = PenaltyRecord(child: child, reason: finalReason, stars: actual)
-        if makeupEnabled {
+        // 1.13：補救星數 clamp 到實扣；實扣 0 就不建立補救任務（今天頁卡、
+        // 審核列、約定卡三處才會是同一個數字）。
+        let earnBack = Self.makeupEarnBack(requested: makeupPoints, actualDeduction: actual)
+        if makeupEnabled, earnBack > 0 {
             let title = makeupTitle.trimmingCharacters(in: .whitespacesAndNewlines)
             let instance = TaskInstance(
                 makeupFor: child,
                 title: title.isEmpty ? String(localized: "補救任務") : title,
-                pointValue: makeupPoints,
+                pointValue: earnBack,
                 date: Date().startOfDay
             )
             modelContext.insert(instance)
@@ -521,6 +552,15 @@ struct AgreementRecordCard: View {
 
     private var redeemed: Bool { record.statusEnum == .redeemed }
 
+    /// 1.13：卡上的「賺回 +N」與今天頁補救卡、審核列同一個數字——取補救
+    /// 任務實際承諾的星數（已 clamp 到實扣），找不到實例時退回剩餘扣數。
+    private var earnBackStars: Int {
+        guard let makeupId = record.makeupInstanceId,
+              let instance = (record.child?.makeupInstances ?? []).first(where: { $0.id == makeupId })
+        else { return record.remainingStars }
+        return min(record.remainingStars, instance.makeupPointValue)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
@@ -540,7 +580,7 @@ struct AgreementRecordCard: View {
                 HStack {
                     text(String(localized: "做「\(record.makeupTitle)」賺回"), body: 12, makeupInk: true)
                     Spacer()
-                    text("+\(record.remainingStars) ⭐", handwrite: 14, makeupInk: true)
+                    text("+\(earnBackStars) ⭐", handwrite: 14, makeupInk: true)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)

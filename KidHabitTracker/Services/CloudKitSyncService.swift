@@ -4,6 +4,27 @@ import UIKit
 import Observation
 import Security
 
+/// Minimal decode used to detect snapshots from newer app versions before
+/// attempting (and mis-attributing) a full decode failure.
+/// 1.13 (#7)：升為 file-scope，雲端同步、加入代碼與檔案匯入三個入口共用
+/// 同一道版本閘門——synthesized Codable 會把不認識的欄位靜默丟掉，v5 匯出檔
+/// 用 v4 解會「成功」，再以 v4 格式合併回去就把新欄位弄丟了。
+struct SnapshotVersionProbe: Codable {
+    let version: Int
+
+    /// 解得出版本欄位的 snapshot 版本；不是 JSON／沒有 version 時為 nil
+    /// （交給完整解碼去報格式錯誤，閘門不擋）。
+    static func version(of data: Data) -> Int? {
+        (try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data))?.version
+    }
+
+    /// 由比本 App 更新的版本寫出 → 不能讀也不能覆寫，要請使用者更新 App。
+    static func isFromNewerApp(_ data: Data) -> Bool {
+        guard let version = version(of: data) else { return false }
+        return version > FamilySnapshotData.currentVersion
+    }
+}
+
 /// Synchronises family state across different Apple-ID accounts via the
 /// CloudKit **public** database.  Each family is identified by a short code
 /// (10 characters for families created on 1.8+, 6 for older ones — both stay
@@ -48,10 +69,11 @@ final class CloudKitSyncService {
     /// eager init timing-wise. `@ObservationIgnored` keeps Observation's
     /// init-accessor macro from trying to synthesize a stored `_publicDB`.
     @ObservationIgnored
-    private lazy var publicDB: CKDatabase = {
+    private lazy var container: CKContainer = {
         CKContainer(identifier: "iCloud.com.austinweng.KidHabitTracker")
-            .publicCloudDatabase
     }()
+    @ObservationIgnored
+    private lazy var publicDB: CKDatabase = container.publicCloudDatabase
     private let recordType = "FamilySync"
 
     /// Serialises sync passes. A sync() arriving while one is in flight sets
@@ -59,6 +81,9 @@ final class CloudKitSyncService {
     /// on completion so the newest mutation still gets pushed.
     private var syncInFlight = false
     private var followUpRequested = false
+    /// in-flight 那一輪的 Task（syncAndWait 直接 await 它，不用輪詢）。回傳值＝這輪
+    /// 最後一次 performSync 有沒有把 merged 快照上傳成功。
+    private var syncTask: Task<Bool, Never>?
     /// When the last sync pass *started* — used by the scene-active throttle.
     private var lastSyncAttempt: Date?
     /// Max conditional-save retries after `serverRecordChanged`.
@@ -116,6 +141,16 @@ final class CloudKitSyncService {
     ///
     /// Short-circuits in App-Store-screenshot mode so simulator runs never
     /// surface CloudKit CREATE/permission errors in marketing shots.
+    /// 未登入 iCloud 的裝置上，CKContainer(identifier:) 可能在 init 就
+    /// trap-assert（publicDB 的 lazy 註解記載的同一行為，實機也會發生，
+    /// Swift catch 接不住）。所以任何要碰 CloudKit 的進入點都必須先過
+    /// 這個檢查——ubiquityIdentityToken 不經過 CKContainer，不會 trap。
+    /// nonisolated（1.16）：旅行共享引擎（actor）與 gateway 工廠也要在非 MainActor
+    /// 的情境守門；FileManager 這個查詢本身執行緒安全。
+    nonisolated static var isICloudSignedIn: Bool {
+        FileManager.default.ubiquityIdentityToken != nil
+    }
+
     func sync(family: Family, profiles: [UserProfile], context: ModelContext) {
         if ProcessInfo.processInfo.arguments.contains("-screenshotMode") {
             syncError = nil
@@ -123,21 +158,47 @@ final class CloudKitSyncService {
         }
         let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
         guard !code.isEmpty else { return }
+        // WP1：「啟用 iCloud 同步」關掉＝資料只存本機，家庭快照也不上傳、不合併（審查
+        // destructive A10／mirror A8）；這個代碼停在「這個家庭已被刪除」頁時也不碰雲端。
+        guard FamilySyncGate.allows(code: code) else {
+            syncError = Self.syncPausedMessage
+            return
+        }
+        guard Self.isICloudSignedIn else {
+            syncError = String(localized: "尚未登入 iCloud，資料僅保存在本機")
+            return
+        }
         guard !syncInFlight else {
             // A pass is already running; make sure this mutation still gets
             // pushed by rerunning once the current pass finishes.
             followUpRequested = true
             return
         }
+        startSyncTask(family: family, profiles: profiles, context: context, code: code)
+    }
+
+    /// 同一條 read-merge-write，`sync()`（fire-and-forget）與 `syncAndWait` 共用。
+    @discardableResult
+    private func startSyncTask(family: Family, profiles: [UserProfile], context: ModelContext, code: String, mode: SyncMode = .normal) -> Task<Bool, Never> {
         syncInFlight = true
         lastSyncAttempt = Date()
-        Task {
-            defer { syncInFlight = false }
+        let task = Task { () -> Bool in
+            defer {
+                syncInFlight = false
+                syncTask = nil
+            }
+            var uploaded = false
+            var pass = mode
             repeat {
                 followUpRequested = false
-                await performSync(family: family, profiles: profiles, context: context, code: code)
+                uploaded = await performSync(family: family, profiles: profiles, context: context, code: code, mode: pass)
+                // 建立者修復只做第一輪；之後掛上的 followUp 走一般閘門。
+                pass = .normal
             } while followUpRequested
+            return uploaded
         }
+        syncTask = task
+        return task
     }
 
     /// Scene-activation variant: skipped entirely when a sync ran less than
@@ -147,15 +208,69 @@ final class CloudKitSyncService {
         sync(family: family, profiles: profiles, context: context)
     }
 
-    private func performSync(family: Family, profiles: [UserProfile], context: ModelContext, code: String) async {
+    /// 1.16 旅行共享 owner 選舉用：**同一條** read-merge-write（不另開第二條寫
+    /// FamilySync 的路徑），只是把完成點暴露出來——引擎把 URL／generation 寫進
+    /// Family 後要等這一輪 conditional save 做完，再讀 Family 看自己有沒有贏。
+    /// 有一輪在跑：掛 followUp 讓它重跑一次（帶上剛寫的欄位），並 await 它的 Task。
+    /// 守門與 sync() 一致：截圖模式、沒家庭代碼、未登入 iCloud 都直接返回 false。
+    /// 回傳 true = 只有 publicDB.save 真的成功（tombstone、需升級、解析失敗、CKError
+    /// 都是 false）——引擎憑它決定要不要宣告自己是 owner。
+    func syncAndWait(family: Family, profiles: [UserProfile], context: ModelContext) async -> Bool {
+        if ProcessInfo.processInfo.arguments.contains("-screenshotMode") { return false }
+        let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
+        guard !code.isEmpty, Self.isICloudSignedIn else { return false }
+        // WP1：同 sync()——開關關掉或停在「已被刪除」頁時不碰雲端。
+        guard FamilySyncGate.allows(code: code) else { return false }
+        if Task.isCancelled { return false }
+        if syncInFlight, let running = syncTask {
+            followUpRequested = true
+            return await running.value
+        }
+        let task = startSyncTask(family: family, profiles: profiles, context: context, code: code)
+        return await task.value
+    }
+
+    /// WP1：一般同步 vs 建立者修復（已驗證這台的 Apple ID＝釘住的建立者；資料記錄被
+    /// 不是建立者的人刪掉後，用這台的資料重建，不受刪除標記閘門限制）。
+    private enum SyncMode { case normal, creatorRestore }
+
+    /// WP2（稽核 snapshot A13）：await 回來之後、合併之前再確認一次——代碼沒換、Family 還在
+    /// store 裡、這一輪沒被取消、同步沒被關掉／停在「已被刪除」頁。
+    static func mayStillMerge(family: Family, code: String, defaults: UserDefaults = .standard) -> Bool {
+        !Task.isCancelled
+            && defaults.string(forKey: "familyCode") == code
+            && FamilySyncGate.allows(code: code, defaults: defaults)
+            && !family.isDeleted
+            && family.modelContext != nil
+    }
+
+    /// WP1：同步被開關擋下時，設定頁「雲端共享」卡顯示的說明（nil＝不是開關的關係）。
+    /// 第四輪審查：開關是 App 為了清除這台而關的，家庭同步照常，不顯示這句（也不叫使用者去打開）。
+    static var syncPausedMessage: String? {
+        FamilySyncGate.publicSyncConsented() ? nil : String(localized: "iCloud 同步已關閉，這台不會和其他家人同步。")
+    }
+
+    /// 回傳 true = 這一輪把 merged 快照上傳成功（conditional save 過了）。
+    @discardableResult
+    private func performSync(family: Family, profiles: [UserProfile], context: ModelContext, code: String, mode: SyncMode = .normal) async -> Bool {
         isSyncing = true
         syncError = nil
         defer { isSyncing = false }
 
-        // Deletion tombstone gate — another parent wiped the family; never
-        // resurrect it with an upload. ContentView's foreground checks drive
-        // the actual local wipe + alert.
-        if await isRemotelyDeleted(code: code) { return }
+        // WP1：開關或「已被刪除」頁在這一輪開始前才關上時，也不碰雲端。
+        guard FamilySyncGate.allows(code: code) else {
+            syncError = Self.syncPausedMessage
+            return false
+        }
+
+        // Deletion tombstone gate — the family is gone from the public DB;
+        // never resurrect it with an upload. ContentView's foreground checks
+        // show the "family deleted" page (WP1: nothing is wiped automatically).
+        // 被忽略的標記（不是建立者寫的、或建立者的刪除還在進行中）不擋同步。
+        if mode == .normal {
+            let deletionStatus = await remoteDeletionStatus(code: code)
+            if deletionStatus.isDeleted { return false }
+        }
 
         do {
             // ---- 1. Fetch ------------------------------------------------
@@ -164,29 +279,38 @@ final class CloudKitSyncService {
             do {
                 serverRecord = try await publicDB.record(for: recordID)
             } catch let ckError as CKError where ckError.code == .unknownItem {
-                serverRecord = nil   // brand-new family code — first upload below
+                // 資料記錄不在：新代碼第一次上傳、或被刪掉了。能不能建新的見 mayCreateFamilyRecord。
+                guard await mayCreateFamilyRecord(code: code, mode: mode) else {
+                    syncError = String(localized: "暫時找不到家庭的雲端資料，已暫停上傳。建立家庭的裝置開啟點點任務後就會恢復。")
+                    return false
+                }
+                serverRecord = nil
             }
+            // WP1：每次成功讀到 family-<code> 都釘住建立者（還沒釘才寫）。
+            if let serverRecord { await pinCreator(of: serverRecord, code: code) }
 
             var attempt = 0
             while true {
                 // ---- 2. Decode + version gate ----------------------------
                 if let record = serverRecord {
                     guard let data = record["dataJSON"] as? Data else { throw SyncError.invalidData }
-                    let probe = try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data)
-                    if let probe, probe.version > FamilySnapshotData.currentVersion {
+                    if SnapshotVersionProbe.isFromNewerApp(data) {
                         // Written by a newer app — do NOT apply, do NOT upload
                         // (uploading would destroy data fields we can't parse).
                         syncBlockedNeedsUpgrade = true
-                        return
+                        return false
                     }
                     guard let remote = try? JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data) else {
                         // Unparseable/corrupt payload of a version we should
                         // understand: don't apply, and don't overwrite either —
                         // keep it for diagnosis rather than destroy evidence.
-                        syncError = String(localized: "雲端資料無法解析，已暫停同步（版本 \((try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data))?.version ?? -1)）")
-                        return
+                        syncError = String(localized: "雲端資料無法解析，已暫停同步（版本 \(SnapshotVersionProbe.version(of: data) ?? -1)）")
+                        return false
                     }
                     // ---- 3. Merge into local store (silent) --------------
+                    // WP2（稽核 snapshot A13）：fetch 期間家庭可能已經換了（離開、清除、刪除整個
+                    // 家庭會先清代碼）或被刪掉——不要把遠端資料合併進已經不在的 Family。
+                    guard Self.mayStillMerge(family: family, code: code) else { return false }
                     try SnapshotMergeService.mergeRemote(remote, into: family, context: context)
                 }
                 syncBlockedNeedsUpgrade = false
@@ -198,8 +322,9 @@ final class CloudKitSyncService {
 
                 // Race guard — deleteAllData clears familyCode before tearing
                 // down; a late in-flight sync must not resurrect the family.
-                guard UserDefaults.standard.string(forKey: "familyCode") == code else { return }
+                guard UserDefaults.standard.string(forKey: "familyCode") == code else { return false }
 
+                let isNewRecord = serverRecord == nil
                 let record = serverRecord ?? CKRecord(recordType: recordType, recordID: recordID)
                 record["familyCode"] = code as NSString
                 record["dataJSON"]   = jsonData as NSData
@@ -209,7 +334,13 @@ final class CloudKitSyncService {
                 do {
                     _ = try await publicDB.save(record)   // default policy: fails on stale change tag
                     lastSyncTime = Date()
-                    return
+                    if isNewRecord {
+                        // WP1：這台建立了 family-<code>（新家庭第一次上傳、或建立者修復）——
+                        // 釘住自己是建立者（還沒釘才寫）。
+                        let me = await currentUserRecordName()
+                        FamilyCreatorPin.pinIfAbsent(me, code: code)
+                    }
+                    return true
                 } catch let ckError as CKError where ckError.code == .serverRecordChanged {
                     // Someone uploaded between our fetch and save. Take their
                     // copy, merge again, save again — bounded retries.
@@ -218,6 +349,7 @@ final class CloudKitSyncService {
                         throw ckError
                     }
                     serverRecord = fresher
+                    await pinCreator(of: fresher, code: code)
                     continue
                 }
             }
@@ -227,29 +359,28 @@ final class CloudKitSyncService {
         } catch {
             syncError = String(localized: "同步失敗：\(error.localizedDescription)")
         }
-    }
-
-    /// Minimal decode used to detect snapshots from newer app versions
-    /// before attempting (and mis-attributing) a full decode failure.
-    private struct SnapshotVersionProbe: Codable {
-        let version: Int
+        return false
     }
 
     // MARK: - Fetch (join flow)
 
     /// Fetches and decodes the snapshot stored under `code`.
-    /// Throws `SyncError.familyDeleted` if a deletion tombstone is present,
-    /// `SyncError.needsUpgrade` if the record was written by a newer app,
-    /// and `CKError.unknownItem` if no record exists yet.
+    /// Throws `SyncError.familyDeleted` if a *verified* deletion tombstone is
+    /// present (1.16 R5: ignored legacy/unverified tombstones do not block a
+    /// join), `SyncError.needsUpgrade` if the record was written by a newer
+    /// app, and `CKError.unknownItem` if no record exists. Callers map errors
+    /// through `FamilyJoinFailure` (R6).
     func fetchSnapshot(code: String) async throws -> FamilySnapshotData {
-        if await isRemotelyDeleted(code: code) {
+        // 加入是使用者明確要求的雲端動作：不看「啟用 iCloud 同步」開關（加入後的同步才看）。
+        if await performRemoteDeletionCheck(code: code).status.isDeleted {
             throw SyncError.familyDeleted
         }
         let recordID = CKRecord.ID(recordName: "family-\(code)")
         let record   = try await publicDB.record(for: recordID)
+        // WP1：加入時釘住建立者（之後判斷刪除標記、刪除權限都以它為準）。
+        await pinCreator(of: record, code: code)
         guard let data = record["dataJSON"] as? Data else { throw SyncError.invalidData }
-        if let probe = try? JSONDecoder.snapshotDecoder.decode(SnapshotVersionProbe.self, from: data),
-           probe.version > FamilySnapshotData.currentVersion {
+        if SnapshotVersionProbe.isFromNewerApp(data) {
             throw SyncError.needsUpgrade
         }
         return try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data)
@@ -257,70 +388,367 @@ final class CloudKitSyncService {
 
     // MARK: - Delete (family-level tombstone record)
 
-    /// Account-deletion flow required by App Store Review Guideline 5.1.1(v).
+    /// 1.16 家庭刪除修正（R4／R7）：只有「刪除整個家庭」會走這裡，而且只給 creator
+    /// 與 unknown 角色（member 在 UI 上沒有入口，見 FamilyDeletionOptions）。
     ///
-    /// Strategy: upsert a **tombstone** record at a separate record id
-    /// (`family-<code>-tombstone`) and then remove the data record
-    /// (`family-<code>`). The tombstone is a sentinel that other devices
-    /// sharing the same family code notice on their next sync — they wipe
-    /// their local SwiftData and return to onboarding, matching the user
-    /// intent of "delete the whole family, everywhere".
+    /// 順序：
+    ///   0. 先讀 `family-<code>`（順便釘住建立者），確認這台登入的 Apple ID 就是**釘住的
+    ///      建立者**（WP1：FamilyCreatorPin，不是當下記錄的建立者、也不等 permissionFailure——
+    ///      公開庫 _icloud＝Write 時別的 Apple ID 也刪得掉資料記錄，權限錯誤不會出現）。
+    ///      不是 → `.notPermitted`、**什麼都不寫**；讀不到（離線）或分不出 → `.failed`、
+    ///      什麼都不寫。沒有釘住的建立者、資料記錄也不在 → 照常繼續（沒有家庭資料可保護）。
+    ///   1. upsert `family-<code>-tombstone`，dataJSON 帶 v2 標記
+    ///      `{"v":2,"issuer":…,"deviceId":…,"issuedAt":…}`（既有 BYTES 欄位，
+    ///      不改 Production schema）。
+    ///   2. 刪 `family-<code>` 資料記錄（unknownItem＝已經不在，算成功）。
+    ///   3. 第 2 步失敗 → **回滾**：先確認資料記錄還在（刪除請求其實成功、只是回應沒
+    ///      收到時，撤回標記會讓別台以為家庭還在、重建資料記錄），還在才刪掉第 1 步寫的
+    ///      標記。不能留下「標記在、資料也在」讓舊版裝置自己把自己清空（事故就是這樣）。
     ///
-    /// Using a separate record id avoids the race where a concurrent
-    /// upload from another device would otherwise overwrite the flag
-    /// back into a live snapshot.
+    /// 別的 Apple ID 已經建過一筆標記（例如 1.13 的成員寫的）：_icloud＝Write 時第 1 步
+    /// 改寫成功（lastModifiedUserRecordID 變成建立者 → 其他裝置判 deletedByCreator）；
+    /// _icloud＝Create 時拿到 permissionFailure，照樣做第 2 步——資料記錄不在＋不是建立者
+    /// 寫的標記＝其他裝置判 deletedUnverified，一樣顯示「這個家庭已被刪除」頁（不自動清）。
     ///
-    /// Returns `true` when both the tombstone upsert and the data-record
-    /// removal succeeded — the delete-all flow surfaces a retry alert on
-    /// `false` instead of silently swallowing a cloud failure (S2.1.3).
-    @discardableResult
-    func markRemoteAsDeleted(code: String) async -> Bool {
-        guard !code.isEmpty else { return true }
+    /// 不在這裡碰私有 zone 與旅行 zone：呼叫端只有在這一步成功後才繼續（R7）。
+    func markRemoteAsDeleted(code: String, issuer: FamilyDeletionMarker.Issuer) async -> RemoteFamilyDeleteResult {
+        guard !code.isEmpty else { return .deleted }
+        // 未登入 iCloud：不碰 CKContainer（init 會 trap）。什麼都沒寫。
+        guard Self.isICloudSignedIn else { return .failed(cloudUncertain: false) }
         isSyncing = true
         syncError = nil
         defer { isSyncing = false }
 
+        let dataID = CKRecord.ID(recordName: "family-\(code)")
+        let tombstoneID = CKRecord.ID(recordName: "family-\(code)-tombstone")
+
+        // ---- 0. 權限預檢（寫任何東西之前；WP1：以釘住的建立者為準）------------------
+        let familyRecordExists: Bool
+        switch await fetchFamilyRecord(code: code) {   // 讀得到就順便釘住建立者
+        case .found:
+            familyRecordExists = true
+        case .missing:
+            familyRecordExists = false
+        case .failed(let error):
+            syncError = String(localized: "刪除雲端資料失敗：\(error.localizedDescription)")
+            return .failed(cloudUncertain: false)
+        }
+        let me = await currentUserRecordName()
+        switch FamilyDeletionPolicy.cloudPermission(
+            pinnedCreator: FamilyCreatorPin.pinned(code: code),
+            currentUserName: me,
+            familyRecordExists: familyRecordExists
+        ) {
+        case .allowed:
+            break
+        case .notPermitted:
+            return .notPermitted
+        case .unverifiable:
+            syncError = String(localized: "無法確認這台的 iCloud 帳號是否建立了這個家庭")
+            return .failed(cloudUncertain: false)
+        }
+
+        // ---- 1. 標記 -------------------------------------------------------
+        var wroteTombstone = false
         do {
-            // 1. Upsert the tombstone sentinel. Only uses fields already in
-            //    the production FamilySync schema (familyCode, updatedAt,
-            //    deviceName) so no schema re-deploy is required.
-            let tombstoneID = CKRecord.ID(recordName: "family-\(code)-tombstone")
             let tombstone = CKRecord(recordType: recordType, recordID: tombstoneID)
             tombstone["familyCode"] = code as NSString
             tombstone["updatedAt"]  = Date() as NSDate
             tombstone["deviceName"] = deviceIdentifier as NSString
+            tombstone["dataJSON"]   = FamilyDeletionMarker(issuer: issuer, deviceId: deviceIdentifier).encoded() as NSData
             try await saveOverwriting(tombstone)
-
-            // 2. Remove the data record. Missing is fine (ignore unknownItem).
-            let dataID = CKRecord.ID(recordName: "family-\(code)")
-            do {
-                _ = try await publicDB.deleteRecord(withID: dataID)
-            } catch let ckError as CKError where ckError.code == .unknownItem {
-                // already gone
-            }
-
-            lastSyncTime = Date()
-            return true
+            wroteTombstone = true
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .permissionFailure {
+            // 另一個 Apple ID 建的標記已經在了（_icloud＝Create：改不動也刪不掉），照樣去刪資料記錄。
         } catch {
+            // 寫入的回應沒收到＝可能已經寫進去了。
             syncError = String(localized: "刪除雲端資料失敗：\(error.localizedDescription)")
-            return false
+            return .failed(cloudUncertain: true)
+        }
+
+        // ---- 2. 資料記錄 -----------------------------------------------------
+        do {
+            _ = try await publicDB.deleteRecord(withID: dataID)
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            // already gone
+        } catch {
+            let permissionDenied = (error as? CKError).map { Self.effectiveCode($0) == .permissionFailure } ?? false
+            switch await rollbackTombstone(tombstoneID, wroteTombstone: wroteTombstone, dataID: dataID) {
+            case .familyRecordGone:
+                // 刪除其實成功了（只是回應沒收到）。
+                lastSyncTime = Date()
+                return .deleted
+            case .rolledBack:
+                if permissionDenied { return .notPermitted }
+                syncError = String(localized: "刪除雲端資料失敗：\(error.localizedDescription)")
+                return .failed(cloudUncertain: false)
+            case .unverified:
+                syncError = String(localized: "刪除雲端資料失敗：\(error.localizedDescription)")
+                return .failed(cloudUncertain: true)
+            }
+        }
+
+        lastSyncTime = Date()
+        return .deleted
+    }
+
+    private enum TombstoneRollback { case rolledBack, familyRecordGone, unverified }
+
+    private func rollbackTombstone(_ tombstoneID: CKRecord.ID, wroteTombstone: Bool, dataID: CKRecord.ID) async -> TombstoneRollback {
+        do {
+            _ = try await publicDB.record(for: dataID)
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            return .familyRecordGone
+        } catch {
+            return .unverified
+        }
+        guard wroteTombstone else { return .rolledBack }
+        do {
+            _ = try await publicDB.deleteRecord(withID: tombstoneID)
+            return .rolledBack
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            return .rolledBack
+        } catch {
+            // 標記留著、資料記錄還在：1.16 裝置忽略它（RemoteDeletionStatus 只在資料記錄
+            // 不在時才採信）；進行中紀錄保留，設定頁會再請使用者重試或撤回。
+            print("[FamilyDelete] tombstone rollback failed: \(error)")
+            return .unverified
         }
     }
 
-    /// Returns `true` when a deletion tombstone exists for `code`. Devices
-    /// should treat this as "the family has been remotely deleted" and wipe
-    /// their local SwiftData. Network errors return `false` (fail-safe —
-    /// we'd rather keep stale local data than wipe on a flaky connection).
-    func isRemotelyDeleted(code: String) async -> Bool {
-        guard !code.isEmpty else { return false }
+    /// 1.16（R7）：撤回沒做完的「刪除整個家庭」。先看資料記錄：
+    /// * 還在 → 刪掉這台可能留下的標記（別的 Apple ID 建的刪不掉，那不是這次造成的，
+    ///   1.16 裝置本來就忽略它）→ `.restored`。
+    /// * 不在、但有釘住的建立者（＝這台）寫的標記 → 這次的刪除已生效，無法撤回 → `.alreadyDeleted`
+    ///   （第四輪審查：呼叫端讓使用者選保留或刪除這台的資料，不再自動清本機）。
+    /// * 不在、標記卻不是釘住的建立者寫的 → 別的裝置刪的 → `.deletedByOther`（呼叫端還原代碼後走建立者修復）。
+    /// * 不在、也沒有標記 → 從沒上傳過，沒有東西被刪 → `.restored`。
+    /// * 查不到（含拿不到這台的帳號）→ `.failed`。
+    func cancelWholeFamilyDeletion(code: String) async -> WholeFamilyDeletionCancelResult {
+        guard !code.isEmpty else { return .restored }
+        guard Self.isICloudSignedIn else { return .failed }
+        let dataID = CKRecord.ID(recordName: "family-\(code)")
         let tombstoneID = CKRecord.ID(recordName: "family-\(code)-tombstone")
         do {
-            _ = try await publicDB.record(for: tombstoneID)
-            return true
+            _ = try await publicDB.record(for: dataID)
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            do {
+                let tombstone = try await publicDB.record(for: tombstoneID)
+                guard let me = await currentUserRecordName() else { return .failed }
+                let writers = TombstoneLookup.writers(
+                    creator: tombstone.creatorUserRecordID?.recordName,
+                    lastModifier: tombstone.lastModifiedUserRecordID?.recordName,
+                    currentUserName: me
+                )
+                return WholeFamilyDeletionCancelResult.forMissingFamilyRecord(
+                    tombstoneWriters: writers,
+                    pinnedCreator: FamilyCreatorPin.pinned(code: code)
+                )
+            } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+                return .restored
+            } catch {
+                return .failed
+            }
         } catch {
-            // .unknownItem (no tombstone) or any network error — treat as "not deleted".
-            return false
+            return .failed
         }
+        do {
+            _ = try await publicDB.deleteRecord(withID: tombstoneID)
+        } catch let ckError as CKError where [CKError.Code.unknownItem, .permissionFailure].contains(Self.effectiveCode(ckError)) {
+            // 沒有標記，或不是這個 Apple ID 建的。
+        } catch {
+            return .failed
+        }
+        return .restored
+    }
+
+    /// 1.16（R5）：取代 1.13 的 `isRemotelyDeleted -> Bool`。只要狀態的呼叫點（同步閘門）用這個。
+    func remoteDeletionStatus(code: String) async -> RemoteDeletionStatus {
+        await remoteDeletionCheck(code: code).status
+    }
+
+    /// 冷啟動／回前景／同步閘門：先查標記；有標記才查資料記錄，交給
+    /// `RemoteDeletionStatus.classify` 決定（矩陣見 FamilyMembership.swift 與 spec §十四）。
+    /// 網路錯誤一律 `.checkFailed`（isDeleted＝false，沿用 fail-safe）。
+    /// WP1（審查 destructive A10）：使用者親手關掉「啟用 iCloud 同步」時完全不碰雲端；開關是 App
+    /// 為了清除這台而關的（第四輪審查），家庭同步照常，刪除檢查也照常。
+    func remoteDeletionCheck(code: String) async -> RemoteDeletionCheck {
+        guard FamilySyncGate.publicSyncConsented() else { return .notChecked }
+        return await performRemoteDeletionCheck(code: code)
+    }
+
+    /// 加入家庭（使用者明確要求）也走這裡，所以本身不看同步開關。
+    private func performRemoteDeletionCheck(code: String) async -> RemoteDeletionCheck {
+        // 未登入 iCloud：cold start / 回前景都會經過這裡，守門避免
+        // 「加入家庭後登出 iCloud」的裝置一開 app 就 trap。沒查＝notChecked（fail-safe）。
+        guard Self.isICloudSignedIn else { return .notChecked }
+        guard !code.isEmpty else { return .notDeleted }
+
+        let tombstone: CKRecord
+        do {
+            tombstone = try await publicDB.record(for: CKRecord.ID(recordName: "family-\(code)-tombstone"))
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            return .notDeleted
+        } catch {
+            return RemoteDeletionCheck(status: .checkFailed, currentUserIsPinnedCreator: false)
+        }
+
+        let familyRecord: FamilyRecordLookup
+        switch await fetchFamilyRecord(code: code) {   // 讀得到就順便釘住建立者
+        case .found: familyRecord = .found
+        case .missing: familyRecord = .missing
+        case .failed: familyRecord = .failed
+        }
+
+        // 標記的身分只看伺服器填的欄位（誰建立、誰最後改寫），客戶端偽造不了。
+        let me = await currentUserRecordName()
+        let writers = TombstoneLookup.writers(
+            creator: tombstone.creatorUserRecordID?.recordName,
+            lastModifier: tombstone.lastModifiedUserRecordID?.recordName,
+            currentUserName: me
+        )
+        // 第四輪審查：拿不到這台的帳號時當成沒查到（evaluate），不會誤存「已被刪除」頁。
+        let check = RemoteDeletionCheck.evaluate(
+            tombstone: .found(marker: FamilyDeletionMarker.decode(tombstone["dataJSON"] as? Data), writers: writers),
+            familyRecord: familyRecord,
+            pinnedCreator: FamilyCreatorPin.pinned(code: code),
+            currentUserName: me
+        )
+        if check.status == .ignoredNotByCreator || check.status == .creatorDeletionPending {
+            print("[FamilyDelete] tombstone for \(code) ignored: \(check.status)")
+        }
+        return check
+    }
+
+    /// 資料記錄不在時，這台能不能建新的 `family-<code>`（WP1，審查 snapshot A8）：
+    /// * 建立者修復（呼叫端已驗證這台的 Apple ID＝釘住的建立者）→ 可以。
+    /// * 釘住的建立者是別的 Apple ID → 不行：建新記錄會讓家庭改掛在這台的 Apple ID 名下。
+    /// * 其他（新代碼第一次上傳、舊版升上來還沒釘）→ **重新**查一次標記，沒有標記才建。
+    ///   建立者刪除時先寫標記再刪資料記錄，所以在「資料記錄不在」之後再查一定看得到標記，
+    ///   不會在建立者刪除的空檔以這台的 Apple ID 讓家庭復活。
+    private func mayCreateFamilyRecord(code: String, mode: SyncMode) async -> Bool {
+        if mode == .creatorRestore { return true }
+        if let pinned = FamilyCreatorPin.pinned(code: code) {
+            guard let me = await currentUserRecordName(), me == pinned else { return false }
+        }
+        return await performRemoteDeletionCheck(code: code).status == .none
+    }
+
+    /// WP1 item 3：這台的 Apple ID＝釘住的建立者，遇到不是建立者寫的刪除標記（例如 1.13 的
+    /// 成員按了「刪除所有家庭資料」）。
+    ///   1. 重新讀標記：已經不在 → 略過；是建立者寫的 → `.deletedByCreator`（照一般已刪除處理）。
+    ///   2. 資料記錄不在 → **先**用這台的資料重建（建立者修復，不受標記閘門限制；建新記錄只要 Create）。
+    ///   3. 再刪掉標記：_icloud＝Write 成功；Create 時只有寫它的帳號刪得掉 → permissionFailure，
+    ///      只在這台忽略（1.16 裝置本來就忽略非建立者的標記，資料記錄在就照常同步）。
+    /// 第四輪審查（資料安全 nit）：以前先刪標記、再重建，中間有一兩秒「沒標記、也沒記錄」——1.13／1.16.0 (1)
+    /// 的同步遇到 unknownItem 會直接建新記錄、還沒釘住建立者的新版成員重查標記也會放行，記錄就改掛在
+    /// 那台的 Apple ID 名下（之後權限退回 Create，建立者反而寫不回、也刪不掉）。先重建就沒有這個空檔：
+    /// 重建期間其他裝置看到的是「標記在、記錄不在」（照舊不建），重建後是「標記在、記錄在」（新版忽略標記）。
+    /// 任何網路錯誤 → `.failed`：什麼都不清，下次回前景再試。
+    func repairForeignDeletion(code: String, family: Family, profiles: [UserProfile], context: ModelContext) async -> ForeignDeletionRepair {
+        guard FamilySyncGate.allows(code: code), Self.isICloudSignedIn else { return .failed }
+        guard let pinned = FamilyCreatorPin.pinned(code: code),
+              let me = await currentUserRecordName(), me == pinned else { return .notCreator }
+
+        let tombstoneID = CKRecord.ID(recordName: "family-\(code)-tombstone")
+        var tombstonePresent = false
+        do {
+            let tombstone = try await publicDB.record(for: tombstoneID)
+            let writers = TombstoneLookup.writers(
+                creator: tombstone.creatorUserRecordID?.recordName,
+                lastModifier: tombstone.lastModifiedUserRecordID?.recordName,
+                currentUserName: me
+            )
+            if writers.contains(pinned) { return .deletedByCreator }
+            tombstonePresent = true
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            // 標記已經不在
+        } catch {
+            print("[FamilyDelete] foreign tombstone repair failed: \(error)")
+            return .failed
+        }
+
+        var familyRestored = false
+        switch await fetchFamilyRecord(code: code) {
+        case .found:
+            break
+        case .failed:
+            return .failed
+        case .missing:
+            while syncInFlight, let running = syncTask {
+                _ = await running.value
+            }
+            let task = startSyncTask(family: family, profiles: profiles, context: context, code: code, mode: .creatorRestore)
+            guard await task.value else { return .failed }
+            familyRestored = true
+        }
+
+        guard tombstonePresent else { return .removed(familyRestored: familyRestored) }
+        do {
+            _ = try await publicDB.deleteRecord(withID: tombstoneID)
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            // 同時被別台刪掉了
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .permissionFailure {
+            return .keptAndIgnored(familyRestored: familyRestored)
+        } catch {
+            // 記錄已經重建（或本來就在），新版裝置照常同步；標記下次回前景再刪。
+            print("[FamilyDelete] foreign tombstone delete failed: \(error)")
+            return familyRestored ? .keptAndIgnored(familyRestored: true) : .failed
+        }
+        return .removed(familyRestored: familyRestored)
+    }
+
+    /// 1.16（R1／R3）：這台裝置的 iCloud 帳號是不是這個家庭的建立者。WP1：比對**釘住的
+    /// 建立者**（還沒釘就先讀一次 `family-<code>` 釘住）。拿不到 → `.unknown`。只用在說明
+    /// 文案與角色推定。
+    func creatorRelation(code: String) async -> AppleIDRelation {
+        guard Self.isICloudSignedIn, !code.isEmpty else { return .unknown }
+        if FamilyCreatorPin.pinned(code: code) == nil {
+            _ = await fetchFamilyRecord(code: code)
+        }
+        let me = await currentUserRecordName()
+        return AppleIDRelation.classify(pinnedCreator: FamilyCreatorPin.pinned(code: code), currentUserName: me)
+    }
+
+    private enum FamilyRecordFetch {
+        case found(CKRecord)
+        case missing
+        case failed(Error)
+    }
+
+    /// 讀 `family-<code>`；讀得到就釘住建立者（還沒釘才寫）。
+    private func fetchFamilyRecord(code: String) async -> FamilyRecordFetch {
+        do {
+            let record = try await publicDB.record(for: CKRecord.ID(recordName: "family-\(code)"))
+            await pinCreator(of: record, code: code)
+            return .found(record)
+        } catch let ckError as CKError where Self.effectiveCode(ckError) == .unknownItem {
+            return .missing
+        } catch {
+            return .failed(error)
+        }
+    }
+
+    /// WP1：把記錄的建立者釘成這個代碼的建立者（`__defaultOwner__` 換成這台帳號的實名）。
+    private func pinCreator(of record: CKRecord, code: String) async {
+        guard FamilyCreatorPin.pinned(code: code) == nil else { return }
+        let raw = record.creatorUserRecordID?.recordName
+        let me = raw == CKCurrentUserDefaultName ? await currentUserRecordName() : nil
+        FamilyCreatorPin.pinIfAbsent(AppleIDRelation.resolvedName(raw, currentUserName: me), code: code)
+    }
+
+    private func currentUserRecordName() async -> String? {
+        guard Self.isICloudSignedIn else { return nil }
+        return try? await container.userRecordID().recordName
+    }
+
+    /// 單筆操作的錯誤有時包在 partialFailure 裡。
+    private static func effectiveCode(_ error: CKError) -> CKError.Code {
+        if error.code == .partialFailure,
+           let inner = error.partialErrorsByItemID?.values.first as? CKError {
+            return inner.code
+        }
+        return error.code
     }
 
     // MARK: - Private Zone Wipe (deleteAllData)
@@ -328,13 +756,17 @@ final class CloudKitSyncService {
     /// Removes the SwiftData/NSPersistentCloudKitContainer private zone so
     /// that cross-device image data, PIN hashes, and other personal info
     /// mirrored to CloudKit are actually deleted — not just removed locally.
-    /// Must run AFTER `markRemoteAsDeleted` so the public tombstone is in place.
+    /// Must run AFTER `markRemoteAsDeleted` succeeded so the public tombstone
+    /// is in place (1.16 R7: the delete-whole-family flow stops before this
+    /// when the public deletion fails). Never used by "leave / clear only this
+    /// device" — that zone is shared by every device on this Apple ID.
     ///
     /// Called unconditionally by the delete-all flow (even when no family
     /// code was ever shared) — `zoneNotFound` counts as success. Returns
     /// `false` on real failures so the UI can offer retry (S2.1.3).
     @discardableResult
     func wipePrivateZone() async -> Bool {
+        guard Self.isICloudSignedIn else { return false }
         let privateDB = CKContainer(identifier: "iCloud.com.austinweng.KidHabitTracker")
             .privateCloudDatabase
         let zoneID = CKRecordZone.ID(zoneName: "com.apple.coredata.cloudkit.zone")
@@ -366,11 +798,26 @@ final class CloudKitSyncService {
         }
     }
 
-    enum SyncError: Error {
-        case invalidData
-        case familyDeleted
-        case needsUpgrade
-    }
+    /// Kept as a nested name for existing call sites; the type itself is
+    /// file-scope so nonisolated code (FamilyJoinFailure) can match on it.
+    typealias SyncError = FamilySyncError
+}
+
+enum FamilySyncError: Error, Sendable {
+    case invalidData
+    case familyDeleted
+    case needsUpgrade
+}
+
+/// `markRemoteAsDeleted` 的結果（1.16 R4）。
+enum RemoteFamilyDeleteResult: Equatable, Sendable {
+    /// 標記在、資料記錄已刪。
+    case deleted
+    /// 這個 Apple ID 不是資料記錄的建立者：什麼都沒留下（預檢就擋下，或自己寫的標記已撤回）。
+    case notPermitted
+    /// 網路／CloudKit 錯誤。`cloudUncertain` false＝確定雲端沒有變動（沒寫東西，或標記
+    /// 已確認撤回）；true＝可能留下了標記（寫入或撤回的回應沒收到），要重試或撤回才確定。
+    case failed(cloudUncertain: Bool)
 }
 
 // MARK: - Keychain helper (device-scoped strings)

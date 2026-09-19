@@ -30,7 +30,7 @@ struct PointsService {
         guard instance.pointsAwarded == 0 else { return }
 
         let basePoints = instance.maxPoints
-        let streak = child.streakRecord?.currentStreak ?? 0
+        let streak = child.streakRecord?.effectiveStreak ?? 0
         let bonus = streakBonus(for: streak)
 
         let total: Int
@@ -220,28 +220,72 @@ struct PointsService {
         return max(0, family.dailyPenaltyCap - todaysPenaltyTotal(for: family))
     }
 
-    /// Update streak after all daily tasks are approved.
-    static func updateStreak(for child: UserProfile) {
+    /// Advance the streak from the task data (1.13 rewrite).
+    ///
+    /// The streak counts consecutive *scheduled* days — days the child had
+    /// tasks (see TaskSchedulerService's scheduled-day note) — on which every
+    /// task was closed (approved / partial).
+    /// - Completion is credited to the task's own day, so yesterday's
+    ///   submission approved this morning still counts for yesterday.
+    /// - Days with nothing scheduled (weekends on a 平日 schedule) are
+    ///   neutral: they neither break nor extend the run.
+    /// - Today, while still open, is "in progress" and never breaks the run.
+    ///
+    /// Safe to call at any time and idempotent: it credits every complete
+    /// scheduled day after `lastCompletedDate`, then re-derives the run
+    /// length backwards from the data so an out-of-order approval (today
+    /// approved before yesterday's late submission) repairs itself.
+    /// `today` is injectable for tests.
+    static func updateStreak(for child: UserProfile, today: Date = Date().startOfDay) {
         guard let streak = child.streakRecord else { return }
-        let today = Date().startOfDay
+        let today = today.startOfDay
+        let previousLast = streak.lastCompletedDate?.startOfDay
 
-        if let lastDate = streak.lastCompletedDate {
-            let daysDiff = today.daysFrom(lastDate)
-            if daysDiff == 1 {
-                // Consecutive day
-                streak.currentStreak += 1
-            } else if daysDiff > 1 {
-                // Streak broken
-                streak.currentStreak = 1
+        // 1. Forward catch-up: credit every complete scheduled day after the
+        //    last credited one; a missed past day resets the run.
+        var current = streak.currentStreak
+        var last = previousLast
+        var broken = false
+        for entry in TaskSchedulerService.scheduledDays(for: child, after: previousLast, through: today, today: today) {
+            if entry.isComplete {
+                current = (last == nil || broken) ? 1 : current + 1
+                last = entry.day
+                broken = false
+            } else if !entry.day.isSameDay(as: today) {
+                broken = true
             }
-            // daysDiff == 0: same day, no change
-        } else {
-            // First completion ever
-            streak.currentStreak = 1
         }
+        guard let credited = last else { return }   // never completed a day yet
 
-        streak.lastCompletedDate = today
-        streak.longestStreak = max(streak.longestStreak, streak.currentStreak)
+        // 2. Backward re-derivation: the run ending at `credited`, read
+        //    straight from the data (a lower bound when history is longer
+        //    than the lookback). The stored value never falls below it.
+        current = max(current, derivedRun(for: child, endingAt: credited, today: today))
+
+        guard credited != previousLast || current != streak.currentStreak else { return }
+        streak.currentStreak = current
+        streak.lastCompletedDate = credited
+        streak.longestStreak = max(streak.longestStreak, current)
         streak.updatedAt = Date()
+    }
+
+    /// Length of the run of consecutive complete scheduled days ending at
+    /// `end`, looking back at most `lookbackDays`. Stops at the first
+    /// incomplete scheduled day (unscheduled days are skipped).
+    static func derivedRun(
+        for child: UserProfile,
+        endingAt end: Date,
+        today: Date = Date().startOfDay,
+        lookbackDays: Int = 60
+    ) -> Int {
+        let end = end.startOfDay
+        let start = Calendar.current.date(byAdding: .day, value: -lookbackDays, to: end) ?? end
+        let days = TaskSchedulerService.scheduledDays(for: child, after: start, through: end, today: today)
+        var run = 0
+        for entry in days.reversed() {
+            guard entry.isComplete else { break }
+            run += 1
+        }
+        return run
     }
 }

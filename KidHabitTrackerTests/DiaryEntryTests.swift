@@ -16,8 +16,9 @@ final class DiaryEntryTests: XCTestCase {
             RewardRedemption.self, StreakRecord.self, Achievement.self,
             LevelDefinition.self, GrowthRecord.self, PenaltyRecord.self,
             DiaryEntry.self,
+            TravelTrip.self, TravelPlace.self, TravelPhoto.self,
         ])
-        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         return try ModelContainer(for: schema, configurations: [config])
     }
 

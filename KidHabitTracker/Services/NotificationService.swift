@@ -156,6 +156,13 @@ struct NotificationService {
         UNUserNotificationCenter.current().add(request)
     }
 
+    /// 1.14：前景顯示策略——所有本地通知都以橫幅＋通知中心＋聲音呈現（app 在
+    /// 前景時系統預設不顯示）。抽成純函式供測試；identifier 目前不影響結果，
+    /// 保留參數給未來分流。
+    static func foregroundPresentationOptions(for identifier: String) -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
     static func cancelAllNotifications() {
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         // The daily reminder is gone too — record that so the restore path

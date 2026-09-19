@@ -5,15 +5,17 @@ import SwiftData
 final class CloudKitSharingService {
     static let shared = CloudKitSharingService()
 
-    private let ckContainer: CKContainer
+    /// Lazy＋前置守門（1.12.1）：未登入 iCloud 的裝置上 CKContainer(identifier:)
+    /// 可能在 init 直接 trap-assert，所以永遠先過 isICloudSignedIn 再碰它。
+    private lazy var ckContainer: CKContainer =
+        CKContainer(identifier: KidHabitTrackerApp.iCloudContainerID)
 
-    private init() {
-        ckContainer = CKContainer(identifier: KidHabitTrackerApp.iCloudContainerID)
-    }
+    private init() {}
 
     // MARK: - Check iCloud Status
 
     func checkAccountStatus() async -> Bool {
+        guard CloudKitSyncService.isICloudSignedIn else { return false }
         do {
             let status = try await ckContainer.accountStatus()
             return status == .available
@@ -32,6 +34,16 @@ final class CloudKitSharingService {
     }
 
     func fetchSyncDiagnostics() async -> SyncDiagnostics {
+        // 0. 未登入 iCloud：不碰 CKContainer（init 會 trap），直接回報狀態。
+        guard CloudKitSyncService.isICloudSignedIn else {
+            return SyncDiagnostics(
+                accountStatusText: String(localized: "未登入"),
+                isAccountAvailable: false,
+                zoneExists: false,
+                summary: String(localized: "尚未登入 iCloud，資料僅保存在本機"),
+                hint: String(localized: "請到「設定」最上方登入 Apple 帳號並啟用 iCloud，即可跨裝置同步。")
+            )
+        }
         // 1. Account status
         let accountStatusText: String
         let isAvailable: Bool
@@ -109,5 +121,19 @@ final class CloudKitSharingService {
         case .temporarilyUnavailable: return String(localized: "暫時無法使用")
         @unknown default: return String(localized: "未知 (\(status.rawValue))")
         }
+    }
+
+    // MARK: - Local-store diagnostics text (1.13 #2)
+
+    /// ModelContainer 工廠寫入「本機儲存」診斷字串用。以工廠「實際要求」的模式
+    /// 為準，不再對 String(describing: cloudKitMode) 做子字串比對——.none 的
+    /// 描述是「CloudKitDatabase(_automatic: false, _none: true, …)」，也含
+    /// "automatic"，舊法把 .none（模擬器、關閉 iCloud 同步的實機）永遠報成
+    /// 「CloudKit 已啟用 (.automatic)」，排查同步問題時會誤導。
+    nonisolated static func cloudKitStatusText(isAutomatic: Bool, skippedReason: String?) -> String {
+        if isAutomatic {
+            return String(localized: "CloudKit 已啟用 (.automatic)")
+        }
+        return String(localized: "CloudKit 未啟用: \(skippedReason ?? String(localized: "未知原因"))")
     }
 }

@@ -10,6 +10,25 @@ struct AchievementService {
         let earnedIds = Set((child.achievements ?? []).map { $0.badgeId })
         let allInstances = (child.assignments ?? []).flatMap { $0.instances ?? [] }
         let approvedInstances = allInstances.filter { $0.status == .approved }
+        let today = Date().startOfDay
+
+        // early_bird (1.13 — the badge had no award logic at all): 5
+        // consecutive scheduled days, each with a task submitted before
+        // 08:00 that was later approved. Scheduled-day semantics match the
+        // streak: days with nothing scheduled are skipped, a scheduled day
+        // without an early approved submission breaks the run.
+        if !earnedIds.contains("early_bird") {
+            let earlyDays = Set(approvedInstances.compactMap { instance -> Date? in
+                guard let submitted = instance.submittedAt, isBeforeEight(submitted) else { return nil }
+                return instance.date.startOfDay
+            })
+            let scheduled = TaskSchedulerService
+                .scheduledDays(for: child, after: nil, through: today)
+                .map(\.day)
+            if longestRun(over: scheduled, today: today, qualifies: { earlyDays.contains($0) }) >= 5 {
+                awardBadge("early_bird", to: child, in: context)
+            }
+        }
 
         // streak_3: 3-day streak
         if !earnedIds.contains("streak_3"),
@@ -64,12 +83,19 @@ struct AchievementService {
             }
         }
 
-        // clean_star: 14 days of hygiene tasks
+        // clean_star: 14 consecutive hygiene days (1.13 — the description
+        // has always said 連續 14 天, but the check counted 14 hygiene
+        // approvals in total). The sequence is the days a hygiene task was
+        // scheduled (instance present, or a live hygiene assignment's rule
+        // fires — same scheduled-day rule as the streak); a scheduled day
+        // whose hygiene tasks weren't all closed breaks the run, days with
+        // no hygiene task are skipped.
         if !earnedIds.contains("clean_star") {
-            let hygieneCount = approvedInstances.filter {
-                $0.assignment?.template?.category == .hygiene
-            }.count
-            if hygieneCount >= 14 {
+            let hygieneDays = TaskSchedulerService
+                .scheduledDays(for: child, after: nil, through: today, category: .hygiene)
+            let completeDays = Set(hygieneDays.filter(\.isComplete).map(\.day))
+            let run = longestRun(over: hygieneDays.map(\.day), today: today) { completeDays.contains($0) }
+            if run >= 14 {
                 awardBadge("clean_star", to: child, in: context)
             }
         }
@@ -97,5 +123,27 @@ struct AchievementService {
     private static func awardBadge(_ badgeId: String, to child: UserProfile, in context: ModelContext) {
         let achievement = Achievement(child: child, badgeId: badgeId)
         context.insert(achievement)
+    }
+
+    /// Longest run of consecutive entries in `days` (ascending) that satisfy
+    /// `qualifies`. A non-qualifying day breaks the run — except today,
+    /// which is still open and is simply not counted yet.
+    static func longestRun(over days: [Date], today: Date, qualifies: (Date) -> Bool) -> Int {
+        var best = 0
+        var run = 0
+        for day in days {
+            if qualifies(day) {
+                run += 1
+                best = max(best, run)
+            } else if !day.isSameDay(as: today) {
+                run = 0
+            }
+        }
+        return best
+    }
+
+    /// "早上 8 點前" in the device's local time.
+    static func isBeforeEight(_ date: Date) -> Bool {
+        Calendar.current.component(.hour, from: date) < 8
     }
 }

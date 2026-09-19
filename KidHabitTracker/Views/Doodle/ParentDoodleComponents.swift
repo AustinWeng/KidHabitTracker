@@ -124,6 +124,10 @@ struct DoodleToolbarTextButton: View {
             Button(action: action) {
                 Text(text)
                     .font(.doodleHandwrite(16))
+                    // 1.12.2：iOS 26 工具列的緊湊槽位會把「取消」壓成「取」——
+                    // 單行＋不可壓縮寬度。
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(theme.ink.opacity(isEnabled ? 1 : 0.4))
                     .padding(.horizontal, 13)
                     .padding(.vertical, 5)

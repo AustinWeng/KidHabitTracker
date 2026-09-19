@@ -27,7 +27,11 @@ final class SnapshotMergeTests: XCTestCase {
         penalties: [FamilySnapshotData.PenaltySnap]? = nil,
         penaltyCapEnabled: Bool? = nil,
         penaltyCap: Int? = nil,
-        penaltySettingsUpdatedAt: Date? = nil
+        penaltySettingsUpdatedAt: Date? = nil,
+        travelShareURL: String? = nil,
+        travelShareUpdatedAt: Date? = nil,
+        travelShareGeneration: Int? = nil,
+        travelOwnerRecordName: String? = nil
     ) -> FamilySnapshotData {
         FamilySnapshotData(
             version: 4, exportedAt: Date(), familyName: "測試家庭",
@@ -37,7 +41,19 @@ final class SnapshotMergeTests: XCTestCase {
             penalties: penalties,
             penaltyCapEnabled: penaltyCapEnabled,
             penaltyCap: penaltyCap,
-            penaltySettingsUpdatedAt: penaltySettingsUpdatedAt
+            penaltySettingsUpdatedAt: penaltySettingsUpdatedAt,
+            travelShareURL: travelShareURL,
+            travelShareUpdatedAt: travelShareUpdatedAt,
+            travelShareGeneration: travelShareGeneration,
+            travelOwnerRecordName: travelOwnerRecordName
+        )
+    }
+
+    /// 1.16 旅行共享欄位四件組的快照（其他欄位全空）。
+    private func shareSnap(url: String?, at: Date?, gen: Int?, owner: String?) -> FamilySnapshotData {
+        makeSnap(
+            travelShareURL: url, travelShareUpdatedAt: at,
+            travelShareGeneration: gen, travelOwnerRecordName: owner
         )
     }
 
@@ -606,5 +622,208 @@ final class SnapshotMergeTests: XCTestCase {
         XCTAssertEqual(winner?.isMakeup, true)
         XCTAssertEqual(winner?.makeupPointValue, 2)
         XCTAssertEqual(winner?.childId, cid)
+    }
+
+    // MARK: 15. 旅行回憶家庭共享欄位（1.16 PR1）：owner 選舉／接手仲裁
+
+    func testTravelShareSameGenerationLoserDoesNotOverwriteWinner() {
+        // 兩台裝置同時首開、各自建了 share（同 generation 1）。本機較晚建好 →
+        // 本機落選：merged 整組採遠端（URL／owner／時間戳），且不推回。
+        let local = shareSnap(url: "https://www.icloud.com/share/LOCAL", at: t1, gen: 1, owner: "_local")
+        let remote = shareSnap(url: "https://www.icloud.com/share/REMOTE", at: t0, gen: 1, owner: "_remote")
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+        XCTAssertEqual(res.merged.travelShareURL, "https://www.icloud.com/share/REMOTE")
+        XCTAssertEqual(res.merged.travelOwnerRecordName, "_remote")
+        XCTAssertEqual(res.merged.travelShareGeneration, 1)
+        XCTAssertEqual(res.merged.travelShareUpdatedAt, t0)
+        XCTAssertFalse(res.hasLocalOnlyContent)
+
+        // 落選者的 URL 不會混進 merged（整組取同一側）
+        XCTAssertNotEqual(res.merged.travelShareURL, local.travelShareURL)
+        XCTAssertNotEqual(res.merged.travelOwnerRecordName, local.travelOwnerRecordName)
+    }
+
+    func testTravelShareRemoteNilNeverClearsLocal() throws {
+        // 1.15 裝置上傳的快照根本沒有這幾個 key（解碼成 nil）→ 本機值保留並推回。
+        let v4JSON = """
+        {"version":4,"exportedAt":"2026-09-01T00:00:00Z","familyName":"舊家庭",
+         "levelDefinitions":[],"taskTemplates":[],"rewards":[],"children":[]}
+        """.data(using: .utf8)!
+        let legacy = try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: v4JSON)
+        XCTAssertNil(legacy.travelShareURL)
+        XCTAssertNil(legacy.travelShareGeneration)
+
+        let local = shareSnap(url: "https://www.icloud.com/share/OWNER", at: t0, gen: 1, owner: "_owner")
+        let res = SnapshotMergeService.merge(local: local, remote: legacy)
+        XCTAssertEqual(res.merged.travelShareURL, "https://www.icloud.com/share/OWNER")
+        XCTAssertEqual(res.merged.travelShareUpdatedAt, t0)
+        XCTAssertEqual(res.merged.travelShareGeneration, 1)
+        XCTAssertEqual(res.merged.travelOwnerRecordName, "_owner")
+        XCTAssertTrue(res.hasLocalOnlyContent)
+
+        // 反向：本機沒有、遠端有 → 直接採用遠端、不推回
+        let res2 = SnapshotMergeService.merge(local: legacy, remote: local)
+        XCTAssertEqual(res2.merged.travelShareURL, "https://www.icloud.com/share/OWNER")
+        XCTAssertEqual(res2.merged.travelOwnerRecordName, "_owner")
+        XCTAssertFalse(res2.hasLocalOnlyContent)
+
+        // 兩邊都沒有 → 全 nil、不推回
+        let res3 = SnapshotMergeService.merge(local: makeSnap(), remote: legacy)
+        XCTAssertNil(res3.merged.travelShareURL)
+        XCTAssertNil(res3.merged.travelShareUpdatedAt)
+        XCTAssertNil(res3.merged.travelShareGeneration)
+        XCTAssertNil(res3.merged.travelOwnerRecordName)
+        XCTAssertFalse(res3.hasLocalOnlyContent)
+
+        // 匯出時新 key 真的會寫出（1.16 裝置之間才傳得到）
+        let data = try JSONEncoder.snapshotEncoder.encode(res.merged)
+        let json = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(json.contains("\"travelShareURL\""))
+        XCTAssertTrue(json.contains("\"travelShareGeneration\""))
+    }
+
+    func testTravelShareHigherGenerationTakesOverEvenWhenNewer() {
+        // owner 消失後 participant 接手：generation 2 雖然時間較晚，仍贏過 generation 1。
+        let old = shareSnap(url: "https://www.icloud.com/share/OLD", at: t0, gen: 1, owner: "_old")
+        let takeover = shareSnap(url: "https://www.icloud.com/share/NEW", at: t2, gen: 2, owner: "_new")
+        let res = SnapshotMergeService.merge(local: old, remote: takeover)
+        XCTAssertEqual(res.merged.travelShareURL, "https://www.icloud.com/share/NEW")
+        XCTAssertEqual(res.merged.travelShareGeneration, 2)
+        XCTAssertEqual(res.merged.travelOwnerRecordName, "_new")
+        XCTAssertEqual(res.merged.travelShareUpdatedAt, t2)
+        XCTAssertFalse(res.hasLocalOnlyContent)
+
+        // 反過來：本機是接手者 → 本機贏並推回（遠端還拿著舊世代）
+        let res2 = SnapshotMergeService.merge(local: takeover, remote: old)
+        XCTAssertEqual(res2.merged.travelShareURL, "https://www.icloud.com/share/NEW")
+        XCTAssertEqual(res2.merged.travelShareGeneration, 2)
+        XCTAssertTrue(res2.hasLocalOnlyContent)
+
+        // generation nil（只有 URL 的舊列）輸給任何有世代的值——即使 nil 那側較早
+        let legacy = shareSnap(url: "https://www.icloud.com/share/LEGACY", at: t0, gen: nil, owner: nil)
+        let res3 = SnapshotMergeService.merge(local: legacy, remote: old)
+        XCTAssertEqual(res3.merged.travelShareURL, "https://www.icloud.com/share/OLD")
+        XCTAssertEqual(res3.merged.travelShareGeneration, 1)
+        XCTAssertFalse(res3.hasLocalOnlyContent)
+    }
+
+    /// 1.16 決策 (b)：檔案匯入在 merge 前剝掉四個 travelShare 欄位——匯出檔帶著別人家
+    /// 的 URL／較高的 generation 也不能改變本機 Family 的共享狀態。
+    func testFileImportStrippedSnapshotNeverTouchesLocalTravelShareClaim() throws {
+        let foreign = shareSnap(url: "https://www.icloud.com/share/STRANGER", at: t0, gen: 9, owner: "_stranger")
+        let stripped = foreign.strippingTravelShare()
+        XCTAssertNil(stripped.travelShareURL)
+        XCTAssertNil(stripped.travelShareUpdatedAt)
+        XCTAssertNil(stripped.travelShareGeneration)
+        XCTAssertNil(stripped.travelOwnerRecordName)
+        XCTAssertEqual(stripped.familyName, foreign.familyName, "其他欄位原樣保留")
+
+        // 本機還沒建過共享：匯入後仍然全 nil（不會去 accept 陌生人的 share）
+        let res = SnapshotMergeService.merge(local: makeSnap(), remote: stripped)
+        XCTAssertNil(res.merged.travelShareURL)
+        XCTAssertNil(res.merged.travelShareGeneration)
+        XCTAssertNil(res.merged.travelOwnerRecordName)
+
+        // 本機已是 owner（generation 1）：匯入 generation 9 的檔也搶不走
+        let mine = shareSnap(url: "https://www.icloud.com/share/MINE", at: t1, gen: 1, owner: "_me")
+        let res2 = SnapshotMergeService.merge(local: mine, remote: stripped)
+        XCTAssertEqual(res2.merged.travelShareURL, "https://www.icloud.com/share/MINE")
+        XCTAssertEqual(res2.merged.travelShareGeneration, 1)
+        XCTAssertEqual(res2.merged.travelOwnerRecordName, "_me")
+        XCTAssertEqual(res2.merged.travelShareUpdatedAt, t1)
+
+        // 對照：沒剝的話（加入代碼路徑）generation 9 會贏——證明剝欄位是必要的
+        let res3 = SnapshotMergeService.merge(local: mine, remote: foreign)
+        XCTAssertEqual(res3.merged.travelShareURL, "https://www.icloud.com/share/STRANGER")
+
+        // 剝過的快照經 JSON 往返仍不帶這四個 key
+        let data = try JSONEncoder.snapshotEncoder.encode(stripped)
+        let json = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertFalse(json.contains("\"travelShareURL\""))
+        XCTAssertFalse(json.contains("\"travelOwnerRecordName\""))
+    }
+
+    func testTravelShareSameGenerationEarlierUpdatedAtWins() {
+        // 同 generation：較早建好的贏。本機較早 → 本機贏並推回；遠端較早 → 遠端贏。
+        let early = shareSnap(url: "https://www.icloud.com/share/EARLY", at: t0, gen: 1, owner: "_early")
+        let late = shareSnap(url: "https://www.icloud.com/share/LATE", at: t1, gen: 1, owner: "_late")
+        let res = SnapshotMergeService.merge(local: early, remote: late)
+        XCTAssertEqual(res.merged.travelShareURL, "https://www.icloud.com/share/EARLY")
+        XCTAssertEqual(res.merged.travelOwnerRecordName, "_early")
+        XCTAssertTrue(res.hasLocalOnlyContent)
+
+        let res2 = SnapshotMergeService.merge(local: late, remote: early)
+        XCTAssertEqual(res2.merged.travelShareURL, "https://www.icloud.com/share/EARLY")
+        XCTAssertEqual(res2.merged.travelOwnerRecordName, "_early")
+        XCTAssertFalse(res2.hasLocalOnlyContent)
+
+        // updatedAt nil 視為最晚 → 輸給有時間戳的那側
+        let noClock = shareSnap(url: "https://www.icloud.com/share/NOCLOCK", at: nil, gen: 1, owner: "_x")
+        let res3 = SnapshotMergeService.merge(local: noClock, remote: late)
+        XCTAssertEqual(res3.merged.travelShareURL, "https://www.icloud.com/share/LATE")
+        XCTAssertFalse(res3.hasLocalOnlyContent)
+
+        // 完全相同 → 保留本機、不推回（穩態不會一直上傳）
+        let res4 = SnapshotMergeService.merge(local: early, remote: early)
+        XCTAssertEqual(res4.merged.travelShareURL, "https://www.icloud.com/share/EARLY")
+        XCTAssertFalse(res4.hasLocalOnlyContent)
+
+        // 同世代、同時間戳、不同 URL → 兩邊各自算都得到同一個答案（字串較小者）
+        let tieA = shareSnap(url: "https://www.icloud.com/share/A", at: t0, gen: 1, owner: "_a")
+        let tieB = shareSnap(url: "https://www.icloud.com/share/B", at: t0, gen: 1, owner: "_b")
+        XCTAssertEqual(SnapshotMergeService.merge(local: tieA, remote: tieB).merged.travelShareURL, tieA.travelShareURL)
+        XCTAssertEqual(SnapshotMergeService.merge(local: tieB, remote: tieA).merged.travelShareURL, tieA.travelShareURL)
+    }
+
+    func testTravelShareNilGenerationLosesToGenerationZero() {
+        // 引擎若從 0 起算世代：只有 URL、沒有世代的舊列（時間戳較早）不能靠
+        // 「同世代比時間戳」贏過真正的 generation-0 owner——nil 輸給任何值，包括 0
+        //（`?? 0` 的寫法會讓 nil 與 0 打平、落到時間戳比較）。
+        let legacy = shareSnap(url: "https://www.icloud.com/share/LEGACY", at: t0, gen: nil, owner: nil)
+        let genZero = shareSnap(url: "https://www.icloud.com/share/ZERO", at: t1, gen: 0, owner: "_zero")
+        let res = SnapshotMergeService.merge(local: legacy, remote: genZero)
+        XCTAssertEqual(res.merged.travelShareURL, "https://www.icloud.com/share/ZERO")
+        XCTAssertEqual(res.merged.travelShareGeneration, 0)
+        XCTAssertEqual(res.merged.travelOwnerRecordName, "_zero")
+        XCTAssertEqual(res.merged.travelShareUpdatedAt, t1)
+        XCTAssertFalse(res.hasLocalOnlyContent)
+
+        let res2 = SnapshotMergeService.merge(local: genZero, remote: legacy)
+        XCTAssertEqual(res2.merged.travelShareURL, "https://www.icloud.com/share/ZERO")
+        XCTAssertEqual(res2.merged.travelShareGeneration, 0)
+        XCTAssertTrue(res2.hasLocalOnlyContent)
+
+        // 兩側都沒有世代（都是只有 URL 的舊列）才退回比時間戳：較早者贏
+        let legacyLate = shareSnap(url: "https://www.icloud.com/share/LEGACY-LATE", at: t1, gen: nil, owner: nil)
+        XCTAssertEqual(SnapshotMergeService.merge(local: legacy, remote: legacyLate).merged.travelShareURL, legacy.travelShareURL)
+        XCTAssertEqual(SnapshotMergeService.merge(local: legacyLate, remote: legacy).merged.travelShareURL, legacy.travelShareURL)
+        XCTAssertNil(SnapshotMergeService.merge(local: legacyLate, remote: legacy).merged.travelShareGeneration)
+    }
+
+    func testTravelShareSameURLAndClockDifferentOwnerConvergesOnBothDevices() {
+        // 同 URL、同世代、同時間戳、只有 owner 字串不同（例如 PR2 的 owner 名稱在
+        // 兩台裝置解析出不同字串）：兩邊各自算都要得到同一個答案，否則
+        // performSync 每輪無條件上傳 merged 快照，公有庫的 owner 欄位會在兩台之間
+        // 每輪翻轉、永不收斂（只比 URL 的 tie-break 兩邊都判本機贏）。
+        let url = "https://www.icloud.com/share/SAME"
+        let a = shareSnap(url: url, at: t0, gen: 1, owner: "_aaa")
+        let b = shareSnap(url: url, at: t0, gen: 1, owner: "_bbb")
+        let ab = SnapshotMergeService.merge(local: a, remote: b)
+        let ba = SnapshotMergeService.merge(local: b, remote: a)
+        XCTAssertEqual(ab.merged.travelOwnerRecordName, "_aaa")
+        XCTAssertEqual(ba.merged.travelOwnerRecordName, "_aaa")
+        XCTAssertEqual(ab.merged.travelShareURL, url)
+        XCTAssertEqual(ba.merged.travelShareURL, url)
+        XCTAssertEqual(ab.merged.travelShareUpdatedAt, t0)
+        XCTAssertEqual(ba.merged.travelShareGeneration, 1)
+        // 持有較小 owner 的那台判本機贏（推回一次），另一台判遠端贏（不推）——
+        // 不會兩台都推。
+        XCTAssertTrue(ab.hasLocalOnlyContent)
+        XCTAssertFalse(ba.hasLocalOnlyContent)
+
+        // 第二輪（兩台都已拿到 _aaa）→ 穩態：不再推回
+        let steady = SnapshotMergeService.merge(local: ba.merged, remote: ab.merged)
+        XCTAssertEqual(steady.merged.travelOwnerRecordName, "_aaa")
+        XCTAssertFalse(steady.hasLocalOnlyContent)
     }
 }

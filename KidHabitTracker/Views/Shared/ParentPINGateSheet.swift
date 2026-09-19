@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 /// S2.1.4 — reusable parent-PIN gate presented as a sheet.
 ///
@@ -8,9 +9,10 @@ import SwiftUI
 /// action: verify → `onVerified()` → dismiss. Doodle-avatar changes stay
 /// ungated by design.
 ///
-/// Lockout state is deliberately NOT persisted (unlike the launch gate):
-/// closing the sheet ends the attempt burst, and the gate protects a
-/// low-stakes edit rather than full parent mode.
+/// 1.13 (#4)：鎖定狀態改為持久化，而且與 PINEntryView 共用同一組
+/// `PINLockoutPolicy` key。以前這裡是記憶體狀態（關掉 sheet 就歸零、每次
+/// 可連猜 3 組）——驗的卻是同一組家長 PIN，等於替主閘門的持久化冷卻開了
+/// 一道側門：在這裡猜中，同一組 PIN 就能過 PINEntryView 進家長模式。
 struct ParentPINGateSheet: View {
     let family: Family
     var subtitle: String = String(localized: "這個動作需要家長同意，請輸入家長 PIN。")
@@ -19,14 +21,26 @@ struct ParentPINGateSheet: View {
 
     @State private var pin = ""
     @State private var showError = false
-    @State private var attempts = 0
-    @State private var lockedUntil: Date?
-    @State private var isPermanentlyLocked = false
+    @AppStorage(PINLockoutPolicy.attemptsKey) private var attempts = 0
+    @AppStorage(PINLockoutPolicy.lockedUntilKey) private var lockedUntilEpoch: Double = 0
+    @AppStorage(PINLockoutPolicy.lastAttemptKey) private var lastAttemptEpoch: Double = 0
+    /// 1.12.1 以前的永久鎖旗標——與 PINEntryView 一樣在出現時遷移成一次冷卻。
+    @AppStorage(PINLockoutPolicy.legacyPermanentLockKey) private var isLegacyPermanentlyLocked = false
     @State private var cooldownSecondsLeft = 0
     private let cooldownTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
+    private var lockoutState: PINLockoutPolicy.State {
+        PINLockoutPolicy.State(
+            attempts: attempts, lockedUntilEpoch: lockedUntilEpoch, lastAttemptEpoch: lastAttemptEpoch
+        )
+    }
+
+    private var lockedUntil: Date? {
+        lockoutState.lockedUntil()
+    }
+
     private var isInputDisabled: Bool {
-        isPermanentlyLocked || lockedUntil != nil
+        lockedUntil != nil
     }
 
     var body: some View {
@@ -34,7 +48,7 @@ struct ParentPINGateSheet: View {
             VStack(spacing: 24) {
                 Spacer()
 
-                Image(systemName: isPermanentlyLocked ? "lock.slash.fill" : "lock.shield.fill")
+                Image(systemName: isInputDisabled ? "lock.slash.fill" : "lock.shield.fill")
                     .font(.system(size: 60))
                     .foregroundStyle(Color.appPrimary)
 
@@ -84,11 +98,17 @@ struct ParentPINGateSheet: View {
                     Button("取消") { dismiss() }
                 }
             }
+            .onAppear {
+                if isLegacyPermanentlyLocked {
+                    isLegacyPermanentlyLocked = false
+                    applyLockout(PINLockoutPolicy.migratingLegacyPermanentLock(lockoutState, legacyLocked: true))
+                }
+            }
             .onReceive(cooldownTimer) { _ in
-                guard let unlockAt = lockedUntil else { return }
-                let remaining = Int(unlockAt.timeIntervalSinceNow)
+                guard lockedUntilEpoch > 0 else { return }
+                let remaining = Int(lockedUntilEpoch - Date().timeIntervalSince1970)
                 if remaining <= 0 {
-                    lockedUntil = nil
+                    lockedUntilEpoch = 0
                     cooldownSecondsLeft = 0
                     showError = false
                 } else {
@@ -100,17 +120,7 @@ struct ParentPINGateSheet: View {
 
     @ViewBuilder
     private var statusMessage: some View {
-        if isPermanentlyLocked {
-            VStack(spacing: 4) {
-                Text("PIN 已鎖定")
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(Color.appDanger)
-                Text("請關閉後重新開啟以解鎖")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        } else if let unlockAt = lockedUntil {
+        if let unlockAt = lockedUntil {
             VStack(spacing: 4) {
                 Text("輸入錯誤次數過多")
                     .font(.subheadline)
@@ -123,7 +133,7 @@ struct ParentPINGateSheet: View {
             }
             .onAppear { cooldownSecondsLeft = max(0, Int(unlockAt.timeIntervalSinceNow)) }
         } else if showError {
-            Text("PIN 碼錯誤，請重試（剩餘嘗試：\(5 - attempts)）")
+            Text("PIN 碼錯誤，請重試（剩餘嘗試：\(PINLockoutPolicy.remainingAttemptsBeforeCooldown(lockoutState))）")
                 .font(.subheadline)
                 .foregroundStyle(Color.appDanger)
         }
@@ -142,20 +152,25 @@ struct ParentPINGateSheet: View {
         showError = false
     }
 
+    private func applyLockout(_ state: PINLockoutPolicy.State) {
+        attempts = state.attempts
+        lastAttemptEpoch = state.lastAttemptEpoch
+        lockedUntilEpoch = state.lockedUntilEpoch
+        cooldownSecondsLeft = max(0, Int(state.lockedUntilEpoch - Date().timeIntervalSince1970))
+    }
+
     private func verifyPIN() {
         if family.verifyAndMigratePIN(pin) {
+            // 同一組 PIN 驗證成功——與 PINEntryView 一樣把共用的嘗試紀錄歸零。
+            attempts = 0
+            lockedUntilEpoch = 0
+            lastAttemptEpoch = 0
             onVerified()
             dismiss()
         } else {
             showError = true
             pin = ""
-            attempts += 1
-            if attempts >= 5 {
-                isPermanentlyLocked = true
-            } else if attempts >= 3 {
-                lockedUntil = Date().addingTimeInterval(30)
-                cooldownSecondsLeft = 30
-            }
+            applyLockout(PINLockoutPolicy.registerFailure(lockoutState))
         }
     }
 }

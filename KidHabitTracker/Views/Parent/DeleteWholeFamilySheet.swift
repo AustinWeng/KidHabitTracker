@@ -1,0 +1,120 @@
+import SwiftUI
+
+/// 1.16 家庭刪除修正（R2）：「刪除整個家庭」的最後一道確認——說清楚影響範圍，並要求
+/// 輸入家庭代碼。只有 creator 與 unknown（舊版升上來）角色看得到入口；unknown 另外
+/// 顯示「只有建立家庭的裝置才該用」的強烈提醒。
+struct DeleteWholeFamilySheet: View {
+    let familyCode: String
+    /// false＝角色 unknown：加上「如果你是之後加入的，請改用離開家庭」的提醒。
+    let isVerifiedCreator: Bool
+    let onConfirm: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @State private var typedCode = ""
+
+    private var codeMatches: Bool {
+        FamilyDeletionPolicy.confirmationCodeMatches(typed: typedCode, familyCode: familyCode)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack {
+                        Spacer()
+                        DoodleIconBadge(
+                            systemName: "trash.fill",
+                            tint: theme.ink,
+                            fill: theme.red.opacity(0.65),
+                            size: 70
+                        )
+                        Spacer()
+                    }
+                    .padding(.top, 8)
+
+                    Text("刪除整個家庭")
+                        .parentFont(.doodleTitle(24))
+                        .parentInk()
+                        .frame(maxWidth: .infinity)
+
+                    // 最不可逆的動作要點名孩子的日記錄音、照片與旅行照片，並引導先備份
+                    //（比照刪除單一小孩的 alert）。WP1：其他家長的裝置不再自動清空——它們會
+                    // 看到「這個家庭已被刪除」頁、自己決定；同 Apple ID 的裝置仍經鏡射一起清除。
+                    Text("雲端上的家庭資料與這台裝置的資料（包含孩子的日記錄音、照片與旅行照片）都會被清除，而且無法復原；使用同一個 Apple ID 的其他裝置也會一起清除。建議先到「日記備份」匯出。")
+                        .parentFont(.doodleBody(15))
+                        .parentInk()
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    // 共享旅行照片可能存在另一位家長的 iCloud（旅行共享 owner 不一定是這台）；
+                    // WP1 起由遠端觸發的流程一律不刪旅行共享 zone。
+                    // 第四輪審查（體驗 nit）：App Store 1.13 的裝置看到刪除標記仍會直接清除，不能說每台都能選。
+                    Text("其他家長已更新到最新版的裝置會看到「這個家庭已被刪除」，由他們決定保留或清除那台裝置上的資料（還在用舊版的裝置可能會直接清除）；存在另一位家長 iCloud 的共享旅行照片，也由對方自行處理。")
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft(0.9)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if !isVerifiedCreator {
+                        // 強烈提醒：深色字＋紅底框（appDanger 是粉紅卡片色，拿來當字色對比不夠）。
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.title3)
+                                .parentInk()
+                                .accessibilityHidden(true)
+                            Text("這個功能只給建立家庭的裝置使用。如果這個家庭是其他家長建立、你是之後用家庭代碼加入的，請改用「離開家庭並清除這台裝置」，家人的資料就不會受影響。")
+                                .parentFont(.doodleHandwrite(15))
+                                .parentInk()
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.red.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(theme.ink, lineWidth: 2))
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("請輸入下面的家庭代碼確認：")
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                        // 代碼用等寬字另外顯示：手寫字型裡 L／I、D／O 不好分辨。
+                        Text(familyCode)
+                            .font(.system(.title3, design: .monospaced).weight(.semibold))
+                            .parentInk()
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(theme.cream, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.ink.opacity(0.4), lineWidth: 1))
+                            .accessibilityLabel(Text(familyCode.map(String.init).joined(separator: " ")))
+                        TextField("家庭代碼", text: $typedCode)
+                            .font(.system(.body, design: .monospaced))
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .doodleFieldBox(fill: theme.paper)
+                            .accessibilityIdentifier("deleteWholeFamilyCodeField")
+                    }
+
+                    Button(role: .destructive) {
+                        onConfirm()
+                        dismiss()
+                    } label: {
+                        Text("刪除整個家庭")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.doodle(.danger, fullWidth: true))
+                    .disabled(!codeMatches)
+                    .accessibilityIdentifier("deleteWholeFamilyConfirmButton")
+                }
+                .padding(24)
+            }
+            .background { DoodlePaperBackground() }
+            .navigationBarTitleDisplayMode(.inline)
+            .parentToolbarBackground()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
+                }
+            }
+        }
+    }
+}

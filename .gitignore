@@ -45,3 +45,4 @@ fastlane/README.md
 
 # 驗證截圖（不進版本庫）
 _screenshots/
+.playwright-mcp/

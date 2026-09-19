@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: com.austinweng
   deploymentTarget:
     iOS: "17.0"
-  xcodeVersion: "26.4"
+  xcodeVersion: "27.0"
   createIntermediateGroups: true
   # 1.10 localization: development (source) language is Traditional Chinese;
   # en/ja live in the String Catalogs under KidHabitTracker/Resources/.
@@ -30,8 +30,16 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: true
         GENERATE_INFOPLIST_FILE: false
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CURRENT_PROJECT_VERSION: "5"
-        MARKETING_VERSION: "1.11.0"
+        CURRENT_PROJECT_VERSION: "2"
+        MARKETING_VERSION: "1.16.0"
+        # 1.16 旅行共享：travel 容器（iCloud.com.austinweng.KidHabitTracker.travel）已列進
+        # 下方 entitlements（Developer Portal 的容器與 App ID 掛載由協調者處理）。這個旗標
+        # 讓 TravelShareEnvironment.isContainerProvisioned 回 true、引擎才會建 CKContainer。
+        # `$(inherited)` 必須保留，否則 Debug 的 DEBUG 條件會被蓋掉（#if DEBUG 的截圖鉤子
+        # 與 -seedTravelShareSchema 都會消失）。要臨時關掉旅行共享（例如 profile 還沒帶到
+        # 新容器的建置）就把這一行拿掉：功能顯示為停用，不會每次回前景都拿
+        # badContainer／missingEntitlement 當錯誤列。
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TRAVEL_SHARE_CONTAINER_READY"
     info:
       path: KidHabitTracker/Info.plist
       properties:
@@ -91,6 +99,11 @@ targets:
       properties:
         com.apple.developer.icloud-container-identifiers:
           - iCloud.com.austinweng.KidHabitTracker
+          # 1.16 旅行回憶家庭共享：第二個容器（CKShare 共享區域，TRAVEL_SHARE_1.16_SPEC
+          # 決策 1）。字串必須與 TravelShareContainer.identifier 一字不差；Portal 端的
+          # 容器與 App ID 掛載由協調者處理，缺一個就會在真機拿到 badContainer／
+          # missingEntitlement（引擎顯示為停用，不當錯誤列）。
+          - iCloud.com.austinweng.KidHabitTracker.travel
         com.apple.developer.icloud-services:
           - CloudKit
         # CloudKit silent push (NSPersistentCloudKitContainer mirror) needs
@@ -106,6 +119,13 @@ targets:
     platform: iOS
     sources:
       - path: KidHabitTrackerTests
+        excludes:
+          - "Fixtures/**"
+      # 1.16 PR1：1.15.0 (2) build 產生的真實 KidHabitTracker.store（含 1.15 schema
+      # 的旅行表與 ANSCK* 鏡射 metadata 表），TravelStoreSplitTests 的升級 fixture。
+      # 當資源複製進測試 bundle，不是原始碼。
+      - path: KidHabitTrackerTests/Fixtures
+        buildPhase: resources
     dependencies:
       - target: KidHabitTracker
     settings:

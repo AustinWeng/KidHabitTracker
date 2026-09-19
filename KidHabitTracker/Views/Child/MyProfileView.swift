@@ -283,7 +283,7 @@ struct MyProfileView: View {
             HStack(spacing: 12) {
                 StatCard(
                     title: String(localized: "連續天數"),
-                    value: "\(child?.streakRecord?.currentStreak ?? 0)",
+                    value: "\(child?.streakRecord?.effectiveStreak ?? 0)",
                     icon: "flame.fill",
                     color: .appSecondary
                 )

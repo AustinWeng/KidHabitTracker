@@ -33,6 +33,56 @@ struct DataSeeder {
         }
     }
 
+    /// WP2（稽核 mirror A7）：同一個 builtinKey 出現兩列以上的等級時收斂成一列。
+    ///
+    /// 來源：同 Apple ID 的裝置在私有庫鏡射匯入途中冷啟動，Family 到了、等級還沒接上，
+    /// `ensureLevelDefinitions` 看到空的就再種一組預設等級；鏡射與家庭快照再把這組重複的
+    /// 帶到全家（快照 apply 只能一對一認領，多出來的會變成新列）。
+    ///
+    /// 只刪「沒被改過的預設等級」（名稱、門檻、圖示都等於出廠值）：
+    ///   * 同一組裡有改過的 → 刪掉全部沒改過的，改過的全部留著（不猜哪個才對）；
+    ///   * 全都沒改過 → 留 updatedAt 最早的一列（原本那組；同時間比 id），其餘刪掉。
+    /// 規則只看列本身的內容，同 Apple ID 的每台裝置各自算都刪同一批；每刪一列就寫 `.level`
+    /// 刪除標記，其他 Apple ID 的裝置（含舊版）也會跟著刪，不會再推回來。
+    /// 回傳刪掉幾列；有刪才存檔。
+    @discardableResult
+    static func dedupeBuiltinLevels(for family: Family, in context: ModelContext) -> Int {
+        let levels = family.levelDefinitions ?? []
+        let groups = Dictionary(grouping: levels.filter { $0.builtinKey != nil }) { $0.builtinKey ?? "" }
+        var victims: [LevelDefinition] = []
+        for (key, rows) in groups where rows.count > 1 {
+            guard let seed = LevelDefinition.defaults.first(where: { $0.key == key }) else { continue }
+            let isPristine: (LevelDefinition) -> Bool = { level in
+                (level.name == seed.name || level.name == localizedSeedTitle(seed.name))
+                    && level.requiredStars == seed.required
+                    && level.iconName == seed.icon
+            }
+            let pristine = rows.filter(isPristine)
+            if pristine.count < rows.count {
+                victims += pristine
+            } else {
+                let keeper = rows.min { a, b in
+                    if a.updatedAt != b.updatedAt { return a.updatedAt < b.updatedAt }
+                    return a.id.uuidString < b.id.uuidString
+                }
+                victims += rows.filter { $0 !== keeper }
+            }
+        }
+        guard !victims.isEmpty else { return 0 }
+        for victim in victims {
+            family.appendTombstone(id: victim.id, kind: .level)
+            context.delete(victim)
+        }
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            print("[DataSeeder] dedupeBuiltinLevels save failed: \(error)")
+            return 0
+        }
+        return victims.count
+    }
+
     /// Runs a catalog constant through the String Catalog at seed time (the
     /// zh-Hant constant IS the key, so an untranslated key falls back to the
     /// original). ONLY for seeding new rows — `backfillBuiltinKeys` must keep
@@ -512,7 +562,156 @@ struct DataSeeder {
         diary2.createdAt = diary2Date
         context.insert(diary2)
 
+        // 1.15 旅行回憶 demo：四趟家庭旅行（阿倢＋沛沛都是參與者）。日期用絕對
+        // 日期（不相對今天）、座標為真實地標、照片用漸層 demo 圖、geocodeStatus done。
+        seedDemoTrips(familyId: family.id, participants: [jie, pei], in: context)
+
         try? context.save()
+    }
+
+    /// 絕對日期（當地時區 00:00）—— demo 旅行不相對今天，截圖與測試才穩定。
+    private static func demoDay(_ year: Int, _ month: Int, _ day: Int) -> Date {
+        Calendar.current.date(from: DateComponents(year: year, month: month, day: day)) ?? Date()
+    }
+
+    /// 1.15 旅行回憶 demo：四趟旅行（沖繩／東京／台東／回阿嬤家），每個地點
+    /// 1～2 張 TravelPhoto。家庭層級的回憶，兩個小孩都列為參與者、不做比較。
+    /// 1.16 PR1：旅行住獨立的 Travel store，掛家庭改用 familyId（值拷貝，非關係）。
+    private static func seedDemoTrips(familyId: UUID, participants: [UserProfile], in context: ModelContext) {
+        struct PlaceSpec {
+            let name: String
+            let latitude: Double
+            let longitude: Double
+            let countryCode: String
+            let adminArea: String
+            let locality: String
+            let visited: Date
+            let quote: String
+            let firstTags: [String]
+            let photoCount: Int
+        }
+        struct TripSpec {
+            let title: String
+            let start: Date
+            let end: Date
+            let places: [PlaceSpec]
+        }
+
+        let trips: [TripSpec] = [
+            TripSpec(
+                title: String(localized: "沖繩親子遊"),
+                start: demoDay(2025, 7, 20), end: demoDay(2025, 7, 24),
+                places: [
+                    PlaceSpec(name: String(localized: "美麗海水族館"), latitude: 26.694, longitude: 127.878,
+                              countryCode: "JP", adminArea: String(localized: "沖繩縣"), locality: String(localized: "本部町"),
+                              visited: demoDay(2025, 7, 21),
+                              quote: String(localized: "阿倢說鯨鯊像一台公車！"),
+                              firstTags: [String(localized: "第一次看鯨鯊")], photoCount: 2),
+                    PlaceSpec(name: String(localized: "萬座毛"), latitude: 26.505, longitude: 127.851,
+                              countryCode: "JP", adminArea: String(localized: "沖繩縣"), locality: String(localized: "恩納村"),
+                              visited: demoDay(2025, 7, 22), quote: "", firstTags: [], photoCount: 1),
+                    PlaceSpec(name: String(localized: "那霸國際通"), latitude: 26.215, longitude: 127.687,
+                              countryCode: "JP", adminArea: String(localized: "沖繩縣"), locality: String(localized: "那霸市"),
+                              visited: demoDay(2025, 7, 23), quote: "", firstTags: [], photoCount: 1),
+                ]
+            ),
+            TripSpec(
+                title: String(localized: "東京春假"),
+                start: demoDay(2026, 3, 28), end: demoDay(2026, 4, 2),
+                places: [
+                    PlaceSpec(name: String(localized: "淺草寺"), latitude: 35.7148, longitude: 139.7967,
+                              countryCode: "JP", adminArea: String(localized: "東京都"), locality: String(localized: "台東區"),
+                              visited: demoDay(2026, 3, 29), quote: "", firstTags: [], photoCount: 2),
+                    PlaceSpec(name: String(localized: "上野動物園"), latitude: 35.7166, longitude: 139.7714,
+                              countryCode: "JP", adminArea: String(localized: "東京都"), locality: String(localized: "台東區"),
+                              visited: demoDay(2026, 3, 30), quote: "", firstTags: [], photoCount: 1),
+                ]
+            ),
+            TripSpec(
+                title: String(localized: "台東暑假"),
+                start: demoDay(2026, 8, 8), end: demoDay(2026, 8, 10),
+                places: [
+                    PlaceSpec(name: String(localized: "三仙台"), latitude: 23.123, longitude: 121.410,
+                              countryCode: "TW", adminArea: String(localized: "台東縣"), locality: String(localized: "成功鎮"),
+                              visited: demoDay(2026, 8, 9), quote: "", firstTags: [], photoCount: 2),
+                    PlaceSpec(name: String(localized: "池上伯朗大道"), latitude: 23.098, longitude: 121.212,
+                              countryCode: "TW", adminArea: String(localized: "台東縣"), locality: String(localized: "池上鄉"),
+                              visited: demoDay(2026, 8, 10), quote: "", firstTags: [], photoCount: 1),
+                ]
+            ),
+            TripSpec(
+                title: String(localized: "回阿嬤家"),
+                start: demoDay(2026, 9, 13), end: demoDay(2026, 9, 13),
+                places: [
+                    PlaceSpec(name: String(localized: "台南安平"), latitude: 22.996, longitude: 120.160,
+                              countryCode: "TW", adminArea: String(localized: "台南市"), locality: String(localized: "安平區"),
+                              visited: demoDay(2026, 9, 13), quote: "", firstTags: [], photoCount: 1),
+                ]
+            ),
+        ]
+
+        // 行銷截圖：`-screenshotDemoPhotoDir=<dir>` 指到 AppStoreScreenshots/tools/demo_photos
+        //（程式生成的風景圖 01.jpg…，依插入順序取用）；沒給或讀不到就用漸層圖。
+        var demoPhotoIndex = 0
+        let demoPhotoDir = ProcessInfo.processInfo.arguments
+            .first(where: { $0.hasPrefix("-screenshotDemoPhotoDir=") })
+            .map { String($0.dropFirst("-screenshotDemoPhotoDir=".count)) }
+        func nextDemoPhotoData() -> Data? {
+            demoPhotoIndex += 1
+            if let dir = demoPhotoDir,
+               let data = FileManager.default.contents(atPath: "\(dir)/\(String(format: "%02d", demoPhotoIndex)).jpg") {
+                return data
+            }
+            return DiaryComposeView.demoGradientPhotoData()
+        }
+
+        for spec in trips {
+            let trip = TravelTrip(
+                familyId: familyId,
+                title: spec.title,
+                startDate: spec.start,
+                endDate: spec.end,
+                participantIds: participants.map(\.id)
+            )
+            context.insert(trip)
+            for (index, p) in spec.places.enumerated() {
+                let place = TravelPlace(
+                    trip: trip,
+                    name: p.name,
+                    countryCode: p.countryCode,
+                    adminArea: p.adminArea,
+                    locality: p.locality,
+                    latitude: p.latitude,
+                    longitude: p.longitude,
+                    visitedAt: p.visited,
+                    sortOrder: index,
+                    geocodeStatus: .done,
+                    firstTags: p.firstTags,
+                    quote: p.quote
+                )
+                context.insert(place)
+                let visited = Calendar.current.dateComponents([.year, .month, .day], from: p.visited)
+                for k in 0..<p.photoCount {
+                    // 拍攝時間：當地 10:00 起每張隔一小時（同地點照片排序用）。
+                    // 與匯入路徑同口徑：EXIF 字面「yyyy:MM:dd HH:mm:ss」→ 以 UTC 保存的當地牆鐘
+                    //（TravelPhotoMetadata.takenAtLocal），不是 Calendar.current 的本地時間。
+                    let literal = String(
+                        format: "%04d:%02d:%02d %02d:00:00",
+                        visited.year ?? 2025, visited.month ?? 1, visited.day ?? 1, 10 + k
+                    )
+                    let takenAt = TravelPhotoMetadata.parseExifWallClock(literal)
+                    let photo = TravelPhoto(
+                        place: place,
+                        imageData: nextDemoPhotoData(),
+                        takenAt: takenAt,
+                        latitude: p.latitude,
+                        longitude: p.longitude,
+                        sortOrder: k
+                    )
+                    context.insert(photo)
+                }
+            }
+        }
     }
 
     /// 程式生成 1.2 秒 660Hz 柔和嗶聲的 m4a（AAC 32kbps 單聲道）——

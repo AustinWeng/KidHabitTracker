@@ -10,6 +10,7 @@ import SwiftData
 struct DiaryExportView: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
 
     /// 匯出進度快照（Sendable，才能從背景 task 的 callback 回寫 Binding）。
@@ -29,14 +30,20 @@ struct DiaryExportView: View {
     @State private var exportedSummary: String?
     @State private var exportError: String?
 
-    /// 每個小孩的日記統計（onAppear 算一次；externalStorage blob 只讀
-    /// count 用，這裡的量級＝一次完整匯出要讀的量，可接受）。
-    private struct DiaryStats {
+    /// 每個小孩的日記統計。1.13：篇數／總長只讀 metadata（onAppear 當場
+    /// 算）；佔用大小要開 blob，改在背景逐篇用臨時 context 算好再填
+    /// （nil = 還在算）——主執行緒與主 context 完全不碰 externalStorage。
+    private struct DiaryStats: Sendable {
         let count: Int
         let totalDuration: TimeInterval
-        let totalBytes: Int64
+        let totalBytes: Int64?
     }
     @State private var statsByChild: [UUID: DiaryStats] = [:]
+
+    /// WP2：從總覽「另一台裝置刪除了『X』」卡進來時先選好那個小孩。
+    init(preselectedChildID: UUID? = nil) {
+        _selectedChildID = State(initialValue: preselectedChildID)
+    }
 
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }
@@ -89,6 +96,16 @@ struct DiaryExportView: View {
             if selectedChildID == nil, childrenWithDiaries.count == 1 {
                 selectedChildID = childrenWithDiaries.first?.id
             }
+            // 1.13：掃掉上次沒分享完就關 app／失敗半成品留下的匯出暫存。
+            let current = exportedZipURL
+            Task.detached(priority: .utility) {
+                DiaryExportService.removeStaleExports(keeping: current)
+            }
+        }
+        .onDisappear {
+            // 1.13：離開備份頁＝分享結束，這份 zip 不再需要（sheet／popover
+            // 蓋在上面時本頁不會 disappear，分享途中不會被刪）。
+            discardExportedZip()
         }
     }
 
@@ -142,9 +159,8 @@ struct DiaryExportView: View {
                 Button {
                     guard !isExporting else { return }
                     selectedChildID = child.id
-                    // 換人後上一份結果不再對應，清掉。
-                    exportedZipURL = nil
-                    exportedSummary = nil
+                    // 換人後上一份結果不再對應，連檔案一起清掉。
+                    discardExportedZip()
                 } label: {
                     childRow(child)
                         .contentShape(Rectangle())
@@ -172,10 +188,12 @@ struct DiaryExportView: View {
                     .parentFont(.doodleHandwrite(16))
                     .parentInk()
                 if let stats {
-                    // 「日記 N 篇 · 總長 M:SS · 佔用 X MB」
+                    // 「日記 N 篇 · 總長 M:SS · 佔用 X MB」（佔用在背景算好才出現）
                     Text(String(localized: "日記 \(stats.count) 篇")
                          + " · "
-                         + String(localized: "總長 \(stats.totalDuration.diaryClockString) · 佔用 \(byteLabel(stats.totalBytes))"))
+                         + (stats.totalBytes.map {
+                             String(localized: "總長 \(stats.totalDuration.diaryClockString) · 佔用 \(byteLabel($0))")
+                         } ?? String(localized: "總長 \(stats.totalDuration.diaryClockString)")))
                         .parentFont(.doodleBody(12))
                         .parentInkSoft()
                 }
@@ -268,12 +286,15 @@ struct DiaryExportView: View {
         guard let child = selectedChild, !isExporting else { return }
         isExporting = true
         exportProgress = nil
-        exportedZipURL = nil
-        exportedSummary = nil
+        // 1.13：上一份 zip 連目錄一起刪（舊版只把 URL 設 nil，tmp 會疊一份完整備份）。
+        discardExportedZip()
 
-        // MainActor：抽 Sendable payload（@Model 不可跨 actor）。
-        let items = DiaryExportService.makeItems(for: child)
+        // 1.13：不再在 MainActor 一次抽出全部媒體——背景用 ModelContainer
+        // 建串流來源，逐篇開臨時 context 讀、落檔、釋放。只帶 Sendable 的
+        // id／name／container 過去。
+        let childID = child.id
         let childName = child.name
+        let container = modelContext.container
 
         // View struct 本身非 Sendable（@Query），detached task 只 capture
         // Sendable 的 Binding，結果 hop 回 MainActor 經 binding 回寫。
@@ -285,9 +306,10 @@ struct DiaryExportView: View {
 
         Task.detached(priority: .userInitiated) {
             do {
+                let source = try DiaryExportService.makeSource(childID: childID, container: container)
                 let zipURL = try DiaryExportService.export(
                     childName: childName,
-                    items: items
+                    source: source
                 ) { done, total in
                     Task { @MainActor in
                         progressBinding.wrappedValue = ExportProgress(done: done, total: total)
@@ -312,25 +334,49 @@ struct DiaryExportView: View {
         }
     }
 
+    /// 1.13：主執行緒只算 metadata（篇數、總長）；佔用大小丟背景逐篇算，
+    /// 算好一個小孩就回填一個。
     private func recomputeStats() {
         var result: [UUID: DiaryStats] = [:]
+        var pending: [UUID] = []
         for child in children {
             let entries = child.diaryEntries ?? []
             guard !entries.isEmpty else { continue }
-            var bytes = 0
-            var duration: TimeInterval = 0
-            for entry in entries {
-                bytes += entry.audioData?.count ?? 0
-                bytes += entry.photos.reduce(0) { $0 + $1.count }
-                duration += entry.audioDuration
-            }
             result[child.id] = DiaryStats(
                 count: entries.count,
-                totalDuration: duration,
-                totalBytes: Int64(bytes)
+                totalDuration: entries.reduce(0) { $0 + $1.audioDuration },
+                totalBytes: nil
             )
+            pending.append(child.id)
         }
         statsByChild = result
+
+        let container = modelContext.container
+        let statsBinding = $statsByChild
+        Task.detached(priority: .utility) {
+            for childID in pending {
+                guard let bytes = try? DiaryExportService.mediaByteCount(childID: childID, container: container) else {
+                    continue
+                }
+                await MainActor.run {
+                    guard let current = statsBinding.wrappedValue[childID] else { return }
+                    statsBinding.wrappedValue[childID] = DiaryStats(
+                        count: current.count,
+                        totalDuration: current.totalDuration,
+                        totalBytes: bytes
+                    )
+                }
+            }
+        }
+    }
+
+    /// 丟掉目前這份匯出結果（UI 狀態＋tmp 裡的整個工作目錄）。
+    private func discardExportedZip() {
+        if let zipURL = exportedZipURL {
+            DiaryExportService.removeExport(at: zipURL)
+        }
+        exportedZipURL = nil
+        exportedSummary = nil
     }
 
     private func byteLabel(_ bytes: Int64) -> String {

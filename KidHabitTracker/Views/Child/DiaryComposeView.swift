@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import PhotosUI
+import ImageIO
 
 // MARK: - 1.11 語音日記：說完了・貼照片選心情
 //
@@ -30,10 +31,12 @@ struct DiaryComposeView: View {
     @State private var saveError = false
     /// 存檔小星星動畫進行中（收尾後才 onDone）。
     @State private var savedBurst = false
+    /// 1.13：選好的照片正在背景縮圖／壓縮（顯示處理中、暫停收進日記本）。
+    @State private var isProcessingPhotos = false
 
-    /// 照片壓縮口徑（spec 表）：JPEG 0.7、長邊 1600px。
-    static let photoMaxDimension: CGFloat = 1600
-    static let photoJPEGQuality: CGFloat = 0.7
+    /// 照片壓縮口徑（spec 表）：JPEG 0.7、長邊 1600px（實作見 DiaryPhotoCompressor）。
+    static let photoMaxDimension: CGFloat = DiaryPhotoCompressor.maxDimension
+    static let photoJPEGQuality: CGFloat = DiaryPhotoCompressor.jpegQuality
 
     var body: some View {
         ZStack {
@@ -179,7 +182,20 @@ struct DiaryComposeView: View {
                 }
             }
 
-            if photoDatas.count < 3 {
+            if isProcessingPhotos {
+                // 1.13：背景縮圖中——同尺寸的處理中格，取代「＋」
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(theme.inkSoft.opacity(0.6), style: StrokeStyle(lineWidth: 2.5, dash: [7, 6]))
+                    .frame(width: 68, height: 68)
+                    .overlay(
+                        ProgressView()
+                            .tint(theme.ink)
+                    )
+                    .accessibilityLabel("星寶在整理照片…")
+            } else if photoDatas.count < 3 {
+                // iOS 27 SDK：PhotosPicker 的 label closure 是 Sendable，不能在
+                // 裡面讀 MainActor 的 @Environment theme——先取值再進 closure。
+                let inkSoft = theme.inkSoft
                 PhotosPicker(
                     selection: $pickerItems,
                     maxSelectionCount: 3 - photoDatas.count,
@@ -187,12 +203,12 @@ struct DiaryComposeView: View {
                     photoLibrary: .shared()
                 ) {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(theme.inkSoft.opacity(0.6), style: StrokeStyle(lineWidth: 2.5, dash: [7, 6]))
+                        .stroke(inkSoft.opacity(0.6), style: StrokeStyle(lineWidth: 2.5, dash: [7, 6]))
                         .frame(width: 68, height: 68)
                         .overlay(
                             Image(systemName: "plus")
                                 .font(.system(size: 22, weight: .bold))
-                                .foregroundStyle(theme.inkSoft.opacity(0.7))
+                                .foregroundStyle(inkSoft.opacity(0.7))
                         )
                 }
                 .accessibilityLabel("貼上照片")
@@ -202,35 +218,33 @@ struct DiaryComposeView: View {
         .padding(.top, 6)
     }
 
+    /// 1.13：解碼＋縮圖＋JPEG 編碼全部在背景（DiaryPhotoCompressor 走
+    /// Task.detached）。舊版 `Task {}` 在 View 內建立、繼承 MainActor，
+    /// 每張 12MP 照片卡 UI 數百毫秒；處理中顯示轉圈並暫停「收進日記本」。
     private func loadPickedPhotos(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
+        isProcessingPhotos = true
+        let slots = max(3 - photoDatas.count, 0)
         Task {
             var newDatas: [Data] = []
-            for item in items {
-                if let raw = try? await item.loadTransferable(type: Data.self),
-                   let compressed = Self.compressedPhotoData(from: raw) {
+            for item in items.prefix(slots) {
+                // loadTransferable 本身是 async（Photos 在自己的 queue 讀檔），
+                // 拿到 raw Data 後才丟背景壓縮。
+                guard let raw = try? await item.loadTransferable(type: Data.self) else { continue }
+                if let compressed = await DiaryPhotoCompressor.compressInBackground(raw) {
                     newDatas.append(compressed)
                 }
             }
-            await MainActor.run {
-                photoDatas = Array((photoDatas + newDatas).prefix(3))
-                pickerItems = []
-            }
+            photoDatas = Array((photoDatas + newDatas).prefix(3))
+            pickerItems = []
+            isProcessingPhotos = false
         }
     }
 
-    /// 長邊 1600px、JPEG 0.7 —— 日記照片的入庫口徑。
-    static func compressedPhotoData(from raw: Data) -> Data? {
-        guard let image = UIImage(data: raw) else { return nil }
-        let longest = max(image.size.width, image.size.height)
-        let scale = longest > photoMaxDimension ? photoMaxDimension / longest : 1
-        let target = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let renderer = UIGraphicsImageRenderer(size: target)
-        let resized = renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: target))
-        }
-        return resized.jpegData(compressionQuality: photoJPEGQuality)
-    }
+    // 1.13：compressedPhotoData 移到 DiaryPhotoCompressor（檔尾）。1.12.2 的
+    // 「scale 固定 1」修法（UIGraphicsImageRenderer 預設吃螢幕 scale、@3x 做出
+    // 4800×3600）由 ImageIO 版本天然涵蓋——kCGImageSourceThumbnailMaxPixelSize
+    // 以像素計，DiaryPhotoProcessingTests 鎖住 1600px 口徑。
 
     // MARK: 心情 5 選 1（可跳過）
 
@@ -275,7 +289,9 @@ struct DiaryComposeView: View {
         }
         .buttonStyle(.doodle(.darkInk, fullWidth: true))
         .rotationEffect(.degrees(0.6))
-        .disabled(savedBurst)
+        // 照片還在背景整理時先不收——否則這篇會少掉正在處理的照片。
+        .disabled(savedBurst || isProcessingPhotos)
+        .opacity(isProcessingPhotos ? 0.6 : 1)
     }
 
     private func save() {
@@ -320,7 +336,7 @@ struct DiaryComposeView: View {
 
     #if DEBUG
     /// -screenshotDiary=compose 的漸層 demo 照片（程式畫，不放大檔）。
-    static func demoGradientPhotoData() -> Data? {
+    nonisolated static func demoGradientPhotoData() -> Data? {
         let size = CGSize(width: 480, height: 360)
         let renderer = UIGraphicsImageRenderer(size: size)
         let image = renderer.image { ctx in
@@ -343,6 +359,46 @@ struct DiaryComposeView: View {
         return image.jpegData(compressionQuality: 0.7)
     }
     #endif
+}
+
+// MARK: - 照片壓縮（1.13：獨立於 View，才能真的在背景跑）
+
+/// 日記照片的入庫口徑：長邊 1600 **px**、JPEG 0.7。
+///
+/// 放在 View 外面的原因：Swift 6 下 `View` 是 @MainActor，struct 裡的
+/// static func 全部繼承 MainActor isolation——從 Task.detached 呼叫只會
+/// 被 hop 回主執行緒，等於沒搬。
+/// 實作走 ImageIO 的 downsample（CGImageSourceCreateThumbnailAtIndex）：
+/// 不先把 12MP 原圖整張解碼再重繪，記憶體與時間都只剩零頭；
+/// 尺寸以像素計、跟螢幕 scale 無關（舊版 UIGraphicsImageRenderer 預設
+/// 用螢幕 scale，@3x 機型會做出 4800×3600 的「1600pt」圖）；
+/// `CreateThumbnailWithTransform` 把 EXIF 方向套進像素，和舊版 draw(in:) 一致。
+enum DiaryPhotoCompressor {
+    static let maxDimension: CGFloat = 1600
+    static let jpegQuality: CGFloat = 0.7
+
+    /// 在背景執行緒壓縮（Task.detached）。
+    static func compressInBackground(_ raw: Data) async -> Data? {
+        await Task.detached(priority: .userInitiated) {
+            compressedPhotoData(from: raw)
+        }.value
+    }
+
+    /// 同步版（純函數，單元測試直測）：長邊 ≤ 1600px、JPEG 0.7。
+    static func compressedPhotoData(from raw: Data, maxDimension: CGFloat = maxDimension) -> Data? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(raw as CFData, sourceOptions) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(maxDimension),
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage).jpegData(compressionQuality: jpegQuality)
+    }
 }
 
 // MARK: - 播放 pill（compose／詳情共用）

@@ -1,8 +1,10 @@
 import SwiftUI
 import SwiftData
+import StoreKit
 
 struct ApprovalQueueView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.requestReview) private var requestReview
     /// Subscribes this view to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
@@ -10,9 +12,17 @@ struct ApprovalQueueView: View {
     @Query(sort: \TaskInstance.submittedAt) private var allTaskInstances: [TaskInstance]
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
+
+    /// WP2：隱藏中的小孩的任務也不出現在審核清單。
+    private func isVisible(_ task: TaskInstance) -> Bool {
+        guard let owner = task.owningChild else { return true }
+        return !PendingChildDeletions.parse(pendingChildDeletionsRaw).contains(owner.id)
+    }
 
     private var pendingTasks: [TaskInstance] {
-        allTaskInstances.filter { $0.status == .submitted }
+        allTaskInstances.filter { $0.status == .submitted && isVisible($0) }
     }
 
     /// Tasks reviewed (approved/rejected/partial) within the current week,
@@ -25,7 +35,7 @@ struct ApprovalQueueView: View {
         ) ?? Date()
         let reviewedStatuses: Set<TaskStatus> = [.approved, .rejected, .partial]
         return allTaskInstances
-            .filter { reviewedStatuses.contains($0.status) }
+            .filter { reviewedStatuses.contains($0.status) && isVisible($0) }
             .filter { ($0.reviewedAt ?? Date.distantPast) >= weekStart }
             .sorted { ($0.reviewedAt ?? Date.distantPast) > ($1.reviewedAt ?? Date.distantPast) }
     }
@@ -119,7 +129,10 @@ struct ApprovalQueueView: View {
             if !weekReviewedTasks.isEmpty {
                 Section {
                     ForEach(Array(weekReviewedTasks.enumerated()), id: \.element.id) { index, task in
-                        ReviewedTaskRow(task: task)
+                        ReviewedTaskRow(
+                            task: task,
+                            onApprove: task.status == .rejected ? { approveTask(task) } : nil
+                        )
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .doodleCardStyle(
@@ -196,8 +209,11 @@ struct ApprovalQueueView: View {
     }
 
     private func approveTask(_ task: TaskInstance) {
-        guard task.status == .submitted else { return }
+        // 1.12.2：退回的任務可由家長改判通過（誤退回不再是死路）。
+        // awardPoints 有 pointsAwarded == 0 守門，不會重複給星。
+        guard task.status == .submitted || task.status == .rejected else { return }
         task.status = .approved
+        task.rejectionReason = nil
         task.reviewedAt = Date()
         task.updatedAt = Date()
         if task.isMakeup {
@@ -226,10 +242,22 @@ struct ApprovalQueueView: View {
                 _ = PointsService.checkDailyBonus(for: child, family: families.first)
             }
         }
+        // 1.12.2：成就徽章判定原本沒有任何呼叫點，整個徽章功能是死的。
+        if let child = task.makeupChild ?? task.assignment?.assignedTo {
+            AchievementService.checkAchievements(for: child, in: modelContext)
+        }
         suppressDailyReminderIfEveryoneDone()
         NotificationService.notifyChildTaskReviewed(taskTitle: task.taskTitle, approved: true)
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
         if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
+        // 延遲 1.5 秒讓核准的視覺回饋先落定，再讓系統評分框出場，
+        // 避免兩個動作疊在同一瞬間。
+        if ReviewPromptService.recordApprovalAndShouldPrompt() {
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                requestReview()
+            }
+        }
     }
 
     /// S2.2.5: once EVERY child's tasks for today are approved, today's
@@ -237,6 +265,7 @@ struct ApprovalQueueView: View {
     /// no tasks scheduled today don't block the check.
     private func suppressDailyReminderIfEveryoneDone() {
         let children = allProfiles.filter { $0.role == .child }
+            .excludingPendingDeletion(pendingChildDeletionsRaw)
         guard !children.isEmpty else { return }
         let everyoneDone = children.allSatisfy { child in
             TaskSchedulerService.todaysTotalCount(for: child) == 0
@@ -267,7 +296,15 @@ struct ApprovalQueueView: View {
         task.updatedAt = Date()
         if let child = task.assignment?.assignedTo {
             PointsService.awardPoints(for: task, child: child, partial: true)
+            // 1.13：部分通過也算結案——當天其餘都過時照樣更新連續天數、檢查
+            // 每日獎勵（allTasksCompletedToday 已把 partial 視為完成）。
+            if TaskSchedulerService.allTasksCompletedToday(for: child) {
+                PointsService.updateStreak(for: child)
+                _ = PointsService.checkDailyBonus(for: child, family: families.first)
+            }
+            AchievementService.checkAchievements(for: child, in: modelContext)
         }
+        suppressDailyReminderIfEveryoneDone()
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
         if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
     }
@@ -280,6 +317,8 @@ enum ApprovalAction {
 /// Read-only row used in the "this week reviewed" section.
 struct ReviewedTaskRow: View {
     let task: TaskInstance
+    /// 退回的任務提供「改判通過」（1.12.2）。
+    var onApprove: (() -> Void)? = nil
 
     @Environment(\.doodleTheme) private var theme
 
@@ -315,12 +354,26 @@ struct ReviewedTaskRow: View {
             Spacer()
 
             // 語意色貼紙：通過綠、退回紅、部分橘
-            DoodleStickerChip(
-                text: statusLabel,
-                fill: statusFill,
-                textColor: theme.ink,
-                font: .doodleHandwrite(12)
-            )
+            VStack(alignment: .trailing, spacing: 6) {
+                DoodleStickerChip(
+                    text: statusLabel,
+                    fill: statusFill,
+                    textColor: theme.ink,
+                    font: .doodleHandwrite(12)
+                )
+                if task.status == .rejected, let onApprove {
+                    Button(action: onApprove) {
+                        Text("改判通過")
+                            .font(.doodleHandwrite(12))
+                            .foregroundStyle(theme.ink)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(theme.green))
+                            .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 

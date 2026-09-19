@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import ImageIO
 
 // MARK: - 1.11 語音日記：日記 tab（列表／空狀態）
 //
@@ -80,6 +81,13 @@ struct DiaryListView: View {
                 }
                 #endif
             }
+            .task {
+                // 1.13：清掉已刪日記留下的縮圖快取（背景、只列目錄）。
+                let keys = Set(allEntries.map { DiaryThumbnailCache.key(id: $0.id, updatedAt: $0.updatedAt) })
+                Task.detached(priority: .utility) {
+                    DiaryThumbnailCache.prune(keepingKeys: keys)
+                }
+            }
         }
     }
 
@@ -138,7 +146,9 @@ struct DiaryListView: View {
 
     private var entryList: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            // 1.13：LazyVStack——只建構看得到的卡（舊版 VStack 一進分頁就
+            // 把全部日記的縮圖一起解碼）。
+            LazyVStack(spacing: 16) {
                 pageTitle
 
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
@@ -193,6 +203,11 @@ struct DiaryListView: View {
 
 /// 一篇日記的時間軸卡：日期 DoodlePill＋心情星寶角標＋拍立得縮圖＋
 /// 文字兩行＋播放 pill（顯時長）。整卡點按進詳情，播放 pill 原地播。
+///
+/// 1.13 記憶體：卡片**不碰** entry 的 externalStorage 欄位（audioData／
+/// photo1Data——一經存取整份 blob 就常駐在 model 物件上）。縮圖走
+/// DiaryThumbnailCache（背景 context 讀一次、縮成 200px 存 Caches），
+/// 有無原聲用 audioDuration 判斷，音檔只在點播放時才讀。
 struct DiaryEntryCard: View {
     let entry: DiaryEntry
     var tilt: Double = 0
@@ -201,6 +216,13 @@ struct DiaryEntryCard: View {
     var onTap: () -> Void = {}
 
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.modelContext) private var modelContext
+    /// 拍立得縮圖（快取命中或背景產生後才有）。
+    @State private var thumbnail: UIImage?
+
+    private var thumbnailKey: String {
+        DiaryThumbnailCache.key(id: entry.id, updatedAt: entry.updatedAt)
+    }
 
     var body: some View {
         DoodleCard(tilt: tilt) {
@@ -219,8 +241,8 @@ struct DiaryEntryCard: View {
                 }
 
                 HStack(alignment: .top, spacing: 10) {
-                    if let photo = entry.photo1Data, let image = UIImage(data: photo) {
-                        DiaryPolaroid(image: image, width: 54, tilt: 2)
+                    if let thumbnail {
+                        DiaryPolaroid(image: thumbnail, width: 54, tilt: 2)
                     }
                     if entry.text.isEmpty {
                         Text("用聽的日記")
@@ -237,7 +259,7 @@ struct DiaryEntryCard: View {
                     Spacer(minLength: 0)
                 }
 
-                if entry.audioData != nil {
+                if entry.audioDuration > 0 {
                     Button(action: onTogglePlay) {
                         HStack(spacing: 5) {
                             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
@@ -261,6 +283,27 @@ struct DiaryEntryCard: View {
         .onTapGesture { onTap() }
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("看這篇日記")
+        .task(id: thumbnailKey) { await loadThumbnail() }
+    }
+
+    /// 縮圖：記憶體快取 → 磁碟快取 → 背景 context 讀 photo1Data 縮圖並落快取。
+    /// 主 context 的 entry 物件從頭到尾不碰 blob。
+    private func loadThumbnail() async {
+        let key = thumbnailKey
+        if DiaryThumbnailCache.isKnownInMemory(key) {
+            thumbnail = DiaryThumbnailCache.cachedInMemory(key)   // nil＝這篇沒照片
+            return
+        }
+        let container = modelContext.container
+        let entryID = entry.id
+        let loaded = await Task.detached(priority: .utility) { () -> UIImage? in
+            if let cached = DiaryThumbnailCache.cachedOnDisk(key) {
+                return cached
+            }
+            return DiaryThumbnailCache.generate(entryID: entryID, key: key, container: container)
+        }.value
+        guard !Task.isCancelled else { return }
+        thumbnail = loaded
     }
 
     /// 「7/31（週四）」式日期標籤 —— 用 localized template 讓 en/ja 自然重排。
@@ -269,6 +312,136 @@ struct DiaryEntryCard: View {
         formatter.locale = .current
         formatter.setLocalizedDateFormatFromTemplate("MdEEE")
         return formatter.string(from: date)
+    }
+}
+
+// MARK: - 列表縮圖快取（1.13）
+
+/// 日記卡的拍立得縮圖快取。
+///
+/// 為什麼要有：DiaryEntry 的照片是 `.externalStorage` blob，**只要碰一下
+/// 屬性（連判 nil 都算）整份就載進來並常駐在 model 物件上**——舊版列表
+/// 每張卡直接讀 photo1Data 解碼，100 篇≈300–400 MB 常駐。這裡改成：
+///   1. 第一次看到某篇 → 背景開一個**臨時 ModelContext** 讀 photo1Data、
+///      用 ImageIO 縮成 ≤200px JPEG 存進 Caches/DiaryThumbnails/，context
+///      隨即釋放（主 context 的物件永遠不碰 blob）；
+///   2. 之後只讀小檔（≈10 KB）＋記憶體 NSCache；
+///   3. 沒照片也寫一個標記檔，下次不用再開 blob 就知道。
+/// 快取 key 帶 updatedAt，日記改過就重做；`prune` 掃掉已刪日記的檔案。
+/// Caches 目錄系統空間吃緊時可能被清——重新產生即可，不是資料正本。
+enum DiaryThumbnailCache {
+    /// 縮圖最長邊（px）。卡片 54pt 拍立得 @3x ≈ 132px，200 留餘裕。
+    static let maxPixelSize = 200
+    private static let noPhotoExtension = "nophoto"
+    private static let imageExtension = "jpg"
+
+    /// 記憶體層：UIImage 或 NSNull（＝這篇沒照片）。NSCache 本身執行緒安全。
+    nonisolated(unsafe) private static let memory = NSCache<NSString, AnyObject>()
+
+    static var directory: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return caches.appendingPathComponent("DiaryThumbnails", isDirectory: true)
+    }
+
+    static func key(id: UUID, updatedAt: Date) -> String {
+        "\(id.uuidString)-\(Int(updatedAt.timeIntervalSince1970))"
+    }
+
+    /// 記憶體快取命中的縮圖；nil = 沒查過**或**這篇沒照片（兩者對 UI 都是不顯示）。
+    static func cachedInMemory(_ key: String) -> UIImage? {
+        memory.object(forKey: key as NSString) as? UIImage
+    }
+
+    /// 記憶體是否已記錄這個 key（含「沒照片」）。
+    static func isKnownInMemory(_ key: String) -> Bool {
+        memory.object(forKey: key as NSString) != nil
+    }
+
+    /// 磁碟快取：小檔或「沒照片」標記。命中就順手放進記憶體層。
+    /// 回傳 nil = 磁碟沒有紀錄（要去產生）；`.some(nil)` = 記錄為沒照片。
+    static func cachedOnDisk(_ key: String) -> UIImage?? {
+        let imageURL = directory.appendingPathComponent(key).appendingPathExtension(imageExtension)
+        if let data = try? Data(contentsOf: imageURL), let image = UIImage(data: data) {
+            memory.setObject(image, forKey: key as NSString)
+            return .some(image)
+        }
+        let markerURL = directory.appendingPathComponent(key).appendingPathExtension(noPhotoExtension)
+        if FileManager.default.fileExists(atPath: markerURL.path) {
+            memory.setObject(NSNull(), forKey: key as NSString)
+            return .some(nil)
+        }
+        return nil
+    }
+
+    /// 背景產生：臨時 context 讀 photo1Data → 縮圖 → 落快取。
+    /// 回傳縮圖（沒照片回 nil，並寫標記）。
+    static func generate(entryID: UUID, key: String, container: ModelContainer) -> UIImage? {
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        var descriptor = FetchDescriptor<DiaryEntry>(predicate: #Predicate { $0.id == entryID })
+        descriptor.fetchLimit = 1
+        let photoData = (try? context.fetch(descriptor).first)?.photo1Data
+        let thumbnailData = photoData.flatMap { makeThumbnailData(from: $0, maxPixelSize: maxPixelSize) }
+        let image = thumbnailData.flatMap { UIImage(data: $0) }
+        store(thumbnailData: image == nil ? nil : thumbnailData, image: image, key: key)
+        return image
+    }
+
+    /// ImageIO 縮圖（不先解整張大圖；套 EXIF 方向）。純函數，單元測試直測。
+    static func makeThumbnailData(from data: Data, maxPixelSize: Int) -> Data? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage).jpegData(compressionQuality: 0.8)
+    }
+
+    private static func store(thumbnailData: Data?, image: UIImage?, key: String) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if let thumbnailData, let image {
+            memory.setObject(image, forKey: key as NSString)
+            try? thumbnailData.write(
+                to: directory.appendingPathComponent(key).appendingPathExtension(imageExtension),
+                options: .atomic
+            )
+        } else {
+            memory.setObject(NSNull(), forKey: key as NSString)
+            FileManager.default.createFile(
+                atPath: directory.appendingPathComponent(key).appendingPathExtension(noPhotoExtension).path,
+                contents: nil
+            )
+        }
+    }
+
+    /// 掃掉不在 `keepingKeys` 裡的快取檔（日記已刪／已改）。回傳刪掉的檔數。
+    @discardableResult
+    static func prune(keepingKeys: Set<String>) -> Int {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
+            return 0
+        }
+        var removed = 0
+        for name in names {
+            let key = (name as NSString).deletingPathExtension
+            guard !keepingKeys.contains(key) else { continue }
+            if (try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))) != nil {
+                removed += 1
+            }
+        }
+        return removed
+    }
+
+    /// 測試用：清空整個快取（記憶體＋磁碟）。
+    static func removeAll() {
+        memory.removeAllObjects()
+        try? FileManager.default.removeItem(at: directory)
     }
 }
 

@@ -10,9 +10,15 @@ struct RewardManagementView: View {
     @Query(sort: \RewardRedemption.requestedAt) private var allRedemptions: [RewardRedemption]
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
     private var pendingRedemptions: [RewardRedemption] {
-        allRedemptions.filter { $0.status == .requested }
+        let hidden = PendingChildDeletions.parse(pendingChildDeletionsRaw)
+        return allRedemptions.filter { redemption in
+            redemption.status == .requested
+                && !(redemption.redeemedBy.map { hidden.contains($0.id) } ?? false)
+        }
     }
 
     @State private var showCreateSheet = false
@@ -143,6 +149,10 @@ struct RewardManagementView: View {
         guard redemption.status == .requested else { return }
         if approved {
             redemption.status = .approved
+            // 1.12.2：「第一次兌換」等徽章需要在這裡判定。
+            if let child = redemption.redeemedBy {
+                AchievementService.checkAchievements(for: child, in: modelContext)
+            }
         } else {
             redemption.status = .denied
             if let child = redemption.redeemedBy {

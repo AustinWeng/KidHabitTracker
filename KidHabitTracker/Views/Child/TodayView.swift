@@ -56,8 +56,10 @@ struct TodayView: View {
         return TaskSchedulerService.todaysTasks(for: child)
     }
 
+    /// 已完成數：approved ＋ partial（1.13——部分通過已由家長結案、拿了一半
+    /// 星星，不再算在「還剩 N 個」裡）。與 TaskSchedulerService.isCompleted 同口徑。
     private var completedCount: Int {
-        todaysTasks.filter { $0.status == .approved }.count
+        todaysTasks.filter { TaskSchedulerService.isCompleted($0.status) }.count
     }
 
     private var totalCount: Int {
@@ -69,17 +71,19 @@ struct TodayView: View {
         return Double(completedCount) / Double(totalCount)
     }
 
-    /// 全完成判定：今天有任務，且每一個都經家長核可（approved）。
+    /// 全完成判定：今天有任務，且每一個都經家長結案（approved / partial）。
     /// 煙火大秀等「真正的 100%」—— 小孩提交完只是交卷，家長檢查完
     /// 才慶祝。自動首播（autoCelebrateIfNeeded）與進度卡重播共用此判定。
     private var allTasksDone: Bool {
-        totalCount > 0 && todaysTasks.allSatisfy { $0.status == .approved }
+        totalCount > 0 && todaysTasks.allSatisfy { TaskSchedulerService.isCompleted($0.status) }
     }
 
-    /// 全部交卷判定：每一個任務都已提交或已核可（沒有還能動手做的）。
+    /// 全部交卷判定：每一個任務都已提交或已結案（沒有還能動手做的）。
     /// 用來在小孩交出最後一項時給溫和回饋（進度卡文案），不放煙火。
     private var allSubmitted: Bool {
-        totalCount > 0 && todaysTasks.allSatisfy { $0.status == .submitted || $0.status == .approved }
+        totalCount > 0 && todaysTasks.allSatisfy {
+            $0.status == .submitted || TaskSchedulerService.isCompleted($0.status)
+        }
     }
 
     /// 當日建立的約定（1.9）：今日約定卡逐筆顯示（建立序），也是扣星
@@ -338,7 +342,7 @@ struct TodayView: View {
             }
             Spacer()
             if let streak = child?.streakRecord {
-                StreakBadgeView(streak: streak.currentStreak)
+                StreakBadgeView(streak: streak.effectiveStreak)
             }
         }
     }
@@ -460,8 +464,10 @@ struct TodayView: View {
     private func submitTask(_ task: TaskInstance) {
         // Makeup tasks (1.9) can be re-submitted after a rejection — the
         // agreement stays open until the child earns the stars back.
-        let resubmittableMakeup = task.isMakeup && task.status == .rejected
-        guard task.status == .pending || resubmittableMakeup else { return }
+        // 1.12.2：所有被退回的任務都可以重做重交（原本只有補救任務可以，
+        // 一般任務退回後是死路——與設計文件「退回讓孩子再試一次」相違）。
+        guard task.status == .pending || task.status == .rejected else { return }
+        if task.status == .rejected { task.rejectionReason = nil }
         task.status = .submitted
         task.submittedAt = Date()
         task.updatedAt = Date()
@@ -626,6 +632,22 @@ struct TaskCardView: View {
                         }
                         statusBadge
                     }
+
+                    // 家長填的退回理由，原本從未顯示（1.12.2）。
+                    if task.status == .rejected, let reason = task.rejectionReason, !reason.isEmpty {
+                        Text("💬 \(reason)")
+                            .font(.doodleHandwrite(13))
+                            .foregroundStyle(theme.inkSoft)
+                            .lineLimit(2)
+                    }
+
+                    // 1.13：部分通過不再是只有「?」的死路——說明已結案、拿到一半星星。
+                    if task.status == .partial {
+                        Text("👍 做了一部分，先拿一半星星")
+                            .font(.doodleHandwrite(13))
+                            .foregroundStyle(theme.inkSoft)
+                            .lineLimit(2)
+                    }
                 }
 
                 Spacer()
@@ -698,29 +720,21 @@ struct TaskCardView: View {
                 .overlay(Circle().stroke(theme.ink, lineWidth: 3))
 
         case .rejected:
-            if task.isMakeup {
-                // 補救任務被退回可直接重做（1.9）——按鈕重新提交。
-                Button(action: onComplete) {
-                    Image(systemName: "arrow.uturn.left")
-                        .font(.system(size: 20, weight: .heavy))
-                        .foregroundStyle(theme.ink)
-                        .frame(width: 48, height: 48)
-                        .background(Circle().fill(theme.red))
-                        .overlay(Circle().stroke(theme.ink, lineWidth: 3))
-                        .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
-                }
-                .buttonStyle(.plain)
-            } else {
+            // 被退回的任務（一般或補救）都可直接重做——按鈕重新提交（1.12.2）。
+            Button(action: onComplete) {
                 Image(systemName: "arrow.uturn.left")
                     .font(.system(size: 20, weight: .heavy))
                     .foregroundStyle(theme.ink)
                     .frame(width: 48, height: 48)
                     .background(Circle().fill(theme.red))
                     .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+                    .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
             }
+            .buttonStyle(.plain)
 
         case .partial:
-            Image(systemName: "questionmark")
+            // 半顆星＝「做了一部分、拿一半星星」，已結案（1.13 取代原本的「?」）。
+            Image(systemName: "star.leadinghalf.filled")
                 .font(.system(size: 20, weight: .heavy))
                 .foregroundStyle(theme.ink)
                 .frame(width: 48, height: 48)

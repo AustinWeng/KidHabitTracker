@@ -65,6 +65,17 @@ struct FamilySnapshotData: Codable {
     let penaltyCapEnabled: Bool?
     let penaltyCap: Int?
     let penaltySettingsUpdatedAt: Date?
+    /// 1.16 旅行回憶家庭共享（TRAVEL_SHARE_1.16_SPEC 決策 3／4）：owner 建好
+    /// zone-wide CKShare 後把 URL／owner／世代寫進 Family，隨快照傳給其他裝置。
+    /// 全 optional、版本號維持 4（見上方相容規則）：1.15 快照缺 key → nil；
+    /// 1.15 裝置 last-writer-wins 覆寫雲端紀錄時會剝掉這幾欄，所以 merge 規則
+    /// 是「remote nil 輸給本機非 nil」，1.16 裝置下一輪讀-併-寫就補回。
+    /// 仲裁：`travelShareGeneration` 高者贏；同 generation 以
+    /// `travelShareUpdatedAt` **較早**者贏（先建好 share 的人是 owner）。
+    let travelShareURL: String?
+    let travelShareUpdatedAt: Date?
+    let travelShareGeneration: Int?
+    let travelOwnerRecordName: String?
 
     struct LevelSnap: Codable {
         /// v4; v3 and earlier levels have no id — merge falls back to `order`.
@@ -229,13 +240,18 @@ struct FamilySnapshotData: Codable {
         let makeupPointValue: Int?
         /// Owning child for a standalone makeup instance.
         let childId: UUID?
+        /// WP2（1.16）：退回原因——退回終於會跟著同步到小孩那台（稽核 snapshot A7），原因也一起帶。
+        /// 只在 rejected 時寫：""＝這次退回沒有寫原因；nil＝舊版裝置寫的（不知道），套用時不動本機的值。
+        /// optional 新 key：舊快照解碼成 nil，1.13／1.16.0 (1) 解碼時忽略。
+        let rejectionReason: String?
 
         init(
             id: UUID, assignmentId: UUID?, date: Date, status: String,
             pointsAwarded: Int, submittedAt: Date?, reviewedAt: Date?,
             updatedAt: Date?,
             isMakeup: Bool? = nil, makeupTitle: String? = nil,
-            makeupPointValue: Int? = nil, childId: UUID? = nil
+            makeupPointValue: Int? = nil, childId: UUID? = nil,
+            rejectionReason: String? = nil
         ) {
             self.id = id
             self.assignmentId = assignmentId
@@ -249,6 +265,7 @@ struct FamilySnapshotData: Codable {
             self.makeupTitle = makeupTitle
             self.makeupPointValue = makeupPointValue
             self.childId = childId
+            self.rejectionReason = rejectionReason
         }
     }
 
@@ -304,18 +321,62 @@ struct FamilySnapshotData: Codable {
     }
 }
 
+// MARK: - 匯入檔剝掉旅行共享欄位（1.16 決策 (b)）
+
+extension FamilySnapshotData {
+    /// 檔案匯入（SettingsView.applyImport 的非加入代碼路徑）在 merge 前把四個
+    /// travelShare 欄位剝成 nil：匯出檔不視為家庭代碼等級的信任——否則帶著別人家
+    /// URL／generation 的 JSON 會讓本機引擎去 accept 別家的 CKShare，或以較高的
+    /// generation 搶走 owner。欄位是 `let`，只能重建一份。
+    func strippingTravelShare() -> FamilySnapshotData {
+        FamilySnapshotData(
+            version: version,
+            exportedAt: exportedAt,
+            familyName: familyName,
+            levelDefinitions: levelDefinitions,
+            taskTemplates: taskTemplates,
+            rewards: rewards,
+            children: children,
+            tombstones: tombstones,
+            instances: instances,
+            redemptions: redemptions,
+            achievements: achievements,
+            penalties: penalties,
+            penaltyCapEnabled: penaltyCapEnabled,
+            penaltyCap: penaltyCap,
+            penaltySettingsUpdatedAt: penaltySettingsUpdatedAt,
+            travelShareURL: nil,
+            travelShareUpdatedAt: nil,
+            travelShareGeneration: nil,
+            travelOwnerRecordName: nil
+        )
+    }
+}
+
 // MARK: - Export (model → snapshot)
 
 extension FamilySnapshotData {
     /// How far back task instances travel in the snapshot.
     static let instanceWindowDays = 30
+    /// WP2：rejected 才帶原因（沒寫原因＝""，讓收到的一方分得出「沒寫」和「舊版不知道」）。
+    static func exportedRejectionReason(of instance: TaskInstance) -> String? {
+        instance.status == .rejected ? (instance.rejectionReason ?? "") : nil
+    }
+
     /// How far back redemptions travel in the snapshot.
     static let redemptionWindowDays = 90
 
     /// Builds the v4 snapshot of the family's current local state.
     /// `profiles` is passed by callers holding a @Query; it must contain the
     /// family's profiles (parents are skipped, children exported).
-    init(from family: Family, profiles: [UserProfile]) {
+    /// `hiddenChildIds`（WP2）：另一台裝置刪除、還在等這台家長決定的小孩——不上傳、
+    /// 不匯出（連同他們的任務紀錄、兌換、約定、徽章）。預設讀 `PendingChildDeletions`，
+    /// 所以同步上傳與「匯出家庭資料」都自動排除；mergeRemote 自己過濾後傳 []。
+    init(
+        from family: Family,
+        profiles: [UserProfile],
+        hiddenChildIds: Set<UUID> = PendingChildDeletions.ids()
+    ) {
         let now = Date()
         self.version = Self.currentVersion
         self.exportedAt = now
@@ -356,7 +417,7 @@ extension FamilySnapshotData {
                 )
             }
 
-        let children = profiles.filter { $0.role == .child }
+        let children = profiles.filter { $0.role == .child && !hiddenChildIds.contains($0.id) }
 
         self.children = children.map { child in
             // All assignments are exported (active AND retired) so an
@@ -394,7 +455,10 @@ extension FamilySnapshotData {
                     .map {
                         GrowthSnap(
                             id: $0.id, date: $0.date,
-                            heightCm: $0.heightCm, weightKg: $0.weightKg,
+                            // 1.12.2 第二道防線：非有限值（inf/nan）會讓 JSON 編碼 throw、
+                            // 整個家庭停止上傳——匯出時直接視為未填。
+                            heightCm: $0.heightCm.flatMap { $0.isFinite ? $0 : nil },
+                            weightKg: $0.weightKg.flatMap { $0.isFinite ? $0 : nil },
                             note: $0.note, updatedAt: $0.updatedAt
                         )
                     }
@@ -422,7 +486,8 @@ extension FamilySnapshotData {
                             pointsAwarded: $0.pointsAwarded,
                             submittedAt: $0.submittedAt,
                             reviewedAt: $0.reviewedAt,
-                            updatedAt: $0.updatedAt
+                            updatedAt: $0.updatedAt,
+                            rejectionReason: Self.exportedRejectionReason(of: $0)
                         )
                     }
             }
@@ -450,7 +515,8 @@ extension FamilySnapshotData {
                         isMakeup: true,
                         makeupTitle: $0.makeupTitle,
                         makeupPointValue: $0.makeupPointValue,
-                        childId: child.id
+                        childId: child.id,
+                        rejectionReason: Self.exportedRejectionReason(of: $0)
                     )
                 }
         }
@@ -509,5 +575,11 @@ extension FamilySnapshotData {
         self.penaltyCapEnabled = family.dailyPenaltyCapEnabled
         self.penaltyCap = family.dailyPenaltyCap
         self.penaltySettingsUpdatedAt = family.penaltySettingsUpdatedAt
+
+        // 1.16 旅行回憶共享欄位——Family 直出（全 nil = 還沒有裝置建過共享）。
+        self.travelShareURL = family.travelShareURL
+        self.travelShareUpdatedAt = family.travelShareUpdatedAt
+        self.travelShareGeneration = family.travelShareGeneration
+        self.travelOwnerRecordName = family.travelOwnerRecordName
     }
 }

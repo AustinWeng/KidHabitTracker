@@ -1,0 +1,224 @@
+{
+  "frames": [
+    {
+      "nn": "01",
+      "slug": "01_today",
+      "variant": "",
+      "badge": false,
+      "captions": {
+        "zh-Hant": [
+          "做完任務賺星星",
+          "換你們約定的獎勵"
+        ],
+        "en-US": [
+          "Do tasks, earn stars",
+          "Rewards you agreed on"
+        ],
+        "ja": [
+          "おてつだいでほしゲット",
+          "約束のごほうびと交換"
+        ]
+      }
+    },
+    {
+      "nn": "02",
+      "slug": "02_travel_map",
+      "variant": "",
+      "badge": true,
+      "captions": {
+        "zh-Hant": [
+          "全家的旅行回憶",
+          "照片自動貼上地圖"
+        ],
+        "en-US": [
+          "Family Travel Memories",
+          "Photos map themselves"
+        ],
+        "ja": [
+          "家族の旅の思い出",
+          "写真が地図のシールに"
+        ]
+      }
+    },
+    {
+      "nn": "03",
+      "slug": "03_travel_place",
+      "variant": "",
+      "badge": true,
+      "captions": {
+        "zh-Hant": [
+          "每個地方蓋回憶章",
+          "記下孩子那時幾歲"
+        ],
+        "en-US": [
+          "A stamp for each place",
+          "And how old they were"
+        ],
+        "ja": [
+          "思い出スタンプを押して",
+          "そのときの年齢も残す"
+        ]
+      }
+    },
+    {
+      "nn": "04",
+      "slug": "04_growth",
+      "variant": "",
+      "badge": false,
+      "captions": {
+        "zh-Hant": [
+          "WHO 生長曲線",
+          "看見孩子一點一點長大"
+        ],
+        "en-US": [
+          "WHO growth curves",
+          "Watch them grow up"
+        ],
+        "ja": [
+          "WHO成長曲線で",
+          "子どもの成長を見守る"
+        ]
+      }
+    },
+    {
+      "nn": "05",
+      "slug": "05_voice_diary",
+      "variant": "",
+      "badge": false,
+      "captions": {
+        "zh-Hant": [
+          "不會打字",
+          "用說的也能寫日記"
+        ],
+        "en-US": [
+          "Can't type yet?",
+          "Keep a diary by voice"
+        ],
+        "ja": [
+          "まだ字が書けなくても",
+          "声でにっきが書ける"
+        ]
+      }
+    },
+    {
+      "nn": "06",
+      "slug": "06_travel_share",
+      "variant": "intro",
+      "badge": true,
+      "captions": {
+        "zh-Hant": [
+          "旅行回憶全家共享",
+          "兩位家長一起整理"
+        ],
+        "en-US": [
+          "Share Travel Memories",
+          "Both parents, one map"
+        ],
+        "ja": [
+          "旅の思い出を家族で共有",
+          "ふたりの端末で同期"
+        ]
+      }
+    },
+    {
+      "nn": "07",
+      "slug": "07_rewards",
+      "variant": "",
+      "badge": false,
+      "captions": {
+        "zh-Hant": [
+          "星星換獎勵",
+          "孩子自己更有動力"
+        ],
+        "en-US": [
+          "Stars become rewards",
+          "Kids stay motivated"
+        ],
+        "ja": [
+          "ほしをごほうびに",
+          "子どものやる気がつづく"
+        ]
+      }
+    },
+    {
+      "nn": "08",
+      "slug": "08_parent",
+      "variant": "",
+      "badge": false,
+      "captions": {
+        "zh-Hant": [
+          "指派與審核",
+          "爸媽這邊一手掌握"
+        ],
+        "en-US": [
+          "Assign and approve",
+          "All in one dashboard"
+        ],
+        "ja": [
+          "タスクの指定と承認",
+          "保護者がまとめて管理"
+        ]
+      }
+    },
+    {
+      "nn": "09",
+      "slug": "09_extra",
+      "variant": "celebration",
+      "badge": false,
+      "captions": {
+        "zh-Hant": [
+          "全部完成",
+          "放煙火慶祝！"
+        ],
+        "en-US": [
+          "All tasks done",
+          "Time for fireworks!"
+        ],
+        "ja": [
+          "ぜんぶできたら",
+          "花火でお祝い！"
+        ]
+      }
+    },
+    {
+      "nn": "10",
+      "slug": "10_picker",
+      "variant": "",
+      "badge": false,
+      "captions": {
+        "zh-Hant": [
+          "不用註冊・沒有廣告",
+          "我們不會存取資料"
+        ],
+        "en-US": [
+          "No sign-up. No ads.",
+          "We never access data"
+        ],
+        "ja": [
+          "登録不要・広告なし",
+          "データへのアクセスなし"
+        ]
+      }
+    }
+  ],
+  "description": {
+    "zh-Hant": "孩子做任務賺星星，換你們約定好的獎勵\n還有旅行回憶、成長紀錄、語音日記\n不用註冊、沒有廣告，資料用 iCloud 同步、我們不會存取\n\n每天催小孩刷牙、寫作業、收玩具，催到自己心累？點點任務把每天的例行事變成一場賺星星的冒險：孩子完成任務、家長按下通過，星星就入帳，換成你們一起約定好的獎勵。任務之外，也幫你把童年好好收著——去過的地方、長高的曲線、孩子說過的話。\n\n【旅行回憶】全家去過的地方，和孩子那時候的年紀\n- 新增一趟旅行、選幾張照片，App 會從照片的拍攝位置找出這趟去過的地方，自動整理成一個個地點\n- 淡色世界地圖上，每個去過的地方都是一枚照片貼紙；也可以切到時間軸依序回顧\n- 每個地點蓋一枚回憶章，記下地名、日期，以及孩子當時幾歲\n- 寫一句話回憶，記下孩子的「第一次」——第一次看鯨鯊、第一次搭飛機\n- 沒有位置資訊的照片（截圖、轉傳）可以手動選地點\n- 全家共享：另一位家長用家庭代碼加入，旅行、地點與照片透過 iCloud 在兩支手機間同步；照片預設只在 Wi-Fi 下傳輸\n- 不需要相簿或定位權限；旅行資料存在這台裝置，開啟共享後存在建立共享那位家長的 iCloud，我們不會存取\n\n【成長紀錄】看見孩子一點一點長大\n- 記下身高、體重，自動換算 BMI\n- 對照 WHO 生長曲線與百分位，了解孩子的成長趨勢\n- 和上個月、近半年相比長了多少，清楚列出來\n- 每個孩子各有一張自己的曲線\n\n【語音日記】孩子的聲音，值得留下來\n- 按一下就開始說，說出來的話即時變成文字，不會打字也能寫日記\n- 加上照片、選一個今天的心情，就是完整的一篇日記\n- 原聲完整保留，多年後還聽得到孩子當時的聲音\n- 家長可一鍵匯出整本日記備份：錄音、照片，以及一頁可離線翻閱的相簿網頁\n- 語音辨識在裝置上完成，日記只存在自己的裝置與 iCloud\n\n【孩子這邊】\n- 點一下完成今天的任務，賺星星\n- 全部通過的那一刻放煙火慶祝\n- 用星星到「獎勵商店」換你們約定好的獎勵\n- 成長樹升級、連續達成紀錄、成就徽章\n\n【家長這邊】\n- 依星期、難度、星星數指派任務，就像一張會自己動的獎勵表\n- 一鍵通過，或退回讓孩子再試一次\n- 約定機制：孩子行為不當時扣星星，並指派補救任務把星星賺回來——說到做到，等級與成就永遠不會倒退。擔心集點讓孩子「有獎勵才動」？補救設計讓行為有後果、也永遠有回頭的路\n- 每週、每月摘要，孩子的努力一目了然\n- 兩種介面風格：手繪塗鴉或經典簡約\n- 跨裝置同步，家庭代碼可讓另一位家長一起管理\n\n【隱私優先】\n- 不需註冊帳號、沒有廣告、沒有分析追蹤、沒有第三方 SDK\n- 沒有我們自己的伺服器：資料存在你家的裝置，透過 Apple iCloud 同步；家庭代碼用的家庭快照（不含 PIN、照片、日記）存在 App 的 iCloud 公開資料庫。我們不會存取這些資料\n- 家長 PIN 只以加密雜湊保存，不會傳給另一位家長\n- 照片使用系統選擇器，App 不需要相簿存取權限\n\n觸控目標夠大，4 歲的小小孩也能自己操作。支援 iPhone 與 iPad。",
+    "en-US": "Tasks earn stars. Stars earn rewards you agreed on.\nPlus: Travel Memories, Growth Tracking, Voice Diary.\nNo accounts. No ads. Syncs via iCloud, and we never access your data.\n\nDotDot Tasks turns your family's daily routine into a star-earning adventure. Parents assign the tasks, kids check them off, and every approved task earns stars to spend in the family reward shop. Beyond tasks, it keeps the little things of childhood: the places you've been, how they've grown, and what they had to say.\n\nTRAVEL MEMORIES: THE PLACES YOU'VE BEEN, AND HOW OLD THEY WERE\n- Start a trip and pick a few photos; the app finds where they were taken and sorts them into places\n- Every place becomes a photo sticker on a soft world map, or browse your trips on a timeline\n- Each place gets a memory stamp with the place name, the date, and how old each child was\n- Add a one-line memory and note your child's firsts: first whale shark, first flight\n- Photos without location data (screenshots, forwarded pictures) can be placed by hand\n- Family sharing: the other parent joins with your family code, and trips, places and photos sync between both phones over iCloud. Photos move over Wi-Fi only by default\n- No photo library or location permission needed. Travel data stays on the device, and once shared it lives in the iCloud of the parent who started sharing. We never access it\n\nGROWTH TRACKING: WATCH THEM GROW UP\n- Log height and weight; BMI is worked out for you\n- See your child on the WHO growth curves and percentiles for their age\n- Changes since last month and over the past six months, laid out clearly\n- Each child has a chart of their own\n\nVOICE DIARY: YOUR KID'S OWN VOICE, KEPT\n- Tap once and start talking; speech becomes text as they speak, no typing needed\n- Add photos and pick today's mood to finish the entry\n- The original recording is kept, so years from now you can still hear how they sounded\n- Parents can export the whole diary as a backup: audio, photos, and an offline album web page\n- Speech recognition runs on the device; diaries stay on your device and your own iCloud\n\nTHE KID SIDE\n- Tap to finish daily tasks and earn stars\n- Fireworks celebration when everything is approved\n- Spend stars in the reward shop you set up together\n- Level up the growth tree, keep streaks, and earn badges\n\nTHE PARENT SIDE\n- Assign tasks by weekday, difficulty and star value\n- Review and approve with one tap, or return it for another try\n- Promises: when behavior slips, take a few stars, then let a make-up task earn them right back. Levels and badges never go backwards\n- Weekly and monthly summaries at a glance\n- Two interface styles: playful hand-drawn doodle, or clean classic\n- Sync across devices, and share the family with the other parent by code\n\nPRIVACY FIRST\n- No accounts, no ads, no analytics, no third-party SDKs\n- No servers of our own: data stays on your family's devices and syncs through Apple iCloud. The family-code snapshot (no PIN, photos or diaries) is kept in the app's iCloud public database. We never access any of it\n- The parent PIN is stored only as a salted hash and is never shared with the other parent\n- Photos use the system picker only, so the app needs no photo library access\n\nBig touch targets let kids as young as 4 check off tasks on their own. For iPhone and iPad. Built by a parent, for parents.",
+    "ja": "タスクでほしをためて、約束のごほうびと交換\n旅の思い出・成長記録・音声日記もひとつに\n登録不要・広告なし。iCloudで同期、私たちはアクセスしません\n\nポチポチクエストは、毎日のおてつだいを「ほしをためるぼうけん」に変える親子アプリです。保護者がタスクを設定し、子どもがポチッと完了。承認されるとほしがもらえて、家族で決めたごほうびと交換できます。さらに、行った場所、背がのびていく曲線、その日に話したこと——子ども時代の「いま」もいっしょに残せます。\n\n【旅の思い出】家族で行った場所と、そのときの年齢\n- 旅を追加して写真を何枚か選ぶと、撮影した場所から訪れた地点を見つけて、場所ごとにまとめます\n- やさしい色の世界地図の上で、訪れた場所がひとつずつ写真シールに。タイムラインで順にふり返ることもできます\n- 場所ごとに「思い出スタンプ」を押して、地名・日付・そのときの子どもの年齢を記録\n- ひとことの思い出や、「はじめて」の記録——はじめてのジンベエザメ、はじめての飛行機——も残せます\n- 位置情報のない写真（スクリーンショットや転送された写真）は手動で場所を選べます\n- 家族で共有：もうひとりの保護者が家族コードで参加すると、旅・場所・写真がiCloud経由で2台のあいだで同期。写真は標準ではWi-Fiのときだけ転送します\n- 写真へのアクセス権限も位置情報の権限も不要。旅のデータは端末に保存され、共有を始めると共有を作成した保護者のiCloudに保存されます。私たちがアクセスすることはありません\n\n【成長記録】WHO成長曲線で子どもの成長を見守る\n- 身長・体重を記録すると、BMIも自動で計算\n- WHO成長曲線とパーセンタイルで、同じ年齢の目安と照らし合わせられます\n- 先月からの変化、直近半年の成長がひと目でわかります\n- 子どもごとに、その子だけの曲線\n\n【音声日記】子どもの「いまの声」を残す\n- ボタンをひとつ押して話すだけ。話した言葉がその場で文字になります\n- 写真を貼って、きょうの気分をえらべば日記の完成\n- 録音した声はそのまま保存。何年たっても当時の声が聴けます\n- 保護者は日記まるごとをバックアップ書き出しできます（音声・写真・オフラインで見られるアルバムページ入り）\n- 音声認識は端末内で処理。日記はご自身の端末とiCloudだけに保存されます\n\n子どもの画面\n- きょうのタスクをポチッと完了、ほしをゲット\n- ぜんぶ承認されたら花火のお祝い！\n- ためたほしで「ごほうびショップ」へ\n- 成長ツリーのレベルアップ、れんぞく記録、バッジ\n\n保護者の画面\n- 曜日・むずかしさ・ほし数でタスクを設定\n- ワンタップで承認（やり直しのお願いもできます）\n- おやくそく機能：ほしが減っても、とりかえしタスクで取り戻せる。レベルとバッジは絶対に下がりません\n- 週・月ごとのまとめで、がんばりをふり返り\n- 手描き風／クラシックの2つのデザイン\n- 複数デバイスで同期、家族コードでもう一人の保護者とも共有\n\nプライバシー最優先\n- アカウント不要・広告なし・解析なし・外部SDKなし\n- 私たちのサーバーはありません。データはご家族の端末に保存され、Apple iCloudで同期します。家族コード用の家族スナップショット（PIN・写真・日記は含みません）はアプリのiCloud公開データベースに保存されます。私たちがアクセスすることはありません\n- 保護者PINはハッシュ化して保存し、もうひとりの保護者には共有されません\n- 写真はシステムのピッカーのみ使用（写真ライブラリへのアクセス権限は不要）\n\nタッチしやすい大きなボタンで、4歳ごろの小さな子もひとりで操作できます。iPhone・iPadに対応。親が作った、親子のためのアプリです。"
+  },
+  "promotionalText": {
+    "zh-Hant": "全新「旅行回憶」：照片自動貼上世界地圖，另一位家長用家庭代碼加入就能全家共享，透過 iCloud 同步、我們不會存取。再加上對照 WHO 曲線的成長紀錄、用說的就能寫的語音日記，把孩子的童年好好留下來。",
+    "en-US": "New: Travel Memories, shared with the other parent via iCloud. We never access them. Plus Growth Tracking on WHO curves and a Voice Diary kids write by talking.",
+    "ja": "新機能「旅の思い出」：写真が世界地図のシールに。もうひとりの保護者と家族で共有でき、iCloudで同期します（私たちはアクセスしません）。WHO成長曲線の成長記録、話すだけで書ける音声日記もいっしょに。"
+  },
+  "whatsNew": {
+    "zh-Hant": "全新「旅行回憶」——把全家一起去過的地方，和孩子那時候的年紀，一起留下來；還能和另一位家長一起整理！\n\n旅行回憶\n- 新增一趟旅行、從相簿選幾張照片，點點任務會從照片的拍攝位置找出這趟去過的地方，自動整理成一個個地點\n- 淡色世界地圖上，每個去過的地方都是一枚照片貼紙，縮小時自動合併；也可以切到時間軸依序回顧\n- 每個地點蓋一枚「回憶章」，記下地名、日期，以及每個孩子那時候幾歲（例如「7 歲 0 個月」）\n- 可以寫一句話回憶（「鯨鯊像一台公車！」），也能記下孩子的「第一次」——第一次看鯨鯊、第一次搭飛機\n- 沒有位置資訊的照片（截圖、轉傳）可以手動選地點\n- 不需要相簿或定位權限：照片與地點只存在你的裝置和你們家自己的 iCloud，我們不會存取\n\n旅行回憶全家共享\n- 另一位家長用家庭代碼加入後，旅行、地點和照片會透過 iCloud 在兩支手機之間同步；任何一邊新增或修改，另一邊打開 App 就看得到\n- 旅行資料存在「建立共享那位家長」的 iCloud，另一位家長不佔自己的空間；如果那位家長的 iCloud 空間不夠，App 會提醒你們清理後再繼續\n- 照片預設只在 Wi-Fi 下傳輸，行動網路不會偷偷跑流量；想用行動網路也可以在設定裡打開\n- 兩位家長同時修改同一個地點時，會保留較新的那一筆；任一位刪掉的內容，兩邊都會一起清掉，不會「刪了又跑回來」\n- 設定頁新增「旅行回憶家庭共享」開關與「共享狀態」；旅行頁上方也看得到同步進度\n- 隱私：和其他家庭資料一樣，拿到家庭代碼的人就看得到旅行回憶，請只把代碼給家人；資料只在你們的 iCloud 之間傳遞，我們不會存取\n\n也包含：\n- 錄音日記取消後正確恢復自動鎖屏；拔掉耳機或系統音訊重置時自動收尾保留已錄內容\n- 播放日記後釋放音訊，不再壓住其他 App 的音樂\n- App 在前景時，任務審核與獎勵結果的通知也會顯示\n- 支援 iOS 27\n- 家庭資料的刪除與同步更安全：「刪除整個家庭」與「離開家庭並清除這台裝置」分成兩個清楚的選項；清除任何資料前都會先請家長確認，並提醒先備份日記\n\n一直都在的好幫手，還沒用過的話也試試看：\n- 成長紀錄：記下身高體重，對照 WHO 生長曲線看孩子的百分位\n- 語音日記：不會打字的孩子按一下就能用說的寫日記，原聲完整保留",
+    "en-US": "Introducing Travel Memories: keep the places your family has been, along with how old your children were at the time, and build them together with the other parent.\n\nTravel Memories\n- Start a trip, pick a few photos, and DotDot Tasks finds where they were taken and sorts them into places for you\n- Every place becomes a photo sticker on a soft world map, merging into clusters as you zoom out; you can also browse trips on a timeline\n- Each place gets a memory stamp with the place name, the date, and how old each child was (\"Alex was 7 years 0 months, Penny was 3 years 4 months\")\n- Add a one-line memory (\"Alex said the whale shark looked like a bus!\") and note your child's firsts, like a first whale shark or a first flight\n- Photos without location data, such as screenshots or forwarded pictures, can be placed by hand\n- No photo library or location permission needed: your photos and places stay on your devices and in your family's own iCloud, and we never access them\n\nShare Travel Memories with family\n- Once the other parent joins with your family code, trips, places and photos sync between both phones over iCloud. Add or edit on either phone and the other sees it the next time they open the app\n- Travel data lives in the iCloud of the parent who started sharing, so it doesn't use the other parent's storage. If that iCloud runs low on space, the app lets you know so you can free some up\n- Photos transfer over Wi-Fi only by default, so nothing eats your data plan. You can allow cellular in Settings\n- If both parents edit the same place, the newer edit is kept. Anything either parent deletes is cleared on both phones and stays deleted\n- Settings gains a \"Share Travel Memories with Family\" switch and a Sharing Status row; the travel page shows sync progress at the top\n- Privacy: like the rest of your family data, anyone with your family code can see Travel Memories, so share the code only with family. It moves only between your family's iCloud accounts, and we never access it\n\nAlso in this release:\n- Canceling a voice diary now restores auto-lock correctly, and unplugging headphones or an audio reset finishes the recording instead of losing it\n- Audio is released after diary playback, so it no longer keeps other apps' music quiet\n- Task approvals and reward results now appear as notifications while the app is open\n- Ready for iOS 27\n- Safer family data deletion and syncing: \"Delete Entire Family\" and \"Leave Family and Clear This Device\" are now two clearly separate options, and nothing is cleared without a parent's confirmation and a reminder to back up diaries first\n\nAlready in DotDot Tasks, if you haven't tried them yet:\n- Growth Tracking: log height and weight and see where your child sits on the WHO growth curves\n- Voice Diary: kids who can't type yet tap once and talk to write their diary, and the original recording is kept",
+    "ja": "新しい「旅の思い出」——家族で行った場所と、そのときのお子さんの年齢をいっしょに残せます。もうひとりの保護者といっしょに整理することもできます。\n\n旅の思い出\n- 旅を追加して写真をいくつか選ぶと、撮影した場所から訪れた地点を見つけて、場所ごとにまとめます\n- やさしい色の世界地図の上で、訪れた場所がひとつずつ写真シールになり、縮小すると自動でまとまります。タイムラインで順にふり返ることもできます\n- 場所ごとに「思い出スタンプ」を押して、地名と日付、そのときの年齢（「あおいは7歳0か月、ひなたは3歳4か月」）を残します\n- ひとことの思い出（「あおい『ジンベエザメはバスみたい！』」）や、「はじめて」の記録——はじめてのジンベエザメ、はじめての飛行機——も残せます\n- 位置情報のない写真（スクリーンショットや転送された写真）は、手動で場所を選べます\n- 写真へのアクセス権限も位置情報の権限も不要です。写真と場所はあなたの端末とご家族のiCloudにだけ保存され、私たちがアクセスすることはありません\n\n旅の思い出を家族で共有\n- もうひとりの保護者が家族コードで参加すると、旅・場所・写真がiCloud経由で2台のあいだで同期します。どちらで追加・編集しても、もう一方はアプリを開いたときに見られます\n- 旅のデータは共有を作成した保護者のiCloudに保存されるので、もうひとりの保護者の容量は使いません。その保護者のiCloudの空き容量が足りないときは、整理してから続けられるようおしらせします\n- 写真は標準ではWi-Fiのときだけ転送します。モバイル通信を使いたい場合は設定でオンにできます\n- 同じ場所を二人が同時に編集したときは、新しいほうを残します。どちらかが削除したものは両方から消え、復活しません\n- 設定に「旅の思い出を家族と共有」スイッチと「共有の状態」が加わりました。旅のページの上部でも同期の進み具合が見られます\n- プライバシー：ほかの家族データと同じく、家族コードを知っている人は旅の思い出を見られるので、コードはご家族だけに伝えてください。データはご家族のiCloudのあいだだけを行き来し、私たちがアクセスすることはありません\n\nこのバージョンには次も含まれます：\n- 音声日記をキャンセルしたあと自動ロックが正しく戻るようになりました。イヤホンを抜いたときやオーディオがリセットされたときも、録音を残して終了します\n- 日記の再生後にオーディオを解放するようになり、ほかのアプリの音楽を小さくしたままにしません\n- アプリを開いているあいだも、タスクの承認結果やごほうびの通知が表示されます\n- iOS 27 に対応しました\n- 家族データの削除と同期がより安全になりました。「ファミリー全体を削除」と「ファミリーから退出してこの端末を消去」をはっきり分け、データを消去する前には必ず保護者に確認し、日記のバックアップもおすすめします\n\nすでにあるこんな機能も、まだの方はぜひ：\n- 成長記録：身長・体重を記録して、WHO成長曲線でお子さんの成長を見守れます\n- 音声日記：字が書けなくても、ボタンを押して話すだけで日記に。録音した声もそのまま残ります"
+  },
+  "keywords": {
+    "zh-Hant": "零用錢,打卡,貼紙,星星,積分,親子,存摺,改善,育兒,成長,身高,體重,行為,日記,語音,正向教養,獎勵表,chores,kids,allowance,旅行,旅遊,回憶,足跡,地圖,紀錄,生長曲線",
+    "en-US": "kids,rewards,habits,routine,family,voice,journal,memories,travel,map,growth,height,chart,tracker",
+    "ja": "子供,子ども,お手伝い,ご褒美,シール,ポイント,習慣,ほし,タスク,家族,家事,育児,子育て,しつけ,日記,音声,録音,記録,アルバム,成長,身長,体重,成長曲線,旅行,旅,思い出,地図,写真"
+  }
+}

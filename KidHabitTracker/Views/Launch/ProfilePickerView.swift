@@ -18,9 +18,18 @@ struct ProfilePickerView: View {
     /// (snapshots no longer carry one, so the family sits on the well-known
     /// default until this sheet completes).
     @State private var showForcedPINSetup = false
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
     private var children: [UserProfile] {
         (family.profiles ?? []).filter { $0.role == .child }
+            .excludingPendingDeletion(pendingChildDeletionsRaw)
+    }
+
+    /// 體驗審查 nit：另一台刪除、等家長決定而先隱藏的小孩。小孩找不到自己的頭像時要有一句說明
+    /// （決定卡在需要 PIN 的家長總覽）。
+    private var hasHiddenChildren: Bool {
+        children.count < (family.profiles ?? []).filter { $0.role == .child }.count
     }
 
     private var parentProfile: UserProfile? {
@@ -119,6 +128,14 @@ struct ProfilePickerView: View {
                     }
                     .padding(.horizontal, 20)
 
+                    if hasHiddenChildren {
+                        Text("有小孩等家長在「家長管理」確認")
+                            .font(.doodleHandwrite(15))
+                            .foregroundStyle(Color.doodleInkSoft)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                    }
+
                     // Parent gate
                     if parentProfile != nil {
                         Button {
@@ -210,10 +227,15 @@ private struct ChildPickerCard: View {
                 VStack(spacing: 12) {
                     ZStack {
                         DashedStarRing(size: 136)
+                        // showLabel: false 是必要的——名字由下方的 Text 畫，
+                        // AvatarView 內建標籤會在頭像下方多一個空 Text 加 8pt
+                        // 間距，讓 ZStack 置中時頭像比星環中心高出約 15pt
+                        //（Austin 2026-09-18 實機回報「照片與星環偏掉」）。
                         AvatarView(
                             name: "",
                             iconName: child.avatarName,
                             size: 92,
+                            showLabel: false,
                             imageData: child.avatarImageData
                         )
                     }
@@ -271,6 +293,16 @@ struct OnboardingView: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
 
+    /// WP1 item 5：等不到 iCloud 匯入（逾時或鏡射失敗）才進 Onboarding 時的一行說明。
+    var importNote: String? = nil
+
+    /// WP1 item 7：「啟用 iCloud 同步」關著時，加入後的家庭快照同步不會跑——加入分頁先說清楚。
+    @AppStorage(TravelShareSettings.iCloudSyncKey) private var iCloudSyncEnabled = true
+    /// 第四輪審查（資料安全 must）：開關是「離開家庭並清除／只清除這台」為了保護同 Apple ID 的其他
+    /// 裝置而關的——家庭快照同步照常（FamilySyncGate），**不能**叫使用者去打開（一打開就把這個 Apple ID
+    /// 私有庫裡的舊家庭匯回來）。
+    @AppStorage(DeviceLocalWipe.iCloudOffNoticeKey) private var iCloudOffAfterLeaving = false
+
     // MARK: Mode
     @State private var mode: OnboardingMode = .create
 
@@ -286,6 +318,13 @@ struct OnboardingView: View {
     @State private var foundSnapshot: FamilySnapshotData?
     @State private var joinError: String?
     @State private var isJoining       = false
+
+    // MARK: iCloud status（1.12.1 治本：onboarding 即時偵測與顯示）
+    // 加入家庭必須有 iCloud；建立家庭可離線。狀態在回前景與帳號變更
+    // 通知時刷新，使用者去「設定」登入後回來，橫幅即自動消失。
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @State private var isICloudSignedIn = CloudKitSyncService.isICloudSignedIn
 
     // MARK: Helpers (create mode)
     private var validNames: [String] {
@@ -306,6 +345,18 @@ struct OnboardingView: View {
                 Image(systemName: "star.fill")
                     .font(.system(size: 64))
                     .foregroundStyle(Color.starGold)
+                    // iCloud 狀態刷新：回前景（去「設定」登入後返回）與
+                    // 帳號變更通知都重讀一次，橫幅/按鈕即時反應。
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase == .active {
+                            isICloudSignedIn = CloudKitSyncService.isICloudSignedIn
+                        }
+                    }
+                    .onReceive(NotificationCenter.default.publisher(
+                        for: .NSUbiquityIdentityDidChange)
+                        .receive(on: DispatchQueue.main)) { _ in
+                        isICloudSignedIn = CloudKitSyncService.isICloudSignedIn
+                    }
 
                 Text("點點任務")
                     .font(.largeTitle)
@@ -314,6 +365,22 @@ struct OnboardingView: View {
                 Text("幫助孩子養成好習慣")
                     .font(.title3)
                     .foregroundStyle(.secondary)
+
+                if let importNote {
+                    Label {
+                        Text(importNote)
+                            .font(.footnote)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "icloud.slash")
+                            .foregroundStyle(Color.appPrimary)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.appPrimary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 24)
+                }
 
                 // Mode picker
                 Picker("", selection: $mode) {
@@ -398,11 +465,29 @@ struct OnboardingView: View {
             .padding(.horizontal, 40)
 
             Button {
+                // 1.16 家庭刪除修正（審查 DS-6）：先清掉上一個家庭殘留的代碼——本機家庭
+                // 被清空（鏡射、iCloud 帳號切換等）但代碼沒清時會回到這裡；不清的話設定頁
+                // 不會產生新代碼，新家庭會同步進舊代碼的雲端記錄，這台還會變成那個家庭的
+                // creator。沒做完的「刪除整個家庭」紀錄也屬於舊家庭，一併作廢；旅行引擎
+                // 的 state 同理。
+                UserDefaults.standard.removeObject(forKey: "familyCode")
+                WholeFamilyDeletionJournal.clear()
+                FamilyDeletedNotice.clear()
+                TravelShareIntro.hasShown = false
+                Task { await TravelShareEngine.shared.resetState() }
                 DataSeeder.seedInitialData(
                     in: modelContext,
                     childNames: validNames,
                     parentName: resolvedParentName
                 )
+                // WP1 item 4：家庭代碼在建立家庭時就產生（設定頁不再自動產生——同 Apple ID 的
+                // 新裝置經鏡射拿到家庭時會悄悄換代碼、家庭分裂）。建立者的 Apple ID 在第一次
+                // 上傳成功時釘住（CloudKitSyncService.performSync）。
+                UserDefaults.standard.set(CloudKitSyncService.shared.generateFamilyCode(), forKey: "familyCode")
+                // 1.16 家庭刪除修正（R1）：建立新家庭的這台裝置是 creator——只有它有
+                // 「刪除整個家庭」。上一個家庭殘留的「加入後待設 PIN」旗標不屬於這個家庭，一併清掉。
+                FamilyRoleStore.set(.creator)
+                UserDefaults.standard.removeObject(forKey: FamilyRoleStore.needsPINSetupAfterJoinKey)
             } label: {
                 Text("開始使用")
                     .font(.headline)
@@ -416,14 +501,79 @@ struct OnboardingView: View {
             }
             .disabled(validNames.isEmpty)
             .padding(.horizontal, 40)
-            .padding(.bottom, 20)
+            .padding(.bottom, 8)
+
+            // 建立家庭不需要 iCloud——未登入時給安心說明而非警示，
+            // 呼應 app 的隱私定位（本機可用、登入才同步）。
+            if !isICloudSignedIn {
+                Label {
+                    Text("還沒登入 iCloud 也可以先開始：資料會保存在這台裝置，之後登入 iCloud 即可跨裝置同步。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } icon: {
+                    Image(systemName: "icloud.slash")
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 40)
+                .padding(.bottom, 20)
+            }
         }
     }
 
     // MARK: - Join content
 
+    /// 加入分頁的 iCloud 警示橫幅：未登入時擋在最前面，附一鍵開設定。
+    private var iCloudWarningBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text("加入家庭需要 iCloud")
+                    .font(.subheadline.bold())
+            } icon: {
+                Image(systemName: "exclamationmark.icloud.fill")
+                    .foregroundStyle(Color.appDanger)
+            }
+            Text("這台裝置還沒登入 iCloud。請到「設定」最上方登入 Apple 帳號，登入後回到這裡就能繼續。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(url)
+                }
+            } label: {
+                Text("打開設定")
+                    .font(.caption.bold())
+            }
+            .buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.appDanger.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 40)
+    }
+
     private var joinContent: some View {
         VStack(spacing: 20) {
+            if !isICloudSignedIn {
+                iCloudWarningBanner
+            } else if !iCloudSyncEnabled {
+                // WP1 item 7：使用者親手關掉開關時家庭快照同步完全不碰雲端（加入時的查詢是使用者明確要求，
+                // 照做）。第四輪審查：開關是清除這台時 App 關的 → 家庭同步照常，只說明、不叫使用者去打開。
+                Label {
+                    Text(iCloudOffAfterLeaving
+                         ? String(localized: "這台在離開家庭時關閉了「啟用 iCloud 同步」。加入後仍會照常和其他家人同步，只是這台的資料不會同步到使用同一個 Apple ID 的其他裝置；不需要為了加入家庭打開它。")
+                         : String(localized: "這台裝置的「啟用 iCloud 同步」目前是關閉的。加入後請到「設定」打開，才會和其他家人同步。"))
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "icloud.slash")
+                        .foregroundStyle(Color.appPrimary)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.appPrimary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 40)
+            }
             // Code input row
             VStack(alignment: .leading, spacing: 8) {
                 Text("家庭代碼")
@@ -445,7 +595,8 @@ struct OnboardingView: View {
 
                     Button("查詢") { searchFamily() }
                         .buttonStyle(.borderedProminent)
-                        .disabled(joinCode.count < CloudKitSyncService.familyCodeAcceptedLengths.lowerBound || isSearching)
+                        .disabled(joinCode.count < CloudKitSyncService.familyCodeAcceptedLengths.lowerBound
+                                  || isSearching || !isICloudSignedIn)
                 }
                 .padding(.horizontal, 40)
             }
@@ -532,6 +683,12 @@ struct OnboardingView: View {
     private func searchFamily() {
         let code = joinCode.uppercased().trimmingCharacters(in: .whitespaces)
         guard CloudKitSyncService.familyCodeAcceptedLengths.contains(code.count) else { return }
+        // 1.12.1：未登入 iCloud 就碰 CloudKit 會在 CKContainer init 直接
+        // 閃退（新手機/小孩備用機常見），先擋下並給出可行動的指引。
+        guard CloudKitSyncService.isICloudSignedIn else {
+            joinError = String(localized: "這台裝置還沒登入 iCloud。請先到「設定」App 登入 iCloud，再回來加入家庭")
+            return
+        }
         isSearching   = true
         joinError     = nil
         foundSnapshot = nil
@@ -540,12 +697,12 @@ struct OnboardingView: View {
                 let snap = try await CloudKitSyncService.shared.fetchSnapshot(code: code)
                 isSearching   = false
                 foundSnapshot = snap
-            } catch let ckError as CKError where ckError.code == .serverRejectedRequest {
-                isSearching = false
-                joinError   = String(localized: "雲端服務設定中，請稍後再試")
             } catch {
+                // 1.16（R6）：與 SettingsView.performJoin 同一份分類——家庭已被建立者
+                // 刪除、真的查不到、連線失敗、需要更新 App 各自說清楚（以前 generic
+                // catch 一律顯示「找不到此家庭代碼」）。
                 isSearching = false
-                joinError   = String(localized: "找不到此家庭代碼，請確認代碼是否正確")
+                joinError   = FamilyJoinFailure(error).message
             }
         }
     }
@@ -553,7 +710,9 @@ struct OnboardingView: View {
     private func joinFamily() {
         guard let snapshot = foundSnapshot else { return }
         isJoining = true
-        let code  = joinCode.uppercased()
+        // trim 與 searchFamily 一致：帶空白的代碼（訊息複製貼上常見）若原樣
+        // 入庫，之後每次 sync 會組出不同的 recordID，家庭資料就此分裂。
+        let code  = joinCode.uppercased().trimmingCharacters(in: .whitespaces)
         let name  = joinParentName.trimmingCharacters(in: .whitespaces)
 
         // 1. Create a bare Family. PRIVACY (S2.1.1): snapshots no longer
@@ -582,12 +741,27 @@ struct OnboardingView: View {
         } catch {
             isJoining = false
             joinError = String(localized: "套用家庭資料時發生錯誤，請重試")
-            modelContext.delete(family)
+            // rollback 而非 delete(family)：merge 失敗時 apply 可能已經
+            // rollback 過，family/parent 這兩筆未落盤的 insert 已被銷毀，
+            // 再對失效的 model 呼叫 delete 會直接 fatal。rollback 冪等，
+            // 兩種情況（apply 已回滾／merge 前段就 throw）都安全清乾淨，
+            // 也一併撤銷孤兒 parent。
+            modelContext.rollback()
             return
         }
 
         // 4. Persist family code so future syncs use the same shared record
         UserDefaults.standard.set(code, forKey: "familyCode")
+        // 1.16 家庭刪除修正（R1）：用代碼加入的裝置是 member——只能離開家庭並清除
+        // 這台裝置，沒有刪除整個家庭的入口。舊家庭沒做完的刪除紀錄一併作廢。
+        FamilyRoleStore.set(.member)
+        WholeFamilyDeletionJournal.clear()
+        FamilyDeletedNotice.clear()
+        // 1.16 旅行共享：換了家庭 → 引擎 state 作廢（冪等）、說明卡下次進旅行頁再看一次。
+        // WP3：待清單裡同代碼的舊項目作廢（重新加入後不能被回前景的重試刪掉共享區域）。
+        TravelShareSettings.removePendingZoneWipe(familyCode: code)
+        TravelShareIntro.hasShown = false
+        Task { await TravelShareEngine.shared.resetState() }
 
         // 5. Force a parent-PIN setup on first arrival at the profile picker
         //    (S2.1.1) — cleared once a non-default PIN has been set.

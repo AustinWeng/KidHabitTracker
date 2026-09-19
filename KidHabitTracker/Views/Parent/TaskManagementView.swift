@@ -9,9 +9,11 @@ struct TaskManagementView: View {
     private var templates: [TaskTemplate]
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }
+        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
     }
     @State private var showCreateSheet = false
     @State private var editingAssignment: TaskAssignment?
@@ -202,9 +204,11 @@ struct TaskCreationView: View {
            sort: templateSort)
     private var templates: [TaskTemplate]
     @Query private var allProfiles: [UserProfile]
+    /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }
+        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
     }
     @Query private var families: [Family]
 
@@ -317,13 +321,37 @@ struct TaskCreationView: View {
         }
     }
 
+    /// 1.13：這個範本在目前的小孩 + 排程下已經指派過（會撞日）→ 選單裡
+    /// 灰掉不可選。列表仍保留全部範本，編輯 / 拖曳排序 / 滑動刪除的
+    /// offsets 才不會對不上 `templates`。
+    private func isAlreadyAssigned(_ template: TaskTemplate) -> Bool {
+        guard let child = selectedChild,
+              let rule = scheduleType.recurrenceRule(customDays: customDays, onceDate: onceDate)
+        else { return false }
+        return TaskSchedulerService.conflictingAssignment(for: child, template: template, rule: rule) != nil
+    }
+
+    /// The existing assignment that makes the current selection a duplicate
+    /// (selected child already has the selected template on an overlapping
+    /// schedule); nil when the selection is fine or incomplete.
+    private var conflictingAssignment: TaskAssignment? {
+        guard useExistingTemplate, let child = selectedChild, let template = selectedTemplate,
+              let rule = scheduleType.recurrenceRule(customDays: customDays, onceDate: onceDate)
+        else { return nil }
+        return TaskSchedulerService.conflictingAssignment(for: child, template: template, rule: rule)
+    }
+
     private var templatePickerSection: some View {
         Section {
             ForEach(Array(templates.enumerated()), id: \.element.id) { index, template in
                 TemplateSelectorRow(
                     template: template,
                     isSelected: selectedTemplate?.id == template.id,
-                    onTap: { selectedTemplate = template },
+                    assignedTo: isAlreadyAssigned(template) ? selectedChild?.name : nil,
+                    onTap: {
+                        guard !isAlreadyAssigned(template) else { return }
+                        selectedTemplate = template
+                    },
                     onEdit: { editingTemplate = template }
                 )
                 .padding(.horizontal, 14)
@@ -454,6 +482,15 @@ struct TaskCreationView: View {
                         .parentInk()
                         .tint(theme.primary)
                 }
+
+                // 1.13：同一範本重複指派給同一小孩會出現兩張相同任務卡、
+                // 可領兩份星星——建立鈕停用並說明原因。
+                if let conflict = conflictingAssignment, let child = selectedChild {
+                    Text("\(child.name) 已經有「\(conflict.template?.title ?? "")」這個任務了")
+                        .parentFont(.doodleBody(13))
+                        .foregroundStyle(theme.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .doodleListRow()
         }
@@ -464,7 +501,7 @@ struct TaskCreationView: View {
         // 自訂 with no day chosen would produce a rule that never fires.
         if scheduleType == .custom && customDays.isEmpty { return false }
         if useExistingTemplate {
-            return selectedTemplate != nil
+            return selectedTemplate != nil && conflictingAssignment == nil
         } else {
             return !title.trimmingCharacters(in: .whitespaces).isEmpty
         }
@@ -472,6 +509,9 @@ struct TaskCreationView: View {
 
     private func createTask() {
         guard let child = selectedChild, let family = families.first else { return }
+        // Last line of defense for the duplicate guard (建立 is disabled
+        // whenever this is non-nil, so normally unreachable).
+        guard conflictingAssignment == nil else { return }
 
         let template: TaskTemplate
         if useExistingTemplate, let existing = selectedTemplate {
@@ -718,6 +758,8 @@ struct EditAssignmentView: View {
 struct TemplateSelectorRow: View {
     let template: TaskTemplate
     let isSelected: Bool
+    /// 1.13：非 nil ＝ 這個範本已指派給該小孩（同排程會撞日）→ 灰掉、不可選。
+    var assignedTo: String? = nil
     let onTap: () -> Void
     let onEdit: () -> Void
     // Read inside the row (a child of the List) so EditButton's toggling is
@@ -735,9 +777,17 @@ struct TemplateSelectorRow: View {
                 fill: Color.forCategory(template.category).opacity(0.6),
                 size: 32
             )
-            Text(template.title)
-                .parentFont(.doodleHandwrite(16))
-                .parentInk()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(template.title)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
+                if let assignedTo {
+                    Text("已指派給 \(assignedTo)")
+                        .parentFont(.doodleBody(12))
+                        .parentInkSoft()
+                }
+            }
+            .opacity(assignedTo == nil ? 1 : 0.45)
             Spacer()
             if isSelected {
                 Image(systemName: "checkmark")

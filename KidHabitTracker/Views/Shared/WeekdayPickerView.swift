@@ -27,9 +27,9 @@ struct WeekdayPickerView: View {
     /// Canonical day sets — forwarded from `RecurrenceRule`, the single
     /// source of truth (S2.2.8), so the picker's shortcut chips and the
     /// rule's displayName/includesDay can never drift apart.
-    static let everydayDays = RecurrenceRule.everydayDaySet
-    static let weekdayDays  = RecurrenceRule.weekdayDaySet
-    static let weekendDays  = RecurrenceRule.weekendDaySet
+    nonisolated static let everydayDays = RecurrenceRule.everydayDaySet
+    nonisolated static let weekdayDays  = RecurrenceRule.weekdayDaySet
+    nonisolated static let weekendDays  = RecurrenceRule.weekendDaySet
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
