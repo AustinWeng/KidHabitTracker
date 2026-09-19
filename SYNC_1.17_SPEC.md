@@ -1,0 +1,1190 @@
+# 1.17 跨 Apple ID 雙向同步規格（定稿）
+
+> 2026-09-19 定稿。依據：SYNC_1.17_DECISION.md（方案比較與建議）、workflow wf_c5da971c-e8a 的設計 B 與三位評審全文、FAMILY_DELETE_1.16_SPEC.md、TRAVEL_SHARE_1.16_SPEC.md、TWO_PHONE_TEST_1.16.md、Austin 2026-09-19 的決定，以及兩位審查員（data-safety、implementability）對草稿的審查。
+>
+> **行號慣例：** 本文引用的程式碼行號，除非另外註明，一律以 commit a407232 為準。分支 claude/1.17 目前的 HEAD 是 32b13b1，其中 3d55e5b（第 2 個 PR，同步前置）改了 CloudKitSyncService.swift、SettingsView.swift，並新增 FamilyUploadStatus.swift；這兩個既有檔案在 HEAD 的行號比 a407232 晚約 8 到 18 行（例如 deleteChild 在 a407232 是 SettingsView.swift:2018，在 HEAD 是 :2036）。註明「HEAD:」的指 32b13b1。「aa536eb:」指 1.13，「78dae68:」指 1.7.x 那一代的寫回程式。
+>
+> **仍待 Austin 確認的三件事：** §5.4 刪小孩的 24 小時發布延遲、§3.4 核准短碼、§6.3 單向期間只存在成員裝置上的小孩。
+
+---
+
+## 0. 決策摘要
+
+1. **路線。** 1.17 做縮小範圍的 B：每位成員寫一筆自己建立的 FamilyMember 記錄，建立者 Apple ID 的 1.17 裝置合併後發布到 family-<code>。整套放在遠端開關後面，預設關閉；C（CKShare）不排時程。不動主容器 schema，FamilySync 不加索引。
+2. **成員權限。** 成員除了「刪除整個家庭」以外什麼都能做，本規格沒有任何限制成員的機制。保險只有事後型的：建立者裝置保留可復原的刪除紀錄與逐筆刪除快照（§5.3）、接收端既有的兩段式刪小孩確認卡（§5.2）、以及待 Austin 確認的刪小孩 24 小時發布延遲（§5.4）。1.13 看到小孩刪除標記會串聯硬刪，日記救不回來，這是 B 上線後唯一無法完全緩解的風險（§5.5）。
+3. **單向期間的舊修改。** 成員第一次啟用雙向時，在成員裝置上全螢幕列出（要家長 PIN），1.17 預設捨棄、不補送，捨棄前自動備份。捨棄只擋「捨棄當下那一版」，之後對同一個實體的新修改照常送出（§6，審查後改寫）。
+4. **星星。** 改成有固定 id 的加扣星事件，建立者只套用一次，已套用 id 記在 family-<code> 的 `extAppliedStarEvents`。上傳的星星值一律等於「這一輪伺服器記錄解碼出來的 canonical 值＋這一輪新套用事件的總和」，絕不拿合併後的本機值當基準（§4.3、§4.4，審查兩位都指出的 must）。全勤獎勵改成「某天金額」的暫存器，不再用會相撞的固定 id（§4.2）。
+5. **開關。** 遠端開關記錄 appconfig-v1 由 Austin 預先建立並驗證 creatorUserRecordID（先把 `__defaultOwner__` 換成實名再比對）。全家是否處於雙向，以建立者寫在 family-<code> 上的 `extSyncState` 為準，換世代只看 AppConfig 的 `generation`，不看各裝置自己觀察到的切換（§7）。
+6. **最大的風險**（依嚴重度）：(a) 1.13 裝置收到成員發起的刪小孩會硬刪、日記無法復原；(b) 星星事件模型的正確性，要靠「以使用者動作為標準答案」的性質測試守住（§11.2）；(c) CloudKitSyncService 目前無法做行為測試，第 3 個 PR 必須先加雲端介面抽象（FamilyCloudGateway）。
+7. **下一步。** 第 2 個 PR（同步前置）已在分支上提交為 3d55e5b。同步鏈接下來是：先量 FSXLS3UC5F 的 dataJSON 實際大小、做階段 0 的 Development 權限驗證（不是 PR），然後第一個要實作的 PR 是**第 3 個 PR「雲端介面抽象＋開關＋擴充欄位基礎」**。介面雙風格（第 1 個 PR）和同步鏈互不相依，可以平行做。
+
+---
+
+## 0.1 審查修正紀錄
+
+收到 2 位審查：data-safety（以下簡稱 DS）與 implementability（簡稱 IM）。兩位對同一問題的意見合併成一條。每條註明是否採用、改在哪裡、理由。凡是審查員引用的程式碼，定稿前都已抽查，下表「查證」欄寫的是實際看到的內容。
+
+### 採用（must）
+
+| # | 來源 | 問題 | 處理 | 查證與理由 |
+|---|---|---|---|---|
+| M1 | DS-1、IM-1 | 草稿 I2 寫「V_{k-1} 經 mergeRemote 之後的值」當星星基準，建立者自己 outbox 的事件會加兩次 | 採用。§3.2 步驟 5、§4.3、§4.4 I2 改為：基準＝這一輪 serverRecord 解碼、尚未合併的 dataJSON 裡每個小孩的星星值；永遠不讀合併後的本機 store。加測試「建立者本機加 5 顆後立刻同步，canonical 只多 5 顆」 | PointsService.swift:45-48 加星時同時設 starsUpdatedAt＝Date()；SnapshotMergeService.swift:678-680 星星群組以時鐘最後寫入者勝、同分保留本機。兩者合起來，mergeRemote 之後本機值已含 outbox 事件，確實會重複 |
+| M2 | DS-2、IM-11 | 成員新建、canonical 還沒有的小孩，星星群組沒有被中和，整組收下後再套用事件，重複加星 | 採用。§3.2 (g)：canonical 沒有的小孩一律中和成 0／0／distantPast；建立者本機 PendingChildDeletions 裡的小孩，中和成建立者本機值。性質測試加「成員新建小孩後加星」 | 草稿只寫「換成建立者本機的值」，新小孩沒有本機值可換 |
+| M3 | DS-3、IM-2 | 全勤獎勵 `bonus:<child>:<day>`、`bonusadj:…:<新金額>` 同一天合法重複出現，第二次被 id 去重吞掉 | 採用，改成「某天金額暫存器」（§4.2）。**不採用 IM 建議的「從 bonusHistory 算當天序號」**，也不採用「每次隨機 UUID」，理由見右 | 查證：關掉全勤會呼叫 revokeOrAdjustTodayBonus、打開會再呼叫 checkDailyBonus（SettingsView.swift:1088、:1095；HEAD:1106、:1113），撤銷時 lastDailyBonusDate 設 nil（PointsService.swift:128），同一天可以再發。**序號法不可行**：removeBonusAward 會把當天那筆從 bonusHistory 刪掉（StreakRecord.swift:86-93），updateBonusAward 也是先刪再加（:96-99），所以「當天第幾次」數出來會重複。**隨機 UUID** 會讓兩台裝置同一天各發一次的全勤變成真的發兩次。暫存器法同時解決兩者 |
+| M4 | IM-3 | 性質測試用事件 id 當標準答案，id 相撞時照樣通過 | 採用。§11.2 改為每個使用者動作另記「預期 δ」（這個動作在 1.16 單機上會讓星星變多少）當標準答案；模擬器直接呼叫正式的 StarEventLedger 與 SnapshotMergeService.merge | 測試不能拿被測的東西當標準答案 |
+| M5 | DS-4、IM-4 | DiscardedEntityIds 是永久黑名單，收了共用實體與小孩 id，之後的合法修改永遠送不出去 | 採用，合併兩位的修法（§6.2）：共用實體（這台改過、這台刪掉的）不列名單，靠 canonicalWins 對齊就夠；只有「只有這台有」的實體列入，而且存成 (id, kind, 捨棄時的 updatedAt)，只擋 updatedAt 不晚於那一版的內容；星星不寫 id；「這台刪掉的」同時從 Family.tombstones 移除本機標記 | ChildSnap 巢狀包著 assignments 與 growthRecords（SnapshotMergeService.swift:319-330 在子樹內合併），排除小孩 id 等於排除整棵子樹；Family.tombstones 合併取聯集（:99-103），本機標記不移除就會一直存在 |
+| M6 | IM-5 | 排程器每台自產的今日 pending 實例會被判成「只有這台有」而永久捨棄；canonicalWins 和「apply 永不刪實例」衝突 | 採用（§6.1、§6.2）：比對排除排程器產生、狀態仍是 pending 的實例，以及成就、連續天數等衍生資料；實例一律不刪，只把狀態欄位退回 canonical 對應實例的值 | TaskSchedulerService.swift:13-70 每台用新 UUID 建今日實例、跨裝置靠 mergeRank 與 id 去重；SnapshotMergeService.swift:1124 註明 apply 永不刪 TaskInstance |
+| M7 | IM-6 | 讀自己建立的記錄時 creatorUserRecordID 是 `__defaultOwner__`，直接比對寫死的實名會讓 Austin 自己的裝置永遠判定開關關閉 | 採用。§2.4、§7.2：所有伺服器填的身分欄位先經 AppleIDRelation.resolvedName 解析；拿不到這台的 userRecordName 時，開關視為關閉，成員記錄只略過這一輪 | a407232:CloudKitSyncService.swift:733-738 的 pinCreator 已經這樣處理 |
+| M8 | IM-7 | 「App Store build 不編入除錯覆寫」編譯期做不到：TestFlight 與 App Store 是同一個 Release 執行檔 | 採用。§7.3：改成執行期用 AppTransaction.shared 的 environment（.sandbox 或 .xcode）判斷，並加 userRecordName 允許名單 | repo 裡沒有任何 AppTransaction 或 appStoreReceiptURL 的使用；專案只有 Debug 與 Release 兩組態 |
+| M9 | IM-8 | CloudKitSyncService 沒有可替換的雲端介面，規格列的行為測試寫不出來；CKRecord 不是 Sendable | 採用。第 3 個 PR 先加 FamilyCloudGateway（Sendable）、DTO 與 FakeFamilyCloudGateway（§11.1、§12）；放寬「既有測試不改任何斷言」為「行為等價、文字斷言語意照舊」 | a407232:CloudKitSyncService.swift:71-76 的 container 與 publicDB 是 private lazy；旅行共享已有 TravelShareGateway 的先例 |
+| M10 | IM-9 | 階段 0 用 cktool import-schema 可能動到 Development 的救援資料 | 採用。§10.4 步驟 1 改為首選 Console 手動新增；用 cktool 時必須以完整 export 為底稿、只加不刪、先 validate-schema 存差異紀錄，由 Austin 親自確認 | Development 私有庫存著 4EE7QP 的救援資料 |
+| M11 | DS-5、IM（should）§6.4 | 捨棄清單只在 UserDefaults，同一個成員 Apple ID 的第二台讀不到，會把第一台捨棄的內容送出 | 採用。§2.4 FamilyMember 新增 `discardedJSON` 與 `activation` 欄位，同 Apple ID 各台取聯集；選定的 recordName 也由記錄本身決定（第二台先查自己 Apple ID 的記錄） | — |
+| M12 | DS-6 | 重算放在 §6 檢視之前，還沒啟用的成員星星每輪被靜默覆蓋；啟用前是否記錄事件沒寫 | 採用。§4.2、§4.3、§6：事件記錄與重算只在「這台已啟用（activatedAt 存在）而且 epoch＝extEpoch」後生效；啟用那一刻清空 outbox；未啟用的成員星星完全維持 1.16 行為 | — |
+| M13 | DS-7 | 矩陣「1.13／1.16 建立者＋1.17 成員、開關開」寫成員照寫記錄、§6 延後，違反決定 3 | 採用。§8：沒有 extEpoch 或名單時，成員不寫記錄、不記事件，只顯示等待說明；名單出現後才進 §6 | 和草稿 §3.1 步驟 5 自相矛盾 |
+| M14 | DS-8、IM（should）generation | 開關由各裝置自行判斷，同 Apple ID 兩台可能一開一關；離線再上線會各自換 epoch | 採用（§7.3）：AppConfig 加 `generation`；建立者把生效中的狀態與世代寫進 family-<code> 的 `extSyncState`，全家照這個走；只有 generation 變大才換 epoch。另外 1.17 只要記錄上有 extEpoch，寫入時一律維護 extDataHash 與 extStarsWritten。**DS 建議的「不論開關都一律記錄事件」不採用**，理由見「不採用」表 | — |
+| M15 | DS-9、IM-10 | 衝突重試時步驟 4 已改本機，重做時偵測不到刪除，刪除紀錄與 vault 遺失；已保留或已復原的實體每輪被重判為新刪除 | 採用（§3.2 (h)、§5.3）：刪除偵測和「這一輪開始前的本機快照」比對，結果寫進本機持久的待發布日誌，每次寫入嘗試都併進 ext，寫入成功才清；新刪除要同時符合「標記會真的殺掉建立者本機實體」與「(id, kind, deletedAt) 沒有被決定過」 | a407232:SnapshotMergeService.swift:1077-1096 mergeRemote 立即 apply 並存檔；CloudKitSyncService.swift:344-351 衝突重做 |
+| M16 | DS-10 | 「等家長確認」與「略過」的事件沒有資料位置，被略過的事件一直留在成員 outbox 與畫面上 | 採用（§2.3、§4.6）：新增 `extDecidedStarEvents`（id＋applied/skipped）；建立者各台保留本機 A 鏡像，ext 遺失時先聯集還原；確認卡預設［略過］並註明「可能已經套用過」；重算不把 ep≠extEpoch 的事件算進顯示值 | — |
+
+### 採用（should）
+
+| # | 來源 | 問題 | 處理 |
+|---|---|---|---|
+| S1 | DS-11 | 保留或復原後，成員舊記錄上的標記又被判成新刪除 | 併入 M15 |
+| S2 | DS-12、IM-12 | 「成員自己後悔可用『保留』撤回」沒有程式碼支持 | 採用。刪掉這句，改成「請建立者在『最近刪除』撤銷」（§5.4）。查證：deleteChild 在發起端是 appendTombstone 後直接 modelContext.delete（SettingsView.swift:2021-2022；HEAD:2039-2040），發起端沒有兩段式卡片 |
+| S3 | DS-13 | 上傳快照的 starsUpdatedAt 沒有前推，舊版裝置永遠不採用套用後的值 | 採用。V_k≠V_{k-1} 時，上傳與本機寫回都用 max(now, 舊時鐘＋1 秒)（§4.3） |
+| S4 | DS-14、DS-23 | 建立者 Apple ID 上 1.16 裝置的星星變動，經鏡射被 1.17 重算蓋掉而偵測不到；建立者 outbox 只在本機 | 採用但修改做法：DS 建議「立刻轉成 legacy 事件」，會和同 Apple ID 的另一台 1.17 經鏡射帶來、還沒發布的星星衝突而重複加星。所以改成：無法解釋的本機星星差異先保留不覆蓋、等一個寬限期，寬限後仍無法解釋才出確認卡（§4.8）。清除或離開前先同步發布 outbox（§3.5） |
+| S5 | DS-15 | 任務核准用 instanceId 當 src，跨裝置重複實例會變成真的重複加星 | 採用。src 改為 `asg:<assignmentId>:<日>:award`。查證：補救任務不走 awardPoints，而是 redeemPenalty（HEAD:ApprovalQueueView.swift:220-228），所以補救只用 `pen:<penaltyId>:makeup` |
+| S6 | DS-16 | 60 天時效擋住整筆記錄，連事件也擋 | 採用。時效只套用在 dataJSON；成員記錄超過 30 天且仍有未決事件時強制重寫一次（§3.1、§3.2 (d)） |
+| S7 | DS-17 | 時鐘夾限只夾上界、A 修剪與容量縮減破壞 I3 | 採用。事件記錄時 `at` 夾到 now＋1 天；年齡改用建立者第一次看到這筆事件的伺服器 modificationDate；A 上限到了停止接受新事件並提示，不修剪 90 天內的 id；縮短保留期時接受窗口同步縮短（§2.3、§4.4 I3） |
+| S8 | DS-18 | 確認卡、vault 復原、匯入帶來的星星不是事件，下一輪被重算蓋掉 | 採用。所有人為調整都轉成事件：`adj:<uuid>`、`restore:<childId>:<vaultRef>`、`import:<uuid>`（§4.2） |
+| S9 | DS-19、IM-20 | idle 與「內容沒變不寫」沒有可實作的定義；exportedAt 每次都不同；canonical 一變每位成員都重寫 300 KB | 採用，合併兩位：「有本機變更」＝mergeRemote(canonical) 回傳的 hasLocalOnlyContent 為真，或有未決事件，或有排除星星群組與時間戳後的內容差異；雜湊去掉 exportedAt，寫進記錄並和記錄上目前的值比（§3.1 步驟 6、7） |
+| S10 | DS-20 | 只看釘選值，和記錄目前的 creatorUserRecordID 不一致時沒有人合併 | 採用。建立者路線要求 pinned＝自己而且 family-<code>.creatorUserRecordID（解析後）＝自己；不一致就停止雙向並顯示診斷（§2.2） |
+| S11 | DS-21 | vault「30 天或 20 份」會提早輪替掉仍顯示［復原］的資料 | 採用。vault 改成以刪除為單位、只存被刪實體與相依資料、保留 30 天；vault 不在時［復原］反灰並說明（§5.3） |
+| S12 | DS-22 | 開關關閉後成員畫面留著含待套用事件的「虛的星星」 | 採用。關閉時成員先把本機星星還原成最後讀到的 canonical 值，並顯示「有 N 筆星星變動暫停傳回」（§7.3） |
+| S13 | IM-13 | Swift 6 隔離與 outbox 原子性沒寫 | 採用。PointsService 與 StarEventRecorder 標 @MainActor；outbox 在同一個主執行緒區段同步寫入並 fsync，失敗就不改星星；重算只在本機 store 存檔成功後執行（§4.2） |
+| S14 | IM-14 | 關閉後再開啟若建立者沒看到切換就不會換 epoch；成員不會重跑 §6 | 併入 M14，並加 §6.5「換世代時的簡短檢視」 |
+| S15 | IM-15 | 同 Apple ID 第二台不知道選定的 recordName | 併入 M11 |
+| S16 | IM-16 | 每輪在主執行緒逐筆解碼、每位成員各 mergeRemote 一次，會卡頓 | 採用（§3.2 效能）。例外：刪除偵測仍然逐位成員保留結果 |
+| S17 | IM-17 | PR 估計偏低、第 6 個 PR 太大 | 採用。PR 3 加 2 到 3 天、PR 6 拆成 6a／6b、canonicalWins 加 2 天、§6 全螢幕畫面放 PR 5；合計改為約 33 到 45 個工作天（§12） |
+| S18 | IM-18 | dataJSON 實際大小沒量過 | 採用。PR 3 開工前用唯讀方式量（§2.3、§12） |
+| S19 | IM-19 | 三機實測主線缺高風險情境 | 採用（§11.3 主線 13 到 18） |
+
+### 採用（nit）
+
+| # | 來源 | 處理 |
+|---|---|---|
+| N1 | DS-24 | §8 補「1.12 以前」列。查證：78dae68:CloudKitSyncService.swift:250-259 的 saveOverwriting 在 serverRecordChanged 時把自己的 allKeys 複製到伺服器記錄再存，ext* 保留，但 dataJSON 是舊格式，星星與標記會被整組蓋掉，由 §4.7 偵測。更正引用：1.13 的四個 key 在 aa536eb:CloudKitSyncService.swift:236-239（:235 是 `let record =`）；TravelShareEngine 的正確路徑是 Services/TravelShare/TravelShareEngine.swift:76 |
+| N2 | DS-25 | 背景推播觸發的同步，前面也要檢查開關快取是否超過 1 小時（§7.3），runbook 註明最長等待時間 |
+| N3 | DS-26 | absorbedTag 只寫給這一輪真的合併過的 active 成員（§3.2 步驟 6） |
+| N4 | IM-21 | UUIDv5 用 CryptoKit 的 Insecure.SHA1 自己實作並附標準測試向量；同一個 id 以第一個被套用的 δ 為準（§4.2） |
+| N5 | IM-22 | 成員路線新增獨立狀態「已送出，等建立家庭的手機合併」，不從 performSync 回傳值推斷（§3.1） |
+| N6 | IM-23 | FamilyRecordExtras 的單元測試註明「只驗本機編解碼，伺服器行為以階段 0 為準」（§11.1） |
+| N7 | IM-24 | userRecordName 在 App 生命週期內快取，收到 CKAccountChanged 清掉（§2.2） |
+| N8 | IM missing | 階段 0 加驗：FamilyMember 沒有 `_world` 讀取時，CKQuerySubscription 與 familyCode 查詢是否正常；Production 的自訂安全角色成員不會隨 schema 部署帶過去，要另外指派（§10.1 第 7、8 件） |
+
+### 不採用或部分不採用
+
+| 來源 | 建議 | 決定與理由 |
+|---|---|---|
+| IM-2 | 全勤獎勵 src 用「當天第幾次」序號 | 不採用。removeBonusAward 會刪掉當天那筆（StreakRecord.swift:86-93），序號會重複，問題沒解決。改用暫存器（M3） |
+| IM-2 | 全勤獎勵每次用隨機 UUID | 不採用。兩台裝置同一天各自發全勤時會變成真的發兩次；今天這種重複靠最後寫入者勝碰巧蓋掉，改成加法後會浮現 |
+| DS-3 | 全勤改成本機遞增序號 `bonus:<child>:<day>:<seq>` | 不採用，理由同上（跨裝置重複發放）。採用 DS 提的另一個選項「暫存器」 |
+| DS-8 (b) | 1.17 不論開關狀態，只要記錄上有 extEpoch 就一律記錄事件 | 部分不採用。維護 extDataHash 與 extStarsWritten 採用；「開關關閉也記錄事件」不採用，因為它和 M12（未啟用不記事件）衝突，而且關閉期間星星回到 1.16 的最後寫入者勝，事件的效果本來就不確定，重開時一律走換世代流程（§7.3）。DS-8 擔心的「同 Apple ID 兩台一開一關」改由 extSyncState 全家一致來解決 |
+| DS-14 | 無法解釋的星星差額立刻轉成 `legacy:<uuid>` 事件 | 修改後採用（S4）。立刻轉換會把同 Apple ID 另一台 1.17 經鏡射帶來、尚未發布的事件效果再算一次，改成寬限期後出確認卡 |
+| DS-5 | 「或者規定每台都各自跑完整 §6 才能寫」 | 不採用這個替代案，採用同一條的主案（捨棄清單寫進成員記錄）。每台各跑一次會讓家長對同一批修改被問多次 |
+| IM-7 | 除錯覆寫只靠 AppTransaction 判斷 | 補強後採用：再加 userRecordName 允許名單，防止 sandbox 判斷在未來 iOS 行為改變時失效 |
+| DS-9 | 「刪除偵測和本輪開始前快照比」或「持久日誌」二擇一 | 兩者都做：比對基準用本輪開始前快照，結果寫進持久日誌。前者保證偵測正確，後者保證 App 被殺掉時不遺失 |
+
+---
+
+## 1. 目標與非目標
+
+### 1.1 目標
+
+讓不同 Apple ID 的家長（以及用自己 Apple ID 的小孩 iPad）在 1.17 上做的修改，能傳回建立家庭的那個 Apple ID，再由建立者裝置發布給全家。整套機制放在遠端開關後面，預設關閉。等 1.17 普及之後，Austin 再從遠端打開，不用重新送審。
+
+### 1.2 Austin 2026-09-19 的決定（本規格必須照做）
+
+1. **路線採縮小範圍的 B。**
+   - 每位成員各寫一筆自己建立的成員記錄。
+   - 建立者 Apple ID 的 1.17 裝置讀取這些記錄、合併後發布到 family-<code>。
+   - 整套機制放在遠端開關後面，預設關閉，等 1.17 普及再遠端打開。
+   - C（CKShare 共享 zone）不排時程。
+2. **成員權限：除了「刪除整個家庭」以外都可以做。**
+   - 成員可以刪小孩、任務、獎勵、等級、成長紀錄與約定紀錄，也可以做所有新增和修改。
+   - 本規格不設計任何「限制成員」的權限機制。
+   - 不限制權限的保險：建立者裝置保留可復原的刪除紀錄（§5.3）；接收端 1.16 以上既有的兩段式刪小孩確認卡照舊（§5.2）；刪小孩發布前的延遲（§5.4，待 Austin 確認）。
+   - 1.13 客戶端看到小孩刪除標記會串聯硬刪，這個已知風險和處理方式寫在 §5.5。
+3. **成員在單向期間做了、一直沒傳回去的舊修改：**
+   - 啟用雙向時，在成員裝置上列出這些修改給家長看。
+   - 1.17 預設捨棄，不補送。
+   - 一定要明確告知，不能靜默捨棄（§6）。
+4. **介面：** 同時支援「糖果貼紙」與「清爽繪本」兩種設計風格，規格在 DESIGN_1.17_STYLES.md（32b13b1），不在本文範圍，只在 §12 列為第 1 個 PR。
+
+### 1.3 沿用 SYNC_1.17_DECISION.md 的建議
+
+- **星星改成事件。** 每次加扣星都是一筆有 id 的事件，建立者只套用一次。已套用的 id 記在 family-<code> 的新欄位（§4）。不用設計 B 原本的吸收帳本，因為那個公式會重複加星（DECISION §七.1 的反例）。
+- **不做成員之間互傳。** 只有一條路：成員寫給建立者，建立者再發布給全家。
+- **寫哪一筆記錄，看釘住的建立者 Apple ID 決定。** 用 FamilyCreatorPin（FamilyMembership.swift:120-143），不看 familyRole；並且要和記錄目前的建立者一致（§2.2）。
+- **已知成員用 recordID 直接讀，新成員靠查詢發現。** 查詢只用 FamilyMember.familyCode 的 QUERYABLE 索引，FamilySync 不加任何索引（稽核 A2）。
+- **遠端開關要防冒名。** 讀取時驗證 creatorUserRecordID（§7）。
+- **不動主容器（私有庫鏡射）的 schema。** 不新增 SwiftData model，也不新增或更改任何 @Model 欄位。
+- **合併前要過一組關卡：**
+  - 60 天時效（只對 dataJSON）；
+  - 時鐘夾限；
+  - 剝除旅行共享的四個欄位；
+  - 合併前再呼叫一次 mayStillMerge；
+  - 成員路線的 syncAndWait 一律回傳 false，不讓成員搶走旅行共享的 owner 選舉。
+
+### 1.4 非目標（1.17 刻意不做）
+
+| 不做的事 | 理由 |
+|---|---|
+| CKShare 共享 zone（方案 C） | 見 DECISION §一到三 |
+| 把 FamilySync 的 `_icloud` 改回 Write | 9/19 事故的教訓；B 不需要 |
+| 成員之間互傳 | 會多出「任務已通過、星星還沒加」的中間狀態，讀取量也會變成成員數的平方（DECISION §七.2） |
+| 換家庭代碼、收回被移除成員的讀取權 | 公開庫是 `_world`＝Read，B 沒辦法收回讀取權；列入後續 |
+| 把星星事件放進主 store | 會改動 Production 主容器的 schema（DECISION §七.5） |
+| 補送單向期間的舊修改 | Austin 決定 3 |
+| 限制成員的刪除權限 | Austin 決定 2 |
+| 改動 1.13、1.16 或更早版本的行為 | 已上架，改不了；只能在 1.17 端相容 |
+| 快照超過 1 MB 時改用 CKAsset | 目前量級用不到，列入後續（§2.3） |
+| 成員在發起端自己撤回刪小孩 | 發起端是硬刪（§5.4），要做需另估範圍；1.17 改由建立者撤銷 |
+
+---
+
+## 2. 架構與資料模型
+
+### 2.1 架構圖
+
+```
+                      公開庫（Production，iCloud.com.austinweng.KidHabitTracker）
+ ┌──────────────────────────────────────────────────────────────────────────────┐
+ │  FamilySync  family-<code>          （只有建立者 Apple ID 寫得動：_creator＝Write）│
+ │     familyCode / dataJSON(v4) / updatedAt / deviceName     ← 1.13、1.16 只認這四個 │
+ │     ext* 新欄位（§2.3）：同步狀態與世代、已套用／已決定的星星事件、全勤暫存器、   │
+ │                         名單、刪除紀錄、寫入指紋                                 │
+ │  FamilySync  family-<code>-tombstone（不變）                                     │
+ │                                                                              │
+ │  FamilyMember family-<code>-m-<成員 userRecordName>   （每位成員自己建立、自己寫）  │
+ │     familyCode(QUERYABLE) / memberId / dataJSON / starEventsJSON /            │
+ │     discardedJSON / activation / …                                            │
+ │                                                                              │
+ │  AppConfig   appconfig-v1          （只有 Austin 的 Apple ID 建得了，§7）          │
+ │     memberSyncEnabled / generation / minBuild / heldChildDeletionHours        │
+ └──────────────────────────────────────────────────────────────────────────────┘
+        ▲ 寫自己的成員記錄                  ▲ 讀：以 recordID 批次讀已知成員
+        │ 讀 family-<code>                 │     新成員用 CKQuery(familyCode==) 發現
+        │                                  │ 寫：條件寫入 family-<code>
+ ┌──────┴───────┐  ┌──────────────┐  ┌─────┴───────────────────────────────┐
+ │ 成員 A 1.17  │  │ 成員 B 1.17  │  │ 建立者 Apple ID 的 1.17 裝置          │
+ │（媽媽 iPhone）│  │（小孩 iPad）  │  │  合併關卡 → 逐位合併 → 套用星星事件      │
+ └──────────────┘  └──────────────┘  │  （基準＝伺服器 canonical 值）          │
+        ▲                  ▲          │  → 條件寫回 → 成功後才改本機星星         │
+        │                  │          └─────────────────────────────────────┘
+        └──── 所有人（含 1.13、1.16）都只用兩個固定 recordID 讀 family-<code> ────┘
+
+ 所有 CloudKit 讀寫都經過 FamilyCloudGateway（Sendable 協定，只傳值型別 DTO），
+ 正式實作包 CKDatabase，測試用 FakeFamilyCloudGateway（§11.1）。
+
+ 同一個 Apple ID 的多台裝置之間：私有庫鏡射照舊（主容器 schema 不動）。
+ 成員之間不互傳：成員 A 的修改，要等建立者合併、發布之後，成員 B 才看得到。
+```
+
+### 2.2 這台裝置是哪個角色（決定寫哪一筆）
+
+```
+ 全家雙向狀態不是 on（§7.3 的 effectiveOn 為假）  → 1.16 行為：寫 family-<code>，被拒就顯示 3d55e5b 的中性說明
+ 全家雙向狀態是 on：
+   拿不到自己的 userRecordName                       → 這一輪什麼都不寫
+   FamilyCreatorPin.pinned(code) 還沒有值             → 先讀一次 family-<code>，由 pinCreator 釘住
+                                                       （a407232:CloudKitSyncService.swift:733-738），這一輪不寫成員記錄
+   pinned == 自己，而且 family-<code> 的建立者（解析後）== 自己 → 建立者路線（§3.2），寫 family-<code>
+   pinned != 自己，而且 family-<code> 的建立者 != 自己          → 成員路線（§3.1），只寫 family-<code>-m-<自己>
+   兩者不一致（釘選值與記錄目前建立者不同）              → 停止雙向（行為同 1.16），設定頁顯示診斷：
+                                                       「這個家庭的雲端資料建立者和這台記得的不同，雙向同步已暫停」
+```
+
+- 「解析後」指：伺服器回的 creatorUserRecordID 如果是 `__defaultOwner__`（CKCurrentUserDefaultName），先用 AppleIDRelation.resolvedName 換成這台的實名再比較（同 pinCreator 的做法）。
+- 同一個 Apple ID 的第二台裝置用代碼加入時，familyRole 是 member，但它會走建立者路線。9/19 事故就是這種組合，所以一律看釘住的建立者，不看 familyRole。
+- 釘選值是「還沒釘才寫、之後不改」（FamilyMembership.swift:120-143 的 pinIfAbsent），和記錄目前真正的建立者可能不同（例如記錄曾被別的 Apple ID 重建，見 CloudKitSyncService.swift:600-620 repairForeignDeletion 的註解）。這時不猜，直接停止雙向，避免「被釘選的那台以為自己是建立者但寫不進去、真正能寫的那台走成員路線」而沒有人合併。
+- userRecordName 在同一個 App 生命週期內快取；收到 `CKAccountChanged` 通知時清掉快取。
+- 全家雙向狀態為 on 時，成員路線完全不嘗試寫 family-<code>，所以不會再出現 permissionFailure 紅字。
+
+### 2.3 family-<code>（record type FamilySync）新增的欄位
+
+dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會用 SnapshotVersionProbe.isFromNewerApp 擋住比自己新的版本（CloudKitSyncService.swift:22-25、:297），升版會讓舊版全部變成「需要更新」。新資料一律放在 CKRecord 的新欄位上，不放進 dataJSON。所有新欄位都是 Bytes 或 String，不設任何索引。
+
+| 欄位 | 型別 | 內容 | 誰寫 | 大小估計 |
+|---|---|---|---|---|
+| `extSyncState` | Bytes | `{on: Bool, generation: Int64, decidedAt}`。全家的雙向狀態與世代，由建立者依驗證過的 AppConfig 寫入（§7.3） | 1.17 建立者 | 小於 100 B |
+| `extEpoch` | String | 這組擴充欄位的世代 UUID。第一次建立擴充欄位、偵測到擴充欄位遺失而重建、或 AppConfig generation 變大時，換一個新值（§4.6、§7.3） | 1.17 建立者 | 36 B |
+| `extAppliedStarEvents` | Bytes | 已套用的星星事件 id 集合 A。二進位打包成 16 位元組 UUID 加 4 位元組的「建立者第一次看到的日子」（從 2026-01-01 起算的天數），依 id 排序。保留 120 天（§4.4 I3） | 1.17 建立者 | 每筆 20 B。估計每天 20 筆、120 天約 2,400 筆、48 KB；上限 8,000 筆、160 KB |
+| `extDecidedStarEvents` | Bytes | 家長在確認卡上已決定的事件：id＋`applied` 或 `skipped`＋決定日。成員看到自己的事件出現在這裡就從 outbox 移除（§4.6） | 1.17 建立者 | 每筆 21 B，保留 120 天，通常少於 100 筆 |
+| `extDailyBonus` | Bytes | 全勤獎勵暫存器：`{childId: {yyyyMMdd: {amount, opId}}}`，只保留最近 7 天（§4.2） | 1.17 建立者 | 每個小孩每天約 60 B，約 1 KB |
+| `extRosterJSON` | Bytes | 成員名單：`{v:1, members:[{memberId, recordName, label, status: pending/active/removed, firstSeenAt, decidedAt, absorbedTag, lastMergedAt}]}` | 1.17 建立者 | 每位約 300 B，實際不到 3 KB |
+| `extDeletionLogJSON` | Bytes | 最近 30 天由成員發起的刪除摘要：`[{kind, entityId, deletedAt, title, byMemberId, byLabel, publishedAt, vaultRef, decision}]`。只放摘要，不放被刪資料本身（§5.3） | 1.17 建立者 | 每筆約 220 B，上限 200 筆、44 KB |
+| `extHeldTombstonesJSON` | Bytes | 延遲發布中的小孩刪除（§5.4，待 Austin 確認） | 1.17 建立者 | 通常是 0 到 2 筆 |
+| `extDataHash` | String | 1.17 寫入時算的 dataJSON SHA-256。讀取時若和實際 dataJSON 的雜湊不同，就知道上一次寫 dataJSON 的是舊版（§4.7） | 1.17 建立者（不論開關，只要記錄上有 extEpoch 就維護） | 64 B |
+| `extStarsWritten` | Bytes | 1.17 寫入時每個小孩的 `{childId: [currentStars, totalStarsEarned, starsUpdatedAt]}`，用來偵測舊版覆寫星星（§4.7） | 同上 | 每個小孩約 80 B |
+| `extWriter` | String | `"<appVersion>(<build>)|<deviceIdentifier>"`，除錯用 | 1.17 建立者 | 小於 100 B |
+
+**1 MB 上限估計。** CKRecord 單筆上限約 1 MB，不含 asset。
+- **dataJSON 的實際大小還沒量過，第 3 個 PR 開工前必須先量。** 做法：沿用 1.16 的 3e 唯讀備份，或在 Austin 的裝置上用「匯出家庭資料」看檔案大小，也可以直接用 3d55e5b 新增的 FamilySnapshotSizeCheck。量到的數字寫回本節，再決定下面的上限。
+- 依結構推估：3 個小孩、30 天任務實例（每筆約 250 B，一天約 24 筆，共約 180 KB）、90 天兌換（約 20 KB）、範本與獎勵（約 20 KB），合計約 200 到 300 KB。加上擴充欄位上限約 260 KB，合計約 460 到 560 KB。
+- 3d55e5b 的大小檢查在 700 KB 時警告。1.17 要把這個檢查改成算「整筆記錄」：dataJSON 加上所有 ext 欄位。
+- 超過 900 KB 時，依序這樣處理：
+  1. 刪除紀錄縮為 14 天；
+  2. A 的保留期縮為 90 天，**同時**事件接受窗口縮為 60 天（保留期減 30 天，維持 I3 的安全邊界，§4.4）；
+  3. 仍然超過時停止套用成員記錄，並在建立者的設定頁顯示診斷。
+- A 到達上限 8,000 筆時，**不修剪 90 天內的 id**，改為停止接受新的成員事件（留在成員記錄裡，不遺失），並在建立者設定頁提示。
+- 不自動縮短任務實例的保留視窗，因為會改變舊版看到的內容，要另外評估。
+
+### 2.4 新 record type：FamilyMember
+
+| 項目 | 規格 |
+|---|---|
+| recordName | `family-<code>-m-<userRecordName>`。如果這個名字已經被別的 Apple ID 搶先建立（驗證不通過），改用 `family-<code>-m-<userRecordName>-<8 碼亂數>`。同一個 Apple ID 的其他裝置不靠本機記憶：先用 recordID 讀預設名字，驗證不通過時用 familyCode 查詢，找 creator 是自己的那一筆 |
+| 欄位 `familyCode` | String，**唯一**的 QUERYABLE 欄位 |
+| 欄位 `memberId` | String，等於寫入者的 userRecordName |
+| 欄位 `state` | String：`active`（帶內容）、`idle`（建立者已吸收，dataJSON 清空）、`left`（離開中，等刪除） |
+| 欄位 `dataJSON` | Bytes，v4 快照。寫出前做三件事：用 `strippingTravelShare()`（SnapshotSchema.swift:331）剝掉旅行四欄；依 `discardedJSON` 排除被捨棄的版本（§6.2）；排除 PendingChildDeletions 中的小孩（既有匯出規則）。state 為 idle 或 left 時設為 nil |
+| 欄位 `contentHash` | String，dataJSON 去掉 `exportedAt`（SnapshotSchema.swift:31、:382 每次匯出都設成 now）之後的 SHA-256。成員和「記錄上目前的值」比，不和這台上次寫的值比 |
+| 欄位 `starEventsJSON` | Bytes，這個成員 Apple ID 還沒被套用或決定的星星事件（§4.1）。同一個 Apple ID 的多台裝置寫同一筆記錄，以事件 id 取聯集 |
+| 欄位 `discardedJSON` | Bytes，§6 捨棄清單：`[{id, kind, discardedVersion}]`。同一個 Apple ID 的各台取聯集（§6.2、§6.4） |
+| 欄位 `activation` | Bytes，`{activatedAt, generation, reviewedByDevice}`：這個 Apple ID 在這個代碼、這個世代上啟用雙向的時間 |
+| 欄位 `epoch` | String，這位成員最後看到的 family-<code> `extEpoch` |
+| 欄位 `baseCanonicalAt` | Date，這一版內容是以哪一版 family-<code> 的 modificationDate 為基礎（除錯用） |
+| 欄位 `label` | String，成員自己取的暱稱，例如「媽媽的 iPhone」。不自動帶入裝置名稱或 Apple ID 名稱 |
+| 欄位 `appVersion`、`schemaV` | String／Int64。schemaV＝1；看到比自己新的 schemaV 時，只略過這一位成員並提示更新 |
+| 欄位 `updatedAt` | Date |
+| 權限（Console 可以對每個 record type 分別設定） | `_world` 無；`_icloud` Read＋Create；`_creator` Write。比 FamilySync 的 `_world`＝Read 嚴格，未登入 iCloud 的人讀不到。查詢與訂閱在這個權限下能否運作，列為階段 0 第 7 件 |
+| 索引 | 只有 `familyCode` 設 QUERYABLE。recordName 絕對不設 QUERYABLE，否則任何人都能列舉所有家庭 |
+| 讀取時的驗證 | 三者必須一致：`record.creatorUserRecordID.recordName`（先把 `__defaultOwner__` 解析成這台的實名）、`memberId` 欄位、recordName 裡的 userRecordName（有亂數後綴時取前段）。拿不到這台的 userRecordName 時，這一輪略過自己的記錄。不一致就整筆忽略，並記錄診斷 |
+| 大小 | 和 canonical 的 dataJSON 相當，約 200 到 300 KB，再加 starEventsJSON（每筆事件約 150 B，通常少於 100 筆）與 discardedJSON（每筆約 60 B）。穩定狀態下多數成員記錄是 idle，小於 2 KB |
+
+### 2.5 新 record type：AppConfig（遠端開關，§7 詳述）
+
+- recordName：`appconfig-v1`。
+- 欄位：`memberSyncEnabled`（Int64，0 或 1）、`generation`（Int64，每次從關閉改成開啟，由 Austin 手動加 1）、`minBuild`（Int64，低於這個 build 的 1.17 不啟用）、`heldChildDeletionHours`（Int64，§5.4）、`note`（String）、`updatedAt`。
+- 權限：`_world` Read；`_icloud` Read（**沒有** Create）；`_creator` Write。另外建一個自訂安全角色 `Admin`，只把 Austin 的使用者加進去，給它 Create。Production 的角色成員不會隨 schema 部署帶過去，要在 Production 另外指派（階段 0 第 8 件）。如果自訂角色不可行，就退回 DECISION 的做法：`_icloud` Create，完全靠用戶端驗證 creatorUserRecordID。
+
+### 2.6 本機新增的狀態（UserDefaults 或 Application Support 檔案，依代碼區分，不進主 store，不鏡射）
+
+| 名稱 | 存放位置 | 內容 |
+|---|---|---|
+| `MemberSyncState.<code>` | UserDefaults | 最後看到的 epoch 與 generation、這台是否已完成 §6 檢視（權威值在成員記錄的 `activation`） |
+| `StarEventOutbox.<code>` | Application Support/SyncOutbox/<code>.json | 這台產生、還沒被套用或決定的星星事件（§4.1）。建立者與成員都有。寫入方式見 §4.2（同步寫入加 fsync） |
+| `AppliedMirror.<code>` | Application Support，只在建立者裝置 | 最近一次成功讀寫的 A 與 extDecidedStarEvents 的本機鏡像，ext 遺失時用來還原（§4.6） |
+| `PendingPublishJournal.<code>` | Application Support，只在建立者裝置 | 已偵測、還沒成功寫進 extDeletionLogJSON 的刪除摘要與 vault 參照；寫入成功才清（§3.2 (h)） |
+| `DecidedDeletions.<code>` | Application Support，只在建立者裝置 | 已經處理過的 (id, kind, deletedAt)，包括已保留、已復原、已撤銷，不再重複提示（§5.3） |
+| `UnexplainedStars.<code>` | UserDefaults | 無法解釋的本機星星差異與第一次發現的時間（§4.8） |
+| `DeletionVault/<code>/` | Application Support，只在建立者裝置 | 每筆成員刪除一個檔案，存被刪實體與相依資料，保留 30 天（§5.3） |
+| `PreActivationBackup/` | Application Support，只在成員裝置 | §6 捨棄前的完整備份 |
+| `PendingMemberRecordCleanup` | UserDefaults，跨家庭保留 | 還沒刪掉的自己的成員記錄 recordName 清單 |
+| `AppConfigCache` | UserDefaults | 開關值、generation、讀取時間、驗證結果 |
+
+### 2.7 和舊版讀寫時的相容性
+
+**結論：** 舊版寫回 family-<code> 時只設四個欄位，新欄位會保留。這一點有程式碼證據，但還要在階段 0 實測。唯一會掉新欄位的情況，是舊版在 family-<code> 不存在時新建一筆記錄。
+
+程式碼證據：
+
+1. **1.16（a407232）的寫回路徑。**
+   - 讀：`serverRecord = try await publicDB.record(for: recordID)`（CloudKitSyncService.swift:280）。
+   - 寫：合併之後才重新匯出（:319-320），`let record = serverRecord ?? CKRecord(...)`（:328），只設 `familyCode`、`dataJSON`、`updatedAt`、`deviceName` 四個 key（:329-332），再呼叫 `publicDB.save(record)`（:335）。
+   - 遇到 serverRecordChanged 時，改用 `ckError.serverRecord`（:344-351）重做。這筆伺服器記錄同樣帶著所有欄位。
+   - 所以本機的 CKRecord 物件本來就帶著伺服器上的全部欄位，包括 1.17 寫的 ext*。
+2. **1.13（aa536eb）的寫回路徑。** 同樣是 `let record = serverRecord ?? CKRecord(...)`（aa536eb:CloudKitSyncService.swift:235），然後設同樣四個 key（:236-239），再 save。
+3. **1.12 以前（以 78dae68 為代表）。** saveOverwriting 遇到 serverRecordChanged 時，把自己的 allKeys 複製到伺服器記錄上再存（78dae68:CloudKitSyncService.swift:250-259），ext* 會保留。但它寫的是舊格式的 dataJSON，星星群組與刪除標記會被整組蓋掉；1.17 用 extDataHash 偵測到（§4.7）。
+4. **儲存政策。** `CKDatabase.save(_:)` 使用 `.ifServerRecordUnchanged`。就算它上傳全部欄位，本機物件的 ext* 也是伺服器上的原值，所以兩種情況都會保留。列為階段 0 的第 4 件驗證。
+5. **例外：新建記錄。**
+   - `isNewRecord`（:327）時，舊版用全新的 CKRecord，ext* 會消失。
+   - 1.16 只有在 mayCreateFamilyRecord 允許時才會新建（:629 起：新代碼第一次上傳，或建立者修復）。1.13 遇到 unknownItem 就直接新建。
+   - 1.17 用 `extEpoch` 與本機 AppliedMirror 偵測並還原（§4.6），失效方向是安全的：成員全部退回 pending，無法還原的星星事件改成等家長確認（預設略過），不會重複加星。
+6. **舊版讀不到成員記錄。** 1.13 和 1.16 只用兩個固定的 recordID 直接讀：`family-<code>` 與 `family-<code>-tombstone`（CloudKitSyncService.swift:277-281、:566 起；aa536eb 同樣如此），不查詢、也不列舉。FamilyMember 記錄的名字不同、型別不同，舊版完全看不到。
+7. **舊版會吃進新的內容。** 建立者合併成員記錄後，dataJSON 的內容會改變，包括成員發起的刪除標記。1.13 對小孩標記會串聯硬刪（§5.5）。這是 B 唯一真正影響舊版的地方。
+
+---
+
+## 3. 流程
+
+### 3.1 成員寫入（成員路線）
+
+```
+ performSync（全家雙向 on、pinned != 自己、記錄建立者 != 自己）
+  1. 閘門：FamilySyncGate.allows、remoteDeletionStatus（:263-272）
+     已刪除 → 刪自己的成員記錄（失敗就放進 PendingMemberRecordCleanup），顯示既有的「已被刪除」頁，return false
+  2. 讀 family-<code>（讀不到或 unknownItem：沿用 1.16 行為，不寫任何東西）
+     版本探測 isFromNewerApp → 需要更新，return false
+     讀 ext*：extSyncState、名單中自己的 status、A、extDecidedStarEvents、extEpoch
+     沒有 extEpoch 或沒有名單 → 建立者還不是 1.17：不寫記錄、不記事件，顯示等待說明（§8），return false
+  3. mayStillMerge → mergeRemote(canonical)（照 1.16），記下回傳的 hasLocalOnlyContent
+  4. 依名單狀態分流：
+     removed  → 停止寫入，刪自己的記錄，顯示「你已被移出這個家庭」頁（保留離線副本或清除，都要 PIN；不自動清除）
+     名單沒有自己 → 當成 pending
+     pending／active → 繼續
+  5. 讀自己 Apple ID 的成員記錄（§2.4 的找法；同一個 Apple ID 可能有別台裝置在寫）
+     這個 Apple ID 在目前 generation 還沒有 activation，或這台還沒完成檢視
+       → 走 §6（第一次）或 §6.5（換世代）的檢視，家長處理完才繼續；選「暫時不要」→ return false，星星維持 1.16 行為
+  6. 已啟用（activation 存在、epoch == extEpoch）之後才做：
+     a. 星星重算（§4.3）：本機值 ＝ canonical ＋ 待套用事件
+     b. 星星事件：記錄上的事件 ∪ 本機 outbox，去掉已在 A 或 extDecidedStarEvents 的
+     c. 內容：匯出本機快照（剝旅行四欄、依 discardedJSON 排除捨棄版本、排除 PendingChildDeletions 中的小孩、
+        時間戳夾到 now＋5 分鐘）
+     d. 「有本機變更」＝ hasLocalOnlyContent 為真，或和 canonical 有排除星星群組與時間戳後的內容差異
+        沒有本機變更、沒有未決事件、而且名單中自己的 absorbedTag == 記錄目前的 recordChangeTag
+          → state＝idle、dataJSON＝nil
+  7. 算 contentHash（去掉 exportedAt）；和記錄上目前的 contentHash、事件集合、discardedJSON 都一樣 → 不寫。
+     例外：記錄距今超過 30 天、仍有未決事件 → 強制重寫一次（只更新 updatedAt），避免被建立者的 60 天時效擋掉
+     否則條件寫入自己的記錄；serverRecordChanged → 重讀、聯集、重寫，最多 2 次（同 :90）
+  8. 設定「已送出，等建立家庭的手機合併」狀態（獨立於 syncError 與上傳狀態，不從回傳值推斷）
+     return false（旅行共享 owner 選舉只認 family-<code> save 成功，Services/TravelShare/TravelShareEngine.swift:76）
+```
+
+**節流與重試。**
+- 沿用既有機制：60 秒回前景節流（syncIfStale，:206-209），單一 in-flight 串行加 followUp（:154-213）。
+- 成員記錄只在步驟 7 判定有差異時才寫，canonical 變動本身不會讓成員重寫（因為比的是「和 canonical 的差異」與「記錄上目前的值」）。
+- 遇到 `requestRateLimited`、`zoneBusy`、`serviceUnavailable` 時，依 `CKErrorRetryAfterKey` 退避，沒有值就從 30 秒開始指數退避，上限 15 分鐘。
+- 遇到 `limitExceeded`（記錄超過 1 MB）時不重試，在設定頁顯示「資料太大，無法傳回」的診斷。
+- 遇到 `quotaExceeded` 時，設定頁顯示「雲端暫時無法接收，已保留在這台」，本機資料不動。
+
+### 3.2 建立者讀取、合併與發布（建立者路線）
+
+```
+ performSync（全家雙向 on、pinned == 自己、記錄建立者 == 自己）
+  1. 閘門同 1.16（:263-272）
+  2. 讀 family-<code>（serverRecord）→ 版本探測
+     從 serverRecord 解碼 canonical，記下「基準星星值」B[child]（這一輪不再改變，§4.3）
+     拍一份「本輪開始前的本機快照」（刪除偵測的比對基準，(h)）
+     讀 ext*；檢查 extSyncState、extEpoch、extDataHash（§4.6、§4.7、§7.3）
+     mayStillMerge → mergeRemote(canonical)（照 1.16）
+  3. 讀成員記錄：
+     a. 名單中 status＝active 或 pending 的成員：一次 CKFetchRecordsOperation 以 recordID 批次讀（強一致），每批最多 5 筆
+        個別 unknownItem → 標記「記錄已不在」（成員離開或換了 Apple ID）
+        recordChangeTag == 名單上的 absorbedTag，或 state == idle → 整筆跳過，不解碼
+     b. 需要時跑發現查詢（§3.4）
+     JSON 解碼與 SHA-256 在 nonisolated 函式背景執行
+  4. 依成員記錄的 modificationDate 由舊到新，逐筆通過 MemberMergeGate：
+     (a) 身分驗證（§2.4 三者一致）、名單 status＝active（pending 的只記「最後出現時間」，不合併）
+     (b) schemaV／isFromNewerApp：比這台新 → 只略過這一位，提示更新
+     (c) epoch 不等於 extEpoch → 內容照常合併，星星事件改為「等家長確認」（§4.6）
+     (d) 時效：modificationDate 超過 60 天 → 略過這位成員的 dataJSON 並提示（tombstone 保留 180 天，Family.swift:223）；
+         starEventsJSON 不受這條時效影響，照 §4.4 I3 的事件年齡規則處理
+     (e) 時鐘夾限：快照裡所有時間戳（updatedAt、starsUpdatedAt、submittedAt、reviewedAt、tombstone.deletedAt…）
+         夾到 record.modificationDate＋5 分鐘（SnapshotSchema.swift:176-320 約 20 個 Date 欄位，都是 let，
+         每種巢狀型別要寫一個 with 函式重建）
+     (f) 再剝一次旅行四欄
+     (g) 星星群組中和，讓星星只走事件：
+         - 建立者本機有這個小孩（含 PendingChildDeletions 中的）→ 換成建立者本機的值，starsUpdatedAt＝distantPast
+         - 建立者本機沒有（成員新建的小孩）→ currentStars＝0、totalStarsEarned＝0、starsUpdatedAt＝distantPast
+         mergeChild（SnapshotMergeService.swift:678-680）因此一定保留本機值或 0
+     (h) 刪除偵測（結果先寫進 PendingPublishJournal，再動本機）：
+         候選 ＝ 成員標記 − canonical 已有的標記
+         新刪除 ＝ 候選中同時符合：
+           · 這個標記真的會殺掉「本輪開始前的本機快照」裡的實體：deletedAt 取整秒後 ≥ 實體 updatedAt
+             （小孩用 childActivityClock；同 SnapshotMergeService.swift:127-135 規則 2）
+           · (id, kind, deletedAt) 不在 DecidedDeletions、extDeletionLogJSON、延遲清單裡
+         → 每筆新刪除寫一個 DeletionVault 檔與一筆摘要（§5.3）
+         → 小孩標記依 §5.4 決定立即合併或延遲
+     (i) 再呼叫一次 mayStillMerge
+     多位成員：先在純函式 merge(local:remote:) 依序疊好，最後只 apply 一次（(h) 的結果逐位保留）
+  5. 星星事件：
+     收集 active 成員記錄的事件 ＋ 本機 outbox，去掉已在 A 或 extDecidedStarEvents 的、ep ≠ extEpoch 的（改為等確認）
+     V[child] ＝ B[child] ＋ Σ δ(e)（e ∈ 這一輪新套用的事件），全勤暫存器依 §4.2 算差額
+     V ≠ B 的小孩：starsUpdatedAt ＝ max(now, B 的時鐘＋1 秒)
+     寫進「要上傳的快照」的星星群組——**這時還不改本機 store 的星星**
+  6. 匯出快照並覆寫每個小孩的星星群組為 V，更新 ext*：
+     A、extDecidedStarEvents、extDailyBonus、名單（只有這一輪真的合併過的 active 成員才更新 absorbedTag）、
+     刪除紀錄（併入 PendingPublishJournal 的全部內容）、extDataHash、extStarsWritten、extSyncState
+     和 dataJSON 一起條件寫入 family-<code>
+     serverRecordChanged → 丟掉步驟 5 的計算，用較新的伺服器記錄從步驟 2 重做，最多 2 次；
+       PendingPublishJournal 保留，下一次嘗試照樣併進 ext（本機已被第一次 mergeRemote 改過也不會漏記）
+  7. 寫入成功之後：
+     把 V 與同一個 starsUpdatedAt 寫進本機 store（§4.3）；清掉 outbox 中已套用的事件；
+     更新 AppliedMirror；清空 PendingPublishJournal 中已寫出的項目
+  8. return true（只有 family-<code> save 成功才回 true，syncAndWait 的語意不變，:218-235）
+```
+
+**節流、重試與效能。**
+- 在既有的每一輪同步上，只多「1 次批次讀」和「10 分鐘最多 1 次查詢」，寫入仍然是 1 次。
+- 建立者訂閱 `CKQuerySubscription(FamilyMember, familyCode == code)` 的靜音推播。收到推播時嘗試背景同步，但系統不保證會執行。
+- 批次讀遇到 `partialFailure` 時逐筆處理：unknownItem 視為記錄不在；其他錯誤就讓這位成員這一輪略過，下一輪再讀。
+- 單次操作上限是 400 個 item 與 2 MB，成員記錄每筆約 300 KB，所以批次讀每次最多 5 筆，分批讀取。
+- 效能：CloudKitSyncService 整個類別是 @MainActor（:47），mergeRemote 每次都重新 FamilySnapshotData(from: family)（SnapshotMergeService.swift:1084-1086）。所以解碼與雜湊移到背景、未變的記錄整筆跳過、多位成員疊好後只 apply 一次，避免回前景時卡頓。
+
+### 3.3 成員讀取
+
+成員只讀 family-<code>（1 次）和自己的成員記錄（1 次），**不讀其他成員**。其他成員的修改，要等建立者合併並發布之後才看得到。
+
+成員端的延遲取決於兩件事：
+- 建立者 Apple ID 的 1.17 裝置什麼時候回到前景，或在背景被喚醒；
+- 成員自己什麼時候回到前景（60 秒節流）。
+
+常見的延遲是幾分鐘到幾小時，設定頁要照實寫。
+
+選做項目，放在第 8 個 PR：建立者也寫一筆自己的 FamilyMember「發布心跳」記錄（state＝idle，只更新 updatedAt）。這樣成員可以用 FamilyMember.familyCode 訂閱推播，而不用在 FamilySync 加索引。
+
+### 3.4 新成員發現與核准
+
+- **什麼時候查。** 發現查詢是 `CKQuery(recordType: "FamilyMember", predicate: familyCode == code)`，resultsLimit 設 20。只在三種情況下跑：建立者打開設定頁的「家庭成員」、手動同步、距離上次查詢超過 10 分鐘。查詢是最終一致，新記錄可能要幾秒到一分鐘才查得到。
+- **查到的人先等核准。** 名單中沒有的 memberId，一律加為 pending，不合併內容。
+- **核准卡。** 建立者裝置的設定頁會出現：「『媽媽的 iPhone』想同步修改（首次出現：9/20 08:12）」，按鈕是［允許］與［不允許］，要輸入家長 PIN。
+- **核准短碼（待 Austin 確認，建議做，成本低）。** 暱稱任何人都能取，只看暱稱沒有安全價值（DECISION §七.6）。做法：
+  - 兩邊都顯示同一個 4 位數，算法是 `SHA256(memberId + code)` 的前 4 位。
+  - 成員裝置的「等待建立者允許」頁與建立者的核准卡都顯示；家長當面比對。
+  - memberId 是伺服器設定的 creatorUserRecordID，冒名者算出來的數字一定不同。不需要額外的狀態。
+- **查詢結果太多。** 超過 20 筆時，只顯示「有很多不明的加入要求，家庭代碼可能外流」的提示。
+- **同一個 Apple ID 的裝置** 直接走建立者路線，不會出現在名單上。
+- **pending 期間。** 成員要先完成 §6 檢視才會寫記錄；pending 期間寫入的修改都留在成員記錄裡，核准後下一輪就會合併。星星事件也一樣，只是還沒套用（成員畫面上會照 §4.3 顯示）。
+- **不允許的成員** 會被設為 status＝removed，流程同 §3.5。
+
+### 3.5 成員離開、清除與記錄清理
+
+| 情況 | 行為 |
+|---|---|
+| 成員自己「離開家庭」或「清除這台」（會走到 DeviceLocalWipe） | 先做一次同步把 outbox 送出；送不出去時，列出「還有 N 筆星星變動沒有傳回」並要家長確認才繼續。接著把自己的記錄改成 state＝left，再刪除記錄，之後才清本機。刪除失敗（例如離線）時，放進 PendingMemberRecordCleanup，跨家庭保留，下次開 App、iCloud 可用時重試 |
+| 建立者裝置「只清除這台」或離開 | 同樣先同步發布自己的 outbox（建立者寫入即套用）；失敗時列出未發布的星星變動並警告。DeletionVault、AppliedMirror、PendingPublishJournal 一起清掉（清之前如果 PendingPublishJournal 不是空的，也要警告） |
+| 建立者移除成員 | 名單設為 status＝removed，隨 family-<code> 一起寫入。建立者之後忽略這位成員的記錄。被移除的 1.17 裝置下一輪會看到自己被移除：停止寫入、刪掉自己的記錄，並顯示「你已被移出這個家庭」頁 |
+| 成員換 Apple ID、登出 iCloud、刪了 App | 舊記錄刪不掉，變成孤兒記錄。建立者批次讀取時發現記錄已經 30 天沒更新，就在名單上標成「久未同步」，由家長決定是否移除。孤兒記錄大多是 idle，不帶內容 |
+| 讀取權 | 「移除」只是不再採納他的修改，並沒有收回讀取權：他仍然知道代碼，FamilySync 是 `_world`＝Read。這一點要在移除確認頁照實寫。換代碼列入後續版本 |
+
+### 3.6 刪除整個家庭時的清理
+
+- **誰能刪。** 只有建立者能刪，沿用 markRemoteAsDeleted 的順序：先寫標記，再刪 family-<code>，失敗就回滾（CloudKitSyncService.swift:414 起）。
+- **擴充欄位不用另外清。** ext* 是 family-<code> 上的欄位，會跟著記錄一起消失。
+- **成員記錄建立者刪不掉。** `_creator`＝Write 只屬於記錄的建立者。
+- **每台 1.17 成員裝置要自己清。** 在 RemoteDeletionStatus 判定為 deletedByCreator 或 deletedUnverified 時（FamilyMembership.swift:390-409），先刪自己的成員記錄，失敗就放進清理佇列，再顯示既有的「已被刪除」頁。本機不自動清除（WP1）。
+- **確認頁要改文案。** 建立者的刪除確認頁加一句：「其他家長手機上的點點任務下次開啟時，會刪除他們留在雲端的同步資料。」
+- **沒再開 App 的成員** 會留下孤兒記錄，內容多半是 idle。Console 能不能刪別人建立的 Production 記錄，列入階段 0 附帶觀察，不當成清理手段。
+- **建立者本機檔案的清理。** DeletionVault、AppliedMirror、PendingPublishJournal、DecidedDeletions 在刪除整個家庭與「只清除這台」時一起清掉。
+
+---
+
+## 4. 星星事件
+
+### 4.1 資料格式
+
+```json
+{
+  "id": "5E1C…(UUID)",
+  "src": "asg:<assignmentId>:20261002:award",
+  "child": "<childId UUID>",
+  "dCur": 5,
+  "dTot": 5,
+  "at": "2026-10-02T08:12:03Z",
+  "ep": "<extEpoch>",
+  "by": "<memberId 或 creator>"
+}
+```
+
+全勤獎勵用暫存器事件，格式不同：
+
+```json
+{
+  "id": "<隨機 UUID，每次操作一個>",
+  "src": "bonusset:<childId>:20261002",
+  "child": "<childId UUID>",
+  "amount": 3,
+  "at": "2026-10-02T20:01:00Z",
+  "ep": "<extEpoch>",
+  "by": "<memberId 或 creator>"
+}
+```
+
+- `dCur` 和 `dTot` 分開記錄，因為兌換和扣星只動 currentStars。
+- `at` 只用來做顯示與排序全勤暫存器，不參與一般事件的仲裁；記錄時如果 `at` 超過 now＋1 天，改成 now。
+- 每筆約 150 B JSON。成員記錄的 starEventsJSON 只放還沒被套用或決定的事件，通常少於 100 筆。
+
+### 4.2 id 產生與記錄
+
+**一般事件：** `id = UUIDv5(namespace: 固定常數, name: src)`。Foundation 沒有 UUIDv5，用 CryptoKit 的 `Insecure.SHA1` 依 RFC 4122 自己實作，並附標準測試向量。只有「來源實體 id 加上冪等動作」才用固定 id：
+
+| 星星變動點（a407232） | src | dCur／dTot |
+|---|---|---|
+| 一般任務核准或部分完成 PointsService.awardPoints（:25-49，有 `pointsAwarded == 0` 防重複；呼叫點 HEAD:ApprovalQueueView.swift:239、:298） | `asg:<assignmentId>:<實例的 yyyyMMdd>:award`（部分完成也用同一個 key） | ＋total／＋total |
+| 補救任務核准 redeemPenalty（:172-181；補救不走 awardPoints，HEAD:ApprovalQueueView.swift:220-228） | `pen:<penaltyId>:makeup` | ＋giveBack／0 |
+| 兌換 redeemReward（:54-72） | `rdm:<redemptionId>:spend` | −cost／0 |
+| 兌換被拒退回 RewardManagementView.swift:159 | `rdm:<redemptionId>:refund` | ＋pointsSpent／0 |
+| 扣星 applyPenalty（:155-163） | `pen:<penaltyId>:apply` | −actual／0 |
+| 撤銷扣星 revokePenalty（:192-200） | `pen:<penaltyId>:revoke` | ＋refund／0 |
+| 確認卡［改成 N］、［手動輸入］（§4.7、§4.8） | `adj:<隨機 UUID>` | 目標值－目前 canonical 值 |
+| vault 復原小孩或兌換（§5.3） | `restore:<childId>:<vaultRef>` | 復原的星星－目前 canonical 值 |
+| 匯入家庭資料帶來的星星差異 | `import:<隨機 UUID>` | 匯入後值－匯入前 canonical 值 |
+
+- **為什麼任務用 assignment 加日期而不是 instanceId。** 每台裝置各自產生今日實例（TaskSchedulerService.swift:13-70），同一個指派的重複實例之後會被去重刪掉（:50-53）。以前重複核准靠星星整組最後寫入者勝碰巧蓋掉；改成加法後，用 instanceId 會讓兩筆都套用。改用 `assignmentId＋日期`，兩台核准同一天同一個指派只套用一次。
+- **日期與時區。** `yyyyMMdd` 用實例 `date` 在記錄裝置 Calendar.current 下的日期（和去重程式碼一致）。跨時區的兩台裝置可能算出不同日期而各套用一次，這是已知限制，寫進 §9 F19。
+- **同一個 id、兩台 δ 不同。** 例如連續天數加成不同（PointsService.swift:32-41 用本機的 effectiveStreak），或一台部分完成、一台完成。規則：以第一個被套用的 δ 為準；另一台的本機值會由 §4.3 的重算修正。性質測試把這條列為已知取捨。
+
+**全勤獎勵（暫存器，取代草稿的 bonus／bonusadj）：**
+- checkDailyBonus（:77-99）、revokeOrAdjustTodayBonus（:108-145）每次改變當天全勤金額時，都記一筆 `bonusset`，`amount` 是「這次操作之後，這個小孩當天的全勤金額」（撤銷就是 0）。
+- 建立者套用時，對每個 (child, day) 取 `at`（夾限後）最新的一筆 bonusset 作為目標值 T，差額 δ＝T－extDailyBonus[child][day].amount，dCur 與 dTot 都加 δ，然後把暫存器設成 T。同一次寫入完成，符合 I2。
+- 這樣「關掉又打開」「Stepper 3→4→3→4」「兩台同一天各發一次」都收斂成「當天的最終金額」，不會吞掉也不會重複。
+- 夾到 0：套用後 currentStars 小於 0 時照 §4.3 夾到 0 並記錄。
+- 暫存器只保留 7 天；超過 7 天的 bonusset 事件直接視為已決定（skipped，並在成員裝置提示）。
+
+**記錄方式與隔離：**
+- 在上表的變動點加一行 `StarEventRecorder.record(...)`，寫進本機 outbox。
+- 只有在這台「已啟用」時才記錄：成員是 activation 存在而且 epoch＝extEpoch；建立者是 extSyncState.on 而且 extEpoch 存在。其他時候這行什麼都不做（未啟用的成員星星完全維持 1.16 行為）。
+- 成員啟用（§6.2 第 4 步）與換世代（§6.5）的那一刻清空 outbox。
+- **Swift 6 隔離：** PointsService 目前是沒有隔離的 struct，用 `nonisolated(unsafe) static`（PointsService.swift:4-9），呼叫端都在 View 裡（HEAD:ApprovalQueueView.swift:226、239、298，RewardShopView.swift:173、424，AgreementSheetView.swift:410、517，SettingsView.swift:1106、1113、1143）。PointsService 與 StarEventRecorder 都標成 @MainActor；現有測試呼叫它們的地方也要一起加標註，列入第 4 個 PR。
+- **原子性：** outbox 在同一個主執行緒區段裡同步寫入並 fsync。寫入失敗就不改星星，顯示錯誤。§4.3 的重算只在本機 store 存檔成功之後執行。這樣不會出現「星星改了、outbox 沒記」而被下一輪重算蓋掉的情況。
+- 建立者裝置也記錄自己的事件，讓「建立者自己加的星」和「成員的事件」走同一套規則。
+
+### 4.3 星星值怎麼算（1.17、已啟用時）
+
+```
+ 建立者上傳（§3.2 步驟 5）：
+   V[child] ＝ B[child] ＋ Σ δ(e)，e ∈ 這一輪新套用的事件
+   B[child] ＝ 這一輪 serverRecord 解碼出來、還沒合併的 dataJSON 裡的星星值
+   （永遠不讀 mergeRemote 之後的本機 store）
+
+ 所有已啟用的 1.17 裝置顯示與本機 store：
+   currentStars     ＝ canonical.currentStars     ＋ Σ dCur(e)
+   totalStarsEarned ＝ canonical.totalStarsEarned ＋ Σ dTot(e)
+   e ∈ （本機 outbox ∪ 自己 Apple ID 的成員記錄 starEventsJSON）
+       − A − extDecidedStarEvents − { ep ≠ extEpoch 的事件 }
+   bonusset 事件以「目標值－extDailyBonus 目前值」計入
+```
+
+- **為什麼基準一定是伺服器值。** 本機加星會把 starsUpdatedAt 設成現在（PointsService.swift:48 等 8 處），所以本機星星時鐘一定比 canonical 新；mergeRemote(canonical) 依 SnapshotMergeService.swift:678-680 保留本機值，而本機值已經含 outbox 事件。若拿它當基準再加一次事件，就是重複加星。
+- **每輪都重算。** 每一輪同步結束時重算一次，只有值不同時才寫回本機 store。寫回時的 starsUpdatedAt 用 canonical 的星星時鐘。例外：無法解釋的本機差異先不覆蓋（§4.8）。
+- **上傳的星星時鐘前推。** V ≠ B 時，上傳快照的 starsUpdatedAt＝max(now, B 的時鐘＋1 秒)，本機寫回用同一個值。這樣 1.13、1.16 讀到新值時，會依最後寫入者勝採用它，建立者 Apple ID 上的舊裝置下次寫回也不會拿較新的本機時鐘把它蓋掉（除非它自己又改了星星，由 §4.7 偵測）。
+- **本機加扣星的即時顯示。** PointsService 仍然直接改 currentStars，畫面立即更新。下一輪重算的結果和這個值相同，因為這筆事件已經在 outbox 裡。
+- **先寫成功，再改本機。** 建立者的事件套用在「要上傳的快照」上，條件寫入成功之後，才把新值寫進本機 store。寫入失敗就什麼都不改，下一輪重算。
+- **夾到 0。** 套用後如果 currentStars 會小於 0（例如兩邊同時兌換），就夾到 0，並把差額記進 `extDeletionLogJSON`（kind＝`starsClamped`），建立者裝置顯示「星星不足，已從 0 起算」的卡片。性質測試把夾到 0 列為明確例外。
+
+### 4.4 「每筆事件只套用一次」的論證
+
+**定義：**
+- 設 family-<code> 的第 k 次成功寫入為 S_k，已套用集合為 A_k，星星值為 V_k。
+- 成功寫入是線性序：條件寫入 `.ifServerRecordUnchanged` 保證 S_k 一定是基於 S_{k-1} 做出來的，而且同一版本只會有一個寫入成功。
+
+**I1（A 單調）：A_k ⊇ A_{k-1}。**
+- 1.17 寫入者從讀到的 A_{k-1} 出發，只新增；只修剪「建立者第一次看到的日子」超過 120 天的 id。
+- 舊版寫入者不動這個欄位（§2.7）。
+- 會讓 A 變空的只有「舊版新建記錄」，這時 extEpoch 也會消失，由 I4 與 §4.6 的本機鏡像還原處理。
+
+**I2（套用與記帳在同一次寫入）：**
+- V_k ＝ 從 S_{k-1} 解碼的星星值 ＋ Σ_{e ∈ A_k \ A_{k-1}} δe，而且 V_k 與 A_k 在同一次條件寫入裡寫出。
+- 基準取自 S_{k-1} 本身，不取本機 store，所以建立者本機已含的 outbox 事件不會被算兩次。
+- 寫入失敗時伺服器不變，本機 store 的星星也不變（§4.3）。沒有「已記帳、沒套用」或「已套用、沒記帳」的中間狀態。
+- 舊版寫入者在 S_{k-1} 與 S_k 之間改了星星的情況，由 §4.7 處理，不在這條論證內。
+
+**I3（不重套）：**
+- e 只有在 e ∉ A_{k-1} 時才會進入 A_k \ A_{k-1}，而 A_{k-1} 讀自 S_k 所基於的同一個版本。由 I1，e 進入 A 之後不會再被套用。
+- 修剪的例外靠時間窗口保證：
+  - 事件年齡以「建立者第一次看到這筆事件時，成員記錄的伺服器 modificationDate」為準，不以成員給的 `at` 為準（`at` 可能被調快的時鐘拉到未來）。
+  - 建立者只接受年齡 90 天以內的事件；A 的 id 保留 120 天。A 裡記的是建立者自己的時間，所以 id 被修剪時，同一筆事件的年齡一定已經超過 90 天，不會再被接受。
+  - 容量縮減時（§2.3），保留期與接受窗口一起縮，永遠維持「接受窗口＝保留期－30 天」。
+  - A 到上限時停止接受新事件，不修剪窗口內的 id。
+- 成員端：事件在 outbox 超過 90 天（以本機記錄時間為準）就過期，在成員裝置提示「有 N 筆星星變動沒能傳回」。
+
+**I4（世代）：**
+- 事件帶有產生時看到的 `ep`。extEpoch 改變，代表擴充欄位遺失後重建（§4.6）或開關換世代（§7.3），這時 A 可能遺失一部分，或事件效果不確定。
+- ep ≠ 目前 extEpoch 的事件不自動套用，改為「等家長確認」，確認卡預設［略過］；重算時也不算進顯示值。
+
+**I5（不遺失、不懸空）：**
+- 事件在被 A 或 extDecidedStarEvents 收錄之前，一直留在產生它的裝置 outbox，成員的也留在成員記錄裡。
+- 成員只在看到 id 出現在 A 或 extDecidedStarEvents 之後才移除事件。
+- 建立者的 outbox 只存在本機，但建立者寫入即套用，所以它只在「本機加星到下一次成功寫入」之間存在；清除或離開前先同步發布（§3.5）。
+- 事件的結局只有四種：被套用；家長決定略過（有紀錄）；超過 90 天而過期（有提示）；還在等確認（有卡片）。不會靜默消失。
+
+### 4.5 亂序、重放、衝突與被舊版覆寫的情境
+
+| 情境 | 結果 | 依據 |
+|---|---|---|
+| 成員 A 的事件比成員 B 的晚產生，卻先被讀到 | 加法可交換，順序不影響結果；夾到 0 除外（已記錄並提示）；全勤暫存器取 `at` 最新者 | §4.2、§4.3 |
+| 同一筆成員記錄被讀了兩次（重放） | 第二次時 id 已在 A，略過 | I3 |
+| 建立者兩台 1.17 裝置同時套用同一批事件 | 只有一台的條件寫入成功；另一台收到 serverRecordChanged，從較新的記錄重算，那些 id 已在 A | I2、I3 |
+| 寫入成功後、改本機之前 App 被殺掉 | 下一輪讀到的 canonical 已含這些事件，outbox 看到 id 在 A 就移除，重算結果正確 | §4.3 |
+| 建立者本機加星後立刻同步 | 基準取伺服器值，自己的事件只加一次 | I2 |
+| 成員新建小孩並在上面加星 | 建立者端把這個小孩的星星群組中和成 0，星星全部由事件決定 | §3.2 (g) |
+| 成員同一個 Apple ID 有兩台 1.17 裝置 | 兩台各自有 outbox，寫同一筆成員記錄時以 id 聯集（衝突就重讀重寫）。鏡射帶來的星星值在沒有無法解釋的差異時，每輪被重算覆蓋 | §4.3、§4.8 |
+| 建立者和成員都核准了同一天同一個指派 | 同一個 src，所以同一個 id，只套用一次 | §4.2 |
+| 全勤獎勵同一天關掉又打開、或金額來回調 | 暫存器取最終金額，差額只算一次 | §4.2 |
+| 建立者 Apple ID 上的舊版裝置用最後寫入者勝覆寫了星星群組 | extDataHash 與 extStarsWritten 偵測，出卡片讓家長確認；家長的選擇轉成 `adj:` 事件 | §4.7 |
+| 舊版新建了 family-<code>，ext* 全部遺失 | 用 AppliedMirror 還原 A；無法還原的事件改為等確認（預設略過）；名單全部退回 pending | §4.6 |
+| 開關關閉後又重新打開 | generation 變大 → 換新 extEpoch；舊世代事件在成員端依 §6.5 列出並捨棄，在建立者端列為等確認（預設略過） | §7.3 |
+| 事件指到的小孩已被刪除（或延遲刪除中） | 事件保留，不套用。小孩復原後照常套用；小孩永久刪除則在 90 天後過期 | I5 |
+| 成員送出的時間戳偏快 | `at` 記錄時夾到 now＋1 天、建立者端再夾到 modificationDate＋5 分鐘；年齡以伺服器時間為準 | I3 |
+
+### 4.6 擴充欄位遺失的偵測與已決定事件
+
+建立者讀到 family-<code> 時，依序檢查：
+
+1. **有 dataJSON 但沒有 extEpoch。** 這是第一次啟用，或舊版新建了記錄。
+   - 產生新的 extEpoch。
+   - 如果本機 AppliedMirror 存在，先把鏡像裡的 A 與 extDecidedStarEvents 聯集回來，再寫出。
+   - 如果這台曾經寫過 extEpoch，顯示「雲端的同步紀錄被舊版重建，成員需要重新允許；有 N 筆星星變動等你確認」。名單全部退回 pending。
+2. **成員記錄的 epoch 不等於 extEpoch。** 這位成員的內容照常合併，但星星事件只列出來，不自動套用。
+   - 家長在確認卡上逐筆或整批選［套用］或［略過］，**預設［略過］**，卡片註明「這些變動可能已經套用過，套用可能造成重複」。
+   - 選［套用］時，把 id 加進 A 再套用；選［略過］時，把 id 以 skipped 寫進 extDecidedStarEvents。
+   - 成員看到自己的事件出現在 A 或 extDecidedStarEvents，就從 outbox 與記錄移除；被略過的會在成員裝置顯示一次「家長略過了 N 筆星星變動」。
+
+### 4.7 偵測舊版寫入者覆寫星星（extDataHash 與 extStarsWritten）
+
+- 1.17 每次寫入 family-<code> 時（不論開關狀態，只要記錄上有 extEpoch），都把 dataJSON 的 SHA-256 記在 extDataHash，把每個小孩的星星群組記在 extStarsWritten。這樣同 Apple ID 上暫時處於關閉狀態的 1.17 寫入，不會被誤判成舊版。
+- 讀取時如果 `SHA256(dataJSON) != extDataHash`，代表上一次寫 dataJSON 的是舊版（1.16、1.13 或 1.12 以前）。這一定是建立者 Apple ID 的舊裝置，因為不同 Apple ID 的舊版在 Create 權限下寫不進去。
+- 偵測到之後逐一比對每個小孩：星星群組和 extStarsWritten 不同，就代表舊版改過星星，可能蓋掉了 1.17 剛套用的事件。確認卡內容：「建立家庭的 Apple ID 上有舊版裝置（裝置名稱：record.deviceName）改了『X』的星星：1.17 記錄的是 42，現在是 37。最近套用的變動有：…。［保留 37］［改成 42］［手動輸入］」。
+- ［改成 42］與［手動輸入］都產生一筆 `adj:<uuid>` 事件（差額＝目標值－目前 canonical 值），走一般套用流程，不直接改值，否則下一輪重算會蓋掉。
+- 建立者裝置的設定頁會列出「最近 30 天寫過這個家庭的舊版裝置」，並提示更新。
+
+### 4.8 無法解釋的本機星星差異（同 Apple ID 的舊版裝置或未發布的兄弟裝置）
+
+**問題。** 建立者或成員 Apple ID 上的另一台裝置改了星星，經私有庫鏡射到這台。若它是 1.16 且還沒寫回 family-<code>，1.17 每輪重算會把它蓋掉，再經鏡射傳回 1.16，1.16 永遠寫不出不同的星星，§4.7 偵測不到。若它是同 Apple ID 的另一台 1.17，它的事件稍後就會發布，這時如果立刻把差額轉成事件，就會重複加星。
+
+**規則：**
+- 重算前比對：本機 starsUpdatedAt 比 canonical 新、而且本機值 ≠ canonical＋自己的待套用事件，就記為「無法解釋的差異」，記下發現時間，**這一輪不覆蓋這個小孩的星星**。
+- 之後每輪重新比對。只要差異消失（兄弟 1.17 裝置發布了，canonical 追上），就清掉記錄。
+- 寬限期（30 分鐘，而且至少經過 2 輪成功讀取 family-<code>）後仍然存在，就出確認卡：「這台『X』的星星和家庭資料差 ＋3，可能是同一個 Apple ID 上的舊版裝置加扣的。［加進家庭］［以家庭資料為準］」。［加進家庭］產生 `adj:<uuid>` 事件；［以家庭資料為準］直接照 §4.3 覆蓋。
+- 成員 Apple ID 上的 1.16 裝置（F18）用同一套規則降級處理：不再靜默遺失，改為家長確認。
+- 代價：同 Apple ID 的兩台 1.17 之間，星星可能暫時顯示不同的值，最長到下一次發布或寬限期結束。這是已知取捨，寫進設定頁的說明。
+
+---
+
+## 5. 刪除
+
+### 5.1 成員可以刪一切（家庭本身除外）：傳播方式
+
+```
+ 成員裝置（1.17）                          建立者裝置（1.17）                           其他裝置
+ ───────────────                          ───────────────                           ──────────
+ 照既有 UI 刪任務／獎勵／等級／成長／約定／小孩
+   → 本機照既有規則刪（寫 tombstone）
+   → 成員記錄的 dataJSON 帶著 tombstone
+                        ──讀──>  MemberMergeGate (h)：
+                                 候選 ＝ 成員標記 − canonical 標記
+                                 新刪除 ＝ 會殺掉本輪前本機實體、且未決定過的候選
+                                 ├ 先寫 PendingPublishJournal（持久）
+                                 ├ 每筆寫一個 DeletionVault 檔
+                                 ├ 小孩：§5.4（延遲或立即）
+                                 └ mergeRemote → 標記併入 Family.tombstones
+                                   → 匯出到 canonical（摘要同次寫進 extDeletionLogJSON）
+                                                          ─────發布────>  1.17／1.16：照既有規則套用
+                                                                          小孩 → 兩段式確認卡（§5.2）
+                                                                          1.13：小孩 → 串聯硬刪（§5.5）
+```
+
+- **成員端完全沿用現有的刪除 UI 和規則。** 1.17 不新增任何限制。
+- **舊的刪除標記不算新刪除。** 成員快照帶著從 canonical 繼承來的標記，也可能帶著建立者已經［保留］或［復原］過的舊標記；只有「會真的殺掉建立者本機實體、而且沒被決定過」的才算新刪除（§3.2 (h)）。
+- **刪除後又編輯會讓實體復活，這條規則照舊。** 實體的 updatedAt 比標記新就會復活（SnapshotMergeService.swift 規則 2，:120-134）。復原刪除就是靠這條規則（§5.3）。
+- **成員不能刪除整個家庭。** 成員沒有入口（FamilyDeletionOptions），伺服器端也有 `_creator`＝Write 擋著；成員記錄裡也沒有任何欄位能表達「刪除家庭」。
+
+### 5.2 接收端既有的兩段式小孩刪除（1.16 以上，照舊）
+
+- 小孩的刪除標記在 1.16 以上的裝置上，不會直接刪除小孩：合併會把小孩放進 PendingChildDeletions（SnapshotMergeService.swift:1077-1096），家長總覽會出現 PendingChildDeletionCard，家長選［保留］或［刪除］（FAMILY_DELETE_1.16_SPEC.md §15.2）。
+- 建立者裝置合併成員發起的刪小孩時，走的也是同一條路：小孩放進 PendingChildDeletions、出現卡片，匯出時排除這個小孩。
+- 建立者如果選［保留］，小孩的 updatedAt 會變成晚於標記，下一輪發布到 canonical 後，全家（包括 1.13）依規則 2 復活這個小孩。這筆 (id, kind, deletedAt) 同時寫進 DecidedDeletions，成員舊記錄上的同一個標記不會再被判成新刪除。刪除端的成員下一輪讀 canonical 時，也會拿回這個小孩。
+- 卡片文案沿用「另一台裝置刪除了『X』」，口吻中性。1.17 可以補一行「由『媽媽的 iPhone』發起」，暱稱取自名單。
+- 注意：發起刪除的那台成員裝置沒有這張卡片，因為發起端是直接硬刪（§5.4）。
+
+### 5.3 建立者的可復原刪除紀錄
+
+**資料：**
+- `DeletionVault/<code>/<ISO 時間>-<kind>-<entityId>.json`：每筆成員刪除一個檔案，只存被刪的實體與它的相依資料（小孩則是完整 ChildSnap：指派、成長紀錄、30 天任務實例、90 天兌換，以及當時的星星群組）。只存在建立者裝置本機，不鏡射、不上傳，保留 30 天。
+- `extDeletionLogJSON`：摘要，放在 family-<code> 上，讓建立者 Apple ID 的每台 1.17 裝置都看得到清單。每筆的 `vaultRef` 記錄存放完整資料的裝置名稱與檔名；`decision` 記錄已保留、已復原、已撤銷。
+- 隱私取捨：被刪資料的完整內容不放上公開庫，因為那會讓刪掉的資料在 `_world` 可讀的記錄上多留 30 天。摘要只有種類、標題、時間和暱稱。
+
+**UI：** 位置在設定頁的「家庭成員」下方，入口叫「最近刪除（30 天）」。
+
+```
+ 最近刪除
+ ┌──────────────────────────────────────────────────────┐
+ │ 任務「刷牙」  由 媽媽的 iPhone 刪除 · 10/02 08:12       [復原] │
+ │ 獎勵「看卡通 30 分」 由 小倢的 iPad 刪除 · 10/01 19:40   [復原] │
+ │ 小孩「沛沛」 由 媽媽的 iPhone 刪除 · 延遲發布中（剩 18 小時） [撤銷] │
+ │ 成長紀錄 2 筆  由 媽媽的 iPhone 刪除 · 09/30          [復原] │
+ │ 約定「晚睡」 由 媽媽的 iPhone 刪除 · 09/12   [復原]（反灰：完整資料不在這台） │
+ └──────────────────────────────────────────────────────┘
+ 完整資料存在「Austin 的 iPhone」。在其他裝置上只能看清單。
+```
+
+- **［復原］的做法。**
+  - 從 vault 取出這個實體的快照，本機重建或更新，updatedAt 設為 `max(now, 標記時間＋1 秒)`，再觸發同步。
+  - 依規則 2，實體會在全家復活，標記會被丟掉。1.13 已經硬刪的等級、成長紀錄和約定紀錄，也會從 canonical 拿回來。
+  - 復原會影響星星時（例如復原小孩），星星差額以 `restore:<childId>:<vaultRef>` 事件套用，不直接寫值。
+  - 這筆 (id, kind, deletedAt) 寫進 DecidedDeletions 與摘要的 `decision`，之後成員舊記錄上的同一個標記不再提示。
+  - 需要家長 PIN。
+- **vault 不在這台或已過期：** ［復原］反灰，並說明「完整資料存在『Austin 的 iPhone』」或「已超過 30 天」。
+- **小孩的復原。** 已經確認刪除的小孩，從 vault 取出 ChildSnap 重建後走同樣的規則 2。日記不在快照裡，救不回來，卡片上要寫明。延遲發布中的小孩刪除用的是［撤銷］（§5.4）。
+- **這份紀錄不做什麼。** 它不擋成員的刪除，也不需要建立者核准才生效（Austin 決定 2）。它只是事後的保險。
+- **刪除的通知。** 每次合併到成員發起的新刪除，建立者裝置顯示一次橫幅：「媽媽的 iPhone 刪除了 2 項，可在『最近刪除』復原」。已決定過的不再顯示。這取代設計 B 的「超過 5 筆且超過 20% 才暫緩」門檻。
+
+### 5.4 刪小孩的發布延遲（待 Austin 確認：這是延遲，不是限制）
+
+**要解決的問題。** 小孩標記一發布到 canonical，1.13 裝置下一輪就會硬刪（§5.5），沒有撤回的機會。
+
+**提議的做法：**
+- 建立者合併到成員發起的小孩標記時，先不併入 Family.tombstones，而是放進 `extHeldTombstonesJSON`，期限是 `heldChildDeletionHours`（預設 24 小時）。
+- 在這段期間：
+  - 建立者裝置的小孩照常顯示，「最近刪除」裡顯示［撤銷］和剩餘時間。
+  - 建立者按［撤銷］：從延遲清單移除，把小孩的 updatedAt 設為晚於標記，寫進 DecidedDeletions。成員下一輪讀 canonical 時會拿回這個小孩（規則 2）。
+  - **成員自己後悔：請建立者在「最近刪除」按［撤銷］。** 發起端的成員裝置在刪的時候已經在本機硬刪了小孩（SettingsView.swift:2021-2022：appendTombstone 後 modelContext.delete），沒有可以保留的本機副本，也沒有兩段式卡片。成員端「撤回我的刪除」（移除本機標記、從 canonical 重建小孩，日記救不回來）不在 1.17 範圍，要做需另估。
+- 期限到了，不需要任何人確認，就自動把標記併入合併，之後走 §5.2 的正常流程。
+
+**為什麼不能只延遲 canonical 匯出。**
+- Family.tombstonesData 在主 store 裡，會經由私有庫鏡射，傳到建立者 Apple ID 的其他裝置，包括 1.13 的舊 iPad（Family.swift:43-47）。1.13 合併時會把本機標記和遠端標記取聯集，照樣會硬刪。
+- 所以延遲期間，標記必須放在 Family 之外（ext 欄位加上建立者本機），不能寫進 Family.tombstones。
+
+**成本與取捨。**
+- 實作約 1 天。代價是其他家長要晚 24 小時才看到小孩被刪。
+- Austin 如果認為延遲也算限制，就把 `heldChildDeletionHours` 設成 0，行為退回立即發布，§5.5 的風險則全部保留。
+
+### 5.5 1.13 串聯硬刪的已知風險與處理
+
+**風險（程式碼證實）。**
+- 1.13 的合併把「輸給標記的本機小孩」直接硬刪，並串聯刪除指派、任務實例、連續天數、成就和兌換。證據是 aa536eb:KidHabitTracker/Services/SnapshotMergeService.swift:23-24 的註解。
+- 1.16 已經改成兩段式（目前的 SnapshotMergeService.swift:23-27），但 1.13 已上架，改不了。
+- B 上線之後，成員發起的刪小孩會經由 canonical 傳到 1.13 裝置。受影響的舊裝置有兩種：
+  - 建立者 Apple ID 上沒更新的舊裝置，可以從 extDataHash 偵測到；
+  - 不同 Apple ID 的 1.13 成員。它們寫不進來，建立者看不到。
+
+**會遺失什麼。**
+- 那台 1.13 裝置上這個小孩的全部本機資料。
+- 其中日記（錄音與照片）不在快照裡，其他裝置沒有副本，**救不回來**。
+- 其他資料在復原後，可以從 canonical 拿回快照範圍內的部分：30 天任務實例、90 天兌換、全部成長紀錄與指派。
+
+**緩解，依生效順序：**
+1. **開關預設關閉，先讓 1.17 普及。** 打開之前，看 App Store Connect 上 1.13 的使用比例。
+2. **成員端的刪小孩確認頁加一段警語**，不限制操作：「家裡如果有還沒更新到 1.16 以上的裝置，那台裝置會立刻永久刪除這個小孩的紀錄，包括日記，無法復原。」確認仍然需要家長 PIN（既有流程）。
+3. **§5.4 的延遲**，前提是 Austin 同意。
+4. **建立者裝置主動提示。** 偵測到建立者 Apple ID 上有舊版寫入者時，「最近刪除」和延遲卡片都會加上「『舊 iPad』仍是舊版，發布後會硬刪」的提示。
+5. **事後可以復原**（§5.3）。復原後，1.13 裝置也會依規則 2 拿回小孩；只有日記救不回來。
+6. **更新說明與 App 內文案**：「請把家裡所有裝置更新到最新版」。
+
+---
+
+## 6. 單向期間的舊修改
+
+### 6.1 偵測
+
+**時機。** 成員裝置第一次在這個代碼、這個世代上啟用雙向：全家雙向狀態 on、這台走成員路線、建立者已是 1.17（有 extEpoch 與名單）、這個 Apple ID 在目前 generation 沒有 activation 或這台還沒完成檢視。在 §3.1 步驟 3（合併 canonical）之後、步驟 6（記錄事件與寫成員記錄）之前做。沒有完成這一步之前，這台不記錄事件、不重算星星、不寫成員記錄。
+
+**做法。** 把「本機匯出的快照」和「剛讀到的 canonical」比對，分成四類：
+
+| 類別 | 判定 | 例子 |
+|---|---|---|
+| 只有這台有 | 本機實體的 id 不在 canonical 裡，canonical 也沒有它的刪除標記 | 單向期間新增的任務範本、獎勵、成長紀錄、兌換、約定 |
+| 這台改得比較新 | 同一個 id，本機的 updatedAt 比 canonical 新，而且內容不同 | 改了任務名稱、點數；審核了某個實例 |
+| 這台刪了、別人還在 | 本機的標記不在 canonical，而 canonical 裡這個實體還活著 | 單向期間在這台刪掉的任務 |
+| 星星不同 | 本機的星星群組和 canonical 不同 | 單向期間在這台加扣的星 |
+
+**不列入比對的東西（避免誤捨棄）：**
+- 排程器自動產生、狀態仍是 pending 的任務實例（TaskSchedulerService.swift:13-70 每台各自以新 UUID 產生；建立者當天還沒開 App 時 canonical 沒有這筆）。不列出、不捨棄，所以啟用當天小孩在這台完成今日任務，照常傳得回去。
+- 衍生資料：成就、連續天數（StreakRecord）這類由其他資料重算的東西。
+- 旅行共享四欄。
+
+**任務實例的特別規則：** 實例以 (assignmentId, 日期) 對應，不只看 id。已經被推進過狀態（送出、通過、退回）的本機實例：
+- canonical 有同一個 (assignment, 日期) 的實例 → 歸入「這台改過」；
+- canonical 沒有 → 歸入「只有這台有」。
+
+剛做完的 mergeRemote 已經依 1.16 的規則合併過，所以「本機比較新」的那一邊，在本機仍然是本機的值。上面比對的就是從來沒有傳出去的部分。
+
+### 6.2 列出與捨棄
+
+畫面：全螢幕，進入前要輸入家長 PIN。
+
+```
+ ┌────────────────────────────────────────────────────────┐
+ │  開始雙向同步之前                                          │
+ │                                                        │
+ │  這台裝置在之前只能單向同步的期間，有 12 項修改沒有傳給建立家庭的  │
+ │  那支手機。1.17 不會補送這些修改：開始雙向同步後，這台會改成和   │
+ │  家庭的共同資料一致，下面這些修改會從這台移除。                  │
+ │                                                        │
+ │  ▸ 只有這台有（5）  任務「收玩具」、獎勵「公園」…                │
+ │  ▸ 這台改過（4）    任務「刷牙」點數 2 → 3 …                   │
+ │  ▸ 這台刪掉的（2）  獎勵「冰淇淋」（在其他裝置還在）…             │
+ │  ▸ 星星（1）       小倢：這台 42 顆，家庭資料 37 顆              │
+ │                                                        │
+ │  移除前會自動存一份備份檔，可以在「設定 → 匯出家庭資料」找到。     │
+ │  開始之後，你在這台做的新修改都會正常傳回。                      │
+ │                                                        │
+ │  [ 先匯出備份 ]           [ 我知道了，開始雙向同步 ]            │
+ │                     [ 暫時不要，維持單向 ]                     │
+ └────────────────────────────────────────────────────────┘
+```
+
+**文案要點：**
+- 開頭就寫「不會補送」和「會從這台移除」，不能只寫「不會同步」。
+- 列出筆數與前幾個名稱，每類都可以展開成完整清單。星星要寫出兩個數字。
+- 明寫「開始之後的新修改都會正常傳回」，避免家長以為之後改這些項目也送不出去。
+- 「暫時不要」會讓這台維持 1.16 的單向行為（不寫成員記錄、不記事件），之後可以從設定頁重新進入這個畫面。
+
+**「開始雙向同步」的動作：**
+1. 自動把本機完整快照存成備份檔，用既有的匯出格式，存在 Application Support/PreActivationBackup/<code>-<日期>.json，設定頁可以分享這個檔案。
+2. 建立捨棄清單，**只收「只有這台有」的實體**，存成 `(id, kind, discardedVersion＝捨棄當下的 updatedAt)`：
+   - 「這台改過」與「這台刪掉的」是全家共用的實體，**不列入清單**；第 3 步 canonicalWins 對齊後，本機已經回到 canonical 的值，之後的新修改自然照常送出。
+   - 星星不寫任何 id（第 3 步直接對齊）。
+   - 小孩不在這個清單的自動範圍（§6.3）。
+3. 用一次「canonical 全勝」的套用，讓本機對齊 canonical（SnapshotMergeService 新增 `.canonicalWins` 選項，只在這裡用）：
+   - 「只有這台有」的任務範本、獎勵與指派，照 tombstone 輸家的既有處理方式改成停用（isActive＝false）；等級、成長紀錄、約定、兌換照既有規則硬刪。
+   - 「這台改過」的實體，改回 canonical 的值。
+   - 「這台刪掉的」實體，從 canonical 重建，**並從 Family.tombstones 移除這台的那筆本機標記**；否則標記會在下一輪合併又把它殺掉。
+   - 任務實例一律不刪（維持 SnapshotMergeService.swift:1124 的不變式）：有 canonical 對應的，把狀態、pointsAwarded、reviewedAt 等欄位退回 canonical 對應實例的值；沒有對應、已推進狀態的，保留在本機但列入捨棄清單（不送出）。
+   - 星星設為 canonical 的值，清空 outbox。
+4. 寫出成員記錄：`discardedJSON`（與記錄上既有的聯集）、`activation`（activatedAt、目前 generation）、`epoch`＝目前的 extEpoch。這一點之後的修改才會被記錄和送出。
+
+**捨棄清單怎麼擋：** 匯出成員快照時，實體若在清單裡、而且目前的 updatedAt ≤ discardedVersion，就不匯出；updatedAt 較新（捨棄之後又被家長改過），就照常匯出。這樣捨棄只擋「捨棄當下那一版」，不會永久封鎖。
+
+**安全網：** 就算第 3 步沒有完全對齊（例如 apply 中途失敗），捨棄清單也保證被捨棄的那一版不會出現在成員記錄裡。
+
+### 6.3 例外：只存在這台的小孩（待 Austin 確認）
+
+單向期間在成員裝置上新增的小孩，可能已經有日記（錄音與照片）。日記不在快照裡，如果照第 3 步刪除，日記會串聯消失，救不回來。
+
+建議做法：
+- 「只有這台有」的小孩不自動移除，在畫面上獨立成一區：「『小寶』只在這台。1.17 不會把他送到其他裝置；他會留在這台，但不會同步。你也可以先匯出他的日記，再刪除。」
+- 這個小孩以 `(id, profile, discardedVersion)` 放進捨棄清單，但**不套用 updatedAt 放行規則**（kind＝profile 永久排除），因為排除一個小孩等於排除整棵子樹（ChildSnap 巢狀包著指派與成長紀錄，SnapshotMergeService.swift:319-330），放行一次就會把整個小孩送出去。
+- 這個小孩上產生的星星事件不記錄（小孩不同步）。
+- 替代方案：把「只有這台有的小孩」當成唯一的例外，允許送出。這違反決定 3 的「預設捨棄」，所以不採用，列給 Austin 決定。
+
+### 6.4 同一個成員 Apple ID 有多台裝置
+
+- **捨棄清單與啟用狀態放在成員記錄上**（`discardedJSON`、`activation`），同一個 Apple ID 的各台都讀得到，不依賴 UserDefaults。
+- **第二台仍然要比對自己的差異。** 第二台本機可能經由鏡射帶著第一台被捨棄的東西，也可能有自己的差異：
+  - 差異如果全部落在記錄上的捨棄清單（id 相同、版本不晚於 discardedVersion），或已被第一台的 canonicalWins 對齊，就不再顯示。
+  - 有新的差異才顯示簡短版畫面（同 §6.2 的格式，只列新差異），確認後把新捨棄項目聯集進 `discardedJSON`。
+  - 第二台完成之前不記事件、不寫記錄。
+- **星星** 在第二台完成檢視後依 §4.3 重算。
+
+### 6.5 換世代時的簡短檢視（開關關閉後再開啟）
+
+- AppConfig 的 generation 變大後，建立者寫入新的 extEpoch 與 extSyncState.generation（§7.3）。
+- 成員看到記錄上的 activation.generation 比目前舊，就重跑簡短版 §6：只列兩類——星星差異（含舊世代 outbox 裡還沒套用的事件），以及關閉期間這台做了、沒有傳回去的修改。
+- 同樣預設捨棄、明確告知、自動備份；確認後更新 activation.generation、epoch，清空 outbox。
+
+---
+
+## 7. 遠端開關
+
+### 7.1 記錄位置與內容
+
+- 公開庫（Production）的 `AppConfig` 型別，recordName 是 `appconfig-v1`，欄位見 §2.5。
+- **建立順序：** 在 1.17 送審之前，就用 Austin 的 Apple ID 建好這筆記錄，並設 `memberSyncEnabled`＝0、`generation`＝0。先建好，名字就不會被別人搶走。
+- **建立工具：** 用 CloudKit Console 的「Act as iCloud Account」，或 cktool 的使用者 token。具體做法由階段 0 決定。
+
+### 7.2 防冒名驗證（三層）
+
+1. **權限。** AppConfig 型別不給 `_icloud` Create，只有自訂角色 Admin（只包含 Austin）有 Create。可行性與 Production 的角色指派要在階段 0 驗證。
+2. **用戶端驗證。** 讀到記錄後，先把 `record.creatorUserRecordID?.recordName` 經 AppleIDRelation.resolvedName 解析（是 `__defaultOwner__` 時換成這台的實名；Austin 自己的裝置讀自己建的記錄，伺服器就會回 `__defaultOwner__`），再和 App 內寫死的 Austin userRecordName 比對。Development 和 Production 各寫一個值；兩個環境的值是否相同，要在階段 0 查清楚。拿不到這台的 userRecordName 而 creator 是 `__defaultOwner__` 時，當作關閉（fail-closed）。不符合也當作關閉，並記錄診斷。
+3. **最後修改者。** `lastModifiedUserRecordID` 同樣先解析再比對。`_creator`＝Write 已經保證了這一點，這裡是多一道保險。
+
+### 7.3 讀取、全家一致的狀態與切換
+
+**全家一致的狀態。** 開關不是各裝置各自判斷，而是分兩段：
+
+```
+ AppConfig（Austin 設定）
+     │ 建立者裝置讀取並驗證（快取 ≤ 1 小時才算「新鮮」）
+     ▼
+ family-<code>.extSyncState = {on, generation}   ← 只有建立者寫，全家共同依據
+     │
+     ├─ 建立者 Apple ID 的其他 1.17 裝置：照 extSyncState 走
+     └─ 成員 1.17 裝置：照 extSyncState 走
+
+ effectiveOn（每台） ＝ extSyncState.on
+                      且 這台的 build ≥ minBuild
+                      且 這台沒有讀到「驗證通過而且 memberSyncEnabled＝0」的新鮮 AppConfig
+```
+
+- **建立者什麼時候改 extSyncState：** 只有在自己手上的 AppConfig 讀取是新鮮而且驗證通過時，才依 AppConfig 寫 on／off 與 generation。讀取失敗或過期，就不改，沿用記錄上的值。
+- **關閉要快：** 任何一台讀到驗證通過的 `memberSyncEnabled＝0`，自己就立即視為關閉，不必等建立者（kill switch）。
+- **開啟要一致：** 成員不會因為自己讀到 AppConfig＝1 就自行開啟，一定要等建立者把 extSyncState.on 寫成 true，避免建立者還沒更新時成員先開始寫。
+- **換世代只看 generation：** 建立者看到 AppConfig.generation 大於 extSyncState.generation，才換新的 extEpoch。裝置離線多久、看到幾次切換都不影響 epoch。
+- **不論 effectiveOn，** 1.17 寫入 family-<code> 時只要記錄上有 extEpoch，一律維護 extDataHash 與 extStarsWritten（§4.7），避免把暫時關閉的 1.17 誤判成舊版。
+
+| 情況 | 行為 |
+|---|---|
+| 讀取時機 | App 冷啟動；每次回前景時快取超過 1 小時；背景推播觸發的同步開始前，快取超過 1 小時也先重讀 |
+| 讀取失敗（離線等） | 建立者：不改 extSyncState。所有裝置：沿用 extSyncState。從來沒讀成功過、而且記錄上沒有 extSyncState → 關閉 |
+| 驗證不通過 | 這筆 AppConfig 視為不存在（不能拿來開，也不能拿來關），記錄診斷 |
+| 關閉變成開啟 | 建立者寫 extSyncState.on＝true；第一次時建立 extEpoch 和空名單。成員下一輪進 §6（第一次）或 §6.5（換世代）。成員出現在名單上時都是 pending，要建立者核准 |
+| 開啟變成關閉 | 所有 1.17 裝置下一輪停止讀寫成員記錄、停止記錄與套用星星事件，行為回到 1.16。**成員先把本機星星還原成最後讀到的 canonical 值**（避免含待套用事件的「虛的星星」被拿去兌換），並顯示「雙向同步暫停中，有 N 筆星星變動暫停傳回」。**不刪任何東西**：成員記錄、outbox、ext* 都留著 |
+| 關閉後再次開啟 | Austin 把 generation 加 1 再設 memberSyncEnabled＝1。建立者換新 extEpoch。舊世代事件不自動套用：成員裝置依 §6.5 列出並捨棄；建立者裝置收到舊世代事件列為等確認，預設略過。原因是關閉期間 1.16 的星星最後寫入者勝已經讓這些事件的效果變得不確定 |
+| `minBuild` | 低於這個 build 的 1.17 一律當作關閉。用來擋掉有 bug 的 build |
+| 本機除錯覆寫 | 放在設定頁的隱藏選單，要家長 PIN。**執行期判斷**：只有 `AppTransaction.shared` 的 environment 是 `.sandbox`（TestFlight）或 `.xcode`（Debug）時才顯示；而且只有這台的 userRecordName 在寫死的允許名單（Austin 與測試帳號）內才生效。TestFlight 與 App Store 用同一個 Release 執行檔，編譯期條件做不到區分。覆寫只影響這台的 effectiveOn 與「建立者寫 extSyncState 時採用的值」，限 Austin 的家庭試跑 |
+
+### 7.4 退回步驟（runbook）
+
+1. 用 CloudKit Console（Production → Public → AppConfig → appconfig-v1），或 cktool，把 `memberSyncEnabled` 改成 0。
+2. 用一台 1.17 裝置冷啟動，確認設定頁顯示「雙向同步暫停中」。這一步驗證開關生效。
+3. 回到前景的裝置最多 1 小時內停止（快取時間）；背景同步也會先檢查快取。沒有開 App 的裝置下次開啟時才停止，最長時間取決於使用者何時開 App。建立者下一次同步會把 extSyncState 寫成 off，之後即使某台讀不到 AppConfig，也會照 extSyncState 停止。
+4. 如果問題是錯誤的合併已經發布（刪錯東西、星星錯）：
+   - 在建立者裝置用「最近刪除」復原；
+   - 星星用確認卡或手動調整（都會轉成 `adj:` 事件；開關已關時，改用 1.16 的一般調整）；
+   - 需要時，用備份走既有的「匯入家庭資料」。匯入是合併，不是覆蓋，所以刪錯的東西救得回來，但加錯的星星要手動調整。
+5. 修好之後推出新 build，把 `minBuild` 設成新 build，**把 generation 加 1**，再把開關打開。
+6. **退回不了的部分：**
+   - 已發布到 canonical 並且被 1.13 硬刪的日記；
+   - 公開庫上已經寫出的成員記錄（只有成員自己刪得掉）；
+   - Production schema 新增的 record type 與欄位。schema 只能新增、不能刪除，但留著無害。
+
+---
+
+## 8. 混版本矩陣
+
+欄位說明：「建立者」指建立者 Apple ID 上負責寫 family-<code> 的裝置版本；「成員」指另一個 Apple ID 的裝置版本。1.16 以前不讀開關，所以開關只影響 1.17。「開關開」指 AppConfig＝1。
+
+| 建立者 | 成員 | 開關關 | 開關開 |
+|---|---|---|---|
+| 1.12 以前 | 任何 | 今天的行為：單向 | 同左。沒有 1.17 建立者，extSyncState 不會出現，1.17 成員不寫記錄 |
+| 1.13 | 1.13 | 今天的行為：單向；成員寫回被拒；成員若寫刪除標記會觸發 1.13 自清（既有已知限制） | 同左 |
+| 1.13 | 1.16 | 今天的行為：單向 | 同左 |
+| 1.13 | 1.17 | 1.16 行為：單向，顯示 3d55e5b 的中性說明 | 仍是單向。成員從「沒有 extEpoch 或名單」判斷出這種情況：**不寫成員記錄、不記錄事件、不做 §6**，只顯示「建立家庭的那支手機更新後，才能開始雙向同步；開始前會先請你檢視這段期間的修改」 |
+| 1.16 | 1.13 | 今天的行為 | 同左 |
+| 1.16 | 1.16 | 今天的行為 | 同左 |
+| 1.16 | 1.17 | 同 1.13＋1.17 | 同 1.13＋1.17 |
+| 1.17 | 1.13 | 1.16 行為 | 1.17 建立者照常發布。1.13 成員寫回被拒，只能單向收到資料，包括其他 1.17 成員的修改。**會收到成員發起的小孩刪除，並且硬刪**（§5.5）。建立者看不到它 |
+| 1.17 | 1.16 | 1.16 行為 | 1.16 成員單向收資料；收到小孩刪除時出現兩段式卡片；在它上面按「保留」只會在它自己那台復活（寫不回去） |
+| 1.17 | 1.17 | 1.16 行為 | 雙向：成員完成 §6 並被核准後，修改在建立者合併後發布。星星依事件套用。刪除都可以復原（vault 在的話） |
+
+**建立者 Apple ID 上同時有新舊裝置（同一個 Apple ID，經鏡射共用本機資料）：**
+
+| 組合 | 開關開時的預期行為 |
+|---|---|
+| 1.17＋1.16 | 1.16 裝置照樣用最後寫入者勝讀寫 family-<code>，ext* 保留。它改了星星並寫回時，§4.7 偵測並出卡片；它改了星星但還沒寫回、先經鏡射到 1.17 時，§4.8 保留差異並在寬限期後出卡片。它不讀成員記錄，所以成員的修改只由 1.17 那台合併。1.16 若在記錄不存在時新建（只有建立者修復時才會），ext* 會遺失，由 §4.6 處理 |
+| 1.17＋1.13 | 同上，另外有兩點。第一，1.13 會對任何刪除標記自清（既有已知限制，FAMILY_DELETE_1.16_SPEC.md §十一.1）。第二，成員發起的小孩刪除，會經由 canonical 或鏡射傳來的 Family.tombstones 讓它硬刪小孩（§5.4、§5.5）。建立者裝置會顯示「舊版裝置」提示 |
+| 1.17＋1.12 以前 | 同 1.17＋1.13；它寫回時是舊格式 dataJSON，星星群組與刪除標記整組被蓋掉（78dae68:CloudKitSyncService.swift:250-259），由 §4.7 偵測 |
+| 兩台 1.17 | 都照 extSyncState 走，不會一開一關。星星可能在兩台之間短暫不同，最長到下一次發布或 §4.8 的寬限期結束 |
+| 只有 1.16 或更早 | 等同「1.16／1.13 建立者」那幾列 |
+
+**成員 Apple ID 上同時有新舊裝置：**
+
+| 組合 | 開關開時的預期行為 |
+|---|---|
+| 1.17＋1.16 | 1.17 那台寫成員記錄。1.16 那台的本機修改經由鏡射傳到 1.17 那台，1.17 那台再放進成員記錄送出，所以一般修改也會傳回去。1.16 那台的星星變動不會產生事件；它經由鏡射帶來的星星差異，由 §4.8 保留並在寬限期後出確認卡，不再靜默遺失。成員的 1.17 裝置提示「這個 Apple ID 上還有舊版裝置，請更新」 |
+| 1.17＋1.13 | 同上 |
+| 兩台 1.17 | 捨棄清單與啟用狀態共用成員記錄（§6.4）；事件以 id 聯集 |
+
+---
+
+## 9. 失敗模式與緩解
+
+| # | 失敗模式 | 可能性 | 影響 | 緩解 |
+|---|---|---|---|---|
+| F1 | 星星重複加（事件套用了兩次） | 低 | 高 | 基準一律取伺服器值；同一次條件寫入同時寫套用結果與 A；先寫成功再改本機；新小孩中和成 0；全勤用暫存器；epoch 保護；以使用者動作為標準答案的性質測試（§11.2） |
+| F2 | 星星遺失（事件沒被套用或被吞掉） | 低到中 | 中 | outbox 與成員記錄保留到看見 A 或已決定為止；全勤不再用會相撞的 id；outbox 同步寫入，失敗就不改星星；90 天過期時提示；舊版覆寫由 §4.7、§4.8 偵測 |
+| F3 | 成員發起的刪除清掉大量內容（bug、誤操作） | 低到中 | 高 | 每筆刪除都有摘要、vault 與復原；建立者看到橫幅通知；只算會殺掉本機實體、未決定過的；衝突重試不漏記（持久日誌） |
+| F4 | 成員刪小孩，1.13 裝置硬刪，日記消失 | 中（取決於 1.13 的比例） | 高，無法復原 | §5.5 的六項緩解；開關延後到 1.13 比例夠低時再打開；§5.4 延遲（待確認） |
+| F5 | 舊版新建 family-<code>，ext* 遺失 | 低 | 中 | extEpoch 偵測；AppliedMirror 還原；名單退回 pending；無法還原的事件等確認、預設略過 |
+| F6 | 時鐘偏差（小孩 iPad 把時間調快或調慢） | 中 | 中 | 建立者端把所有時間戳夾到 modificationDate＋5 分鐘；成員匯出時夾到 now＋5 分鐘；事件 `at` 夾到 now＋1 天、年齡以伺服器時間為準。偏慢的時鐘仍然會在最後寫入者勝時輸掉，這是已知限制 |
+| F7 | 很久沒開 App 的成員讓已刪除的資料復活 | 低 | 中 | dataJSON 60 天時效；成員每次寫之前都先合併 canonical |
+| F8 | 建立者長時間離線，或建立者只有舊版裝置 | 高（更新期間普遍會發生） | 中 | 成員端依 extEpoch、名單和建立者心跳的新鮮度顯示提示；成員不先寫記錄、不先捨棄；更新說明寫清楚 |
+| F9 | Production 忘了部署 FamilyMember.familyCode 的 QUERYABLE 索引 | 中 | 低到中 | 已知成員一律用 ID 讀取；查詢失敗時在設定頁顯示診斷；上架檢查清單附上 Production 的索引截圖 |
+| F10 | 有人搶先用別人的名字建立成員記錄，或灌大量垃圾記錄 | 低 | 低 | 身分三者一致的驗證；改用亂數後綴；查詢筆數上限；核准加短碼 |
+| F11 | 有人冒名建立開關記錄 | 低 | 高（可以替所有人打開開關） | 自訂角色限制 Create；驗證 creatorUserRecordID 與 lastModifiedUserRecordID（先解析 `__defaultOwner__`）；預先建立記錄；成員只照建立者寫的 extSyncState 開啟 |
+| F12 | 成員搶走旅行共享的 owner | 低 | 高 | 寫入與合併兩端都剝除旅行四欄；成員路線的 syncAndWait 一律回 false；加測試 |
+| F13 | 整筆記錄超過 1 MB | 低 | 高（整個家庭停擺） | PR 3 前實測大小；整筆大小檢查，700 KB 警告；900 KB 時依序縮短（保留期與接受窗口同步縮）；處理 limitExceeded |
+| F14 | 孤兒成員記錄以明文留在公開庫 | 中 | 中（隱私） | idle 縮減；離開時主動刪除並有重試佇列；FamilyMember 不開 `_world` 讀取；在隱私說明中寫明 |
+| F15 | performSync 多了 await 之後的 @MainActor 重入 | 中 | 高 | 每一份成員記錄合併前都呼叫 mayStillMerge；沿用單一 in-flight；用 FakeFamilyCloudGateway 注入延遲做重入測試 |
+| F16 | §6 的「canonical 全勝」套用誤刪了本機資料 | 低 | 高 | 動手前自動存備份檔；小孩不在自動移除範圍；排程器 pending 實例與衍生資料不列入；實例不刪；需要家長 PIN |
+| F17 | 開關關閉又打開，事件被重複套用 | 低 | 高 | generation 變大才換 epoch；舊世代事件一律不自動套用、預設略過 |
+| F18 | 成員或建立者 Apple ID 上的舊版裝置加扣的星星遺失 | 中 | 中 | §4.8 保留差異、寬限期後出確認卡；§4.7 偵測寫回；更新說明 |
+| F19 | 跨時區的兩台裝置對同一個指派算出不同日期 | 低 | 低 | 已知限制：可能各套用一次；性質測試列為例外 |
+| F20 | 捨棄清單永久擋住共用實體的新修改 | 已排除 | — | 清單只收「只有這台有」、帶版本，只擋捨棄當下那一版（§6.2） |
+| F21 | 同 Apple ID 的兩台 1.17 開關狀態不一致 | 已排除 | — | 全家照 extSyncState；epoch 只隨 generation 換 |
+
+---
+
+## 10. 階段 0：在 Development 用第二個 Apple ID 驗證權限行為
+
+### 10.1 要驗證的事
+
+| # | 驗證項目 | 不成立的話 |
+|---|---|---|
+| 1 | 在 `_icloud`＝Create 下，第二個 Apple ID 能建立任意名稱的 FamilyMember 記錄 | 改設計：recordName 用伺服器配發的名字，靠查詢發現 |
+| 2 | 建立者 Apple ID 改不動、也刪不掉成員建立的記錄 | 如果改得動，代表權限比預期寬，成員記錄可能被竄改，要重新評估 |
+| 3 | 用 familyCode 查詢讀得到別人建立的記錄；recordName 不能被列舉 | 發現新成員要改成「成員把 recordName 寫進某個建立者讀得到的地方」 |
+| 4 | 舊版（1.16）只寫四個欄位寫回時，ext* 會保留 | ext* 改放到獨立記錄；搶名問題用 §2.5 的自訂角色解決 |
+| 5 | 自訂安全角色能限制 AppConfig 的 Create，只有 Austin 建得了 | 退回只靠用戶端驗證 |
+| 6（附帶） | Console 能不能刪除別人建立的公開記錄；userRecordName 在 Development 和 Production 是否相同；自己讀自己建的記錄時 creatorUserRecordID 是否為 `__defaultOwner__` | 影響孤兒記錄清理、§7.2 寫死的值與解析邏輯 |
+| 7 | FamilyMember 在沒有 `_world` 讀取權限時，familyCode 查詢與 CKQuerySubscription 對已登入的其他 Apple ID 能正常運作 | 改成 `_world` Read（隱私降級，要寫進隱私說明），或放棄訂閱只靠回前景 |
+| 8 | Production 的自訂安全角色成員不會隨 schema 部署帶過去；在 Production 指派 Austin 的步驟可行 | 改走「`_icloud` Create＋用戶端驗證」的退路 |
+
+### 10.2 安全規則（9/19 事故的教訓）
+
+- **絕對不在 Austin 的日常主手機上** 安裝 Debug build、切換 CloudKit 環境，或登入測試帳號。
+- **Development 環境不能 reset。** 不跑 `cktool reset-schema`，也不按 Console 的 Reset Development Environment。舊家庭 4EE7QP 的資料只存在 Development iCloud 和 ~/DianDianRecovery-20260919。
+- **Austin 的 Apple ID 不在 Development 裡跑主 App。** 建立者和成員**都用測試 Apple ID**，例如 test-creator 和 test-member。
+- **測試用家庭代碼一律用 `ZZTEST` 開頭。**
+- **動手前先備份。** 先用唯讀方式備份 Development 公開庫中相關型別的記錄，沿用 3e 的容器備份做法。
+
+### 10.3 三種做法的比較
+
+| 做法 | 能驗的項目 | 對真實資料的風險 | 步驟摘要 | 評估 |
+|---|---|---|---|---|
+| **A. CloudKit Console 的「Act as iCloud Account」，或 `xcrun cktool` 的使用者 token** | 1、2、3、5、6、8 | 最低：不需要任何裝置，也不碰任何私有庫 | Console → Development → Public → 用 test-creator 建立 `family-ZZTEST01`（四個欄位和一個 ext 欄位）→ 切換成 test-member，建立 `family-ZZTEST01-m-<member>` → 用 test-creator 修改或刪除它（預期被拒）→ 用 familyCode 查詢。cktool 支援哪些記錄子命令，要先用 `xcrun cktool --help` 確認 | **首選**，用在 1、2、3、5 |
+| **B. 獨立 bundle id 的探測 App**（例如 com.austinweng.KidHabitTracker.probe，iCloud 容器指到同一個容器） | 1、2、3、5、7，可以寫成可重跑的腳本 | 低：探測 App 沒有 SwiftData、不開鏡射，只呼叫 publicCloudDatabase。但登入 Austin 的 Apple ID 仍然碰得到 Development 公開庫 | 在 Developer Portal 新建 App ID 並指派同一個容器 → 單檔 SwiftUI App → 只裝在模擬器或備用機上，並登入測試帳號 | 第 7 件（訂閱）需要真的 App，用這個做法；其餘在 A 做不到自動化時再用 |
+| **C. 模擬器登入測試帳號，跑主 App 的 1.16 Debug build** | 4（一定要跑真的 1.16 寫回程式碼） | 低：模擬器與 Austin 的手機完全隔離；登入測試帳號 | 從 1.16.0 (2) 的 tag 或 commit 50c575c 建出 Debug build → 模擬器 A 登入 test-creator，用代碼 ZZTEST01 建立家庭 → 用做法 A 在 family-ZZTEST01 加上 `extEpoch`、`extAppliedStarEvents` → 在模擬器 A 改一個任務，觸發同步 → 確認 ext 欄位還在、dataJSON 已更新 → 再測 serverRecordChanged 重試路徑 | **第 4 件一定要用這個做法**。1.13（aa536eb）如果還能建置，也跑一次；建不起來就記錄為「只有程式碼證據」 |
+
+**不建議的做法：**
+- 在實機上安裝 Debug build。
+- 用 TestFlight 在 Production 驗證權限，這會在 Production 公開庫留下測試記錄，而且 Production 的 schema 只能新增、不能刪除。
+
+### 10.4 步驟順序
+
+1. **新增 Development schema（最保守的做法）。**
+   - 首選：在 CloudKit Console 的 Development Schema 頁面手動新增 FamilyMember、AppConfig 兩個 record type 與 FamilySync 的 ext 欄位，在 UI 上設定權限與索引。不匯入任何檔案。
+   - 如果一定要用 cktool：先 `export-schema` 存完整備份；匯入檔必須以這份完整匯出為底稿、只加不刪；匯入前先 `validate-schema` 並保存差異紀錄，確認沒有任何 CD_* 型別或欄位被移除或改型別。
+   - 不論哪種做法，都由 Austin 親自確認差異後才動手。Development 本來就會在用戶端寫入新欄位時自動建立欄位（just-in-time），ext 欄位不一定需要預先建立。
+2. 用做法 A 跑第 1、2、3、5、6、8 件，每一步都截圖或存下 JSON 輸出。
+3. 用做法 B 跑第 7 件；用做法 C 跑第 4 件。
+4. 把結果寫回本規格的附錄。任何一件不成立，就回頭改設計，不能直接往下做。
+5. 清理：刪除 ZZTEST 開頭的測試記錄。建立者刪不掉的成員記錄，用成員帳號刪除。
+
+---
+
+## 11. 測試計畫
+
+### 11.1 單元測試
+
+**前提：雲端介面抽象（第 3 個 PR）。** CloudKitSyncService 目前直接持有 private lazy 的 container 與 publicDB（a407232:CloudKitSyncService.swift:71-76），是單例，現有同步相關測試都是比對原始碼文字（例如 SyncSafetyReviewTests.swift:381-395、FamilyLifecycleTests.swift:467-483）。所以先做：
+- `FamilyCloudGateway`（Sendable 協定），方法只收發值型別 DTO：`FamilyRecordDTO`、`MemberRecordDTO`、`AppConfigDTO`，包含 recordChangeTag、creator、lastModifier、modificationDate 與各欄位。CKRecord 不是 Sendable，只在正式實作內部使用。
+- `FakeFamilyCloudGateway`：能模擬 serverRecordChanged、partialFailure、unknownItem、寫入延遲（重入測試）、`__defaultOwner__` 回傳。
+- CloudKitSyncService 用 init 注入 gateway，`shared` 仍用正式實作。FamilyRecordExtras、MemberMergeGate 只處理 DTO。
+- 先例：旅行共享已有 TravelShareGateway: Sendable（TravelShare/TravelShareGateway.swift:97）與 FakeTravelShareGateway，TravelShareCodec.swift:6 註明跨 actor 只傳值型別 DTO。
+
+| 範圍 | 測試 |
+|---|---|
+| `StarEventLedger`（純函式） | UUIDv5 標準測試向量；相同 src 得到相同 id；打包與解包 A；120 天修剪與「接受窗口＝保留期－30 天」；年齡以伺服器時間計；夾到 0；全勤暫存器（關掉再打開、3→4→3→4、兩台同日各發）；基準取伺服器值（建立者本機先加 5 顆再同步，canonical 只多 5 顆） |
+| `StarEventRecorder` | 未啟用時不記錄；outbox 寫入失敗時星星不變；啟用與換世代時清空 outbox |
+| `MemberMergeGate` | 身分三者一致（含 `__defaultOwner__`）；dataJSON 60 天時效但事件不受影響；時鐘夾限（每一種時間戳）；剝除旅行四欄；星星群組中和（本機有、本機沒有、PendingChildDeletions 中）；新刪除判定（會殺掉本機實體、未決定過）；偵測到刪除後遇到衝突重試，刪除紀錄只有 1 筆；保留或復原之後下一輪不再跳橫幅 |
+| `FamilyRecordExtras` | ext* 編解碼；extDataHash 偵測；extEpoch 遺失偵測與 AppliedMirror 還原；extSyncState 的 generation 比較。**只驗本機編解碼；「舊版四欄寫回後伺服器保留 ext*」以階段 0 做法 C 的結果為準** |
+| `FamilyRoster` | pending、active、removed 狀態機；核准短碼；超過 20 筆的處理；absorbedTag 只寫給這一輪合併過的 active 成員 |
+| `AppConfigSwitch` | creator 是 `__defaultOwner__`、這台是 Austin → 通過；creator 是 `__defaultOwner__`、這台拿不到 userRecordName → 關閉；冒名 → 忽略；minBuild；kill switch 立即關閉；成員不因 AppConfig＝1 自行開啟；AppTransaction environment 與允許名單 |
+| 角色分流 | pinned 與記錄建立者的四種組合（一致為自己、一致為別人、不一致、沒有值）；拿不到 userRecordName；同 Apple ID 第二台走建立者路線 |
+| 成員路線 | syncAndWait 必定回 false；被移除後不寫入；家庭被刪除後刪自己的記錄；canonical 變動但本機沒變時不重寫；雜湊不含 exportedAt；建立者還不是 1.17 時不寫也不記事件；「已送出，等合併」狀態 |
+| 刪除 | DeletionVault 逐筆保存與復原（復原後依規則 2 復活）；vault 不在時反灰；延遲小孩標記不進 Family.tombstones；期限到後照常合併 |
+| §6 單向舊修改 | 四類差異的偵測；排程器 pending 實例與衍生資料不列入；啟用當天成員在這台完成今日任務，建立者收得到；canonicalWins 不刪實例；「這台刪掉的」移除本機標記；捨棄清單只擋舊版本、之後的修改照常送出；小孩例外；第二台讀記錄上的捨棄清單；換世代簡短版 |
+| 既有測試 | MergeSemanticsTests、SnapshotMergeTests、FamilyLifecycleTests、FamilyMembershipTests、SyncSafetyReviewTests、TravelShareSafetyTests、FamilyUploadStatusTests 在開關關閉時全部通過。原始碼比對測試在注入 gateway 的重構之後會跟著調整，要求是「行為等價，而且文字斷言的語意照舊」，每一處修改都在 PR 說明中列出 |
+
+### 11.2 性質測試（星星不重複、不遺失）
+
+用一個模擬器，隨機產生執行序列。**模擬器直接呼叫正式的 StarEventLedger 與 SnapshotMergeService.merge，不另外實作公式。**
+
+- **參與者：** 1 個建立者 Apple ID（2 台 1.17 裝置，加上可選的 1 台 1.16），2 到 3 個成員 Apple ID（每個 1 到 2 台裝置，裝置之間用鏡射模擬器共用本機值；可選 1 台 1.16）。
+- **動作：** 在任一台裝置做任一種星星變動（§4.2 所有變動點，包括全勤關掉再打開、Stepper 來回調整、同一天同一個指派在兩台核准、跨裝置重複實例、成員新建小孩後加星）、同步、條件寫入衝突、App 在「寫入成功、改本機之前」被殺掉、重放舊的成員記錄、1.16 用最後寫入者勝覆寫、1.16 新建記錄、開關關閉與打開（generation 加 1）、建立者兩台其中一台讀不到 AppConfig、刪除與復原小孩、家長在確認卡上選［套用］或［略過］。
+- **標準答案：** 模擬器為每個使用者動作另外記一筆「動作序號＋預期 δ」，也就是這個動作在 1.16 單機上會讓本機星星變多少。**不拿事件 id 當標準答案。**
+- **不變式，在所有裝置都同步到靜止之後檢查：**
+  - (a) 每個小孩的 canonical currentStars ＝ 初始值 ＋ Σ 所有「預期要生效」的動作 δ，扣掉明確列出的例外：夾到 0、1.16 覆寫（有卡片）、家長略過、舊世代事件、同 id 兩台 δ 不同（以第一個套用者為準）、跨時區日期不同（F19）。totalStarsEarned 同理。
+  - (b) 每個動作的結局只能是：已生效；列在上述例外之一，而且有對應的提示或卡片。
+  - (c) 模擬器記錄每次套用，沒有任何動作被套用兩次。
+  - (d) 所有已啟用的 1.17 裝置顯示的值都等於 canonical 加上它自己的待套用事件，或處於 §4.8 的「無法解釋差異」並有卡片。
+  - (e) 在沒有 1.16 覆寫、沒有 generation 變動、沒有例外動作的序列中，(a) 不允許任何例外。
+- **規模：** 每次 CI 跑 2,000 個隨機序列，每個序列 50 到 200 步，並固定種子讓失敗可以重現。
+
+### 11.3 三機實測腳本要點（TWO_PHONE_TEST_1.17.md，延伸 1.16 的格式）
+
+**設備。**
+- A：建立者 Apple ID，1.17。
+- B：成員 Apple ID，1.17。
+- C：第二個成員 Apple ID，1.17，或小孩 iPad。
+- 選配 D：建立者 Apple ID 的 1.16 裝置。選配 E：B 的 Apple ID 上的第二台裝置（1.17 或 1.16）。
+- 環境先用 Development 和測試 Apple ID，全部通過之後，才用 TestFlight 在 Production、只在 Austin 自己的家庭跑一次主線。
+
+**主線（每一步都寫明預期的星星數字，也就是「預期要生效的動作」總和，並在 §11.4 的前後比對裡逐一核對）：**
+1. 開關關閉：確認行為和 1.16 相同（重跑 1.16 的 2a 到 2f）。
+2. 用本機除錯覆寫打開開關：B 第一次啟用時出現 §6 的畫面，捨棄後本機和 canonical 一致，備份檔存在；B 當天的 pending 今日任務沒有被列入。
+3. 核准 B（比對短碼）。
+4. B 新增任務、改獎勵、兌換，A 回到前景後合併，C 也拿到。B 修改一個單向期間被捨棄過的任務，確認這次修改傳得回去。
+5. 同時加星：A、B、C 在同一分鐘各加星，全部同步後總數正確。A 加星後立刻手動同步，確認沒有重複。
+6. B 刪任務：A 出現橫幅，並在「最近刪除」復原，全家的任務都回來；下一輪 A 不再跳橫幅。
+7. B 刪小孩：A 顯示延遲卡片（若 §5.4 採用）→ 撤銷；再刪一次、等到期（測試時把期限調成 5 分鐘）→ A 出現兩段式卡片 → 保留。
+8. C（小孩 iPad）送出任務，B 審核通過，星星經 A 合併後正確，而且退回不會被蓋回。
+9. 移除 C：C 顯示「已被移出」頁，C 的記錄被刪掉。
+10. 關閉開關（B 的星星還原成 canonical、顯示暫停）→ 關閉期間在 B 加扣星 → generation 加 1 再打開：B 出現 §6.5 的簡短檢視，舊世代事件的處理符合 §7.3。
+11. A 刪除整個家庭：B 和 C 的成員記錄被清掉，兩台都顯示「已被刪除」頁。
+12. 混版本：D（1.16）寫回之後 ext* 仍在；D 改星星並寫回時 A 出現 §4.7 的卡片；D 改星星但先經鏡射到 A 時，A 在寬限期後出現 §4.8 的卡片。
+13. 全勤獎勵：同一天在 B 關閉再打開全勤、再把金額 3→4→3→4，全部同步後星星等於最終金額。
+14. 成員 Apple ID 的第二台：E 是 1.17 時，只出現新差異的簡短畫面；E 是 1.16 時，E 加的星在 B 上出現 §4.8 的卡片。
+15. TestFlight 覆寫的執行期判斷：App Store 版（或模擬的 production environment）看不到隱藏選單；非允許名單的帳號覆寫無效。
+16. A 在「寫入成功、改本機之前」被強制關閉（用除錯斷點或延遲注入），重開後星星正確、outbox 清乾淨。
+17. A 的兩台 1.17 裝置一台離線超過 24 小時再上線：不換 epoch、不出現舊世代確認卡。
+18. A 與 B 同時操作，觸發 family-<code> 寫入衝突，確認刪除紀錄沒有遺失。
+
+**每一步都要記錄：** 哪台裝置、做了什麼、預期結果（含星星數字）、實際結果，外加截圖。
+
+### 11.4 事前事後容器備份比對
+
+沿用 1.16 的 3e 做法（TWO_PHONE_TEST_1.16.md）：
+
+- 每一段實測之前，用唯讀方式匯出 family-<code>（包括 ext*）、所有 FamilyMember 記錄，以及每台裝置的「匯出家庭資料」JSON 作為基準。
+- 每一段之後重新匯出，用腳本逐筆 diff。預期的變更要逐條列出；列表以外的任何差異都算失敗。
+- 每一段都要單獨檢查四件事：星星總數（對照 §11.3 的預期數字）、刪除標記清單、旅行四欄、A 與 extDecidedStarEvents 的筆數。
+- 在 Production（TestFlight）跑之前，額外把 Austin 真實家庭（FSXLS3UC5F）的 family-<code> 存一份唯讀備份。
+
+---
+
+## 12. 工作拆分
+
+以下是建議的 PR 順序，每個 PR 都要 CI 綠燈、經過審查、合併之後才開下一個（第 1 個 PR 除外，它和同步鏈互不相依）。天數以「一人加 Claude 協作」估計，不含審查等待。
+
+| # | PR | 範圍 | 主要檔案 | 估計 | 驗收標準 |
+|---|---|---|---|---|---|
+| 1 | 介面：選擇頁與雙風格 | 小孩 3 人以上分排顯示（a407232 已提交）；「糖果貼紙」與「清爽繪本」雙風格（DESIGN_1.17_STYLES.md，32b13b1）。**和同步鏈互不相依，可平行，不擋第 2 個 PR 以後** | ProfilePickerView.swift、主題相關檔案 | 依設計規格另估 | 見 DESIGN_1.17_STYLES.md |
+| 2 | 同步前置（行為同 1.16） | 成員寫回被拒改中性說明、footer 改寫、家庭資料大小預警：**已提交為 3d55e5b**。尚未做：旅行「移除參與者」實測後改文案或隱藏（3d55e5b 沒有改 TravelShareDetailView.swift） | CloudKitSyncService.swift、SettingsView.swift、FamilyUploadStatus.swift、TravelShareDetailView.swift | 剩約 0.5 天 | 既有測試與 FamilyUploadStatusTests 通過 |
+| — | 量測 | 唯讀量 FSXLS3UC5F 的 dataJSON 實際大小，寫回 §2.3 | — | 0.5 天 | 數字寫進規格 |
+| — | 階段 0 | §10 的 8 件驗證，不改 App；schema 以 Console 手動新增為首選 | 驗證紀錄 | 2 到 3 天 | 8 件都有截圖或 JSON 證據；任何一件不成立就先改規格 |
+| 3 | 雲端介面抽象、開關與擴充欄位基礎 | FamilyCloudGateway、DTO、FakeFamilyCloudGateway、CloudKitSyncService 改用注入；AppConfigSwitch（含 `__defaultOwner__` 解析、AppTransaction 判斷、允許名單）；FamilyRecordExtras（ext* 編解碼、保留、雜湊、epoch、extSyncState）；角色分流（開關關閉時完全不走新路徑）；userRecordName 快取 | 新檔 FamilyCloudGateway.swift、AppConfigSwitch.swift、FamilyRecordExtras.swift；CloudKitSyncService.swift；既有原始碼比對測試的語意等價調整 | 4 到 6 天 | 開關關閉時行為和 1.16 相同；ext* 與開關的單元測試；以 Fake 跑的第一批行為測試 |
+| 4 | 星星事件核心 | StarEventLedger 純函式（含 UUIDv5、全勤暫存器）、StarEventRecorder（@MainActor、所有變動點接線、未啟用時什麼都不做）、outbox（同步寫入加 fsync）、§4.3 重算、§4.8 無法解釋差異、性質測試模擬器；PointsService 與既有測試加 @MainActor 標註 | 新檔 StarEventLedger.swift、StarEventOutbox.swift、StarSimulator（測試）；PointsService.swift、RewardManagementView.swift:159 | 5 到 6 天 | §11.2 的 2,000 個序列通過；開關關閉時星星行為和 1.16 相同 |
+| 5 | 成員路線與 §6 | MemberRecordStore（寫、讀、驗證、idle、清理佇列、discardedJSON、activation）、成員路線的 performSync、§6 偵測與全螢幕畫面、§6.5 簡短版、離開與清理（含 outbox 先送出） | 新檔 MemberRecordStore.swift、MemberActivation.swift、MemberActivationView.swift；CloudKitSyncService.swift、DeviceLocalWipe.swift、FamilyMembership.swift | 5 到 6 天 | syncAndWait 回 false；被移除後不寫入；§6 的測試；刪除家庭後清理 |
+| 5b | canonicalWins | SnapshotMergeService 的 `.canonicalWins` 模式（不刪實例、實例狀態退回、移除本機標記） | SnapshotMergeService.swift | 2 天 | §6 相關單元測試；既有合併測試不變 |
+| 6a | 建立者路線：合併與星星 | 批次讀取、發現查詢、MemberMergeGate（時效、夾限、中和）、事件套用與先寫後改、AppliedMirror、extDecidedStarEvents、背景解碼與單次 apply、混版本與重入測試 | 新檔 MemberMergeGate.swift、FamilyRoster.swift；CloudKitSyncService.swift、SnapshotMergeService.swift | 5 到 6 天 | §11.1 相關項；重入測試；混版本單元模擬（1.16 四欄寫回、新建記錄） |
+| 6b | 建立者路線：刪除與偵測 | 刪除偵測（本輪前快照、PendingPublishJournal、DecidedDeletions）、逐筆 DeletionVault、刪除紀錄、延遲小孩刪除（若採用）、§4.6 與 §4.7 偵測 | 新檔 DeletionVault.swift、PendingPublishJournal.swift | 4 到 5 天 | 衝突重試不漏記；保留後不重複提示；§4.6、§4.7 測試 |
+| 7 | 介面與文案 | 家庭成員區塊（核准與短碼、移除、久未同步）、最近刪除與復原、確認卡片（星星、舊版覆寫、無法解釋差異、舊世代事件）、等待與已被移出頁、「已送出，等合併」狀態、成員刪小孩警語、三語文案、隱私說明 | SettingsView.swift、新增的多個 View、PendingChildDeletionCard.swift、Localizable.xcstrings | 4 到 5 天 | 三語截圖；每個要家長 PIN 的地方都驗證；VoiceOver 可讀 |
+| 8 | 即時性（選做） | 建立者端的 CKQuerySubscription、建立者心跳記錄與成員訂閱 | KidHabitTrackerApp.swift、CloudKitSyncService.swift | 1 到 2 天 | 實機收到推播後會同步（系統不保證，只驗證有接好） |
+| 9 | 實測與上架準備 | TWO_PHONE_TEST_1.17.md（§11.3 的 18 步）、Production schema 部署、Production 自訂角色指派與索引截圖、appconfig-v1 建立、更新說明 | 文件 | 4 到 5 天加上實機時間 | §11.3 與 §11.4 全部通過；Production 的權限與索引截圖；開關預設為 0 |
+
+**合計：**
+- 同步相關（第 2 個 PR 剩餘部分到第 9 個 PR，加上量測與階段 0）約 33 到 45 個工作天，大約 7 到 9 週。
+- 比草稿多的地方：雲端介面抽象（2 到 3 天）、canonicalWins 單獨估（2 天）、第 6 個 PR 拆成兩個、全勤暫存器與 §4.8、實測步驟增加。
+- 如果要壓縮時程，可以先砍兩項：第 8 個 PR，以及 §5.4 的延遲（前提是 Austin 決定不做）。這兩項加起來約 2 到 3 天。
+
+**上線順序：**
+1. 送審 1.17，開關維持 0，用分階段發布。
+2. 觀察 App Store Connect 上的版本分布，尤其 1.13 的比例（§5.5）。
+3. 只在 Austin 的家庭用 TestFlight 的本機除錯覆寫試跑兩週（覆寫受 AppTransaction 判斷與允許名單保護）。
+4. 把 `generation` 設成 1、`memberSyncEnabled` 改成 1。
+5. 觀察兩週，看使用者回報和 Console 的 Usage。
+
+---
+
+## 附錄 A：程式碼依據索引（a407232，另註明者除外）
+
+| 主題 | 位置 |
+|---|---|
+| 版本探測 | CloudKitSyncService.swift:22-25、:297 |
+| container 與 publicDB 是 private lazy | CloudKitSyncService.swift:71-76 |
+| 衝突重試上限 2 | CloudKitSyncService.swift:90 |
+| 60 秒節流 | CloudKitSyncService.swift:206-209 |
+| syncAndWait 只在 save 成功時回 true | CloudKitSyncService.swift:218-235；旅行選舉使用它：Services/TravelShare/TravelShareEngine.swift:76 |
+| mayStillMerge | CloudKitSyncService.swift:239-245 |
+| performSync 讀、合併、寫，四個 key | CloudKitSyncService.swift:255-362（合併後重新匯出 :319-320，寫入 :327-335，衝突 :344-351） |
+| pinCreator 解析 `__defaultOwner__` | CloudKitSyncService.swift:733-738；currentUserRecordName :740-743 |
+| 1.13 寫回只設四個 key | aa536eb:KidHabitTracker/Services/CloudKitSyncService.swift:235（`let record =`）、:236-239（四個 key） |
+| 1.12 以前的 saveOverwriting | 78dae68:KidHabitTracker/Services/CloudKitSyncService.swift:250-259 |
+| 刪除整個家庭 | CloudKitSyncService.swift:414 起 |
+| 記錄改掛別的 Apple ID 的修復 | CloudKitSyncService.swift:600-620 |
+| 釘住建立者 | FamilyMembership.swift:120-143 |
+| 刪除標記的判定 | FamilyMembership.swift:365-409 |
+| hasLocalOnlyContent | SnapshotMergeService.swift:13-16 |
+| 標記聯集 | SnapshotMergeService.swift:99-103 |
+| 規則 2（編輯晚於標記就復活） | SnapshotMergeService.swift:120-135 |
+| 小孩子樹內合併 | SnapshotMergeService.swift:319-330 |
+| 星星群組的最後寫入者勝 | SnapshotMergeService.swift:670-680 |
+| 兩段式刪小孩、mergeRemote 立即 apply | SnapshotMergeService.swift:1077-1099；apply 永不刪 TaskInstance：:1124 |
+| 1.13 硬刪小孩 | aa536eb:KidHabitTracker/Services/SnapshotMergeService.swift:23-24 |
+| exportedAt 每次匯出設成 now | SnapshotSchema.swift:31、:382 |
+| 剝除旅行四欄 | SnapshotSchema.swift:331 |
+| 標記保留 180 天 | Family.swift:223 |
+| 星星變動點 | PointsService.swift:45、66、90、124、137、159、176、195；RewardManagementView.swift:159 |
+| 全勤獎勵的撤銷與再發 | PointsService.swift:77-99、:108-145（:128 清掉 lastDailyBonusDate）；SettingsView.swift:1088、:1095、:1125（HEAD:1106、:1113、:1143） |
+| bonusHistory 的刪除與更新 | StreakRecord.swift:72-99 |
+| 連續天數加成 | PointsService.swift:32-41 |
+| 排程器每台自產今日實例與去重 | TaskSchedulerService.swift:13-70（同指派重複實例刪除 :50-53） |
+| 補救任務不走 awardPoints | HEAD:ApprovalQueueView.swift:220-228；一般任務 :239、部分完成 :298 |
+| 發起端刪小孩是硬刪 | SettingsView.swift:2018-2022（HEAD:2036-2040） |
+| 設定頁 footer 與寫回被拒說明 | 3d55e5b（HEAD） |
+| 旅行共享 gateway 先例 | TravelShare/TravelShareGateway.swift:97；TravelShareCodec.swift:6 |
