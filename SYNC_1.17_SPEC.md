@@ -11,12 +11,12 @@
 ## 0. 決策摘要
 
 1. **路線。** 1.17 做縮小範圍的 B：每位成員寫一筆自己建立的 FamilyMember 記錄，建立者 Apple ID 的 1.17 裝置合併後發布到 family-<code>。整套放在遠端開關後面，預設關閉；C（CKShare）不排時程。不動主容器 schema，FamilySync 不加索引。
-2. **成員權限。** 成員除了「刪除整個家庭」以外什麼都能做，本規格沒有任何限制成員的機制。保險只有事後型的：建立者裝置保留可復原的刪除紀錄與逐筆刪除快照（§5.3）、接收端既有的兩段式刪小孩確認卡（§5.2）、以及待 Austin 確認的刪小孩 24 小時發布延遲（§5.4）。1.13 看到小孩刪除標記會串聯硬刪，日記救不回來，這是 B 上線後唯一無法完全緩解的風險（§5.5）。
+2. **成員權限。** 成員除了「刪除整個家庭」以外什麼都能做，本規格沒有任何限制成員的機制。保險只有事後型的：建立者裝置保留可復原的刪除紀錄與逐筆刪除快照（§5.3）、接收端既有的兩段式刪小孩確認卡（§5.2）、以及 Austin 已確認採用的刪小孩 24 小時發布延遲（§5.4）。1.13 看到小孩刪除標記會串聯硬刪，日記救不回來，這是 B 上線後唯一無法完全緩解的風險（§5.5）。
 3. **單向期間的舊修改。** 成員第一次啟用雙向時，在成員裝置上全螢幕列出（要家長 PIN），1.17 預設捨棄、不補送，捨棄前自動備份。捨棄只擋「捨棄當下那一版」，之後對同一個實體的新修改照常送出（§6，審查後改寫）。
 4. **星星。** 改成有固定 id 的加扣星事件，建立者只套用一次，已套用 id 記在 family-<code> 的 `extAppliedStarEvents`。上傳的星星值一律等於「這一輪伺服器記錄解碼出來的 canonical 值＋這一輪新套用事件的總和」，絕不拿合併後的本機值當基準（§4.3、§4.4，審查兩位都指出的 must）。全勤獎勵改成「某天金額」的暫存器，不再用會相撞的固定 id（§4.2）。
 5. **開關。** 遠端開關記錄 appconfig-v1 由 Austin 預先建立並驗證 creatorUserRecordID（先把 `__defaultOwner__` 換成實名再比對）。全家是否處於雙向，以建立者寫在 family-<code> 上的 `extSyncState` 為準，換世代只看 AppConfig 的 `generation`，不看各裝置自己觀察到的切換（§7）。
 6. **最大的風險**（依嚴重度）：(a) 1.13 裝置收到成員發起的刪小孩會硬刪、日記無法復原；(b) 星星事件模型的正確性，要靠「以使用者動作為標準答案」的性質測試守住（§11.2）；(c) CloudKitSyncService 目前無法做行為測試，第 3 個 PR 必須先加雲端介面抽象（FamilyCloudGateway）。
-7. **下一步。** 第 2 個 PR（同步前置）已在分支上提交為 3d55e5b。同步鏈接下來是：先量 FSXLS3UC5F 的 dataJSON 實際大小、做階段 0 的 Development 權限驗證（不是 PR），然後第一個要實作的 PR 是**第 3 個 PR「雲端介面抽象＋開關＋擴充欄位基礎」**。介面雙風格（第 1 個 PR）和同步鏈互不相依，可以平行做。
+7. **下一步。** 第 2 個 PR（同步前置）已在分支上提交為 3d55e5b。同步鏈接下來是：先量 FSXLS3UC5F 的 dataJSON 實際大小、做階段 0 的 Development 權限驗證（不是 PR），然後第一個要實作的 PR 是**第 3 個 PR「雲端介面抽象＋開關＋擴充欄位基礎」**。介面雙風格（第 1 個 PR）和同步鏈互不相依，可以平行做。階段 0 用 Console 能驗的部分已在 2026-09-19 完成（附錄 B），剩第 4、7 件要用模擬器與探測 App。
 
 ---
 
@@ -80,7 +80,7 @@
 | N5 | IM-22 | 成員路線新增獨立狀態「已送出，等建立家庭的手機合併」，不從 performSync 回傳值推斷（§3.1） |
 | N6 | IM-23 | FamilyRecordExtras 的單元測試註明「只驗本機編解碼，伺服器行為以階段 0 為準」（§11.1） |
 | N7 | IM-24 | userRecordName 在 App 生命週期內快取，收到 CKAccountChanged 清掉（§2.2） |
-| N8 | IM missing | 階段 0 加驗：FamilyMember 沒有 `_world` 讀取時，CKQuerySubscription 與 familyCode 查詢是否正常；Production 的自訂安全角色成員不會隨 schema 部署帶過去，要另外指派（§10.1 第 7、8 件） |
+| N8 | IM missing | 階段 0 加驗：FamilyMember 沒有 `_world` 讀取時，CKQuerySubscription 與 familyCode 查詢是否正常；Production 的自訂安全角色成員不會隨 schema 部署帶過去，要另外指派（§10.1 第 7、8 件）。階段 0 後改用 Console 開發者模式建立，不設自訂角色（§7.2） |
 
 ### 不採用或部分不採用
 
@@ -113,7 +113,7 @@
 2. **成員權限：除了「刪除整個家庭」以外都可以做。**
    - 成員可以刪小孩、任務、獎勵、等級、成長紀錄與約定紀錄，也可以做所有新增和修改。
    - 本規格不設計任何「限制成員」的權限機制。
-   - 不限制權限的保險：建立者裝置保留可復原的刪除紀錄（§5.3）；接收端 1.16 以上既有的兩段式刪小孩確認卡照舊（§5.2）；刪小孩發布前的延遲（§5.4，待 Austin 確認）。
+   - 不限制權限的保險：建立者裝置保留可復原的刪除紀錄（§5.3）；接收端 1.16 以上既有的兩段式刪小孩確認卡照舊（§5.2）；刪小孩發布前的延遲（§5.4，Austin 已確認採用）。
    - 1.13 客戶端看到小孩刪除標記會串聯硬刪，這個已知風險和處理方式寫在 §5.5。
 3. **成員在單向期間做了、一直沒傳回去的舊修改：**
    - 啟用雙向時，在成員裝置上列出這些修改給家長看。
@@ -170,7 +170,7 @@
  │     familyCode(QUERYABLE) / memberId / dataJSON / starEventsJSON /            │
  │     discardedJSON / activation / …                                            │
  │                                                                              │
- │  AppConfig   appconfig-v1          （只有 Austin 的 Apple ID 建得了，§7）          │
+ │  AppConfig   appconfig-v1          （只有 Austin 從 Console 建得了，§7）           │
  │     memberSyncEnabled / generation / minBuild / heldChildDeletionHours        │
  └──────────────────────────────────────────────────────────────────────────────┘
         ▲ 寫自己的成員記錄                  ▲ 讀：以 recordID 批次讀已知成員
@@ -224,7 +224,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | `extDailyBonus` | Bytes | 全勤獎勵暫存器：`{childId: {yyyyMMdd: {amount, opId}}}`，只保留最近 7 天（§4.2） | 1.17 建立者 | 每個小孩每天約 60 B，約 1 KB |
 | `extRosterJSON` | Bytes | 成員名單：`{v:1, members:[{memberId, recordName, label, status: pending/active/removed, firstSeenAt, decidedAt, absorbedTag, lastMergedAt}]}` | 1.17 建立者 | 每位約 300 B，實際不到 3 KB |
 | `extDeletionLogJSON` | Bytes | 最近 30 天由成員發起的刪除摘要：`[{kind, entityId, deletedAt, title, byMemberId, byLabel, publishedAt, vaultRef, decision}]`。只放摘要，不放被刪資料本身（§5.3） | 1.17 建立者 | 每筆約 220 B，上限 200 筆、44 KB |
-| `extHeldTombstonesJSON` | Bytes | 延遲發布中的小孩刪除（§5.4，待 Austin 確認） | 1.17 建立者 | 通常是 0 到 2 筆 |
+| `extHeldTombstonesJSON` | Bytes | 延遲發布中的小孩刪除（§5.4，Austin 已確認採用） | 1.17 建立者 | 通常是 0 到 2 筆 |
 | `extDataHash` | String | 1.17 寫入時算的 dataJSON SHA-256。讀取時若和實際 dataJSON 的雜湊不同，就知道上一次寫 dataJSON 的是舊版（§4.7） | 1.17 建立者（不論開關，只要記錄上有 extEpoch 就維護） | 64 B |
 | `extStarsWritten` | Bytes | 1.17 寫入時每個小孩的 `{childId: [currentStars, totalStarsEarned, starsUpdatedAt]}`，用來偵測舊版覆寫星星（§4.7） | 同上 | 每個小孩約 80 B |
 | `extWriter` | String | `"<appVersion>(<build>)|<deviceIdentifier>"`，除錯用 | 1.17 建立者 | 小於 100 B |
@@ -267,7 +267,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 
 - recordName：`appconfig-v1`。
 - 欄位：`memberSyncEnabled`（Int64，0 或 1）、`generation`（Int64，每次從關閉改成開啟，由 Austin 手動加 1）、`minBuild`（Int64，低於這個 build 的 1.17 不啟用）、`heldChildDeletionHours`（Int64，§5.4）、`note`（String）、`updatedAt`。
-- 權限：`_world` Read；`_icloud` Read（**沒有** Create）；`_creator` Write。另外建一個自訂安全角色 `Admin`，只把 Austin 的使用者加進去，給它 Create。Production 的角色成員不會隨 schema 部署帶過去，要在 Production 另外指派（階段 0 第 8 件）。如果自訂角色不可行，就退回 DECISION 的做法：`_icloud` Create，完全靠用戶端驗證 creatorUserRecordID。
+- 權限：`_world` Read；`_icloud` Read（**沒有** Create）；`_creator` Write。**不設自訂角色**：階段 0 實測，Austin 用 Console 開發者模式就建得了，建立者記成他的實名（附錄 B 的 D2；§7.1、§7.2 第 1 層）。
 
 ### 2.6 本機新增的狀態（UserDefaults 或 Application Support 檔案，依代碼區分，不進主 store，不鏡射）
 
@@ -456,7 +456,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 - **成員記錄建立者刪不掉。** `_creator`＝Write 只屬於記錄的建立者。
 - **每台 1.17 成員裝置要自己清。** 在 RemoteDeletionStatus 判定為 deletedByCreator 或 deletedUnverified 時（FamilyMembership.swift:390-409），先刪自己的成員記錄，失敗就放進清理佇列，再顯示既有的「已被刪除」頁。本機不自動清除（WP1）。
 - **確認頁要改文案。** 建立者的刪除確認頁加一句：「其他家長手機上的點點任務下次開啟時，會刪除他們留在雲端的同步資料。」
-- **沒再開 App 的成員** 會留下孤兒記錄，內容多半是 idle。Console 能不能刪別人建立的 Production 記錄，列入階段 0 附帶觀察，不當成清理手段。
+- **沒再開 App 的成員** 會留下孤兒記錄，內容多半是 idle。Console 開發者模式在 Development 刪得掉別人建的記錄（附錄 B 的 D1），Production 還沒驗證，所以仍不當成固定的清理手段。
 - **建立者本機檔案的清理。** DeletionVault、AppliedMirror、PendingPublishJournal、DecidedDeletions 在刪除整個家庭與「只清除這台」時一起清掉。
 
 ---
@@ -748,7 +748,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 **緩解，依生效順序：**
 1. **開關預設關閉，先讓 1.17 普及。** 打開之前，看 App Store Connect 上 1.13 的使用比例。
 2. **成員端的刪小孩確認頁加一段警語**，不限制操作：「家裡如果有還沒更新到 1.16 以上的裝置，那台裝置會立刻永久刪除這個小孩的紀錄，包括日記，無法復原。」確認仍然需要家長 PIN（既有流程）。
-3. **§5.4 的延遲**，前提是 Austin 同意。
+3. **§5.4 的延遲**（Austin 已確認採用）。
 4. **建立者裝置主動提示。** 偵測到建立者 Apple ID 上有舊版寫入者時，「最近刪除」和延遲卡片都會加上「『舊 iPad』仍是舊版，發布後會硬刪」的提示。
 5. **事後可以復原**（§5.3）。復原後，1.13 裝置也會依規則 2 拿回小孩；只有日記救不回來。
 6. **更新說明與 App 內文案**：「請把家裡所有裝置更新到最新版」。
@@ -838,7 +838,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 - 「只有這台有」的小孩不自動移除，在畫面上獨立成一區：「『小寶』只在這台。1.17 不會把他送到其他裝置；他會留在這台，但不會同步。你也可以先匯出他的日記，再刪除。」
 - 這個小孩以 `(id, profile, discardedVersion)` 放進捨棄清單，但**不套用 updatedAt 放行規則**（kind＝profile 永久排除），因為排除一個小孩等於排除整棵子樹（ChildSnap 巢狀包著指派與成長紀錄，SnapshotMergeService.swift:319-330），放行一次就會把整個小孩送出去。
 - 這個小孩上產生的星星事件不記錄（小孩不同步）。
-- 替代方案：把「只有這台有的小孩」當成唯一的例外，允許送出。這違反決定 3 的「預設捨棄」，所以不採用，列給 Austin 決定。
+- 替代方案：把「只有這台有的小孩」當成唯一的例外，允許送出。這違反決定 3 的「預設捨棄」，所以不採用；Austin 2026-09-19 確認照建議做（§6.3）。
 
 ### 6.4 同一個成員 Apple ID 有多台裝置
 
@@ -862,13 +862,17 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 ### 7.1 記錄位置與內容
 
 - 公開庫（Production）的 `AppConfig` 型別，recordName 是 `appconfig-v1`，欄位見 §2.5。
-- **建立順序：** 在 1.17 送審之前，就用 Austin 的 Apple ID 建好這筆記錄，並設 `memberSyncEnabled`＝0、`generation`＝0。先建好，名字就不會被別人搶走。
-- **建立工具：** 用 CloudKit Console 的「Act as iCloud Account」，或 cktool 的使用者 token。具體做法由階段 0 決定。
+- **建立順序：** 在 1.17 送審之前，由 Austin 用 Console 開發者模式建好這筆記錄（見下一點；不要用 Act as iCloud Account，那樣建不了），並設 `memberSyncEnabled`＝0、`generation`＝0。先建好，名字就不會被別人搶走。
+- **建立工具（階段 0 已決定，附錄 B 的 D2）：** 用 CloudKit Console 的**開發者模式**（不按「Act as iCloud Account」）建立。開發者模式不受安全角色限制，記錄的 creatorUserRecordID 是 Austin 的實名 `_1095e3d78c9d7b880c11aa725ed5f173`。之後開、關開關也用開發者模式修改，最後修改者同樣記成 Austin（附錄 B 的 D4）。「Act as iCloud Account」反而建不了，因為 `_icloud` 沒有 Create（附錄 B 的 M2）。Production 的 Console 能否同樣用開發者模式建立公開庫記錄，在送審前建立這筆記錄時順便確認；不行就走 §7.2 第 1 層的退路。
 
 ### 7.2 防冒名驗證（三層）
 
-1. **權限。** AppConfig 型別不給 `_icloud` Create，只有自訂角色 Admin（只包含 Austin）有 Create。可行性與 Production 的角色指派要在階段 0 驗證。
-2. **用戶端驗證。** 讀到記錄後，先把 `record.creatorUserRecordID?.recordName` 經 AppleIDRelation.resolvedName 解析（是 `__defaultOwner__` 時換成這台的實名；Austin 自己的裝置讀自己建的記錄，伺服器就會回 `__defaultOwner__`），再和 App 內寫死的 Austin userRecordName 比對。Development 和 Production 各寫一個值；兩個環境的值是否相同，要在階段 0 查清楚。拿不到這台的 userRecordName 而 creator 是 `__defaultOwner__` 時，當作關閉（fail-closed）。不符合也當作關閉，並記錄診斷。
+1. **權限。** AppConfig 型別的 `_world` 與 `_icloud` 都只有 Read，`_creator` 有 Write，**不需要自訂角色**。階段 0 實測（附錄 B）：一般 iCloud 使用者（含 Austin 自己的帳號）建立時被拒；Austin 用 Console 開發者模式可以建立與修改，建立者與最後修改者都記成 Austin 的實名（D2、D4）。記錄預先建好之後名字不會被搶，之後只有 Austin 改得動。
+   **退路**（只在 Production 的開發者模式建不了公開庫記錄時使用）：
+   - 在 Development 暫時給 AppConfig 的 `_icloud` Create，部署到 Production；用 Austin 的帳號（Act as iCloud Account）建好 `appconfig-v1`；再取消 Create，再部署一次。
+   - Production 的權限只能從 Development 部署過去（1.16 上架時改 FamilySync 權限也是這樣做的），所以開放期間是兩次部署之間的幾分鐘，不是「立刻收回」。
+   - 這段期間如果被別人搶先建立，App 會因為第 2 層驗證不通過而把它當作不存在，開關維持關閉，這是安全的。補救方式是在送出 1.17 build 之前，把 App 內寫死的名字改成 `appconfig-v2` 再建一次。build 已經送出才發現，這一版的開關就打不開，要等下一版。
+2. **用戶端驗證。** 讀到記錄後，先把 `record.creatorUserRecordID?.recordName` 經 AppleIDRelation.resolvedName 解析（是 `__defaultOwner__` 時換成這台的實名；Austin 自己的裝置讀自己建的記錄，伺服器就會回 `__defaultOwner__`），再和 App 內寫死的 Austin userRecordName 比對。同一個 Apple ID 在 Development 與 Production 的 userRecordName 相同（附錄 B 第 6 件），App 內寫死同一個值 `_1095e3d78c9d7b880c11aa725ed5f173` 即可。拿不到這台的 userRecordName 而 creator 是 `__defaultOwner__` 時，當作關閉（fail-closed）。不符合也當作關閉，並記錄診斷。
 3. **最後修改者。** `lastModifiedUserRecordID` 同樣先解析再比對。`_creator`＝Write 已經保證了這一點，這裡是多一道保險。
 
 ### 7.3 讀取、全家一致的狀態與切換
@@ -908,7 +912,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 
 ### 7.4 退回步驟（runbook）
 
-1. 用 CloudKit Console（Production → Public → AppConfig → appconfig-v1），或 cktool，把 `memberSyncEnabled` 改成 0。
+1. 用 CloudKit Console 的開發者模式（不按 Act as iCloud Account；Production → Public → AppConfig → appconfig-v1），把 `memberSyncEnabled` 改成 0。存檔後確認 Modified by 是 Austin 的 ID（階段 0 的 D4 在 Development 驗過）。cktool 寫入後最後修改者記成誰沒有驗證過，不要用。
 2. 用一台 1.17 裝置冷啟動，確認設定頁顯示「雙向同步暫停中」。這一步驗證開關生效。
 3. 回到前景的裝置最多 1 小時內停止（快取時間）；背景同步也會先檢查快取。沒有開 App 的裝置下次開啟時才停止，最長時間取決於使用者何時開 App。建立者下一次同步會把 extSyncState 寫成 off，之後即使某台讀不到 AppConfig，也會照 extSyncState 停止。
 4. 如果問題是錯誤的合併已經發布（刪錯東西、星星錯）：
@@ -967,14 +971,14 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | F1 | 星星重複加（事件套用了兩次） | 低 | 高 | 基準一律取伺服器值；同一次條件寫入同時寫套用結果與 A；先寫成功再改本機；新小孩中和成 0；全勤用暫存器；epoch 保護；以使用者動作為標準答案的性質測試（§11.2） |
 | F2 | 星星遺失（事件沒被套用或被吞掉） | 低到中 | 中 | outbox 與成員記錄保留到看見 A 或已決定為止；全勤不再用會相撞的 id；outbox 同步寫入，失敗就不改星星；90 天過期時提示；舊版覆寫由 §4.7、§4.8 偵測 |
 | F3 | 成員發起的刪除清掉大量內容（bug、誤操作） | 低到中 | 高 | 每筆刪除都有摘要、vault 與復原；建立者看到橫幅通知；只算會殺掉本機實體、未決定過的；衝突重試不漏記（持久日誌） |
-| F4 | 成員刪小孩，1.13 裝置硬刪，日記消失 | 中（取決於 1.13 的比例） | 高，無法復原 | §5.5 的六項緩解；開關延後到 1.13 比例夠低時再打開；§5.4 延遲（待確認） |
+| F4 | 成員刪小孩，1.13 裝置硬刪，日記消失 | 中（取決於 1.13 的比例） | 高，無法復原 | §5.5 的六項緩解；開關延後到 1.13 比例夠低時再打開；§5.4 延遲（已確認採用） |
 | F5 | 舊版新建 family-<code>，ext* 遺失 | 低 | 中 | extEpoch 偵測；AppliedMirror 還原；名單退回 pending；無法還原的事件等確認、預設略過 |
 | F6 | 時鐘偏差（小孩 iPad 把時間調快或調慢） | 中 | 中 | 建立者端把所有時間戳夾到 modificationDate＋5 分鐘；成員匯出時夾到 now＋5 分鐘；事件 `at` 夾到 now＋1 天、年齡以伺服器時間為準。偏慢的時鐘仍然會在最後寫入者勝時輸掉，這是已知限制 |
 | F7 | 很久沒開 App 的成員讓已刪除的資料復活 | 低 | 中 | dataJSON 60 天時效；成員每次寫之前都先合併 canonical |
 | F8 | 建立者長時間離線，或建立者只有舊版裝置 | 高（更新期間普遍會發生） | 中 | 成員端依 extEpoch、名單和建立者心跳的新鮮度顯示提示；成員不先寫記錄、不先捨棄；更新說明寫清楚 |
 | F9 | Production 忘了部署 FamilyMember.familyCode 的 QUERYABLE 索引 | 中 | 低到中 | 已知成員一律用 ID 讀取；查詢失敗時在設定頁顯示診斷；上架檢查清單附上 Production 的索引截圖 |
-| F10 | 有人搶先用別人的名字建立成員記錄，或灌大量垃圾記錄 | 低 | 低 | 身分三者一致的驗證；改用亂數後綴；查詢筆數上限；核准加短碼 |
-| F11 | 有人冒名建立開關記錄 | 低 | 高（可以替所有人打開開關） | 自訂角色限制 Create；驗證 creatorUserRecordID 與 lastModifiedUserRecordID（先解析 `__defaultOwner__`）；預先建立記錄；成員只照建立者寫的 extSyncState 開啟 |
+| F10 | 有人搶先用別人的名字建立成員記錄，或灌大量垃圾記錄（階段 0 實測 S7：搶名做得到） | 低 | 低 | 身分三者一致的驗證；改用亂數後綴；查詢筆數上限；建立者核准（短碼 Austin 決定不做，§3.4）；Austin 可用 Console 開發者模式刪除（附錄 B 的 D1；Development 已證實，Production 未驗） |
+| F11 | 有人冒名建立開關記錄 | 低 | 高（可以替所有人打開開關） | `_icloud` 不給 Create（階段 0 實測一般使用者建不了）；驗證 creatorUserRecordID 與 lastModifiedUserRecordID（先解析 `__defaultOwner__`）；預先建立記錄；成員只照建立者寫的 extSyncState 開啟 |
 | F12 | 成員搶走旅行共享的 owner | 低 | 高 | 寫入與合併兩端都剝除旅行四欄；成員路線的 syncAndWait 一律回 false；加測試 |
 | F13 | 整筆記錄超過 1 MB | 低 | 高（整個家庭停擺） | PR 3 前實測大小；整筆大小檢查，700 KB 警告；900 KB 時依序縮短（保留期與接受窗口同步縮）；處理 limitExceeded |
 | F14 | 孤兒成員記錄以明文留在公開庫 | 中 | 中（隱私） | idle 縮減；離開時主動刪除並有重試佇列；FamilyMember 不開 `_world` 讀取；在隱私說明中寫明 |
@@ -985,6 +989,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | F19 | 跨時區的兩台裝置對同一個指派算出不同日期 | 低 | 低 | 已知限制：可能各套用一次；性質測試列為例外 |
 | F20 | 捨棄清單永久擋住共用實體的新修改 | 已排除 | — | 清單只收「只有這台有」、帶版本，只擋捨棄當下那一版（§6.2） |
 | F21 | 同 Apple ID 的兩台 1.17 開關狀態不一致 | 已排除 | — | 全家照 extSyncState；epoch 只隨 generation 換 |
+| F22 | 知道家庭代碼的人搶先建立 `family-<code>-tombstone`（1.13 起就存在；階段 0 實測 S8 做得到） | 低 | 1.16 以上：低。家中有 1.13 裝置：高 | (1) 1.16 以上的裝置：家庭記錄還在時，不是釘住的建立者寫的標記一律忽略，不清資料（FamilyMembership.swift:390-407）。(2) 1.13 裝置看到任何標記就清空自己的本機資料（§8、FAMILY_DELETE_1.16_SPEC.md §十一），只能靠更新 App，或由 Austin 用 Console 開發者模式刪掉標記（附錄 B 的 D1；Development 已證實，Production 未驗）。(3) 建立者之後刪除整個家庭時，寫標記被拒仍會刪掉家庭記錄（CloudKitSyncService.swift:461-462，HEAD:493-494）；別的 Apple ID 的裝置顯示「這個家庭已被刪除」頁，由使用者自己選保留或清除。(4) 已知限制：建立者 Apple ID 的另一台裝置，如果本機還有這個家庭的資料（刪除還沒經鏡射同步過去），會把這種情況當成「別人寫的標記」，以建立者身分用本機資料重建家庭記錄（FamilyMembership.swift:467；CloudKitSyncService.swift:681，HEAD:713），被刪的家庭可能復活。1.17 可以考慮：標記被搶時先不刪家庭記錄，改在家庭記錄上寫一個「已刪除」欄位；家庭記錄只有建立者寫得了，別人偽造不了。代價有兩個：家庭記錄不刪，資料就留在公開庫，知道代碼的人仍讀得到，違背「刪除整個家庭」的目的；1.16 以前的裝置看不懂新欄位，會照常同步 |
 
 ---
 
@@ -997,11 +1002,18 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | 1 | 在 `_icloud`＝Create 下，第二個 Apple ID 能建立任意名稱的 FamilyMember 記錄 | 改設計：recordName 用伺服器配發的名字，靠查詢發現 |
 | 2 | 建立者 Apple ID 改不動、也刪不掉成員建立的記錄 | 如果改得動，代表權限比預期寬，成員記錄可能被竄改，要重新評估 |
 | 3 | 用 familyCode 查詢讀得到別人建立的記錄；recordName 不能被列舉 | 發現新成員要改成「成員把 recordName 寫進某個建立者讀得到的地方」 |
-| 4 | 舊版（1.16）只寫四個欄位寫回時，ext* 會保留 | ext* 改放到獨立記錄；搶名問題用 §2.5 的自訂角色解決 |
+| 4 | 舊版（1.16）只寫四個欄位寫回時，ext* 會保留 | ext* 改放到獨立記錄；搶名問題改用 Console 開發者模式預先建立（§7.1） |
 | 5 | 自訂安全角色能限制 AppConfig 的 Create，只有 Austin 建得了 | 退回只靠用戶端驗證 |
 | 6（附帶） | Console 能不能刪除別人建立的公開記錄；userRecordName 在 Development 和 Production 是否相同；自己讀自己建的記錄時 creatorUserRecordID 是否為 `__defaultOwner__` | 影響孤兒記錄清理、§7.2 寫死的值與解析邏輯 |
 | 7 | FamilyMember 在沒有 `_world` 讀取權限時，familyCode 查詢與 CKQuerySubscription 對已登入的其他 Apple ID 能正常運作 | 改成 `_world` Read（隱私降級，要寫進隱私說明），或放棄訂閱只靠回前景 |
 | 8 | Production 的自訂安全角色成員不會隨 schema 部署帶過去；在 Production 指派 Austin 的步驟可行 | 改走「`_icloud` Create＋用戶端驗證」的退路 |
+
+**結果（2026-09-19，詳見附錄 B）：**
+- 第 1、2、3 件成立。
+- 第 5、8 件改走更簡單的路，不需要自訂角色（§7.2 第 1 層）。Production 的 Console 開發者模式能否建立記錄，送審前建立 `appconfig-v1` 時確認。
+- 第 6 件的三個問題：Development 的開發者模式刪得掉別人建的記錄（Production 未驗）；兩個環境的 userRecordName 相同；App 讀自己建的記錄時是否拿到 `__defaultOwner__`，要在做法 C 觀察。
+- 第 7 件：查詢已證實可用，訂閱還沒驗證（做法 B）。
+- 第 4 件還沒驗證（做法 C）。
 
 ### 10.2 安全規則（9/19 事故的教訓）
 
@@ -1015,7 +1027,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 
 | 做法 | 能驗的項目 | 對真實資料的風險 | 步驟摘要 | 評估 |
 |---|---|---|---|---|
-| **A. CloudKit Console 的「Act as iCloud Account」，或 `xcrun cktool` 的使用者 token** | 1、2、3、5、6、8 | 最低：不需要任何裝置，也不碰任何私有庫 | Console → Development → Public → 用 test-creator 建立 `family-ZZTEST01`（四個欄位和一個 ext 欄位）→ 切換成 test-member，建立 `family-ZZTEST01-m-<member>` → 用 test-creator 修改或刪除它（預期被拒）→ 用 familyCode 查詢。cktool 支援哪些記錄子命令，要先用 `xcrun cktool --help` 確認 | **首選**，用在 1、2、3、5 |
+| **A. CloudKit Console 的「Act as iCloud Account」，或 `xcrun cktool` 的使用者 token** | 1、2、3、5、6、8 | 最低：不需要任何裝置，也不碰任何私有庫 | Console → Development → Public → 用 test-creator 建立 `family-ZZTEST01`（四個欄位和一個 ext 欄位）→ 切換成 test-member，建立 `family-ZZTEST01-m-<member>` → 用 test-creator 修改或刪除它（預期被拒）→ 用 familyCode 查詢。cktool 支援哪些記錄子命令，要先用 `xcrun cktool --help` 確認 | **首選**，用在 1、2、3、5（2026-09-19 已執行，結果見附錄 B） |
 | **B. 獨立 bundle id 的探測 App**（例如 com.austinweng.KidHabitTracker.probe，iCloud 容器指到同一個容器） | 1、2、3、5、7，可以寫成可重跑的腳本 | 低：探測 App 沒有 SwiftData、不開鏡射，只呼叫 publicCloudDatabase。但登入 Austin 的 Apple ID 仍然碰得到 Development 公開庫 | 在 Developer Portal 新建 App ID 並指派同一個容器 → 單檔 SwiftUI App → 只裝在模擬器或備用機上，並登入測試帳號 | 第 7 件（訂閱）需要真的 App，用這個做法；其餘在 A 做不到自動化時再用 |
 | **C. 模擬器登入測試帳號，跑主 App 的 1.16 Debug build** | 4（一定要跑真的 1.16 寫回程式碼） | 低：模擬器與 Austin 的手機完全隔離；登入測試帳號 | 從 1.16.0 (2) 的 tag 或 commit 50c575c 建出 Debug build → 模擬器 A 登入 test-creator，用代碼 ZZTEST01 建立家庭 → 用做法 A 在 family-ZZTEST01 加上 `extEpoch`、`extAppliedStarEvents` → 在模擬器 A 改一個任務，觸發同步 → 確認 ext 欄位還在、dataJSON 已更新 → 再測 serverRecordChanged 重試路徑 | **第 4 件一定要用這個做法**。1.13（aa536eb）如果還能建置，也跑一次；建不起來就記錄為「只有程式碼證據」 |
 
@@ -1029,10 +1041,10 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
    - 首選：在 CloudKit Console 的 Development Schema 頁面手動新增 FamilyMember、AppConfig 兩個 record type 與 FamilySync 的 ext 欄位，在 UI 上設定權限與索引。不匯入任何檔案。
    - 如果一定要用 cktool：先 `export-schema` 存完整備份；匯入檔必須以這份完整匯出為底稿、只加不刪；匯入前先 `validate-schema` 並保存差異紀錄，確認沒有任何 CD_* 型別或欄位被移除或改型別。
    - 不論哪種做法，都由 Austin 親自確認差異後才動手。Development 本來就會在用戶端寫入新欄位時自動建立欄位（just-in-time），ext 欄位不一定需要預先建立。
-2. 用做法 A 跑第 1、2、3、5、6、8 件，每一步都截圖或存下 JSON 輸出。
+2. 用做法 A 跑第 1、2、3、5、6、8 件，每一步都截圖或存下 JSON 輸出。（2026-09-19 已完成。證據是附錄 B 的逐項紀錄，Console 畫面沒有另存檔案。）
 3. 用做法 B 跑第 7 件；用做法 C 跑第 4 件。
 4. 把結果寫回本規格的附錄。任何一件不成立，就回頭改設計，不能直接往下做。
-5. 清理：刪除 ZZTEST 開頭的測試記錄。建立者刪不掉的成員記錄，用成員帳號刪除。
+5. 清理：刪除 ZZTEST 開頭的測試記錄。建立者刪不掉的成員記錄，用成員帳號刪除。（2026-09-19 實際是用 Console 開發者模式刪除，見附錄 B 的 D1。）
 
 ---
 
@@ -1052,7 +1064,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | `StarEventRecorder` | 未啟用時不記錄；outbox 寫入失敗時星星不變；啟用與換世代時清空 outbox |
 | `MemberMergeGate` | 身分三者一致（含 `__defaultOwner__`）；dataJSON 60 天時效但事件不受影響；時鐘夾限（每一種時間戳）；剝除旅行四欄；星星群組中和（本機有、本機沒有、PendingChildDeletions 中）；新刪除判定（會殺掉本機實體、未決定過）；偵測到刪除後遇到衝突重試，刪除紀錄只有 1 筆；保留或復原之後下一輪不再跳橫幅 |
 | `FamilyRecordExtras` | ext* 編解碼；extDataHash 偵測；extEpoch 遺失偵測與 AppliedMirror 還原；extSyncState 的 generation 比較。**只驗本機編解碼；「舊版四欄寫回後伺服器保留 ext*」以階段 0 做法 C 的結果為準** |
-| `FamilyRoster` | pending、active、removed 狀態機；核准短碼；超過 20 筆的處理；absorbedTag 只寫給這一輪合併過的 active 成員 |
+| `FamilyRoster` | pending、active、removed 狀態機；超過 20 筆的處理；absorbedTag 只寫給這一輪合併過的 active 成員 |
 | `AppConfigSwitch` | creator 是 `__defaultOwner__`、這台是 Austin → 通過；creator 是 `__defaultOwner__`、這台拿不到 userRecordName → 關閉；冒名 → 忽略；minBuild；kill switch 立即關閉；成員不因 AppConfig＝1 自行開啟；AppTransaction environment 與允許名單 |
 | 角色分流 | pinned 與記錄建立者的四種組合（一致為自己、一致為別人、不一致、沒有值）；拿不到 userRecordName；同 Apple ID 第二台走建立者路線 |
 | 成員路線 | syncAndWait 必定回 false；被移除後不寫入；家庭被刪除後刪自己的記錄；canonical 變動但本機沒變時不重寫；雜湊不含 exportedAt；建立者還不是 1.17 時不寫也不記事件；「已送出，等合併」狀態 |
@@ -1087,11 +1099,11 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 **主線（每一步都寫明預期的星星數字，也就是「預期要生效的動作」總和，並在 §11.4 的前後比對裡逐一核對）：**
 1. 開關關閉：確認行為和 1.16 相同（重跑 1.16 的 2a 到 2f）。
 2. 用本機除錯覆寫打開開關：B 第一次啟用時出現 §6 的畫面，捨棄後本機和 canonical 一致，備份檔存在；B 當天的 pending 今日任務沒有被列入。
-3. 核准 B（比對短碼）。
+3. 在 A 的核准卡輸入家長 PIN，核准 B。
 4. B 新增任務、改獎勵、兌換，A 回到前景後合併，C 也拿到。B 修改一個單向期間被捨棄過的任務，確認這次修改傳得回去。
 5. 同時加星：A、B、C 在同一分鐘各加星，全部同步後總數正確。A 加星後立刻手動同步，確認沒有重複。
 6. B 刪任務：A 出現橫幅，並在「最近刪除」復原，全家的任務都回來；下一輪 A 不再跳橫幅。
-7. B 刪小孩：A 顯示延遲卡片（若 §5.4 採用）→ 撤銷；再刪一次、等到期（測試時把期限調成 5 分鐘）→ A 出現兩段式卡片 → 保留。
+7. B 刪小孩：A 顯示延遲卡片（§5.4）→ 撤銷；再刪一次、等到期（測試時把期限調成 5 分鐘）→ A 出現兩段式卡片 → 保留。
 8. C（小孩 iPad）送出任務，B 審核通過，星星經 A 合併後正確，而且退回不會被蓋回。
 9. 移除 C：C 顯示「已被移出」頁，C 的記錄被刪掉。
 10. 關閉開關（B 的星星還原成 canonical、顯示暫停）→ 關閉期間在 B 加扣星 → generation 加 1 再打開：B 出現 §6.5 的簡短檢視，舊世代事件的處理符合 §7.3。
@@ -1126,21 +1138,21 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | 1 | 介面：選擇頁與雙風格 | 小孩 3 人以上分排顯示（a407232 已提交）；「糖果貼紙」與「清爽繪本」雙風格（DESIGN_1.17_STYLES.md，32b13b1）。**和同步鏈互不相依，可平行，不擋第 2 個 PR 以後** | ProfilePickerView.swift、主題相關檔案 | 依設計規格另估 | 見 DESIGN_1.17_STYLES.md |
 | 2 | 同步前置（行為同 1.16） | 成員寫回被拒改中性說明、footer 改寫、家庭資料大小預警：**已提交為 3d55e5b**。尚未做：旅行「移除參與者」實測後改文案或隱藏（3d55e5b 沒有改 TravelShareDetailView.swift） | CloudKitSyncService.swift、SettingsView.swift、FamilyUploadStatus.swift、TravelShareDetailView.swift | 剩約 0.5 天 | 既有測試與 FamilyUploadStatusTests 通過 |
 | — | 量測 | 唯讀量 FSXLS3UC5F 的 dataJSON 實際大小，寫回 §2.3 | — | 0.5 天 | 數字寫進規格 |
-| — | 階段 0 | §10 的 8 件驗證，不改 App；schema 以 Console 手動新增為首選 | 驗證紀錄 | 2 到 3 天 | 8 件都有截圖或 JSON 證據；任何一件不成立就先改規格 |
+| — | 階段 0 | §10 的 8 件驗證，不改 App；schema 以 Console 手動新增為首選 | 驗證紀錄 | 2 到 3 天 | 8 件都有結論並記在附錄 B（第 5、8 件改為確認不需要自訂角色）；任何一件不成立就先改規格 |
 | 3 | 雲端介面抽象、開關與擴充欄位基礎 | FamilyCloudGateway、DTO、FakeFamilyCloudGateway、CloudKitSyncService 改用注入；AppConfigSwitch（含 `__defaultOwner__` 解析、AppTransaction 判斷、允許名單）；FamilyRecordExtras（ext* 編解碼、保留、雜湊、epoch、extSyncState）；角色分流（開關關閉時完全不走新路徑）；userRecordName 快取 | 新檔 FamilyCloudGateway.swift、AppConfigSwitch.swift、FamilyRecordExtras.swift；CloudKitSyncService.swift；既有原始碼比對測試的語意等價調整 | 4 到 6 天 | 開關關閉時行為和 1.16 相同；ext* 與開關的單元測試；以 Fake 跑的第一批行為測試 |
 | 4 | 星星事件核心 | StarEventLedger 純函式（含 UUIDv5、全勤暫存器）、StarEventRecorder（@MainActor、所有變動點接線、未啟用時什麼都不做）、outbox（同步寫入加 fsync）、§4.3 重算、§4.8 無法解釋差異、性質測試模擬器；PointsService 與既有測試加 @MainActor 標註 | 新檔 StarEventLedger.swift、StarEventOutbox.swift、StarSimulator（測試）；PointsService.swift、RewardManagementView.swift:159 | 5 到 6 天 | §11.2 的 2,000 個序列通過；開關關閉時星星行為和 1.16 相同 |
 | 5 | 成員路線與 §6 | MemberRecordStore（寫、讀、驗證、idle、清理佇列、discardedJSON、activation）、成員路線的 performSync、§6 偵測與全螢幕畫面、§6.5 簡短版、離開與清理（含 outbox 先送出） | 新檔 MemberRecordStore.swift、MemberActivation.swift、MemberActivationView.swift；CloudKitSyncService.swift、DeviceLocalWipe.swift、FamilyMembership.swift | 5 到 6 天 | syncAndWait 回 false；被移除後不寫入；§6 的測試；刪除家庭後清理 |
 | 5b | canonicalWins | SnapshotMergeService 的 `.canonicalWins` 模式（不刪實例、實例狀態退回、移除本機標記） | SnapshotMergeService.swift | 2 天 | §6 相關單元測試；既有合併測試不變 |
 | 6a | 建立者路線：合併與星星 | 批次讀取、發現查詢、MemberMergeGate（時效、夾限、中和）、事件套用與先寫後改、AppliedMirror、extDecidedStarEvents、背景解碼與單次 apply、混版本與重入測試 | 新檔 MemberMergeGate.swift、FamilyRoster.swift；CloudKitSyncService.swift、SnapshotMergeService.swift | 5 到 6 天 | §11.1 相關項；重入測試；混版本單元模擬（1.16 四欄寫回、新建記錄） |
-| 6b | 建立者路線：刪除與偵測 | 刪除偵測（本輪前快照、PendingPublishJournal、DecidedDeletions）、逐筆 DeletionVault、刪除紀錄、延遲小孩刪除（若採用）、§4.6 與 §4.7 偵測 | 新檔 DeletionVault.swift、PendingPublishJournal.swift | 4 到 5 天 | 衝突重試不漏記；保留後不重複提示；§4.6、§4.7 測試 |
-| 7 | 介面與文案 | 家庭成員區塊（核准與短碼、移除、久未同步）、最近刪除與復原、確認卡片（星星、舊版覆寫、無法解釋差異、舊世代事件）、等待與已被移出頁、「已送出，等合併」狀態、成員刪小孩警語、三語文案、隱私說明 | SettingsView.swift、新增的多個 View、PendingChildDeletionCard.swift、Localizable.xcstrings | 4 到 5 天 | 三語截圖；每個要家長 PIN 的地方都驗證；VoiceOver 可讀 |
+| 6b | 建立者路線：刪除與偵測 | 刪除偵測（本輪前快照、PendingPublishJournal、DecidedDeletions）、逐筆 DeletionVault、刪除紀錄、延遲小孩刪除（§5.4）、§4.6 與 §4.7 偵測 | 新檔 DeletionVault.swift、PendingPublishJournal.swift | 4 到 5 天 | 衝突重試不漏記；保留後不重複提示；§4.6、§4.7 測試 |
+| 7 | 介面與文案 | 家庭成員區塊（核准、移除、久未同步）、最近刪除與復原、確認卡片（星星、舊版覆寫、無法解釋差異、舊世代事件）、等待與已被移出頁、「已送出，等合併」狀態、成員刪小孩警語、三語文案、隱私說明 | SettingsView.swift、新增的多個 View、PendingChildDeletionCard.swift、Localizable.xcstrings | 4 到 5 天 | 三語截圖；每個要家長 PIN 的地方都驗證；VoiceOver 可讀 |
 | 8 | 即時性（選做） | 建立者端的 CKQuerySubscription、建立者心跳記錄與成員訂閱 | KidHabitTrackerApp.swift、CloudKitSyncService.swift | 1 到 2 天 | 實機收到推播後會同步（系統不保證，只驗證有接好） |
-| 9 | 實測與上架準備 | TWO_PHONE_TEST_1.17.md（§11.3 的 18 步）、Production schema 部署、Production 自訂角色指派與索引截圖、appconfig-v1 建立、更新說明 | 文件 | 4 到 5 天加上實機時間 | §11.3 與 §11.4 全部通過；Production 的權限與索引截圖；開關預設為 0 |
+| 9 | 實測與上架準備 | TWO_PHONE_TEST_1.17.md（§11.3 的 18 步）、Production schema 部署、Production 權限與索引截圖、用 Console 開發者模式建立 appconfig-v1（§7.1）、更新說明 | 文件 | 4 到 5 天加上實機時間 | §11.3 與 §11.4 全部通過；Production 的權限與索引截圖；開關預設為 0 |
 
 **合計：**
 - 同步相關（第 2 個 PR 剩餘部分到第 9 個 PR，加上量測與階段 0）約 33 到 45 個工作天，大約 7 到 9 週。
 - 比草稿多的地方：雲端介面抽象（2 到 3 天）、canonicalWins 單獨估（2 天）、第 6 個 PR 拆成兩個、全勤暫存器與 §4.8、實測步驟增加。
-- 如果要壓縮時程，可以先砍兩項：第 8 個 PR，以及 §5.4 的延遲（前提是 Austin 決定不做）。這兩項加起來約 2 到 3 天。
+- 如果要壓縮時程，可以先砍第 8 個 PR。原本和 §5.4 的延遲合計約 2 到 3 天；§5.4 的延遲 Austin 已確認要做，不再列為可砍項目。
 
 **上線順序：**
 1. 送審 1.17，開關維持 0，用分階段發布。
@@ -1188,3 +1200,64 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | 發起端刪小孩是硬刪 | SettingsView.swift:2018-2022（HEAD:2036-2040） |
 | 設定頁 footer 與寫回被拒說明 | 3d55e5b（HEAD） |
 | 旅行共享 gateway 先例 | TravelShare/TravelShareGateway.swift:97；TravelShareCodec.swift:6 |
+
+## 附錄 B：階段 0 實測結果（2026-09-19，Development，CloudKit Console）
+
+**做法。** 用 §10.3 的做法 A：CloudKit Console 的「Act as iCloud Account」切換兩個 Apple ID，只在 Development 公開庫，只用 `ZZTEST01` 開頭的記錄與 `appconfig-zztest`。沒有裝任何 App，也沒有碰任何私有庫。
+
+**用語與編號。** 「開發者模式」指在 Console 不扮演任何 iCloud 帳號時，用開發者團隊的身分直接操作，D1 到 D4 都是這樣做的。編號的字母代表操作身分：M＝mchiao、S＝sunfly、D＝開發者模式，和 §0.1 審查紀錄的 M、S 編號無關。
+
+**§10.2 的「動手前先備份」這次跳過了。** 這次只新增、刪除測試記錄，沒有改動任何既有記錄。
+
+**和 §10.2 的差異（照實記錄）。** §10.2 要求建立者與成員都用測試 Apple ID。這次用的是 Austin 的 Apple ID（mchiao）與第二個 Apple ID（sunfly）。那條規則是為了不讓 Austin 的帳號在 Development 跑主 App、不讓主 App 經鏡射碰到真實資料。這次只在 Console 操作公開庫的 ZZTEST 記錄，沒有這個風險。
+
+| 帳號 | userRecordName |
+|---|---|
+| mchiao（Austin，家庭建立者角色） | `_1095e3d78c9d7b880c11aa725ed5f173` |
+| sunfly（第二個 Apple ID，成員角色） | `_0544601fc739392b1e7796165fef0e3f` |
+
+**當時的 Development 權限。**
+- `_world`：FamilySync Read、AppConfig Read；FamilyMember 沒有任何權限。
+- `_icloud`：FamilySync Create；FamilyMember Create＋Read；AppConfig Read。
+- `_creator`：三個型別都是 Write。
+- 索引：FamilyMember 只有 `familyCode` 是 QUERYABLE。
+
+**逐項結果。**
+
+| # | 身分 | 動作 | 預期 | 實際 | 對應 §10.1 |
+|---|---|---|---|---|---|
+| M1 | mchiao | 建立 FamilySync `family-ZZTEST01` | 成功 | 成功；Console 的建立者顯示實名 `_1095e3d7…` | — |
+| M2 | mchiao | 建立 AppConfig | 被拒 | 被拒：CREATE operation not permitted | 5 |
+| S1 | sunfly | 建立 FamilyMember `family-ZZTEST01-m-_0544601f…` | 成功 | 成功 | 1 |
+| S2 | sunfly | 用 familyCode＝ZZTEST01 查詢 FamilyMember | 查得到 | 查到 1 筆（自己的） | 3、7 的前半 |
+| S3 | sunfly | 讀取 `family-ZZTEST01` | 讀得到 | 讀得到 | — |
+| S4 | sunfly | 修改 `family-ZZTEST01` | 被拒 | 被拒：WRITE operation not permitted | — |
+| S5 | sunfly | 刪除 `family-ZZTEST01` | 被拒 | 被拒。Console 只顯示籠統的刪除錯誤，但記錄還在，之後 M7 才刪掉 | — |
+| S6 | sunfly | 建立 AppConfig | 被拒 | 被拒：CREATE operation not permitted | 5 |
+| S7 | sunfly | 用 mchiao 的 ID 建立 `family-ZZTEST01-m-_1095e3d7…`（冒名） | 名字不受控，做得到 | **成功**，伺服器記下的建立者是 sunfly | 1（證實 §2.4 的三者一致驗證與亂數後綴是必要的） |
+| S8 | sunfly | 替別人的家庭建立 `family-ZZTEST01-tombstone` | `_icloud` 有 Create，做得到 | **成功**，建立者是 sunfly。這筆的 familyCode 值誤填到 extEpoch 欄，不影響權限結論 | 見 §9 F22 |
+| M3 | mchiao | 修改 sunfly 的成員記錄 | 被拒 | 被拒：WRITE operation not permitted | 2 |
+| M4 | mchiao | 刪除 sunfly 的成員記錄 | 被拒 | 被拒。Console 只顯示籠統的刪除錯誤，但記錄還在，之後 D1 才刪掉 | 2 |
+| M5 | mchiao | 用 familyCode 查詢 FamilyMember | 查得到別人建的 | 查到 2 筆（S1 與 S7） | 3 |
+| M6 | mchiao | 改寫、刪除 sunfly 搶建的刪除標記 | 被拒 | 兩者都被拒 | F22 |
+| M7 | mchiao | 刪除自己的 `family-ZZTEST01` | 成功 | 成功 | — |
+| D1 | 開發者模式 | 刪除 sunfly 建的三筆記錄（兩筆成員記錄、一筆刪除標記） | 未知 | **成功** | 6 的前半：搶建記錄與孤兒記錄在 Development 有後台清理手段（Production 未驗） |
+| D2 | 開發者模式 | 建立 AppConfig `appconfig-zztest` | 未知 | **成功**，建立者記成 `_1095e3d7…`（Austin） | 5、8：改走 §7.2 第 1 層的新做法 |
+| D3 | 開發者模式 | 不加條件查詢 FamilyMember | 不能列舉 | 被拒：Field 'recordName' is not marked queryable | 3 的後半 |
+| D4 | 開發者模式 | 重建 `appconfig-zztest`，再把 generation 從 1 改成 2 | 未知 | **成功**，最後修改者記成 `_1095e3d7…`（Austin） | §7.2 第 3 層：Austin 關閉開關時，驗證會通過 |
+
+**各項結論。**
+- **第 1 件成立**：成員可以建立任意名稱的成員記錄。冒名也建得起來（S7），所以 §2.4 的讀取驗證（建立者、memberId、名稱三者一致）與亂數後綴都必須實作。
+- **第 2 件成立**：建立者改不動、也刪不掉成員建的記錄（M3、M4）。
+- **第 3 件成立**：用 familyCode 查詢讀得到別人建的記錄（M5）；沒有 familyCode 時查不出任何記錄（D3）。
+- **第 5、8 件改走更簡單的路**：不設自訂角色。`_icloud` 不給 Create，一般使用者建不了（M2、S6）；Austin 用 Console 開發者模式建立與修改，建立者與最後修改者都記成他的實名（D2、D4），用戶端照 §7.2 第 2、3 層比對。Production 的開發者模式能否建立，送審前建立 `appconfig-v1` 時確認。
+- **第 6 件**：
+  - 開發者模式刪得掉別人建的記錄（D1）。這只在 Development 證實；Production 刪不刪得掉別人的記錄還沒驗證。
+  - 同一個 Apple ID 在 Development 與 Production 的 userRecordName 相同。依據：這次在 Development 扮演 mchiao 時是 `_1095e3d7…`；Production 的 family-4EE7QP 建立者也是 `_1095e3d7…`（FAMILY_DELETE_1.16_SPEC.md 第 29–30 行），2026-09-19 稍早已對照過是同一個 Apple ID。
+  - Console 是網頁介面，它顯示的建立者不一定等於 iPhone 上的 App 讀到的值。App 讀自己建的記錄時通常拿到 `__defaultOwner__`，程式碼已經照兩種情況處理（AppleIDRelation.resolvedName，FamilyMembership.swift:103-110）。做法 C 跑模擬器時順便記錄實際值。
+- **尚未驗證**：
+  - 第 4 件（1.16 寫回時 ext* 是否保留）：要用做法 C，在模擬器跑 1.16 Debug build。
+  - 第 7 件（沒有 `_world` 讀取權限時，查詢與 CKQuerySubscription 能否運作）：查詢部分已由 S2、M5 證實，訂閱要用做法 B 的探測 App。
+
+**清理。** 建立成功的測試記錄都已刪除：ZZTEST01 開頭的 4 筆，以及建了兩次的 `appconfig-zztest`。最後用名稱重新抓取這 5 個名字，全部查無記錄。Development 的 schema 與權限設定保留，PR 3 開發時要用。
+
