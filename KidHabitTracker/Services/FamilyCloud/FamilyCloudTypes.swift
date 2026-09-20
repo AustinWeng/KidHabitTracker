@@ -133,6 +133,21 @@ struct MemberRecordDTO: Sendable, Equatable {
     var updatedAt: Date?
 
     var writeToken: String?
+
+    /// 1.17 §2.4 的 `idle`／`left` 縮減：這些 key 要在伺服器上**真的清成 nil**。
+    ///
+    /// `memberFields(from:)` 刻意不寫 nil 欄位（＝不覆寫伺服器上的值，同 §2.7 的保留規則），
+    /// 所以「把 `dataJSON` 設成 nil」只能靠這一份明確的清單。沒有它，離開家庭時那 200–300 KB
+    /// 的家庭資料（小孩姓名、生日、成長紀錄）會以明文留在公開庫（F14）。
+    var clearedFields: Set<String> = []
+
+    /// `clearedFields` 用的欄位名（唯一正本）。
+    enum Field {
+        static let dataJSON = "dataJSON"
+        static let contentHash = "contentHash"
+        static let starEventsJSON = "starEventsJSON"
+        static let discardedJSON = "discardedJSON"
+    }
 }
 
 /// 批次讀成員記錄的逐筆結果（規格 §3.2 步驟 3a 的 partialFailure 要逐筆處理）。

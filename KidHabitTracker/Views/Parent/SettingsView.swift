@@ -85,6 +85,10 @@ struct SettingsView: View {
     @State private var showEnableICloudConfirm = false
     @State private var showExporter = false
     @State private var exportData: Data?
+    /// 1.17 §3.5：離開／清除這台時，outbox 裡送不出去的星星變動筆數（nil＝沒有要問）。
+    @State private var unsentStarEvents: Int?
+    /// 家長已經在上面那個確認頁按過「仍要清除」。
+    @State private var memberDepartureConfirmed = false
     @State private var lastSyncCheck: Date?
     @State private var syncDiagnostics: CloudKitSharingService.SyncDiagnostics?
     @State private var isCheckingSync = false
@@ -383,6 +387,17 @@ struct SettingsView: View {
             } message: {
                 Text(wholeFamilyBlockedReason ?? "")
             }
+            // 1.17 §3.5：離開／清除這台之前，outbox 裡還有星星變動送不出去時要家長確認。
+            .alert("還有星星變動沒有傳回", isPresented: unsentStarEventsBinding) {
+                Button("取消", role: .cancel) { unsentStarEvents = nil }
+                Button("仍要清除", role: .destructive) {
+                    unsentStarEvents = nil
+                    memberDepartureConfirmed = true
+                    armDeferredDeviceWipe()
+                }
+            } message: {
+                Text("這台還有 \(unsentStarEvents ?? 0) 筆星星變動沒有傳回家庭，清除之後就送不出去了。要先連上網路再試一次嗎？")
+            }
             .alert(
                 "刪除整個家庭",
                 isPresented: wholeFamilyDeletionInfoBinding,
@@ -424,6 +439,14 @@ struct SettingsView: View {
         Binding(
             get: { wholeFamilyBlockedReason != nil },
             set: { if !$0 { wholeFamilyBlockedReason = nil } }
+        )
+    }
+
+    /// 1.17 §3.5：還有送不出去的星星變動時才出現。
+    private var unsentStarEventsBinding: Binding<Bool> {
+        Binding(
+            get: { unsentStarEvents != nil },
+            set: { if !$0 { unsentStarEvents = nil } }
         )
     }
 
@@ -2188,6 +2211,29 @@ struct SettingsView: View {
     private func armDeferredDeviceWipe() {
         guard !isDeletingAll else { return }
         travelShareDeleteError = nil
+        // 1.17 §3.5：這台走過成員路線才多做「送出 outbox → 記錄清成 left → 刪記錄」。
+        // `MemberSyncState.<code>` 只有成員／建立者路線寫得到——**開關關閉時這個判定
+        // 永遠是 false**，下面那兩行和 1.16 逐字相同。
+        if MemberDeparture.isMemberRoute(code: familyCode), let family = families.first {
+            let code = familyCode
+            let profiles = allProfiles
+            let context = modelContext
+            let confirmed = memberDepartureConfirmed
+            Task { @MainActor in
+                let departure = syncService.makeDeparture(code: code)
+                let readiness = await departure.prepare {
+                    _ = await syncService.syncAndWait(family: family, profiles: profiles, context: context)
+                }
+                if readiness.needsConfirmation && !confirmed {
+                    unsentStarEvents = readiness.unsentStarEvents
+                    return
+                }
+                await departure.retire()
+                DeviceLocalWipe.armClearingLocalState()
+                appState.logout()
+            }
+            return
+        }
         // 通知、PIN 冷卻、快取、旅行引擎 state（不刪任何 zone，spec §R3 限制）＋ arm；
         // 和「這個家庭已被刪除」頁的清除同一條路。
         DeviceLocalWipe.armClearingLocalState()

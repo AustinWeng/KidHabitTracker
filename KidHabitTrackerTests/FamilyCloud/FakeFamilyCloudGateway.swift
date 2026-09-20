@@ -66,6 +66,8 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
     /// 每次 `saveFamilyRecord` 收到的 `base?.writeToken`——驗「有沒有沿用讀回來的那一筆」。
     private(set) var saveBaseTokens: [String?] = []
     private(set) var overwrittenNames: [String] = []
+    /// 每一次 `saveMemberRecord` 收到的 dto（驗「剝旅行四欄」「idle 清空 dataJSON」用）。
+    private(set) var memberSaves: [MemberRecordDTO] = []
     private(set) var privateMirrorZoneDeletions = 0
     private(set) var identityCacheInvalidations = 0
 
@@ -90,7 +92,14 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
     }
 
     func setAppConfig(_ config: AppConfigDTO?) { appConfig = config }
-    func setMemberRecord(_ dto: MemberRecordDTO) { memberRecords[dto.recordName] = dto }
+    /// 沒給 `recordChangeTag` 就補一個——條件寫入（`base` 的版本比對）靠它。
+    func setMemberRecord(_ dto: MemberRecordDTO) {
+        var stored = dto
+        if stored.recordChangeTag == nil { stored.recordChangeTag = UUID().uuidString }
+        stored.writeToken = stored.recordChangeTag
+        if stored.creatorUserRecordName == nil { stored.creatorUserRecordName = me }
+        memberRecords[dto.recordName] = stored
+    }
     func setMe(_ name: String?) { me = name }
     func setIdentityFailures(_ count: Int) { identityFailuresRemaining = count }
     func setDelay(_ duration: Duration) { delay = duration }
@@ -135,6 +144,7 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
         fetchedNames.removeAll()
         saveBaseTokens.removeAll()
         overwrittenNames.removeAll()
+        memberSaves.removeAll()
     }
 
     // MARK: - 查詢（測試斷言用）
@@ -247,6 +257,7 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
     func deleteRecord(name: String) async throws {
         try await begin("deleteRecord")
         deletedNames.append(name)
+        if memberRecords.removeValue(forKey: name) != nil { return }
         guard records.removeValue(forKey: name) != nil else {
             throw FamilyCloudError(code: .unknownItem, message: "Record not found: \(name)")
         }
@@ -277,12 +288,60 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
             .map { $0 }
     }
 
+    /// 必須模擬對的三件事（不然 PR5 真正的風險測不到）：
+    /// 1. **`_creator`＝Write**：記錄是別的 Apple ID 建的就回 `permissionFailure`
+    ///    （階段 0 S7 實測：搶名做得到，搶完別人就寫不進去）；
+    /// 2. **條件寫入**：`base` 指向的版本不是目前版本 → `serverRecordChanged`；
+    ///    `base` 是 nil（以新建送出）但記錄已存在也是；
+    /// 3. **欄位語意**：nil 的欄位不覆寫伺服器上的值，`clearedFields` 列出的 key 真的清成 nil。
     @discardableResult
     func saveMemberRecord(base: MemberRecordDTO?, dto: MemberRecordDTO) async throws -> MemberRecordDTO {
         try await begin("saveMemberRecord")
-        var saved = dto
-        saved.writeToken = UUID().uuidString
-        saved.recordChangeTag = saved.writeToken
+        memberSaves.append(dto)
+        let existing = memberRecords[dto.recordName]
+        if let creator = existing?.creatorUserRecordName, creator != me {
+            throw FamilyCloudError(code: .permissionFailure,
+                                   message: "Fake: only the record creator may write \(dto.recordName).")
+        }
+        if let base {
+            guard let existing, existing.recordChangeTag == base.recordChangeTag else {
+                throw FamilyCloudError(code: .serverRecordChanged,
+                                       message: "Fake stale member record: \(dto.recordName).")
+            }
+        } else if existing != nil {
+            throw FamilyCloudError(code: .serverRecordChanged,
+                                   message: "Fake member record already exists: \(dto.recordName).")
+        }
+
+        var saved = existing ?? MemberRecordDTO(recordName: dto.recordName)
+        saved.creatorUserRecordName = existing?.creatorUserRecordName ?? me
+        if let value = dto.familyCode { saved.familyCode = value }
+        if let value = dto.memberId { saved.memberId = value }
+        if let value = dto.state { saved.state = value }
+        if let value = dto.dataJSON { saved.dataJSON = value }
+        if let value = dto.contentHash { saved.contentHash = value }
+        if let value = dto.starEventsJSON { saved.starEventsJSON = value }
+        if let value = dto.discardedJSON { saved.discardedJSON = value }
+        if let value = dto.activation { saved.activation = value }
+        if let value = dto.epoch { saved.epoch = value }
+        if let value = dto.baseCanonicalAt { saved.baseCanonicalAt = value }
+        if let value = dto.label { saved.label = value }
+        if let value = dto.appVersion { saved.appVersion = value }
+        if let value = dto.schemaV { saved.schemaV = value }
+        if let value = dto.updatedAt { saved.updatedAt = value }
+        for key in dto.clearedFields {
+            switch key {
+            case MemberRecordDTO.Field.dataJSON: saved.dataJSON = nil
+            case MemberRecordDTO.Field.contentHash: saved.contentHash = nil
+            case MemberRecordDTO.Field.starEventsJSON: saved.starEventsJSON = nil
+            case MemberRecordDTO.Field.discardedJSON: saved.discardedJSON = nil
+            default: break
+            }
+        }
+        saved.clearedFields = []
+        saved.recordChangeTag = UUID().uuidString
+        saved.writeToken = saved.recordChangeTag
+        saved.modificationDate = Date()
         memberRecords[dto.recordName] = saved
         return saved
     }

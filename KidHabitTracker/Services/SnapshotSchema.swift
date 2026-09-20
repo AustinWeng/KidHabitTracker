@@ -351,6 +351,33 @@ extension FamilySnapshotData {
             travelOwnerRecordName: nil
         )
     }
+
+    /// 1.17 §2.4：`contentHash` 是「dataJSON 去掉 `exportedAt`」之後的 SHA-256。
+    /// `exportedAt` 每次匯出都是 `now`（:382），所以算 hash 前要先換成固定值，
+    /// 否則內容沒變也會每一輪都重寫成員記錄。欄位是 `let`，同樣只能重建一份。
+    func withExportedAt(_ date: Date) -> FamilySnapshotData {
+        FamilySnapshotData(
+            version: version,
+            exportedAt: date,
+            familyName: familyName,
+            levelDefinitions: levelDefinitions,
+            taskTemplates: taskTemplates,
+            rewards: rewards,
+            children: children,
+            tombstones: tombstones,
+            instances: instances,
+            redemptions: redemptions,
+            achievements: achievements,
+            penalties: penalties,
+            penaltyCapEnabled: penaltyCapEnabled,
+            penaltyCap: penaltyCap,
+            penaltySettingsUpdatedAt: penaltySettingsUpdatedAt,
+            travelShareURL: travelShareURL,
+            travelShareUpdatedAt: travelShareUpdatedAt,
+            travelShareGeneration: travelShareGeneration,
+            travelOwnerRecordName: travelOwnerRecordName
+        )
+    }
 }
 
 // MARK: - Export (model → snapshot)

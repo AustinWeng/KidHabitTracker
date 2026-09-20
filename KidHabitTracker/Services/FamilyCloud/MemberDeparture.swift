@@ -1,0 +1,105 @@
+import Foundation
+import SwiftData
+
+// MARK: - §3.5 成員離開、清除與記錄清理
+//
+// 規格 SYNC_1.17_SPEC.md §3.5、§3.6，設計 SYNC_PR5_DESIGN.md §7。
+//
+// 順序（每一步都有理由）：
+//   ① 先做一次同步，把 outbox 裡的星星事件送進自己的成員記錄；
+//   ② 送不出去時列出「還有 N 筆星星變動沒有傳回」，**要家長確認才繼續**；
+//   ③ 把記錄改成 `state = left` 並**同時清空 dataJSON**（不是等刪除成功——刪不掉時，
+//      200–300 KB 的家庭資料會以明文留在公開庫，F14）；
+//   ④ 刪記錄；⑤ 刪不掉就進 `PendingMemberRecordCleanup`（跨家庭保留，下次開 App 重試）；
+//   ⑥ 呼叫端才做 `DeviceLocalWipe.armClearingLocalState()`。
+//
+// ③④⑤ 是 `MemberRecordStore.retireMine(reason: .leaving)`，和「被建立者移除」「整個家庭
+// 被刪除」共用同一段——三個入口只有 `reason` 不同。
+
+@MainActor
+struct MemberDeparture {
+
+    /// 離開前的盤點。
+    struct Readiness: Sendable, Equatable {
+        /// 還沒傳回去的星星變動筆數（outbox 的 committed 扣掉建立者已套用／已決定的）。
+        var unsentStarEvents: Int
+        /// 大於 0 就要家長確認（§3.5）。
+        var needsConfirmation: Bool { unsentStarEvents > 0 }
+    }
+
+    let code: String
+    let gateway: FamilyCloudGateway
+    let outbox: StarEventOutbox
+    /// `nonisolated(unsafe)`：`UserDefaults` 不是 `Sendable`，而這個型別是 `@MainActor`——
+    /// 不標的話，把它傳進 `MemberRecordStore`（nonisolated）就會被 Swift 6 判成
+    /// 「sending main actor-isolated value」。`UserDefaults` 本身是執行緒安全的，
+    /// 測試也要能換成自己的 suite，所以這裡明確標掉。
+    nonisolated(unsafe) let defaults: UserDefaults
+
+    init(code: String, gateway: FamilyCloudGateway,
+         outbox: StarEventOutbox = .default(), defaults: UserDefaults = .standard) {
+        self.code = code
+        self.gateway = gateway
+        self.outbox = outbox
+        self.defaults = defaults
+    }
+
+    /// 這台在這個代碼上走過成員路線嗎。
+    ///
+    /// `MemberSyncState.<code>` 只有 `StarEventRecorder.activate`／`deactivate` 會寫，
+    /// 而它們的唯一呼叫點是成員／建立者路線——**開關關閉時這個 key 從來沒被寫過**，
+    /// 所以 1.16 行為下這個判定只有一次 UserDefaults 讀取，一個網路呼叫都不多打。
+    static func isMemberRoute(code: String, defaults: UserDefaults = .standard) -> Bool {
+        guard !code.isEmpty, let state = MemberSyncState.load(code: code, in: defaults) else { return false }
+        return state.role == FamilySyncRoute.member.diagnosticName
+    }
+
+    /// ①＋②：先送一次，再盤點還剩幾筆。
+    ///
+    /// `sync` 是呼叫端傳進來的「跑一輪同步」（正式路徑是 `CloudKitSyncService.syncAndWait`）——
+    /// 這個型別刻意不認識 `CloudKitSyncService`，才能在測試裡用 Fake gateway 跑完整條路。
+    func prepare(sync: @MainActor () async -> Void) async -> Readiness {
+        await sync()
+        return await readiness()
+    }
+
+    /// 還沒傳回去的星星變動筆數。
+    ///
+    /// 讀不到 `family-<code>`（離線）時**不減任何一筆**：寧可多問一次家長，
+    /// 也不要在離線時說「都傳回去了」然後把事件跟著裝置一起清掉。
+    func readiness() async -> Readiness {
+        let committed = outbox.committedEvents(code: code)
+        guard !committed.isEmpty else { return Readiness(unsentStarEvents: 0) }
+        guard let record = try? await gateway.fetchFamilyRecord(name: "family-\(code)") else {
+            return Readiness(unsentStarEvents: committed.count)
+        }
+        let (extras, _) = FamilyRecordExtras.decode(from: record)
+        let unsent = committed.filter { event in
+            !extras.applied.contains(event.id) && extras.decided.decision(for: event.id) == nil
+        }
+        return Readiness(unsentStarEvents: unsent.count)
+    }
+
+    /// ③④⑤：記錄清成 `left` ＋ 刪除；刪不掉就排進重試佇列。
+    /// 回傳 true ＝ 記錄已經不在伺服器上。
+    ///
+    /// 呼叫端在這之後才做 `DeviceLocalWipe.armClearingLocalState()`（§3.5 的 ⑥）。
+    @discardableResult
+    func retire(reason: MemberRecordStore.RetireReason = .leaving, now: Date = .now) async -> Bool {
+        guard let me = await gateway.currentUserRecordName(), !me.isEmpty else {
+            // 登出 iCloud 時連自己是誰都問不到——記錄名字含 userRecordName，猜不出來。
+            // **刻意不進佇列**：放一個猜的名字進去，下一輪刪除會得到 unknownItem、
+            // 被當成「清乾淨了」而移除，真正那一筆就再也沒有人去刪（F14）。
+            return false
+        }
+        let removed = await MemberRecordStore(gateway: gateway)
+            .retireMine(code: code, me: me, reason: reason, now: now, defaults: defaults)
+        // 記錄收掉之後這台就不再是成員：停止記錄事件，並清掉這個代碼的 outbox——
+        // 事件已經沒有任何管道送得出去，留著只會在重新加入同一個代碼時被誤送（§4.4 I4
+        // 的 epoch 會擋掉大部分，但沒有理由留下來）。
+        StarEventRecorder.shared.deactivate(code: code)
+        try? outbox.clear(code: code)
+        MemberSyncState.clear(code: code, in: defaults)
+        return removed
+    }
+}

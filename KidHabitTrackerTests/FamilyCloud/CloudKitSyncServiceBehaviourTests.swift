@@ -33,7 +33,10 @@ final class CloudKitSyncServiceBehaviourTests: XCTestCase {
          TravelShareSettings.iCloudSyncKey,
          DeviceLocalWipe.iCloudOffNoticeKey,
          AppConfigCache.defaultsKey,
-         DebugSwitchOverride.defaultsKey]
+         DebugSwitchOverride.defaultsKey,
+         // 1.17 §3.5：跨家庭保留的清理佇列。這裡清掉只是避免別支測試留下的項目
+         // 讓 performSync 多打一次 deleteRecord（正式路徑上它本來就幾乎永遠是空的）。
+         PendingMemberRecordCleanup.key]
     }
 
     /// `@MainActor` 的測試類別要用 async 版的 setUp／tearDown：同步版在 XCTestCase 上是
@@ -302,10 +305,14 @@ final class CloudKitSyncServiceBehaviourTests: XCTestCase {
     // MARK: - 8. 開關關閉時和 1.16 等價（1.17 第 3 個 PR 的鐵則）
 
     /// 雲端已經說「開」了：family-<code> 上有 `extSyncState.on = true`，公開庫上也有一筆
-    /// `memberSyncEnabled = 1` 的 AppConfig。這台仍然**一字不差地走 1.16**——
-    /// 同步路徑不會多讀一次 AppConfig，也不會因為 `extSyncState` 而分流，
-    /// 呼叫序列、寫上去的 key、旗標與文案全部相同，伺服器上的 ext* 原封不動。
-    func testCloudSayingOnDoesNotChangeTheSyncAtAll() async throws {
+    /// `memberSyncEnabled = 1` 的 AppConfig。
+    ///
+    /// **第 5 個 PR 改了這支測試的斷言，語意如下**（第 3 個 PR 的版本斷言「一字不差走 1.16」，
+    /// 因為那時候刻意不分流）：開關真的開了之後，這台走成員路線——**不再寫 family-<code>**。
+    /// 這裡的建立者還沒寫名單（沒有 extRosterJSON），所以連成員記錄都不寫（§3.1 步驟 2）。
+    /// 原本那三個真正的保證一條都沒放掉：同步路徑不多讀一次 AppConfig、寫入序列不多一次寫、
+    /// 伺服器上的 ext* 原封不動。
+    func testCloudSayingOnMovesThisDeviceOntoTheMemberRoute() async throws {
         let world = try makeWorld()
         let gateway = FakeFamilyCloudGateway()
         var seeded = try snapshotFields(of: world)
@@ -323,14 +330,15 @@ final class CloudKitSyncServiceBehaviourTests: XCTestCase {
         let service = CloudKitSyncService(gateway: gateway)
         let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
 
-        XCTAssertTrue(uploaded)
+        XCTAssertFalse(uploaded, "F12：成員路線一律回 false")
         let calls = await gateway.calls
-        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "saveFamilyRecord"],
-                       "序列必須和 1.16 一字不差；尤其不可以多一次 fetchAppConfig")
+        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "currentUserRecordName"],
+                       "同步路徑仍然不多讀一次 AppConfig；只多問一次這台的 Apple ID")
         let writes = await gateway.savedFields
-        let write = try XCTUnwrap(writes.last)
-        XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"],
-                       "開關關閉時一個 ext* 欄位都不寫")
+        XCTAssertTrue(writes.isEmpty, "成員不寫 family-<code>")
+        let memberWrites = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(memberWrites, 0, "建立者還沒寫名單，連成員記錄都不寫（§3.1 步驟 2）")
+        XCTAssertTrue(service.memberWaitingForCreatorUpgrade)
         let after = await gateway.fields(of: familyName)
         XCTAssertEqual(after[FamilyRecordExtras.Key.epoch], .string("EPOCH-FROM-THE-CREATOR"),
                        "別人的 ext* 原封不動")
@@ -339,11 +347,12 @@ final class CloudKitSyncServiceBehaviourTests: XCTestCase {
         XCTAssertFalse(service.memberUploadNotAllowed)
     }
 
-    /// 即使本機快取裡真的有一份「驗證通過而且新鮮」的 AppConfig，`effectiveOn` 因此為真，
-    /// 這個 PR 仍然**不分流**：讀寫序列、寫上去的欄位一個字都不變。
-    /// 這支測試把 §5.4／§5.5 的「結構上保證」釘死——之後有人把分流接上去卻忘了守住
-    /// 「關閉時完全相同」，它不會紅；但只要有人在 PR3 的範圍內偷偷加寫入，它就會紅。
-    func testAVerifiedFreshSwitchStillDoesNotChangeTheReadWriteSequenceInThisPR() async throws {
+    /// 本機快取裡有一份「驗證通過而且新鮮」的 AppConfig，`effectiveOn` 因此為真。
+    ///
+    /// **第 5 個 PR 改了這支測試的斷言**（第 3 個 PR 斷言「讀寫序列一個字都不變」）：
+    /// 現在會分流，但真正要釘住的那一條沒變——`effectiveOn` 為真**不會讓同步路徑多讀一次
+    /// AppConfig**（開關值只從本機快取讀，§5.5）。多出來的唯一一個呼叫是身分解析。
+    func testAVerifiedFreshSwitchAddsNoCloudReadBeyondIdentity() async throws {
         let world = try makeWorld()
         let gateway = FakeFamilyCloudGateway()
         var seeded = try snapshotFields(of: world)
@@ -361,12 +370,13 @@ final class CloudKitSyncServiceBehaviourTests: XCTestCase {
         let service = CloudKitSyncService(gateway: gateway)
         let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
 
-        XCTAssertTrue(uploaded)
+        XCTAssertFalse(uploaded)
         let calls = await gateway.calls
-        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "saveFamilyRecord"])
+        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "currentUserRecordName"])
+        let configReads = await gateway.callCount("fetchAppConfig")
+        XCTAssertEqual(configReads, 0, "開關值只從本機快取讀，同步路徑不碰 AppConfig")
         let writes = await gateway.savedFields
-        let write = try XCTUnwrap(writes.last)
-        XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"])
+        XCTAssertTrue(writes.isEmpty)
     }
 
     /// 開關關閉時完全不走新路徑：不寫成員記錄、不查詢成員、不碰 AppConfig、不碰私有庫。

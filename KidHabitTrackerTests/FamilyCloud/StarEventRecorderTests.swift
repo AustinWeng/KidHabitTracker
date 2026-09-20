@@ -715,8 +715,8 @@ final class StarEventRecorderTests: XCTestCase {
         let page = try source("KidHabitTracker/Views/Child/RewardShopView.swift")
         XCTAssertTrue(page.contains("} else if StarEventRecorder.shared.transactionFailed {"))
         XCTAssertTrue(page.contains("saveError = StarEventRecorder.shared.lastFailure"))
-        XCTAssertEqual(page.components(separatedBy: "StarEventRecorder.shared.commit()").count - 1, 2,
-                       "全勤補發與兌換各一個")
+        XCTAssertEqual(page.components(separatedBy: "StarEventRecorder.shared.commit()").count - 1, 3,
+                       "全勤補發、兌換，加上 1.17 第 5 個 PR 補的「儲存失敗 → 重試」鈕")
     }
 
     /// App 啟動就 priming（設計 §3.2）：冷啟動到第一輪 performSync 之間的加星也要有事件。
@@ -749,5 +749,34 @@ final class StarEventRecorderTests: XCTestCase {
         }
         XCTAssertEqual(page.components(separatedBy: "StarEvent.bonusSet(").count - 1, 3,
                        "全勤三處：發放、撤銷、調整")
+    }
+
+    // MARK: - §6.3 只在這台的小孩（1.17 第 5 個 PR）
+
+    /// 被排除的小孩不產生事件，而且回的是 `.notRecording`——呼叫端照常改星星（1.16 行為）。
+    func testExcludedChildProducesNoEventButStillLetsTheStarsChange() throws {
+        let excluded = UUID(), normal = UUID()
+        StarEventRecorder.shared.activate(
+            StarEventRecorder.Session(code: code, epoch: epoch, by: member,
+                                      excludedChildIds: [excluded]))
+
+        let skipped = StarEventRecorder.shared.record { session in
+            StarEvent.general(src: "excluded", child: excluded, dCur: 1, dTot: 1,
+                              ep: session.epoch, by: session.by)
+        }
+        let kept = StarEventRecorder.shared.record { session in
+            StarEvent.general(src: "normal", child: normal, dCur: 1, dTot: 1,
+                              ep: session.epoch, by: session.by)
+        }
+
+        XCTAssertEqual(skipped, .notRecording, "他不同步，事件送出去沒有對應的小孩可以套用")
+        XCTAssertEqual(kept, .recorded)
+        XCTAssertEqual(events().map(\.child), [normal])
+    }
+
+    /// 既有呼叫點一個字都不用改：`excludedChildIds` 預設是空集合。
+    func testSessionExcludesNobodyByDefault() {
+        let session = StarEventRecorder.Session(code: code, epoch: epoch, by: member)
+        XCTAssertTrue(session.excludedChildIds.isEmpty)
     }
 }

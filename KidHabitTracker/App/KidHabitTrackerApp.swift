@@ -338,6 +338,18 @@ struct ContentView: View {
     /// 等重新開啟（清除這台／關閉同步保留資料）：不做任何會寫 store 的前景工作。
     private var isHaltedForRelaunch: Bool { localWipePending || detachRelaunchPending }
 
+    /// 1.17 §6 檢視畫面的截圖驗證入口：只有 DEBUG 且帶 `-screenshotMemberActivation`
+    /// 啟動參數時才不是 nil（正式 build 連這個判斷都編不進去）。
+    private var memberActivationScreenshotFamily: Family? {
+        #if DEBUG
+        guard ProcessInfo.processInfo.arguments.contains("-screenshotMemberActivation"),
+              let family = families.first else { return nil }
+        return family
+        #else
+        return nil
+        #endif
+    }
+
     var body: some View {
         Group {
             if localWipePending {
@@ -346,6 +358,12 @@ struct ContentView: View {
                 KeepDataRelaunchView()
             } else if let notice = blockingDeletedNotice {
                 FamilyDeletedView(notice: notice) { deletedPageDeferred = true }
+            } else if let family = memberActivationScreenshotFamily {
+                // 1.17 §6 的檢視畫面在截圖驗證時的入口（DEBUG、只認啟動參數）。
+                // 正式的顯示條件是 `CloudKitSyncService.memberNeedsActivationReview`，接線在第 7 個 PR。
+                MemberActivationView(family: family, profiles: allProfiles,
+                                     coordinator: CloudKitSyncService.shared
+                                        .makeActivationCoordinator(code: familyCode))
             } else if families.isEmpty {
                 if importWait == .waiting {
                     // 體驗審查：等待頁要有出口（網路慢時不必每次都對著轉圈等 45 秒）。

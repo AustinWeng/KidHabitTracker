@@ -68,6 +68,19 @@ final class CloudKitSyncService {
     var lastDownloadSyncTime: Date?
     /// 1.17：最近一次要上傳的家庭快照超過 700 KB（CloudKit 單筆上限 1 MB）。不阻擋上傳。
     var familyDataSizeWarning = false
+    /// 1.17 §2.2：釘住的建立者和記錄目前的建立者不一致 → 雙向同步暫停（行為回到 1.16）。
+    var memberSyncHaltedPinMismatch = false
+    /// 1.17 §8：建立家庭的那支手機還不是 1.17（family-<code> 沒有 extEpoch 或沒有名單）。
+    /// 這台不寫成員記錄、不記事件，顯示等待說明。
+    var memberWaitingForCreatorUpgrade = false
+    /// 1.17 §3.1 步驟 4：被建立者移出家庭（名單 status＝removed）。停止寫入、刪自己的記錄。
+    var memberRemovedFromFamily = false
+    /// 1.17 §6：這台還沒完成「單向期間的舊修改」檢視。在完成之前維持 1.16 的單向行為。
+    var memberNeedsActivationReview = false
+    /// 1.17 §3.1 步驟 8：成員記錄這一輪的結果（**不從 syncAndWait 的回傳值推斷**）。
+    var memberUploadState: MemberUploadState = .idle
+    /// 1.17：成員記錄這一輪的診斷代號。**不含家庭代碼、不含 Apple ID**（PR3 的 log 規則）。
+    var memberRecordDiagnostic: String?
     /// 上面三個 1.17 狀態屬於哪個家庭代碼：換代碼（離開、清除、加入另一個家庭）時一起重設，
     /// 不讓上一個家庭的說明與時間留在設定頁。
     private var familyStatusCode: String?
@@ -298,8 +311,14 @@ final class CloudKitSyncService {
         // 被忽略的標記（不是建立者寫的、或建立者的刪除還在進行中）不擋同步。
         if mode == .normal {
             let deletionStatus = await remoteDeletionStatus(code: code)
+            // 1.17 §3.6：整個家庭被刪掉了——先刪掉自己留在公開庫的成員記錄（建立者刪不掉
+            // 別人建的記錄），再照 1.16 顯示「已被刪除」頁。本機一樣不自動清（WP1）。
+            await cleanUpMemberRecordAfterFamilyDeletion(code: code, status: deletionStatus)
             if deletionStatus.isDeleted { return false }
         }
+        // 1.17 §3.5：離線時離開家庭留下、還沒刪掉的自己的成員記錄。佇列是空的時候
+        // 整段只有一次 UserDefaults 讀取——1.16 行為下永遠是空的。
+        await drainMemberRecordCleanupQueue()
 
         do {
             // ---- 1. Fetch ------------------------------------------------
@@ -317,8 +336,26 @@ final class CloudKitSyncService {
             }
             // WP1：每次成功讀到 family-<code> 都釘住建立者（還沒釘才寫）。
             if let serverRecord { await pinCreator(of: serverRecord, code: code) }
-            // 1.17 第 3 個 PR：算出全家雙向狀態與這台的角色，**只寫診斷 log，不分流**。
-            noteFamilySyncGate(serverRecord: serverRecord, code: code)
+            // 1.17 第 5 個 PR：算出全家雙向狀態與這台的角色，並**分流**。
+            //
+            // 「開關關閉時完全不走新路徑」的機器可驗證形式就在這三行：
+            // `noteFamilySyncGate` 是同步函式（不多一個 await、不多一段重入窗口），
+            // `effectiveOn` 為假時連 `currentUserRecordName()` 都不呼叫，`decide` 的第一行是
+            // `guard effectiveOn else { return .legacy }`，所以控制流必然落到 `case .legacy`
+            // 的 break，下面那一段 1.16 的 read-merge-write 一行都沒改。
+            var gate = noteFamilySyncGate(serverRecord: serverRecord, code: code)
+            if gate.effectiveOn {
+                gate = await resolveMemberRoute(gate, serverRecord: serverRecord, code: code)
+            }
+            switch gate.route {
+            case .legacy, .waitingForIdentity, .waitingForPin, .haltedPinMismatch:
+                noteMemberSyncHalted(gate.route == .haltedPinMismatch)
+            case .member:
+                return try await performMemberSync(family: family, profiles: profiles, context: context,
+                                                   code: code, serverRecord: serverRecord, gate: gate)
+            case .creator:
+                break   // 建立者路線是第 6a 個 PR；在那之前照走 1.16 的那一段
+            }
 
             var attempt = 0
             while true {
@@ -418,20 +455,17 @@ final class CloudKitSyncService {
         return false
     }
 
-    /// 1.17 第 3 個 PR（規格 §2.2、§7.3；SYNC_PR3_DESIGN.md §5.5）：把「全家雙向狀態」
-    /// 與「這台的角色」算出來寫進診斷 log。**這個 PR 不拿它分流**，上面那一段
-    /// read-merge-write 一行都沒變。
+    /// 1.17（規格 §2.2、§7.3；SYNC_PR3_DESIGN.md §5.5、SYNC_PR5_DESIGN.md §3.1）：
+    /// 把「全家雙向狀態」與「這台的角色」算出來。
     ///
-    /// 四個刻意的限制，合起來就是「開關關閉時行為和 1.16 完全相同」的保證：
-    /// 1. 只讀本機快取（`AppConfigCache`，UserDefaults），**完全不碰 CloudKit**——
-    ///    一輪同步的呼叫序列仍然是「讀標記 → 讀家庭 → 條件寫入」；
-    /// 2. 同步路徑上不問 Apple ID、不呼叫 `AppTransaction`：每多一個 await 就多一段
-    ///    `@MainActor` 重入窗口（F15）。所以開關真的打開時這裡會記成
-    ///    `waiting-for-identity`，真正的身分解析留給接線的那個 PR；
-    /// 3. 算出來的 route 只印出來，不改任何狀態、不寫任何欄位；
-    /// 4. 開關關閉而且 ext* 沒有異常時，連 log 都不印。
-    private func noteFamilySyncGate(serverRecord: FamilyRecordDTO?, code: String) {
-        guard let serverRecord else { return }
+    /// 三個刻意的限制，合起來就是「開關關閉時行為和 1.16 完全相同」的保證：
+    /// 1. **同步函式**：只讀本機快取（`AppConfigCache`，UserDefaults），完全不碰 CloudKit、
+    ///    不問 Apple ID。開關關閉時一輪同步的呼叫序列仍然是「讀標記 → 讀家庭 → 條件寫入」，
+    ///    而且**一個新的 await 都沒有**（每多一個就多一段 `@MainActor` 重入窗口，F15）；
+    /// 2. 身分解析留給 `resolveMemberRoute`，只有 `effectiveOn` 為真才會被呼叫；
+    /// 3. 開關關閉而且 ext* 沒有異常時，連 log 都不印。
+    private func noteFamilySyncGate(serverRecord: FamilyRecordDTO?, code: String) -> FamilySyncGateState {
+        guard let serverRecord else { return FamilySyncGateState() }
         let (extras, decodeIssues) = FamilyRecordExtras.decode(from: serverRecord)
         let cache = AppConfigCache.load()
         let effectiveOn = AppConfigSwitch.effectiveOn(
@@ -442,8 +476,9 @@ final class CloudKitSyncService {
             thisBuild: AppConfigSwitch.currentBuild,
             debugOverride: nil
         )
-        guard effectiveOn || !decodeIssues.isEmpty else { return }
-        let route = FamilySyncRoute.decide(
+        var state = FamilySyncGateState(route: .legacy, extras: extras, effectiveOn: effectiveOn, me: nil)
+        guard effectiveOn || !decodeIssues.isEmpty else { return state }
+        state.route = FamilySyncRoute.decide(
             effectiveOn: effectiveOn,
             pinnedCreator: FamilyCreatorPin.pinned(code: code),
             recordCreatorResolved: nil,
@@ -451,7 +486,256 @@ final class CloudKitSyncService {
         )
         // log 不帶家庭代碼（代碼等於加入家庭的憑證），也不帶任何 Apple ID。
         let issues = decodeIssues.isEmpty ? "" : " issues=[\(decodeIssues.joined(separator: "; "))]"
-        print("[FamilySync] effectiveOn=\(effectiveOn) route=\(route.diagnosticName) epoch=\(extras.epoch == nil ? "none" : "set")\(issues)")
+        print("[FamilySync] effectiveOn=\(effectiveOn) epoch=\(extras.epoch == nil ? "none" : "set")\(issues)")
+        return state
+    }
+
+    /// 只有 `effectiveOn` 為真才會走到這裡：問一次這台的 userRecordName（唯一多出來的
+    /// 網路呼叫），把 PR3 寫死的兩個 nil 真的填進 `FamilySyncRoute.decide`。
+    private func resolveMemberRoute(_ gate: FamilySyncGateState,
+                                    serverRecord: FamilyRecordDTO?,
+                                    code: String) async -> FamilySyncGateState {
+        var gate = gate
+        gate.me = await currentUserRecordName()
+        gate.route = FamilySyncRoute.decide(
+            effectiveOn: gate.effectiveOn,
+            pinnedCreator: FamilyCreatorPin.pinned(code: code),
+            recordCreatorResolved: AppleIDRelation.resolvedName(serverRecord?.creatorUserRecordName,
+                                                               currentUserName: gate.me),
+            me: gate.me
+        )
+        print("[FamilySync] route=\(gate.route.diagnosticName)")
+        return gate
+    }
+
+    /// `@Observable` 的 setter 一律會通知觀察者（就算值沒變），所以**值真的改變才寫**——
+    /// 開關關閉時這一行連一次寫入都不會發生。
+    private func noteMemberSyncHalted(_ halted: Bool) {
+        if halted {
+            if !memberSyncHaltedPinMismatch { memberSyncHaltedPinMismatch = true }
+        } else if memberSyncHaltedPinMismatch {
+            memberSyncHaltedPinMismatch = false
+        }
+    }
+
+    /// 一輪同步算出來的分流依據。`me` 只有在 `effectiveOn` 為真時才會被填。
+    private struct FamilySyncGateState {
+        var route: FamilySyncRoute = .legacy
+        var extras = FamilyRecordExtras()
+        var effectiveOn = false
+        var me: String?
+    }
+
+    private var memberStore: MemberRecordStore { MemberRecordStore(gateway: gateway) }
+
+    /// §6 的檢視畫面（`MemberActivationView`）要用的協調器。gateway 仍然關在這個類別裡，
+    /// 畫面拿到的只是一個已經接好線的值。
+    func makeActivationCoordinator(code: String) -> MemberActivationCoordinator {
+        MemberActivationCoordinator(code: code, gateway: gateway, deviceTag: memberDeviceTag)
+    }
+
+    /// §3.5 的離開／清除流程。
+    func makeDeparture(code: String) -> MemberDeparture {
+        MemberDeparture(code: code, gateway: gateway)
+    }
+
+    /// 這台在成員記錄 `activation.reviewedByDevice` 裡的代號（§6.4）。
+    /// internal：§6 的檢視畫面與 `MemberRouteTests` 都要拿它，**不對外暴露 deviceIdentifier 原值**。
+    var memberDeviceTag: String { MemberActivation.deviceTag(deviceIdentifier) }
+
+    private static var appVersion: String? {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    }
+
+    /// 1.17 第 5 個 PR（規格 §3.1；SYNC_PR5_DESIGN.md §3.2）：成員路線。
+    ///
+    /// **每一條出口都是 `return false`**（§9 F12）：旅行共享的 owner 選舉只看
+    /// `syncAndWait` 的回傳值（Services/TravelShare/TravelShareEngine.swift:76），
+    /// 成員回 true 就等於把 owner 從建立者手上搶走。這個函式裡不會出現 `saveFamilyRecord`，
+    /// 也不會出現 `return true`——`MemberRouteTests` 用原始碼比對把這兩件事釘住。
+    private func performMemberSync(family: Family, profiles: [UserProfile], context: ModelContext,
+                                   code: String, serverRecord: FamilyRecordDTO?,
+                                   gate: FamilySyncGateState) async throws -> Bool {
+        guard let record = serverRecord, let me = gate.me, !me.isEmpty else { return false }
+
+        // ② 建立者還不是 1.17（沒有 extEpoch 或沒有名單）：不寫記錄、不記事件、不做 §6。
+        guard let epoch = gate.extras.epoch, !epoch.isEmpty, let roster = gate.extras.roster else {
+            memberWaitingForCreatorUpgrade = true
+            StarEventRecorder.shared.deactivate(code: code)
+            return false
+        }
+        memberWaitingForCreatorUpgrade = false
+
+        // 版本閘門與解碼：語意逐字照 1.16 的那一段。
+        guard let data = record.dataJSON else { throw SyncError.invalidData }
+        if SnapshotVersionProbe.isFromNewerApp(data) {
+            syncBlockedNeedsUpgrade = true
+            return false
+        }
+        guard let remote = try? JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data) else {
+            syncError = String(localized: "雲端資料無法解析，已暫停同步（版本 \(SnapshotVersionProbe.version(of: data) ?? -1)）")
+            return false
+        }
+
+        // ③ 合併 canonical（1.16 原樣）；回傳值就是 hasLocalOnlyContent。
+        guard Self.mayStillMerge(family: family, code: code) else { return false }
+        let hasLocalOnlyContent = try SnapshotMergeService.mergeRemote(remote, into: family, context: context)
+        lastDownloadSyncTime = Date()
+        syncBlockedNeedsUpgrade = false
+
+        // ④ 名單狀態。名單上沒有自己＝還在等核准（pending）。
+        let mine = roster.members.first { $0.memberId == me }
+        let status = mine?.status ?? MemberRosterStatus.pending
+        if status == MemberRosterStatus.removed {
+            memberRemovedFromFamily = true
+            memberUploadState = .idle
+            StarEventRecorder.shared.deactivate(code: code)
+            await retireMemberRecord(code: code, me: me, reason: .removed)
+            return false
+        }
+        memberRemovedFromFamily = false
+
+        // ⑤ 找自己 Apple ID 的那一筆記錄（§2.4）。
+        let store = memberStore
+        let location = await store.locateMine(code: code, me: me)
+        // F15：await 回來之後再確認一次（代碼沒換、家庭還在、這一輪沒被取消）。
+        guard Self.mayStillMerge(family: family, code: code) else { return false }
+        let existing: MemberRecordDTO?
+        let recordName: String
+        switch location {
+        case .mine(let dto):
+            existing = dto
+            recordName = dto.recordName
+        case .absent(let preferred):
+            existing = nil
+            recordName = preferred
+        case .undecided(let reason):
+            // 查詢失敗／離線：這一輪不寫記錄。**絕不**退回「用亂數後綴建新記錄」。
+            memberRecordDiagnostic = reason
+            return false
+        }
+        memberRecordDiagnostic = nil
+
+        // §6：這個 Apple ID 在目前世代還沒有 activation，或這台還沒完成檢視。
+        // 檢視畫面（§6.2 的全螢幕、§6.4／§6.5 的簡短版）在後續的 PR；在那之前這台
+        // 維持 1.16 的單向行為：不記事件、不寫記錄。
+        let discarded = DiscardList.decode(existing?.discardedJSON)
+        let generation = gate.extras.syncState?.generation ?? 0
+        let deviceTag = MemberActivation.deviceTag(deviceIdentifier)
+        let activationOnRecord = MemberActivation.decode(existing?.activation)
+        // 「要不要檢視」只有一個判定（`MemberActivationPlanner.mode`，回 nil ＝不用）：
+        // 同步這一側和畫面那一側各寫一份的話，只要有一邊多一個條件，就會變成
+        // 「同步說要檢視、畫面說沒事」的死結——這台從此不寫記錄也不記事件。
+        guard let activation = activationOnRecord,
+              MemberActivationPlanner.mode(activation: activationOnRecord,
+                                           generation: generation,
+                                           deviceTag: deviceTag) == nil else {
+            memberNeedsActivationReview = true
+            memberUploadState = .waitingForReview
+            StarEventRecorder.shared.deactivate(code: code)
+            return false
+        }
+        memberNeedsActivationReview = false
+
+        // ⑥ 已啟用：記事件、匯出內容。
+        StarEventRecorder.shared.activate(
+            // §6.3：捨棄清單裡的小孩只在這台，他的星星變動不記事件。
+            StarEventRecorder.Session(code: code, epoch: epoch, by: me,
+                                      excludedChildIds: discarded.profileIds),
+            generation: Int(generation),
+            role: FamilySyncRoute.member.diagnosticName
+        )
+        let events = MemberRecordPlanner.mergeEvents(
+            recorded: StarEvent.decodeList(existing?.starEventsJSON).events,
+            outbox: StarEventRecorder.shared.pendingEvents(),
+            applied: gate.extras.applied,
+            decided: gate.extras.decided
+        )
+
+        let now = Date()
+        // ⑥c 三件事，順序固定：剝旅行四欄 → 濾捨棄清單 → 夾時間戳。
+        // `hiddenChildIds` 同時擋掉 PendingChildDeletions 與 §6.3 只在這台的小孩（整棵子樹）。
+        let hidden = PendingChildDeletions.ids().union(discarded.profileIds)
+        let exported = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles,
+                                          hiddenChildIds: hidden)
+            .strippingTravelShare()
+        let filtered = MemberSnapshotCodec.filtered(exported, discarding: discarded)
+        let clamped = MemberSnapshotCodec.clampingTimestamps(filtered, to: now.addingTimeInterval(300))
+        let payload = try MemberSnapshotCodec.encodedPayload(clamped)
+        // ⑥d 排除星星群組與時間戳後和 canonical 的內容差異。canonical 算不出雜湊時
+        // 一律當成「有差異」——誤判成有差異只是多寫一次，誤判成沒差異是資料送不出去。
+        let canonicalHash = (try? MemberSnapshotCodec.comparableHash(remote.strippingTravelShare())) ?? ""
+        let differsFromCanonical = (try MemberSnapshotCodec.comparableHash(clamped)) != canonicalHash
+
+        // ⑦ 寫入決策（純函式）＋條件寫入。
+        let inputs = MemberWriteInputs(
+            recordName: recordName, code: code, me: me, existing: existing,
+            rosterStatus: status, snapshot: payload, events: events, discarded: discarded,
+            activation: activation, epoch: epoch, baseCanonicalAt: record.modificationDate,
+            label: MemberRecordLabel.stored(code: code), appVersion: Self.appVersion,
+            hasLocalOnlyContent: hasLocalOnlyContent,
+            differsFromCanonical: differsFromCanonical,
+            absorbedTagMatches: mine?.absorbedTag != nil && mine?.absorbedTag == existing?.recordChangeTag,
+            now: now
+        )
+        let plan = MemberRecordPlanner.plan(inputs)
+        let applied = gate.extras.applied
+        let decided = gate.extras.decided
+        let saved: MemberRecordDTO?
+        do {
+            saved = try await store.save(plan: plan, code: code, me: me,
+                                         maxRetries: Self.maxConflictRetries) { fresher in
+                // serverRecordChanged：重讀之後一定要重算——事件與捨棄清單要和記錄上
+                // 較新的那一版取聯集（同一個 Apple ID 的別台可能剛寫過，§2.4）。
+                var next = inputs
+                next.existing = fresher
+                next.recordName = fresher?.recordName ?? recordName
+                next.events = MemberRecordPlanner.mergeEvents(
+                    recorded: StarEvent.decodeList(fresher?.starEventsJSON).events,
+                    outbox: events, applied: applied, decided: decided
+                )
+                next.discarded = DiscardList.decode(fresher?.discardedJSON).merged(with: discarded)
+                return MemberRecordPlanner.plan(next)
+            }
+        } catch let error as FamilyCloudError {
+            // §2.10：成員記錄的寫入錯誤不改 1.16 的 syncError 文案（文案在第 7 個 PR），
+            // 只記診斷代號。權限被拒＝名字被別的 Apple ID 搶走（F10），下一輪 `locateMine`
+            // 會改用查詢找回自己那一筆。
+            memberRecordDiagnostic = MemberRecordStore.diagnostic(error)
+            return false
+        }
+
+        // 和 1.16 的 race guard 同一種檢查：await 期間家庭可能已經被離開／清除／刪除。
+        guard UserDefaults.standard.string(forKey: "familyCode") == code else { return false }
+        memberUploadNotAllowed = false
+        memberUploadState = saved == nil ? .upToDate(at: now) : .submittedWaitingForMerge(at: now)
+        // ⑧ F12：成員路線的每一條出口都是 false。
+        return false
+    }
+
+    /// §3.1 步驟 4／§3.5／§3.6：把自己的成員記錄收掉。
+    /// 三個入口共用 `MemberRecordStore.retireMine`（離線時進重試佇列，不猜記錄名字）。
+    private func retireMemberRecord(code: String, me: String, reason: MemberRecordStore.RetireReason) async {
+        await memberStore.retireMine(code: code, me: me, reason: reason)
+    }
+
+    /// §3.6：整個家庭被刪除時，每台 1.17 成員裝置要自己刪掉自己的成員記錄。
+    ///
+    /// `MemberSyncState.<code>` 只有 `StarEventRecorder.activate`／`deactivate` 會寫，
+    /// 而它們的唯一呼叫點是成員／建立者路線——**開關關閉時這個 key 從來沒被寫過**，
+    /// 所以 1.16 行為下這裡只有一次 UserDefaults 讀取，一個網路呼叫都不多打。
+    private func cleanUpMemberRecordAfterFamilyDeletion(code: String, status: RemoteDeletionStatus) async {
+        guard status.isDeleted else { return }
+        guard MemberSyncState.load(code: code) != nil else { return }
+        guard let me = await currentUserRecordName(), !me.isEmpty else { return }
+        await retireMemberRecord(code: code, me: me, reason: .leaving)
+    }
+
+    /// §3.5 的重試佇列。佇列空的時候只有一次 UserDefaults 讀取。
+    /// （回前景與啟動時的呼叫點在第 7 個 PR；同步這一輪順手試一次。）
+    private func drainMemberRecordCleanupQueue() async {
+        guard !PendingMemberRecordCleanup.entries().isEmpty, Self.isICloudSignedIn else { return }
+        await memberStore.drainCleanupQueue()
     }
 
     // MARK: - Fetch (join flow)
@@ -832,6 +1116,12 @@ final class CloudKitSyncService {
         memberUploadNotAllowed = false
         lastDownloadSyncTime = nil
         familyDataSizeWarning = false
+        memberSyncHaltedPinMismatch = false
+        memberWaitingForCreatorUpgrade = false
+        memberRemovedFromFamily = false
+        memberNeedsActivationReview = false
+        memberUploadState = .idle
+        memberRecordDiagnostic = nil
     }
 
     /// 1.17：寫回 family-<code> 的錯誤是不是「成員沒有寫入權限」（純判定在 FamilyUploadRejection）。

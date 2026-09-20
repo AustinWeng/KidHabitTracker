@@ -201,7 +201,16 @@ struct RewardShopView: View {
                 set: { if !$0 { saveError = nil } }
             )) {
                 Button("重試") {
-                    do { try modelContext.save() } catch { saveError = error.localizedDescription }
+                    // 1.17：重試走的是和第一次存檔同一條路——成功才 commit，失敗就 discard。
+                    // 裸 `save()` 會讓星星落地而事件留在 `p` 永遠送不出去，下一輪重算再把它抹掉（F2）。
+                    do {
+                        try modelContext.save()
+                        StarEventRecorder.shared.commit()
+                    } catch {
+                        StarEventRecorder.shared.discard()
+                        saveError = error.localizedDescription
+                        if StarEventRecorder.shared.isRecording { modelContext.rollback() }
+                    }
                 }
                 Button("取消", role: .cancel) { saveError = nil }
             } message: {

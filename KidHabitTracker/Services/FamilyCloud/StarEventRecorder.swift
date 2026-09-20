@@ -86,6 +86,17 @@ final class StarEventRecorder {
         var epoch: String
         /// memberId；建立者是 `StarEvent.creatorAuthor`。
         var by: String
+        /// §6.3：只存在這台的小孩（捨棄清單裡 `kind = profile` 的那些）。他不同步，
+        /// 所以他的星星變動**不產生事件**——事件送出去沒有對應的小孩可以套用。
+        /// 預設空集合，建立者路線與既有呼叫點一個字都不用改。
+        var excludedChildIds: Set<UUID> = []
+
+        init(code: String, epoch: String, by: String, excludedChildIds: Set<UUID> = []) {
+            self.code = code
+            self.epoch = epoch
+            self.by = by
+            self.excludedChildIds = excludedChildIds
+        }
     }
 
     /// **nil ＝ 未啟用**（開關關閉、還沒 priming、route 是 `.legacy`／`.halted*`／`.waiting*`、
@@ -142,6 +153,9 @@ final class StarEventRecorder {
     func record(_ make: (Session) -> StarEvent) -> Outcome {
         guard let session else { return .notRecording }   // ← 鐵則：未啟用時一個位元都不寫
         let event = make(session)
+        // §6.3：只在這台的小孩不同步，他的星星照 1.16 在本機加減，但不產生事件
+        // （`.notRecording` 的語意就是「呼叫端照常改星星」）。
+        guard !session.excludedChildIds.contains(event.child) else { return .notRecording }
         do {
             try outbox.appendPending(event, code: session.code, epoch: session.epoch)
             openTransaction.append(event.id)

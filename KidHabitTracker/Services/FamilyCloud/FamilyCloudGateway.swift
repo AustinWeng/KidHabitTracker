@@ -67,7 +67,8 @@ protocol FamilyCloudGateway: Sendable {
     /// 沒有索引時丟 `serverRejectedRequest`（F9 的診斷靠它）。
     func queryMemberRecords(familyCode: String, limit: Int) async throws -> [MemberRecordDTO]
 
-    /// 條件寫入自己的成員記錄；語意同 `saveFamilyRecord`。
+    /// 條件寫入自己的成員記錄；語意同 `saveFamilyRecord`，外加
+    /// `dto.clearedFields` 列出的 key 會在伺服器上真的被清成 nil（§2.4 的 idle／left 縮減）。
     @discardableResult
     func saveMemberRecord(base: MemberRecordDTO?, dto: MemberRecordDTO) async throws -> MemberRecordDTO
 
@@ -290,6 +291,8 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
             )
         }
         apply(Self.memberFields(from: dto), to: record)
+        // `idle`／`left` 的縮減：明確列出來的 key 要真的清成 nil（§2.4、F14）。
+        for key in dto.clearedFields { record[key] = nil }
         do {
             let saved = try await saveRecord(record)
             return cacheMemberRecord(saved)
