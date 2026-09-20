@@ -112,6 +112,7 @@ struct DashboardView: View {
 
                     // Growth tracking (S3.4.1)
                     growthCard
+                        .id("growthCard")
 
                     // Travel memories (1.15 旅行回憶)
                     travelCard
@@ -213,6 +214,15 @@ struct DashboardView: View {
                    ProcessInfo.processInfo.arguments.contains("-screenshotScroll=travel") {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                         scrollProxy.scrollTo("travelCard", anchor: .center)
+                    }
+                }
+                // 1.17: "-screenshotScroll=growth" centres the growth card.
+                // 成長卡在 =bottom 的捲動終點之上、被半透明分頁列壓住，
+                // 需要自己的錨點才能整張入鏡。
+                if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
+                   ProcessInfo.processInfo.arguments.contains("-screenshotScroll=growth") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        scrollProxy.scrollTo("growthCard", anchor: .center)
                     }
                 }
             }
@@ -935,12 +945,38 @@ private func rowAvatarColors(
     for child: UserProfile,
     style: VisualStyle
 ) -> (tint: Color?, background: Color?) {
-    guard style != .classic else { return (nil, nil) }
-    let t = StyleTokens.resolve(
+    guard let t = rowStyleTokens(for: child, style: style) else { return (nil, nil) }
+    return (style == .candy ? t.ringStrong : t.text, t.tint)
+}
+
+/// 成長列右側「身高 PXX」膠囊的色（1.17 §5.2 一致性收尾）。
+///
+/// `DoodleStickerChip` 不傳色時讀環境裡的 `styleTokens`＝**家長自己的**調色盤，
+/// 於是同一張卡裡頭像已經是各小孩的色、緊鄰的膠囊卻整排同色。這裡改用和頭像
+/// 同一組 token：B 是該小孩的 `candy` 底＋`ink` 字（墨字 `#1F2A44` 對四個糖果色
+/// 7.43–9.35:1）、C 是該小孩的 `tint` 底＋`text` 字（4.59–5.43:1），都過 §1.3 的
+/// 4.5 門檻。經典簡約回 `(nil, nil)`，膠囊走原本的 `classicBody`，逐像素不變。
+@MainActor
+private func rowChipColors(
+    for child: UserProfile,
+    style: VisualStyle
+) -> (fill: Color?, text: Color?) {
+    guard let t = rowStyleTokens(for: child, style: style) else { return (nil, nil) }
+    return style == .candy ? (t.candy, t.ink) : (t.tint, t.text)
+}
+
+/// 該小孩自己存的調色盤算出的 token；經典簡約回 nil（呼叫端一律回傳「不指定色」，
+/// 畫法逐像素不變）。
+@MainActor
+private func rowStyleTokens(
+    for child: UserProfile,
+    style: VisualStyle
+) -> StyleTokens? {
+    guard style != .classic else { return nil }
+    return StyleTokens.resolve(
         style: style,
         palette: ThemeManager.storedPalette(forOwnerID: child.id.uuidString)
     )
-    return (style == .candy ? t.ringStrong : t.text, t.tint)
 }
 
 /// One child's line inside the dashboard agreement card (1.9): pending
@@ -1033,6 +1069,8 @@ private struct GrowthDashboardRow: View {
 
     var body: some View {
         let avatar = rowAvatarColors(for: child, style: visualStyle)
+        // 膠囊和頭像吃同一組 token，同一張卡裡兩個小孩才不會頭像各色、膠囊同色。
+        let chip = rowChipColors(for: child, style: visualStyle)
         return HStack(spacing: 12) {
             AvatarView(
                 name: child.name, iconName: child.avatarName,
@@ -1049,6 +1087,8 @@ private struct GrowthDashboardRow: View {
             if let p = heightPercentile {
                 DoodleStickerChip(
                     text: String(localized: "身高 \(GrowthMath.percentileLabel(p))"),
+                    fill: chip.fill,
+                    textColor: chip.text,
                     tilt: -1.2,
                     font: .doodleHandwrite(13)
                 )
