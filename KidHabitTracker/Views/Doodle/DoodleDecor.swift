@@ -251,6 +251,10 @@ struct DoodleSun: View {
 
 // MARK: - Speech bubble
 
+/// 1.17（DESIGN_1.17_STYLES.md §3「DoodleSpeechBubble」）：
+/// - candy（B）：白底圓角 20＋藍柔影，尖角是一個旋轉 45° 的小方塊
+/// - storybook（C）：白底圓角 18＋1.5pt `#ECE6DC`＋同色邊的尖角
+/// - classic：1.16 的墨框＋硬陰影，一行不改
 struct DoodleSpeechBubble<Content: View>: View {
     /// Point arrow location: .bottom (default) / .top / .leading / .trailing
     var tailPosition: Alignment = .bottom
@@ -259,29 +263,137 @@ struct DoodleSpeechBubble<Content: View>: View {
     /// 1.8 家長介面風格: the comic bubble is doodle decoration — classic
     /// parent mode renders the content bare.
     @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if parentStyle == .classic {
             content()
                 .padding(.vertical, 4)
+        } else if visualStyle != .classic {
+            styledBody
         } else {
-            content()
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .background(
-                    BubbleShape(tail: tailPosition)
-                        .fill(Color.white)
-                        .overlay(
-                            BubbleShape(tail: tailPosition)
-                                .stroke(theme.ink, lineWidth: 3)
-                        )
-                        .background(
-                            BubbleShape(tail: tailPosition)
-                                .fill(theme.ink)
-                                .offset(x: 2, y: 3)
-                        )
-                )
+            legacyBody
         }
+    }
+
+    // MARK: 1.17 B／C
+
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        let radius: CGFloat = candy ? 20 : 18
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
+        return content()
+            .padding(.horizontal, candy ? 18 : 16)
+            .padding(.vertical, candy ? 12 : 10)
+            .background(alignment: tailAlignment) {
+                // 尖角先畫（在底圖下層），才不會蓋掉圓角卡的描邊。描邊只畫外側
+                //兩條邊（開放路徑），不然旋轉方塊的內側兩條線會穿進泡泡裡。
+                StyleBubbleTail(tail: tailAlignment)
+                    .fill(tokens.surface)
+                    .overlay(
+                        StyleBubbleTail(tail: tailAlignment).stroke(
+                            candy ? Color.clear : tokens.cardBorder,
+                            style: StrokeStyle(lineWidth: tokens.cardBorderWidth, lineJoin: .round)
+                        )
+                    )
+                    .frame(width: tailSize.width, height: tailSize.height)
+                    .offset(x: tailOffset.width, y: tailOffset.height)
+            }
+            .background(
+                shape
+                    .fill(tokens.surface)
+                    .shadow(
+                        color: tokens.cardShadowColor,
+                        radius: candy ? 9 : 6,
+                        x: 0,
+                        y: candy ? 8 : 4
+                    )
+            )
+            .overlay(
+                shape.strokeBorder(
+                    candy ? Color.clear : tokens.cardBorder,
+                    lineWidth: tokens.cardBorderWidth
+                )
+            )
+    }
+
+    /// 尖角貼在哪一邊（B-picker／C-picker 的星寶對話框是 leading）。
+    private var tailAlignment: Alignment {
+        switch tailPosition {
+        case .top:      return .top
+        case .leading:  return .leading
+        case .trailing: return .trailing
+        default:        return .bottom
+        }
+    }
+
+    /// 尖角伸出 9pt、貼邊 16pt。
+    private var tailSize: CGSize {
+        switch tailAlignment {
+        case .leading, .trailing: return CGSize(width: 9, height: 16)
+        default:                  return CGSize(width: 16, height: 9)
+        }
+    }
+
+    /// 推到泡泡外面，只留 1pt 重疊把接縫蓋掉。
+    private var tailOffset: CGSize {
+        switch tailAlignment {
+        case .top:      return CGSize(width: 0, height: -8)
+        case .leading:  return CGSize(width: -8, height: 0)
+        case .trailing: return CGSize(width: 8, height: 0)
+        default:        return CGSize(width: 0, height: 8)
+        }
+    }
+
+    /// 1.16 原樣。
+    private var legacyBody: some View {
+        content()
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background(
+                BubbleShape(tail: tailPosition)
+                    .fill(Color.white)
+                    .overlay(
+                        BubbleShape(tail: tailPosition)
+                            .stroke(theme.ink, lineWidth: 3)
+                    )
+                    .background(
+                        BubbleShape(tail: tailPosition)
+                            .fill(theme.ink)
+                            .offset(x: 2, y: 3)
+                    )
+            )
+    }
+}
+
+/// 1.17 對話框的尖角：開放路徑的三角形。`fill` 會自動閉合，`stroke` 只畫
+/// 外側兩條邊——內側那條留給泡泡本體，接縫才不會出現一條線。
+private struct StyleBubbleTail: Shape {
+    var tail: Alignment = .bottom
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        switch tail {
+        case .leading:
+            p.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        case .trailing:
+            p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        case .top:
+            p.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        default:
+            p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        }
+        return p
     }
 }
 

@@ -451,8 +451,11 @@ final class SyncSafetyReviewTests: XCTestCase {
         let sheet = try source("KidHabitTracker/Views/Parent/DeleteWholeFamilySheet.swift")
         XCTAssertTrue(sheet.contains("還在用舊版的裝置可能會直接清除"))
         // 選人頁：隱藏的小孩有一句說明。
+        // 1.17 第 4 批把選人頁拆成 styledContent／legacyContent 兩個 ViewBuilder，
+        // 這段的縮排跟著變淺——斷言改成不綁縮排（要的是「有這個條件、有這句話」）。
         let picker = try source("KidHabitTracker/Views/Launch/ProfilePickerView.swift")
-        XCTAssertTrue(picker.contains("if hasHiddenChildren {\n                        Text(\"有小孩等家長在「家長管理」確認\")"))
+        XCTAssertTrue(picker.contains("if hasHiddenChildren {"))
+        XCTAssertTrue(picker.contains("Text(\"有小孩等家長在「家長管理」確認\")"))
     }
 
     func testTravelPageSaysWhenTheTravelStoreIsInMemory() throws {

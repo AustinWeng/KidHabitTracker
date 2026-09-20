@@ -384,6 +384,9 @@ struct DataSeeder {
         pei.birthDate = Calendar.current.date(byAdding: .month, value: -(4 * 12 + 6), to: Date())
         context.insert(pei)
 
+        /// 依家人順序（插入順序）的小孩，供下方輪替主題色用。
+        var demoChildren: [UserProfile] = [jie, pei]
+
         // 1.17 版面測試：-screenshotExtraChildren=N 多加 N 個小孩（超過 5 只取前 5 個），驗證「誰在使用？」
         // 3 個以上小孩時的分排（ChildCardGridLayout）。整個 seedScreenshotDemoData 已在 #if DEBUG 內。
         if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("-screenshotExtraChildren=") }),
@@ -397,7 +400,21 @@ struct DataSeeder {
                 kid.currentStars = 5 * (index + 1)
                 kid.birthDate = Calendar.current.date(byAdding: .year, value: -(3 + index), to: Date())
                 context.insert(kid)
+                demoChildren.append(kid)
             }
+        }
+
+        // 1.17 第 4 批：選人畫面與家長總覽的小孩卡各用**該小孩自己的**主題色
+        //（§3.1 ProfilePickerView／DashboardView）。demo 資料原本不寫
+        // `doodlePalette.<id>`，卡片會全部落到預設的粉紅，§5.2 矩陣的
+        //「每個小孩各自顏色」就驗不到——這裡依家人順序輪替四色。
+        // `-screenshotPalette=` 只覆寫「目前這個人」的色，不會蓋掉這些。
+        let demoPalettes = DoodlePalette.allCases
+        for (index, kid) in demoChildren.enumerated() {
+            UserDefaults.standard.set(
+                demoPalettes[index % demoPalettes.count].rawValue,
+                forKey: "doodlePalette.\(kid.id.uuidString)"
+            )
         }
 
         // Growth history for the S4 screenshots: ~9 measurements over the

@@ -703,9 +703,19 @@ struct SettingsView: View {
             // The switchers already carry their own doodle card; the
             // list-row treatment just floats them on the ruled paper.
             // (In classic mode both fall back to plain grouped rows.)
+            //
+            // 1.17（DESIGN_1.17_STYLES.md §4.4）：1.8 的 ParentStyleSwitcher（手繪／
+            // 經典兩張卡）換成三選一的 VisualStyleSwitcher——糖果貼紙／清爽繪本／
+            // 經典簡約，寫進這個家長自己的 `visualStyle.<ownerID>`。選經典簡約時
+            // ParentTabView 照舊注入 `\.parentUIStyle = .classic`，整個家長端走原生畫法。
+            VisualStyleSwitcher(
+                choices: VisualStyle.parentChoices,
+                title: "家長畫面風格",
+                caption: nil,
+                footnote: "只改變你自己的畫面；每個小孩在自己的「我的」頁各自選。"
+            )
+            .doodleListRow()
             DoodlePaletteSwitcher()
-                .doodleListRow()
-            ParentStyleSwitcher()
                 .doodleListRow()
         } header: {
             DoodleSectionHeader(text: String(localized: "外觀"))

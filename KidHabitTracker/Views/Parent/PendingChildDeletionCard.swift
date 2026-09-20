@@ -74,8 +74,7 @@ struct PendingChildDeletionCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
         .alert("刪除「\(name)」？", isPresented: $confirmDelete) {
             Button("取消", role: .cancel) {}
             Button("刪除", role: .destructive) { delete() }

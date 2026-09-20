@@ -102,6 +102,37 @@ extension View {
     }
 }
 
+extension View {
+    /// 1.16 的墨色硬陰影是「實心偏移複製」，畫在卡片外面，所以每個呼叫端都要
+    /// 在右／下補 `DoodleTokens.shadowOffset` 的 padding 讓影子不被裁掉。
+    /// 1.17 的糖果貼紙／清爽繪本改用柔影（畫在卡片底圖上、不佔版面），補位
+    /// padding 會變成右下多出 3／5pt 的空白，所以只在 classic 保留。
+    ///
+    /// 經典簡約的家長（`parentUIStyle == .classic`）照舊補位——那條路要和 1.16
+    /// 逐像素一致（§5.2）。
+    func doodleShadowOffsetPadding(large: Bool = false) -> some View {
+        modifier(DoodleShadowOffsetPadding(large: large))
+    }
+}
+
+private struct DoodleShadowOffsetPadding: ViewModifier {
+    let large: Bool
+
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+
+    func body(content: Content) -> some View {
+        if parentStyle == .classic || visualStyle == .classic {
+            let offset = large ? DoodleTokens.shadowOffsetLg : DoodleTokens.shadowOffset
+            content
+                .padding(.trailing, offset.width)
+                .padding(.bottom, offset.height)
+        } else {
+            content
+        }
+    }
+}
+
 private struct DoodleCardModifier: ViewModifier {
     var background: Color?
     var tilt: Double

@@ -7,6 +7,7 @@ struct DashboardView: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @Query private var allProfiles: [UserProfile]
     @Query private var allTaskInstances: [TaskInstance]
     @Query(sort: \RewardRedemption.requestedAt, order: .reverse)
@@ -31,8 +32,14 @@ struct DashboardView: View {
         PendingChildDeletions.parse(pendingChildDeletionsRaw)
     }
 
+    /// 1.17：依建立時間（同時間再比名字）固定順序，和選人畫面同一套規則
+    ///（`ProfilePickerView.children`，a407232）。`@Query` 本身沒有順序，以前每次
+    /// 重開總覽小孩卡的位置可能不同；第 4 批改成兩欄格狀後更明顯。
+    /// 「依家人順序、不排序不比較」——不照完成率排，也不加名次。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+        allProfiles.filter { $0.role == .child }
+            .excludingPendingDeletion(pendingChildDeletionsRaw)
+            .sorted { ($0.createdAt, $0.name) < ($1.createdAt, $1.name) }
     }
 
     /// WP2：總覽頂端的決定卡——只列 store 裡還在的小孩。
@@ -98,9 +105,7 @@ struct DashboardView: View {
                     }
 
                     // Children progress
-                    ForEach(children, id: \.id) { child in
-                        childProgressCard(child)
-                    }
+                    childrenProgressSection
 
                     // Weekly summary
                     weeklySummaryCard
@@ -129,7 +134,9 @@ struct DashboardView: View {
             .navigationBarTitleDisplayMode(.inline)
             .parentToolbarBackground()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                // 1.17（§3.1 126、132）：B／C 的返回鈕放右上白圓；經典簡約與
+                // 1.16 手繪 A 維持左上，位置一格不動。
+                ToolbarItem(placement: isStyled ? .topBarTrailing : .topBarLeading) {
                     DoodleNavCircleButton(systemName: "arrow.left", accessibility: String(localized: "離開家長模式")) {
                         appState.logout()
                     }
@@ -223,21 +230,31 @@ struct DashboardView: View {
                 icon: "icloud.slash.fill",
                 title: String(localized: "iCloud 同步未啟用"),
                 subtitle: String(localized: "資料目前僅存在本機——點我看原因"),
-                tint: theme.red
+                tint: theme.red,
+                kind: .danger,
+                action: nil
             )
         }
         .buttonStyle(.plain)
     }
 
     private var pendingBanner: some View {
+        // 1.17（§3.1 258-279）：設計稿的「待審核」橫幅有一顆深墨「去審核」膠囊。
+        // 整張卡仍然可點（1.16 行為），膠囊只是把入口講清楚，點它走同一條路。
         Button {
             appState.selectedParentTab = 1
         } label: {
             bannerContent(
                 icon: "bell.badge.fill",
-                title: String(localized: "\(pendingApprovals.count) 個任務等待審核"),
-                subtitle: String(localized: "點擊前往審核頁面"),
-                tint: theme.orange
+                title: isStyled
+                    ? String(localized: "待審核 \(pendingApprovals.count) 件")
+                    : String(localized: "\(pendingApprovals.count) 個任務等待審核"),
+                subtitle: isStyled
+                    ? String(localized: "孩子完成任務，等你確認")
+                    : String(localized: "點擊前往審核頁面"),
+                tint: theme.orange,
+                kind: .review,
+                action: String(localized: "去審核")
             )
         }
         .buttonStyle(.plain)
@@ -252,37 +269,282 @@ struct DashboardView: View {
                 icon: "gift.fill",
                 title: String(localized: "\(pendingRedemptions.count) 個獎勵兌換待處理"),
                 subtitle: String(localized: "點擊前往獎勵管理"),
-                tint: theme.primary
+                tint: theme.primary,
+                kind: .review,
+                action: nil
             )
         }
         .buttonStyle(.plain)
     }
 
+    /// 1.17 橫幅的色組：`review`＝B 黃貼紙／C 暖黃 `agreement` 色組；
+    /// `danger`＝B `#FFE0EC`／C `#FFEDF1`（語意色仍當卡片填色，和 1.16 同構）。
+    private enum BannerKind { case review, danger }
+
     /// Doodle banner card: the semantic hue (danger red / warning orange /
     /// primary) becomes the card fill, with ink text and a white icon stamp.
     /// The hue carries meaning, so classic keeps it as the card fill too
     /// (the pastels read like native tinted banners).
-    private func bannerContent(icon: String, title: String, subtitle: String, tint: Color) -> some View {
-        HStack(spacing: 12) {
-            DoodleIconBadge(systemName: icon, tint: theme.ink, fill: .white.opacity(0.75), size: 36)
+    @ViewBuilder
+    private func bannerContent(
+        icon: String,
+        title: String,
+        subtitle: String,
+        tint: Color,
+        kind: BannerKind,
+        action: String?
+    ) -> some View {
+        if isStyled {
+            styledBanner(icon: icon, title: title, subtitle: subtitle, kind: kind, action: action)
+        } else {
+            HStack(spacing: 12) {
+                DoodleIconBadge(systemName: icon, tint: theme.ink, fill: .white.opacity(0.75), size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .parentFont(.doodleHandwrite(17))
+                        .parentInk()
+                    Text(subtitle)
+                        .parentFont(.doodleBody(13))
+                        .parentInk(0.72)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .parentInk(0.7)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .doodleCardStyle(background: tint, classicBackground: tint)
+            .doodleShadowOffsetPadding()
+        }
+    }
+
+    /// B：`#FFE066` 卡＋白色 46pt 圖示圓＋深墨「去審核」膠囊（§1.1 `yellow`）；
+    /// C：`agreement` 色組（底 `#FFF7E3`／邊 `#FBE2A6`／副字 `#6B5A3A`）＋深墨鈕。
+    private func styledBanner(
+        icon: String,
+        title: String,
+        subtitle: String,
+        kind: BannerKind,
+        action: String?
+    ) -> some View {
+        let candy = visualStyle == .candy
+        let fill: Color = {
+            switch kind {
+            case .review:  return candy ? tokens.yellow : Color(hex: "FFF7E3")
+            case .danger:  return tokens.dangerFill
+            }
+        }()
+        let border: Color? = candy ? nil : (kind == .review ? Color(hex: "FBE2A6") : tokens.dangerBorder)
+        let subtitleColor: Color = {
+            if candy {
+                // 糖果色底不可用 inkSoft（§5.2）：黃底改 inkOnYellow，粉底用 ink。
+                return kind == .review ? Color(hex: "3A3F55") : tokens.dangerText
+            }
+            return kind == .review ? Color(hex: "6B5A3A") : tokens.dangerText
+        }()
+
+        return HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: candy ? 20 : 19, weight: .bold))
+                .foregroundStyle(kind == .danger ? tokens.dangerText : tokens.ink)
+                .frame(width: candy ? 46 : 44, height: candy ? 46 : 44)
+                .background(Circle().fill(tokens.surface))
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .parentFont(.doodleHandwrite(17))
-                    .parentInk()
+                    .font(.styleTitle(candy ? 17 : 16))
+                    .foregroundStyle(kind == .danger ? tokens.dangerText : tokens.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(subtitle)
-                    .parentFont(.doodleBody(13))
-                    .parentInk(0.72)
+                    .font(.styleCaption(candy ? 13 : 12.5))
+                    .foregroundStyle(subtitleColor)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.bold))
-                .parentInk(0.7)
+            Spacer(minLength: 8)
+
+            if let action {
+                HStack(spacing: 4) {
+                    Text(action)
+                        .font(.styleTitle(15))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .black))
+                }
+                .foregroundStyle(tokens.inkButtonText)
+                .padding(.leading, 14)
+                .padding(.trailing, 12)
+                .frame(height: candy ? 48 : 44)
+                .background(
+                    Capsule()
+                        .fill(tokens.inkButtonFill)
+                        .shadow(
+                            color: tokens.inkButtonFill.opacity(candy ? 0.25 : 0.18),
+                            radius: 6, x: 0, y: 4
+                        )
+                )
+                .overlay(
+                    Capsule().strokeBorder(candy ? Color.white : Color.clear, lineWidth: 3)
+                )
+                .fixedSize()
+            } else {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .black))
+                    .foregroundStyle(kind == .danger ? tokens.dangerText : tokens.inkSoft)
+            }
         }
-        .padding(14)
+        .padding(.leading, candy ? 10 : 14)
+        .padding(.trailing, action == nil ? 14 : (candy ? 10 : 12))
+        .padding(.vertical, candy ? 10 : 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .doodleCardStyle(background: tint, classicBackground: tint)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleCardStyle(background: fill, cornerRadius: candy ? 24 : 22, border: border)
+    }
+
+    // MARK: - 今天的進度（每個小孩一張，用他自己的主題色）
+
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
+    @ViewBuilder
+    private var childrenProgressSection: some View {
+        if isStyled {
+            VStack(spacing: 12) {
+                HStack(alignment: .bottom, spacing: 10) {
+                    Text("今天的進度")
+                        .font(.styleHeadline(visualStyle == .candy ? 21 : 20))
+                        .foregroundStyle(tokens.ink)
+                        // C 的家長端 h2 波浪用墨色（§2.5），不用主題 vivid。
+                        .scribbleUnderline(visualStyle == .storybook ? tokens.ink.opacity(0.8) : nil)
+                    Spacer(minLength: 8)
+                    Text("每個孩子各自的一天")
+                        .font(.styleCaption(13))
+                        .foregroundStyle(tokens.inkSoft)
+                }
+                // 依家人順序（@Query 的既有順序），不排序、不比較
+                //（「點點任務不做排行榜」原則）。
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 12),
+                        GridItem(.flexible(), spacing: 12),
+                    ],
+                    spacing: 12
+                ) {
+                    ForEach(children, id: \.id) { child in
+                        styledChildProgressCard(child)
+                    }
+                }
+            }
+        } else {
+            ForEach(children, id: \.id) { child in
+                childProgressCard(child)
+            }
+        }
+    }
+
+    /// 設計稿 B-parent／C-parent 的今日進度卡：頭像＋名字一列，64pt 進度環＋
+    /// 「完成 N 個」「還有 N 個」一列。整張卡用**該小孩自己的**主題色。
+    private func styledChildProgressCard(_ child: UserProfile) -> some View {
+        let t = StyleTokens.resolve(
+            style: visualStyle,
+            palette: ThemeManager.storedPalette(forOwnerID: child.id.uuidString)
+        )
+        let candy = visualStyle == .candy
+        let tasks = TaskSchedulerService.todaysTasks(for: child)
+        let completed = tasks.filter { $0.status == .approved }.count
+        let submitted = tasks.filter { $0.status == .submitted }.count
+        let total = tasks.count
+        let remaining = max(0, total - completed)
+        let progress = total > 0 ? Double(completed) / Double(total) : 0
+
+        return VStack(alignment: .leading, spacing: candy ? 8 : 10) {
+            HStack(spacing: 8) {
+                AvatarView(
+                    name: child.name, iconName: child.avatarName,
+                    size: candy ? 38 : 36, showLabel: false, imageData: child.avatarImageData
+                )
+                Text(child.name)
+                    .font(.styleTitle(candy ? 18 : 17))
+                    .foregroundStyle(t.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: candy ? 8 : 10) {
+                // 64pt 進度環（§2.4「家長卡 64」）。中央寫「完成數/總數」而不是
+                // 百分比（設計稿 2/6），所以不共用 DoodleProgressRing。
+                childRing(
+                    progress: progress,
+                    label: "\(completed)/\(total)",
+                    tokens: t,
+                    candy: candy
+                )
+
+                VStack(alignment: .leading, spacing: candy ? 4 : 2) {
+                    if candy {
+                        Text("完成 \(completed) 個")
+                            .font(.styleTitle(13))
+                            .foregroundStyle(t.ink)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(t.surface))
+                    } else {
+                        Text("完成 \(completed) 個")
+                            .font(.styleTitle(14))
+                            .foregroundStyle(t.text)
+                    }
+                    Text("還有 \(remaining) 個")
+                        .font(.styleCaption(candy ? 13 : 12.5))
+                        .foregroundStyle(candy ? t.ink : t.inkSoft)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, candy ? 10 : 12)
+        .padding(.top, candy ? 10 : 12)
+        .padding(.bottom, candy ? 12 : 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(
+            background: candy ? t.candy : t.surface,
+            cornerRadius: candy ? 26 : 24,
+            shadowLarge: true
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("\(child.name)，共 \(total) 個任務，已通過 \(completed) 個，待審核 \(submitted) 個"))
+    }
+
+    /// B：白圓盤＋`ringTrack` 軌道＋`ringStrong` 環（線寬 7）；
+    /// C：無圓盤，`track` 軌道＋`vivid` 環（線寬 8.8 ＝ 64 × 0.1375）。
+    private func childRing(
+        progress: Double,
+        label: String,
+        tokens t: StyleTokens,
+        candy: Bool
+    ) -> some View {
+        let lineWidth: CGFloat = candy ? 7 : 8.8
+        return ZStack {
+            if candy {
+                Circle().fill(t.surface)
+            }
+            Circle()
+                .stroke(
+                    candy ? t.ringTrack : t.track,
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+                .padding(lineWidth / 2)
+            Circle()
+                .trim(from: 0, to: max(0, min(1, progress)))
+                .stroke(
+                    candy ? t.ringStrong : t.vivid,
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+                .padding(lineWidth / 2)
+                .rotationEffect(.degrees(-90))
+            Text(label)
+                .font(.styleNumber(17))
+                .foregroundStyle(t.ink)
+        }
+        .frame(width: 64, height: 64)
     }
 
     private func childProgressCard(_ child: UserProfile) -> some View {
@@ -355,8 +617,7 @@ struct DashboardView: View {
         .padding(16)
         .frame(maxWidth: .infinity)
         .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     /// S3.4.1: per-child latest measurement + height percentile chip; each
@@ -371,12 +632,16 @@ struct DashboardView: View {
                         .foregroundStyle(theme.primaryText)
                 } else {
                     StarShape()
-                        .fill(theme.starIcon)
+                        .fill(isStyled ? tokens.starFill : theme.starIcon)
                         .overlay(
-                            StarShape().stroke(theme.ink, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                            StarShape().stroke(
+                                isStyled ? tokens.starStroke : theme.ink,
+                                style: StrokeStyle(lineWidth: 2, lineJoin: .round)
+                            )
                         )
                         .frame(width: 26, height: 26)
-                        .rotationEffect(.degrees(-8))
+                        // 1.17（§3.1 354-390）：B／C 不旋轉。
+                        .rotationEffect(.degrees(isStyled ? 0 : -8))
                 }
                 Text("成長紀錄")
                     .parentFont(.doodleTitle(18))
@@ -398,9 +663,28 @@ struct DashboardView: View {
             }
         }
         .padding()
-        .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleCardStyle(
+            background: isStyled ? growthEntryFill : theme.cream,
+            border: isStyled ? growthEntryBorder : nil
+        )
+        .doodleShadowOffsetPadding()
+    }
+
+    // 1.17（§3.1 314）：旅行與成長兩個入口用固定的裝飾色，不跟家長的主題色走
+    //（和獎勵卡的 rewardAccent 同一個做法，兩張卡並排才分得出來）。
+    /// 成長紀錄：B 橘 `#FFC98A`；C 紫 `#F1EAFF`＋`#DCCCFF`。
+    private var growthEntryFill: Color {
+        visualStyle == .candy ? tokens.orange : Color(hex: "F1EAFF")
+    }
+    private var growthEntryBorder: Color? {
+        visualStyle == .candy ? nil : Color(hex: "DCCCFF")
+    }
+    /// 旅行回憶：B 紫 `#C9B6FF`；C 綠 `#E2F7F1`＋`#BDEBDD`。
+    private var travelEntryFill: Color {
+        visualStyle == .candy ? Color(hex: "C9B6FF") : Color(hex: "E2F7F1")
+    }
+    private var travelEntryBorder: Color? {
+        visualStyle == .candy ? nil : Color(hex: "BDEBDD")
     }
 
     /// 1.15 旅行回憶 entry card (Dashboard artboard): title row with a map
@@ -416,8 +700,13 @@ struct DashboardView: View {
                         .font(.headline)
                         .foregroundStyle(theme.primaryText)
                 } else {
-                    DoodleIconBadge(systemName: "map.fill", tint: theme.ink, fill: theme.creamDeep)
-                        .rotationEffect(.degrees(-6))
+                    DoodleIconBadge(
+                        systemName: "map.fill",
+                        tint: theme.ink,
+                        fill: isStyled ? tokens.surface : theme.creamDeep
+                    )
+                    // 1.17：B／C 不旋轉（§2.3）。
+                    .rotationEffect(.degrees(isStyled ? 0 : -6))
                 }
                 Text("旅行回憶")
                     .parentFont(.doodleTitle(18))
@@ -436,15 +725,22 @@ struct DashboardView: View {
             .accessibilityHint("打開旅行回憶")
         }
         .padding()
-        .doodleCardStyle(background: theme.paper)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleCardStyle(
+            background: isStyled ? travelEntryFill : theme.paper,
+            border: isStyled ? travelEntryBorder : nil
+        )
+        .doodleShadowOffsetPadding()
     }
 
     @ViewBuilder
     private var growthRowDivider: some View {
         if parentStyle == .classic {
             Divider()
+        } else if isStyled {
+            // 1.17（§3.1 434-441）：墨色虛線改 1pt 實線（B #D6E6F5、C #ECE6DC）。
+            Rectangle()
+                .fill(tokens.divider)
+                .frame(height: 1)
         } else {
             GrowthDashDividerLine()
                 .stroke(theme.ink.opacity(0.22), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
@@ -464,7 +760,8 @@ struct DashboardView: View {
                 } else {
                     Text("🤝")
                         .font(.system(size: 22))
-                        .rotationEffect(.degrees(-6))
+                        // 1.17：B／C 不旋轉（§3.1 446-478）。
+                        .rotationEffect(.degrees(isStyled ? 0 : -6))
                 }
                 Text("約定")
                     .parentFont(.doodleTitle(18))
@@ -487,8 +784,7 @@ struct DashboardView: View {
         }
         .padding()
         .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     private var monthlyHistoryCard: some View {
@@ -513,8 +809,7 @@ struct DashboardView: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .doodleCardStyle(background: theme.paper)
-            .padding(.trailing, DoodleTokens.shadowOffset.width)
-            .padding(.bottom, DoodleTokens.shadowOffset.height)
+            .doodleShadowOffsetPadding()
         }
         .buttonStyle(.plain)
     }
@@ -552,8 +847,7 @@ struct DashboardView: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .doodleCardStyle(background: theme.paper)
-            .padding(.trailing, DoodleTokens.shadowOffset.width)
-            .padding(.bottom, DoodleTokens.shadowOffset.height)
+            .doodleShadowOffsetPadding()
         }
         .buttonStyle(.plain)
     }
@@ -595,8 +889,7 @@ struct DashboardView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     // 1.13 (#3)：與 WeeklySummaryView 共用同一個計算函式與時間窗（今天 00:00

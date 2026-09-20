@@ -26712,6 +26712,306 @@
           }
         }
       }
+    },
+    "嗨！我是星寶": {
+      "comment": "1.17 選人頁星寶對話框（B-picker／C-picker，1.16 是「嗨！我是」＋「星寶」兩段）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hi! I'm Twinkle"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "こんにちは！ほしまるだよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "嗨！我是星寶"
+          }
+        }
+      }
+    },
+    "%@，%@，%lld 顆星": {
+      "comment": "1.17 選人頁小孩卡的 VoiceOver 標籤；1=名字、2=年齡、3=目前星星數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@, %2$@, %3$lld stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@、%2$@、ほし %3$lld こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@，%@，%lld 顆星"
+          }
+        }
+      }
+    },
+    "今天的進度": {
+      "comment": "1.17 家長總覽「今天的進度」區塊標題（B-parent／C-parent）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today's Progress"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日の進みぐあい"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天的進度"
+          }
+        }
+      }
+    },
+    "每個孩子各自的一天": {
+      "comment": "1.17 家長總覽「今天的進度」右側說明——不排序、不比較",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each child's own day"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お子さんそれぞれの一日"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每個孩子各自的一天"
+          }
+        }
+      }
+    },
+    "待審核 %lld 件": {
+      "comment": "1.17 家長總覽待審核橫幅標題；%lld=待審核任務數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld task to review"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld tasks to review"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認待ち %lld 件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待審核 %lld 件"
+          }
+        }
+      }
+    },
+    "孩子完成任務，等你確認": {
+      "comment": "1.17 家長總覽待審核橫幅副文",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your child finished some tasks — they need your OK"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お子さんがタスクを終えました。確認してください"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "孩子完成任務，等你確認"
+          }
+        }
+      }
+    },
+    "去審核": {
+      "comment": "1.17 家長總覽待審核橫幅上的深墨膠囊按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認する"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去審核"
+          }
+        }
+      }
+    },
+    "完成 %lld 個": {
+      "comment": "1.17 家長總覽今日進度卡：已通過的任務數；%1$lld=已通過數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 件 完了"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成 %lld 個"
+          }
+        }
+      }
+    },
+    "還有 %lld 個": {
+      "comment": "1.17 家長總覽今日進度卡：今天還沒完成的任務數；%1$lld=剩餘數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld to go"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "のこり %1$lld 件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還有 %lld 個"
+          }
+        }
+      }
+    },
+    "%@，共 %lld 個任務，已通過 %lld 個，待審核 %lld 個": {
+      "comment": "1.17 家長總覽今日進度卡的 VoiceOver 標籤；1=名字、2=總數、3=已通過、4=待審核",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: %2$lld tasks, %3$lld approved, %4$lld waiting for review"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@：タスク %2$lld 件、承認済み %3$lld 件、承認待ち %4$lld 件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@，共 %lld 個任務，已通過 %lld 個，待審核 %lld 個"
+          }
+        }
+      }
+    },
+    "家長畫面風格": {
+      "comment": "1.17 設定→外觀的三選一風格切換卡標題（取代 1.8 的「家長介面風格」）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parent Look & Feel"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保護者画面のスタイル"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家長畫面風格"
+          }
+        }
+      }
+    },
+    "只改變你自己的畫面；每個小孩在自己的「我的」頁各自選。": {
+      "comment": "1.17 設定→外觀風格切換卡下方說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only changes your own screen. Each child picks their own look on their “Me” page."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変わるのはあなたの画面だけです。お子さんはそれぞれ「わたし」ページで選べます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只改變你自己的畫面；每個小孩在自己的「我的」頁各自選。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

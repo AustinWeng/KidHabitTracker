@@ -14,12 +14,27 @@ struct ParentTabView: View {
     /// celebrations keep the environment default (.doodle) untouched.
     @Environment(\.visualStyle) private var visualStyle
     @Query private var families: [Family]
+    /// 1.17（設計稿 B-parent／C-parent）：分頁列「審核」上的未讀數字徽章。
+    /// 口徑和總覽的待審核橫幅一致（另一台裝置刪除、等這台決定的小孩不算）。
+    @Query private var allTaskInstances: [TaskInstance]
+    @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
     /// B5: backstop for the post-join forced PIN setup (see
     /// `checkForcedPINSetupAfterJoin`).
     @State private var showForcedPINSetup = false
 
     private var parentUIStyle: ParentUIStyle {
         visualStyle.parentUIStyle
+    }
+
+    /// 徽章數字。經典簡約回 0（`.badge(0)` 不畫徽章）——那條路要和 1.16
+    /// 逐像素一致（§5.2），1.16 的分頁列沒有徽章。
+    private var pendingApprovalBadge: Int {
+        guard parentUIStyle != .classic else { return 0 }
+        let hidden = PendingChildDeletions.parse(pendingChildDeletionsRaw)
+        return allTaskInstances.filter { instance in
+            instance.status == .submitted
+                && !(instance.owningChild.map { hidden.contains($0.id) } ?? false)
+        }.count
     }
 
     var body: some View {
@@ -46,6 +61,7 @@ struct ParentTabView: View {
                 .tabItem {
                     Label("審核", systemImage: "checkmark.circle.fill")
                 }
+                .badge(pendingApprovalBadge)
                 .tag(1)
 
             TaskManagementView()

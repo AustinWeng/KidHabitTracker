@@ -72,6 +72,13 @@ enum DoodleTabBarStyler {
         item.selected.iconColor = UIColor(ActiveDoodleTheme.current.ink)
         item.normal.titleTextAttributes = [.foregroundColor: UIColor(ActiveDoodleTheme.current.inkSoft)]
         item.selected.titleTextAttributes = [.foregroundColor: UIColor(ActiveDoodleTheme.current.ink)]
+        // 1.17：未讀數字徽章用風格自己的危險色（B #C4245B、C #C92F55，白字）。
+        // 手繪 A 的 `dangerBadge` 是粉彩，白字對比不夠——維持系統紅。
+        if ActiveDoodleTheme.style != .classic {
+            let badge = UIColor(ActiveDoodleTheme.tokens.dangerBadge)
+            item.normal.badgeBackgroundColor = badge
+            item.selected.badgeBackgroundColor = badge
+        }
         appearance.stackedLayoutAppearance = item
         appearance.inlineLayoutAppearance = item
         appearance.compactInlineLayoutAppearance = item
