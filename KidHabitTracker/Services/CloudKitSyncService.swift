@@ -653,6 +653,12 @@ final class CloudKitSyncService {
         )
 
         let now = Date()
+        // ⑥a 星星重算（§3.1 步驟 6a、§4.3 第二段、§4.8）。在 ⑥c 匯出之前做，
+        // 送出去的快照才帶著重算後的值。
+        recalculateLocalStars(family: family, profiles: profiles, context: context,
+                              code: code, record: record, epoch: epoch, events: events,
+                              extras: gate.extras, discarded: discarded, now: now)
+
         // ⑥c 三件事，順序固定：剝旅行四欄 → 濾捨棄清單 → 夾時間戳。
         // `hiddenChildIds` 同時擋掉 PendingChildDeletions 與 §6.3 只在這台的小孩（整棵子樹）。
         let hidden = PendingChildDeletions.ids().union(discarded.profileIds)
@@ -711,6 +717,104 @@ final class CloudKitSyncService {
         memberUploadState = saved == nil ? .upToDate(at: now) : .submittedWaitingForMerge(at: now)
         // ⑧ F12：成員路線的每一條出口都是 false。
         return false
+    }
+
+    /// §3.1 步驟 6a（SYNC_PR5_DESIGN.md:327）：把本機 store 的星星重算成
+    /// 「canonical ＋ 這台還沒被套用的事件」，值不同才寫回；§4.8 判定為「無法解釋」的
+    /// 小孩跳過不覆蓋，只記下差異與發現時間（確認卡在第 7 個 PR）。
+    ///
+    /// **沒有這一段，PR6a 上線後必然出現幽靈星星**：建立者把成員的事件判成「等家長確認後
+    /// 略過」（`extDecidedStarEvents`）時 canonical 的星星不動，成員本機卻已經加過、
+    /// starsUpdatedAt 又比較新，`SnapshotMergeService.swift:678-680` 的最後寫入者勝
+    /// 讓本機值一直贏，那幾顆星永遠退不回去。
+    ///
+    /// 純函式的部分全在 `StarEventLedger`；這裡只負責取值、寫回與持久化 §4.8 的旗標。
+    /// 開關關閉時這個函式沒有呼叫點（`performMemberSync` 只在成員路線跑）。
+    @discardableResult
+    private func recalculateLocalStars(family: Family, profiles: [UserProfile], context: ModelContext,
+                                       code: String, record: FamilyRecordDTO, epoch: String,
+                                       events: [StarEvent], extras: FamilyRecordExtras,
+                                       discarded: DiscardList, now: Date) -> Bool {
+        // 基準 B 只能是「伺服器記錄解碼出來、還沒合併」的值（型別層面由 `ServerBaseline`
+        // 保證）。解不開就這一輪不動星星——沒有基準就沒有正確答案。
+        guard let baseline = ServerBaseline(serverRecord: record) else { return false }
+
+        let hidden = PendingChildDeletions.ids()
+        let children = (family.profiles ?? profiles).filter { $0.role == .child }
+        // `knownChildIds` 含 PendingChildDeletions（設計 §3.2 ⑥a）：那些小孩的事件要
+        // 保留、不套用（§4.4 I5），而不是被當成「小孩不在這台」丟掉。
+        let known = Set(children.map(\.id)).union(hidden)
+        // 成員端沒有「建立者第一次看到這筆事件」的伺服器時間，用事件自己的記錄時間當年齡
+        // 估計，並夾到 now（快錶把 `at` 推到未來時才不會永遠不過期）。建立者套用時會用
+        // 真正的伺服器時間重新計齡（§4.5）。
+        let candidates = events.map { DatedStarEvent(event: $0, serverSeenAt: min($0.at, now)) }
+        // `events` 已經扣掉 A 與已決定（`MemberRecordPlanner.mergeEvents`）；`applied`
+        // 與 `decided` 仍然照傳，讓 ledger 自己再擋一次。
+        let expected = StarEventLedger.displayValues(
+            StarApplyInput(base: baseline, candidates: candidates,
+                           applied: extras.applied, decided: extras.decided,
+                           register: extras.dailyBonus, epoch: epoch,
+                           now: now, knownChildIds: known, clockPolicy: .keepCanonical)
+        )
+
+        var diffs = UnexplainedStarStore.load(code: code)
+        var compared: Set<UUID> = []
+        var changed = false
+        for child in children {
+            // canonical 沒有的小孩一律不碰：§6.3「只在這台」的小孩與等家長決定刪除的
+            // 小孩都沒有基準，拿 0 當基準等於把他的星星清成 0。
+            guard let canonicalValue = baseline.values[child.id],
+                  !hidden.contains(child.id),
+                  !discarded.profileIds.contains(child.id) else { continue }
+            compared.insert(child.id)
+            let localValue = StarsValue(currentStars: child.currentStars,
+                                        totalStarsEarned: child.totalStarsEarned,
+                                        starsUpdatedAt: child.starsUpdatedAt)
+            let expectedValue = expected[child.id] ?? canonicalValue
+
+            // §4.8：本機時鐘比 canonical 新、而且值對不起來 → 很可能是同一個 Apple ID
+            // 上的另一台（1.16 或還沒發布的 1.17）改的。這一輪不覆蓋。
+            if StarEventLedger.isUnexplained(local: localValue, canonical: canonicalValue,
+                                             expected: expectedValue) {
+                if var diff = diffs[child.id] {
+                    diff.successfulReadsSince += 1
+                    diff.localValue = localValue
+                    diff.canonicalPlusPending = expectedValue
+                    diffs[child.id] = diff
+                } else {
+                    diffs[child.id] = UnexplainedStarDiff(childId: child.id, firstSeenAt: now,
+                                                          localValue: localValue,
+                                                          canonicalPlusPending: expectedValue)
+                }
+                continue
+            }
+
+            // 差異消失（或本來就沒有差異）：清掉旗標。清除條件是「差異消失」，不是
+            // 「沒有待套用的事件」（§4.8 明寫不採用後者）。
+            diffs[child.id] = nil
+            guard localValue.currentStars != expectedValue.currentStars
+                    || localValue.totalStarsEarned != expectedValue.totalStarsEarned else { continue }
+            child.currentStars = expectedValue.currentStars
+            child.totalStarsEarned = expectedValue.totalStarsEarned
+            // 寫回的星星時鐘照 canonical（§4.3）：憑空製造比 canonical 新的時鐘，
+            // 下一輪就會把自己判成 §4.8 的無法解釋差異。
+            child.starsUpdatedAt = expectedValue.starsUpdatedAt
+            changed = true
+        }
+        // 已經不在比對範圍的小孩（刪掉了、或變成只在這台）不留殘留旗標。
+        UnexplainedStarStore.save(diffs.filter { compared.contains($0.key) }, code: code)
+
+        guard changed else { return false }
+        do {
+            try context.save()
+        } catch {
+            // 和 `SnapshotMergeService.apply` 同一種處理：存檔失敗就把這一輪的星星改動
+            // 全部退回，不要讓半套的值留在 context 裡被畫面與下一輪匯出看見。
+            context.rollback()
+            print("[FamilySync] star recalc save failed")
+            return false
+        }
+        return true
     }
 
     /// §3.1 步驟 4／§3.5／§3.6：把自己的成員記錄收掉。

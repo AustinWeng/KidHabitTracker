@@ -629,7 +629,9 @@ struct SnapshotMergeService {
     /// `hasLocalOnlyContent` 永遠是 false：語意是「本機向 canonical 投降」，沒有任何
     /// 東西需要推上去；回 true 會讓呼叫端把剛剛捨棄的修改又送回雲端。
     ///
-    /// 配對一律靠 id。沒有 id 的本機實體（v3 以前的快照）配不到 canonical，就不會進
+    /// 配對靠 id，**任務實例多一條**：照 §6.1「實例以 (assignmentId, 日期) 對應，
+    /// 不只看 id」，配對走 `CanonicalInstanceIndex`（和 `LegacyChangeScanner` 共用
+    /// 同一份實作）。沒有 id 的本機實體（v3 以前的快照）配不到 canonical，就不會進
     /// 任何刪除集合，`apply` 也不會碰它——寧可留著，也不要誤刪。
     private static func canonicalWinsMerge(
         local: FamilySnapshotData,
@@ -681,14 +683,27 @@ struct SnapshotMergeService {
         }
 
         // -- 任務實例：canonical ∪ 只有這台有的（規則 1、2） ----------------------
-        // 只有這台有的留在本機、由呼叫端放進捨棄清單擋住上傳；兩邊都有的整筆取
-        // canonical，狀態因此退回。
+        // 配對規則和 §6.1 的掃描器同一份（`CanonicalInstanceIndex`）：先比 id，
+        // 再比 (assignmentId, 日期)。排程器每台各自用新 UUID 產生當天的實例
+        // （TaskSchedulerService.swift:13-70），所以「兩邊 id 不同、slot 相同」
+        // 才是單向期間的預設情況；只比 id 的話，§6.2 畫面答應家長「這些修改會從
+        // 這台移除」在最常見的情境不會兌現，這一版還會在下一輪被上傳回雲端。
+        //
+        // 只有這台有的（連 slot 都配不到）留在本機、由呼叫端放進捨棄清單擋住上傳；
+        // 配得到的整組狀態欄位退回 canonical，**但保留本機那一列的 id**——`apply`
+        // 的實例段是 upsert-only 且以 id 尋址，換成 canonical 的 id 就變成新插一列，
+        // 本機那一列會原封不動地留著它被捨棄的狀態（規則 1：實例永不刪）。
         let canonicalInstances = canonical.instances ?? []
+        let canonicalIndex = CanonicalInstanceIndex(canonicalInstances)
         let canonicalInstanceIds = Set(canonicalInstances.map(\.id))
         var mergedInstances = canonicalInstances
-        mergedInstances.append(
-            contentsOf: (local.instances ?? []).filter { !canonicalInstanceIds.contains($0.id) }
-        )
+        for snap in (local.instances ?? []) where !canonicalInstanceIds.contains(snap.id) {
+            guard let counterpart = canonicalIndex.counterpart(of: snap) else {
+                mergedInstances.append(snap)
+                continue
+            }
+            mergedInstances.append(rollingBack(snap, to: counterpart))
+        }
 
         // -- 兌換：canonical；本機多的硬刪（§6.2）。只存在這台的小孩的兌換不刪，
         //    否則等於把他的歷史挖空（§6.3 的「原樣保留」）。
@@ -764,6 +779,61 @@ struct SnapshotMergeService {
             deleteGrowthRecordIds: deleteGrowthRecordIds,
             deletePenaltyIds: deletePenaltyIds,
             deleteRedemptionIds: deleteRedemptionIds
+        )
+    }
+
+    // MARK: 任務實例的 (assignmentId, 日期) 配對（1.17 §6.1）
+
+    /// 「同一天、同一個指派」＝同一筆實例。`TaskSchedulerService` 每台各自以新 UUID
+    /// 產生當天的實例，所以這是單向期間的預設情況，只比 id 會配不到。
+    struct InstanceSlot: Hashable, Sendable {
+        var assignmentId: UUID
+        /// `StarEventLedger.dayKey`（固定公曆、只沿用時區），和事件 src 的日期同一套。
+        var day: String
+    }
+
+    /// 補做任務（`assignmentId` 為 nil）沒有指派可以對應，只能靠 id——所以回 nil，
+    /// 呼叫端自然退回「只看 id」的比對。
+    static func instanceSlot(of snap: FamilySnapshotData.InstanceSnap) -> InstanceSlot? {
+        guard let assignmentId = snap.assignmentId else { return nil }
+        return InstanceSlot(assignmentId: assignmentId, day: StarEventLedger.dayKey(snap.date))
+    }
+
+    /// §6.1 的配對規則，**唯一的一份實作**：`LegacyChangeScanner`（畫面上答應家長
+    /// 什麼會被移除）與 `canonicalWinsMerge`（真的動資料的那一段）共用它。
+    /// 兩邊各寫一份的話，只要有一邊多／少一個條件，畫面上的承諾就會和實際結果分家。
+    struct CanonicalInstanceIndex: Sendable {
+
+        private var byId: [UUID: FamilySnapshotData.InstanceSnap] = [:]
+        private var bySlot: [InstanceSlot: FamilySnapshotData.InstanceSnap] = [:]
+
+        init(_ canonical: [FamilySnapshotData.InstanceSnap]) {
+            for snap in canonical {
+                byId[snap.id] = snap
+                if let slot = SnapshotMergeService.instanceSlot(of: snap) { bySlot[slot] = snap }
+            }
+        }
+
+        /// 先比 id，再比 slot。配不到 ＝ canonical 沒有這一天的這一筆。
+        func counterpart(of snap: FamilySnapshotData.InstanceSnap) -> FamilySnapshotData.InstanceSnap? {
+            byId[snap.id] ?? SnapshotMergeService.instanceSlot(of: snap).flatMap { bySlot[$0] }
+        }
+    }
+
+    /// 本機那一列的身分欄位（id、指派、日期、補做任務的三欄）＋ canonical 的狀態欄位。
+    /// `apply` 只會覆寫狀態欄位，身分欄位留著是為了讓它以 id 找得到本機那一列。
+    private static func rollingBack(
+        _ local: FamilySnapshotData.InstanceSnap,
+        to canonical: FamilySnapshotData.InstanceSnap
+    ) -> FamilySnapshotData.InstanceSnap {
+        FamilySnapshotData.InstanceSnap(
+            id: local.id, assignmentId: local.assignmentId, date: local.date,
+            status: canonical.status, pointsAwarded: canonical.pointsAwarded,
+            submittedAt: canonical.submittedAt, reviewedAt: canonical.reviewedAt,
+            updatedAt: canonical.updatedAt,
+            isMakeup: local.isMakeup, makeupTitle: local.makeupTitle,
+            makeupPointValue: local.makeupPointValue, childId: local.childId,
+            rejectionReason: canonical.rejectionReason
         )
     }
 

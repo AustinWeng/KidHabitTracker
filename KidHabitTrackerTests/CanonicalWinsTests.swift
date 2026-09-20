@@ -111,9 +111,10 @@ final class CanonicalWinsTests: XCTestCase {
 
     private func inst(
         _ id: UUID, assignment: UUID?, _ status: String, points: Int = 0,
-        submittedAt: Date? = nil, reviewedAt: Date? = nil, updatedAt: Date?
+        submittedAt: Date? = nil, reviewedAt: Date? = nil, updatedAt: Date?,
+        date: Date? = nil
     ) -> FamilySnapshotData.InstanceSnap {
-        .init(id: id, assignmentId: assignment, date: now.startOfDay, status: status,
+        .init(id: id, assignmentId: assignment, date: date ?? now.startOfDay, status: status,
               pointsAwarded: points, submittedAt: submittedAt, reviewedAt: reviewedAt,
               updatedAt: updatedAt)
     }
@@ -154,7 +155,9 @@ final class CanonicalWinsTests: XCTestCase {
     // MARK: - 規則 1：任務實例永不刪
 
     func testCanonicalWinsKeepsEveryLocalInstance() {
-        let aid = UUID(), shared = UUID(), localOnly = UUID(), makeupId = UUID(), kid = UUID()
+        // `localOnly` 用另一個指派：canonical 連 (assignmentId, 日期) 都配不到它，
+        // 才是真的「只有這台有」。同一個指派同一天的那種，配得到，走下一條測試。
+        let aid = UUID(), otherAid = UUID(), shared = UUID(), localOnly = UUID(), makeupId = UUID(), kid = UUID()
         let makeup = FamilySnapshotData.InstanceSnap(
             id: makeupId, assignmentId: nil, date: now.startOfDay, status: "submitted",
             pointsAwarded: 0, submittedAt: newer, reviewedAt: nil, updatedAt: newer,
@@ -165,7 +168,7 @@ final class CanonicalWinsTests: XCTestCase {
             instances: [
                 inst(shared, assignment: aid, "approved", points: 3,
                      submittedAt: older, reviewedAt: newer, updatedAt: newer),
-                inst(localOnly, assignment: aid, "submitted", submittedAt: newer, updatedAt: newer),
+                inst(localOnly, assignment: otherAid, "submitted", submittedAt: newer, updatedAt: newer),
                 makeup,
             ]
         )
@@ -205,6 +208,281 @@ final class CanonicalWinsTests: XCTestCase {
         XCTAssertEqual(merged?.pointsAwarded, 0)
         XCTAssertNil(merged?.reviewedAt, "審核時間一起退回")
         XCTAssertEqual(merged?.updatedAt, older, "時間戳也取 canonical，下一輪不會又贏回去")
+    }
+
+    /// 規則 2 的常見情境（§6.1「實例以 (assignmentId, 日期) 對應，不只看 id」）：
+    /// 排程器每台各自用新 UUID 產生當天的實例，所以「兩邊 id 不同、slot 相同」才是
+    /// 單向期間的預設情況。只比 id 的話，§6.2 畫面答應家長的「這些修改會從這台移除」
+    /// 在最常見的情境不會兌現，這一版還會在下一輪被上傳回雲端。
+    func testCanonicalWinsRollsBackTheSlotMatchedInstanceThatHasADifferentId() {
+        let aid = UUID(), localId = UUID(), canonicalId = UUID()
+        let local = makeSnap(instances: [
+            inst(localId, assignment: aid, "approved", points: 5,
+                 submittedAt: older, reviewedAt: newer, updatedAt: newer),
+        ])
+        let canonical = makeSnap(instances: [
+            inst(canonicalId, assignment: aid, "pending", points: 0, updatedAt: older),
+        ])
+
+        let res = canonicalWins(local: local, canonical: canonical)
+
+        let rolled = res.merged.instances?.first { $0.id == localId }
+        XCTAssertNotNil(rolled, "規則 1：本機那一列一定還在（`apply` 是 upsert-only，靠 id 尋址）")
+        XCTAssertEqual(rolled?.status, "pending", "同一天同一個指派＝同一筆，狀態退回 canonical")
+        XCTAssertEqual(rolled?.pointsAwarded, 0)
+        XCTAssertNil(rolled?.reviewedAt)
+        XCTAssertEqual(rolled?.updatedAt, older)
+        XCTAssertEqual(rolled?.assignmentId, aid, "身分欄位留本機的，`apply` 才找得到那一列")
+    }
+
+    /// 「畫面上答應的」和「真的動資料的」必須是同一套規則（§6.1／§6.2）：
+    /// 掃描器把它列進「這台改過」（＝畫面上寫「這些修改會從這台移除」），
+    /// canonicalWins 就一定要真的把它退回去。兩邊各寫一份配對規則的話，這一條會紅。
+    func testTheScannerPromiseAndTheMergeAgreeOnSlotMatchedInstances() {
+        let aid = UUID(), localId = UUID(), canonicalId = UUID()
+        let local = makeSnap(instances: [
+            inst(localId, assignment: aid, "approved", points: 5,
+                 submittedAt: older, reviewedAt: newer, updatedAt: newer),
+        ])
+        let canonical = makeSnap(instances: [
+            inst(canonicalId, assignment: aid, "pending", points: 0, updatedAt: older),
+        ])
+
+        let report = LegacyChangeScanner.scan(local: local, canonical: canonical,
+                                              pendingSchedulerInstanceIds: [], now: now)
+        XCTAssertEqual(report.locallyEdited.map(\.id), [localId],
+                       "掃描器：同一天同一個指派＝同一筆，歸「這台改過」")
+        XCTAssertTrue(report.localOnly.isEmpty)
+
+        let merged = canonicalWins(local: local, canonical: canonical)
+            .merged.instances?.first { $0.id == localId }
+        XCTAssertEqual(merged?.status, "pending", "合併：畫面答應會移除的那個狀態真的被退回")
+    }
+
+    /// 補做任務沒有指派可以對應（`assignmentId` 為 nil），只能靠 id——不能因為
+    /// 「slot 都算不出來」就被誤配到別人身上。
+    func testMakeupInstancesNeverPairByDayAlone() {
+        let kid = UUID(), localId = UUID(), canonicalId = UUID()
+        let makeup = { (id: UUID, status: String) in
+            FamilySnapshotData.InstanceSnap(
+                id: id, assignmentId: nil, date: self.now.startOfDay, status: status,
+                pointsAwarded: 0, submittedAt: self.newer, reviewedAt: nil, updatedAt: self.newer,
+                isMakeup: true, makeupTitle: "補救", makeupPointValue: 2, childId: kid
+            )
+        }
+        let local = makeSnap(children: [child(kid, "哥哥", updatedAt: older)],
+                             instances: [makeup(localId, "submitted")])
+        let canonical = makeSnap(children: [child(kid, "哥哥", updatedAt: older)],
+                                 instances: [makeup(canonicalId, "pending")])
+
+        let res = canonicalWins(local: local, canonical: canonical)
+
+        XCTAssertEqual(res.merged.instances?.first { $0.id == localId }?.status, "submitted",
+                       "補做任務配不到 slot，原樣保留（由呼叫端列入捨棄清單）")
+    }
+
+    /// §6.1 配對規則的**整張矩陣**，而且每一格都拿掃描器的承諾去對照合併結果。
+    ///
+    /// 既有測試只各自釘住一格：`LegacyChangeScannerTests` 的
+    /// `testAdvancedInstanceMatchesCanonicalBySlotNotOnlyById` 是「不同 id、同 slot」
+    /// 但只看掃描器，`testCanonicalWinsRollsBackTheAlreadyPairedInstance` 是「同 id」
+    /// 但只看合併——兩邊各用一份配對規則時，中間那幾格不會有任何測試紅。
+    ///
+    /// 這裡五格一次跑完，並且斷言**兩個集合相等**：
+    ///   掃描器歸「這台改過」（§6.2 畫面寫「這些修改會從這台移除」）
+    ///   ＝ 合併真的退回 canonical 的那些 id。
+    func testInstancePairingMatrixAgreesBetweenTheScannerAndTheMerge() {
+        let kid = UUID()
+        let sameIdAssignment = UUID(), slotAssignment = UUID(), otherDayAssignment = UUID()
+        let localAssignment = UUID(), canonicalAssignment = UUID()
+        let yesterday = now.startOfDay.addingTimeInterval(-86_400)
+
+        // ① 同 id、同 slot；② 不同 id、同 slot（排程器每台各自產生當天的實例）；
+        // ③ 同一個指派、不同天；④ 同一天、不同指派；⑤ 補做任務（沒有指派）、同一天。
+        let sameId = UUID()
+        let slotLocal = UUID(), slotCanonical = UUID()
+        let otherDay = UUID()
+        let otherAssignment = UUID()
+        let makeupLocal = UUID(), makeupCanonical = UUID()
+
+        func makeup(_ id: UUID, _ status: String) -> FamilySnapshotData.InstanceSnap {
+            .init(id: id, assignmentId: nil, date: now.startOfDay, status: status,
+                  pointsAwarded: 0, submittedAt: newer, reviewedAt: nil, updatedAt: newer,
+                  isMakeup: true, makeupTitle: "補救", makeupPointValue: 2, childId: kid)
+        }
+        func advanced(_ id: UUID, _ assignmentId: UUID, on date: Date? = nil)
+        -> FamilySnapshotData.InstanceSnap {
+            inst(id, assignment: assignmentId, "approved", points: 5,
+                 submittedAt: older, reviewedAt: newer, updatedAt: newer, date: date)
+        }
+
+        let local = makeSnap(children: [child(kid, "哥哥", updatedAt: older)], instances: [
+            advanced(sameId, sameIdAssignment),
+            advanced(slotLocal, slotAssignment),
+            advanced(otherDay, otherDayAssignment, on: yesterday),
+            advanced(otherAssignment, localAssignment),
+            makeup(makeupLocal, "submitted"),
+        ])
+        let canonical = makeSnap(children: [child(kid, "哥哥", updatedAt: older)], instances: [
+            inst(sameId, assignment: sameIdAssignment, "pending", updatedAt: older),
+            inst(slotCanonical, assignment: slotAssignment, "pending", updatedAt: older),
+            inst(UUID(), assignment: otherDayAssignment, "pending", updatedAt: older),
+            inst(UUID(), assignment: canonicalAssignment, "pending", updatedAt: older),
+            makeup(makeupCanonical, "pending"),
+        ])
+
+        let report = LegacyChangeScanner.scan(local: local, canonical: canonical,
+                                              pendingSchedulerInstanceIds: [], now: now)
+        let merged = canonicalWins(local: local, canonical: canonical).merged
+        let mergedById = Dictionary((merged.instances ?? []).map { ($0.id, $0) },
+                                    uniquingKeysWith: { first, _ in first })
+
+        // 規則 1：本機每一列都還在（`apply` 以 id 尋址，掉一個就等於那一列被捨棄的狀態留著）。
+        XCTAssertTrue(Set((local.instances ?? []).map(\.id)).subtracting(mergedById.keys).isEmpty,
+                      "規則 1：實例永不刪")
+
+        // 合併真的退回 canonical 的那些（狀態欄位變了）。
+        var rolledBack: Set<UUID> = []
+        for snap in local.instances ?? [] {
+            guard let after = mergedById[snap.id] else { continue }
+            if after.status != snap.status || after.pointsAwarded != snap.pointsAwarded
+                || after.reviewedAt != snap.reviewedAt || after.updatedAt != snap.updatedAt {
+                rolledBack.insert(snap.id)
+            }
+        }
+        let promisedRemoved = Set(report.locallyEdited
+            .filter { $0.kind == DiscardedEntry.Kind.instance }.map(\.id))
+        let promisedKept = Set(report.localOnly
+            .filter { $0.kind == DiscardedEntry.Kind.instance }.map(\.id))
+
+        XCTAssertEqual(rolledBack, promisedRemoved,
+                       "畫面答應會從這台移除的 ＝ 合併真的退回的，兩邊用同一份配對規則才會相等")
+        XCTAssertEqual(promisedRemoved, [sameId, slotLocal],
+                       "① 同 id 與 ② 同 slot 都算同一筆；③④⑤ 不算")
+        XCTAssertEqual(promisedKept, [otherDay, otherAssignment, makeupLocal],
+                       "③ 不同天、④ 不同指派、⑤ 補做任務：canonical 沒有這一筆")
+        XCTAssertTrue(promisedKept.intersection(rolledBack).isEmpty,
+                      "「只有這台有」的不可以被動到（它靠捨棄清單擋上傳，不是靠改狀態）")
+
+        // 每一格的結果各自講清楚，失敗時看得出是哪一格。
+        XCTAssertEqual(mergedById[sameId]?.status, "pending", "①")
+        XCTAssertEqual(mergedById[slotLocal]?.status, "pending", "②：同一天同一個指派＝同一筆")
+        XCTAssertEqual(mergedById[slotLocal]?.assignmentId, slotAssignment, "②：身分欄位留本機的")
+        XCTAssertNil(mergedById[slotLocal]?.reviewedAt, "②：狀態欄位整組退回")
+        XCTAssertEqual(mergedById[otherDay]?.status, "approved", "③：不同天不是同一筆")
+        XCTAssertEqual(mergedById[otherDay]?.pointsAwarded, 5)
+        XCTAssertEqual(mergedById[otherAssignment]?.status, "approved", "④：不同指派不是同一筆")
+        XCTAssertEqual(mergedById[makeupLocal]?.status, "submitted", "⑤：補做任務只能靠 id")
+        XCTAssertNotNil(mergedById[slotCanonical], "canonical 那一列照樣在 merged 裡")
+        XCTAssertNotNil(mergedById[makeupCanonical])
+    }
+
+    /// 同一條規則的性質測試版（§11.2 的作法，`SplitMix64` 同一支可重現亂數）：
+    /// 200 組隨機的 (canonical, 本機) 實例集合，每一組都驗三件事——
+    ///   1. 規則 1：本機每一個 id 都還在 `merged`（`apply` 以 id 尋址）；
+    ///   2. 配得到 counterpart 的：狀態欄位 ＝ canonical，身分欄位（id／指派／日期）＝ 本機；
+    ///   3. 配不到的：整列原封不動，而且掃描器一定把它歸「只有這台有」。
+    ///
+    /// 矩陣測試釘的是五個具名的格子，這一條擋的是「還有沒有第六格沒想到」。
+    func testInstancePairingPropertyHoldsAcrossRandomSnapshots() {
+        let kid = UUID()
+        let assignments = (0 ..< 3).map { _ in UUID() }
+        let days = [now.startOfDay, now.startOfDay.addingTimeInterval(-86_400)]
+        let statuses = ["pending", "submitted", "approved", "rejected"]
+        var rng = SplitMix64(seed: 0x5B_0091)
+
+        func make(id: UUID, assignment: UUID?, day: Date, status: String,
+                  points: Int) -> FamilySnapshotData.InstanceSnap {
+            .init(id: id, assignmentId: assignment, date: day, status: status,
+                  pointsAwarded: points,
+                  submittedAt: status == "pending" ? nil : older,
+                  reviewedAt: status == "approved" || status == "rejected" ? newer : nil,
+                  updatedAt: status == "pending" ? older : newer,
+                  isMakeup: assignment == nil, makeupTitle: assignment == nil ? "補救" : nil,
+                  makeupPointValue: assignment == nil ? 2 : nil,
+                  childId: assignment == nil ? kid : nil)
+        }
+
+        for round in 1 ... 200 {
+            var canonicalInstances: [FamilySnapshotData.InstanceSnap] = []
+            for _ in 0 ... rng.int(0 ... 3) {
+                let hasAssignment = rng.chance(75)
+                canonicalInstances.append(make(
+                    id: rng.uuid(),
+                    assignment: hasAssignment ? rng.pick(assignments) : nil,
+                    day: rng.pick(days), status: rng.pick(statuses), points: rng.int(0 ... 3)))
+            }
+            var localInstances: [FamilySnapshotData.InstanceSnap] = []
+            for _ in 0 ... rng.int(0 ... 3) {
+                let reuse = !canonicalInstances.isEmpty
+                let source = reuse ? rng.pick(canonicalInstances) : nil
+                let roll = rng.int(1 ... 100)
+                let id: UUID
+                let assignment: UUID?
+                let day: Date
+                if let source, roll <= 30 {                 // 同 id（同一台產生的那一列）
+                    id = source.id; assignment = source.assignmentId; day = source.date
+                } else if let source, roll <= 70 {          // 不同 id、同 slot（排程器各自產生）
+                    id = rng.uuid(); assignment = source.assignmentId; day = source.date
+                } else {                                     // 隨機（可能配得到、也可能配不到）
+                    id = rng.uuid()
+                    assignment = rng.chance(75) ? rng.pick(assignments) : nil
+                    day = rng.pick(days)
+                }
+                localInstances.append(make(id: id, assignment: assignment, day: day,
+                                           status: rng.pick(statuses), points: rng.int(0 ... 3)))
+            }
+
+            let local = makeSnap(children: [child(kid, "哥哥", updatedAt: older)],
+                                 instances: localInstances)
+            let canonical = makeSnap(children: [child(kid, "哥哥", updatedAt: older)],
+                                     instances: canonicalInstances)
+            let resolution = canonicalWins(local: local, canonical: canonical)
+            let mergedList = resolution.merged.instances ?? []
+            let mergedById = Dictionary(mergedList.map { ($0.id, $0) },
+                                        uniquingKeysWith: { first, _ in first })
+            let report = LegacyChangeScanner.scan(local: local, canonical: canonical,
+                                                  pendingSchedulerInstanceIds: [], now: now)
+            let localOnlyIds = Set(report.localOnly
+                .filter { $0.kind == DiscardedEntry.Kind.instance }.map(\.id))
+            let index = SnapshotMergeService.CanonicalInstanceIndex(canonicalInstances)
+
+            let where_ = "第 \(round) 組"
+            XCTAssertEqual(mergedList.count, mergedById.count, "\(where_)：merged 不該出現重複 id")
+            XCTAssertTrue(resolution.deleteProfileIds.isEmpty, "\(where_)：F16")
+            XCTAssertFalse(resolution.hasLocalOnlyContent, "\(where_)：本機投降，沒有東西要推上去")
+
+            for snap in localInstances {
+                guard let after = mergedById[snap.id] else {
+                    XCTFail("\(where_)：規則 1 破了，本機那一列不見了")
+                    continue
+                }
+                let advanced = !(snap.status == "pending" && snap.submittedAt == nil
+                                 && snap.reviewedAt == nil && snap.pointsAwarded == 0)
+                guard let counterpart = index.counterpart(of: snap) else {
+                    XCTAssertEqual(after.status, snap.status, "\(where_)：配不到就原樣保留")
+                    XCTAssertEqual(after.pointsAwarded, snap.pointsAwarded, "\(where_)")
+                    XCTAssertEqual(after.reviewedAt, snap.reviewedAt, "\(where_)")
+                    XCTAssertEqual(after.updatedAt, snap.updatedAt, "\(where_)")
+                    if advanced {
+                        XCTAssertTrue(localOnlyIds.contains(snap.id),
+                                      "\(where_)：合併說「只有這台有」，掃描器也必須這樣告訴家長")
+                    }
+                    continue
+                }
+                XCTAssertEqual(after.status, counterpart.status, "\(where_)：狀態退回 canonical")
+                XCTAssertEqual(after.pointsAwarded, counterpart.pointsAwarded, "\(where_)")
+                XCTAssertEqual(after.reviewedAt, counterpart.reviewedAt, "\(where_)")
+                XCTAssertEqual(after.updatedAt, counterpart.updatedAt, "\(where_)")
+                XCTAssertFalse(localOnlyIds.contains(snap.id),
+                               "\(where_)：配得到就不是「只有這台有」")
+                if counterpart.id != snap.id {
+                    XCTAssertEqual(after.id, snap.id, "\(where_)：身分欄位留本機的，apply 才找得到那一列")
+                    XCTAssertEqual(after.assignmentId, snap.assignmentId, "\(where_)")
+                    XCTAssertEqual(after.date, snap.date, "\(where_)")
+                }
+            }
+        }
     }
 
     // MARK: - 規則 3：標記只取 canonical 的那一份

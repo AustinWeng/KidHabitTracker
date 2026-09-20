@@ -74,6 +74,48 @@ struct MemberSyncState: Codable, Sendable, Equatable {
     }
 }
 
+/// §2.6 的 `UnexplainedStars.<code>`（UserDefaults）：§4.8「無法解釋的本機星星差異」。
+///
+/// 純粹是 `[小孩 id: UnexplainedStarDiff]` 的持久化，判定本身在 `StarEventLedger`
+/// （`isUnexplained`／`needsConfirmation`），生產端在 `CloudKitSyncService` 的 ⑥a 重算，
+/// 消費端（確認卡）在第 7 個 PR。
+///
+/// **開關關閉時從來沒有人寫過這個 key**：唯一的寫入點在成員／建立者路線的重算，
+/// 而那一段在 `.legacy` 路線連呼叫都不會發生。
+enum UnexplainedStarStore {
+
+    static func key(code: String) -> String { "UnexplainedStars.\(code)" }
+
+    static func load(code: String, in defaults: UserDefaults = .standard) -> [UUID: UnexplainedStarDiff] {
+        guard !code.isEmpty, let data = defaults.data(forKey: key(code: code)),
+              let decoded = try? JSONDecoder.snapshotDecoder.decode([String: UnexplainedStarDiff].self,
+                                                                    from: data)
+        else { return [:] }
+        var result: [UUID: UnexplainedStarDiff] = [:]
+        for (raw, diff) in decoded {
+            guard let id = UUID(uuidString: raw) else { continue }
+            result[id] = diff
+        }
+        return result
+    }
+
+    /// 空字典就把 key 移掉，不留一筆空紀錄。
+    static func save(_ diffs: [UUID: UnexplainedStarDiff], code: String,
+                     in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        guard !diffs.isEmpty else { return clear(code: code, in: defaults) }
+        var encodable: [String: UnexplainedStarDiff] = [:]
+        for (id, diff) in diffs { encodable[id.uuidString] = diff }
+        guard let data = try? JSONEncoder.snapshotEncoder.encode(encodable) else { return }
+        defaults.set(data, forKey: key(code: code))
+    }
+
+    static func clear(code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        defaults.removeObject(forKey: key(code: code))
+    }
+}
+
 @MainActor
 @Observable
 final class StarEventRecorder {

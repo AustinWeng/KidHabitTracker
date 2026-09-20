@@ -30,6 +30,7 @@ final class MemberRouteTests: XCTestCase {
          PendingChildDeletions.key,
          PendingMemberRecordCleanup.key,
          MemberSyncState.key(code: code),
+         UnexplainedStarStore.key(code: code),
          MemberRecordLabel.key(for: code)]
     }
 
@@ -297,6 +298,175 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertEqual(memberWrites, 0)
     }
 
+    // MARK: - 5b. ⑥a 星星重算（§3.1 步驟 6a、§4.3 第二段、§4.8）
+
+    /// §4.3「所有已啟用的 1.17 裝置顯示與本機 store ＝ canonical ＋ 自己的待套用事件」。
+    /// 建立者還沒套用這一筆時，本機要自己把它加上去。
+    func testStarsAreRecalculatedAsCanonicalPlusPendingEvents() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 3
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = Date(timeIntervalSince1970: 1_000)
+        try world.context.save()
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        // canonical 和本機現在一模一樣（3／10）。
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service),
+                                 events: [pendingEvent(child: kid.id, dCur: 3, dTot: 3)])
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(kid.currentStars, 6, "canonical 3 ＋ 待套用事件 3")
+        XCTAssertEqual(kid.totalStarsEarned, 13)
+        XCTAssertEqual(kid.starsUpdatedAt, Date(timeIntervalSince1970: 1_000),
+                       "§4.3：寫回的星星時鐘照 canonical，不要憑空製造比 canonical 新的時鐘")
+        XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty, "這是解釋得了的差異")
+    }
+
+    /// PR6a 上線後必然出現的情境：建立者把成員的事件判成「等家長確認後略過」
+    /// （寫進 `extDecidedStarEvents`），canonical 的星星維持 B，成員本機卻已經是 B＋5
+    /// 而且 `starsUpdatedAt` 比較新。沒有 ⑥a 的話，`SnapshotMergeService.swift:678-680`
+    /// 的最後寫入者勝會讓本機值永遠贏，那 5 顆幽靈星星退不回去也沒有人知道。
+    /// §4.8 的規則是「先不覆蓋、記下差異」，寬限期後由第 7 個 PR 的確認卡收尾。
+    func testDecidedEventLeavesTheLocalDifferenceFlaggedInsteadOfSilent() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 3
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = Date(timeIntervalSince1970: 1_000)
+        try world.context.save()
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        let event = pendingEvent(child: kid.id, dCur: 5, dTot: 5)
+        // canonical 維持 3／10，而且已經把這筆事件判成略過。
+        await seedFamilyForMemberRoute(gateway, world: world, decided: [event.id])
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service), events: [event])
+        // 成員本機已經加過這 5 顆（PointsService 會把時鐘設成現在）。
+        kid.currentStars = 8
+        kid.totalStarsEarned = 15
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(kid.currentStars, 8, "§4.8：無法解釋的差異這一輪不覆蓋")
+        let diff = try XCTUnwrap(UnexplainedStarStore.load(code: code)[kid.id],
+                                 "差異要被記下來，第 7 個 PR 的確認卡才有東西可以問")
+        XCTAssertEqual(diff.currentDelta, 5, "本機比「canonical ＋ 待套用」多 5 顆")
+        XCTAssertEqual(diff.successfulReadsSince, 1)
+    }
+
+    /// §4.8 的寬限期是「30 分鐘**而且**至少 2 輪成功讀取」，所以旗標必須跨輪活著
+    /// （`UnexplainedStars.<code>`，UserDefaults）。每一輪都從 1 開始的話，
+    /// `StarEventLedger.needsConfirmation` 永遠回 false，第 7 個 PR 的確認卡不會出現，
+    /// 那幾顆對不起來的星星就真的沒有人會問了。
+    func testUnexplainedDiffKeepsCountingAcrossRounds() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 3
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = Date(timeIntervalSince1970: 1_000)
+        try world.context.save()
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        let event = pendingEvent(child: kid.id, dCur: 5, dTot: 5)
+        await seedFamilyForMemberRoute(gateway, world: world, decided: [event.id])
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service), events: [event])
+        // 同一個 Apple ID 上的另一台（1.16）加過這 5 顆：本機時鐘比 canonical 新。
+        kid.currentStars = 8
+        kid.totalStarsEarned = 15
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let first = try XCTUnwrap(UnexplainedStarStore.load(code: code)[kid.id])
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let second = try XCTUnwrap(UnexplainedStarStore.load(code: code)[kid.id])
+
+        XCTAssertEqual(first.successfulReadsSince, 1)
+        XCTAssertEqual(second.successfulReadsSince, 2, "第二輪要在第一輪的基礎上加，不是重新算")
+        XCTAssertEqual(second.firstSeenAt, first.firstSeenAt, "發現時間是第一次那一刻，寬限期才算得準")
+        XCTAssertEqual(kid.currentStars, 8, "兩輪都不覆蓋")
+    }
+
+    /// 安全網：canonical 沒有的小孩（§6.3「只在這台」、或等家長決定刪除的）沒有基準，
+    /// 拿 0 當基準會把他的星星清成 0。這一條就是那個誤刪的回歸鎖。
+    func testAChildMissingFromCanonicalKeepsHisStars() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+
+        // canonical 拍完快照之後才新增的小孩：伺服器那邊還沒有他。
+        let onlyHere = UserProfile(family: world.family, name: "小寶", role: .child,
+                                   avatarName: "figure.child")
+        world.context.insert(onlyHere)
+        onlyHere.currentStars = 7
+        onlyHere.totalStarsEarned = 7
+        onlyHere.starsUpdatedAt = Date()
+        try world.context.save()
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles,
+                                      context: world.context)
+
+        XCTAssertEqual(onlyHere.currentStars, 7, "沒有基準就不碰他的星星")
+        XCTAssertEqual(onlyHere.totalStarsEarned, 7)
+        XCTAssertNil(UnexplainedStarStore.load(code: code)[onlyHere.id], "也不該留旗標")
+    }
+
+    /// §4.8 的另一半，也是「幽靈星星」真正退得回去的那一格：本機多出來的 5 顆
+    /// **解釋得了**——它就是那一筆被建立者判成「略過」的事件，而且本機時鐘照 §4.3
+    /// 停在 canonical 的那一刻（成員端寫回星星一律用 canonical 的時鐘）。
+    /// 這種差異不進 §4.8 的旗標，⑥a 當場把顯示值退回 canonical。
+    ///
+    /// **沒有 ⑥a 的話**：③ 的標準合併在星星時鐘相同時保留本機
+    /// （`SnapshotMergeService.swift:944` 的 `rStarsClock > lStarsClock ? r : l`），
+    /// 本機就停在 8／15，那 5 顆永遠留在畫面上，而且下一輪還會被匯出去。
+    func testDecidedEventRollsBackGhostStarsAndExportsTheRecalculatedValue() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let canonicalClock = Date(timeIntervalSince1970: 1_000)
+        kid.currentStars = 3
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        let event = pendingEvent(child: kid.id, dCur: 5, dTot: 5)
+        // canonical 維持 3／10（事件已被判成略過，星星不會因為它而變動）。
+        await seedFamilyForMemberRoute(gateway, world: world, decided: [event.id])
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service), events: [event])
+
+        // 成員端當初照 §4.3 把這 5 顆加在本機顯示值上，時鐘留在 canonical 的那一刻。
+        kid.currentStars = 8
+        kid.totalStarsEarned = 15
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(kid.currentStars, 3, "建立者判成略過 → 那 5 顆退回 canonical，不留幽靈星星")
+        XCTAssertEqual(kid.totalStarsEarned, 10)
+        XCTAssertEqual(kid.starsUpdatedAt, canonicalClock, "§4.3：時鐘照 canonical")
+        XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty,
+                      "解釋得了的差異不留 §4.8 旗標（旗標是要拿去問家長的）")
+
+        // ⑥a 在 ⑥c 匯出之前跑：送上去的快照帶的是重算後的值，不是那 8 顆。
+        let stored = await gateway.memberRecords[memberName]
+        let saved = try XCTUnwrap(stored)
+        let payload = try XCTUnwrap(saved.dataJSON)
+        let decoded = try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: payload)
+        XCTAssertEqual(decoded.children.first { $0.id == kid.id }?.currentStars, 3,
+                       "匯出的是重算後的值（⑥a 排在 ⑥c 之前）")
+    }
+
     // MARK: - 6. 結構保證（原始碼比對）
 
     /// 擋得住「以後有人在成員分支裡加一條 happy path 回 true」或「順手寫一次 family-<code>」。
@@ -371,10 +541,20 @@ final class MemberRouteTests: XCTestCase {
                                           world: World,
                                           rosterStatus: String = MemberRosterStatus.active,
                                           generation: Int64 = 1,
-                                          memberRecordName: String? = nil) async {
+                                          memberRecordName: String? = nil,
+                                          decided: [UUID] = []) async {
         var extras = FamilyRecordExtras()
         extras.syncState = ExtSyncState(on: true, generation: generation, decidedAt: Date())
         extras.epoch = epoch
+        if !decided.isEmpty {
+            // 建立者判成「略過」的事件（§4.6）：canonical 的星星不會因為它而變動。
+            let day = ExtDay.day(for: Date())
+            extras.decided = DecidedStarEventSet(entries: Dictionary(
+                uniqueKeysWithValues: decided.map {
+                    ($0, DecidedStarEventSet.Entry(decision: .skipped, day: day))
+                }
+            ))
+        }
         extras.roster = FamilyRosterPayload(members: [
             FamilyRosterPayload.Member(memberId: me, recordName: memberRecordName ?? memberName,
                                        status: rosterStatus, firstSeenAt: Date())
@@ -387,7 +567,8 @@ final class MemberRouteTests: XCTestCase {
     /// 伺服器上已經有的「自己的那一筆」。`activation` 傳 nil＝記錄上還沒有啟用狀態（§6 沒做完）。
     private func seedMyMemberRecord(_ gateway: FakeFamilyCloudGateway,
                                     name: String? = nil,
-                                    activation: MemberActivation?) async {
+                                    activation: MemberActivation?,
+                                    events: [StarEvent] = []) async {
         var record = MemberRecordDTO(recordName: name ?? memberName)
         record.creatorUserRecordName = me
         record.memberId = me
@@ -395,8 +576,15 @@ final class MemberRouteTests: XCTestCase {
         record.state = MemberRecordState.active
         record.epoch = epoch
         record.activation = activation?.encoded()
+        record.starEventsJSON = events.isEmpty ? nil : StarEvent.encodeList(events)
         record.modificationDate = Date()
         await gateway.setMemberRecord(record)
+    }
+
+    /// 記錄上已經有、但建立者還沒套用的一筆一般事件。
+    private func pendingEvent(child: UUID, dCur: Int, dTot: Int) -> StarEvent {
+        StarEvent.general(src: StarEventSource.adjustment(), child: child,
+                          dCur: dCur, dTot: dTot, ep: epoch, by: me)
     }
 
     /// 這台已經完成 §6 檢視的 activation。

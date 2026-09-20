@@ -339,12 +339,9 @@ enum LegacyChangeScanner {
         // canonical 的索引同時建兩份：id 與 (assignmentId, 日期)。規格 §6.1 的
         // 「任務實例的特別規則」說對應要看後者——同一天同一個指派，兩台各自以新
         // UUID 產生的實例其實是同一筆。
-        var canonicalById: [UUID: FamilySnapshotData.InstanceSnap] = [:]
-        var canonicalBySlot: [InstanceSlot: FamilySnapshotData.InstanceSnap] = [:]
-        for snap in canonical.instances ?? [] {
-            canonicalById[snap.id] = snap
-            if let slot = slot(of: snap) { canonicalBySlot[slot] = snap }
-        }
+        // 索引與配對規則和 `canonicalWinsMerge` 共用同一份實作，避免「畫面說會移除、
+        // 合併卻沒移除」這種兩邊漂走的結果。
+        let canonicalIndex = SnapshotMergeService.CanonicalInstanceIndex(canonical.instances ?? [])
 
         for snap in local.instances ?? [] {
             // ① 排程器產生、沒被碰過的：完全不列入（§6.1）。
@@ -352,8 +349,7 @@ enum LegacyChangeScanner {
             // ② 只在這台的小孩，他的實例跟著他留下（§6.3）。
             if isOwnedByLocalOnlyChild(snap.childId, localOnlyChildIds) { continue }
 
-            let counterpart = canonicalById[snap.id] ?? slot(of: snap).flatMap { canonicalBySlot[$0] }
-            guard let counterpart else {
+            guard let counterpart = canonicalIndex.counterpart(of: snap) else {
                 report.localOnly.append(
                     LegacyChangeItem(id: snap.id, kind: DiscardedEntry.Kind.instance,
                                      title: instanceTitle(snap), updatedAt: snap.updatedAt,
@@ -375,18 +371,6 @@ enum LegacyChangeScanner {
           && snap.submittedAt == nil
           && snap.reviewedAt == nil
           && snap.pointsAwarded == 0)
-    }
-
-    private struct InstanceSlot: Hashable {
-        var assignmentId: UUID
-        var day: String
-    }
-
-    /// 補做任務（`assignmentId` 為 nil）沒有指派可以對應，只能靠 id——所以回 nil，
-    /// 呼叫端自然退回「只看 id」的比對。
-    private static func slot(of snap: FamilySnapshotData.InstanceSnap) -> InstanceSlot? {
-        guard let assignmentId = snap.assignmentId else { return nil }
-        return InstanceSlot(assignmentId: assignmentId, day: StarEventLedger.dayKey(snap.date))
     }
 
     // MARK: - 內容比對（回 nil ＝ 內容相同）

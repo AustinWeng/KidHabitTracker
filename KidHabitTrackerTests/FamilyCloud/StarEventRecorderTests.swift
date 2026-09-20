@@ -292,6 +292,36 @@ final class StarEventRecorderTests: XCTestCase {
         XCTAssertNil(MemberSyncState.load(code: code, in: defaults))
     }
 
+    /// §2.6 的 `UnexplainedStars.<code>`（§4.8 的旗標；1.17 第 5b 個 PR 新增）。
+    /// 寬限期是「30 分鐘**而且** 2 輪成功讀取」，`successfulReadsSince` 跨輪累加靠的
+    /// 就是這個 key 存得住——存不住的話每一輪都從 1 開始，確認卡永遠不會出現。
+    func testUnexplainedStarStoreRoundTrips() throws {
+        let child = UUID()
+        let diff = UnexplainedStarDiff(
+            childId: child, firstSeenAt: Date(timeIntervalSince1970: 1_000), successfulReadsSince: 2,
+            localValue: StarsValue(currentStars: 8, totalStarsEarned: 15,
+                                   starsUpdatedAt: Date(timeIntervalSince1970: 2_000)),
+            canonicalPlusPending: StarsValue(currentStars: 3, totalStarsEarned: 10,
+                                             starsUpdatedAt: Date(timeIntervalSince1970: 1_000)))
+
+        UnexplainedStarStore.save([child: diff], code: code, in: defaults)
+        XCTAssertEqual(UnexplainedStarStore.load(code: code, in: defaults), [child: diff])
+
+        // 空字典＝把 key 移掉，不留一筆空紀錄。
+        UnexplainedStarStore.save([:], code: code, in: defaults)
+        XCTAssertNil(defaults.data(forKey: UnexplainedStarStore.key(code: code)))
+        XCTAssertTrue(UnexplainedStarStore.load(code: code, in: defaults).isEmpty)
+
+        UnexplainedStarStore.save([child: diff], code: code, in: defaults)
+        UnexplainedStarStore.clear(code: code, in: defaults)
+        XCTAssertTrue(UnexplainedStarStore.load(code: code, in: defaults).isEmpty)
+
+        // 代碼是空字串（還沒加入家庭）：不讀也不寫，免得寫出 `UnexplainedStars.` 這種孤兒 key。
+        UnexplainedStarStore.save([child: diff], code: "", in: defaults)
+        XCTAssertNil(defaults.data(forKey: UnexplainedStarStore.key(code: "")))
+        XCTAssertTrue(UnexplainedStarStore.load(code: "", in: defaults).isEmpty)
+    }
+
     // MARK: - B. 開關關閉：一個位元都不寫，星星行為等同 1.16
 
     /// 未啟用時 `record` 的第一行就 return：closure 完全不會被呼叫。
