@@ -133,7 +133,16 @@ struct RewardManagementView: View {
                 set: { if !$0 { saveError = nil } }
             )) {
                 Button("重試") {
-                    do { try modelContext.save() } catch { saveError = error.localizedDescription }
+                    // 1.17：和第一次存檔同一條路——成功才 commit，失敗就 discard；
+                    // 裸 `save()` 會讓星星落地而事件沒了，下一輪重算把它抹掉（F2）。
+                    do {
+                        try modelContext.save()
+                        StarEventRecorder.shared.commit()
+                    } catch {
+                        StarEventRecorder.shared.discard()
+                        saveError = error.localizedDescription
+                        if StarEventRecorder.shared.isRecording { modelContext.rollback() }
+                    }
                 }
                 Button("取消", role: .cancel) { saveError = nil }
             } message: {
@@ -184,6 +193,13 @@ struct RewardManagementView: View {
         } catch {
             StarEventRecorder.shared.discard()
             saveError = error.localizedDescription
+            // 1.17（§4.2「原子性」）：退回的退星事件被 `discard()` 丟掉了，
+            // 記憶體裡的 `currentStars += pointsSpent` 就不能留（F2）。
+            // 開關關閉時不回捲、照樣同步，逐行等於 1.16。
+            if StarEventRecorder.shared.isRecording {
+                modelContext.rollback()
+                return
+            }
         }
         if let fam = families.first {
             CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)

@@ -648,6 +648,8 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 **規則：**
 - 重算前比對：本機 starsUpdatedAt 比 canonical 新、而且本機值 ≠ canonical＋自己的待套用事件，就記為「無法解釋的差異」，記下發現時間，**這一輪不覆蓋這個小孩的星星**。
 - 之後每輪重新比對。只要差異消失（兄弟 1.17 裝置發布了，canonical 追上），就清掉記錄。
+- **清除條件是「差異消失」，不是「沒有待套用的事件」。** 第 4 個 PR 的驗收建議過「`canonical ＋ 待套用 == canonical` 就清掉旗標」，用來解掉下一條的殘留；這一條沒有採用：F18（同 Apple ID 的 1.16 裝置加扣的星星）正好就是「一筆待套用事件都沒有」的情況，照那條規則會直接拿 canonical 蓋掉 1.16 加的星星、再經鏡射傳回去，等於回到 §4.8 要解決的靜默遺失。殘留的旗標由寬限期後的確認卡收尾。
+- **已知殘留（第 7 個 PR 收尾）**：這一輪淨變動為 0 時 `StarEventLedger.apply` 不前推星星時鐘（`.advanceWhenChanged` 只在值真的變了才推），所以「本機時鐘比 canonical 新」會一直成立，旗標自己翻不回來，只能靠確認卡收掉——純顯示落差（例如兩台同時兌換、canonical 夾到 0）也會出卡片。要讓它自己翻回來又不犧牲 F18，得知道本機那筆變動是誰寫的：第 7 個 PR 做卡片時一併記「這台自己最後一次寫進本機 store 的星星值」，本機值等於它＝差異是自己造成的，直接採用 canonical；不等於＝鏡射來的別台，照舊出卡片。
 - 寬限期（30 分鐘，而且至少經過 2 輪成功讀取 family-<code>）後仍然存在，就出確認卡：「這台『X』的星星和家庭資料差 ＋3，可能是同一個 Apple ID 上的舊版裝置加扣的。［加進家庭］［以家庭資料為準］」。［加進家庭］產生 `adj:<uuid>` 事件；［以家庭資料為準］直接照 §4.3 覆蓋。
 - 成員 Apple ID 上的 1.16 裝置（F18）用同一套規則降級處理：不再靜默遺失，改為家長確認。
 - 代價：同 Apple ID 的兩台 1.17 之間，星星可能暫時顯示不同的值，最長到下一次發布或寬限期結束。這是已知取捨，寫進設定頁的說明。
@@ -1160,7 +1162,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | 5b | canonicalWins | SnapshotMergeService 的 `.canonicalWins` 模式（不刪實例、實例狀態退回、移除本機標記） | SnapshotMergeService.swift | 2 天 | §6 相關單元測試；既有合併測試不變 |
 | 6a | 建立者路線：合併與星星 | 批次讀取、發現查詢、MemberMergeGate（時效、夾限、中和）、事件套用與先寫後改、AppliedMirror、extDecidedStarEvents、背景解碼與單次 apply、混版本與重入測試 | 新檔 MemberMergeGate.swift、FamilyRoster.swift；CloudKitSyncService.swift、SnapshotMergeService.swift | 5 到 6 天 | §11.1 相關項；重入測試；混版本單元模擬（1.16 四欄寫回、新建記錄） |
 | 6b | 建立者路線：刪除與偵測 | 刪除偵測（本輪前快照、PendingPublishJournal、DecidedDeletions）、逐筆 DeletionVault、刪除紀錄、延遲小孩刪除（§5.4）、§4.6 與 §4.7 偵測 | 新檔 DeletionVault.swift、PendingPublishJournal.swift | 4 到 5 天 | 衝突重試不漏記；保留後不重複提示；§4.6、§4.7 測試 |
-| 7 | 介面與文案 | 家庭成員區塊（核准、移除、久未同步）、最近刪除與復原、確認卡片（星星、舊版覆寫、無法解釋差異、舊世代事件）、等待與已被移出頁、「已送出，等合併」狀態、成員刪小孩警語、三語文案、隱私說明 | SettingsView.swift、新增的多個 View、PendingChildDeletionCard.swift、Localizable.xcstrings | 4 到 5 天 | 三語截圖；每個要家長 PIN 的地方都驗證；VoiceOver 可讀 |
+| 7 | 介面與文案 | 家庭成員區塊（核准、移除、久未同步）、最近刪除與復原、確認卡片（星星、舊版覆寫、無法解釋差異、舊世代事件）、等待與已被移出頁、「已送出，等合併」狀態、成員刪小孩警語、三語文案、隱私說明 | SettingsView.swift、新增的多個 View、PendingChildDeletionCard.swift、Localizable.xcstrings | 4 到 5 天 | 三語截圖；每個要家長 PIN 的地方都驗證；VoiceOver 可讀；§4.8 的旗標要能自己翻回來（記「自己最後寫進本機 store 的星星值」當出處：是自己寫的就採用 canonical，不是才出卡片），不能靠「沒有待套用事件」就清掉 |
 | 8 | 即時性 | **1.17 不做**（Austin 2026-09-20 決定，§1.4）。原內容：建立者端的 CKQuerySubscription、建立者心跳記錄與成員訂閱 | — | 0 天（移出範圍） | — |
 | 9 | 實測與上架準備 | TWO_PHONE_TEST_1.17.md（§11.3 的 18 步）、Production schema 部署、Production 權限與索引截圖、用 Console 開發者模式建立 appconfig-v1（§7.1）、更新說明 | 文件 | 4 到 5 天加上實機時間 | §11.3 與 §11.4 全部通過；Production 的權限與索引截圖；開關預設為 0 |
 

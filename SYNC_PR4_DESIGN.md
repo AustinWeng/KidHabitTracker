@@ -199,15 +199,25 @@ enum StarEventLedger {
 **`day` 的定義（§4.2「日期與時區」）：**
 
 ```swift
-/// 一律用「實例的 date 在記錄裝置 Calendar.current 下的日期」，
-/// 和 TaskSchedulerService.swift:50-53 的去重規則同一套曆法。
-static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
-    let p = calendar.dateComponents([.year, .month, .day], from: date)
+/// 「實例的 date 在記錄裝置**時區**下的日期」，**曆法固定是公曆**。
+static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
+    let p = gregorian(like: calendar).dateComponents([.year, .month, .day], from: date)
     return String(format: "%04d%02d%02d", p.year ?? 0, p.month ?? 0, p.day ?? 0)
 }
 ```
-`DailyBonusRegister.dayKey(for:calendar:)`（`FamilyRecordExtras.swift:459`）已經是同一個實作，
+`DailyBonusRegister.dayKey(for:calendar:)`（`FamilyRecordExtras.swift:481`）是唯一的實作，
 **直接沿用那一個，不要再寫第二份**。
+
+**曆法不能吃 `Calendar.current` 的識別碼（PR4 驗收必修 M1）。** iOS 的
+「設定 → 一般 → 語言與地區 → 行事曆」可以選民國曆／和曆／佛曆，同一時刻、同一時區下
+`dateComponents` 會算出 20260921／01150921／00080921／25690921，四個都是 8 位數字、
+都通過 `parseDailyBonus` 的格式檢查，所以只會安靜地錯兩種：
+(a) 兩台裝置曆法不同 → 同一個動作得到不同的 `src` → 不同的 UUIDv5 → 重複加星（F1），
+全勤更嚴重，同一天分成兩格各自全額生效；
+(b) 暫存器 cutoff 是字串比大小，`"01150921" < "20260915"` 成立 → 成員的全勤事件被判成
+過期、永遠不套用（F2）。所以 `dayKey`、`DailyBonusRegister.prune`、
+`StarEventLedger.bonusCutoffDayKey` 一律先把曆法換成 `Calendar(identifier: .gregorian)`
+（只沿用傳進來的時區），跨時區仍是已知限制 F19。
 
 **`assignmentId` 拿不到的情況。** `TaskInstance.assignment` 是 optional（`TaskInstance.swift:7`）。
 非補救任務理論上一定有 assignment，但 optional 就是 optional：

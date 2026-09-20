@@ -78,7 +78,16 @@ struct ApprovalQueueView: View {
                 set: { if !$0 { saveError = nil } }
             )) {
                 Button("重試") {
-                    do { try modelContext.save() } catch { saveError = error.localizedDescription }
+                    // 1.17：重試走的是和第一次存檔同一條路——成功才 commit，失敗就 discard。
+                    // 裸 `save()` 會讓星星落地而事件留在 `p` 永遠送不出去，下一輪重算再把它抹掉（F2）。
+                    do {
+                        try modelContext.save()
+                        StarEventRecorder.shared.commit()
+                    } catch {
+                        StarEventRecorder.shared.discard()
+                        saveError = error.localizedDescription
+                        if StarEventRecorder.shared.isRecording { modelContext.rollback() }
+                    }
                 }
                 Button("取消", role: .cancel) { saveError = nil }
             } message: {
@@ -270,6 +279,14 @@ struct ApprovalQueueView: View {
         } catch {
             StarEventRecorder.shared.discard()
             saveError = error.localizedDescription
+            // 1.17（§4.2「原子性」）：`discard()` 把事件丟掉了，星星也一定要跟著回捲，
+            // 否則星星留在記憶體、事件沒了，下一輪重算就把它抹掉（F2）。
+            // **開關關閉時逐行回到 1.16**：1.16 這裡是「顯示錯誤、保留記憶體變更、照樣同步」，
+            // 所以 rollback／return 只在真的有在記錄事件時才做。
+            if StarEventRecorder.shared.isRecording {
+                modelContext.rollback()
+                return
+            }
         }
         if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
         // 延遲 1.5 秒讓核准的視覺回饋先落定，再讓系統評分框出場，
@@ -353,6 +370,12 @@ struct ApprovalQueueView: View {
         } catch {
             StarEventRecorder.shared.discard()
             saveError = error.localizedDescription
+            // 同 `approveTask`：事件丟掉了，星星就不能留在記憶體裡（F2）。
+            // 開關關閉時不回捲、照樣同步，逐行等於 1.16。
+            if StarEventRecorder.shared.isRecording {
+                modelContext.rollback()
+                return
+            }
         }
         if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
     }

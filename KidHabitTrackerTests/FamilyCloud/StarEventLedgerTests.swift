@@ -50,12 +50,21 @@ final class StarEventLedgerTests: XCTestCase {
         )
     }
 
-    /// 伺服器基準。**測試一律走 `ServerBaseline` 的兩條正式入口**，
-    /// 這個型別刻意沒有「從一組數值建構」的後門（§4.3 的 F1 第一號風險）。
+    /// 伺服器基準。**測試一律走 `ServerBaseline` 的正式入口**，
+    /// 這個型別刻意沒有「從一組數值建構」的後門（§4.3 的 F1 第一號風險），
+    /// 連「從一個現成的 `FamilySnapshotData` 建構」都沒有——只吃伺服器記錄的 dataJSON。
     private func baseline(_ entries: [(UUID, Int, Int)], clock: Date? = nil) -> ServerBaseline {
-        ServerBaseline(serverSnapshot: snapshot(entries.map {
+        serverBaseline(snapshot(entries.map {
             childSnap(id: $0.0, current: $0.1, total: $0.2, starsUpdatedAt: clock)
         }))
+    }
+
+    /// 把快照包成伺服器記錄再解回來，和正式路徑（PR6a 讀 family-<code>）同一條。
+    private func serverBaseline(_ snapshot: FamilySnapshotData) -> ServerBaseline {
+        var record = FamilyRecordDTO(recordName: "family-TESTCODE01")
+        // 這兩個 `!` 在測試裡是刻意的：編不出來或解不回來就是測試本身壞了，要當場炸。
+        record.dataJSON = try! JSONEncoder.snapshotEncoder.encode(snapshot)
+        return ServerBaseline(serverRecord: record)!
     }
 
     private func award(child: UUID, assignment: UUID, day: String? = nil, stars: Int,
@@ -188,6 +197,65 @@ final class StarEventLedgerTests: XCTestCase {
     func testDayKeyUsesTheSameImplementationAsTheBonusRegister() {
         XCTAssertEqual(StarEventLedger.dayKey(now, calendar: calendar),
                        DailyBonusRegister.dayKey(for: now, calendar: calendar))
+    }
+
+    /// **`dayKey` 不可以吃裝置的曆法識別碼。**（PR4 驗收必修 M1）
+    ///
+    /// iOS 的「設定 → 一般 → 語言與地區 → 行事曆」可以選民國曆／和曆／佛曆。同一時刻、
+    /// 同一時區下，`dateComponents` 產出的 8 位數字分別是 20260921／01150921／00080921／
+    /// 25690921——四個都通過 `parseDailyBonus` 的格式檢查，所以不會有任何地方報錯，只會安靜地錯：
+    ///
+    /// 1. **重複加星（F1）**：家裡一台公曆、一台民國曆，同一天核准同一個指派算出不同的 `src`
+    ///    → 不同的 UUIDv5 → 各套用一次。全勤更嚴重：同一天分成兩格，各自全額生效。
+    /// 2. **星星遺失（F2）**：建立者公曆、成員民國曆時，暫存器 cutoff 是字串比大小，
+    ///    `"01150921" < "20260915"` 成立，成員送來的全勤事件會被判成過期、永遠不套用。
+    func testDayKeyAndSourcesIgnoreTheDeviceCalendarIdentifier() {
+        let assignment = UUID(uuidString: "0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0009")!
+        let gregorianDay = StarEventLedger.dayKey(now, calendar: calendar)
+        XCTAssertEqual(gregorianDay, "20260921")
+
+        for identifier in [Calendar.Identifier.republicOfChina, .japanese, .buddhist] {
+            var exotic = Calendar(identifier: identifier)
+            exotic.timeZone = calendar.timeZone
+
+            // 前提：沒有正規化的話，這個曆法真的會算出別的年份（測試本身不能空轉）。
+            let rawYear = exotic.dateComponents([.year], from: now).year ?? 0
+            XCTAssertNotEqual(rawYear, 2026, "\(identifier) 的年份本來就和公曆不同，正規化才有意義")
+
+            XCTAssertEqual(StarEventLedger.dayKey(now, calendar: exotic), gregorianDay,
+                           "\(identifier)：dayKey 必須固定是公曆日期")
+            XCTAssertEqual(DailyBonusRegister.dayKey(for: now, calendar: exotic), gregorianDay)
+            XCTAssertEqual(StarEventLedger.bonusCutoffDayKey(now: now, calendar: exotic), "20260915",
+                           "\(identifier)：暫存器 cutoff 也要是公曆，否則字串比大小會把成員的事件判成過期")
+
+            // src 與事件 id：同一個使用者動作，兩台裝置必須算出同一個 id（§4.2）。
+            let exoticAward = award(child: childA, assignment: assignment,
+                                    day: StarEventLedger.dayKey(now, calendar: exotic), stars: 3)
+            let gregorianAward = award(child: childA, assignment: assignment, day: gregorianDay, stars: 3)
+            XCTAssertEqual(exoticAward.src, gregorianAward.src, "\(identifier)：任務核准的 src 不能因曆法而不同")
+            XCTAssertEqual(exoticAward.id, gregorianAward.id)
+
+            let exoticBonus = bonus(child: childA, day: StarEventLedger.dayKey(now, calendar: exotic),
+                                    amount: 3, at: now)
+            XCTAssertEqual(exoticBonus.src, "bonusset:\(childA.uuidString):\(gregorianDay)")
+            XCTAssertEqual(StarEventSource.parseDailyBonus(exoticBonus.src)?.day, gregorianDay)
+        }
+    }
+
+    /// M1 的端對端版：成員在民國曆裝置上發出的全勤事件，建立者在公曆裝置上照樣套用，
+    /// 不會掉進 `staleBonus`（修正前 `"01150921" < "20260915"`，這筆會永遠不套用）。
+    func testBonusFromARepublicOfChinaCalendarDeviceIsNotTreatedAsStale() {
+        var member = Calendar(identifier: .republicOfChina)
+        member.timeZone = calendar.timeZone
+
+        let event = bonus(child: childA, day: StarEventLedger.dayKey(now, calendar: member), amount: 3, at: now)
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated([event])))
+
+        XCTAssertTrue(result.staleBonus.isEmpty, "民國曆裝置發出的全勤事件被判成過期＝星星遺失（F2）")
+        XCTAssertTrue(result.malformed.isEmpty)
+        XCTAssertEqual(result.values[childA]?.currentStars, 13)
+        XCTAssertEqual(result.register.amount(childId: childA, dayKey: today), 3,
+                       "暫存器的格子要落在公曆日期上，兩台裝置才會共用同一格")
     }
 
     // MARK: - 2. §4.1 資料格式

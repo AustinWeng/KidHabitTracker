@@ -464,9 +464,31 @@ struct DailyBonusRegister: Codable, Sendable, Equatable {
         try container.encode(Dictionary(uniqueKeysWithValues: byChild.map { ($0.key.uuidString, $0.value) }))
     }
 
+    /// `yyyyMMdd`，**曆法固定是公曆**，只沿用傳進來的時區。
+    ///
+    /// iOS 的「設定 → 一般 → 語言與地區 → 行事曆」可以把 `Calendar.current` 換成
+    /// 民國曆／和曆／佛曆。同一時刻、同一時區下，`dateComponents` 分別算出
+    /// 20260921／01150921／00080921／25690921——四個都是 8 位數字，
+    /// 全部通過 `StarEventSource.parseDailyBonus` 的格式檢查，所以不會有任何地方報錯：
+    ///
+    /// - **重複加星（F1）**：家裡一台公曆、一台民國曆，同一天核准同一個指派算出不同的
+    ///   `src`（`asg:<指派>:<日期>:award`）→ 不同的 UUIDv5 → 各套用一次。全勤更嚴重：
+    ///   `bonusset:<childId>:<日期>` 會分成兩格，各自全額生效。
+    /// - **星星遺失（F2）**：建立者公曆、成員民國曆時，暫存器的 cutoff 是字串比大小，
+    ///   `"01150921" < "20260915"` 成立，成員送來的全勤事件會被判成過期、永遠不套用。
+    ///
+    /// 跨時區仍然是已知限制（§9 F19）：這裡只消掉「曆法」這一個變數，時區照傳進來的走。
     static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        let parts = gregorian(like: calendar).dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d%02d%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// 公曆＋傳進來的時區。日期加減也走它，非公曆曆法的 `date(byAdding:)` 才不會有別的行為。
+    static func gregorian(like calendar: Calendar) -> Calendar {
+        guard calendar.identifier != .gregorian else { return calendar }
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        return gregorian
     }
 
     func amount(childId: UUID, dayKey: String) -> Int { byChild[childId]?[dayKey]?.amount ?? 0 }
@@ -477,8 +499,9 @@ struct DailyBonusRegister: Codable, Sendable, Equatable {
 
     /// 只保留最近 `keepingDays` 天（含今天）；壞掉的日期 key 直接丟掉。
     mutating func prune(today: Date, keepingDays: Int = defaultKeepingDays, calendar: Calendar = .current) {
-        let cutoffDate = calendar.date(byAdding: .day, value: -(max(keepingDays, 1) - 1), to: today) ?? today
-        let cutoff = Self.dayKey(for: cutoffDate, calendar: calendar)
+        let gregorian = Self.gregorian(like: calendar)
+        let cutoffDate = gregorian.date(byAdding: .day, value: -(max(keepingDays, 1) - 1), to: today) ?? today
+        let cutoff = Self.dayKey(for: cutoffDate, calendar: gregorian)
         var pruned: [UUID: [String: Slot]] = [:]
         for (child, days) in byChild {
             let kept = days.filter { key, _ in

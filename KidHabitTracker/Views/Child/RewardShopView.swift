@@ -222,7 +222,9 @@ struct RewardShopView: View {
                             StarEventRecorder.shared.commit()
                         } catch {
                             StarEventRecorder.shared.discard()
-                            modelContext.rollback()
+                            // 開關關閉時這裡是 1.16 的 `try? modelContext.save()`：
+                            // 靜默忽略、記憶體變更留著。rollback 只在有記錄事件時才做。
+                            if StarEventRecorder.shared.isRecording { modelContext.rollback() }
                         }
                     } else if StarEventRecorder.shared.transactionFailed {
                         StarEventRecorder.shared.discard()
@@ -577,7 +579,8 @@ struct RewardShopView: View {
                 }
             } catch {
                 StarEventRecorder.shared.discard()
-                modelContext.rollback()
+                // 開關關閉時 1.16 只顯示錯誤、保留記憶體變更，所以不回捲。
+                if StarEventRecorder.shared.isRecording { modelContext.rollback() }
                 saveError = error.localizedDescription
             }
         } else if StarEventRecorder.shared.transactionFailed {

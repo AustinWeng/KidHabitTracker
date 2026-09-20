@@ -175,7 +175,9 @@ final class StarSimulatorTests: XCTestCase {
             penaltyCapEnabled: nil, penaltyCap: nil, penaltySettingsUpdatedAt: nil,
             travelShareURL: nil, travelShareUpdatedAt: nil,
             travelShareGeneration: nil, travelOwnerRecordName: nil)
-        return ServerBaseline(serverSnapshot: snapshot)
+        var record = FamilyRecordDTO(recordName: "family-SIMCODE01")
+        record.dataJSON = try! JSONEncoder.snapshotEncoder.encode(snapshot)
+        return ServerBaseline(serverRecord: record)!
     }
 
     private func input(base: ServerBaseline, events: [(StarEvent, Date)], child: UUID, now: Date,

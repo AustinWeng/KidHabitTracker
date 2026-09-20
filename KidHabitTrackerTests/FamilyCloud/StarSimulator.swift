@@ -40,6 +40,11 @@ import Foundation
 //   (d)  收斂後每台已啟用的 1.17 顯示值 ＝ canonical，否則一定是「沒有任何待送出事件」
 //        的純顯示落差，而且一定會出 §4.8 的確認卡（不會靜默遺失）
 //   (e)  乾淨序列零容忍：不准有任何例外、任何夾到 0、任何 1.16 覆寫
+//   (f)  曆法不可以改變事件身分：同一時區、不同行事曆設定（公曆／民國曆／和曆／佛曆）的兩台，
+//        同一個使用者動作必須算出同一個 `yyyyMMdd`（M1；見 `checkDayKeyIgnoresCalendar`）
+//
+// 隨機的維度：步數、小孩數、成員 Apple ID 數與裝置數、有沒有 1.16、每台裝置的**曆法與時區**、
+// 動作種類與順序、送達順序、條件寫入衝突、家長決定。
 //
 // 沒有模擬的東西（有各自的測試，列在 PR 說明）：
 //   - `StarEventRecorder` 的兩階段提交與 outbox 寫入失敗 → `StarEventRecorderTests`。
@@ -211,7 +216,8 @@ private final class SimDevice {
     let appleID: Int
     let kind: SimDeviceKind
     let label: String
-    /// 記錄裝置的曆法。跨時區那台是 UTC+14（F19）。
+    /// 這台裝置「設定 → 一般 → 語言與地區」裡的行事曆與時區，每台各自隨機
+    /// （見 `randomDeviceCalendar()`）。曆法識別碼是 M1 的維度，時區是 F19 的維度。
     var calendar: Calendar
     /// 這台自己的 outbox（已 commit 的事件）。
     var outbox: [StarEvent] = []
@@ -348,6 +354,10 @@ final class StarSimulator {
 
     /// 2026-09-21 12:00:00 UTC。刻意挑 UTC 正午：UTC+14 會落到「隔天」，
     /// 跨時區動作（F19）才一定算出不同的 `yyyyMMdd`。
+    ///
+    /// **這裡的 `.gregorian` 不是「裝置設定」，不隨機**：它在定義一個絕對時刻，
+    /// 同樣的 `year: 2026` 在民國曆是西元 3937 年、在佛曆是西元 1483 年，
+    /// 換掉識別碼等於換掉整個基準日。裝置的曆法在 `randomDeviceCalendar()` 裡隨機。
     static let baseDate: Date = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -356,6 +366,8 @@ final class StarSimulator {
         return calendar.date(from: parts)!
     }()
 
+    /// 公曆＋UTC。只當「參考錨點」用（`candidateDayKeys()` 的基準、手寫情境的輸入），
+    /// **不是任何一台裝置的設定**——裝置一律走 `randomDeviceCalendar()`。
     static let utcCalendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -368,6 +380,23 @@ final class StarSimulator {
         calendar.timeZone = TimeZone(secondsFromGMT: 14 * 3600)!
         return calendar
     }()
+
+    /// 裝置可能選到的曆法：iOS「設定 → 一般 → 語言與地區 → 行事曆」的實際選項。
+    ///
+    /// 同一時刻、同一時區下，`dateComponents` 分別算出 20260921／01150921／00080921／25690921，
+    /// 四個都是 8 位數字、全部通過 `StarEventSource.parseDailyBonus` 的格式檢查，
+    /// 所以不會有任何地方報錯，只會安靜地重複加星（F1）或安靜地遺失星星（F2）。
+    /// **這一維就是 PR4 驗收必修 M1 的根因**，寫死公曆的話 2,000 個序列對它完全盲。
+    static let deviceCalendarIdentifiers: [Calendar.Identifier] = [
+        .gregorian, .republicOfChina, .japanese, .buddhist,
+    ]
+
+    /// 裝置可能待的時區（F19 的維度）。刻意全部落在 UTC−11 ～ UTC+14：
+    /// 配上 `baseDate`（UTC 正午）與最長幾小時的序列，每台算出來的公曆日期只會是
+    /// 「基準日」或「基準日＋1」，`candidateDayKeys()` 才枚舉得完。
+    static let deviceTimeZoneOffsets: [Int] = [
+        -11 * 3600, -8 * 3600, -5 * 3600, 0, 19_800, 8 * 3600, 9 * 3600, 12 * 3600, 14 * 3600,
+    ]
 
     // MARK: 狀態
 
@@ -427,6 +456,15 @@ final class StarSimulator {
     private var clampAdjust: [UUID: SimAdjust] = [:]
     private var legacyAdjust: [UUID: SimAdjust] = [:]
 
+    /// `serverBaseline()` 的快取（key ＝ 當下的伺服器星星值）。見那個函式的說明。
+    private var baselineCache: (stars: [UUID: StarsValue], base: ServerBaseline)?
+
+    /// 乾淨序列（§11.2 (e) 明講「沒有跨時區」）全家共用的時區；其他序列是 nil ＝ 每台各自隨機。
+    private var sequenceTimeZone: TimeZone?
+
+    /// `candidateDayKeys()` 的快取。裝置在 `setUpWorld()` 之後就不再變動，所以算一次就夠。
+    private var candidateDayKeyCache: [String]?
+
     private var failures: [String] = []
     private var trace: [String] = []
     private var stats = SimStats()
@@ -481,6 +519,10 @@ final class StarSimulator {
         }
         familyBonusStars = rng.int(1 ... 5)
 
+        // 乾淨序列不准有跨時區（§11.2 (e)），所以全家綁同一個時區——但曆法照樣每台隨機，
+        // M1 的維度在乾淨序列裡也要涵蓋到（而且乾淨序列對 (a) 是零容忍的）。
+        if config.clean { sequenceTimeZone = TimeZone(secondsFromGMT: rng.pick(Self.deviceTimeZoneOffsets))! }
+
         // 建立者 Apple ID：2 台 1.17（規格 §11.2），可選 1 台 1.16。
         let creator = SimAppleID(index: 0, isCreator: true, author: StarEvent.creatorAuthor, now: Self.baseDate)
         creator.localStars = server.stars
@@ -504,14 +546,25 @@ final class StarSimulator {
         }
 
         for device in devices { device.sessionEpoch = server.epoch }
-        log("世界建立：小孩 \(childIds.count)、裝置 \(devices.map(\.label).joined(separator: "／"))、epoch \(server.epoch)")
+        log("世界建立：小孩 \(childIds.count)、裝置 "
+            + devices.map { "\($0.label)〔\(calendarLabel($0.calendar))〕" }.joined(separator: "／")
+            + "、epoch \(server.epoch)")
     }
 
     private func addDevice(appleID: Int, kind: SimDeviceKind, label: String) {
         let device = SimDevice(index: devices.count, appleID: appleID, kind: kind,
-                               label: label, calendar: Self.utcCalendar)
+                               label: label, calendar: randomDeviceCalendar())
         devices.append(device)
         appleIDs[appleID].devices.append(device.index)
+    }
+
+    /// 每台裝置自己的行事曆設定：曆法一律隨機（M1），時區在乾淨序列固定成全家同一個、
+    /// 其他序列才隨機（F19 只在允許跨時區的序列裡出現）。
+    private func randomDeviceCalendar() -> Calendar {
+        var calendar = Calendar(identifier: rng.pick(Self.deviceCalendarIdentifiers))
+        calendar.timeZone = sequenceTimeZone
+            ?? TimeZone(secondsFromGMT: rng.pick(Self.deviceTimeZoneOffsets))!
+        return calendar
     }
 
     // MARK: 動作分派
@@ -590,6 +643,39 @@ final class StarSimulator {
 
     private func awardKey(_ assignmentId: UUID, _ day: String) -> String { "\(assignmentId.uuidString)|\(day)" }
 
+    /// **(f) 曆法不可以改變事件身分。**（PR4 驗收必修 M1）
+    ///
+    /// 家裡兩台裝置時區相同、只有「行事曆」設定不同（公曆 vs 民國曆／和曆／佛曆），
+    /// 同一個使用者動作必須算出同一個 `yyyyMMdd` → 同一個 src → 同一個事件 id。
+    /// 不成立的話：任務核准各套用一次（F1 重複加星）、全勤分成兩格各自全額生效。
+    ///
+    /// **這一條沒辦法從 (a) 對帳長出來**：標準答案本身就是拿 `dayKey` 算出來的 src 記的，
+    /// `dayKey` 壞掉時標準答案會跟著壞掉，兩邊一起錯就對得起來。所以直接檢查。
+    /// （(a) 抓得到的是另一半：F2 的暫存器 cutoff 會把成員的全勤事件判成過期。）
+    private func checkDayKeyIgnoresCalendar(_ device: SimDevice, day: String, action: String) {
+        let offset = device.calendar.timeZone.secondsFromGMT()
+        for peer in devices
+        where peer.index != device.index
+            && peer.calendar.identifier != device.calendar.identifier
+            && peer.calendar.timeZone.secondsFromGMT() == offset {
+            let peerDay = StarEventLedger.dayKey(now, calendar: peer.calendar)
+            guard peerDay != day else { continue }
+            failures.append("(f) 第 \(step) 步 \(action)：\(device.label)〔\(calendarLabel(device.calendar))〕"
+                            + "算出 \(day)，同一時區的 \(peer.label)〔\(calendarLabel(peer.calendar))〕算出 \(peerDay)"
+                            + "——同一個使用者動作會變成兩個 src、兩個事件 id，各套用一次（F1 重複加星）；"
+                            + "字串比大小的暫存器 cutoff 還會把其中一邊判成過期（F2 星星遺失）")
+            return
+        }
+    }
+
+    private func calendarLabel(_ calendar: Calendar) -> String {
+        let offset = calendar.timeZone.secondsFromGMT()
+        let hours = abs(offset) / 3600
+        let minutes = (abs(offset) % 3600) / 60
+        let zone = "UTC\(offset < 0 ? "-" : "+")\(hours)" + (minutes == 0 ? "" : String(format: ":%02d", minutes))
+        return "\(calendar.identifier)@\(zone)"
+    }
+
     private func bonusKey(_ child: UUID, _ day: String) -> String { "\(child.uuidString)|\(day)" }
 
     /// 乾淨序列的扣星預算守門：只在「全家帳面（＝標準答案的跑分）」夠扣的時候才扣，
@@ -624,6 +710,7 @@ final class StarSimulator {
         let assignment = live[rng.int(0 ... (live.count - 1))]
         let apple = appleIDs[device.appleID]
         let day = StarEventLedger.dayKey(now, calendar: device.calendar)
+        checkDayKeyIgnoresCalendar(device, day: day, action: "核准任務")
         let key = awardKey(assignment.id, day)
         // 1.16 的 `guard instance.pointsAwarded == 0`：同一個 Apple ID 的 store 只發一次。
         guard !apple.awarded.contains(key) else { return }
@@ -683,10 +770,18 @@ final class StarSimulator {
         guard farDay != parts.day else { return }
         let key = awardKey(assignment.id, farDay)
         guard !apple.awarded.contains(key) else { return }
+        let src = StarEventSource.taskAward(assignmentId: assignment.id, day: farDay)
+        // 裝置時區隨機之後，家裡可能**本來就有一台**住在 UTC+14，那個 src 早就發過了。
+        // 這個動作的意思是「F19 造出一個全新的 src」，撞上既有的就跳過：
+        // 否則同一個 id 上會出現兩個不同的 δ，而 §4.2 的那條已知取捨只准由
+        // `actDuplicateApprove(divergent: true)`（在第一筆已經進 A 之後）製造。
+        guard !issuedSources.contains(src) else { return }
         apple.awarded.insert(key)
 
-        let total = assignment.base + streakBonus(streakByChild[assignment.child] ?? 0)
-        let src = StarEventSource.taskAward(assignmentId: assignment.id, day: farDay)
+        // δ 用和 `actApproveTask` 完全相同的 1.16 公式（含部分完成），不要自己另外算一套。
+        let total = assignment.partial
+            ? max(1, assignment.base / 2)
+            : assignment.base + streakBonus(streakByChild[assignment.child] ?? 0)
         recordStarChange(device: device, child: assignment.child, dCur: total, dTot: total, src: src,
                          expectationOverride: .crossTimezone,
                          describe: "\(device.label) 在 UTC+14 核准同一個指派 \(short(assignment.id))，日期算成 \(farDay)（F19，會重複加 \(total)）")
@@ -705,16 +800,28 @@ final class StarSimulator {
         return nil
     }
 
-    /// 序列最多幾小時，所以只會落在這三天之一（UTC、UTC+14 的隔天、前一天）。
+    /// 序列最多幾小時，所以每台裝置只會落在「基準日」或「基準日＋1」。
+    /// 枚舉**每台裝置自己的行事曆**（曆法＋時區）× 三個時間錨點，外加 UTC 與 UTC+14 兩個參考錨點，
+    /// `parseAwardSource` 才還原得回 (指派, 日期)。
+    ///
+    /// 故意直接呼叫 `StarEventLedger.dayKey`：`dayKey` 被改壞（M1 回退）時，這裡枚舉出來的
+    /// 就是同一組壞掉的字串，動作不會因為「查不到 src」而被安靜跳過、把失敗蓋掉。
     private func candidateDayKeys() -> [String] {
+        if let cached = candidateDayKeyCache { return cached }
         let span = TimeInterval(config.steps + 120) * 60
-        return [
-            StarEventLedger.dayKey(Self.baseDate.addingTimeInterval(-86_400), calendar: Self.utcCalendar),
-            StarEventLedger.dayKey(Self.baseDate, calendar: Self.utcCalendar),
-            StarEventLedger.dayKey(Self.baseDate.addingTimeInterval(span), calendar: Self.utcCalendar),
-            StarEventLedger.dayKey(Self.baseDate, calendar: Self.farEastCalendar),
-            StarEventLedger.dayKey(Self.baseDate.addingTimeInterval(span), calendar: Self.farEastCalendar),
-        ]
+        let anchors = [Self.baseDate.addingTimeInterval(-86_400),
+                       Self.baseDate,
+                       Self.baseDate.addingTimeInterval(span)]
+        var seen: Set<String> = []
+        var keys: [String] = []
+        for calendar in devices.map(\.calendar) + [Self.utcCalendar, Self.farEastCalendar] {
+            for anchor in anchors {
+                let key = StarEventLedger.dayKey(anchor, calendar: calendar)
+                if seen.insert(key).inserted { keys.append(key) }
+            }
+        }
+        candidateDayKeyCache = keys
+        return keys
     }
 
     private func deviceAuthor(for label: String) -> String {
@@ -814,6 +921,7 @@ final class StarSimulator {
         guard let device = randomRecordingDevice(), let child = randomLiveChild() else { return }
         let apple = appleIDs[device.appleID]
         let day = StarEventLedger.dayKey(now, calendar: device.calendar)
+        checkDayKeyIgnoresCalendar(device, day: day, action: "發全勤獎勵")
         let key = bonusKey(child, day)
         // 1.16 `checkDailyBonus` 的 `lastDailyBonusDate` 去重：當天已發過就不再發。
         guard (apple.bonusLocal[key] ?? 0) == 0 else { return }
@@ -827,6 +935,7 @@ final class StarSimulator {
         guard let device = randomRecordingDevice(), let child = randomLiveChild() else { return }
         let apple = appleIDs[device.appleID]
         let day = StarEventLedger.dayKey(now, calendar: device.calendar)
+        checkDayKeyIgnoresCalendar(device, day: day, action: "關掉全勤獎勵")
         let key = bonusKey(child, day)
         let old = apple.bonusLocal[key] ?? 0
         guard old > 0 else { return }
@@ -839,6 +948,7 @@ final class StarSimulator {
         guard let device = randomRecordingDevice(), let child = randomLiveChild() else { return }
         let apple = appleIDs[device.appleID]
         let day = StarEventLedger.dayKey(now, calendar: device.calendar)
+        checkDayKeyIgnoresCalendar(device, day: day, action: "調整全勤星數")
         let key = bonusKey(child, day)
         let old = apple.bonusLocal[key] ?? 0
         guard old > 0 else { return }
@@ -1046,7 +1156,7 @@ final class StarSimulator {
         replayQueue.removeAll()
 
         let input = StarApplyInput(
-            base: ServerBaseline(serverSnapshot: snapshot(from: server.stars)),
+            base: serverBaseline(),
             candidates: candidates,
             applied: server.applied,
             decided: server.decided,
@@ -1056,7 +1166,10 @@ final class StarSimulator {
             now: now,
             knownChildIds: knownChildIds,
             clockPolicy: .advanceWhenChanged,
-            calendar: Self.utcCalendar
+            // 套用端用的是「這台建立者裝置自己的行事曆」（PR6a 會傳 `.current`）。
+            // M1 之後曆法被正規化掉、只剩時區有作用；M1 之前，建立者公曆／成員民國曆時
+            // 暫存器 cutoff 的字串比大小會把成員的全勤事件判成過期（F2，星星遺失）。
+            calendar: device.calendar
         )
         return (StarEventLedger.apply(input), byId)
     }
@@ -1180,7 +1293,7 @@ final class StarSimulator {
         }
 
         let input = StarApplyInput(
-            base: ServerBaseline(serverSnapshot: snapshot(from: server.stars)),
+            base: serverBaseline(),
             candidates: pending,
             applied: server.applied,
             decided: server.decided,
@@ -1190,7 +1303,8 @@ final class StarSimulator {
             now: now,
             knownChildIds: knownChildIds,
             clockPolicy: .keepCanonical,
-            calendar: Self.utcCalendar
+            // 同上：顯示值也是這台裝置自己算的。
+            calendar: device.calendar
         )
         let expected = StarEventLedger.displayValues(input)
 
@@ -1464,6 +1578,15 @@ final class StarSimulator {
                 // A 已經收錄這筆，ledger 會在 ep 檢查之前就擋掉：家長按了也不會再加一次。
                 // 這是正確行為，不產生新的標準答案。
                 log("家長按［套用］但事件 \(short(id)) 已經在 A 裡，ledger 會略過（不會重複加）")
+            } else if appliedLog[id] != nil,
+                      creatorDevices.contains(where: { $0.appliedMirror.contains(id) }) {
+                // 舊版重建剛把伺服器上的 A 洗掉，但**建立者的 AppliedMirror 還留著這筆**：
+                // 下一次建立者同步會先 `recoverExtrasIfNeeded` 把 A 還原回去，這筆又變成
+                // 「已在 A」，ledger 照樣略過。家長按了也不會再加一次，和上面那一支同理。
+                // （`actLegacyRecreateRecord` 在重建當下把所有建立者的鏡像設成同一份，
+                //   所以只要有一台留著，先同步的那一台就會把它還原回去。）
+                log("家長按［套用］但事件 \(short(id)) 還在建立者的 AppliedMirror 裡，"
+                    + "還原 A 之後 ledger 會略過（不會重複加）")
             } else if appliedLog[id] != nil {
                 // 舊版重建把 A 洗掉、鏡像也沒收錄：家長按［套用］就是明確要再加一次。
                 allowedReapply.insert(id)
@@ -1685,6 +1808,9 @@ final class StarSimulator {
                 // 收斂之後這台已經沒有任何待送出的事件了，所以「canonical ＋ 待套用」一定就是 canonical。
                 // 差異只可能是純粹的顯示落差（見 PR 說明的發現 3：這一輪淨變動為 0 時星星時鐘不前推，
                 // §4.8 的旗標就再也翻不回來）。如果 expected 還不等於 canonical，代表真的有事件沒送出去。
+                // **不要改成「expected == canonical 就清掉旗標」**：F18（同 Apple ID 的 1.16 裝置
+                // 加扣星）也是「沒有任何待套用事件」，那樣會把它的星星靜默蓋掉。決定與收尾方式
+                // 寫在 SYNC_1.17_SPEC.md §4.8 的「已知殘留」，由第 7 個 PR 用「自己最後寫入值」收掉。
                 if diff.canonicalPlusPending.currentStars != canonical.currentStars
                     || diff.canonicalPlusPending.totalStarsEarned != canonical.totalStarsEarned {
                     failures.append("(d) 收斂後 \(apple.author) 的小孩 \(short(child)) 還有待套用的事件沒進 canonical："
@@ -1742,6 +1868,20 @@ final class StarSimulator {
     }
 
     // MARK: - 小工具
+
+    /// §4.3 的基準 B。`ServerBaseline` 只認得「從伺服器記錄 dataJSON 解出來的快照」
+    /// （PR4 驗收 S3：擋掉「拿合併後的本機快照當基準」＝保證重複加星），
+    /// 所以模擬器也走一次真正的編碼→解碼，順便確認星星三欄在正式格式裡活得下來。
+    /// 一輪同步會問兩次，所以照 `server.stars` 的內容快取，值沒變就不重解。
+    private func serverBaseline() -> ServerBaseline {
+        if let cache = baselineCache, cache.stars == server.stars { return cache.base }
+        var record = FamilyRecordDTO(recordName: "family-SIMCODE01")
+        // 兩個 `!`：這是模擬器自己剛編出來的資料，編不出來或解不回來就是模擬器壞了，要當場炸。
+        record.dataJSON = try! JSONEncoder.snapshotEncoder.encode(snapshot(from: server.stars))
+        let base = ServerBaseline(serverRecord: record)!
+        baselineCache = (server.stars, base)
+        return base
+    }
 
     private func snapshot(from stars: [UUID: StarsValue]) -> FamilySnapshotData {
         let children = childIds.map { id -> FamilySnapshotData.ChildSnap in

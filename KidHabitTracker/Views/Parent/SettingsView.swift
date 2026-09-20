@@ -1136,8 +1136,12 @@ struct SettingsView: View {
                             StarEventRecorder.shared.commit()
                         } catch {
                             StarEventRecorder.shared.discard()
-                            modelContext.rollback()
-                            return
+                            // 開關關閉時這裡是 1.16 的 `try? modelContext.save()`：
+                            // 忽略失敗、Toggle 的值留著、照樣同步。回捲只在有記錄事件時才做。
+                            if StarEventRecorder.shared.isRecording {
+                                modelContext.rollback()
+                                return
+                            }
                         }
                         syncService.sync(family: family, profiles: allProfiles, context: modelContext)
                     }
@@ -1178,8 +1182,11 @@ struct SettingsView: View {
                                 StarEventRecorder.shared.commit()
                             } catch {
                                 StarEventRecorder.shared.discard()
-                                modelContext.rollback()
-                                return
+                                // 同上：開關關閉時逐行回到 1.16 的 `try? modelContext.save()`。
+                                if StarEventRecorder.shared.isRecording {
+                                    modelContext.rollback()
+                                    return
+                                }
                             }
                             syncService.sync(family: family, profiles: allProfiles, context: modelContext)
                         }

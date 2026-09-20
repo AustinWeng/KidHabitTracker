@@ -249,15 +249,18 @@ struct ServerBaseline: Sendable, Equatable {
     /// 正式路徑：`FamilyRecordDTO.dataJSON`（還沒合併）。dataJSON 缺或解不開 → nil，
     /// 這一輪就**不要套用任何事件**（沒有基準就沒有正確答案）。
     init?(serverRecord: FamilyRecordDTO, decoder: JSONDecoder = .snapshotDecoder) {
-        guard let data = serverRecord.dataJSON,
-              let snapshot = try? decoder.decode(FamilySnapshotData.self, from: data) else { return nil }
-        self.init(serverSnapshot: snapshot)
+        guard let decoded = ServerDecodedSnapshot(serverRecord: serverRecord, decoder: decoder) else { return nil }
+        self.init(serverSnapshot: decoded)
     }
 
     /// 已經解碼好的伺服器快照（建立者路線會先解一次，不必解兩遍；性質測試也走這條）。
-    init(serverSnapshot: FamilySnapshotData) {
+    ///
+    /// 參數型別是 `ServerDecodedSnapshot` 而不是 `FamilySnapshotData`：後者**任何地方都做得出來**，
+    /// 包括 `mergeRemote` 之後的本機快照——拿它當基準就是保證重複加星（F1）。
+    /// `ServerDecodedSnapshot` 只有一條入口（伺服器記錄的 dataJSON），型別檢查就擋掉了誤用。
+    init(serverSnapshot decoded: ServerDecodedSnapshot) {
         var values: [UUID: StarsValue] = [:]
-        for child in serverSnapshot.children {
+        for child in decoded.snapshot.children {
             guard let id = child.id else { continue }
             values[id] = StarsValue(currentStars: child.currentStars,
                                     totalStarsEarned: child.totalStarsEarned,
@@ -273,6 +276,30 @@ struct ServerBaseline: Sendable, Equatable {
         var copy = values
         for id in childIds { copy[id] = .zero }
         return ServerBaseline(values: copy)
+    }
+}
+
+/// 「**從伺服器記錄的 dataJSON 解出來、還沒合併**」的快照。
+///
+/// 存在的唯一理由是給 `ServerBaseline` 一個型別層面的守門員：`FamilySnapshotData`
+/// 到處都做得出來（`SnapshotExportService` 的本機匯出、`mergeRemote` 的合併結果……），
+/// 而那些值早就含了 outbox 事件——拿來當 §4.3 的基準 B ＝ 每一輪都把自己的事件再加一次（F1）。
+/// 這個 wrapper 沒有可以從外面呼叫的 `init`，只有下面這一條「吃 `FamilyRecordDTO`」的路，
+/// 所以 PR6a 想把合併後的快照塞進來時**編譯就會失敗**。
+///
+/// `snapshot` 本身是可讀的：建立者路線解一次之後，合併與基準共用同一份，不必解兩遍。
+struct ServerDecodedSnapshot: Sendable {
+
+    let snapshot: FamilySnapshotData
+
+    /// 唯一的建構子，而且是 private——宣告了它，Swift 就不會再合成 memberwise init。
+    private init(snapshot: FamilySnapshotData) { self.snapshot = snapshot }
+
+    /// dataJSON 缺或解不開 → nil，呼叫端這一輪不要套用任何事件。
+    init?(serverRecord: FamilyRecordDTO, decoder: JSONDecoder = .snapshotDecoder) {
+        guard let data = serverRecord.dataJSON,
+              let snapshot = try? decoder.decode(FamilySnapshotData.self, from: data) else { return nil }
+        self.init(snapshot: snapshot)
     }
 }
 
@@ -435,8 +462,15 @@ enum StarEventLedger {
 
     // MARK: 日期與時間夾限
 
-    /// 全勤與任務的 `yyyyMMdd`。**和 `TaskSchedulerService` 的去重規則同一套曆法**，
-    /// 實作只有一份（PR3 的 `DailyBonusRegister.dayKey`），這裡只是轉呼叫。
+    /// 全勤與任務的 `yyyyMMdd`。實作只有一份（`DailyBonusRegister.dayKey`），這裡只是轉呼叫。
+    ///
+    /// 切日的那一刻仍然和 `TaskSchedulerService` 的去重規則一致：那邊用 `startOfDay`／
+    /// `isDate(_:inSameDayAs:)`，日界線只看時區，不看曆法識別碼；這裡換掉的只是「標籤」。
+    ///
+    /// **曆法固定是公曆、只沿用時區**：裝置把行事曆設成民國曆／和曆／佛曆時，
+    /// 同一天會算出 01150921／00080921／25690921，同一個使用者動作在兩台裝置上
+    /// 就得到不同的 `src` → 不同的事件 id → 重複加星（F1）；字串比大小的暫存器 cutoff
+    /// 還會把成員的全勤事件判成過期（F2）。理由與例子寫在 `DailyBonusRegister.dayKey`。
     static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
         DailyBonusRegister.dayKey(for: date, calendar: calendar)
     }
@@ -464,8 +498,9 @@ enum StarEventLedger {
     static func bonusCutoffDayKey(now: Date,
                                   keepingDays: Int = DailyBonusRegister.defaultKeepingDays,
                                   calendar: Calendar = .current) -> String {
-        let cutoffDate = calendar.date(byAdding: .day, value: -(max(keepingDays, 1) - 1), to: now) ?? now
-        return DailyBonusRegister.dayKey(for: cutoffDate, calendar: calendar)
+        let gregorian = DailyBonusRegister.gregorian(like: calendar)
+        let cutoffDate = gregorian.date(byAdding: .day, value: -(max(keepingDays, 1) - 1), to: now) ?? now
+        return DailyBonusRegister.dayKey(for: cutoffDate, calendar: gregorian)
     }
 
     // MARK: §4.3 套用與重算

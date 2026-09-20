@@ -444,7 +444,8 @@ struct AgreementSheetView: View {
             StarEventRecorder.shared.commit()
         } catch {
             StarEventRecorder.shared.discard()
-            modelContext.rollback()
+            // 1.16 這裡本來就會 return，只有 rollback 是 1.17 新加的：開關關閉時不回捲。
+            if StarEventRecorder.shared.isRecording { modelContext.rollback() }
             saveError = error.localizedDescription
             return
         }
@@ -556,7 +557,8 @@ struct AgreementHistoryView: View {
             StarEventRecorder.shared.commit()
         } catch {
             StarEventRecorder.shared.discard()
-            modelContext.rollback()
+            // 同上：1.16 本來就 return，rollback 是 1.17 才有的。
+            if StarEventRecorder.shared.isRecording { modelContext.rollback() }
             print("[Agreement] revoke save failed: \(error)")
             return
         }
