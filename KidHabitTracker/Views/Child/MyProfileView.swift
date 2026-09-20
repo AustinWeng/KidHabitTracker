@@ -56,6 +56,11 @@ struct MyProfileView: View {
                                     weeklySummaryCard
                                 }
                                 .buttonStyle(.plain)
+                                #if DEBUG
+                                // 1.17 截圖鉤子的中段錨點：-screenshotScroll=middle
+                                // 從這裡往下帶到「等級」區（simctl 不能捲）。
+                                .id(Self.middleSectionAnchor)
+                                #endif
                             }
 
                             // Level progress
@@ -92,6 +97,14 @@ struct MyProfileView: View {
                            args.contains("-screenshotScroll=bottom") {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                                 proxy.scrollTo(Self.agreementSectionAnchor, anchor: .center)
+                            }
+                        }
+                        // -screenshotScroll=middle 捲到「本週總覽」卡頂，
+                        // 讓本週總覽與等級兩區同時入鏡（bottom 那張拍不到）。
+                        if args.contains("-screenshotMode"),
+                           args.contains("-screenshotScroll=middle") {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                                proxy.scrollTo(Self.middleSectionAnchor, anchor: .top)
                             }
                         }
                         #endif
@@ -423,6 +436,11 @@ struct MyProfileView: View {
 
     /// ScrollViewReader 錨點：今天頁的今日約定卡跳轉目的地。
     private static let agreementSectionAnchor = "agreementSection"
+
+    #if DEBUG
+    /// 1.17 截圖鉤子的中段錨點（-screenshotScroll=middle）。只在 DEBUG 編進去。
+    private static let middleSectionAnchor = "profileMiddleSection"
+    #endif
 
     /// 消費 scrollToAgreementsToken：等 tab 切換動畫落定再捲到約定記錄區。
     private func scrollToAgreements(_ proxy: ScrollViewProxy) {
