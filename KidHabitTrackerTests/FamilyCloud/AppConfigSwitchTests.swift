@@ -1,0 +1,398 @@
+import CloudKit
+import StoreKit
+import XCTest
+@testable import KidHabitTracker
+
+/// 1.17 第 3 個 PR：遠端開關（規格 §7、§11.1 的 `AppConfigSwitch` 那一列）。
+///
+/// 三個重點：
+/// 1. **三層驗證**：`__defaultOwner__` 要先解析；冒名的記錄「當作不存在」——
+///    不能拿來開，**也不能拿來關**（這一條有專門的測試）。
+/// 2. **fail-closed**：拿不到自己的 userRecordName、讀不到記錄、schema 還沒部署，
+///    一律不是「可信的開關」。
+/// 3. **kill switch**：任何一台讀到驗證通過的 `memberSyncEnabled=0` 就立刻關閉。
+final class AppConfigSwitchTests: XCTestCase {
+
+    private let austin = AppConfigSwitch.trustedOwnerRecordName
+    private let stranger = "_0544601fc739392b1e7796165fef0e3f"   // 階段 0 的第二個 Apple ID
+    private let defaultOwner = CKCurrentUserDefaultName           // "__defaultOwner__"
+
+    private func on(_ generation: Int64 = 1, _ date: Date = .now) -> ExtSyncState {
+        ExtSyncState(on: true, generation: generation, decidedAt: date)
+    }
+
+    private func config(enabled: Bool = true, minBuild: Int64 = 0, generation: Int64 = 1) -> AppConfigDTO {
+        AppConfigDTO(memberSyncEnabled: enabled, generation: generation, minBuild: minBuild,
+                     heldChildDeletionHours: 24, note: nil,
+                     updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                     creatorUserRecordName: austin, lastModifiedUserRecordName: austin)
+    }
+
+    // MARK: - 1. 三層驗證（§7.2）
+
+    /// Austin 自己的裝置讀自己建的記錄時，伺服器回的是 `__defaultOwner__`。
+    func testDefaultOwnerOnAustinsOwnDeviceIsTrusted() {
+        XCTAssertEqual(
+            AppConfigSwitch.verify(creator: defaultOwner, lastModifier: defaultOwner, currentUserRecordName: austin),
+            .trusted
+        )
+    }
+
+    /// `__defaultOwner__` ＋ 拿不到這台的 userRecordName → fail-closed。
+    func testDefaultOwnerWithoutIdentityIsUnverifiable() {
+        XCTAssertEqual(
+            AppConfigSwitch.verify(creator: defaultOwner, lastModifier: defaultOwner, currentUserRecordName: nil),
+            .unverifiable
+        )
+    }
+
+    /// 別人的裝置讀 Austin 建的記錄：伺服器回實名，直接比對。
+    func testRealNameCreatorIsTrustedOnAnyDevice() {
+        XCTAssertEqual(
+            AppConfigSwitch.verify(creator: austin, lastModifier: austin, currentUserRecordName: stranger),
+            .trusted
+        )
+    }
+
+    func testImpostorCreatorIsRejected() {
+        let verdict = AppConfigSwitch.verify(creator: stranger, lastModifier: stranger, currentUserRecordName: stranger)
+        guard case .impostor(let reason) = verdict else { return XCTFail("應該是 impostor，實際是 \(verdict)") }
+        XCTAssertTrue(reason.contains("建立者"))
+        XCTAssertFalse(reason.contains(stranger), "診斷訊息不印完整的 userRecordName")
+    }
+
+    /// 第 3 層：建立者是 Austin，但最後修改者換人（理論上 `_creator`＝Write 擋得住，
+    /// 這是多一道保險）。
+    func testImpostorLastModifierIsRejected() {
+        let verdict = AppConfigSwitch.verify(creator: austin, lastModifier: stranger, currentUserRecordName: stranger)
+        guard case .impostor(let reason) = verdict else { return XCTFail("應該是 impostor，實際是 \(verdict)") }
+        XCTAssertTrue(reason.contains("最後修改者"))
+    }
+
+    func testMissingIdentityFieldsFailClosed() {
+        guard case .impostor = AppConfigSwitch.verify(creator: nil, lastModifier: austin, currentUserRecordName: austin) else {
+            return XCTFail("沒有建立者欄位＝當作不存在")
+        }
+        guard case .impostor = AppConfigSwitch.verify(creator: "", lastModifier: austin, currentUserRecordName: austin) else {
+            return XCTFail("空的建立者欄位＝當作不存在")
+        }
+        XCTAssertEqual(
+            AppConfigSwitch.verify(creator: austin, lastModifier: nil, currentUserRecordName: austin),
+            .unverifiable
+        )
+        XCTAssertEqual(
+            AppConfigSwitch.verify(creator: austin, lastModifier: defaultOwner, currentUserRecordName: nil),
+            .unverifiable
+        )
+    }
+
+    // MARK: - 2. effectiveOn（§7.3）
+
+    func testKillSwitchTurnsItOffImmediately() {
+        XCTAssertFalse(AppConfigSwitch.effectiveOn(
+            extSyncState: on(), verifiedConfig: config(enabled: false), isFresh: true,
+            lastKnownMinBuild: nil, thisBuild: 10, debugOverride: nil
+        ), "任何一台讀到驗證通過的 memberSyncEnabled=0 就立刻關，不等建立者")
+    }
+
+    /// 快取過期的「關閉」不是 kill switch：照 extSyncState 走（§7.3「讀取失敗 → 沿用」）。
+    func testStaleKillSwitchDoesNotTurnItOff() {
+        XCTAssertTrue(AppConfigSwitch.effectiveOn(
+            extSyncState: on(), verifiedConfig: config(enabled: false), isFresh: false,
+            lastKnownMinBuild: nil, thisBuild: 10, debugOverride: nil
+        ))
+    }
+
+    /// **冒名的記錄不能拿來關，也不能拿來開。** 呼叫端的做法是「驗證不通過就傳 nil」，
+    /// 這支測試把那個約定固定下來：同一筆 `memberSyncEnabled=0`，驗證通過就關得掉，
+    /// 驗證不通過（傳 nil）就關不掉。
+    func testAnImpostorRecordCanNeitherOpenNorClose() {
+        // 關不掉：extSyncState 是 on，冒名的 0 沒有效力。
+        XCTAssertTrue(AppConfigSwitch.effectiveOn(
+            extSyncState: on(), verifiedConfig: nil, isFresh: true,
+            lastKnownMinBuild: nil, thisBuild: 10, debugOverride: nil
+        ))
+        // 開不了：extSyncState 不是 on，冒名的 1 也沒有效力。
+        XCTAssertFalse(AppConfigSwitch.effectiveOn(
+            extSyncState: ExtSyncState(on: false, generation: 1, decidedAt: .now),
+            verifiedConfig: nil, isFresh: true,
+            lastKnownMinBuild: nil, thisBuild: 10, debugOverride: nil
+        ))
+    }
+
+    /// 成員不會因為自己讀到 AppConfig=1 就自行開啟，一定要等建立者寫 extSyncState.on。
+    func testMemberDoesNotOpenItselfFromAppConfigAlone() {
+        XCTAssertFalse(AppConfigSwitch.effectiveOn(
+            extSyncState: nil, verifiedConfig: config(enabled: true), isFresh: true,
+            lastKnownMinBuild: nil, thisBuild: 10, debugOverride: nil
+        ))
+        XCTAssertFalse(AppConfigSwitch.effectiveOn(
+            extSyncState: ExtSyncState(on: false, generation: 2, decidedAt: .now),
+            verifiedConfig: config(enabled: true), isFresh: true,
+            lastKnownMinBuild: nil, thisBuild: 10, debugOverride: nil
+        ))
+    }
+
+    func testMinBuild() {
+        // 低於 minBuild 的 build 一律關閉。
+        XCTAssertFalse(AppConfigSwitch.effectiveOn(
+            extSyncState: on(), verifiedConfig: config(minBuild: 42), isFresh: true,
+            lastKnownMinBuild: nil, thisBuild: 41, debugOverride: nil
+        ))
+        XCTAssertTrue(AppConfigSwitch.effectiveOn(
+            extSyncState: on(), verifiedConfig: config(minBuild: 42), isFresh: true,
+            lastKnownMinBuild: nil, thisBuild: 42, debugOverride: nil
+        ))
+        // 這一輪讀不到 AppConfig，但以前讀成功過：用上次記得的 minBuild（可以過期）。
+        XCTAssertFalse(AppConfigSwitch.effectiveOn(
+            extSyncState: on(), verifiedConfig: nil, isFresh: false,
+            lastKnownMinBuild: 42, thisBuild: 41, debugOverride: nil
+        ))
+        // 從來沒讀成功過 → 不做 minBuild 檢查（§5.2 標記的判讀）。
+        XCTAssertTrue(AppConfigSwitch.effectiveOn(
+            extSyncState: on(), verifiedConfig: nil, isFresh: false,
+            lastKnownMinBuild: nil, thisBuild: 0, debugOverride: nil
+        ))
+    }
+
+    func testDebugOverrideWinsBothWays() {
+        XCTAssertTrue(AppConfigSwitch.effectiveOn(
+            extSyncState: nil, verifiedConfig: config(enabled: false), isFresh: true,
+            lastKnownMinBuild: 999, thisBuild: 1, debugOverride: true
+        ))
+        XCTAssertFalse(AppConfigSwitch.effectiveOn(
+            extSyncState: on(), verifiedConfig: config(enabled: true), isFresh: true,
+            lastKnownMinBuild: nil, thisBuild: 10, debugOverride: false
+        ))
+    }
+
+    func testBuildParsing() {
+        XCTAssertEqual(AppConfigSwitch.build(from: "42"), 42)
+        XCTAssertEqual(AppConfigSwitch.build(from: " 42 "), 42)
+        XCTAssertEqual(AppConfigSwitch.build(from: "1.16.0"), 0, "解析不出來＝0＝只要 minBuild>0 就關閉")
+        XCTAssertEqual(AppConfigSwitch.build(from: nil), 0)
+    }
+
+    // MARK: - 3. 本機除錯覆寫的閘門（§7.3 最後一列）
+
+    func testDebugOverrideGateTruthTable() {
+        let environments: [AppStore.Environment?] = [nil, .production, .sandbox, .xcode]
+        let names: [String?] = [nil, austin, stranger, "_nobody"]
+        for environment in environments {
+            for name in names {
+                let expected = (environment == .sandbox || environment == .xcode)
+                    && (name == austin || name == stranger)
+                XCTAssertEqual(
+                    DebugSwitchOverride.isAvailable(environment: environment, userRecordName: name),
+                    expected,
+                    "environment=\(environment?.rawValue ?? "nil") name=\(name ?? "nil")"
+                )
+            }
+        }
+    }
+
+    /// App Store（production）即使是 Austin 的帳號也不給覆寫——TestFlight 與 App Store
+    /// 共用同一個 Release 執行檔，只能靠執行期的 environment 區分。
+    func testProductionNeverAllowsTheOverrideEvenForAustin() {
+        XCTAssertFalse(DebugSwitchOverride.isAvailable(environment: .production, userRecordName: austin))
+    }
+
+    func testStoredOverrideIsGatedByTheAllowList() {
+        let defaults = UserDefaults(suiteName: "AppConfigSwitchTests.override")!
+        defaults.removePersistentDomain(forName: "AppConfigSwitchTests.override")
+        defer { defaults.removePersistentDomain(forName: "AppConfigSwitchTests.override") }
+
+        XCTAssertNil(DebugSwitchOverride.stored(userRecordName: austin, in: defaults))
+        DebugSwitchOverride.setStored(true, in: defaults)
+        XCTAssertEqual(DebugSwitchOverride.stored(userRecordName: austin, in: defaults), true)
+        XCTAssertNil(DebugSwitchOverride.stored(userRecordName: "_nobody", in: defaults),
+                     "換了 Apple ID 之後舊的覆寫值自動失效")
+        XCTAssertNil(DebugSwitchOverride.stored(userRecordName: nil, in: defaults))
+        DebugSwitchOverride.setStored(nil, in: defaults)
+        XCTAssertNil(DebugSwitchOverride.stored(userRecordName: austin, in: defaults))
+    }
+
+    // MARK: - 4. 快取（§2.6）
+
+    func testCacheRoundTripAndFreshness() throws {
+        let defaults = UserDefaults(suiteName: "AppConfigSwitchTests.cache")!
+        defaults.removePersistentDomain(forName: "AppConfigSwitchTests.cache")
+        defer { defaults.removePersistentDomain(forName: "AppConfigSwitchTests.cache") }
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let cache = AppConfigCache(config: config(minBuild: 7), verdict: "trusted", fetchedAt: now,
+                                   lastKnownMinBuild: 7, lastKnownGeneration: 1)
+        cache.save(to: defaults)
+        let loaded = try XCTUnwrap(AppConfigCache.load(from: defaults))
+        XCTAssertEqual(loaded, cache)
+        XCTAssertTrue(cache.isFresh(now: now.addingTimeInterval(3_599)))
+        XCTAssertFalse(cache.isFresh(now: now.addingTimeInterval(3_601)))
+        XCTAssertFalse(cache.isFresh(now: now.addingTimeInterval(-10)), "時鐘倒退也算不新鮮")
+        XCTAssertNotNil(cache.verifiedConfig)
+
+        let impostor = AppConfigCache(config: config(), verdict: "impostor", fetchedAt: now)
+        XCTAssertNil(impostor.verifiedConfig, "驗證不通過的設定值拿不出來")
+        let unverifiable = AppConfigCache(config: nil, verdict: "unverifiable", fetchedAt: now)
+        XCTAssertNil(unverifiable.verifiedConfig)
+    }
+
+    // MARK: - 5. 讀取（AppConfigReader ＋ Fake gateway）
+
+    @MainActor
+    private func makeReader(_ gateway: FakeFamilyCloudGateway, suite: String) -> (AppConfigReader, UserDefaults) {
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return (AppConfigReader(gateway: gateway, defaults: defaults), defaults)
+    }
+
+    @MainActor
+    func testReaderCachesATrustedConfig() async throws {
+        ICloudSignInTestOverride.forced = true
+        defer { ICloudSignInTestOverride.forced = nil }
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(austin)
+        await gateway.setAppConfig(AppConfigDTO(
+            memberSyncEnabled: true, generation: 3, minBuild: 9, heldChildDeletionHours: 24,
+            note: nil, updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            creatorUserRecordName: defaultOwner, lastModifiedUserRecordName: defaultOwner
+        ))
+        let (reader, defaults) = makeReader(gateway, suite: "AppConfigSwitchTests.reader1")
+        defer { defaults.removePersistentDomain(forName: "AppConfigSwitchTests.reader1") }
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        await reader.refreshIfStale(now: now)
+
+        let cached = try XCTUnwrap(reader.cached)
+        XCTAssertEqual(cached.verdict, "trusted")
+        XCTAssertEqual(cached.verifiedConfig?.generation, 3)
+        XCTAssertEqual(cached.lastKnownMinBuild, 9)
+        XCTAssertEqual(cached.lastKnownGeneration, 3)
+        XCTAssertEqual(AppConfigCache.load(from: defaults), cached, "要真的落地，冷啟動才讀得回來")
+
+        // 新鮮的快取不再打 CloudKit。
+        let before = await gateway.callCount("fetchAppConfig")
+        await reader.refreshIfStale(now: now.addingTimeInterval(60))
+        let after = await gateway.callCount("fetchAppConfig")
+        XCTAssertEqual(before, after)
+        // 過期就重讀。
+        await reader.refreshIfStale(now: now.addingTimeInterval(3_700))
+        let refetched = await gateway.callCount("fetchAppConfig")
+        XCTAssertEqual(refetched, after + 1)
+    }
+
+    @MainActor
+    func testReaderMarksAnImpostorRecordAndKeepsNoConfig() async throws {
+        ICloudSignInTestOverride.forced = true
+        defer { ICloudSignInTestOverride.forced = nil }
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(stranger)
+        await gateway.setAppConfig(AppConfigDTO(
+            memberSyncEnabled: false, generation: 9, minBuild: 999, heldChildDeletionHours: 0,
+            note: "我是冒名的", updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            creatorUserRecordName: stranger, lastModifiedUserRecordName: stranger
+        ))
+        let (reader, defaults) = makeReader(gateway, suite: "AppConfigSwitchTests.reader2")
+        defer { defaults.removePersistentDomain(forName: "AppConfigSwitchTests.reader2") }
+
+        await reader.refreshIfStale()
+
+        let cached = try XCTUnwrap(reader.cached)
+        XCTAssertEqual(cached.verdict, "impostor")
+        XCTAssertNil(cached.config, "冒名的內容一個欄位都不留")
+        XCTAssertNil(cached.verifiedConfig)
+        XCTAssertNil(cached.lastKnownMinBuild, "冒名的 minBuild 不可以被記住")
+        // 而且它關不掉一個開著的家庭。
+        XCTAssertTrue(AppConfigSwitch.effectiveOn(
+            extSyncState: on(), verifiedConfig: cached.verifiedConfig, isFresh: cached.isFresh(),
+            lastKnownMinBuild: cached.lastKnownMinBuild, thisBuild: 10, debugOverride: nil
+        ))
+    }
+
+    /// 記錄根本不存在（還沒建）與 Production schema 還沒部署，都是「沒有可信的開關」，
+    /// 不是「關閉的證據」。
+    @MainActor
+    func testMissingRecordAndUndeployedSchemaBothBecomeUnverifiable() async throws {
+        ICloudSignInTestOverride.forced = true
+        defer { ICloudSignInTestOverride.forced = nil }
+        for code in [CKError.Code.unknownItem, .serverRejectedRequest] {
+            let gateway = FakeFamilyCloudGateway()
+            await gateway.setMe(austin)
+            if code == .serverRejectedRequest {
+                await gateway.setAppConfig(config())
+                await gateway.setErrorAlways("fetchAppConfig", FamilyCloudError(code: .partialFailure, effectiveCode: code, message: "schema"))
+            }
+            let suite = "AppConfigSwitchTests.reader3.\(code.rawValue)"
+            let (reader, defaults) = makeReader(gateway, suite: suite)
+            defer { defaults.removePersistentDomain(forName: suite) }
+
+            await reader.refreshIfStale()
+
+            let cached = try XCTUnwrap(reader.cached, "\(code)")
+            XCTAssertEqual(cached.verdict, "unverifiable", "\(code)")
+            XCTAssertNil(cached.verifiedConfig, "\(code)")
+        }
+    }
+
+    /// 離線：**不動快取**，沿用上一次的值（可能已經過期）。
+    @MainActor
+    func testOfflineKeepsTheOldCacheUntouched() async throws {
+        ICloudSignInTestOverride.forced = true
+        defer { ICloudSignInTestOverride.forced = nil }
+        let suite = "AppConfigSwitchTests.reader4"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let old = AppConfigCache(config: config(minBuild: 5), verdict: "trusted",
+                                 fetchedAt: Date(timeIntervalSince1970: 1_799_992_800),
+                                 lastKnownMinBuild: 5, lastKnownGeneration: 1)
+        old.save(to: defaults)
+
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.goOffline()
+        let reader = AppConfigReader(gateway: gateway, defaults: defaults)
+        await reader.refreshIfStale()
+
+        XCTAssertEqual(reader.cached, old, "離線不可以把快取洗掉")
+        XCTAssertEqual(AppConfigCache.load(from: defaults), old)
+    }
+
+    /// fail-closed：`__defaultOwner__` ＋ 這台拿不到 userRecordName（離線／沒登入）。
+    @MainActor
+    func testUnavailableIdentityMakesTheConfigUnverifiable() async throws {
+        ICloudSignInTestOverride.forced = true
+        defer { ICloudSignInTestOverride.forced = nil }
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(nil)
+        await gateway.setAppConfig(AppConfigDTO(
+            memberSyncEnabled: true, generation: 1, minBuild: 0, heldChildDeletionHours: 24,
+            note: nil, updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            creatorUserRecordName: defaultOwner, lastModifiedUserRecordName: defaultOwner
+        ))
+        let suite = "AppConfigSwitchTests.reader5"
+        let (reader, defaults) = makeReader(gateway, suite: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        await reader.refreshIfStale()
+
+        XCTAssertEqual(reader.cached?.verdict, "unverifiable")
+        XCTAssertNil(reader.cached?.verifiedConfig)
+    }
+
+    /// 沒登入 iCloud 的裝置一律不碰 CloudKit（和所有同步入口同一道守門）。
+    @MainActor
+    func testSignedOutDeviceNeverTouchesCloudKit() async {
+        ICloudSignInTestOverride.forced = false
+        defer { ICloudSignInTestOverride.forced = nil }
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setAppConfig(config())
+        let suite = "AppConfigSwitchTests.reader6"
+        let (reader, defaults) = makeReader(gateway, suite: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        await reader.refreshIfStale()
+
+        let calls = await gateway.calls
+        XCTAssertTrue(calls.isEmpty, "未登入就不該有任何雲端呼叫，實際是 \(calls)")
+        XCTAssertNil(reader.cached)
+    }
+}

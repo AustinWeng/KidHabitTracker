@@ -752,7 +752,9 @@ final class FamilyMembershipTests: XCTestCase {
         let fn = try XCTUnwrap(sync.range(of: "func markRemoteAsDeleted("))
         let rest = sync[fn.upperBound...]
         let preCheck = try XCTUnwrap(rest.range(of: "FamilyDeletionPolicy.cloudPermission("))
-        let save = try XCTUnwrap(rest.range(of: "try await saveOverwriting(tombstone)"))
+        // 1.17 第 3 個 PR：標記的強制覆寫搬進 gateway，字面值跟著改；斷言語意不變
+        // （權限預檢的三段仍然全部在寫出標記之前）。
+        let save = try XCTUnwrap(rest.range(of: "try await saveOverwritingTombstone("))
         XCTAssertLessThan(preCheck.lowerBound, save.lowerBound)
         let notPermitted = try XCTUnwrap(rest.range(of: "case .notPermitted:\n            return .notPermitted"))
         XCTAssertLessThan(notPermitted.lowerBound, save.lowerBound)

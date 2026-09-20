@@ -1,0 +1,327 @@
+import CloudKit
+import Foundation
+import StoreKit
+
+// MARK: - 遠端開關（SYNC_1.17_SPEC.md §7）
+//
+// 三段式：
+//
+//   AppConfig（Austin 用 CloudKit Console 開發者模式設定）
+//       │ 讀取 ＋ 三層驗證（§7.2）＋ 快取 1 小時
+//       ▼
+//   family-<code>.extSyncState = {on, generation}   ← 只有建立者寫，全家共同依據
+//       │
+//       ▼
+//   effectiveOn（每台，純函式）
+//
+// 純邏輯（`verify`／`effectiveOn`）和讀取快取（`AppConfigReader`）分開：
+// 前者好測、沒有副作用；後者是唯一碰 gateway 與 UserDefaults 的地方。
+//
+// **這個 PR（第 3 個）的鐵則：開關關閉時行為和 1.16 完全相同。**
+// 所以 `AppConfigReader` 刻意**沒有**被接到 `performSync` 上——同步路徑一次
+// CloudKit 讀取都不會多，呼叫序列仍然是「讀標記 → 讀家庭 → 條件寫入」。
+// 冷啟動／回前景的重讀時機（§7.3 的表格第 1 列）留給接線那個 PR，
+// 屆時開關已經有真實用途。
+//
+// PR3 的 `effectiveOn` 只吃本機快取（不讀網路），而快取只有 `AppConfigReader`
+// 寫得進去、這個 PR 又沒有呼叫它——所以實務上恆為 false。
+// 就算它算出 true（例如伺服器上的 `extSyncState.on` 已經是真），
+// `FamilySyncRoute` 的結果也只是寫進診斷 log，**沒有任何寫入路徑會分流**。
+
+enum AppConfigSwitch {
+
+    /// App 內寫死的 Austin userRecordName（§7.2 第 2 層）。
+    /// 同一個 Apple ID 在 Development 與 Production 相同（規格附錄 B 第 6 件）。
+    static let trustedOwnerRecordName = "_1095e3d78c9d7b880c11aa725ed5f173"
+
+    /// §2.5：公開庫 AppConfig 型別的 recordName。搶名風險與退路見 §7.2 第 1 層。
+    static let recordName = "appconfig-v1"
+
+    /// §7.3：快取 ≤ 1 小時才算「新鮮」。
+    static let freshness: TimeInterval = 3_600
+
+    /// 這個 build（CFBundleVersion）。解析不出來 → 0 → 只要 minBuild > 0 就關閉（fail-closed）。
+    static var currentBuild: Int64 {
+        build(from: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+    }
+
+    static func build(from raw: String?) -> Int64 {
+        guard let raw, let value = Int64(raw.trimmingCharacters(in: .whitespaces)) else { return 0 }
+        return value
+    }
+
+    // MARK: - 第 2、3 層驗證（純函式，§7.2）
+
+    enum Verdict: Sendable, Equatable {
+        /// 驗證通過：可以用來開，也可以用來關（kill switch）。
+        case trusted
+        /// creator／lastModifier 不是 Austin → **當作這筆記錄不存在**
+        /// （不能拿來開，也不能拿來關），記診斷。
+        case impostor(reason: String)
+        /// creator 是 `__defaultOwner__` 但拿不到這台的 userRecordName，
+        /// 或最後修改者欄位缺 → fail-closed，當作沒有可信的開關。
+        case unverifiable
+
+        var storageValue: String {
+            switch self {
+            case .trusted: return "trusted"
+            case .impostor: return "impostor"
+            case .unverifiable: return "unverifiable"
+            }
+        }
+
+        var isTrusted: Bool { self == .trusted }
+    }
+
+    /// `creator` / `lastModifier` 傳**未解析**的值；`__defaultOwner__` 在這裡用
+    /// `AppleIDRelation.resolvedName(_:currentUserName:)` 解析（和 `pinCreator` 同一套）。
+    ///
+    /// Austin 自己的裝置讀自己建的記錄時，伺服器回的就是 `__defaultOwner__`
+    /// （規格 §7.2 第 2 層），所以這一步不能省。
+    static func verify(
+        creator: String?,
+        lastModifier: String?,
+        currentUserRecordName: String?,
+        trustedOwner: String = trustedOwnerRecordName
+    ) -> Verdict {
+        guard let rawCreator = creator, !rawCreator.isEmpty else {
+            return .impostor(reason: "AppConfig 沒有建立者欄位")
+        }
+        guard let resolvedCreator = AppleIDRelation.resolvedName(rawCreator, currentUserName: currentUserRecordName) else {
+            // `__defaultOwner__` ＋ 拿不到自己的名字：無法判斷，fail-closed。
+            return .unverifiable
+        }
+        guard resolvedCreator == trustedOwner else {
+            return .impostor(reason: "建立者是 \(redacted(resolvedCreator))，不是寫死的擁有者")
+        }
+        guard let rawModifier = lastModifier, !rawModifier.isEmpty else {
+            return .unverifiable
+        }
+        guard let resolvedModifier = AppleIDRelation.resolvedName(rawModifier, currentUserName: currentUserRecordName) else {
+            return .unverifiable
+        }
+        guard resolvedModifier == trustedOwner else {
+            return .impostor(reason: "最後修改者是 \(redacted(resolvedModifier))，不是寫死的擁有者")
+        }
+        return .trusted
+    }
+
+    /// 診斷字串不印完整的 userRecordName。
+    static func redacted(_ name: String) -> String {
+        name.count <= 10 ? name : String(name.prefix(10)) + "…"
+    }
+
+    // MARK: - effectiveOn（純函式，§7.3）
+
+    /// 判斷順序（逐條對應規格 §7.3）：
+    ///
+    /// 1. `debugOverride` 有值 → 直接回它（限 `DebugSwitchOverride.isAvailable` 通過）
+    /// 2. 驗證通過而且新鮮的 `memberSyncEnabled == 0` → false（kill switch，
+    ///    任何一台讀到就立刻關，不等建立者）
+    /// 3. `extSyncState?.on != true` → false（成員不因自己讀到 AppConfig=1 就自行開啟）
+    /// 4. `thisBuild < minBuild` → false
+    /// 5. 其餘 → true
+    ///
+    /// - Parameters:
+    ///   - extSyncState: family-<code> 上的值，**全家共同依據**。
+    ///   - verifiedConfig: **驗證通過**的 AppConfig；impostor 與 unverifiable 一律傳 nil。
+    ///   - isFresh: 快取在 1 小時內。
+    ///   - lastKnownMinBuild: 上一次驗證通過的 minBuild（可以過期）。從沒讀成功過 → nil。
+    ///   - debugOverride: 本機除錯覆寫（§7.3 最後一列），只在閘門通過時才有值。
+    ///
+    /// 第 4 條的 `?? 0`（從沒讀成功過 AppConfig 時不檢查 minBuild）是一個**判讀**：
+    /// `extSyncState.on == true` 只可能由一台「AppConfig 讀取新鮮且驗證通過」的建立者
+    /// 寫出來，所以此時開啟至少經過一次完整驗證；加上 kill switch 的即時性，這個放寬
+    /// 不會讓有 bug 的 build 失控。**要在 PR 說明裡標出來讓 Austin 確認。**
+    static func effectiveOn(
+        extSyncState: ExtSyncState?,
+        verifiedConfig: AppConfigDTO?,
+        isFresh: Bool,
+        lastKnownMinBuild: Int64?,
+        thisBuild: Int64,
+        debugOverride: Bool?
+    ) -> Bool {
+        if let debugOverride { return debugOverride }
+        if let verifiedConfig, verifiedConfig.memberSyncEnabled == false, isFresh { return false }
+        guard extSyncState?.on == true else { return false }
+        let minBuild = verifiedConfig?.minBuild ?? lastKnownMinBuild ?? 0
+        if thisBuild < minBuild { return false }
+        return true
+    }
+}
+
+// MARK: - 快取（§2.6 `AppConfigCache`，UserDefaults）
+
+struct AppConfigCache: Codable, Sendable, Equatable {
+
+    static let defaultsKey = "AppConfigCache"
+
+    /// **只有驗證通過時才放值**；impostor 與 unverifiable 都是 nil。
+    var config: AppConfigDTO?
+    /// trusted / impostor / unverifiable
+    var verdict: String
+    var fetchedAt: Date
+    /// 最後一次驗證通過的 minBuild／generation，**過期也留著**（`effectiveOn` 第 4 條用）。
+    var lastKnownMinBuild: Int64?
+    var lastKnownGeneration: Int64?
+
+    init(config: AppConfigDTO?, verdict: String, fetchedAt: Date,
+         lastKnownMinBuild: Int64? = nil, lastKnownGeneration: Int64? = nil) {
+        self.config = config
+        self.verdict = verdict
+        self.fetchedAt = fetchedAt
+        self.lastKnownMinBuild = lastKnownMinBuild
+        self.lastKnownGeneration = lastKnownGeneration
+    }
+
+    func isFresh(now: Date = .now, freshness: TimeInterval = AppConfigSwitch.freshness) -> Bool {
+        let age = now.timeIntervalSince(fetchedAt)
+        return age >= 0 && age <= freshness
+    }
+
+    /// 驗證通過才拿得到設定值（`effectiveOn` 的 `verifiedConfig` 參數）。
+    var verifiedConfig: AppConfigDTO? {
+        verdict == AppConfigSwitch.Verdict.trusted.storageValue ? config : nil
+    }
+
+    /// 這是**純本機**的快取，不跨裝置、不上雲，所以用預設的日期策略
+    /// （`timeIntervalSinceReferenceDate`，原樣還原），不是快照用的 ISO8601——
+    /// ISO8601 會把時間截到秒，存回來的 `fetchedAt` 就不等於當初那一個 Date。
+    static func load(from defaults: UserDefaults = .standard) -> AppConfigCache? {
+        guard let data = defaults.data(forKey: defaultsKey) else { return nil }
+        return try? JSONDecoder().decode(AppConfigCache.self, from: data)
+    }
+
+    func save(to defaults: UserDefaults = .standard) {
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        defaults.set(data, forKey: Self.defaultsKey)
+    }
+
+    static func clear(in defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: defaultsKey)
+    }
+}
+
+// MARK: - 讀取（唯一碰 gateway 的地方）
+
+/// §7.3 的讀取時機：冷啟動；回前景時快取超過 1 小時；同步開始前快取超過 1 小時。
+/// **PR3 還沒有任何呼叫端**（見檔頭），接線在開關真的有用途的那個 PR。
+@MainActor
+final class AppConfigReader {
+
+    private let gateway: FamilyCloudGateway
+    private let defaults: UserDefaults
+
+    private(set) var cached: AppConfigCache?
+
+    init(gateway: FamilyCloudGateway, defaults: UserDefaults = .standard) {
+        self.gateway = gateway
+        self.defaults = defaults
+        self.cached = AppConfigCache.load(from: defaults)
+    }
+
+    func refreshIfStale(now: Date = .now) async {
+        if let cached, cached.isFresh(now: now) { return }
+        await refresh(now: now)
+    }
+
+    /// 讀取失敗（離線）→ **不動快取**，沿用目前的值（可能已過期）。
+    /// `unknownItem`（記錄不存在）與 `serverRejectedRequest`（Production schema 還沒部署）
+    /// → 視為「沒有可信的開關」，快取成 unverifiable。**不當成關閉的證據**：
+    /// 不能拿來關（kill switch 要 trusted 才算），也不能拿來開。
+    func refresh(now: Date = .now) async {
+        // 沒登入 iCloud 的裝置一律不碰 CloudKit（和所有同步入口同一道守門）。
+        guard CloudKitSyncService.isICloudSignedIn else { return }
+        do {
+            let config = try await gateway.fetchAppConfig(name: AppConfigSwitch.recordName)
+            let me = await gateway.currentUserRecordName()
+            let verdict = AppConfigSwitch.verify(
+                creator: config.creatorUserRecordName,
+                lastModifier: config.lastModifiedUserRecordName,
+                currentUserRecordName: me
+            )
+            if case .impostor(let reason) = verdict {
+                print("[AppConfig] 驗證不通過，當作這筆記錄不存在：\(reason)")
+            }
+            store(config: verdict.isTrusted ? config : nil, verdict: verdict, now: now)
+        } catch let error as FamilyCloudError {
+            switch error.effectiveCode {
+            case .some(.unknownItem), .some(.serverRejectedRequest):
+                store(config: nil, verdict: .unverifiable, now: now)
+            default:
+                return   // 離線等暫時性失敗：不動快取
+            }
+        } catch {
+            return
+        }
+    }
+
+    private func store(config: AppConfigDTO?, verdict: AppConfigSwitch.Verdict, now: Date) {
+        var next = AppConfigCache(
+            config: config,
+            verdict: verdict.storageValue,
+            fetchedAt: now,
+            lastKnownMinBuild: cached?.lastKnownMinBuild,
+            lastKnownGeneration: cached?.lastKnownGeneration
+        )
+        if let config, verdict.isTrusted {
+            next.lastKnownMinBuild = config.minBuild
+            next.lastKnownGeneration = config.generation
+        }
+        cached = next
+        next.save(to: defaults)
+    }
+}
+
+// MARK: - 本機除錯覆寫的閘門（§7.3 最後一列）
+
+/// 放在設定頁的隱藏選單，要家長 PIN。**執行期判斷**：TestFlight 與 App Store 共用
+/// 同一個 Release 執行檔，所以不能用 `#if DEBUG`。
+enum DebugSwitchOverride {
+
+    /// 允許名單：Austin 與階段 0 的第二個測試帳號（規格附錄 B）。
+    static let allowedRecordNames: Set<String> = [
+        AppConfigSwitch.trustedOwnerRecordName,
+        "_0544601fc739392b1e7796165fef0e3f"
+    ]
+
+    static let defaultsKey = "MemberSyncDebugOverride"
+
+    /// 環境與帳號都要過。任何一項拿不到＝不可用（fail-closed）。
+    static func isAvailable(environment: AppStore.Environment?, userRecordName: String?) -> Bool {
+        guard let environment, environment == .sandbox || environment == .xcode else { return false }
+        guard let userRecordName, allowedRecordNames.contains(userRecordName) else { return false }
+        return true
+    }
+
+    /// `AppTransaction.shared` 的 environment。
+    ///
+    /// **只在使用者要打開設定頁隱藏選單的那一刻才呼叫**，絕對不在同步路徑上：
+    /// 沒有 App Store 交易紀錄的裝置會丟錯，Xcode 直接跑又沒設 StoreKit configuration
+    /// 時也可能丟錯或跳登入框。失敗 → nil → 選單不顯示 → 沒有覆寫 → 走遠端開關。
+    static func currentEnvironment() async -> AppStore.Environment? {
+        do {
+            let result = try await AppTransaction.shared
+            guard case .verified(let transaction) = result else { return nil }
+            return transaction.environment
+        } catch {
+            return nil
+        }
+    }
+
+    /// 這台存下來的覆寫值。**寫入前呼叫端一定要先過 `isAvailable`**；
+    /// 讀取端再過一次帳號檢查，換 Apple ID 之後舊值就自動失效。
+    static func stored(userRecordName: String?, in defaults: UserDefaults = .standard) -> Bool? {
+        guard let userRecordName, allowedRecordNames.contains(userRecordName) else { return nil }
+        guard let value = defaults.object(forKey: defaultsKey) as? Bool else { return nil }
+        return value
+    }
+
+    static func setStored(_ value: Bool?, in defaults: UserDefaults = .standard) {
+        if let value {
+            defaults.set(value, forKey: defaultsKey)
+        } else {
+            defaults.removeObject(forKey: defaultsKey)
+        }
+    }
+}

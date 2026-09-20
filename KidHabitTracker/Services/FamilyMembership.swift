@@ -666,6 +666,13 @@ enum FamilyJoinFailure: Equatable, Sendable {
             self = Self.classify(ckError)
             return
         }
+        // 1.17 第 3 個 PR：雲端讀寫改走 FamilyCloudGateway，加入流程拿到的是
+        // FamilyCloudError。分類結果必須和上面那條 CKError 路徑一字不差，否則
+        // 「找不到此家庭代碼」會退化成「連線失敗」。
+        if let cloudError = error as? FamilyCloudError {
+            self = Self.classify(cloudError)
+            return
+        }
         // URLError 與其他未知錯誤：多半是連線問題，不能說成「找不到代碼」。
         self = .connection
     }
@@ -683,6 +690,23 @@ enum FamilyJoinFailure: Equatable, Sendable {
                 return classify(first)
             }
             return .connection
+        default:
+            return .connection
+        }
+    }
+
+    /// gateway 已經把 partialFailure 拆好（effectiveCode），所以這裡直接用它，
+    /// 結果和 `classify(_ ckError:)` 的遞迴一致。
+    private static func classify(_ error: FamilyCloudError) -> FamilyJoinFailure {
+        // 不是 CKError（URLError 等）→ 兩個 code 都是 nil → 連線問題。
+        guard let code = error.effectiveCode ?? error.code else { return .connection }
+        switch code {
+        case .unknownItem:
+            return .notFound
+        case .serverRejectedRequest:
+            return .serviceNotReady
+        case .notAuthenticated:
+            return .notSignedIn
         default:
             return .connection
         }

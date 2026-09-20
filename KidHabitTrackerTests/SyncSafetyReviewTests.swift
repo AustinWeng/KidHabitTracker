@@ -389,7 +389,9 @@ final class SyncSafetyReviewTests: XCTestCase {
         let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
         let repair = try section(from: "func repairForeignDeletion(", in: sync)
         let rebuild = try XCTUnwrap(repair.range(of: "mode: .creatorRestore"))
-        let delete = try XCTUnwrap(repair.range(of: "publicDB.deleteRecord(withID: tombstoneID)"))
+        // 1.17 第 3 個 PR：CloudKit 讀寫改走 gateway，字面值跟著改；斷言語意不變
+        // （刪除標記仍然在 `mode: .creatorRestore` 重建之後，而且整段只有 1 次刪除呼叫）。
+        let delete = try XCTUnwrap(repair.range(of: "gateway.deleteRecord(name: tombstoneName)"))
         XCTAssertLessThan(rebuild.lowerBound, delete.lowerBound, "先重建再刪標記：沒有「沒標記也沒記錄」的空檔")
         XCTAssertEqual(repair.components(separatedBy: "deleteRecord(").count - 1, 1)
         XCTAssertTrue(try section(from: "private func performRemoteDeletionCheck(", in: sync).contains("RemoteDeletionCheck.evaluate("))
