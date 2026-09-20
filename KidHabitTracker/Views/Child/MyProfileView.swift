@@ -255,8 +255,11 @@ struct MyProfileView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, candy ? 3 : 4)
             .background(Capsule().fill(candy ? tokens.surface : tokens.warmGray))
-            .frame(minWidth: 44, minHeight: 44)
+            // 命中區撐到 44pt（膠囊本體約 28pt），但用負 padding 把版面盒縮回原尺寸，
+            // 否則 profileHeader 的 VStack 會把名字往上推約 10pt（第 3 批複查 S4）。
+            .padding(8)
             .contentShape(Rectangle())
+            .padding(-8)
         }
         .buttonStyle(.plain)
         .accessibilityHint("修改生日")
