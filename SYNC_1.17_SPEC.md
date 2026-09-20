@@ -1003,7 +1003,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | 1 | 在 `_icloud`＝Create 下，第二個 Apple ID 能建立任意名稱的 FamilyMember 記錄 | 改設計：recordName 用伺服器配發的名字，靠查詢發現 |
 | 2 | 建立者 Apple ID 改不動、也刪不掉成員建立的記錄 | 如果改得動，代表權限比預期寬，成員記錄可能被竄改，要重新評估 |
 | 3 | 用 familyCode 查詢讀得到別人建立的記錄；recordName 不能被列舉 | 發現新成員要改成「成員把 recordName 寫進某個建立者讀得到的地方」 |
-| 4 | 舊版（1.16）只寫四個欄位寫回時，ext* 會保留 | ext* 改放到獨立記錄；搶名問題改用 Console 開發者模式預先建立（§7.1） |
+| 4 | 舊版（1.16）只寫四個欄位寫回時，ext* 會保留（2026-09-20 改為不實測，改採程式碼證據，見下方結果） | ext* 改放到獨立記錄；搶名問題改用 Console 開發者模式預先建立（§7.1） |
 | 5 | 自訂安全角色能限制 AppConfig 的 Create，只有 Austin 建得了 | 退回只靠用戶端驗證 |
 | 6（附帶） | Console 能不能刪除別人建立的公開記錄；userRecordName 在 Development 和 Production 是否相同；自己讀自己建的記錄時 creatorUserRecordID 是否為 `__defaultOwner__` | 影響孤兒記錄清理、§7.2 寫死的值與解析邏輯 |
 | 7 | FamilyMember 在沒有 `_world` 讀取權限時，familyCode 查詢與 CKQuerySubscription 對已登入的其他 Apple ID 能正常運作（訂閱部分 Austin 2026-09-20 決定不做，只剩查詢，已證實） | 改成 `_world` Read（隱私降級，要寫進隱私說明），或放棄訂閱只靠回前景 |
@@ -1014,7 +1014,11 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 - 第 5、8 件改走更簡單的路，不需要自訂角色（§7.2 第 1 層）。Production 的 Console 開發者模式能否建立記錄，送審前建立 `appconfig-v1` 時確認。
 - 第 6 件的三個問題：Development 的開發者模式刪得掉別人建的記錄（Production 未驗）；兩個環境的 userRecordName 相同；App 讀自己建的記錄時是否拿到 `__defaultOwner__`，要在做法 C 觀察。
 - 第 7 件：查詢已證實可用。訂閱 1.17 不做（§1.4），所以做法 B 的探測 App 不用建了。
-- 第 4 件還沒驗證（做法 C）。
+- **第 4 件不驗了**（Austin 2026-09-20 決定）。原因：做法 C 需要模擬器登入測試 Apple ID，而 Austin 無法建立新的免費帳號；用他自己的 Apple ID 在 Development 跑主 App，會把 9/19 事故後雲端只剩一份的舊家庭資料拉進模擬器，之後任何清除都會同步回雲端（§10.2 第三條）。改用三道防線，依據見 §2.7：
+  1. **程式碼證據（強）**：1.16 與 1.13 的寫回都是 `let record = serverRecord ?? CKRecord(...)`，之後只設四個 key 再存（CloudKitSyncService.swift:328-335；aa536eb:CloudKitSyncService.swift:235-239）。那個 CKRecord 是從伺服器抓下來的完整物件，沒被碰到的欄位會照樣存回去，所以 ext* 保留。衝突重試改用 `ckError.serverRecord`，同樣帶著全部欄位。
+  2. **唯一會遺失的情況已經有對策**：serverRecord 是 nil、也就是舊版「新建」記錄時（只發生在建立者修復流程），ext* 會不見。這正是 §4.6 與 F5 處理的情境：1.17 看不到 extEpoch 就把名單退回 pending、用 AppliedMirror 還原，事件改為等家長確認。
+  3. **上線後實測**：§11.3 第 12 步保留，但要有「建立者 Apple ID 上的 1.16 裝置」才做得了。Austin 目前沒有這種裝置（第二支手機是另一個 Apple ID，成員寫回本來就被拒），所以條件湊得出來再做。
+  風險評估：三道防線都失效時，後果是成員名單與已套用事件清單遺失一輪，由 §4.6 偵測並要求家長確認，不會加錯或掉星星。
 
 ### 10.2 安全規則（9/19 事故的教訓）
 
@@ -1030,7 +1034,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 |---|---|---|---|---|
 | **A. CloudKit Console 的「Act as iCloud Account」，或 `xcrun cktool` 的使用者 token** | 1、2、3、5、6、8 | 最低：不需要任何裝置，也不碰任何私有庫 | Console → Development → Public → 用 test-creator 建立 `family-ZZTEST01`（四個欄位和一個 ext 欄位）→ 切換成 test-member，建立 `family-ZZTEST01-m-<member>` → 用 test-creator 修改或刪除它（預期被拒）→ 用 familyCode 查詢。cktool 支援哪些記錄子命令，要先用 `xcrun cktool --help` 確認 | **首選**，用在 1、2、3、5（2026-09-19 已執行，結果見附錄 B） |
 | **B. 獨立 bundle id 的探測 App**（例如 com.austinweng.KidHabitTracker.probe，iCloud 容器指到同一個容器） | 1、2、3、5、7，可以寫成可重跑的腳本 | 低：探測 App 沒有 SwiftData、不開鏡射，只呼叫 publicCloudDatabase。但登入 Austin 的 Apple ID 仍然碰得到 Development 公開庫 | 在 Developer Portal 新建 App ID 並指派同一個容器 → 單檔 SwiftUI App → 只裝在模擬器或備用機上，並登入測試帳號 | 第 7 件（訂閱）需要真的 App，用這個做法；其餘在 A 做不到自動化時再用 |
-| **C. 模擬器登入測試帳號，跑主 App 的 1.16 Debug build** | 4（一定要跑真的 1.16 寫回程式碼） | 低：模擬器與 Austin 的手機完全隔離；登入測試帳號 | 從 1.16.0 (2) 的 tag 或 commit 50c575c 建出 Debug build → 模擬器 A 登入 test-creator，用代碼 ZZTEST01 建立家庭 → 用做法 A 在 family-ZZTEST01 加上 `extEpoch`、`extAppliedStarEvents` → 在模擬器 A 改一個任務，觸發同步 → 確認 ext 欄位還在、dataJSON 已更新 → 再測 serverRecordChanged 重試路徑 | **第 4 件一定要用這個做法**。1.13（aa536eb）如果還能建置，也跑一次；建不起來就記錄為「只有程式碼證據」 |
+| **C. 模擬器登入測試帳號，跑主 App 的 1.16 Debug build**（2026-09-20 取消，見 §10.1 結果） | 4（一定要跑真的 1.16 寫回程式碼） | 低：模擬器與 Austin 的手機完全隔離；登入測試帳號 | 從 1.16.0 (2) 的 tag 或 commit 50c575c 建出 Debug build → 模擬器 A 登入 test-creator，用代碼 ZZTEST01 建立家庭 → 用做法 A 在 family-ZZTEST01 加上 `extEpoch`、`extAppliedStarEvents` → 在模擬器 A 改一個任務，觸發同步 → 確認 ext 欄位還在、dataJSON 已更新 → 再測 serverRecordChanged 重試路徑 | **第 4 件一定要用這個做法**。1.13（aa536eb）如果還能建置，也跑一次；建不起來就記錄為「只有程式碼證據」 |
 
 **不建議的做法：**
 - 在實機上安裝 Debug build。
@@ -1043,7 +1047,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
    - 如果一定要用 cktool：先 `export-schema` 存完整備份；匯入檔必須以這份完整匯出為底稿、只加不刪；匯入前先 `validate-schema` 並保存差異紀錄，確認沒有任何 CD_* 型別或欄位被移除或改型別。
    - 不論哪種做法，都由 Austin 親自確認差異後才動手。Development 本來就會在用戶端寫入新欄位時自動建立欄位（just-in-time），ext 欄位不一定需要預先建立。
 2. 用做法 A 跑第 1、2、3、5、6、8 件，每一步都截圖或存下 JSON 輸出。（2026-09-19 已完成。證據是附錄 B 的逐項紀錄，Console 畫面沒有另存檔案。）
-3. 用做法 B 跑第 7 件；用做法 C 跑第 4 件。
+3. 做法 B 與做法 C 都取消：第 7 件的訂閱 1.17 不做（§1.4），第 4 件改用程式碼證據與 §4.6 的偵測（見 §10.1 結果）。
 4. 把結果寫回本規格的附錄。任何一件不成立，就回頭改設計，不能直接往下做。
 5. 清理：刪除 ZZTEST 開頭的測試記錄。建立者刪不掉的成員記錄，用成員帳號刪除。（2026-09-19 實際是用 Console 開發者模式刪除，見附錄 B 的 D1。）
 
