@@ -241,7 +241,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | `extWriter` | String | `"<appVersion>(<build>)|<deviceIdentifier>"`，除錯用 | 1.17 建立者 | 小於 100 B |
 
 **1 MB 上限估計。** CKRecord 單筆上限約 1 MB，不含 asset。
-- **dataJSON 的實際大小還沒量過，第 3 個 PR 開工前必須先量。** 做法：沿用 1.16 的 3e 唯讀備份，或在 Austin 的裝置上用「匯出家庭資料」看檔案大小，也可以直接用 3d55e5b 新增的 FamilySnapshotSizeCheck。量到的數字寫回本節，再決定下面的上限。
+- **dataJSON 的實際大小（2026-09-19 已量，CloudKit Console 唯讀）**：`family-FSXLS3UC5F` 10.4 KB、`family-4EE7QP` 14.3 KB（快照只保留 30 筆任務實例）。約為 1 MB 上限的 1% 到 1.5%，大小不是瓶頸；3d55e5b 的 FamilySnapshotSizeCheck 在 700 KB 預警、1 MB 視為上限。成員記錄另計（§2.4），要等 PR5 有真實資料再量一次。
 - 依結構推估：3 個小孩、30 天任務實例（每筆約 250 B，一天約 24 筆，共約 180 KB）、90 天兌換（約 20 KB）、範本與獎勵（約 20 KB），合計約 200 到 300 KB。加上擴充欄位上限約 260 KB，合計約 460 到 560 KB。
 - 3d55e5b 的大小檢查在 700 KB 時警告。1.17 要把這個檢查改成算「整筆記錄」：dataJSON 加上所有 ext 欄位。
 - 超過 900 KB 時，依序這樣處理：
@@ -1025,7 +1025,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 - 第 6 件的三個問題：Development 的開發者模式刪得掉別人建的記錄（Production 未驗）；兩個環境的 userRecordName 相同；App 讀自己建的記錄時是否拿到 `__defaultOwner__`，要在做法 C 觀察。
 - 第 7 件：查詢已證實可用。訂閱 1.17 不做（§1.4），所以做法 B 的探測 App 不用建了。
 - **第 4 件不驗了**（Austin 2026-09-20 決定）。原因：做法 C 需要模擬器登入測試 Apple ID，而 Austin 無法建立新的免費帳號；用他自己的 Apple ID 在 Development 跑主 App，會把 9/19 事故後雲端只剩一份的舊家庭資料拉進模擬器，之後任何清除都會同步回雲端（§10.2 第三條）。改用三道防線，依據見 §2.7：
-  1. **程式碼證據（強）**：1.16 與 1.13 的寫回都是 `let record = serverRecord ?? CKRecord(...)`，之後只設四個 key 再存（CloudKitSyncService.swift:328-335；aa536eb:CloudKitSyncService.swift:235-239）。那個 CKRecord 是從伺服器抓下來的完整物件，沒被碰到的欄位會照樣存回去，所以 ext* 保留。衝突重試改用 `ckError.serverRecord`，同樣帶著全部欄位。
+  1. **程式碼證據（強）**：1.16 與 1.13 的寫回都是 `let record = serverRecord ?? CKRecord(...)`，之後只設四個 key 再存（1.16：7eb4b8f:CloudKitSyncService.swift:328-335；1.13：aa536eb:CloudKitSyncService.swift:235-239）。PR3 之後這段搬進 gateway，語意不變：條件寫入只認「這一輪從伺服器讀回來的那一個 CKRecord 原件」，快取對不上時丟錯而不是靜默重建（FamilyCloud/FamilyCloudGateway.swift:142-163）。那個 CKRecord 是從伺服器抓下來的完整物件，沒被碰到的欄位會照樣存回去，所以 ext* 保留。衝突重試改用 `ckError.serverRecord`，同樣帶著全部欄位。
   2. **唯一會遺失的情況已經有對策**：serverRecord 是 nil、也就是舊版「新建」記錄時（只發生在建立者修復流程），ext* 會不見。這正是 §4.6 與 F5 處理的情境：1.17 看不到 extEpoch 就把名單退回 pending、用 AppliedMirror 還原，事件改為等家長確認。
   3. **上線後實測**：§11.3 第 12 步保留，但要有「建立者 Apple ID 上的 1.16 裝置」才做得了。Austin 目前沒有這種裝置（第二支手機是另一個 Apple ID，成員寫回本來就被拒），所以條件湊得出來再做。
   風險評估：三道防線都失效時，後果是成員名單與已套用事件清單遺失一輪，由 §4.6 偵測並要求家長確認，不會加錯或掉星星。
