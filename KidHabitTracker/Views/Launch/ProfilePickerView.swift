@@ -91,12 +91,29 @@ struct ProfilePickerView: View {
             }
 
             // Main content
-            ScrollView(showsIndicators: false) {
-                if visualStyle == .classic {
-                    legacyContent
-                } else {
-                    styledContent
+            ScrollViewReader { scrollProxy in
+                ScrollView(showsIndicators: false) {
+                    if visualStyle == .classic {
+                        legacyContent
+                    } else {
+                        styledContent
+                    }
                 }
+                #if DEBUG
+                // 截圖鉤子（同 DashboardView／SettingsView 那一家）：
+                // -screenshotScroll=bottom 捲到「家長管理」按鈕。4 個小孩以內一頁放得下，
+                // 5 個小孩時第三排與按鈕在摺線下，simctl 可截圖但不能捲。
+                .onAppear {
+                    let args = ProcessInfo.processInfo.arguments
+                    guard args.contains("-screenshotMode"),
+                          args.contains("-screenshotScroll=bottom") else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        withAnimation(nil) {
+                            scrollProxy.scrollTo("pickerBottom", anchor: .bottom)
+                        }
+                    }
+                }
+                #endif
             }
         }
         .fullScreenCover(item: $pendingParent) { handle in
@@ -182,6 +199,7 @@ struct ProfilePickerView: View {
             }
 
             Spacer(minLength: 34)
+                .id("pickerBottom")
         }
     }
 
