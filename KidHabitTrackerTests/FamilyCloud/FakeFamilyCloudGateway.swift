@@ -6,11 +6,15 @@ import Foundation
 /// 完全不碰 CloudKit（模擬器沒有 iCloud 帳號，CKContainer init 會 trap）。
 /// 只在測試 target，不進 App target。用 actor 讓測試在 Swift 6 嚴格併發下讀寫安全。
 ///
-/// 必須模擬對的三個語意（不然測不到 PR3 真正的風險）：
+/// 必須模擬對的四個語意（不然測不到 PR3 真正的風險）：
 /// 1. **欄位保留**：`saveFamilyRecord` 只把 `fields` 疊到既有欄位上，不覆蓋整份。
-/// 2. **條件寫入**：`base.writeToken` 對不上目前的 changeTag → `serverRecordChanged`，
+/// 2. **條件寫入**：`base.writeToken` 指向的版本不是目前的版本 → `serverRecordChanged`，
 ///    並在 `serverRecord` 帶回目前的伺服器版本（含新 token，可以直接重試）。
-/// 3. **`__defaultOwner__`**：creator 原樣帶出去，讓 `AppleIDRelation.resolvedName` 被真的測到。
+/// 3. **token 語意和正式實作一致**：每一次 fetch 都發一個**新的** token，而且**舊 token
+///    不會因此失效**——正式 gateway 是這樣，Fake 若把 token 直接等同 changeTag，
+///    「同一筆被再讀一次就寫不進去」這類退化在 Fake 上永遠測不到（上一輪的漏網原因）。
+///    `invalidateIdentityCache` 則讓所有已發出的 token 失效（＝正式實作清空 CKRecord 快取）。
+/// 4. **`__defaultOwner__`**：creator 原樣帶出去，讓 `AppleIDRelation.resolvedName` 被真的測到。
 actor FakeFamilyCloudGateway: FamilyCloudGateway {
 
     // MARK: 伺服器狀態
@@ -28,6 +32,11 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
     private(set) var records: [String: FakeRecord] = [:]
     private(set) var appConfig: AppConfigDTO?
     private(set) var memberRecords: [String: MemberRecordDTO] = [:]
+
+    /// 已經發出去的 writeToken → 發出當下那一版的 changeTag。
+    /// 正式 gateway 的 `recordCache`（key＝token）在 Fake 這一側的對應物：
+    /// 同一筆記錄讀幾次就有幾個 token，全部指向同一版，**彼此不會互相淘汰**。
+    private var issuedTokens: [String: String] = [:]
 
     // MARK: 身分
 
@@ -133,6 +142,10 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
     func fields(of name: String) -> [String: FamilyFieldValue] { records[name]?.fields ?? [:] }
     func exists(_ name: String) -> Bool { records[name] != nil }
     func callCount(_ method: String) -> Int { calls.filter { $0 == method }.count }
+    /// 這個 token 是哪一版發出來的（nil＝從沒發過或已失效）。
+    /// 測試要斷言「條件寫入帶的是這一輪讀回來的那一版」時比對它，
+    /// 不要拿 token 字串本身去比——token 每次 fetch 都不一樣，正式實作也是。
+    func changeTag(forToken token: String?) -> String? { token.flatMap { issuedTokens[$0] } }
 
     // MARK: - FamilyCloudGateway
 
@@ -148,6 +161,8 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
     func invalidateIdentityCache() async {
         await note("invalidateIdentityCache")
         identityCacheInvalidations += 1
+        // 正式實作在這裡把整份 CKRecord 快取丟掉，已經發出去的 token 全部找不到原件。
+        issuedTokens.removeAll()
     }
 
     func fetchFamilyRecord(name: String) async throws -> FamilyRecordDTO {
@@ -187,7 +202,10 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
             guard let current = records[name] else {
                 throw FamilyCloudError(code: .unknownItem, message: "Record not found: \(name)")
             }
-            guard base.writeToken == current.changeTag else {
+            // token 指向的版本＝目前版本才放行。token 沒發過／已失效（換 Apple ID）也走
+            // 這裡，並且一樣把目前的伺服器版本回帶——正式實作在 cache miss 時會重讀伺服器
+            // 得到同樣形狀的可重試錯誤。
+            guard changeTag(forToken: base.writeToken) == current.changeTag else {
                 throw FamilyCloudError(
                     code: .serverRecordChanged,
                     serverRecord: dto(name: name, record: current),
@@ -304,8 +322,11 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
         for (key, value) in record.fields where !FamilyRecordDTO.knownKeys.contains(key) {
             dto.ext[key] = value
         }
-        // token＝目前的 change tag：條件寫入對不上就是別台寫過了。
-        dto.writeToken = record.changeTag
+        // 每次都發新 token，並記下它指向哪一版——和正式 gateway 一樣（那邊是 UUID → CKRecord）。
+        // 舊 token 照樣留著：同一筆被再讀一次，先前那一輪的條件寫入仍然寫得進去。
+        let token = UUID().uuidString
+        issuedTokens[token] = record.changeTag
+        dto.writeToken = token
         return dto
     }
 }

@@ -83,8 +83,12 @@ final class CloudKitSyncServiceBehaviourTests: XCTestCase {
         XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"])
         XCTAssertEqual(write.fields["familyCode"], .string(code))
 
+        // token 每次 fetch 都不一樣（正式 gateway 與 Fake 一致），所以比對的是
+        // 「這個 token 指向哪一版」——必須是同步這一輪讀到的那一版。
         let bases = await gateway.saveBaseTokens
-        XCTAssertEqual(bases, [readBack.writeToken],
+        XCTAssertEqual(bases.count, 1)
+        let baseTag = await gateway.changeTag(forToken: try XCTUnwrap(bases[0]))
+        XCTAssertEqual(baseTag, readBack.recordChangeTag,
                        "條件寫入必須帶這一輪讀回來的那一筆（§7.1 第一名：不然新欄位會被清掉）")
         XCTAssertNil(service.syncError)
         XCTAssertNotNil(service.lastSyncTime)

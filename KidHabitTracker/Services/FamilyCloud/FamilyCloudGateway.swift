@@ -96,16 +96,38 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
     /// 條件寫入的關鍵：呼叫端拿到的 DTO 只帶 token，真正要送回伺服器的是**伺服器
     /// 回來的那一個 CKRecord 原件**（身上帶著這一版不認得的所有欄位）。
     /// 用 DTO 重建 CKRecord 會把那些欄位清掉，而且沒有任何單元測試會紅。
+    ///
+    /// **key 是 token，不是 recordName。** 同一筆 `family-<code>` 在一輪同步進行中很容易
+    /// 被別的流程再讀一次（`creatorRelation(code:)` 來自設定頁與旅遊分享，剛好對上
+    /// `performSync` 在 `pinCreator` 的懸掛點），用 recordName 當 key 的話後來那次 fetch
+    /// 會把進行中那一輪的 token 淘汰掉，條件寫入就再也找不到原件——1.16 本來會寫入成功。
     private var recordCache: [String: CachedRecord] = [:]
+    /// `recordCache` 的發放順序；超過 `recordCacheLimit` 就淘汰最舊的。
+    /// CKRecord 身上帶著 dataJSON，不設上限會隨著 App 執行時間一直長大。
+    /// 一輪同步只會用到個位數個 token，這個上限不會淘汰到進行中的那一輪；
+    /// 真的被淘汰也只是退回下面的「重讀伺服器再重試」，不會靜默重建。
+    private var cachedTokens: [String] = []
+    private static let recordCacheLimit = 32
     /// 只快取成功拿到的非 nil 值；未登入與失敗都不進快取（否則離線一次就永遠 nil）。
     private var cachedUserRecordName: String?
 
     private struct CachedRecord {
-        var token: String
+        var name: String
         var record: CKRecord
     }
 
+    #if DEBUG
+    /// 測試接縫。沒有 iCloud 帳號的模擬器上碰 `CKContainer` 會 trap-assert，
+    /// 所以「正式實作的 token 快取與條件寫入」只能靠這道縫驗（Fake gateway 驗不到，
+    /// 它根本沒有 CKRecord 快取）。Release 執行檔裡連這個屬性與分支都不存在。
+    private let databaseOverride: FamilyCloudDatabaseOverride?
+
+    init(databaseOverride: FamilyCloudDatabaseOverride? = nil) {
+        self.databaseOverride = databaseOverride
+    }
+    #else
     init() {}
+    #endif
 
     // MARK: 身分
 
@@ -120,13 +142,14 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
     func invalidateIdentityCache() {
         cachedUserRecordName = nil
         recordCache.removeAll()
+        cachedTokens.removeAll()
     }
 
     // MARK: FamilySync
 
     func fetchFamilyRecord(name: String) async throws -> FamilyRecordDTO {
         do {
-            let record = try await publicDB.record(for: CKRecord.ID(recordName: name))
+            let record = try await fetchRecord(id: CKRecord.ID(recordName: name))
             return cacheFamilyRecord(record)
         } catch {
             throw cloudError(error)
@@ -141,21 +164,21 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
     ) async throws -> FamilyRecordDTO {
         let record: CKRecord
         if let base {
-            // 快取 miss 理論上不會發生（同一輪讀完就寫）。真的發生時**絕對不要靜默重建**：
-            // 重建等於把伺服器上這一版不認得的欄位全部清掉，而且沒有測試抓得到。
-            guard let cached = recordCache[name], cached.token == base.writeToken else {
-                throw FamilyCloudError(
-                    code: .serverRecordChanged,
-                    message: "The record this device read is no longer available for a conditional save."
-                )
+            // 快取 miss 的真實觸發窗口是換 Apple ID（`invalidateIdentityCache` 會整份清空）。
+            // **絕對不要用 DTO 重建一筆再存**：重建等於把伺服器上這一版不認得的欄位全部
+            // 清掉，而且沒有測試抓得到。改成重讀伺服器那一版、包成可以重試的
+            // serverRecordChanged 丟回去，讓 performSync 既有的重試迴圈用新的 base 再寫一次
+            // （結果＝1.16：這一輪本來就會寫入成功）。
+            guard let cached = cachedRecord(token: base.writeToken, name: name) else {
+                throw await baseNotCachedError(name: name)
             }
-            record = cached.record
+            record = cached
         } else {
             record = CKRecord(recordType: FamilyCloudRecordType.familySync, recordID: CKRecord.ID(recordName: name))
         }
         apply(fields, to: record)
         do {
-            let saved = try await publicDB.save(record)   // default policy: fails on stale change tag
+            let saved = try await saveRecord(record)   // default policy: fails on stale change tag
             return cacheFamilyRecord(saved)
         } catch {
             throw cloudError(error)
@@ -168,14 +191,14 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
         let record = CKRecord(recordType: FamilyCloudRecordType.familySync, recordID: CKRecord.ID(recordName: name))
         apply(fields, to: record)
         do {
-            _ = try await publicDB.save(record)
+            _ = try await saveRecord(record)
         } catch let ckError as CKError where ckError.code == .serverRecordChanged {
             guard let server = ckError.serverRecord else { throw cloudError(ckError) }
             for key in record.allKeys() {
                 server[key] = record[key]
             }
             do {
-                _ = try await publicDB.save(server)
+                _ = try await saveRecord(server)
             } catch {
                 throw cloudError(error)
             }
@@ -187,7 +210,7 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
     func deleteRecord(name: String) async throws {
         do {
             _ = try await publicDB.deleteRecord(withID: CKRecord.ID(recordName: name))
-            recordCache.removeValue(forKey: name)
+            purgeCache(name: name)
         } catch {
             throw cloudError(error)
         }
@@ -197,7 +220,7 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
 
     func fetchAppConfig(name: String) async throws -> AppConfigDTO {
         do {
-            let record = try await publicDB.record(for: CKRecord.ID(recordName: name))
+            let record = try await fetchRecord(id: CKRecord.ID(recordName: name))
             return Self.appConfigDTO(from: record)
         } catch {
             throw cloudError(error)
@@ -250,13 +273,16 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
     func saveMemberRecord(base: MemberRecordDTO?, dto: MemberRecordDTO) async throws -> MemberRecordDTO {
         let record: CKRecord
         if let base {
-            guard let cached = recordCache[base.recordName], cached.token == base.writeToken else {
+            // 成員記錄在 PR3 還沒有呼叫端。快取 miss 同樣**不重建**，丟可以讓呼叫端
+            // 重讀重試的 serverRecordChanged（FamilySync 那一支已經直接把伺服器版本
+            // 回帶；成員記錄的重試迴圈要等 PR5 接線時一起定）。
+            guard let cached = cachedRecord(token: base.writeToken, name: base.recordName) else {
                 throw FamilyCloudError(
                     code: .serverRecordChanged,
-                    message: "The record this device read is no longer available for a conditional save."
+                    message: Self.baseNotCachedMessage
                 )
             }
-            record = cached.record
+            record = cached
         } else {
             record = CKRecord(
                 recordType: FamilyCloudRecordType.familyMember,
@@ -265,7 +291,7 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
         }
         apply(Self.memberFields(from: dto), to: record)
         do {
-            let saved = try await publicDB.save(record)
+            let saved = try await saveRecord(record)
             return cacheMemberRecord(saved)
         } catch {
             throw cloudError(error)
@@ -287,6 +313,23 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
 
     // MARK: 內部
 
+    /// 單筆讀寫的唯一入口。`#if DEBUG` 的接縫讓測試在沒有 iCloud 帳號的模擬器上驗得到
+    /// 正式實作的 token 邏輯；production 走的還是原本那一行 `publicDB`。
+    private func fetchRecord(id: CKRecord.ID) async throws -> CKRecord {
+        #if DEBUG
+        if let databaseOverride { return try await databaseOverride.record(for: id) }
+        #endif
+        return try await publicDB.record(for: id)
+    }
+
+    @discardableResult
+    private func saveRecord(_ record: CKRecord) async throws -> CKRecord {
+        #if DEBUG
+        if let databaseOverride { return try await databaseOverride.save(record) }
+        #endif
+        return try await publicDB.save(record)
+    }
+
     /// 錯誤對照：同時保留原始 code、拆掉 partialFailure 的 code 與原文。
     /// `serverRecord` 也進快取，呼叫端拿到的 DTO 可以直接當下一次條件寫入的 base。
     private func cloudError(_ error: Error) -> FamilyCloudError {
@@ -299,16 +342,60 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
         )
     }
 
+    static let baseNotCachedMessage =
+        "The server copy this device read is no longer cached for a conditional save."
+
+    /// 條件寫入要用的伺服器原件不在快取裡（換 Apple ID 清空、或快取淘汰）。
+    /// 重讀一次伺服器，把讀回來的 DTO 放進 `serverRecord` 再丟 serverRecordChanged——
+    /// 呼叫端（`performSync` 的重試迴圈）會拿新的 base 重寫，行為回到 1.16。
+    /// 重讀本身也失敗時就回報重讀的錯誤：1.16 在同一個情境下條件寫入也會拿到同一類錯誤
+    /// （離線＝networkUnavailable、記錄已被刪＝unknownItem），由呼叫端的一般錯誤處理接。
+    private func baseNotCachedError(name: String) async -> FamilyCloudError {
+        do {
+            let record = try await fetchRecord(id: CKRecord.ID(recordName: name))
+            return FamilyCloudError(
+                code: .serverRecordChanged,
+                serverRecord: cacheFamilyRecord(record),
+                message: Self.baseNotCachedMessage
+            )
+        } catch {
+            return cloudError(error)
+        }
+    }
+
     private func cacheFamilyRecord(_ record: CKRecord) -> FamilyRecordDTO {
-        let token = UUID().uuidString
-        recordCache[record.recordID.recordName] = CachedRecord(token: token, record: record)
-        return Self.familyDTO(from: record, writeToken: token)
+        Self.familyDTO(from: record, writeToken: cache(record))
     }
 
     private func cacheMemberRecord(_ record: CKRecord) -> MemberRecordDTO {
+        Self.memberDTO(from: record, writeToken: cache(record))
+    }
+
+    /// 存進快取並發一個**新的** token。舊 token 不會被覆蓋——同一筆記錄被再讀一次時
+    /// 淘汰掉進行中那一輪的 token，正是這裡修掉的退化。
+    private func cache(_ record: CKRecord) -> String {
         let token = UUID().uuidString
-        recordCache[record.recordID.recordName] = CachedRecord(token: token, record: record)
-        return Self.memberDTO(from: record, writeToken: token)
+        recordCache[token] = CachedRecord(name: record.recordID.recordName, record: record)
+        cachedTokens.append(token)
+        while cachedTokens.count > Self.recordCacheLimit {
+            let oldest = cachedTokens.removeFirst()
+            recordCache.removeValue(forKey: oldest)
+        }
+        return token
+    }
+
+    /// token 對得上、而且就是這一筆記錄 → 回伺服器那一個 CKRecord 原件；否則 nil＝真的 miss。
+    private func cachedRecord(token: String?, name: String) -> CKRecord? {
+        guard let token, let cached = recordCache[token], cached.name == name else { return nil }
+        return cached.record
+    }
+
+    /// 記錄被刪掉之後，它發出去的 token 全部失效。
+    private func purgeCache(name: String) {
+        let doomed = Set(recordCache.filter { $0.value.name == name }.map(\.key))
+        guard !doomed.isEmpty else { return }
+        for token in doomed { recordCache.removeValue(forKey: token) }
+        cachedTokens.removeAll { doomed.contains($0) }
     }
 
     private func apply(_ fields: [String: FamilyFieldValue], to record: CKRecord) {
@@ -397,6 +484,23 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
         )
     }
 }
+
+// MARK: - 測試接縫（DEBUG only）
+
+#if DEBUG
+/// `CloudKitFamilyCloudGateway` 的單筆讀寫接縫，只給測試用。
+///
+/// 為什麼需要它：沒有 iCloud 帳號的模擬器上 `CKContainer(identifier:)` 會 trap-assert，
+/// 所以正式 gateway 的 CKRecord 快取、token 與條件寫入**完全沒辦法**用真的 CloudKit 驗；
+/// 而 `FakeFamilyCloudGateway` 根本沒有 CKRecord 快取，驗不到這一層。
+/// 「同一筆記錄讀兩次之後第一個 token 還能不能寫」這種退化只有這道縫抓得到。
+///
+/// 整個型別包在 `#if DEBUG`，Release 執行檔裡連分支都不存在。
+protocol FamilyCloudDatabaseOverride: Sendable {
+    func record(for id: CKRecord.ID) async throws -> CKRecord
+    func save(_ record: CKRecord) async throws -> CKRecord
+}
+#endif
 
 // MARK: - FamilyFieldValue ↔ CKRecord 值
 

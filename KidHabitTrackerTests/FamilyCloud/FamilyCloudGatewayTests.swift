@@ -327,27 +327,174 @@ final class FamilyCloudGatewayTests: XCTestCase {
                      "前提：測試機沒有登入 iCloud（若這裡有 token，這支測試就證明不了什麼）")
     }
 
-    /// §7.1 第一名，**對著正式實作**驗：條件寫入的 `base` 找不到對應的 CKRecord 原件時，
-    /// 一定要丟 `serverRecordChanged`，**絕對不可以用 DTO 重建一筆再存**——重建等於把
-    /// 伺服器上這一版不認得的欄位全部清掉，而且 Fake 抓不到（Fake 永遠是疊加）。
+    /// **M1 的回歸測試，對著正式實作。** 同一筆 `family-<code>` 在一輪同步進行中被別的流程
+    /// 再讀一次（`creatorRelation(code:)` 來自設定頁與旅遊分享，剛好對上 `performSync` 在
+    /// `pinCreator` 的懸掛點）——第一次那個 token **仍然要寫得進去**。
     ///
-    /// 這支測試同時證明那條路徑在碰 `publicDB` 之前就返回了：真的走到 `publicDB`，
-    /// 沒有 iCloud 帳號的模擬器會在 `CKContainer(identifier:)` trap-assert，測試直接崩。
-    func testRealGatewayNeverRebuildsARecordItDidNotRead() async {
-        let gateway = CloudKitFamilyCloudGateway()
-        var base = FamilyRecordDTO(recordName: familyName)
-        base.writeToken = "a-token-this-gateway-never-issued"
+    /// 快取一度以 recordName 當 key、每次 fetch 換新 token 並覆蓋同名 entry，於是後來那次
+    /// 讀取會把進行中那一輪的 token 淘汰掉，條件寫入直接丟「無法重試」的錯；1.16 這一輪
+    /// 本來會寫入成功。`fetches == 2` 這個斷言就是在證明「沒有靠重讀救回來」。
+    func testRealGatewayKeepsTheFirstTokenUsableAfterTheSameRecordIsReadAgain() async throws {
+        let stub = StubDatabase(server: Self.serverRecord(name: familyName))
+        let gateway = CloudKitFamilyCloudGateway(databaseOverride: stub)
+
+        let firstRead = try await gateway.fetchFamilyRecord(name: familyName)
+        let secondRead = try await gateway.fetchFamilyRecord(name: familyName)
+        XCTAssertNotEqual(firstRead.writeToken, secondRead.writeToken,
+                          "每次 fetch 發新 token（Fake 也是同一套語意）")
+
+        // 第一次那個 token 去條件寫入：要成功，而且送出去的必須是伺服器那一個 CKRecord 原件。
+        _ = try await gateway.saveFamilyRecord(base: firstRead, name: familyName, fields: [
+            "dataJSON": .data(Data("mine".utf8))
+        ])
+
+        XCTAssertEqual(stub.fetches, 2, "第一個 token 直接命中快取，不需要重讀伺服器")
+        XCTAssertEqual(stub.saved.count, 1)
+        let sent = try XCTUnwrap(stub.saved.first)
+        XCTAssertTrue(sent === stub.server, "送回去的必須是伺服器回來的那一個原件，不可以重建")
+        XCTAssertEqual(sent["extFuture"] as? String, "kept-by-1.16",
+                       "這一版不認得的欄位要原封不動留在記錄上")
+        XCTAssertEqual(sent["dataJSON"] as? Data, Data("mine".utf8))
+    }
+
+    /// §7.1 第一名，**對著正式實作**驗：條件寫入的 `base` 真的不在快取裡時（換 Apple ID 會
+    /// 整份清空 `recordCache`，`CKAccountChanged` → `invalidateIdentityCache`），
+    /// **絕對不可以用 DTO 重建一筆再存**——重建等於把伺服器上這一版不認得的欄位全部清掉，
+    /// 而且 Fake 抓不到（Fake 永遠是疊加）。
+    ///
+    /// 正確做法是重讀伺服器那一版、放進 `FamilyCloudError.serverRecord` 再丟
+    /// `serverRecordChanged`，讓 `performSync` 既有的重試迴圈收掉（行為＝1.16 寫入成功）。
+    func testRealGatewayReReadsTheServerCopyWhenTheBaseIsNoLongerCached() async throws {
+        let stub = StubDatabase(server: Self.serverRecord(name: familyName))
+        let gateway = CloudKitFamilyCloudGateway(databaseOverride: stub)
+
+        let read = try await gateway.fetchFamilyRecord(name: familyName)
+        await gateway.invalidateIdentityCache()   // ＝換 Apple ID：整份快取被清掉
+
+        let fields: [String: FamilyFieldValue] = ["dataJSON": .data(Data("mine".utf8))]
+        var fresher: FamilyRecordDTO?
         do {
-            _ = try await gateway.saveFamilyRecord(base: base, name: familyName, fields: [
-                "dataJSON": .data(Data("mine".utf8))
-            ])
+            _ = try await gateway.saveFamilyRecord(base: read, name: familyName, fields: fields)
             XCTFail("快取 miss 必須丟錯，不可以靜默重建")
         } catch let error as FamilyCloudError {
             XCTAssertEqual(error.code, .serverRecordChanged)
             XCTAssertEqual(error.effectiveCode, .serverRecordChanged)
-        } catch {
-            XCTFail("錯誤型別不對：\(error)")
+            fresher = try XCTUnwrap(error.serverRecord, "必須回帶伺服器那一版，否則呼叫端重試不了")
         }
+        XCTAssertEqual(stub.saved.count, 0, "還沒重試之前一個字都不能寫上去")
+        XCTAssertEqual(stub.fetches, 2, "cache miss 要重讀伺服器")
+
+        let retryBase = try XCTUnwrap(fresher)
+        XCTAssertNotEqual(retryBase.writeToken, read.writeToken)
+        XCTAssertEqual(retryBase.ext["extFuture"], .string("kept-by-1.16"))
+
+        // performSync 的重試迴圈就是這樣接的（serverRecord → 新的 base → 再寫一次）。
+        _ = try await gateway.saveFamilyRecord(base: retryBase, name: familyName, fields: fields)
+        let sent = try XCTUnwrap(stub.saved.first)
+        XCTAssertTrue(sent === stub.server, "重試送出去的一樣是伺服器原件")
+        XCTAssertEqual(sent["extFuture"] as? String, "kept-by-1.16")
+    }
+
+    /// cache miss 之後連重讀都失敗：回報重讀拿到的錯誤（1.16 在同一個情境下條件寫入也會
+    /// 拿到同一類錯誤），而且**一個字都不准寫上去**。
+    func testRealGatewayReportsTheReReadFailureAndWritesNothing() async throws {
+        let stub = StubDatabase(server: Self.serverRecord(name: familyName))
+        let gateway = CloudKitFamilyCloudGateway(databaseOverride: stub)
+        let read = try await gateway.fetchFamilyRecord(name: familyName)
+        await gateway.invalidateIdentityCache()
+        stub.fetchError = CKError(.unknownItem)
+
+        do {
+            _ = try await gateway.saveFamilyRecord(base: read, name: familyName, fields: [
+                "dataJSON": .data(Data("mine".utf8))
+            ])
+            XCTFail("重讀失敗就不該寫入")
+        } catch let error as FamilyCloudError {
+            XCTAssertEqual(error.code, .unknownItem)
+            XCTAssertEqual(error.effectiveCode, .unknownItem)
+            XCTAssertNil(error.serverRecord)
+        }
+        XCTAssertEqual(stub.saved.count, 0)
+    }
+
+    /// **Fake 與正式實作的 token 語意必須一模一樣。** 上一輪 M1 之所以沒被任何測試抓到，
+    /// 就是因為 Fake 把 writeToken 直接當成 changeTag（同一筆讀幾次都是同一個 token），
+    /// 正式實作卻是每次 fetch 換新 UUID 並覆蓋同名 entry——Fake 上根本重現不了。
+    ///
+    /// 這支測試拿同一段腳本跑兩個實作，逐項比對結果；哪天有一邊又漂走，這裡會紅。
+    func testFakeAndRealGatewayAgreeOnWriteTokenSemantics() async throws {
+        let stub = StubDatabase(server: Self.serverRecord(name: familyName))
+        let real = CloudKitFamilyCloudGateway(databaseOverride: stub)
+
+        let fake = FakeFamilyCloudGateway()
+        await fake.seedFamilyRecord(name: familyName, fields: [
+            "familyCode": .string("ABCDEFGHJK"),
+            "dataJSON": .data(Data("server".utf8)),
+            "extFuture": .string("kept-by-1.16")
+        ])
+
+        let realOutcome = try await Self.tokenSemanticsScript(on: real, name: familyName)
+        let fakeOutcome = try await Self.tokenSemanticsScript(on: fake, name: familyName)
+        XCTAssertEqual(realOutcome, fakeOutcome, "Fake 與正式實作的 token 語意不一致")
+        XCTAssertEqual(realOutcome, TokenSemantics(
+            secondReadGetsANewToken: true,
+            firstTokenStillWrites: true,
+            lostCacheThrowsServerRecordChanged: true,
+            lostCacheCarriesTheServerCopy: true,
+            retryWithTheCarriedCopyWrites: true
+        ))
+    }
+
+    struct TokenSemantics: Equatable {
+        /// 同一筆讀第二次會拿到新的 token。
+        var secondReadGetsANewToken = false
+        /// **M1**：被再讀一次之後，第一個 token 照樣寫得進去。
+        var firstTokenStillWrites = false
+        /// 快取整份被清掉（換 Apple ID）→ serverRecordChanged，不是別的錯。
+        var lostCacheThrowsServerRecordChanged = false
+        /// 而且帶著伺服器那一版（含可以直接用的新 token）。
+        var lostCacheCarriesTheServerCopy = false
+        /// 拿它重試就寫得進去＝performSync 的重試迴圈收得掉，行為回到 1.16。
+        var retryWithTheCarriedCopyWrites = false
+    }
+
+    private static func tokenSemanticsScript(
+        on gateway: some FamilyCloudGateway,
+        name: String
+    ) async throws -> TokenSemantics {
+        var result = TokenSemantics()
+        let fields: [String: FamilyFieldValue] = ["dataJSON": .data(Data("mine".utf8))]
+
+        let first = try await gateway.fetchFamilyRecord(name: name)
+        let second = try await gateway.fetchFamilyRecord(name: name)
+        result.secondReadGetsANewToken = first.writeToken != second.writeToken
+        result.firstTokenStillWrites =
+            (try? await gateway.saveFamilyRecord(base: first, name: name, fields: fields)) != nil
+
+        let stale = try await gateway.fetchFamilyRecord(name: name)
+        await gateway.invalidateIdentityCache()
+        do {
+            _ = try await gateway.saveFamilyRecord(base: stale, name: name, fields: fields)
+        } catch let error as FamilyCloudError {
+            result.lostCacheThrowsServerRecordChanged = error.code == .serverRecordChanged
+            if let carried = error.serverRecord {
+                result.lostCacheCarriesTheServerCopy =
+                    carried.writeToken != nil && carried.writeToken != stale.writeToken
+                result.retryWithTheCarriedCopyWrites =
+                    (try? await gateway.saveFamilyRecord(base: carried, name: name, fields: fields)) != nil
+            }
+        }
+        return result
+    }
+
+    /// 伺服器上那一筆：四個已知欄位 ＋ 一個這一版不認得的欄位。
+    private static func serverRecord(name: String) -> CKRecord {
+        let record = CKRecord(recordType: FamilyCloudRecordType.familySync,
+                              recordID: CKRecord.ID(recordName: name))
+        record["familyCode"] = "ABCDEFGHJK" as NSString
+        record["dataJSON"] = Data("server".utf8) as NSData
+        record["extFuture"] = "kept-by-1.16" as NSString
+        return record
     }
 
     /// 正式實作的 CKRecord → DTO 對照（靜態函式，不碰 container）：
@@ -427,5 +574,38 @@ final class FamilyCloudGatewayTests: XCTestCase {
                     "\n    @MainActor\n", "\n    // MARK: ", "\n    #if DEBUG\n"]
             .compactMap { rest.range(of: $0)?.lowerBound }
         return String(rest[..<(ends.min() ?? rest.endIndex)])
+    }
+}
+
+// MARK: - 正式 gateway 的假伺服器
+
+/// `CloudKitFamilyCloudGateway` 的單筆讀寫接縫（`FamilyCloudDatabaseOverride`，DEBUG only）。
+/// 沒有 iCloud 帳號的模擬器上碰 `CKContainer` 會 trap-assert，正式實作的 CKRecord 快取、
+/// token 與條件寫入只能這樣驗。
+///
+/// `@unchecked Sendable`：`CKRecord` 不是 Sendable，但這裡只有測試那一條執行緒在碰它，
+/// 而且每支測試都自己 new 一個。
+final class StubDatabase: FamilyCloudDatabaseOverride, @unchecked Sendable {
+
+    /// 伺服器上那一筆原件。每次讀都回**同一個 instance**——真的 CloudKit 會回新的 instance，
+    /// 但這裡要驗的正是「gateway 有沒有把讀回來的那一個原件原封不動送回去」，
+    /// 用同一個 instance 才能用 `===` 直接斷言（重建的話身分就不一樣了）。
+    let server: CKRecord
+    /// 設了就讓下一次（以及之後每一次）讀取丟這個錯。
+    var fetchError: Error?
+    private(set) var fetches = 0
+    private(set) var saved: [CKRecord] = []
+
+    init(server: CKRecord) { self.server = server }
+
+    func record(for id: CKRecord.ID) async throws -> CKRecord {
+        fetches += 1
+        if let fetchError { throw fetchError }
+        return server
+    }
+
+    func save(_ record: CKRecord) async throws -> CKRecord {
+        saved.append(record)
+        return record
     }
 }

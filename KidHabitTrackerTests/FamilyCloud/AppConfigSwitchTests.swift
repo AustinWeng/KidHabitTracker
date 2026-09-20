@@ -202,14 +202,32 @@ final class AppConfigSwitchTests: XCTestCase {
         defaults.removePersistentDomain(forName: "AppConfigSwitchTests.override")
         defer { defaults.removePersistentDomain(forName: "AppConfigSwitchTests.override") }
 
-        XCTAssertNil(DebugSwitchOverride.stored(userRecordName: austin, in: defaults))
+        XCTAssertNil(DebugSwitchOverride.stored(environment: .sandbox, userRecordName: austin, in: defaults))
         DebugSwitchOverride.setStored(true, in: defaults)
-        XCTAssertEqual(DebugSwitchOverride.stored(userRecordName: austin, in: defaults), true)
-        XCTAssertNil(DebugSwitchOverride.stored(userRecordName: "_nobody", in: defaults),
+        XCTAssertEqual(DebugSwitchOverride.stored(environment: .sandbox, userRecordName: austin, in: defaults), true)
+        XCTAssertEqual(DebugSwitchOverride.stored(environment: .xcode, userRecordName: austin, in: defaults), true)
+        XCTAssertNil(DebugSwitchOverride.stored(environment: .sandbox, userRecordName: "_nobody", in: defaults),
                      "換了 Apple ID 之後舊的覆寫值自動失效")
-        XCTAssertNil(DebugSwitchOverride.stored(userRecordName: nil, in: defaults))
+        XCTAssertNil(DebugSwitchOverride.stored(environment: .sandbox, userRecordName: nil, in: defaults))
         DebugSwitchOverride.setStored(nil, in: defaults)
-        XCTAssertNil(DebugSwitchOverride.stored(userRecordName: austin, in: defaults))
+        XCTAssertNil(DebugSwitchOverride.stored(environment: .sandbox, userRecordName: austin, in: defaults))
+    }
+
+    /// S1：讀取端自己就要擋住環境。只檢查允許名單的話，App Store 版上 Austin 的帳號
+    /// 只要 UserDefaults 裡有值就會被讀出來——那是唯一能區分 TestFlight 與 App Store 的閘門，
+    /// 不可以留給呼叫端。
+    func testStoredOverrideIsAlsoGatedByTheEnvironment() {
+        let defaults = UserDefaults(suiteName: "AppConfigSwitchTests.overrideEnv")!
+        defaults.removePersistentDomain(forName: "AppConfigSwitchTests.overrideEnv")
+        defer { defaults.removePersistentDomain(forName: "AppConfigSwitchTests.overrideEnv") }
+
+        DebugSwitchOverride.setStored(true, in: defaults)
+        XCTAssertNil(DebugSwitchOverride.stored(environment: .production, userRecordName: austin, in: defaults),
+                     "App Store（production）版永遠不給覆寫，即使是 Austin 的帳號")
+        XCTAssertNil(DebugSwitchOverride.stored(environment: nil, userRecordName: austin, in: defaults),
+                     "拿不到 environment＝不可用（fail-closed）")
+        XCTAssertEqual(DebugSwitchOverride.stored(environment: .sandbox, userRecordName: austin, in: defaults), true,
+                       "TestFlight（sandbox）＋允許名單才放行")
     }
 
     // MARK: - 4. 快取（§2.6）

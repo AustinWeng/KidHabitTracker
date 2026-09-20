@@ -238,19 +238,35 @@ CloudKit Console 才看得出來，而且會直接推翻 §2.7。
 `writeToken`；寫入時用 token 找回原件，只覆寫 `fields` 列出的 key。
 
 ```swift
-/// 正式實作內部（actor 隔離，不外流）
-private var recordCache: [String: (token: String, record: CKRecord)] = [:]
+/// 正式實作內部（actor 隔離，不外流）。**key 是 token，不是 recordName。**
+private var recordCache: [String: CachedRecord] = [:]   // token → (name, CKRecord)
+private var cachedTokens: [String] = []                 // 發放順序，超過 32 筆淘汰最舊的
 ```
 
-- 每次 `fetchFamilyRecord` 成功 → 以 `recordName` 為 key 覆蓋快取，產生新 token（UUID 字串）。
+- 每次 `fetchFamilyRecord` 成功 → 進快取並發一個**新** token（UUID 字串）。
+  **舊 token 不會被覆蓋**：同一筆 `family-<code>` 很容易在一輪同步進行中被別的流程再讀一次
+  （`creatorRelation(code:)` 來自 `SettingsView.swift:2109`、`:2135` 與
+  `TravelShare/TravelShareEngine.swift:166`，剛好對上 `performSync` 在 `pinCreator` 的懸掛點）。
+  用 `recordName` 當 key 的話，後來那次讀取會淘汰掉進行中那一輪的 token，
+  條件寫入就再也找不到原件——1.16 這一輪本來會寫入成功。（PR3 獨立驗收的必修 M1。）
+- CKRecord 身上帶著 dataJSON，所以快取有 32 筆上限，超過就淘汰最舊的。
+  一輪同步只用得到個位數個 token，這個上限不會淘汰進行中的那一輪。
 - `serverRecordChanged` 回來的 `ckError.serverRecord` → 同樣進快取、拿到新 token，
   對應 HEAD:372 的 `serverRecord = fresher`。
 - `saveFamilyRecord(base:)`：
-  - `base?.writeToken` 找得到且 token 相符 → 用快取裡那個 `CKRecord`（＝1.16 行為）。
+  - `base?.writeToken` 在快取裡找得到、而且就是這一筆記錄 → 用快取裡那個 `CKRecord`（＝1.16 行為）。
   - `base == nil` → `CKRecord(recordType:recordID:)` 新建（＝1.16 的 `isNewRecord`）。
-  - `base != nil` 但快取 miss（理論上不會發生）→ **丟 `FamilyCloudError(code: .serverRecordChanged)`**，
-    絕對不要靜默重建，否則就是上面那個看不見的資料損失。
-- 帳號變更（`CKAccountChanged`）或代碼變更時清空快取。
+  - `base != nil` 但快取真的 miss（唯一的實際來源是換 Apple ID：`CKAccountChanged` →
+    `invalidateIdentityCache` 會整份清空）→ **gateway 內重讀一次伺服器**，把讀回來的 DTO
+    放進 `FamilyCloudError.serverRecord` 再丟 `serverRecordChanged`，由 `performSync`
+    現成的重試迴圈（HEAD:389-399）收掉，行為回到 1.16。重讀本身也失敗就回報重讀的錯誤
+    （1.16 在同一情境下條件寫入也會拿到同一類錯誤）。
+    **絕對不要用 DTO 重建 `CKRecord` 再存**，否則就是上面那個看不見的資料損失。
+- 帳號變更（`CKAccountChanged`）時清空快取；記錄被刪除時清掉它發出去的所有 token。
+- **測試接縫：** 正式實作的單筆讀寫走 `#if DEBUG` 的 `FamilyCloudDatabaseOverride`
+  （nil＝走 `publicDB`，Release 執行檔裡連分支都不存在）。沒有 iCloud 帳號的模擬器上碰
+  `CKContainer` 會 trap-assert，上面這整套 token 語意只有這道縫驗得到；
+  `FakeFamilyCloudGateway` 沒有 CKRecord 快取，驗不到這一層。
 
 > 考慮過的替代方案：DTO 直接帶一個包著 `CKRecord` 的 `@unchecked Sendable` 盒子。
 > 效果一樣，但 `CKRecord` 是可變 class，盒子會把不安全性攤在型別系統外面；

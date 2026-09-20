@@ -309,10 +309,18 @@ enum DebugSwitchOverride {
         }
     }
 
-    /// 這台存下來的覆寫值。**寫入前呼叫端一定要先過 `isAvailable`**；
-    /// 讀取端再過一次帳號檢查，換 Apple ID 之後舊值就自動失效。
-    static func stored(userRecordName: String?, in defaults: UserDefaults = .standard) -> Bool? {
-        guard let userRecordName, allowedRecordNames.contains(userRecordName) else { return nil }
+    /// 這台存下來的覆寫值。**環境與帳號都要過**，兩道檢查都收在這裡。
+    ///
+    /// 只檢查允許名單是不夠的：TestFlight 與 App Store 共用同一個 Release 執行檔，
+    /// `environment` 是唯一能區分兩者的東西。把它留給呼叫端，等於哪天有人忘了問
+    /// `isAvailable`，Austin 的帳號在 App Store 版上就有一個能直接開啟成員同步的後門。
+    /// `environment` 傳 `DebugSwitchOverride.currentEnvironment()` 的結果，拿不到＝nil＝不可用。
+    static func stored(
+        environment: AppStore.Environment?,
+        userRecordName: String?,
+        in defaults: UserDefaults = .standard
+    ) -> Bool? {
+        guard isAvailable(environment: environment, userRecordName: userRecordName) else { return nil }
         guard let value = defaults.object(forKey: defaultsKey) as? Bool else { return nil }
         return value
     }
