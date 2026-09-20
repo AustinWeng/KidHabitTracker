@@ -410,5 +410,5 @@ enum VisualStyle: String, CaseIterable, Identifiable {
 - [ ] 切換風格時分頁列即時換樣式（沿用 `restyleExistingTabBars` 手法），不會跳回第一個分頁、不會關掉已開的 sheet。
 - [ ] 繁體中文所有標題沒有缺字（不可用 Zen Maru 當繁中字型）；日文介面維持 Zen Maru。
 - [ ] 所有可點元件 ≥ 44×44；VoiceOver 念得出「已完成」「等爸媽確認」「還差 N 顆」。
-- [ ] 家長端 `classic` 分支畫面和 1.16 逐像素一致（回歸）。
+- [ ] 家長端 `classic` 分支的**版面與畫法**和 1.16 逐像素一致（回歸）。**例外（Austin 2026-09-20 確認）**：產品用語三種風格統一——主題色名稱「粉藍／粉綠／粉紫」改為「藍色／綠色／紫色」（粉紅不變）、區塊標題「主題配色」改為「主題顏色」，經典簡約也跟著改（`Utilities/DoodleTheme.swift:11-14`、`Views/Doodle/DoodlePaletteSwitcher.swift:126`）。
 - [ ] 驗收由 fresh subagent 對照 10 張設計稿進行，不由實作者自驗。
