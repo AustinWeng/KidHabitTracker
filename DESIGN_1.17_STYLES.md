@@ -9,7 +9,7 @@
 ## 結論摘要
 
 1. **最省工的路線是「先換 token，再換元件，最後補手寫畫面」**：`theme.ink` 在 45 個檔案出現 310 次、`doodleCardStyle` 60 次、`parentFont/parentInk` 600 多次，只要讓 `DoodleTheme` 依「風格×顏色」回傳新色票，再改 `DoodleCard`／`DoodleButtonStyle` 等約 20 個共用元件的畫法，就能覆蓋八成畫面。
-2. **兩種風格和 1.8 的「經典簡約」是三選一，不是取代**：家長端保留 `.classic`（1.8 承諾給不愛可愛風的家長），把原本的「手繪塗鴉 A」換成 B／C 兩個新選項。小孩端只有 B／C。
+2. **兩種風格和 1.8 的「經典簡約」是三選一，不是取代**（Austin 2026-09-20 確認保留經典簡約）：家長端保留 `.classic`（1.8 承諾給不愛可愛風的家長），把原本的「手繪塗鴉 A」換成 B／C 兩個新選項。小孩端只有 B／C。
 3. **風格和顏色都存在每個人自己的 UserDefaults key**（沿用 `doodlePalette.<ownerID>` 的做法），新增 `visualStyle.<ownerID>`；沒存過值時小孩預設 B、家長預設 C、選人畫面預設 B。
 4. **必須個別改的手寫樣式集中在 5 個畫面**：TodayView 的任務卡（含已完成的 0.65 半透明遮罩）、RewardShopView 的獎勵卡（買不起的 0.55 半透明）、MyProfileView 的 6 張系統白卡、ProfilePickerView 的選人卡、DashboardView 的小孩進度卡（要改用各小孩自己的顏色）。
 

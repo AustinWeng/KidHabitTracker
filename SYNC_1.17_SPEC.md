@@ -149,6 +149,7 @@
 | 限制成員的刪除權限 | Austin 決定 2 |
 | 改動 1.13、1.16 或更早版本的行為 | 已上架，改不了；只能在 1.17 端相容 |
 | 快照超過 1 MB 時改用 CKAsset | 目前量級用不到，列入後續（§2.3） |
+| 推播訂閱（CKQuerySubscription）與建立者心跳 | Austin 2026-09-20 決定 1.17 先不做：要另開一個 App ID 才驗得了，代價大於效益。成員靠「回到前景時同步」，上線後看實際延遲再決定（原第 8 個 PR） |
 | 成員在發起端自己撤回刪小孩 | 發起端是硬刪（§5.4），要做需另估範圍；1.17 改由建立者撤銷 |
 
 ---
@@ -408,7 +409,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 
 **節流、重試與效能。**
 - 在既有的每一輪同步上，只多「1 次批次讀」和「10 分鐘最多 1 次查詢」，寫入仍然是 1 次。
-- 建立者訂閱 `CKQuerySubscription(FamilyMember, familyCode == code)` 的靜音推播。收到推播時嘗試背景同步，但系統不保證會執行。
+- **1.17 不做推播訂閱**（Austin 2026-09-20 決定）。建立者只在回到前景、手動同步、以及既有的背景重新整理時機同步。原本的做法留作後續參考：訂閱 `CKQuerySubscription(FamilyMember, familyCode == code)` 的靜音推播，收到後嘗試背景同步，但系統不保證會執行。
 - 批次讀遇到 `partialFailure` 時逐筆處理：unknownItem 視為記錄不在；其他錯誤就讓這位成員這一輪略過，下一輪再讀。
 - 單次操作上限是 400 個 item 與 2 MB，成員記錄每筆約 300 KB，所以批次讀每次最多 5 筆，分批讀取。
 - 效能：CloudKitSyncService 整個類別是 @MainActor（:47），mergeRemote 每次都重新 FamilySnapshotData(from: family)（SnapshotMergeService.swift:1084-1086）。所以解碼與雜湊移到背景、未變的記錄整筆跳過、多位成員疊好後只 apply 一次，避免回前景時卡頓。
@@ -423,7 +424,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 
 常見的延遲是幾分鐘到幾小時，設定頁要照實寫。
 
-選做項目，放在第 8 個 PR：建立者也寫一筆自己的 FamilyMember「發布心跳」記錄（state＝idle，只更新 updatedAt）。這樣成員可以用 FamilyMember.familyCode 訂閱推播，而不用在 FamilySync 加索引。
+**1.17 不做**（Austin 2026-09-20 決定，連同推播訂閱一起延後）。原本的選做項目：建立者也寫一筆自己的 FamilyMember「發布心跳」記錄（state＝idle，只更新 updatedAt），成員就能用 FamilyMember.familyCode 訂閱推播，而不用在 FamilySync 加索引。延後的影響：成員看到別人的修改，要等自己下次打開 App，延遲從幾分鐘變成使用者自己決定；設定頁的說明要照實寫。
 
 ### 3.4 新成員發現與核准
 
@@ -1005,14 +1006,14 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | 4 | 舊版（1.16）只寫四個欄位寫回時，ext* 會保留 | ext* 改放到獨立記錄；搶名問題改用 Console 開發者模式預先建立（§7.1） |
 | 5 | 自訂安全角色能限制 AppConfig 的 Create，只有 Austin 建得了 | 退回只靠用戶端驗證 |
 | 6（附帶） | Console 能不能刪除別人建立的公開記錄；userRecordName 在 Development 和 Production 是否相同；自己讀自己建的記錄時 creatorUserRecordID 是否為 `__defaultOwner__` | 影響孤兒記錄清理、§7.2 寫死的值與解析邏輯 |
-| 7 | FamilyMember 在沒有 `_world` 讀取權限時，familyCode 查詢與 CKQuerySubscription 對已登入的其他 Apple ID 能正常運作 | 改成 `_world` Read（隱私降級，要寫進隱私說明），或放棄訂閱只靠回前景 |
+| 7 | FamilyMember 在沒有 `_world` 讀取權限時，familyCode 查詢與 CKQuerySubscription 對已登入的其他 Apple ID 能正常運作（訂閱部分 Austin 2026-09-20 決定不做，只剩查詢，已證實） | 改成 `_world` Read（隱私降級，要寫進隱私說明），或放棄訂閱只靠回前景 |
 | 8 | Production 的自訂安全角色成員不會隨 schema 部署帶過去；在 Production 指派 Austin 的步驟可行 | 改走「`_icloud` Create＋用戶端驗證」的退路 |
 
 **結果（2026-09-19，詳見附錄 B）：**
 - 第 1、2、3 件成立。
 - 第 5、8 件改走更簡單的路，不需要自訂角色（§7.2 第 1 層）。Production 的 Console 開發者模式能否建立記錄，送審前建立 `appconfig-v1` 時確認。
 - 第 6 件的三個問題：Development 的開發者模式刪得掉別人建的記錄（Production 未驗）；兩個環境的 userRecordName 相同；App 讀自己建的記錄時是否拿到 `__defaultOwner__`，要在做法 C 觀察。
-- 第 7 件：查詢已證實可用，訂閱還沒驗證（做法 B）。
+- 第 7 件：查詢已證實可用。訂閱 1.17 不做（§1.4），所以做法 B 的探測 App 不用建了。
 - 第 4 件還沒驗證（做法 C）。
 
 ### 10.2 安全規則（9/19 事故的教訓）
@@ -1146,13 +1147,13 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | 6a | 建立者路線：合併與星星 | 批次讀取、發現查詢、MemberMergeGate（時效、夾限、中和）、事件套用與先寫後改、AppliedMirror、extDecidedStarEvents、背景解碼與單次 apply、混版本與重入測試 | 新檔 MemberMergeGate.swift、FamilyRoster.swift；CloudKitSyncService.swift、SnapshotMergeService.swift | 5 到 6 天 | §11.1 相關項；重入測試；混版本單元模擬（1.16 四欄寫回、新建記錄） |
 | 6b | 建立者路線：刪除與偵測 | 刪除偵測（本輪前快照、PendingPublishJournal、DecidedDeletions）、逐筆 DeletionVault、刪除紀錄、延遲小孩刪除（§5.4）、§4.6 與 §4.7 偵測 | 新檔 DeletionVault.swift、PendingPublishJournal.swift | 4 到 5 天 | 衝突重試不漏記；保留後不重複提示；§4.6、§4.7 測試 |
 | 7 | 介面與文案 | 家庭成員區塊（核准、移除、久未同步）、最近刪除與復原、確認卡片（星星、舊版覆寫、無法解釋差異、舊世代事件）、等待與已被移出頁、「已送出，等合併」狀態、成員刪小孩警語、三語文案、隱私說明 | SettingsView.swift、新增的多個 View、PendingChildDeletionCard.swift、Localizable.xcstrings | 4 到 5 天 | 三語截圖；每個要家長 PIN 的地方都驗證；VoiceOver 可讀 |
-| 8 | 即時性（選做） | 建立者端的 CKQuerySubscription、建立者心跳記錄與成員訂閱 | KidHabitTrackerApp.swift、CloudKitSyncService.swift | 1 到 2 天 | 實機收到推播後會同步（系統不保證，只驗證有接好） |
+| 8 | 即時性 | **1.17 不做**（Austin 2026-09-20 決定，§1.4）。原內容：建立者端的 CKQuerySubscription、建立者心跳記錄與成員訂閱 | — | 0 天（移出範圍） | — |
 | 9 | 實測與上架準備 | TWO_PHONE_TEST_1.17.md（§11.3 的 18 步）、Production schema 部署、Production 權限與索引截圖、用 Console 開發者模式建立 appconfig-v1（§7.1）、更新說明 | 文件 | 4 到 5 天加上實機時間 | §11.3 與 §11.4 全部通過；Production 的權限與索引截圖；開關預設為 0 |
 
 **合計：**
-- 同步相關（第 2 個 PR 剩餘部分到第 9 個 PR，加上量測與階段 0）約 33 到 45 個工作天，大約 7 到 9 週。
+- 同步相關（第 2 個 PR 剩餘部分到第 9 個 PR，加上量測與階段 0）約 33 到 45 個工作天，大約 7 到 9 週。扣掉已移出範圍的第 8 個 PR（1 到 2 天）與已完成的階段 0 Console 部分，剩約 31 到 43 天。
 - 比草稿多的地方：雲端介面抽象（2 到 3 天）、canonicalWins 單獨估（2 天）、第 6 個 PR 拆成兩個、全勤暫存器與 §4.8、實測步驟增加。
-- 如果要壓縮時程，可以先砍第 8 個 PR。原本和 §5.4 的延遲合計約 2 到 3 天；§5.4 的延遲 Austin 已確認要做，不再列為可砍項目。
+- 第 8 個 PR 已經移出範圍（§1.4）。§5.4 的延遲 Austin 已確認要做，不列為可砍項目。要再壓縮的話，只剩把 §6 的舊修改檢視畫面做簡化版這一條，會犧牲成員端的可讀性。
 
 **上線順序：**
 1. 送審 1.17，開關維持 0，用分階段發布。
@@ -1257,7 +1258,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
   - Console 是網頁介面，它顯示的建立者不一定等於 iPhone 上的 App 讀到的值。App 讀自己建的記錄時通常拿到 `__defaultOwner__`，程式碼已經照兩種情況處理（AppleIDRelation.resolvedName，FamilyMembership.swift:103-110）。做法 C 跑模擬器時順便記錄實際值。
 - **尚未驗證**：
   - 第 4 件（1.16 寫回時 ext* 是否保留）：要用做法 C，在模擬器跑 1.16 Debug build。
-  - 第 7 件（沒有 `_world` 讀取權限時，查詢與 CKQuerySubscription 能否運作）：查詢部分已由 S2、M5 證實，訂閱要用做法 B 的探測 App。
+  - 第 7 件（沒有 `_world` 讀取權限時，查詢與 CKQuerySubscription 能否運作）：查詢部分已由 S2、M5 證實。訂閱 1.17 不做（Austin 2026-09-20 決定，§1.4），探測 App 不用建。
 
 **清理。** 建立成功的測試記錄都已刪除：ZZTEST01 開頭的 4 筆，以及建了兩次的 `appconfig-zztest`。最後用名稱重新抓取這 5 個名字，全部查無記錄。Development 的 schema 與權限設定保留，PR 3 開發時要用。
 
