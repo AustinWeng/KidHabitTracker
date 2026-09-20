@@ -6,6 +6,10 @@ struct TodayView: View {
     /// Subscribes this view to palette switches so the Color.doodle*
     /// snapshot aliases below re-resolve (see the note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 雙風格（DESIGN_1.17_STYLES.md §3.1）：招呼列、進度卡、任務卡
+    /// 依風格分支；`.classic` 一律維持 1.16。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
@@ -143,7 +147,12 @@ struct TodayView: View {
                     Button {
                         appState.selectedChildTab = 1
                     } label: {
-                        StarCountView(count: child?.currentStars ?? 0, fontSize: .body)
+                        // 1.17：頂列星星數改成設計稿的膠囊（B 黃底白邊／C 白底暖黃邊）。
+                        if visualStyle == .classic {
+                            StarCountView(count: child?.currentStars ?? 0, fontSize: .body)
+                        } else {
+                            StarBadge(count: child?.currentStars ?? 0)
+                        }
                     }
                     .buttonStyle(.plain)
                     // 金星入帳時的彈跳（Reduce Motion 時不觸發，見 handleGoldStarArrival）
@@ -327,23 +336,47 @@ struct TodayView: View {
         floatingLabel = FloatingLabel(id: UUID(), text: String(localized: "+\(event.points) ⭐️ 待確認"))
     }
 
+    /// 招呼列（§3.1 TodayView:330-346）：B 星寶 52pt 傾 −8°、標題 24/900；
+    /// C 星寶 52pt 不轉、標題 26/900。classic 維持 1.16 的 56pt −3°／26 顯示字。
     private var headerSection: some View {
-        HStack(alignment: .center, spacing: 12) {
-            MascotView(mood: completedCount == totalCount && totalCount > 0 ? .cheer : .happy, size: 56)
-                .rotationEffect(.degrees(-3))
+        HStack(alignment: .center, spacing: visualStyle == .classic ? 12 : 10) {
+            MascotView(
+                mood: completedCount == totalCount && totalCount > 0 ? .cheer : .happy,
+                size: visualStyle == .classic ? 56 : 52
+            )
+            .rotationEffect(.degrees(mascotTilt))
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: visualStyle == .classic ? 4 : 2) {
                 Text("哈囉，\(child?.name ?? "")！")
-                    .font(.doodleDisplay(26))
-                    .foregroundStyle(Color.doodleInk)
+                    .font(headerTitleFont)
+                    .foregroundStyle(visualStyle == .classic ? Color.doodleInk : tokens.ink)
                 Text("今天有 \(totalCount) 個任務")
-                    .font(.doodleBody(15))
-                    .foregroundStyle(Color.doodleInkSoft)
+                    .font(visualStyle == .classic
+                          ? .doodleBody(15)
+                          : .styleBody(visualStyle == .candy ? 15 : 14))
+                    .foregroundStyle(visualStyle == .classic ? Color.doodleInkSoft : tokens.inkSoft)
             }
-            Spacer()
+            Spacer(minLength: 8)
             if let streak = child?.streakRecord {
                 StreakBadgeView(streak: streak.effectiveStreak)
             }
+        }
+    }
+
+    /// B 的星寶保留設計稿的三種小角度之一（−8°）；C 完全不旋轉。
+    private var mascotTilt: Double {
+        switch visualStyle {
+        case .candy:     return -8
+        case .storybook: return 0
+        case .classic:   return -3
+        }
+    }
+
+    private var headerTitleFont: Font {
+        switch visualStyle {
+        case .candy:     return .styleDisplay(24)
+        case .storybook: return .styleDisplay(26)
+        case .classic:   return .doodleDisplay(26)
         }
     }
 
@@ -372,7 +405,119 @@ struct TodayView: View {
         }
     }
 
+    @ViewBuilder
     private var progressCard: some View {
+        switch visualStyle {
+        case .candy:     candyProgressCard
+        case .storybook: storybookProgressCard
+        case .classic:   legacyProgressCard
+        }
+    }
+
+    /// B 糖果貼紙（B-today 進度卡）：整張糖果色、白色 4pt 邊、76pt 白圓盤環，
+    /// 「2 / 6 完成」放在白色小膠囊裡。
+    private var candyProgressCard: some View {
+        DoodleCard(background: tokens.candy, cornerRadius: 26, shadowLarge: true) {
+            HStack(spacing: 14) {
+                DoodleProgressRing(progress: progress, size: 76, lineWidth: 9, disc: true)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(progressMessage)
+                        .font(.styleTitle(18))
+                        .foregroundStyle(tokens.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("\(completedCount) / \(totalCount) 完成")
+                        .font(.styleBody(14))
+                        .foregroundStyle(tokens.ink)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(tokens.surface))
+                    if completedCount == totalCount && totalCount > 0 {
+                        WigglyText(
+                            text: String(localized: "全部完成！"),
+                            font: .styleTitle(17),
+                            color: tokens.doneCheck
+                        )
+                    }
+                    if allTasksDone {
+                        Text("點我再看煙火 🎆")
+                            .font(.styleCaption(13))
+                            .foregroundStyle(tokens.ink)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 16)
+            .padding(.vertical, 10)
+        }
+    }
+
+    /// C 清爽繪本（C-today 進度卡）：白卡＋80pt 環（無圓盤）＋一列分段條。
+    private var storybookProgressCard: some View {
+        DoodleCard(cornerRadius: 24) {
+            HStack(spacing: 16) {
+                DoodleProgressRing(progress: progress, size: 80, lineWidth: 11)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(progressMessage)
+                        .font(.styleTitle(17))
+                        .foregroundStyle(tokens.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    segmentedProgressBar
+                    Text("\(completedCount) / \(totalCount) 完成")
+                        .font(.styleCaption(13))
+                        .foregroundStyle(tokens.inkSoft)
+                    if completedCount == totalCount && totalCount > 0 {
+                        WigglyText(
+                            text: String(localized: "全部完成！"),
+                            font: .styleTitle(16),
+                            color: tokens.text
+                        )
+                    }
+                    if allTasksDone {
+                        Text("點我再看煙火 🎆")
+                            .font(.styleCaption(12.5))
+                            .foregroundStyle(tokens.inkSoft)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 14)
+            .padding(.horizontal, 18)
+        }
+    }
+
+    /// C 的 8pt 分段條：一格一個任務。任務多於 8 個時退回單一長條
+    /// （每格會細到看不出來）。
+    @ViewBuilder
+    private var segmentedProgressBar: some View {
+        if totalCount > 0 && totalCount <= 8 {
+            HStack(spacing: 4) {
+                ForEach(0..<totalCount, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(index < completedCount ? tokens.vivid : tokens.track)
+                        .frame(height: 8)
+                }
+            }
+            .accessibilityHidden(true)
+        } else if totalCount > 0 {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(tokens.track)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(tokens.vivid)
+                        .frame(width: geo.size.width * progress)
+                }
+            }
+            .frame(height: 8)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// 1.16 原樣。
+    private var legacyProgressCard: some View {
         DoodleCard(tilt: -1.5) {
             HStack(spacing: 18) {
                 DoodleProgressRing(progress: progress, size: 110, lineWidth: 12)
@@ -436,16 +581,9 @@ struct TodayView: View {
 
     private var taskListSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Text("今天的任務")
-                    .font(.doodleDisplay(22))
-                    .foregroundStyle(Color.doodleInk)
-                    .scribbleUnderline()
-                Spacer()
-            }
-            .padding(.top, 4)
+            StyleSectionHeader(title: "今天的任務", trailing: "完成就有星星")
 
-            VStack(spacing: 12) {
+            VStack(spacing: visualStyle == .classic ? 12 : 10) {
                 ForEach(todaysTasks, id: \.id) { task in
                     TaskCardView(task: task) {
                         submitTask(task)
@@ -609,99 +747,202 @@ struct TaskCardView: View {
     private var isApproved: Bool { task.status == .approved }
     /// 糖果貼紙／清爽繪本（小孩端只會是這兩種；`.classic` 維持 1.16 畫法）。
     private var isStyled: Bool { visualStyle != .classic }
+    private var isSubmitted: Bool { task.status == .submitted }
 
-    /// 已完成卡：B 整張萊姆綠 #9BE38F＋白邊；C 主題淡底＋淡描邊、不加柔影。
+    /// 六種狀態的卡片填色（§3.1 TodayView:602／690-752）。
+    /// B：已完成萊姆綠、審核中天空藍、退回淡粉、部分完成暖橘、過期與待完成白。
+    /// C：已完成主題淡底、審核中白＋暖黃虛線、退回白、部分完成 `#FFF1E3`、過期白。
     private var cardBackground: Color {
-        guard isApproved else { return theme.paper }
-        return isStyled ? tokens.doneFill : theme.lime.opacity(0.35)
+        guard isStyled else {
+            return isApproved ? theme.lime.opacity(0.35) : theme.paper
+        }
+        switch (visualStyle, task.status) {
+        case (_, .approved):          return tokens.doneFill
+        case (.candy, .submitted):    return tokens.reviewFill
+        case (.candy, .rejected):     return tokens.dangerFill
+        case (.candy, .partial):      return tokens.orange
+        case (.storybook, .partial):  return Color(hex: "FFF1E3")
+        default:                      return tokens.surface
+        }
+    }
+
+    /// 非預設描邊：已完成（C 用淡描邊）、審核中（C 用暖黃虛線）、退回（C 用淡粉）。
+    private var cardBorder: Color? {
+        guard isStyled else { return nil }
+        switch (visualStyle, task.status) {
+        case (_, .approved):          return tokens.doneBorder
+        case (_, .submitted):         return tokens.reviewBorder
+        case (.storybook, .rejected): return Color(hex: "FFD0DA")
+        default:                      return nil
+        }
+    }
+
+    /// C 的已完成與審核中列不加陰影（§2.3）。
+    private var cardFlat: Bool {
+        visualStyle == .storybook && (isApproved || isSubmitted)
+    }
+
+    /// C 的審核中卡用 1.5pt 暖黃虛線框。
+    private var cardBorderDash: Bool {
+        visualStyle == .storybook && isSubmitted
+    }
+
+    /// 類別圖示圓的底色：待完成用類別淡色；已完成／審核中改白圓
+    /// （C 的審核中用暖橘淡底，對照 C-today 第四張卡）。
+    private var iconCircle: (fill: Color, icon: Color) {
+        guard isStyled else {
+            return (Color.forCategory(task.taskCategory).opacity(0.5), theme.ink)
+        }
+        let category = tokens.categoryIcon(task.taskCategory)
+        switch (visualStyle, task.status) {
+        case (_, .approved):         return (tokens.surface, tokens.ink)
+        case (.candy, .submitted):   return (tokens.surface, tokens.ink)
+        case (.storybook, .submitted): return (Color(hex: "FFF1E3"), Color(hex: "B4471A"))
+        default:                     return category
+        }
     }
 
     var body: some View {
         DoodleCard(
             background: cardBackground,
-            border: isApproved && isStyled ? tokens.doneBorder : nil,
-            flat: isApproved && visualStyle == .storybook
+            cornerRadius: isStyled ? (visualStyle == .candy ? 24 : 22) : nil,
+            border: cardBorder,
+            flat: cardFlat,
+            borderDash: cardBorderDash
         ) {
-            HStack(spacing: 14) {
-                // Category icon — 56pt hard-bordered circle
+            HStack(spacing: isStyled ? 12 : 14) {
+                // Category icon — 1.17：46pt 無框圓（1.16 是 56pt＋3pt 墨框）
                 Image(systemName: task.taskIcon)
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(theme.ink)
-                    .frame(width: 56, height: 56)
+                    .font(.system(size: isStyled ? 22 : 26, weight: .bold))
+                    .foregroundStyle(isStyled ? iconCircle.icon : theme.ink)
+                    .frame(width: isStyled ? 46 : 56, height: isStyled ? 46 : 56)
                     .background(
-                        Circle().fill(Color.forCategory(task.taskCategory).opacity(0.5))
+                        Circle().fill(iconCircle.fill)
                     )
                     .overlay(
-                        Circle().stroke(theme.ink, lineWidth: 3)
+                        Circle().stroke(theme.ink, lineWidth: isStyled ? 0 : 3)
                     )
 
                 // Task info
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: isStyled ? 4 : 6) {
                     // 補救任務（1.9 約定）帶 🤝 前綴，其餘外觀同一般任務卡。
                     // 1.17：B／C 不再畫刪除線，完成改由整張卡換色＋徽章表示。
                     Text(task.isMakeup ? "🤝 \(task.taskTitle)" : task.taskTitle)
-                        .font(.doodleDisplay(19))
-                        .foregroundStyle(theme.ink)
+                        .font(titleFont)
+                        .foregroundStyle(isStyled ? tokens.ink : theme.ink)
                         .strikethrough(isApproved && !isStyled)
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: isStyled ? 6 : 8) {
                         // Stars
                         HStack(spacing: 2) {
                             ForEach(0..<task.maxPoints, id: \.self) { _ in
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(theme.starIcon)
+                                if isStyled {
+                                    StyleStar(size: 14)
+                                } else {
+                                    Image(systemName: "star.fill")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(theme.starIcon)
+                                }
                             }
                         }
+                        .accessibilityElement()
+                        .accessibilityLabel(Text("\(task.maxPoints) 顆星"))
                         statusBadge
                     }
 
                     // 家長填的退回理由，原本從未顯示（1.12.2）。
                     if task.status == .rejected, let reason = task.rejectionReason, !reason.isEmpty {
                         Text("💬 \(reason)")
-                            .font(.doodleHandwrite(13))
-                            .foregroundStyle(theme.inkSoft)
+                            .font(isStyled ? .styleCaption(12.5) : .doodleHandwrite(13))
+                            .foregroundStyle(isStyled ? tokens.inkSoft : theme.inkSoft)
                             .lineLimit(2)
                     }
 
                     // 1.13：部分通過不再是只有「?」的死路——說明已結案、拿到一半星星。
                     if task.status == .partial {
                         Text("👍 做了一部分，先拿一半星星")
-                            .font(.doodleHandwrite(13))
-                            .foregroundStyle(theme.inkSoft)
+                            .font(isStyled ? .styleCaption(12.5) : .doodleHandwrite(13))
+                            .foregroundStyle(isStyled ? tokens.ink : theme.inkSoft)
                             .lineLimit(2)
                     }
                 }
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 // Action button
                 statusView
             }
-            .padding(14)
+            .padding(.vertical, isStyled ? 9 : 14)
+            .padding(.leading, isStyled ? 10 : 14)
+            .padding(.trailing, isStyled ? 10 : 14)
         }
         // 1.16 的半透明遮罩只留給 classic（小孩端實際上不會走到）。
         .opacity(isApproved && !isStyled ? 0.65 : 1.0)
     }
 
+    private var titleFont: Font {
+        switch visualStyle {
+        case .candy:     return .styleTitle(18)
+        case .storybook: return .styleTitle(17)
+        case .classic:   return .doodleDisplay(19)
+        }
+    }
+
+    /// B 的已完成徽章 −8°／+6° 交錯（§1.1 `done`）。用 UUID 的第一個位元組決定，
+    /// 同一張卡每次啟動都倒向同一邊（`hashValue` 每個 process 不同，不能用）。
+    private var doneBadgeTilt: Double {
+        task.id.uuid.0.isMultiple(of: 2) ? -8 : 6
+    }
+
+    /// 狀態小字（§3.1 TodayView:662-688）。B 一律墨色 13/900（糖果色底上
+    /// `inkSoft` 對比不足）；C 用語意字色，審核中再加一顆淡黃膠囊。
     @ViewBuilder
     private var statusBadge: some View {
+        if isStyled {
+            switch task.status {
+            case .submitted:
+                if visualStyle == .candy {
+                    styledBadgeText("審核中…", color: tokens.ink)
+                } else {
+                    styledBadgeText("審核中…", color: tokens.reviewText)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color(hex: "FFF4D6")))
+                }
+            case .approved:
+                styledBadgeText("完成了！", color: tokens.doneText)
+            case .rejected:
+                styledBadgeText("再試試", color: visualStyle == .candy ? tokens.ink : tokens.dangerText)
+            case .expired:
+                styledBadgeText("過期了", color: tokens.inkSoft)
+            case .partial:
+                styledBadgeText("部分完成", color: visualStyle == .candy ? tokens.ink : Color(hex: "A0421A"))
+            default:
+                EmptyView()
+            }
+        } else {
+            legacyStatusBadge
+        }
+    }
+
+    private func styledBadgeText(_ key: LocalizedStringKey, color: Color) -> some View {
+        Text(key)
+            .font(.styleTitle(visualStyle == .candy ? 13 : 12))
+            .foregroundStyle(color)
+    }
+
+    /// 1.16 原樣。
+    @ViewBuilder
+    private var legacyStatusBadge: some View {
         switch task.status {
         case .submitted:
             Text("審核中…")
                 .font(.doodleHandwrite(13))
                 .foregroundStyle(theme.orangeText)
         case .approved:
-            if isStyled {
-                // B：墨色 13/900；C：主題文字色（對淡底 ≥ 4.59）。
-                Text("完成了！")
-                    .font(.styleCaption(13).weight(.heavy))
-                    .foregroundStyle(tokens.doneText)
-            } else {
-                Text("✓ 完成")
-                    .font(.doodleHandwrite(13))
-                    .foregroundStyle(theme.greenText)
-            }
+            Text("✓ 完成")
+                .font(.doodleHandwrite(13))
+                .foregroundStyle(theme.greenText)
         case .rejected:
             Text("再試試")
                 .font(.doodleHandwrite(13))
@@ -763,12 +1004,22 @@ struct TaskCardView: View {
             .buttonStyle(.plain)
 
         case .submitted:
-            Image(systemName: "hourglass")
-                .font(.system(size: 20, weight: .heavy))
-                .foregroundStyle(theme.ink)
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(theme.orange))
-                .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+            if isStyled {
+                // B：白色沙漏徽章；C：淡黃圓＋深黃沙漏（§1.5「審核中」）。
+                styledStatusBadgeCircle(
+                    icon: "hourglass",
+                    fill: visualStyle == .candy ? tokens.surface : Color(hex: "FFF4D6"),
+                    iconColor: visualStyle == .candy ? tokens.ink : Color(hex: "9A6700")
+                )
+                .accessibilityLabel(Text("等爸媽確認"))
+            } else {
+                Image(systemName: "hourglass")
+                    .font(.system(size: 20, weight: .heavy))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(theme.orange))
+                    .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+            }
 
         case .approved:
             switch visualStyle {
@@ -784,7 +1035,7 @@ struct TaskCardView: View {
                             .shadow(color: Color(red: 70 / 255, green: 170 / 255, blue: 60 / 255).opacity(0.30),
                                     radius: 5, x: 0, y: 4)
                     )
-                    .rotationEffect(.degrees(-8))
+                    .rotationEffect(.degrees(doneBadgeTilt))
                     .frame(width: 52, height: 52)
                     .accessibilityElement()
                     .accessibilityLabel(Text("已完成"))
@@ -819,39 +1070,99 @@ struct TaskCardView: View {
         case .rejected:
             // 被退回的任務（一般或補救）都可直接重做——按鈕重新提交（1.12.2）。
             Button(action: onComplete) {
-                Image(systemName: "arrow.uturn.left")
-                    .font(.system(size: 20, weight: .heavy))
-                    .foregroundStyle(theme.ink)
-                    .frame(width: 48, height: 48)
-                    .background(Circle().fill(theme.red))
-                    .overlay(Circle().stroke(theme.ink, lineWidth: 3))
-                    .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
+                if isStyled {
+                    // 設計稿沒畫「退回」；依 §3.1 的建議配色：B 白圓＋深紅迴轉鈕、
+                    // C 白圓＋1.5pt 淡粉框＋深紅圖示。點擊範圍維持 52pt。
+                    Image(systemName: "arrow.uturn.left")
+                        .font(.system(size: 20, weight: .black))
+                        .foregroundStyle(tokens.dangerText)
+                        .frame(width: 52, height: 52)
+                        .background(
+                            Circle()
+                                .fill(tokens.surface)
+                                .shadow(color: tokens.cardShadowColor, radius: 5, x: 0, y: 4)
+                        )
+                        .overlay(
+                            Circle().strokeBorder(
+                                visualStyle == .candy ? Color.white : tokens.dangerBorder,
+                                lineWidth: visualStyle == .candy ? 4 : 1.5
+                            )
+                        )
+                } else {
+                    Image(systemName: "arrow.uturn.left")
+                        .font(.system(size: 20, weight: .heavy))
+                        .foregroundStyle(theme.ink)
+                        .frame(width: 48, height: 48)
+                        .background(Circle().fill(theme.red))
+                        .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+                        .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
+                }
             }
             .buttonStyle(.plain)
 
         case .partial:
             // 半顆星＝「做了一部分、拿一半星星」，已結案（1.13 取代原本的「?」）。
-            Image(systemName: "star.leadinghalf.filled")
-                .font(.system(size: 20, weight: .heavy))
-                .foregroundStyle(theme.ink)
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(theme.orange))
-                .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+            if isStyled {
+                styledStatusBadgeCircle(
+                    icon: "star.leadinghalf.filled",
+                    fill: tokens.surface,
+                    iconColor: visualStyle == .candy ? tokens.ink : Color(hex: "A0421A")
+                )
+                .accessibilityLabel(Text("部分完成"))
+            } else {
+                Image(systemName: "star.leadinghalf.filled")
+                    .font(.system(size: 20, weight: .heavy))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(theme.orange))
+                    .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+            }
 
         case .expired:
-            Image(systemName: "clock.badge.xmark")
-                .font(.system(size: 20, weight: .heavy))
-                .foregroundStyle(theme.inkSoft)
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(theme.creamDeep))
-                .overlay(Circle().stroke(theme.inkSoft, lineWidth: 3))
+            if isStyled {
+                // 1.17：過期不可再用半透明（§5.2），改成淡底圓＋次要色時鐘。
+                styledStatusBadgeCircle(
+                    icon: "clock.badge.xmark",
+                    fill: visualStyle == .candy ? tokens.bg : tokens.warmGray,
+                    iconColor: tokens.inkSoft
+                )
+                .accessibilityLabel(Text("過期了"))
+            } else {
+                Image(systemName: "clock.badge.xmark")
+                    .font(.system(size: 20, weight: .heavy))
+                    .foregroundStyle(theme.inkSoft)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(theme.creamDeep))
+                    .overlay(Circle().stroke(theme.inkSoft, lineWidth: 3))
+            }
         }
+    }
+
+    /// B／C 共用的 44pt 狀態徽章（外框 52pt 保持和完成按鈕同寬、行高對齊）。
+    private func styledStatusBadgeCircle(
+        icon: String,
+        fill: Color,
+        iconColor: Color
+    ) -> some View {
+        Image(systemName: icon)
+            .font(.system(size: 19, weight: .heavy))
+            .foregroundStyle(iconColor)
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(fill))
+            .frame(width: 52, height: 52)
+            .accessibilityElement()
     }
 }
 
 struct CelebrationView: View {
     let onDismiss: () -> Void
     @Environment(\.doodleTheme) private var theme
+    /// 1.17（§3「CelebrationView」）：夜空遮罩保留，卡片改白底、不旋轉；
+    /// B 4pt 白邊＋黃柔影，C 1.5pt 邊；按鈕 B `.primary`／C `.darkInk`。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    private var isStyled: Bool { visualStyle != .classic }
 
     /// Reduce Motion：煙火退化為靜態 ScatteredStars＋卡片
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
@@ -875,16 +1186,23 @@ struct CelebrationView: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
-            DoodleCard(background: theme.paper, tilt: -2.5, shadowLarge: true) {
+            DoodleCard(
+                background: isStyled ? tokens.surface : theme.paper,
+                tilt: isStyled ? 0 : -2.5,
+                shadowLarge: true
+            ) {
                 VStack(spacing: 14) {
                     MascotView(mood: .cheer, size: 96, accent: theme.yellow)
-                    WigglyText(text: String(localized: "太棒了！"), font: .doodleDisplay(36))
+                    WigglyText(
+                        text: String(localized: "太棒了！"),
+                        font: isStyled ? .styleDisplay(32) : .doodleDisplay(36)
+                    )
                     Text("全部任務都完成了！")
-                        .font(.doodleHandwrite(18))
-                        .foregroundStyle(theme.inkSoft)
+                        .font(isStyled ? .styleBody(16) : .doodleHandwrite(18))
+                        .foregroundStyle(isStyled ? tokens.inkSoft : theme.inkSoft)
 
                     Button("繼續") { onDismiss() }
-                        .buttonStyle(.doodle(.primary))
+                        .buttonStyle(.doodle(visualStyle == .storybook ? .darkInk : .primary))
                         .padding(.top, 8)
                 }
                 .padding(28)

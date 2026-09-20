@@ -367,6 +367,70 @@ struct StyleTokens: Sendable {
     }
 }
 
+// MARK: - 不隨主題色變的固定色組（§1.1 categoryTint、§1.4 categoryIcon）
+
+extension StyleTokens {
+    /// 待完成任務卡的 46pt 類別圖示圓：底色與圖示色。
+    /// B 只有底色（圖示一律 `ink`，對比 ≥ 11.6）；C 底色與線色成對。
+    func categoryIcon(_ category: TaskCategory) -> (fill: Color, icon: Color) {
+        switch style {
+        case .candy:
+            let hex: String = {
+                switch category {
+                case .academics: return "D6F1FF"
+                case .chores:    return "FFF1B8"
+                case .hygiene:   return "D6F5CF"
+                case .exercise:  return "FFE0EC"
+                case .character: return "EDE6FF"
+                }
+            }()
+            return (Color(hex: hex), ink)
+        case .storybook:
+            let pair: (String, String) = {
+                switch category {
+                case .academics: return ("E7F0FF", "1F63CC")
+                case .chores:    return ("FFF1E3", "B4471A")
+                case .hygiene:   return ("E2F7F1", "0E7C66")
+                case .exercise:  return ("FFEDF1", "C92F55")
+                case .character: return ("F1EAFF", "6B3FD6")
+                }
+            }()
+            return (Color(hex: pair.0), Color(hex: pair.1))
+        case .classic:
+            return (Color.forCategory(category).opacity(0.5), ink)
+        }
+    }
+
+    /// 獎勵卡依清單順序輪替的四個固定色（B 的卡片填色 `#FFE066/#FF9EC4/#7FD8FF/#C9B6FF`，
+    /// C 的圖示框淡底 `#E7F0FF/#FFEDF1/#E2F7F1/#F1EAFF`）。不吃主題色，
+    /// 讓兩欄格狀看起來像一盒糖果／一排繪本插圖（設計稿 B-rewards、C-rewards）。
+    func rewardAccent(_ index: Int) -> Color {
+        let hexes: [String]
+        switch style {
+        case .candy:     hexes = ["FFE066", "FF9EC4", "7FD8FF", "C9B6FF"]
+        case .storybook: hexes = ["E7F0FF", "FFEDF1", "E2F7F1", "F1EAFF"]
+        case .classic:   return candy
+        }
+        return Color(hex: hexes[Self.wrap(index, hexes.count)])
+    }
+
+    /// `rewardAccent` 上的圖示色。B 的糖果色一律配墨色（對比 ≥ 7.43）；
+    /// C 的淡底配同色系的 `text` 階（對比 4.59–4.93）。
+    func rewardAccentInk(_ index: Int) -> Color {
+        switch style {
+        case .candy, .classic:
+            return ink
+        case .storybook:
+            let hexes = ["1F63CC", "C92F55", "0E7C66", "6B3FD6"]
+            return Color(hex: hexes[Self.wrap(index, hexes.count)])
+        }
+    }
+
+    private static func wrap(_ index: Int, _ count: Int) -> Int {
+        ((index % count) + count) % count
+    }
+}
+
 // MARK: - Environment keys
 
 private struct VisualStyleKey: EnvironmentKey {

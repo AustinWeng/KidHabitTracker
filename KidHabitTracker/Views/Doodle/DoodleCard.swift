@@ -17,6 +17,8 @@ struct DoodleCard<Content: View>: View {
     var border: Color? = nil
     /// B／C 專用：不加柔影（C 的已完成／審核中列）。classic 忽略。
     var flat: Bool = false
+    /// B／C 專用：描邊改虛線（C 的審核中卡、B 獎勵卡的等待膠囊）。classic 忽略。
+    var borderDash: Bool = false
     @ViewBuilder var content: () -> Content
 
     @Environment(\.doodleTheme) private var theme
@@ -34,7 +36,8 @@ struct DoodleCard<Content: View>: View {
                     cornerRadius: cornerRadius,
                     shadowLarge: shadowLarge,
                     border: border,
-                    flat: flat
+                    flat: flat,
+                    borderDash: borderDash
                 ))
         case .classic:
             legacyBody
@@ -83,7 +86,8 @@ extension View {
         shadowLarge: Bool = false,
         classicBackground: Color? = nil,
         border: Color? = nil,
-        flat: Bool = false
+        flat: Bool = false,
+        borderDash: Bool = false
     ) -> some View {
         modifier(DoodleCardModifier(
             background: background,
@@ -92,7 +96,8 @@ extension View {
             shadowLarge: shadowLarge,
             classicBackground: classicBackground,
             border: border,
-            flat: flat
+            flat: flat,
+            borderDash: borderDash
         ))
     }
 }
@@ -105,6 +110,7 @@ private struct DoodleCardModifier: ViewModifier {
     var classicBackground: Color?
     var border: Color?
     var flat: Bool
+    var borderDash: Bool
 
     @Environment(\.doodleTheme) private var theme
     /// 1.8 家長介面風格: in classic parent mode the doodle card flattens to
@@ -130,7 +136,8 @@ private struct DoodleCardModifier: ViewModifier {
                     cornerRadius: cornerRadius,
                     shadowLarge: shadowLarge,
                     border: border,
-                    flat: flat
+                    flat: flat,
+                    borderDash: borderDash
                 ))
         } else {
             // 1.16 手繪 A（經典簡約的家長在 ParentTabView 之外的畫面）。
@@ -169,6 +176,7 @@ struct StyledCardModifier: ViewModifier {
     var shadowLarge: Bool
     var border: Color?
     var flat: Bool
+    var borderDash: Bool = false
 
     func body(content: Content) -> some View {
         let radius = cornerRadius ?? (shadowLarge ? tokens.cardRadiusLg : tokens.cardRadius)
@@ -183,7 +191,13 @@ struct StyledCardModifier: ViewModifier {
                     .shadow(color: shadow.color, radius: shadow.radius, x: 0, y: shadow.y)
             )
             .overlay(
-                shape.strokeBorder(border ?? tokens.cardBorder, lineWidth: tokens.cardBorderWidth)
+                shape.strokeBorder(
+                    border ?? tokens.cardBorder,
+                    style: StrokeStyle(
+                        lineWidth: tokens.cardBorderWidth,
+                        dash: borderDash ? [tokens.cardBorderWidth * 3, tokens.cardBorderWidth * 2.2] : []
+                    )
+                )
             )
     }
 

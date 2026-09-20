@@ -535,6 +535,30 @@
         }
       }
     },
+    "%@・等爸媽確認": {
+      "comment": "1.17 已申請獎勵卡的 VoiceOver 標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · waiting for Mom & Dad"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@・パパママのかくにんまち"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@・等爸媽確認"
+          }
+        }
+      }
+    },
     "%@・補救完成，星星已加回": {
       "comment": "已完成補救的記錄卡時間行；%@=相對時間+時刻",
       "extractionState": "manual",
@@ -555,6 +579,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@・補救完成，星星已加回"
+          }
+        }
+      }
+    },
+    "%@・還差 %lld 顆": {
+      "comment": "1.17 星星不足獎勵卡的 VoiceOver 標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · %lld more to go"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@・あと %lld こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@・還差 %lld 顆"
           }
         }
       }
@@ -1161,6 +1209,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 歲 %lld 個月"
+          }
+        }
+      }
+    },
+    "%lld 顆星": {
+      "comment": "1.17 任務卡星星圖示群的 VoiceOver 標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほし %lld こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 顆星"
           }
         }
       }
@@ -3355,6 +3427,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "使用 %lld 顆星星兌換「%@」"
+          }
+        }
+      }
+    },
+    "使用中": {
+      "comment": "1.17 風格切換卡：目前選中的那張",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In use"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "つかっているよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用中"
           }
         }
       }
@@ -6906,6 +7002,30 @@
         }
       }
     },
+    "只會改變你的畫面": {
+      "comment": "1.17 風格切換卡的副標：每個人各自設定，不影響別人",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only changes your own screen"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "じぶんのがめんだけかわるよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只會改變你的畫面"
+          }
+        }
+      }
+    },
     "只清除這台裝置": {
       "comment": "creator 的次要入口列（1.16）",
       "extractionState": "manual",
@@ -6974,6 +7094,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "只清除這台裝置？"
+          }
+        }
+      }
+    },
+    "可以換的獎勵": {
+      "comment": "1.17 獎勵商店的獎勵清單區塊標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rewards You Can Get"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "こうかんできるごほうび"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以換的獎勵"
           }
         }
       }
@@ -7478,6 +7622,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "和爸媽的約定"
+          }
+        }
+      }
+    },
+    "和爸媽的約定：%@": {
+      "comment": "1.17 今天頁約定橫幅的標題（圖示另外畫，所以不含 🤝）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Promise with Mom & Dad: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パパママとのおやくそく：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "和爸媽的約定：%@"
           }
         }
       }
@@ -8651,6 +8819,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "完成可獲得 %lld 顆星"
+          }
+        }
+      }
+    },
+    "完成就有星星": {
+      "comment": "1.17 今天頁任務區標題右側的次要說明（清爽繪本）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish to earn stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "できたらほしがもらえるよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成就有星星"
           }
         }
       }
@@ -10377,6 +10569,30 @@
         }
       }
     },
+    "已申請：%@": {
+      "comment": "1.17 獎勵商店「等爸媽確認」橫幅的標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requested: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "しんせいちゅう：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已申請：%@"
+          }
+        }
+      }
+    },
     "已登入": {
       "comment": "帳號狀態值",
       "extractionState": "manual",
@@ -11701,6 +11917,30 @@
         }
       }
     },
+    "我的星星 %lld 顆": {
+      "comment": "1.17 頂列星星數膠囊的 VoiceOver 標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My stars: %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "わたしのほし %lld こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的星星 %lld 顆"
+          }
+        }
+      }
+    },
     "我的聲音": {
       "comment": "播放 pill 標籤／詳情播放列標題",
       "extractionState": "manual",
@@ -11745,6 +11985,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "我知道了"
+          }
+        }
+      }
+    },
+    "我要換": {
+      "comment": "1.17 獎勵卡的兌換按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "こうかんする"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我要換"
+          }
+        }
+      }
+    },
+    "我要換：%@，用 %lld 顆星": {
+      "comment": "1.17 可兌換獎勵卡的 VoiceOver 標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get %@ for %lld stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ をほし %lld こでこうかんする"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我要換：%@，用 %lld 顆星"
           }
         }
       }
@@ -12057,6 +12345,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "打開設定"
+          }
+        }
+      }
+    },
+    "扣 %lld 顆星": {
+      "comment": "1.17 今天頁約定橫幅扣星數的 VoiceOver 標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minus %lld stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほし %lld こマイナス"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扣 %lld 顆星"
           }
         }
       }
@@ -12477,6 +12789,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "換地點"
+          }
+        }
+      }
+    },
+    "換頭像": {
+      "comment": "1.17「我的」頁的換頭像入口",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Avatar"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アイコンをかえる"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "換頭像"
           }
         }
       }
@@ -14806,6 +15142,30 @@
         }
       }
     },
+    "本週星星": {
+      "comment": "1.17 獎勵商店「賺到／用掉」兩格卡的標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stars This Week"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "こんしゅうのほし"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本週星星"
+          }
+        }
+      }
+    },
     "本週概況": {
       "comment": "本週統計卡標題",
       "extractionState": "manual",
@@ -16485,6 +16845,30 @@
         }
       }
     },
+    "爸媽確認後就能兌換": {
+      "comment": "1.17 獎勵清單標題右側的次要說明（清爽繪本）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yours once Mom & Dad approve"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パパママがOKしたらこうかんできるよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "爸媽確認後就能兌換"
+          }
+        }
+      }
+    },
     "爸爸": {
       "comment": "DEBUG screenshot demo seed (not shipped to users)",
       "localizations": {
@@ -16868,6 +17252,30 @@
         }
       }
     },
+    "用掉": {
+      "comment": "1.17 獎勵商店本週星星：用掉的那一格",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "つかった"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用掉"
+          }
+        }
+      }
+    },
     "用於成長紀錄的 WHO 生長百分位比對。": {
       "comment": "性別卡說明",
       "extractionState": "manual",
@@ -16888,6 +17296,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "用於成長紀錄的 WHO 生長百分位比對。"
+          }
+        }
+      }
+    },
+    "用星星換好玩的！": {
+      "comment": "1.17 獎勵商店標題列的副標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trade stars for fun stuff!"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしでたのしいことをゲット！"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用星星換好玩的！"
           }
         }
       }
@@ -17008,6 +17440,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "留著"
+          }
+        }
+      }
+    },
+    "畫面風格": {
+      "comment": "1.17 風格切換卡的區塊標題（小孩「我的」頁、家長設定→外觀）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Look & Feel"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "がめんのスタイル"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫面風格"
           }
         }
       }
@@ -18068,6 +18524,54 @@
         }
       }
     },
+    "等爸媽確認": {
+      "comment": "1.17 獎勵卡與任務卡的「已申請／審核中」狀態",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for Mom & Dad"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パパママのかくにんまち"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等爸媽確認"
+          }
+        }
+      }
+    },
+    "等爸媽確認・已先扣 %lld 顆，沒通過會退回": {
+      "comment": "1.17 獎勵商店「等爸媽確認」橫幅的說明：申請當下就扣星，被拒絕會退回",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for Mom & Dad · %lld stars held; returned if not approved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パパママのかくにんまち・ほし %lld こをさきにつかったよ。だめだったらもどってくるよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等爸媽確認・已先扣 %lld 顆，沒通過會退回"
+          }
+        }
+      }
+    },
     "等級": {
       "comment": "獎勵等級（大中小）picker 標籤",
       "extractionState": "manual",
@@ -18388,6 +18892,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "約定記錄"
+          }
+        }
+      }
+    },
+    "累積 %lld 顆": {
+      "comment": "1.17 個人卡的累積星星膠囊",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld total"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ぜんぶで %lld こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累積 %lld 顆"
           }
         }
       }
@@ -20874,6 +21402,30 @@
         }
       }
     },
+    "賺到": {
+      "comment": "1.17 獎勵商店本週星星：賺到的那一格",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Earned"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲット"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "賺到"
+          }
+        }
+      }
+    },
     "賺回": {
       "comment": "補救賺回星數 stepper 標籤",
       "extractionState": "manual",
@@ -22758,6 +23310,30 @@
         }
       }
     },
+    "連續 %lld 天": {
+      "comment": "1.17 今天頁連續天數方塊的 VoiceOver 標籤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-day streak"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld にちれんぞく"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連續 %lld 天"
+          }
+        }
+      }
+    },
     "連續 14 天完成所有任務": {
       "comment": "streak_14 徽章描述",
       "extractionState": "manual",
@@ -23274,6 +23850,30 @@
         }
       }
     },
+    "選照片要請爸媽輸入密碼": {
+      "comment": "1.17 換頭像入口的副標：用相簿照片要家長 PIN（內建圖示不用）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photos need a parent's PIN"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "しゃしんはパパママのあんしょうばんごうがいるよ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選照片要請爸媽輸入密碼"
+          }
+        }
+      }
+    },
     "選用範本": {
       "comment": "新增任務 sheet 模式切換 segment 1",
       "extractionState": "manual",
@@ -23436,6 +24036,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "還差 %lld 星升級為「%@」"
+          }
+        }
+      }
+    },
+    "還差 %lld 顆": {
+      "comment": "1.17 獎勵卡星星不足時的進度（取代 1.16 的半透明卡）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld more to go"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あと %lld こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還差 %lld 顆"
           }
         }
       }
@@ -25653,6 +26277,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "點一下拉近"
+          }
+        }
+      }
+    },
+    "點一下試試": {
+      "comment": "1.17 風格切換卡：未選中的那張",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to try"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タップしてみてね"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點一下試試"
           }
         }
       }

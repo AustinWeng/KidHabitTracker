@@ -7,6 +7,11 @@ struct MyProfileView: View {
     /// Subscribes this view to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 雙風格（DESIGN_1.17_STYLES.md §3.1「MyProfileView」）：整頁從系統白卡
+    /// 改成 B-me／C-me 的結構。小孩端只會是 candy／storybook
+    /// （`VisualStyle.clamped(for:)` 把 classic 夾回 candy），所以不保留 1.16 分支。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
     @State private var showAvatarPicker = false
@@ -27,9 +32,21 @@ struct MyProfileView: View {
                 DoodleAtmosphere()
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(spacing: 24) {
-                            // Avatar and level
+                        VStack(spacing: 14) {
+                            // 頂列：大標＋星星數膠囊
+                            pageHeader
+
+                            // 個人卡（頭像、名字、年齡與累積星星）
                             profileHeader
+
+                            // 畫面風格（小孩兩張卡：糖果貼紙／清爽繪本）
+                            VisualStyleSwitcher()
+
+                            // 主題顏色（四個圓點）
+                            DoodlePaletteSwitcher()
+
+                            // 換頭像（相簿照片要家長 PIN）
+                            avatarRow
 
                             // Weekly summary link
                             if let child {
@@ -51,9 +68,6 @@ struct MyProfileView: View {
                             agreementSection
                                 .id(Self.agreementSectionAnchor)
 
-                            // Theme picker (doodle palette)
-                            DoodlePaletteSwitcher()
-
                             // Badges
                             badgesSection
                         }
@@ -72,7 +86,8 @@ struct MyProfileView: View {
                     }
                 }
             }
-            .navigationTitle("我的")
+            // 1.17：大標改由內容的 pageHeader 承擔（設計稿頂列＝「我的」＋星星膠囊）。
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -118,124 +133,208 @@ struct MyProfileView: View {
         }
     }
 
-    private var profileHeader: some View {
-        VStack(spacing: 12) {
-            Button {
-                showAvatarPicker = true
-            } label: {
-                ZStack(alignment: .bottomTrailing) {
-                    AvatarView(
-                        name: child?.name ?? "",
-                        iconName: child?.avatarName ?? "person.circle",
-                        size: 80,
-                        showLabel: false,
-                        imageData: child?.avatarImageData
-                    )
-                    Image(systemName: "pencil.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(Color.appPrimary, Color.white)
-                        .offset(x: 4, y: 4)
-                }
-            }
-            .buttonStyle(.plain)
+    private var candy: Bool { visualStyle == .candy }
 
-            Text(child?.name ?? "")
-                .font(.title3)
-                .fontWeight(.semibold)
-
-            Text(child?.levelName ?? "")
-                .font(.headline)
-                .foregroundStyle(Color.appPrimary)
-
-            // Birthdate / age row — parent-PIN gated on the child side
-            // (S2.1.4); falls through directly only if the family link is
-            // somehow broken (never expected in practice).
-            Button {
-                if child?.family != nil {
-                    showBirthDateGate = true
-                } else {
-                    showBirthDateEditor = true
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "gift.circle.fill")
-                        .foregroundStyle(Color.appSecondary)
-                    if let ageString = child?.ageYearsMonthsString {
-                        Text(ageString)
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                    } else {
-                        Text("設定生日")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.appPrimary)
-                    }
-                    Image(systemName: "pencil")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    Capsule().fill(Color(.systemBackground))
-                )
-                .overlay(
-                    Capsule().stroke(Color.gray.opacity(0.2), lineWidth: 1)
-                )
-            }
-            .buttonStyle(.plain)
+    /// 頂列：大標「我的」（B 黃塗痕／C 螢光筆感的波浪）＋右側星星數膠囊。
+    private var pageHeader: some View {
+        HStack(alignment: .center) {
+            Text("我的")
+                .font(.styleDisplay(26))
+                .foregroundStyle(tokens.ink)
+                .highlighterMark()
+            Spacer(minLength: 8)
+            StarBadge(count: child?.currentStars ?? 0)
         }
+        .padding(.bottom, 2)
+    }
+
+    /// 個人卡（B-me／C-me）：B＝主題糖果色卡＋84pt 頭像＋白色小膠囊；
+    /// C＝白卡＋88pt 主題淡色頭像框＋暖灰／淡黃膠囊。
+    private var profileHeader: some View {
+        HStack(spacing: candy ? 14 : 16) {
+            avatarThumb
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(child?.name ?? "")
+                    .font(.styleDisplay(candy ? 26 : 24))
+                    .foregroundStyle(tokens.ink)
+
+                HStack(spacing: 6) {
+                    agePill
+                    totalStarsPill
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, candy ? 10 : 12)
+        .padding(.trailing, 16)
+        .padding(.vertical, candy ? 8 : 12)
+        .frame(maxWidth: .infinity, minHeight: candy ? 112 : 0, alignment: .leading)
+        .doodleCardStyle(
+            background: candy ? tokens.candy : tokens.surface,
+            cornerRadius: candy ? 28 : 24,
+            shadowLarge: true
+        )
+    }
+
+    @ViewBuilder
+    private var avatarThumb: some View {
+        if candy {
+            // 糖果色卡上要墊一層白圓，頭像本身的淡色漸層才不會融進卡片底色。
+            AvatarView(
+                name: child?.name ?? "",
+                iconName: child?.avatarName ?? "person.circle",
+                size: 76,
+                showLabel: false,
+                imageData: child?.avatarImageData
+            )
+            .frame(width: 84, height: 84)
+            .background(Circle().fill(tokens.surface))
+        } else {
+            AvatarView(
+                name: child?.name ?? "",
+                iconName: child?.avatarName ?? "person.circle",
+                size: 76,
+                showLabel: false,
+                imageData: child?.avatarImageData
+            )
+            .frame(width: 88, height: 88)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(tokens.tint)
+            )
+        }
+    }
+
+    /// 年齡膠囊仍是生日編輯入口（S2.1.4 家長 PIN 閘門）。
+    private var agePill: some View {
+        Button {
+            if child?.family != nil {
+                showBirthDateGate = true
+            } else {
+                showBirthDateEditor = true
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let ageString = child?.ageYearsMonthsString {
+                    Text(ageString)
+                } else {
+                    Text("設定生日")
+                }
+                Image(systemName: "pencil")
+                    .font(.system(size: 10, weight: .bold))
+            }
+            .font(.styleBody(candy ? 14 : 13))
+            .foregroundStyle(candy ? tokens.ink : tokens.inkSoft)
+            .padding(.horizontal, 10)
+            .padding(.vertical, candy ? 3 : 4)
+            .background(Capsule().fill(candy ? tokens.surface : tokens.warmGray))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var totalStarsPill: some View {
+        HStack(spacing: 3) {
+            StyleStar(size: candy ? 15 : 14)
+            Text("累積 \(child?.totalStarsEarned ?? 0) 顆")
+                .font(.styleBody(candy ? 14 : 13))
+                .foregroundStyle(candy ? tokens.ink : tokens.starPillText)
+        }
+        .padding(.leading, 7)
+        .padding(.trailing, 10)
+        .padding(.vertical, candy ? 3 : 4)
+        .background(Capsule().fill(candy ? tokens.surface : Color(hex: "FFF4D6")))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// 換頭像列（設計稿 B-me／C-me 底部）：相簿照片在 Sheet 內還會再過一次
+    /// 家長 PIN（S2.1.4），所以副標直接講清楚。
+    private var avatarRow: some View {
+        Button {
+            showAvatarPicker = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "person.crop.circle")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(candy ? tokens.ink : tokens.button)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(candy ? tokens.ringTrack : tokens.tint))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("換頭像")
+                        .font(.styleTitle(candy ? 18 : 17))
+                        .foregroundStyle(tokens.ink)
+                    Text("選照片要請爸媽輸入密碼")
+                        .font(.styleCaption(candy ? 13 : 12.5))
+                        .foregroundStyle(tokens.inkSoft)
+                }
+                Spacer(minLength: 4)
+
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(candy ? tokens.inkButtonIcon : tokens.inkSoft)
+                    .frame(width: candy ? 40 : 38, height: candy ? 40 : 38)
+                    .background(Circle().fill(candy ? tokens.inkButtonFill : tokens.warmGray))
+            }
+            .padding(.leading, candy ? 8 : 10)
+            .padding(.trailing, candy ? 10 : 12)
+            .frame(height: 64)
+            .frame(maxWidth: .infinity)
+            .doodleCardStyle(cornerRadius: candy ? 22 : 20)
+        }
+        .buttonStyle(.plain)
     }
 
     private var weeklySummaryCard: some View {
         HStack(spacing: 12) {
             Image(systemName: "calendar")
-                .font(.title3)
-                .foregroundStyle(Color.appPrimary)
-            VStack(alignment: .leading, spacing: 2) {
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(candy ? tokens.ink : tokens.button)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(candy ? tokens.ringTrack : tokens.tint))
+            VStack(alignment: .leading, spacing: 1) {
                 Text("本週總覽")
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                    .foregroundStyle(.primary)
+                    .font(.styleTitle(candy ? 18 : 17))
+                    .foregroundStyle(tokens.ink)
                 Text("看看本週的任務和獎勵")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.styleCaption(candy ? 13 : 12.5))
+                    .foregroundStyle(tokens.inkSoft)
             }
             Spacer()
             Image(systemName: "chevron.right")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(tokens.inkSoft)
         }
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 14)
-                .fill(Color(.systemBackground))
-                .shadow(color: .black.opacity(0.05), radius: 6, y: 3)
-        )
+        .padding(.leading, candy ? 8 : 10)
+        .padding(.trailing, 14)
+        .frame(height: 64)
+        .frame(maxWidth: .infinity)
+        .doodleCardStyle(cornerRadius: candy ? 22 : 20)
     }
 
     private var levelSection: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Image(systemName: child?.levelIcon ?? "leaf")
-                    .foregroundStyle(Color.appSuccess)
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(candy ? tokens.ink : tokens.text)
                 Text(child?.levelName ?? "")
-                    .font(.subheadline)
-                    .fontWeight(.medium)
+                    .font(.styleTitle(16))
+                    .foregroundStyle(tokens.ink)
                 Spacer()
                 Text("累計 \(child?.totalStarsEarned ?? 0) 星")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.styleCaption(12.5))
+                    .foregroundStyle(tokens.inkSoft)
             }
 
-            // Progress bar
+            // Progress bar — B 用 ringTrack/ringStrong，C 用 track/vivid
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.appPrimary.opacity(0.2))
+                    Capsule()
+                        .fill(candy ? tokens.ringTrack : tokens.track)
                         .frame(height: 12)
 
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.appPrimary)
+                    Capsule()
+                        .fill(candy ? tokens.ringStrong : tokens.vivid)
                         .frame(width: geo.size.width * (child?.levelProgress ?? 0), height: 12)
                         .animation(.easeInOut, value: child?.levelProgress)
                 }
@@ -246,16 +345,13 @@ struct MyProfileView: View {
             if let child, let next = child.nextLevelTier {
                 let remaining = max(0, next.required - child.totalStarsEarned)
                 Text("還差 \(remaining) 星升級為「\(next.name)」")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.styleCaption(12.5))
+                    .foregroundStyle(tokens.inkSoft)
             }
         }
         .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.systemBackground))
-                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(cornerRadius: 24)
     }
 
     private var statsSection: some View {
@@ -265,19 +361,19 @@ struct MyProfileView: View {
                     title: String(localized: "目前星星"),
                     value: "\(child?.currentStars ?? 0)",
                     icon: "star.fill",
-                    color: .starGold
+                    color: tokens.starFill
                 )
                 StatCard(
                     title: String(localized: "累積已獲得"),
                     value: "\(child?.totalStarsEarned ?? 0)",
                     icon: "star.circle.fill",
-                    color: .appSuccess
+                    color: tokens.starFill
                 )
                 StatCard(
                     title: String(localized: "累積已兌換"),
                     value: "\(totalStarsSpent)",
                     icon: "gift.fill",
-                    color: .appPrimary
+                    color: candy ? tokens.ink : tokens.text
                 )
             }
             HStack(spacing: 12) {
@@ -285,13 +381,13 @@ struct MyProfileView: View {
                     title: String(localized: "連續天數"),
                     value: "\(child?.streakRecord?.effectiveStreak ?? 0)",
                     icon: "flame.fill",
-                    color: .appSecondary
+                    color: Color(hex: "FF7A3D")
                 )
                 StatCard(
                     title: String(localized: "最長紀錄"),
                     value: "\(child?.streakRecord?.longestStreak ?? 0)",
                     icon: "trophy.fill",
-                    color: .appPrimary
+                    color: candy ? tokens.ink : tokens.text
                 )
             }
         }
@@ -334,48 +430,43 @@ struct MyProfileView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text("和爸媽的約定")
-                    .font(.doodleTitle(19))
-                    .foregroundStyle(Color.doodleInk)
+                    .font(.styleHeadline(candy ? 19 : 18))
+                    .foregroundStyle(tokens.ink)
                     .scribbleUnderline()
                 Text("🤝")
                     .font(.system(size: 18))
             }
             Text("說好的事，做到就把星星賺回來！")
-                .font(.doodleBody(13))
-                .foregroundStyle(Color.doodleInkSoft)
+                .font(.styleCaption(13))
+                .foregroundStyle(tokens.inkSoft)
 
             if agreementRecords.isEmpty {
                 VStack(spacing: 6) {
                     MascotView(mood: .happy, size: 56)
                     Text("沒有新的約定，你好棒！")
-                        .font(.doodleHandwrite(15))
-                        .foregroundStyle(Color.doodleInkSoft)
+                        .font(.styleBody(15))
+                        .foregroundStyle(tokens.inkSoft)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
             } else {
-                VStack(spacing: 14) {
+                VStack(spacing: 12) {
                     ForEach(agreementRecords, id: \.id) { record in
                         AgreementRecordCard(record: record, style: .child)
-                            .padding(.trailing, DoodleTokens.shadowOffset.width)
-                            .padding(.bottom, DoodleTokens.shadowOffset.height)
                     }
                 }
             }
         }
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.systemBackground))
-                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
-        )
+        .doodleCardStyle(cornerRadius: 24)
     }
 
     private var badgesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("成就徽章")
-                .font(.headline)
+                .font(.styleTitle(16))
+                .foregroundStyle(tokens.ink)
 
             let earnedIds = Set((child?.achievements ?? []).map { $0.badgeId })
 
@@ -384,21 +475,22 @@ struct MyProfileView: View {
                     let earned = earnedIds.contains(badge.id)
                     VStack(spacing: 4) {
                         Image(systemName: badge.iconName)
-                            .font(.title2)
-                            .foregroundStyle(earned ? Color.appPrimary : .gray.opacity(0.3))
+                            .font(.system(size: 22, weight: .bold))
+                            // 1.17：未獲得改用 inkSoft 40%（不再是 .gray 0.3）
+                            .foregroundStyle(earned
+                                             ? (candy ? tokens.ink : tokens.text)
+                                             : tokens.inkSoft.opacity(0.4))
                         Text(badge.name)
-                            .font(.caption2)
-                            .foregroundStyle(earned ? .primary : .tertiary)
+                            .font(.styleCaption(11.5))
+                            .foregroundStyle(earned ? tokens.ink : tokens.inkSoft.opacity(0.6))
+                            .multilineTextAlignment(.center)
                     }
                 }
             }
         }
         .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.systemBackground))
-                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(cornerRadius: 24)
     }
 }
 
@@ -677,24 +769,22 @@ struct StatCard: View {
     let icon: String
     let color: Color
 
+    @Environment(\.styleTokens) private var tokens
+
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             Image(systemName: icon)
-                .font(.title3)
+                .font(.system(size: 18, weight: .bold))
                 .foregroundStyle(color)
             Text(value)
-                .font(.title2)
-                .fontWeight(.bold)
+                .font(.styleNumber(22))
+                .foregroundStyle(tokens.ink)
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.styleCaption(12))
+                .foregroundStyle(tokens.inkSoft)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color(.systemBackground))
-                .shadow(color: .black.opacity(0.04), radius: 4, y: 2)
-        )
+        .padding(.vertical, 14)
+        .doodleCardStyle(cornerRadius: tokens.tileRadius)
     }
 }

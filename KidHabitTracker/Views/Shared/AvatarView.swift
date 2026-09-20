@@ -74,25 +74,105 @@ struct StarCountView: View {
     }
 }
 
+/// 今天頁右上的「連續天數」。
+///
+/// 1.17（DESIGN_1.17_STYLES.md §3.1 TodayView:344）：改成設計稿的方塊——
+/// B 糖果貼紙＝58pt 白底圓角 20＋橘柔影；C 清爽繪本＝56×60 白底＋1.5pt
+/// `#FFD9C4` 邊＋`#B4471A` 字。classic 維持 1.16 的膠囊。
 struct StreakBadgeView: View {
     let streak: Int
 
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    /// 火焰固定暖橘（§1.3 `streak`），不跟主題色走。
+    private static let flame = Color(hex: "FF7A3D")
+    private static let storybookInk = Color(hex: "B4471A")
+    private static let storybookBorder = Color(hex: "FFD9C4")
+
     var body: some View {
         if streak > 0 {
+            switch visualStyle {
+            case .candy:     candyBody
+            case .storybook: storybookBody
+            case .classic:   legacyBody
+            }
+        }
+    }
+
+    private var candyBody: some View {
+        VStack(spacing: 1) {
             HStack(spacing: 2) {
                 Image(systemName: "flame.fill")
-                    .foregroundStyle(streak >= 7 ? Color.appDanger : Color.appSecondary)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(Self.flame)
                 Text("\(streak)")
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
+                    .font(.styleNumber(22))
+                    .foregroundStyle(tokens.ink)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                Capsule()
-                    .fill(Color.appSecondary.opacity(0.15))
-            )
+            Text("連續天數")
+                .font(.styleCaption(12))
+                .foregroundStyle(tokens.inkSoft)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 3)
         }
+        .frame(width: 58, height: 58)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(tokens.surface)
+                .shadow(
+                    color: Color(red: 255 / 255, green: 120 / 255, blue: 60 / 255).opacity(0.22),
+                    radius: 7, x: 0, y: 6
+                )
+        )
+        .accessibilityElement()
+        .accessibilityLabel(Text("連續 \(streak) 天"))
+    }
+
+    private var storybookBody: some View {
+        VStack(spacing: 0) {
+            Image(systemName: "flame.fill")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(Self.flame)
+            Text("\(streak)")
+                .font(.styleNumber(18))
+                .foregroundStyle(Self.storybookInk)
+            Text("連續天數")
+                .font(.styleCaption(11))
+                .foregroundStyle(Self.storybookInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 3)
+        }
+        .frame(width: 56, height: 60)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(tokens.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Self.storybookBorder, lineWidth: 1.5)
+        )
+        .accessibilityElement()
+        .accessibilityLabel(Text("連續 \(streak) 天"))
+    }
+
+    /// 1.16 原樣。
+    private var legacyBody: some View {
+        HStack(spacing: 2) {
+            Image(systemName: "flame.fill")
+                .foregroundStyle(streak >= 7 ? Color.appDanger : Color.appSecondary)
+            Text("\(streak)")
+                .font(.subheadline)
+                .fontWeight(.semibold)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            Capsule()
+                .fill(Color.appSecondary.opacity(0.15))
+        )
     }
 }
 

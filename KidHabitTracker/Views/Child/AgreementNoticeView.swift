@@ -332,6 +332,11 @@ struct TodayAgreementCard: View {
     let onTap: () -> Void
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.17（DESIGN_1.17_STYLES.md §3.1「TodayAgreementCard」）：拿掉墨色硬陰影、
+    /// 2.5pt 框與 −0.4° 旋轉；B＝`#FFC98A` 填色＋4pt 白邊＋白色扣星膠囊，
+    /// C＝`agreement` 色組（`#FFF7E3`／`#FBE2A6`／`#6B5A3A`／`#A0421A`）＋白色圓形圖示。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     private var redeemed: Bool { record.statusEnum == .redeemed }
 
@@ -342,7 +347,114 @@ struct TodayAgreementCard: View {
     private static let doneBorder = Color(hex: "4C8A4C")
     private static let doneInk = Color(hex: "3D5226")
 
+    // C 清爽繪本的約定色組（§1.3 `agreement`）
+    private static let storybookBg = Color(hex: "FFF7E3")
+    private static let storybookBorder = Color(hex: "FBE2A6")
+    private static let storybookSub = Color(hex: "6B5A3A")
+    private static let storybookDeduct = Color(hex: "A0421A")
+    private static let storybookDoneBg = Color(hex: "E2F7F1")
+    private static let storybookDoneInk = Color(hex: "0E7C66")
+
     var body: some View {
+        switch visualStyle {
+        case .candy, .storybook: styledBody
+        case .classic:           legacyBody
+        }
+    }
+
+    // MARK: 1.17 B／C
+
+    private var styledBody: some View {
+        Button(action: onTap) {
+            HStack(alignment: .center, spacing: 12) {
+                Text("🤝")
+                    .font(.system(size: visualStyle == .candy ? 20 : 18))
+                    .frame(
+                        width: visualStyle == .candy ? 28 : 38,
+                        height: visualStyle == .candy ? 28 : 38
+                    )
+                    .background(
+                        Circle().fill(visualStyle == .candy ? Color.clear : tokens.surface)
+                    )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("和爸媽的約定：\(record.reason)")
+                            .font(.styleTitle(visualStyle == .candy ? 15 : 14))
+                            .foregroundStyle(styledTitleColor)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 6)
+                        styledDeduction
+                    }
+                    if redeemed {
+                        Text("補救完成，星星已加回")
+                            .font(.styleBody(visualStyle == .candy ? 14 : 12.5))
+                            .foregroundStyle(styledSubColor)
+                    } else if record.makeupInstanceId != nil {
+                        Text("做「\(record.makeupTitle)」把星星賺回來 ↓")
+                            .font(.styleBody(visualStyle == .candy ? 14 : 12.5))
+                            .foregroundStyle(styledSubColor)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .doodleCardStyle(
+                background: styledFill,
+                cornerRadius: tokens.bannerRadius,
+                border: visualStyle == .candy ? nil : styledBorder,
+                flat: visualStyle == .storybook
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("查看「我的」頁的約定記錄")
+    }
+
+    /// 扣的星數：B 放在白色膠囊裡（暖橘底上仍清楚），C 用 `#A0421A` 直接寫。
+    private var styledDeduction: some View {
+        HStack(spacing: 3) {
+            Text("−\(record.stars)")
+                .font(.styleNumber(15))
+                .foregroundStyle(visualStyle == .candy ? tokens.ink : Self.storybookDeduct)
+            StyleStar(size: 13)
+        }
+        .padding(.horizontal, visualStyle == .candy ? 9 : 0)
+        .padding(.vertical, visualStyle == .candy ? 2 : 0)
+        .background(
+            Capsule().fill(visualStyle == .candy ? tokens.surface : Color.clear)
+        )
+        .fixedSize()
+        .accessibilityElement()
+        .accessibilityLabel(Text("扣 \(record.stars) 顆星"))
+    }
+
+    private var styledFill: Color {
+        switch visualStyle {
+        case .candy:     return redeemed ? tokens.doneFill : tokens.orange
+        case .storybook: return redeemed ? Self.storybookDoneBg : Self.storybookBg
+        case .classic:   return Self.warmBg
+        }
+    }
+
+    private var styledBorder: Color {
+        redeemed ? Color(hex: "BDEBDD") : Self.storybookBorder
+    }
+
+    private var styledTitleColor: Color {
+        // B 的糖果色底一律墨色字；C 的標題用墨色，已補救時用綠字。
+        if visualStyle == .candy { return tokens.ink }
+        return redeemed ? Self.storybookDoneInk : tokens.ink
+    }
+
+    private var styledSubColor: Color {
+        if visualStyle == .candy { return tokens.ink }
+        return redeemed ? Self.storybookDoneInk : Self.storybookSub
+    }
+
+    // MARK: 1.16 原樣
+
+    private var legacyBody: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
