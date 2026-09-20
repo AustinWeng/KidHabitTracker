@@ -531,6 +531,193 @@ final class MemberRecordStoreTests: XCTestCase {
                        "arm() 絕不能把這個 key 清掉：本機代碼已經沒了，只剩這份清單知道要刪哪一筆")
     }
 
+    // MARK: - 11. 批次讀與發現查詢（§3.2 步驟 3a、§3.4；PR6a）
+
+    /// 每位成員的記錄名字（建立者要讀的那些）。
+    private func peerName(_ index: Int) -> String {
+        "family-\(code)-m-" + String(format: "_p%02d", index)
+    }
+
+    private func seedPeers(_ gateway: FakeFamilyCloudGateway, count: Int) async {
+        for index in 1...count {
+            let name = peerName(index)
+            let memberId = String(format: "_p%02d", index)
+            await gateway.setMemberRecord(Fixture.record(name: name, creator: memberId,
+                                                         memberId: memberId, code: code))
+        }
+    }
+
+    /// 規格 §3.2：「單次操作上限是 400 個 item 與 2 MB，成員記錄每筆約 300 KB，
+    /// 所以批次讀每次最多 5 筆，分批讀取。」
+    func testBatchReadSendsAtMostFiveNamesPerCall() async {
+        let gateway = FakeFamilyCloudGateway()
+        await seedPeers(gateway, count: 12)
+        let store = MemberRecordStore(gateway: gateway)
+
+        let names = (1...12).map { peerName($0) }
+        let outcome = await store.fetchMembers(names: names)
+
+        XCTAssertEqual(outcome.batchCount, 3)
+        let batches = await gateway.memberFetchBatches
+        XCTAssertEqual(batches.map(\.count), [5, 5, 2])
+        XCTAssertEqual(batches.flatMap { $0 }, names, "分批不改順序，也不漏人")
+        XCTAssertEqual(outcome.found.map(\.recordName), names)
+        XCTAssertEqual(outcome.missing, [])
+        XCTAssertEqual(outcome.skipped, [])
+        XCTAssertNil(outcome.diagnostic)
+    }
+
+    func testBatchReadNeverTouchesTheGatewayForAnEmptyList() async {
+        let gateway = FakeFamilyCloudGateway()
+        let store = MemberRecordStore(gateway: gateway)
+        let outcome = await store.fetchMembers(names: [])
+        XCTAssertEqual(outcome.batchCount, 0)
+        let calls = await gateway.calls
+        XCTAssertEqual(calls, [], "名單是空的（還沒有成員）就一個網路呼叫都不多")
+    }
+
+    func testBatchReadDeduplicatesNames() async {
+        let gateway = FakeFamilyCloudGateway()
+        await seedPeers(gateway, count: 2)
+        let store = MemberRecordStore(gateway: gateway)
+        let outcome = await store.fetchMembers(names: [peerName(1), peerName(1), peerName(2)])
+        let batches = await gateway.memberFetchBatches
+        XCTAssertEqual(batches, [[peerName(1), peerName(2)]])
+        XCTAssertEqual(outcome.found.count, 2)
+    }
+
+    /// 逐筆處理的第一種：`unknownItem` ＝ 記錄不在（成員離開或換了 Apple ID）。
+    func testMissingRecordsComeBackAsMissingNotAsFailures() async {
+        let gateway = FakeFamilyCloudGateway()
+        await seedPeers(gateway, count: 2)
+        let store = MemberRecordStore(gateway: gateway)
+
+        let outcome = await store.fetchMembers(names: [peerName(1), peerName(9), peerName(2)])
+        XCTAssertEqual(outcome.found.map(\.recordName), [peerName(1), peerName(2)])
+        XCTAssertEqual(outcome.missing, [peerName(9)])
+        XCTAssertEqual(outcome.skipped, [])
+    }
+
+    /// 逐筆處理的第二種：**其他錯誤只讓這一位這一輪略過**，同一批的其他人照常回來。
+    /// 這一條是這個 PR 的主要退化風險：誤判成 `missing` 會讓名單標成「記錄已不在」，
+    /// 家長會以為成員離開了；整批丟錯則會讓所有人的星星事件都晚一輪。
+    func testOnePerItemErrorSkipsOnlyThatMember() async {
+        let gateway = FakeFamilyCloudGateway()
+        await seedPeers(gateway, count: 3)
+        await gateway.setMemberFetchError(peerName(2), FamilyCloudError(code: .networkFailure,
+                                                                        message: "item failed"))
+        let store = MemberRecordStore(gateway: gateway)
+
+        let outcome = await store.fetchMembers(names: [peerName(1), peerName(2), peerName(3)])
+        XCTAssertEqual(outcome.found.map(\.recordName), [peerName(1), peerName(3)])
+        XCTAssertEqual(outcome.missing, [])
+        XCTAssertEqual(outcome.skipped, [MemberRecordStore.SkippedMember(recordName: peerName(2),
+                                                                         reason: "offline")])
+        XCTAssertNil(outcome.diagnostic, "整批沒有失敗")
+        XCTAssertEqual(outcome.batchCount, 1)
+    }
+
+    /// 逐筆的 `unknownItem` 錯誤照正式 gateway 的規則映成「記錄不在」。
+    func testAPerItemUnknownItemIsTreatedAsAMissingRecord() async {
+        let gateway = FakeFamilyCloudGateway()
+        await seedPeers(gateway, count: 2)
+        await gateway.setMemberFetchError(peerName(1), FamilyCloudError(code: .unknownItem))
+        let store = MemberRecordStore(gateway: gateway)
+
+        let outcome = await store.fetchMembers(names: [peerName(1), peerName(2)])
+        XCTAssertEqual(outcome.missing, [peerName(1)])
+        XCTAssertEqual(outcome.found.map(\.recordName), [peerName(2)])
+    }
+
+    /// 整批失敗（離線、未登入）：這一批和還沒送出的批次都算「這一輪略過」，
+    /// **一個都不會被誤判成記錄不在**，而且不再多打 N 次註定失敗的網路。
+    func testAWholeBatchFailureSkipsEveryoneLeftWithoutInventingMissingRecords() async {
+        let gateway = FakeFamilyCloudGateway()
+        await seedPeers(gateway, count: 12)
+        await gateway.setErrorOnce("fetchMemberRecords", FamilyCloudError(code: .networkUnavailable,
+                                                                          message: "offline"))
+        let store = MemberRecordStore(gateway: gateway)
+
+        let names = (1...12).map { peerName($0) }
+        let outcome = await store.fetchMembers(names: names)
+
+        XCTAssertEqual(outcome.diagnostic, "offline")
+        XCTAssertEqual(outcome.found, [])
+        XCTAssertEqual(outcome.missing, [], "離線不等於記錄不在")
+        XCTAssertEqual(outcome.skipped.map(\.recordName), names)
+        let fetchCalls = await gateway.callCount("fetchMemberRecords")
+        XCTAssertEqual(fetchCalls, 1, "剩下的批次不再送出")
+    }
+
+    /// 三個桶子加起來一定等於傳進去的名字：漏掉一位＝他的內容與星星事件永遠讀不到。
+    func testEveryRequestedNameLandsInExactlyOneBucket() async {
+        let gateway = FakeFamilyCloudGateway()
+        await seedPeers(gateway, count: 6)
+        await gateway.setMemberFetchError(peerName(3), FamilyCloudError(code: .requestRateLimited))
+        let store = MemberRecordStore(gateway: gateway)
+
+        let names = (1...6).map { peerName($0) } + [peerName(42)]
+        let outcome = await store.fetchMembers(names: names)
+        let covered = outcome.found.map(\.recordName) + outcome.missing + outcome.skipped.map(\.recordName)
+        XCTAssertEqual(Set(covered), Set(names))
+        XCTAssertEqual(covered.count, names.count)
+        XCTAssertEqual(outcome.results.count, names.count)
+    }
+
+    /// 薄殼的結果直接餵給名單狀態機：這是 §3.2 步驟 3 → 4a 的接縫。
+    func testBatchResultsUpdateTheRosterInOneStep() async throws {
+        let gateway = FakeFamilyCloudGateway()
+        await seedPeers(gateway, count: 2)
+        await gateway.setMemberFetchError(peerName(2), FamilyCloudError(code: .networkFailure))
+        let store = MemberRecordStore(gateway: gateway)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        var roster = FamilyRoster(FamilyRosterPayload(members: [
+            .init(memberId: "_p01", recordName: peerName(1), status: MemberRosterStatus.active, firstSeenAt: now),
+            .init(memberId: "_p02", recordName: peerName(2), status: MemberRosterStatus.active, firstSeenAt: now),
+            .init(memberId: "_p03", recordName: peerName(3), status: MemberRosterStatus.active, firstSeenAt: now)
+        ]))
+        let outcome = await store.fetchMembers(names: roster.fetchTargets)
+        let noted = roster.noteFetch(outcome.results, code: code, me: "_creator_A", now: now)
+
+        XCTAssertEqual(noted.seen, ["_p01"])
+        XCTAssertEqual(noted.missing, [peerName(3)], "沒種的那一筆＝記錄不在")
+        XCTAssertEqual(noted.skipped, [peerName(2)])
+        XCTAssertEqual(try XCTUnwrap(roster.member(memberId: "_p01")).lastSeenAt, now)
+        XCTAssertNil(try XCTUnwrap(roster.member(memberId: "_p02")).lastSeenAt, "略過的一格都不動")
+        XCTAssertEqual(try XCTUnwrap(roster.member(memberId: "_p03")).missingSince, now)
+    }
+
+    // MARK: 發現查詢（§3.4）
+
+    func testDiscoverQueriesWithTheTwentyResultLimit() async {
+        let gateway = FakeFamilyCloudGateway()
+        await seedPeers(gateway, count: 3)
+        let store = MemberRecordStore(gateway: gateway)
+
+        guard case .records(let records) = await store.discover(code: code) else {
+            return XCTFail("查詢應該成功")
+        }
+        XCTAssertEqual(records.count, 3)
+        let queries = await gateway.memberQueries
+        XCTAssertEqual(queries, [FakeFamilyCloudGateway.MemberQuery(familyCode: code, limit: 20)],
+                       "§3.4：resultsLimit 20")
+    }
+
+    /// F9：索引沒部署／離線 → `.failed`，呼叫端才不會把它當成「沒有新成員」而更新節流計時。
+    func testDiscoverReportsWhyItFailedInsteadOfReturningNothing() async {
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setErrorAlways("queryMemberRecords", FamilyCloudError(code: .serverRejectedRequest))
+        let store = MemberRecordStore(gateway: gateway)
+        let noIndex = await store.discover(code: code)
+        XCTAssertEqual(noIndex, .failed(reason: "no-index"))
+
+        let offline = FakeFamilyCloudGateway()
+        await offline.goOffline()
+        let offlineResult = await MemberRecordStore(gateway: offline).discover(code: code)
+        XCTAssertEqual(offlineResult, .failed(reason: "offline"))
+    }
+
     // MARK: - 測試工具
 
     /// 每支測試一個乾淨的 suite，不污染 `UserDefaults.standard`。

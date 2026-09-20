@@ -274,9 +274,59 @@ enum MemberSnapshotCodec {
     /// **只給成員記錄用**：`JSONEncoder.snapshotEncoder` 是全 App 共用的，不要動它。
     static var canonicalEncoder: JSONEncoder { MemberRecordCoder.encoder }
 
+    /// 星星群組要不要換掉、換成什麼（`rebuilt` 的唯一入口參數；三欄一起換）。
+    ///
+    /// **`.forHashing` 與 `.replacing` 不可互換**：前者是 `comparableHash` 專用，
+    /// 寫的是 `starsUpdatedAt = nil`；後者是 §3.2 (g) 建立者合併專用，寫的是
+    /// `.distantPast`。把 (g) 誤接到 `.forHashing` ＝ 成員那一側的星星時鐘退回
+    /// `updatedAt`（通常是幾分鐘前）→ 比建立者本機的舊時鐘新 → `starsWinner` 取成員
+    /// → 中和後的 0 或舊值整組贏 ＝ 全家星星歸零或倒退（設計 §4.3）。
+    enum StarNeutralization: Sendable {
+        /// 原樣保留（時鐘照樣走 `clock`）。
+        case keep
+        /// `comparableHash` 專用：0／0／**nil**。
+        case forHashing
+        /// §3.2 (g)：建立者本機有這個小孩就換成本機值、沒有就 0，
+        /// `starsUpdatedAt` **一律 `.distantPast`**（連傳進來的 `StarsValue` 自己的時鐘都不採用）。
+        case replacing([UUID: StarsValue])
+        /// §3.2 步驟 6：覆寫成這一輪算出來的 V（**含 V 自己的 `starsUpdatedAt`**）。
+        ///
+        /// 和 `.replacing` 的差別正好相反：那一條是「把成員送來的星星洗掉」，
+        /// 這一條是「把算出來的答案寫上去」。字典裡**沒有**的小孩一律保留匯出值，
+        /// 不寫 0——V 是從 B 長出來的，canonical 還沒有的小孩（建立者剛建、vault 剛復原）
+        /// 不會出現在裡面，照「缺就是 0」寫就是第一次上傳把他的星星洗成 0（F2）。
+        case overwriting([UUID: StarsValue])
+
+        func group(for child: FamilySnapshotData.ChildSnap,
+                   clockedStarsUpdatedAt: Date?) -> StarsValue {
+            switch self {
+            case .keep:
+                return StarsValue(currentStars: child.currentStars,
+                                  totalStarsEarned: child.totalStarsEarned,
+                                  starsUpdatedAt: clockedStarsUpdatedAt)
+            case .forHashing:
+                return StarsValue(currentStars: 0, totalStarsEarned: 0, starsUpdatedAt: nil)
+            case .replacing(let local):
+                // id 缺（v2／v3 快照的小孩）＝ 建立者這邊對不上，一律從 0 起算。
+                let value = child.id.flatMap { local[$0] }
+                return StarsValue(currentStars: value?.currentStars ?? 0,
+                                  totalStarsEarned: value?.totalStarsEarned ?? 0,
+                                  starsUpdatedAt: .distantPast)
+            case .overwriting(let values):
+                // 算出來的 V 三欄一起寫；**字典裡沒有的小孩保留匯出值**（F2）。
+                guard let value = child.id.flatMap({ values[$0] }) else {
+                    return StarsValue(currentStars: child.currentStars,
+                                      totalStarsEarned: child.totalStarsEarned,
+                                      starsUpdatedAt: clockedStarsUpdatedAt)
+                }
+                return value
+            }
+        }
+    }
+
     /// 每個陣列依 id（或 (日期, id)）排序，巢狀的 `assignments`／`growthRecords` 一起排。
     static func canonicalized(_ snapshot: FamilySnapshotData) -> FamilySnapshotData {
-        rebuilt(snapshot, sortArrays: true, exportedAt: nil, clock: { $0 }, neutralizeStars: false)
+        rebuilt(snapshot, sortArrays: true, exportedAt: nil, clock: { $0 }, stars: .keep)
     }
 
     /// 真正上傳的 dataJSON（帶真實 `exportedAt`）。
@@ -303,7 +353,7 @@ enum MemberSnapshotCodec {
     /// （這台的修改永遠送不出去）。
     static func comparableHash(_ snapshot: FamilySnapshotData) throws -> String {
         let neutral = rebuilt(snapshot, sortArrays: true, exportedAt: hashExportedAt,
-                              clock: { _ in hashExportedAt }, neutralizeStars: true)
+                              clock: { _ in hashExportedAt }, stars: .forHashing)
         let data = try canonicalEncoder.encode(neutral)
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -315,7 +365,31 @@ enum MemberSnapshotCodec {
     /// `lastDailyBonusDate`——夾它們等於竄改資料本身。
     static func clampingTimestamps(_ snapshot: FamilySnapshotData, to limit: Date) -> FamilySnapshotData {
         rebuilt(snapshot, sortArrays: false, exportedAt: min(snapshot.exportedAt, limit),
-                clock: { min($0, limit) }, neutralizeStars: false)
+                clock: { min($0, limit) }, stars: .keep)
+    }
+
+    /// §3.2 (g) 星星群組中和：**這是整個建立者路線最容易把星星洗掉的一個呼叫**。
+    ///
+    /// 建立者本機有這個小孩（`local` 要含 `PendingChildDeletions` 裡的）→ 換成本機的值；
+    /// 沒有（成員新建的小孩）→ 0／0。兩種情況的 `starsUpdatedAt` 都是 `.distantPast`，
+    /// 所以 `mergeChild` 的 `starsWinner`（`SnapshotMergeService.swift:942-944`）一定
+    /// 保留本機值 ＝ 星星只由 §4 的事件決定，成員記錄帶來的星星值一格都進不來（F1）。
+    ///
+    /// **不要改用 `comparableHash` 那條路**（`StarNeutralization.forHashing`）：它寫的是
+    /// `starsUpdatedAt = nil`，會退回成員那一側的 `updatedAt`（通常是幾分鐘前）而贏過建立者。
+    static func neutralizingStars(_ snapshot: FamilySnapshotData,
+                                  to local: [UUID: StarsValue]) -> FamilySnapshotData {
+        rebuilt(snapshot, sortArrays: false, exportedAt: nil, clock: { $0 }, stars: .replacing(local))
+    }
+
+    /// §3.2 步驟 6：把要上傳的快照裡每個小孩的星星群組覆寫成這一輪算出來的 V。
+    ///
+    /// 和 `neutralizingStars` 共用同一份重建程式碼（`FamilySnapshotData` 全是 `let`，
+    /// 約 20 個 Date 欄位只能整份重建），差別只在星星那一組怎麼換。
+    /// 對外的入口是 `CreatorPublishPlanner.overwritingStars`。
+    static func overwritingStars(_ snapshot: FamilySnapshotData,
+                                 with values: [UUID: StarsValue]) -> FamilySnapshotData {
+        rebuilt(snapshot, sortArrays: false, exportedAt: nil, clock: { $0 }, stars: .overwriting(values))
     }
 
     /// 依捨棄清單排除被捨棄的那一版（§6.2）。
@@ -414,7 +488,7 @@ enum MemberSnapshotCodec {
                                 sortArrays: Bool,
                                 exportedAt: Date?,
                                 clock: (Date) -> Date,
-                                neutralizeStars: Bool) -> FamilySnapshotData {
+                                stars: StarNeutralization) -> FamilySnapshotData {
         func clocked(_ date: Date?) -> Date? { date.map(clock) }
 
         var levels = s.levelDefinitions.map {
@@ -451,15 +525,17 @@ enum MemberSnapshotCodec {
                 assignments.sort { key($0.id, $0.templateTitle) < key($1.id, $1.templateTitle) }
                 growth?.sort { ($0.date, $0.id.uuidString) < ($1.date, $1.id.uuidString) }
             }
+            // 星星群組永遠一起換（三欄是同一個仲裁群組，`SnapshotMergeService.swift:942-944`）。
+            let starGroup = stars.group(for: child, clockedStarsUpdatedAt: clocked(child.starsUpdatedAt))
             return FamilySnapshotData.ChildSnap(
                 id: child.id, name: child.name, avatarName: child.avatarName,
-                currentStars: neutralizeStars ? 0 : child.currentStars,
-                totalStarsEarned: neutralizeStars ? 0 : child.totalStarsEarned,
+                currentStars: starGroup.currentStars,
+                totalStarsEarned: starGroup.totalStarsEarned,
                 currentStreak: child.currentStreak, longestStreak: child.longestStreak,
                 assignments: assignments,
                 updatedAt: clocked(child.updatedAt),
                 streakUpdatedAt: clocked(child.streakUpdatedAt),
-                starsUpdatedAt: neutralizeStars ? nil : clocked(child.starsUpdatedAt),
+                starsUpdatedAt: starGroup.starsUpdatedAt,
                 lastCompletedDate: child.lastCompletedDate,
                 lastDailyBonusDate: child.lastDailyBonusDate,
                 lastDailyBonusAmount: child.lastDailyBonusAmount,
@@ -1025,6 +1101,112 @@ enum MemberRecordLabel {
             defaults.set(trimmed, forKey: key(for: code))
         } else {
             defaults.removeObject(forKey: key(for: code))
+        }
+    }
+}
+
+// MARK: - 建立者路線的讀取（§3.2 步驟 3、§3.4；SYNC_PR6A_DESIGN.md §3）
+
+/// 批次讀與發現查詢一樣只走這一層薄殼——`FamilyRoster` 那一側是純值運算，
+/// 一行 I/O 都沒有，所以「哪一位這一輪要讀、讀到之後名單怎麼動」全部可以單獨測。
+extension MemberRecordStore {
+
+    /// 一批最多 5 筆（§3.2「單次操作上限 400 個 item 與 2 MB，成員記錄每筆約 300 KB」）。
+    static let fetchBatchSize = 5
+
+    /// 這一輪略過的一位成員（**只帶診斷代號**，不帶錯誤原文：recordName 含家庭代碼、
+    /// memberId 是 Apple ID，兩者都不進 log，比照 PR3 的規則）。
+    struct SkippedMember: Sendable, Equatable {
+        var recordName: String
+        var reason: String
+    }
+
+    /// 批次讀的結果。三個桶子是互斥的，而且**加起來一定等於傳進去的 names**
+    /// ——「這一位這一輪到底怎麼了」不能有第四種答案（漏掉一位＝他的星星事件永遠讀不到）。
+    struct BatchFetch: Sendable, Equatable {
+        /// 讀回來的記錄，順序照 `names`。
+        var found: [MemberRecordDTO] = []
+        /// unknownItem：記錄不在（成員離開或換了 Apple ID）。
+        var missing: [String] = []
+        /// 其他錯誤：這一位這一輪略過，下一輪再讀。
+        var skipped: [SkippedMember] = []
+        /// 整批失敗時的診斷代號（離線、未登入…）。
+        var diagnostic: String?
+        /// 真的送出去的批次數（測試斷言「每批最多 5 筆」用）。
+        var batchCount = 0
+
+        /// 逐筆結果（`FamilyRoster.noteFetch` 吃這個）。
+        var results: [MemberRecordFetch] {
+            found.map { .found($0) }
+                + missing.map { .missing(recordName: $0) }
+                + skipped.map { .failed(recordName: $0.recordName,
+                                        FamilyCloudError(code: nil, message: $0.reason)) }
+        }
+    }
+
+    /// 以 recordID 批次讀已知成員（強一致）。
+    ///
+    /// **partialFailure 逐筆處理**（規格 §3.2）：`unknownItem` ＝ 記錄不在，
+    /// 其他錯誤 ＝ 這位成員這一輪略過。逐筆的拆解在 gateway 裡（`fetchMemberRecords`
+    /// 回 `[MemberRecordFetch]`，不整批丟錯）。
+    ///
+    /// **整批丟錯**（離線、未登入、限流）時停掉剩下的批次：這種錯誤是帳號或網路層級的，
+    /// 下一批一定也會失敗，多打 N 次網路只是多耗電。剩下的名字照樣算「這一輪略過」，
+    /// 一個都不會被誤判成「記錄不在」——那會讓名單標成久未同步、家長誤以為成員離開了。
+    func fetchMembers(names: [String], batchSize: Int = fetchBatchSize) async -> BatchFetch {
+        var outcome = BatchFetch()
+        var seen: Set<String> = []
+        let targets = names.filter { !$0.isEmpty && seen.insert($0).inserted }
+        guard !targets.isEmpty else { return outcome }
+
+        let size = max(1, min(batchSize, Self.fetchBatchSize))
+        var index = 0
+        while index < targets.count {
+            let batch = Array(targets[index..<min(index + size, targets.count)])
+            index += batch.count
+            do {
+                let fetched = try await gateway.fetchMemberRecords(names: batch)
+                outcome.batchCount += 1
+                for result in fetched {
+                    switch result {
+                    case .found(let dto): outcome.found.append(dto)
+                    case .missing(let name): outcome.missing.append(name)
+                    case .failed(let name, let error):
+                        outcome.skipped.append(SkippedMember(recordName: name,
+                                                             reason: Self.diagnostic(error)))
+                    }
+                }
+            } catch {
+                outcome.batchCount += 1
+                let reason = (error as? FamilyCloudError).map { Self.diagnostic($0) } ?? "fetch-failed"
+                outcome.diagnostic = reason
+                // 這一批與還沒送出的批次都算「這一輪略過」。
+                for name in targets[(index - batch.count)...] {
+                    outcome.skipped.append(SkippedMember(recordName: name, reason: reason))
+                }
+                return outcome
+            }
+        }
+        return outcome
+    }
+
+    /// §3.4 的發現查詢。呼叫端要先問過 `MemberDiscoveryThrottle.shouldQuery`。
+    ///
+    /// 失敗**不是**「沒有新成員」：`serverRejectedRequest`（F9 索引沒部署）與離線都回
+    /// `.failed`，讓呼叫端不要更新節流的計時（不然索引壞掉會每 10 分鐘安靜失敗一次）。
+    enum DiscoveryFetch: Sendable, Equatable {
+        case records([MemberRecordDTO])
+        case failed(reason: String)
+    }
+
+    func discover(code: String, limit: Int = queryLimit) async -> DiscoveryFetch {
+        guard !code.isEmpty else { return .failed(reason: "no-code") }
+        do {
+            return .records(try await gateway.queryMemberRecords(familyCode: code, limit: limit))
+        } catch let error as FamilyCloudError {
+            return .failed(reason: Self.diagnostic(error))
+        } catch {
+            return .failed(reason: "query-failed")
         }
     }
 }

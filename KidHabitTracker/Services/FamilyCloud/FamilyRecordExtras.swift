@@ -336,6 +336,14 @@ struct AppliedStarEventSet: Sendable, Equatable {
         entries[id] = firstSeenDay
     }
 
+    /// 批次版（PR6a 步驟 6：`StarApplyResult.newlyApplied` 一次進 A）。逐筆走同一條路，
+    /// 所以「已存在的 id 不更新 firstSeenDay」的規則不會因為批次而鬆掉——
+    /// 更新 firstSeenDay 等於把 id 的保留期往後延，I3 的「修剪時事件一定已經超過接受窗口」
+    /// 就不再成立（那正是同一筆事件被套用第二次的路）。
+    mutating func insert(_ entries: [UUID: UInt32]) {
+        for (id, day) in entries { insert(id, firstSeenDay: day) }
+    }
+
     /// 修剪超過 `retentionDays` 的 id。
     mutating func prune(today: UInt32, retentionDays: UInt32 = defaultRetentionDays) {
         entries = entries.filter { _, day in
@@ -515,7 +523,7 @@ struct DailyBonusRegister: Codable, Sendable, Equatable {
 
 // MARK: - extRosterJSON（§2.3）
 
-/// PR3 只做編解碼；狀態機在 PR6a 的 `FamilyRoster`。
+/// PR3 做編解碼；狀態機在 PR6a 的 `FamilyRoster`。
 struct FamilyRosterPayload: Codable, Sendable, Equatable {
 
     static let currentVersion = 1
@@ -533,9 +541,19 @@ struct FamilyRosterPayload: Codable, Sendable, Equatable {
         var decidedAt: Date?
         var absorbedTag: String?
         var lastMergedAt: Date?
+        /// PR6a：這一輪批次讀／發現查詢**看到這筆記錄**的時間（§3.2 步驟 4a、§3.5「久未同步」）。
+        ///
+        /// `lastMergedAt` 只有真的合併過內容才寫，pending 的成員永遠是 nil，所以
+        /// 「他還在不在」需要另一格。optional：1.17 較早的 payload 解出來是 nil，
+        /// `Codable` 的合成 init 不會丟錯（向後相容，不必換 extEpoch）。
+        var lastSeenAt: Date?
+        /// PR6a：批次讀回 unknownItem（記錄已不在）的第一次時間。記錄回來就清成 nil。
+        /// **不從名單刪掉**——是不是要移除由家長決定（§3.5）。
+        var missingSince: Date?
 
         init(memberId: String, recordName: String, label: String? = nil, status: String,
-             firstSeenAt: Date, decidedAt: Date? = nil, absorbedTag: String? = nil, lastMergedAt: Date? = nil) {
+             firstSeenAt: Date, decidedAt: Date? = nil, absorbedTag: String? = nil,
+             lastMergedAt: Date? = nil, lastSeenAt: Date? = nil, missingSince: Date? = nil) {
             self.memberId = memberId
             self.recordName = recordName
             self.label = label
@@ -544,6 +562,8 @@ struct FamilyRosterPayload: Codable, Sendable, Equatable {
             self.decidedAt = decidedAt
             self.absorbedTag = absorbedTag
             self.lastMergedAt = lastMergedAt
+            self.lastSeenAt = lastSeenAt
+            self.missingSince = missingSince
         }
     }
 
@@ -560,6 +580,10 @@ struct DeletionLogEntry: Codable, Sendable, Equatable {
 
     static let retentionDays = 30
     static let limit = 200
+
+    /// §4.3 夾到 0 的紀錄。`entityId` 是小孩 id，`title` 是少算的數量。
+    /// 卡片（「星星不足，已從 0 起算」）在 PR7；6a 只負責把紀錄寫進去。
+    static let starsClampedKind = "starsClamped"
 
     var kind: String
     var entityId: String

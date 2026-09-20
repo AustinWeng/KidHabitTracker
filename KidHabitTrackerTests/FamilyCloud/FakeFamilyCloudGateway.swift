@@ -15,6 +15,11 @@ import Foundation
 ///    「同一筆被再讀一次就寫不進去」這類退化在 Fake 上永遠測不到（上一輪的漏網原因）。
 ///    `invalidateIdentityCache` 則讓所有已發出的 token 失效（＝正式實作清空 CKRecord 快取）。
 /// 4. **`__defaultOwner__`**：creator 原樣帶出去，讓 `AppleIDRelation.resolvedName` 被真的測到。
+/// 5. **批次讀的逐筆語意（PR6a 補上）**：`fetchMemberRecords` 的 partialFailure 在正式
+///    gateway 裡就被拆成逐筆結果（unknownItem ＝ 記錄不在，其他錯誤 ＝ 這位這一輪略過）。
+///    Fake 先前只會回 `.found`／`.missing`，所以「其他錯誤被誤判成記錄不在」這個
+///    最危險的退化在 Fake 上根本測不到——`setMemberFetchError` 就是補這一塊。
+///    同時模擬伺服器的單次操作上限（400 個 item、2 MB），讓「有人把每批 5 筆改大」會紅。
 actor FakeFamilyCloudGateway: FamilyCloudGateway {
 
     // MARK: 伺服器狀態
@@ -32,6 +37,10 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
     private(set) var records: [String: FakeRecord] = [:]
     private(set) var appConfig: AppConfigDTO?
     private(set) var memberRecords: [String: MemberRecordDTO] = [:]
+
+    /// CloudKit 單次操作的上限（規格 §3.2：400 個 item 與 2 MB，所以每批最多 5 筆）。
+    static let fetchItemLimit = 400
+    static let fetchByteLimit = 2_000_000
 
     /// 已經發出去的 writeToken → 發出當下那一版的 changeTag。
     /// 正式 gateway 的 `recordCache`（key＝token）在 Fake 這一側的對應物：
@@ -56,6 +65,9 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
     /// 「別台剛寫上去的較新版本」。
     private var conflictsRemaining = 0
     private var conflictServerFields: [String: FamilyFieldValue] = [:]
+    /// 批次讀時**這一筆**要回的錯誤（逐筆 partialFailure）。once 版丟完就清。
+    private var memberFetchErrorOnce: [String: FamilyCloudError] = [:]
+    private var memberFetchErrorAlways: [String: FamilyCloudError] = [:]
 
     // MARK: 紀錄
 
@@ -68,6 +80,10 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
     private(set) var overwrittenNames: [String] = []
     /// 每一次 `saveMemberRecord` 收到的 dto（驗「剝旅行四欄」「idle 清空 dataJSON」用）。
     private(set) var memberSaves: [MemberRecordDTO] = []
+    /// 每一次 `fetchMemberRecords` 收到的那一批名字（驗「每批最多 5 筆」與分批順序）。
+    private(set) var memberFetchBatches: [[String]] = []
+    /// 每一次 `queryMemberRecords` 收到的參數（驗 resultsLimit ＝ 20）。
+    private(set) var memberQueries: [MemberQuery] = []
     private(set) var privateMirrorZoneDeletions = 0
     private(set) var identityCacheInvalidations = 0
 
@@ -75,6 +91,11 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
         var name: String
         var fields: [String: FamilyFieldValue]
         var overwrite: Bool
+    }
+
+    struct MemberQuery: Sendable, Equatable {
+        var familyCode: String
+        var limit: Int
     }
 
     // MARK: - 設定（actor 外部不能直接改屬性）
@@ -104,6 +125,17 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
     func setIdentityFailures(_ count: Int) { identityFailuresRemaining = count }
     func setDelay(_ duration: Duration) { delay = duration }
     func setErrorOnce(_ method: String, _ error: FamilyCloudError) { errorOnce[method] = error }
+
+    /// 批次讀時這一筆回錯（逐筆 partialFailure）。`unknownItem` 會照正式 gateway 的
+    /// 規則被映成 `.missing`，其他錯誤映成 `.failed`。
+    func setMemberFetchError(_ recordName: String, _ error: FamilyCloudError, once: Bool = false) {
+        if once { memberFetchErrorOnce[recordName] = error } else { memberFetchErrorAlways[recordName] = error }
+    }
+
+    func clearMemberFetchErrors() {
+        memberFetchErrorOnce.removeAll()
+        memberFetchErrorAlways.removeAll()
+    }
     func setErrorAlways(_ method: String, _ error: FamilyCloudError) { errorAlways[method] = error }
 
     /// 下 `count` 次條件寫入回 serverRecordChanged（帶較新的伺服器版本）。
@@ -145,6 +177,8 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
         saveBaseTokens.removeAll()
         overwrittenNames.removeAll()
         memberSaves.removeAll()
+        memberFetchBatches.removeAll()
+        memberQueries.removeAll()
     }
 
     // MARK: - 查詢（測試斷言用）
@@ -271,9 +305,31 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
         return appConfig
     }
 
+    /// 逐筆結果（正式 gateway 已經把 partialFailure 拆開了，所以這一支**不整批丟錯**，
+    /// 除非整個操作真的失敗＝`setErrorOnce`／`goOffline`／超過單次操作上限）。
     func fetchMemberRecords(names: [String]) async throws -> [MemberRecordFetch] {
         try await begin("fetchMemberRecords")
+        memberFetchBatches.append(names)
+        guard names.count <= Self.fetchItemLimit else {
+            throw FamilyCloudError(code: .limitExceeded,
+                                   message: "Fake: \(names.count) items exceeds the \(Self.fetchItemLimit) item limit.")
+        }
+        let bytes = names.reduce(0) { total, name in
+            guard let dto = memberRecords[name] else { return total }
+            return total + (dto.dataJSON?.count ?? 0) + (dto.starEventsJSON?.count ?? 0)
+                + (dto.discardedJSON?.count ?? 0) + (dto.activation?.count ?? 0)
+        }
+        guard bytes <= Self.fetchByteLimit else {
+            throw FamilyCloudError(code: .limitExceeded,
+                                   message: "Fake: \(bytes) bytes exceeds the \(Self.fetchByteLimit) byte limit.")
+        }
         return names.map { name in
+            if let error = memberFetchErrorOnce.removeValue(forKey: name) ?? memberFetchErrorAlways[name] {
+                // 正式 gateway 的映射：unknownItem ＝ 記錄不在，其他 ＝ 這一位這一輪略過。
+                return error.effectiveCode == .unknownItem
+                    ? .missing(recordName: name)
+                    : .failed(recordName: name, error)
+            }
             if let dto = memberRecords[name] { return .found(dto) }
             return .missing(recordName: name)
         }
@@ -281,6 +337,7 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
 
     func queryMemberRecords(familyCode: String, limit: Int) async throws -> [MemberRecordDTO] {
         try await begin("queryMemberRecords")
+        memberQueries.append(MemberQuery(familyCode: familyCode, limit: limit))
         return memberRecords.values
             .filter { $0.familyCode == familyCode }
             .sorted { $0.recordName < $1.recordName }
