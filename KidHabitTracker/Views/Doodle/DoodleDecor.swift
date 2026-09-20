@@ -467,9 +467,15 @@ struct DoodlePill: View {
 /// growth percentile chips (dashboard entry card + growth page).
 struct DoodleStickerChip: View {
     let text: String
-    /// nil = theme.primary
+    /// nil = 依風格自動：經典簡約／手繪 A `theme.primary`、B `candy`、C `tint`。
     var fill: Color? = nil
-    var textColor: Color = .white
+    /// nil = 依風格自動：經典簡約／手繪 A 白字（1.16 原值）、B 墨色、
+    /// C `text`（預設填色）或墨色（呼叫端自己指定填色時）。
+    ///
+    /// 1.17 改成 optional 的原因：1.16 的預設白字是配「飽和色填色」的，而 1.17
+    /// 把 `theme.primary` 重新對應成淡色（`DoodleTheme.swift:171、:201`），白字
+    /// 在上面只剩 1.31–1.94:1（storybook 綠 `#BDEBDD` 是最糟的 1.31）。
+    var textColor: Color? = nil
     /// degrees, keep within ±1.5 for the subtle hand-placed look
     var tilt: Double = 0
     var font: Font = .doodleHandwrite(14)
@@ -478,36 +484,81 @@ struct DoodleStickerChip: View {
     /// 1.8 家長介面風格: classic parent mode flattens the sticker into a
     /// straight tinted capsule — no ink border, no hard shadow, no tilt.
     @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if parentStyle == .classic {
-            Text(text)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(textColor)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(fill ?? theme.primary))
+            classicBody
+        } else if visualStyle == .classic {
+            // 經典簡約底下、`parentUIStyle` 沒注入到的路徑（例如獨立 sheet）：
+            // 維持 1.16 手繪 A 的畫法，逐像素不變。
+            legacyBody
         } else {
-            Text(text)
-                .font(font)
-                .foregroundStyle(textColor)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(fill ?? theme.primary)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(theme.ink, lineWidth: 2.5)
-                )
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(theme.ink)
-                        .offset(x: 2, y: 2)
-                )
-                .rotationEffect(.degrees(tilt))
+            styledBody
         }
+    }
+
+    /// 1.8 經典簡約，逐像素不變。
+    private var classicBody: some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(textColor ?? .white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(fill ?? theme.primary))
+    }
+
+    /// 1.16 手繪 A，逐像素不變。
+    private var legacyBody: some View {
+        Text(text)
+            .font(font)
+            .foregroundStyle(textColor ?? .white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(fill ?? theme.primary)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(theme.ink, lineWidth: 2.5)
+            )
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(theme.ink)
+                    .offset(x: 2, y: 2)
+            )
+            .rotationEffect(.degrees(tilt))
+    }
+
+    /// 1.17 §3：B＝飽和色膠囊＋2pt 白邊＋小柔影、墨字；C＝`tint` 膠囊、無框、
+    /// `text` 字。兩者都**沒有**墨框、硬陰影與旋轉（`tilt` 在這裡被忽略）。
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        let background = fill ?? (candy ? tokens.candy : tokens.tint)
+        // 呼叫端自己指定填色時（theme.lime／gold／tintBorder…）一律回墨色：
+        // C 的 `text` 放在那些淡色上只有 3.80–4.38:1，墨色則是 10.0–13.3:1；
+        // 預設填色（`tint`）才用 `text`（4.59–5.43:1，符合 §1.3 的 4.5 門檻）。
+        let foreground = textColor
+            ?? ((candy || fill != nil) ? tokens.ink : tokens.text)
+
+        return Text(text)
+            .font(font)
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(background))
+            .overlay {
+                if candy {
+                    Capsule().strokeBorder(Color.white, lineWidth: 2)
+                }
+            }
+            .compositingGroup()
+            .shadow(
+                color: candy ? tokens.shadowTint.opacity(0.22) : .clear,
+                radius: candy ? 4 : 0, x: 0, y: candy ? 3 : 0
+            )
     }
 }
 

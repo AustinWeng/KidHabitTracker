@@ -456,9 +456,16 @@ struct DashboardView: View {
 
         return VStack(alignment: .leading, spacing: candy ? 8 : 10) {
             HStack(spacing: 8) {
+                // 頭像也要吃這個小孩自己的色（§5.2）：B 是糖果卡上的白圓＋深色
+                // 圖示（`B-parent.dc.html:90`），C 是白卡上的 `tint` 圓＋`text`
+                // 圖示（`C-parent.dc.html:52`）。不傳的話 AvatarView 會回頭讀全域
+                // `Color.appPrimary`，四個小孩就都同色。
                 AvatarView(
                     name: child.name, iconName: child.avatarName,
-                    size: candy ? 38 : 36, showLabel: false, imageData: child.avatarImageData
+                    size: candy ? 38 : 36, showLabel: false,
+                    imageData: child.avatarImageData,
+                    tint: candy ? t.ringStrong : t.text,
+                    background: candy ? .white : t.tint
                 )
                 Text(child.name)
                     .font(.styleTitle(candy ? 18 : 17))
@@ -915,13 +922,37 @@ private struct GrowthDashDividerLine: Shape {
     }
 }
 
+/// 家長總覽「約定」「成長紀錄」兩張卡裡的小列頭像色（1.17 §5.2）。
+///
+/// `AvatarView` 不傳色時讀的是全域 `Color.appPrimary`＝**目前登入的這個人**的
+/// 調色盤，所以每一列都會同色、而且整排跟著家長自己的主題色變。這裡改用該小孩
+/// 自己存的調色盤算 token。兩張卡在 B／C 都是白卡，所以圓底用該小孩的淡色
+///（B `ringTrack`、C `tint`，兩者在 token 裡同值），圖示用深色：
+/// B `ringStrong` 對 `ringTrack` 3.26–4.32:1、C `text` 對 `tint` 4.59–5.43:1，
+/// 圖形判準 ≥ 3.0 全數通過。經典簡約回 `(nil, nil)`，畫法逐像素不變。
+@MainActor
+private func rowAvatarColors(
+    for child: UserProfile,
+    style: VisualStyle
+) -> (tint: Color?, background: Color?) {
+    guard style != .classic else { return (nil, nil) }
+    let t = StyleTokens.resolve(
+        style: style,
+        palette: ThemeManager.storedPalette(forOwnerID: child.id.uuidString)
+    )
+    return (style == .candy ? t.ringStrong : t.text, t.tint)
+}
+
 /// One child's line inside the dashboard agreement card (1.9): pending
 /// agreement count / redeemed summary, plus a chip when a makeup task is
 /// still open.
+///
+/// 1.17 §5.2：白卡上的小頭像也要吃該小孩自己的顏色，見 `rowAvatarColors`。
 private struct AgreementDashboardRow: View {
     let child: UserProfile
 
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
 
     private var records: [PenaltyRecord] { child.penaltyRecords ?? [] }
 
@@ -934,10 +965,12 @@ private struct AgreementDashboardRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        let avatar = rowAvatarColors(for: child, style: visualStyle)
+        return HStack(spacing: 12) {
             AvatarView(
                 name: child.name, iconName: child.avatarName,
-                size: 32, showLabel: false, imageData: child.avatarImageData
+                size: 32, showLabel: false, imageData: child.avatarImageData,
+                tint: avatar.tint, background: avatar.background
             )
             VStack(alignment: .leading, spacing: 2) {
                 Text(child.name)
@@ -996,12 +1029,15 @@ private struct GrowthDashboardRow: View {
     }
 
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
-        HStack(spacing: 12) {
+        let avatar = rowAvatarColors(for: child, style: visualStyle)
+        return HStack(spacing: 12) {
             AvatarView(
                 name: child.name, iconName: child.avatarName,
-                size: 32, showLabel: false, imageData: child.avatarImageData
+                size: 32, showLabel: false, imageData: child.avatarImageData,
+                tint: avatar.tint, background: avatar.background
             )
             VStack(alignment: .leading, spacing: 2) {
                 Text(child.name)

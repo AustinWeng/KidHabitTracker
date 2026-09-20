@@ -224,6 +224,7 @@ struct DoodleIconBadge: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
+    @Environment(\.visualStyle) private var visualStyle
 
     /// A stored icon name can outrun the OS symbol catalog (e.g. the seeded
     /// "ferriswheel" reward is missing from some simulator runtimes) — an
@@ -249,7 +250,13 @@ struct DoodleIconBadge: View {
                 .foregroundStyle(tint ?? theme.primary)
                 .frame(width: size, height: size)
                 .background(Circle().fill(fill ?? Color.white))
-                .overlay(Circle().stroke(theme.ink, lineWidth: 2))
+                // 1.17 §3：B／C 的圖示圓**無框**（白圓／類別淡色圓）；只有
+                // 1.16 手繪 A 才畫 2pt 墨框。
+                .overlay {
+                    if visualStyle == .classic {
+                        Circle().stroke(theme.ink, lineWidth: 2)
+                    }
+                }
         }
     }
 }

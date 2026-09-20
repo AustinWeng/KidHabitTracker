@@ -9,6 +9,21 @@ struct AvatarView: View {
     /// of the SF Symbol. Uses UIImage decoding so CloudKit-synced Data works.
     var imageData: Data? = nil
 
+    /// 1.17（§5.2）：頭像的前景色——SF Symbol 與照片外環。
+    ///
+    /// nil＝維持 1.16 行為，讀全域 `Color.appPrimary`。那個別名綁在
+    /// `ActiveDoodleTheme`＝「目前登入的這個人」的調色盤，所以任何一次畫**別人**
+    /// 頭像的地方（選人頁、家長總覽）都必須傳該小孩自己的 token 進來，否則四個
+    /// 小孩的頭像會同色、而且整片跟著 `-screenshotPalette` 變。
+    var tint: Color? = nil
+
+    /// 1.17：頭像圓底。nil＝1.16 的 `appPrimary` 30%→`appSecondary` 30% 漸層
+    ///（經典簡約與尚未改的呼叫端逐像素不變）；B／C 的設計稿第一層是純白
+    /// `#FFFFFF`（`B-picker.dc.html:61`）或該小孩的 `tint` 淡底
+    ///（`C-parent.dc.html:52`），呼叫端直接傳色進來，不要在外面另外墊圓底——
+    /// 那層墊底會被這裡的漸層蓋成髒灰盤。
+    var background: Color? = nil
+
     /// 名字是空的就不留標籤位置：空 Text 仍有 .headline 的行高，加上 VStack
     /// 的 8pt 間距會讓「頭像」在外層 ZStack 裡比幾何中心高一截（星環／外框
     /// 對不準）。呼叫端本來就該傳 showLabel: false，這裡是防呆。
@@ -26,6 +41,9 @@ struct AvatarView: View {
         }
     }
 
+    /// 沒傳 `tint` 就回到 1.16 的全域別名（見 `tint` 的註解）。
+    private var resolvedTint: Color { tint ?? Color.appPrimary }
+
     @ViewBuilder
     private var avatarCircle: some View {
         if let imageData, let uiImage = UIImage(data: imageData) {
@@ -36,24 +54,33 @@ struct AvatarView: View {
                 .clipShape(Circle())
                 .overlay(
                     Circle()
-                        .stroke(Color.appPrimary.opacity(0.25), lineWidth: 2)
+                        .stroke(resolvedTint.opacity(0.25), lineWidth: 2)
                 )
         } else {
             ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.appPrimary.opacity(0.3), Color.appSecondary.opacity(0.3)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                circleFill
                     .frame(width: size, height: size)
 
                 Image(systemName: iconName)
                     .font(.system(size: size * 0.4))
-                    .foregroundStyle(Color.appPrimary)
+                    .foregroundStyle(resolvedTint)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var circleFill: some View {
+        if let background {
+            Circle().fill(background)
+        } else {
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [Color.appPrimary.opacity(0.3), Color.appSecondary.opacity(0.3)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
         }
     }
 }

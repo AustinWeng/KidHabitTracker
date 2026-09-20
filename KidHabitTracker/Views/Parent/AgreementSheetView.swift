@@ -218,7 +218,10 @@ struct AgreementSheetView: View {
             DoodleStickerChip(
                 text: reason,
                 fill: selected ? theme.primary : theme.paper,
-                textColor: selected ? .white : theme.ink,
+                // 1.17：選中時交給 DoodleStickerChip 依風格決定字色——經典簡約
+                // 與手繪 A 仍是白字（逐值不變），B／C 的 `theme.primary` 是淡色，
+                // 白字只有 1.3–1.9:1，要回墨色。
+                textColor: selected ? nil : theme.ink,
                 tilt: selected ? -1.5 : 0,
                 font: .doodleHandwrite(14)
             )

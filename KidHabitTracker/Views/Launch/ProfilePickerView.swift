@@ -449,18 +449,28 @@ private struct ChildPickerCard: View {
         return Button(action: onTap) {
             VStack(spacing: candy ? 8 : 10) {
                 if candy {
+                    // 設計稿（B-picker.dc.html:61）頭像第一層是純白圓，圖示才是
+                    // 該小孩的深色（`ringStrong`，對白 3.83–5.22:1）。白底與色
+                    // 都要傳進 AvatarView——它內建的漸層圓會蓋掉外面墊的白圓。
                     AvatarView(
                         name: "", iconName: child.avatarName,
                         size: candyAvatarSize, showLabel: false,
-                        imageData: child.avatarImageData
+                        imageData: child.avatarImageData,
+                        tint: t.ringStrong,
+                        background: .white
                     )
                     .frame(width: candyAvatarSize, height: candyAvatarSize)
                     .background(Circle().fill(Color.white))
                 } else {
+                    // C-picker.dc.html:57：`tint` 圓角框裡是白圓＋該小孩的深色，
+                    // 圖示用 `text`（對白 5.13–6.35:1）；`vivid` 在白底只有
+                    // 2.21–3.53:1，綠色主題會掉到 3.0 以下，所以不用它。
                     AvatarView(
                         name: "", iconName: child.avatarName,
-                        size: storybookFrameHeight - 12, showLabel: false,
-                        imageData: child.avatarImageData
+                        size: storybookAvatarSize, showLabel: false,
+                        imageData: child.avatarImageData,
+                        tint: t.text,
+                        background: .white
                     )
                     .frame(maxWidth: .infinity)
                     .frame(height: storybookFrameHeight)
@@ -518,6 +528,9 @@ private struct ChildPickerCard: View {
     private var candyAvatarSize: CGFloat { min(84, max(60, ringSize - 20)) }
     /// C 的頭像框高度：設計稿 108，窄螢幕時跟著縮。
     private var storybookFrameHeight: CGFloat { min(108, max(76, ringSize - 16)) }
+    /// C 的白圓直徑：設計稿在 108 的 `tint` 框裡放 74pt 白圓
+    ///（`C-picker.dc.html:57` 的 `r="37"`），框縮小時等比例跟著縮。
+    private var storybookAvatarSize: CGFloat { (storybookFrameHeight * 74 / 108).rounded() }
 
     // MARK: 1.16 手繪 A（原樣）
 

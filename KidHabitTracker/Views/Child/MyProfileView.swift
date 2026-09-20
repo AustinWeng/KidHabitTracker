@@ -205,23 +205,30 @@ struct MyProfileView: View {
     @ViewBuilder
     private var avatarThumb: some View {
         if candy {
-            // 糖果色卡上要墊一層白圓，頭像本身的淡色漸層才不會融進卡片底色。
+            // 糖果色卡上頭像本身就是白圓（`B-me.dc.html:45`，84 的 svg 裡 r=46）。
+            // 白底要傳進 AvatarView——它內建的淡色漸層會蓋掉外面墊的白圓。
             AvatarView(
                 name: child?.name ?? "",
                 iconName: child?.avatarName ?? "person.circle",
                 size: 76,
                 showLabel: false,
-                imageData: child?.avatarImageData
+                imageData: child?.avatarImageData,
+                tint: tokens.ringStrong,
+                background: tokens.surface
             )
             .frame(width: 84, height: 84)
             .background(Circle().fill(tokens.surface))
         } else {
+            // `C-me.dc.html:37-40`：88pt 的 `tint` 圓角框裡放約 62pt 白圓
+            //（80 的 svg 裡 r=37）。白圓放到 76 會把 tint 框壓成一圈細邊。
             AvatarView(
                 name: child?.name ?? "",
                 iconName: child?.avatarName ?? "person.circle",
-                size: 76,
+                size: 62,
                 showLabel: false,
-                imageData: child?.avatarImageData
+                imageData: child?.avatarImageData,
+                tint: tokens.text,
+                background: tokens.surface
             )
             .frame(width: 88, height: 88)
             .background(
