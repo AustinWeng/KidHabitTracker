@@ -30,6 +30,12 @@ struct KidHabitTrackerApp: App {
             Self.pushSchemaToCloudKitDevelopment()
         }
         #endif
+        // 1.17 星星事件（SYNC_1.17_SPEC.md §4.2、PR4 設計 §3.2）：記錄器的 priming。
+        // **只讀 UserDefaults**（`MemberSyncState.<code>`，§2.6）——不等網路、不碰 CloudKit、
+        // 不增加啟動延遲。沒有這一步，冷啟動到第一輪 performSync 之間的加星完全沒有事件，
+        // 下一輪重算（V ＝ canonical ＋ Σ事件）會把那些星星抹掉（F2 最大的來源）。
+        // 開關關閉時那個 key 不存在（1.16 從來沒有人寫過它），這一行是 no-op。
+        StarEventRecorder.shared.prime()
     }
 
     #if DEBUG

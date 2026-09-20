@@ -214,7 +214,19 @@ struct RewardShopView: View {
                 // so calling it here is always safe.
                 if let c = child, let fam = families.first {
                     let bonus = PointsService.checkDailyBonus(for: c, family: fam)
-                    if bonus > 0 { try? modelContext.save() }
+                    if bonus > 0 {
+                        // 1.17：存檔成功才把全勤事件標成已確認；存檔失敗就整個丟掉
+                        // （事件送出去、動作卻沒發生＝幽靈加星）。
+                        do {
+                            try modelContext.save()
+                            StarEventRecorder.shared.commit()
+                        } catch {
+                            StarEventRecorder.shared.discard()
+                            modelContext.rollback()
+                        }
+                    } else if StarEventRecorder.shared.transactionFailed {
+                        StarEventRecorder.shared.discard()
+                    }
                 }
             }
             .alert("確定要兌換嗎？", isPresented: $showRedeemConfirm) {
@@ -557,14 +569,22 @@ struct RewardShopView: View {
         if let _ = PointsService.redeemReward(reward, for: child, in: modelContext) {
             do {
                 try modelContext.save()
+                StarEventRecorder.shared.commit()
                 let impact = UINotificationFeedbackGenerator()
                 impact.notificationOccurred(.success)
                 if let fam = families.first {
                     CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
                 }
             } catch {
+                StarEventRecorder.shared.discard()
+                modelContext.rollback()
                 saveError = error.localizedDescription
             }
+        } else if StarEventRecorder.shared.transactionFailed {
+            // 1.17：`redeemReward` 回 nil 有三種原因，這一種不是「星星不夠」，
+            // 是星星紀錄寫不進去——文案要分開，不然家長會以為小孩星星被吃掉。
+            StarEventRecorder.shared.discard()
+            saveError = StarEventRecorder.shared.lastFailure
         }
         selectedReward = nil
     }

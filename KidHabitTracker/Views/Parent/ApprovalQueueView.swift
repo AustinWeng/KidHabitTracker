@@ -212,6 +212,8 @@ struct ApprovalQueueView: View {
         // 1.12.2：退回的任務可由家長改判通過（誤退回不再是死路）。
         // awardPoints 有 pointsAwarded == 0 守門，不會重複給星。
         guard task.status == .submitted || task.status == .rejected else { return }
+        // 1.17（§4.2）：星星事件寫不進 outbox 時要把這次核准整個回捲，所以先記下原狀態。
+        let previousStatus = task.status
         task.status = .approved
         task.rejectionReason = nil
         task.reviewedAt = Date()
@@ -227,6 +229,11 @@ struct ApprovalQueueView: View {
                         record: record, child: child,
                         makeupPointValue: task.makeupPointValue
                     )
+                    // 1.17：事件寫失敗時 redeemPenalty 什麼都沒改，這次核准整個放棄。
+                    guard !StarEventRecorder.shared.transactionFailed else {
+                        abortStarChange(restoring: previousStatus, on: task)
+                        return
+                    }
                     task.pointsAwarded = giveBack
                 }
                 // 補救任務也是「今天的任務」：完成後照常檢查全完成。
@@ -236,11 +243,20 @@ struct ApprovalQueueView: View {
                 }
             }
         } else if let child = task.assignment?.assignedTo {
-            PointsService.awardPoints(for: task, child: child)
+            guard PointsService.awardPoints(for: task, child: child) else {
+                abortStarChange(restoring: previousStatus, on: task)
+                return
+            }
             if TaskSchedulerService.allTasksCompletedToday(for: child) {
                 PointsService.updateStreak(for: child)
                 _ = PointsService.checkDailyBonus(for: child, family: families.first)
             }
+        }
+        // 1.17：全勤獎勵（checkDailyBonus）那一筆事件也可能寫失敗——一樣整個放棄，
+        // 星星寧可不加，也不要「加了卻沒有紀錄」（下一輪重算會把它抹掉，F2）。
+        guard !StarEventRecorder.shared.transactionFailed else {
+            abortStarChange(restoring: previousStatus, on: task)
+            return
         }
         // 1.12.2：成就徽章判定原本沒有任何呼叫點，整個徽章功能是死的。
         if let child = task.makeupChild ?? task.assignment?.assignedTo {
@@ -248,7 +264,13 @@ struct ApprovalQueueView: View {
         }
         suppressDailyReminderIfEveryoneDone()
         NotificationService.notifyChildTaskReviewed(taskTitle: task.taskTitle, approved: true)
-        do { try modelContext.save() } catch { saveError = error.localizedDescription }
+        do {
+            try modelContext.save()
+            StarEventRecorder.shared.commit()
+        } catch {
+            StarEventRecorder.shared.discard()
+            saveError = error.localizedDescription
+        }
         if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
         // 延遲 1.5 秒讓核准的視覺回饋先落定，再讓系統評分框出場，
         // 避免兩個動作疊在同一瞬間。
@@ -258,6 +280,16 @@ struct ApprovalQueueView: View {
                 requestReview()
             }
         }
+    }
+
+    /// 1.17（§4.2「原子性」）：星星事件寫不進 outbox 時的回捲。
+    /// 「寫入失敗就不改星星」——已經改到 model 的部分用 `rollback()` 丟掉，
+    /// outbox 裡這次交易的事件也一起移除，這次核准完全沒有發生過。
+    private func abortStarChange(restoring status: TaskStatus, on task: TaskInstance) {
+        StarEventRecorder.shared.discard()
+        modelContext.rollback()
+        task.status = status
+        saveError = StarEventRecorder.shared.lastFailure
     }
 
     /// S2.2.5: once EVERY child's tasks for today are approved, today's
@@ -291,11 +323,17 @@ struct ApprovalQueueView: View {
 
     private func partialApproveTask(_ task: TaskInstance) {
         guard task.status == .submitted else { return }
+        let previousStatus = task.status
         task.status = .partial
         task.reviewedAt = Date()
         task.updatedAt = Date()
         if let child = task.assignment?.assignedTo {
-            PointsService.awardPoints(for: task, child: child, partial: true)
+            // 1.17：部分完成和完成共用同一個事件 id（`asg:<指派>:<日期>:award`，§4.2），
+            // 所以兩台一台部分、一台完成時只套用一次。
+            guard PointsService.awardPoints(for: task, child: child, partial: true) else {
+                abortStarChange(restoring: previousStatus, on: task)
+                return
+            }
             // 1.13：部分通過也算結案——當天其餘都過時照樣更新連續天數、檢查
             // 每日獎勵（allTasksCompletedToday 已把 partial 視為完成）。
             if TaskSchedulerService.allTasksCompletedToday(for: child) {
@@ -304,8 +342,18 @@ struct ApprovalQueueView: View {
             }
             AchievementService.checkAchievements(for: child, in: modelContext)
         }
+        guard !StarEventRecorder.shared.transactionFailed else {
+            abortStarChange(restoring: previousStatus, on: task)
+            return
+        }
         suppressDailyReminderIfEveryoneDone()
-        do { try modelContext.save() } catch { saveError = error.localizedDescription }
+        do {
+            try modelContext.save()
+            StarEventRecorder.shared.commit()
+        } catch {
+            StarEventRecorder.shared.discard()
+            saveError = error.localizedDescription
+        }
         if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
     }
 }

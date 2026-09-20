@@ -1123,7 +1123,22 @@ struct SettingsView: View {
                                 _ = PointsService.checkDailyBonus(for: child, family: family)
                             }
                         }
-                        try? modelContext.save()
+                        // 1.17（§4.2）：這三處都是 for 迴圈，每個小孩各一筆 `bonusset` 事件。
+                        // 任何一個小孩寫失敗 → 這次切換整個沒發生：outbox 的事件丟掉、
+                        // model 回捲（連 Toggle 的值一起），不存檔也不同步。
+                        if StarEventRecorder.shared.transactionFailed {
+                            StarEventRecorder.shared.discard()
+                            modelContext.rollback()
+                            return
+                        }
+                        do {
+                            try modelContext.save()
+                            StarEventRecorder.shared.commit()
+                        } catch {
+                            StarEventRecorder.shared.discard()
+                            modelContext.rollback()
+                            return
+                        }
                         syncService.sync(family: family, profiles: allProfiles, context: modelContext)
                     }
 
@@ -1152,7 +1167,20 @@ struct SettingsView: View {
                             for child in children {
                                 PointsService.revokeOrAdjustTodayBonus(for: child, family: family)
                             }
-                            try? modelContext.save()
+                            // 1.17：同上——Stepper 的值也由 rollback 一起回捲。
+                            if StarEventRecorder.shared.transactionFailed {
+                                StarEventRecorder.shared.discard()
+                                modelContext.rollback()
+                                return
+                            }
+                            do {
+                                try modelContext.save()
+                                StarEventRecorder.shared.commit()
+                            } catch {
+                                StarEventRecorder.shared.discard()
+                                modelContext.rollback()
+                                return
+                            }
                             syncService.sync(family: family, profiles: allProfiles, context: modelContext)
                         }
                     }

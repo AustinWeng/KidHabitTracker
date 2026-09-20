@@ -421,16 +421,24 @@ struct DecidedStarEventSet: Sendable, Equatable {
 
 // MARK: - extDailyBonus（§2.3、§4.2）
 
-/// `{childId: {yyyyMMdd: {amount, opId}}}`，只留最近 7 天。
+/// `{childId: {yyyyMMdd: {amount, opId, at}}}`，只留最近 7 天。
 struct DailyBonusRegister: Codable, Sendable, Equatable {
 
     struct Slot: Codable, Sendable, Equatable {
         var amount: Int
         var opId: UUID
+        /// PR4（§4.2 的亂序保護）：決定這一格金額的那筆 bonusset 事件、**夾限後**的 `at`。
+        ///
+        /// 沒有這個欄位就做不到「這一格已經被更新的操作決定過 → 後到的舊事件 δ＝0」，
+        /// 亂序重放會把已經撤銷的全勤再加回來（F1）。
+        /// optional 是為了相容 PR3 寫出的舊 JSON：解出 nil 時視為 `.distantPast`，
+        /// 照常被任何新事件決定。寫出的鉤子在 PR6a。
+        var at: Date?
 
-        init(amount: Int, opId: UUID) {
+        init(amount: Int, opId: UUID, at: Date? = nil) {
             self.amount = amount
             self.opId = opId
+            self.at = at
         }
     }
 

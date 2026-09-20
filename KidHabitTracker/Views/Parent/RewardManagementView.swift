@@ -156,6 +156,20 @@ struct RewardManagementView: View {
         } else {
             redemption.status = .denied
             if let child = redemption.redeemedBy {
+                // 1.17（§4.2）：退回走 `rdm:<id>:refund`，跨裝置只退一次
+                // （:148 的 `status == .requested` 只擋得住這一台的連點）。
+                // 寫入失敗就把狀態改回 .requested 並且不存檔——星星不能動。
+                guard StarEventRecorder.shared.record({ session in
+                    StarEvent.general(src: StarEventSource.rewardRefund(redemptionId: redemption.id),
+                                      child: child.id, dCur: redemption.pointsSpent, dTot: 0,
+                                      ep: session.epoch, by: session.by)
+                }) != .failed else {
+                    redemption.status = .requested
+                    StarEventRecorder.shared.discard()
+                    modelContext.rollback()
+                    saveError = StarEventRecorder.shared.lastFailure
+                    return
+                }
                 child.currentStars += redemption.pointsSpent
                 child.updatedAt = Date()
                 child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
@@ -164,7 +178,13 @@ struct RewardManagementView: View {
         redemption.resolvedAt = Date()
         redemption.updatedAt = Date()
         NotificationService.notifyChildRewardResult(rewardTitle: redemption.rewardTitle, approved: approved)
-        do { try modelContext.save() } catch { saveError = error.localizedDescription }
+        do {
+            try modelContext.save()
+            StarEventRecorder.shared.commit()
+        } catch {
+            StarEventRecorder.shared.discard()
+            saveError = error.localizedDescription
+        }
         if let fam = families.first {
             CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }

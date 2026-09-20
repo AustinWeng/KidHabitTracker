@@ -410,8 +410,19 @@ struct AgreementSheetView: View {
         // Re-clamp against the cap at commit time — another parent may have
         // recorded an agreement while this sheet was open.
         let requested = min(starsToDeduct, PointsService.remainingPenaltyAllowanceToday(for: family))
-        let actual = PointsService.applyPenalty(child: child, stars: max(0, requested))
+        // 1.17（§4.2）：先決定 PenaltyRecord 的 id，事件的 src（`pen:<id>:apply`）
+        // 才能和實體 id 一致；之後的補救與撤銷才對得回同一筆約定。
+        let recordId = UUID()
+        let actual = PointsService.applyPenalty(child: child, stars: max(0, requested), recordId: recordId)
+        guard !StarEventRecorder.shared.transactionFailed else {
+            // 寫入失敗＝星星沒扣，這裡連記錄都不建立，不留半套資料。
+            StarEventRecorder.shared.discard()
+            modelContext.rollback()
+            saveError = StarEventRecorder.shared.lastFailure
+            return
+        }
         let record = PenaltyRecord(child: child, reason: finalReason, stars: actual)
+        record.id = recordId
         // 1.13：補救星數 clamp 到實扣；實扣 0 就不建立補救任務（今天頁卡、
         // 審核列、約定卡三處才會是同一個數字）。
         let earnBack = Self.makeupEarnBack(requested: makeupPoints, actualDeduction: actual)
@@ -430,7 +441,10 @@ struct AgreementSheetView: View {
         modelContext.insert(record)
         do {
             try modelContext.save()
+            StarEventRecorder.shared.commit()
         } catch {
+            StarEventRecorder.shared.discard()
+            modelContext.rollback()
             saveError = error.localizedDescription
             return
         }
@@ -518,6 +532,13 @@ struct AgreementHistoryView: View {
         // Refund the net deduction, then tombstone + delete so other devices
         // apply the revoke instead of resurrecting the record.
         _ = PointsService.revokePenalty(record: record, child: child)
+        guard !StarEventRecorder.shared.transactionFailed else {
+            // 1.17：退星的事件寫不進去就整個放棄——記錄留著，家長可以再撤銷一次。
+            StarEventRecorder.shared.discard()
+            modelContext.rollback()
+            pendingRevokeId = nil
+            return
+        }
         family.appendTombstone(id: record.id, kind: .penalty)
         // An unfinished makeup task loses its purpose: mark it expired
         // (never hard-delete a TaskInstance — history is sacred, and the
@@ -532,7 +553,10 @@ struct AgreementHistoryView: View {
         pendingRevokeId = nil
         do {
             try modelContext.save()
+            StarEventRecorder.shared.commit()
         } catch {
+            StarEventRecorder.shared.discard()
+            modelContext.rollback()
             print("[Agreement] revoke save failed: \(error)")
             return
         }

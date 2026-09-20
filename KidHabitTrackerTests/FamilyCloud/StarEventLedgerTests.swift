@@ -1,0 +1,842 @@
+import XCTest
+@testable import KidHabitTracker
+
+/// 1.17 第 4 個 PR：星星事件核心的純函式層（規格 §4.1 到 §4.8、§11.1 的 `StarEventLedger` 那一列）。
+///
+/// 這個檔案的重點不是「涵蓋每個 API」，而是把 §4.4 的五條不變式（I1 到 I5）與 §4.5 的每一種
+/// 亂序、重放、衝突情境各寫成一個可重現的例子。星星是這個 App 最敏感的資料：**重複加或遺失**
+/// 都是家長最在意的錯誤，所以每個測試都直接斷言「星星值」與「事件的結局」，不只斷言回傳型別。
+final class StarEventLedgerTests: XCTestCase {
+
+    // MARK: - 固定裝置
+
+    private let childA = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
+    private let childB = UUID(uuidString: "BBBBBBBB-0000-0000-0000-000000000002")!
+    private let epoch = "EPOCH-1"
+
+    /// 曆法固定成 UTC，`dayKey` 才不會隨跑測試的機器時區變。
+    private var calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    /// 2026-09-21 附近的固定時間；ISO8601 編碼只到秒，所以一律用整秒。
+    private func t(_ offset: TimeInterval) -> Date { Date(timeIntervalSince1970: 1_790_000_000 + offset) }
+    private var now: Date { t(0) }
+    private var today: String { StarEventLedger.dayKey(now, calendar: calendar) }
+
+    // MARK: - 建構工具
+
+    private func childSnap(id: UUID, current: Int, total: Int, starsUpdatedAt: Date?) -> FamilySnapshotData.ChildSnap {
+        FamilySnapshotData.ChildSnap(
+            id: id, name: "測試小孩", avatarName: "bear",
+            currentStars: current, totalStarsEarned: total,
+            currentStreak: 0, longestStreak: 0, assignments: [],
+            updatedAt: nil, streakUpdatedAt: nil, starsUpdatedAt: starsUpdatedAt,
+            lastCompletedDate: nil, lastDailyBonusDate: nil, lastDailyBonusAmount: nil,
+            bonusHistory: nil, birthDate: nil, gender: nil, growthRecords: nil
+        )
+    }
+
+    private func snapshot(_ children: [FamilySnapshotData.ChildSnap]) -> FamilySnapshotData {
+        FamilySnapshotData(
+            version: 4, exportedAt: t(-1_000), familyName: "測試家庭",
+            levelDefinitions: [], taskTemplates: [], rewards: [], children: children,
+            tombstones: nil, instances: nil, redemptions: nil, achievements: nil, penalties: nil,
+            penaltyCapEnabled: nil, penaltyCap: nil, penaltySettingsUpdatedAt: nil,
+            travelShareURL: nil, travelShareUpdatedAt: nil,
+            travelShareGeneration: nil, travelOwnerRecordName: nil
+        )
+    }
+
+    /// 伺服器基準。**測試一律走 `ServerBaseline` 的兩條正式入口**，
+    /// 這個型別刻意沒有「從一組數值建構」的後門（§4.3 的 F1 第一號風險）。
+    private func baseline(_ entries: [(UUID, Int, Int)], clock: Date? = nil) -> ServerBaseline {
+        ServerBaseline(serverSnapshot: snapshot(entries.map {
+            childSnap(id: $0.0, current: $0.1, total: $0.2, starsUpdatedAt: clock)
+        }))
+    }
+
+    private func award(child: UUID, assignment: UUID, day: String? = nil, stars: Int,
+                       ep: String? = nil, by: String = StarEvent.creatorAuthor, at: Date? = nil) -> StarEvent {
+        StarEvent.general(src: StarEventSource.taskAward(assignmentId: assignment, day: day ?? today),
+                          child: child, dCur: stars, dTot: stars,
+                          ep: ep ?? epoch, by: by, at: at ?? now, now: now)
+    }
+
+    private func spend(child: UUID, redemption: UUID, cost: Int) -> StarEvent {
+        StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: redemption),
+                          child: child, dCur: -cost, dTot: 0,
+                          ep: epoch, by: StarEvent.creatorAuthor, at: now, now: now)
+    }
+
+    private func bonus(child: UUID, day: String? = nil, amount: Int, at: Date,
+                       opId: UUID = UUID(), ep: String? = nil) -> StarEvent {
+        StarEvent.bonusSet(child: child, dayKey: day ?? today, amount: amount,
+                           ep: ep ?? epoch, by: StarEvent.creatorAuthor, opId: opId, at: at, now: now)
+    }
+
+    private func dated(_ events: [StarEvent], seenAt: Date? = nil) -> [DatedStarEvent] {
+        events.map { DatedStarEvent(event: $0, serverSeenAt: seenAt ?? now) }
+    }
+
+    private func input(base: ServerBaseline,
+                       candidates: [DatedStarEvent],
+                       applied: AppliedStarEventSet = AppliedStarEventSet(),
+                       decided: DecidedStarEventSet = DecidedStarEventSet(),
+                       register: DailyBonusRegister = DailyBonusRegister(),
+                       epoch: String? = nil,
+                       approvedOldGenerationIds: Set<UUID> = [],
+                       retentionDays: UInt32 = AppliedStarEventSet.defaultRetentionDays,
+                       now overrideNow: Date? = nil,
+                       children: Set<UUID>? = nil,
+                       clockPolicy: StarClockPolicy = .advanceWhenChanged) -> StarApplyInput {
+        StarApplyInput(base: base, candidates: candidates, applied: applied, decided: decided,
+                       register: register, epoch: epoch ?? self.epoch,
+                       approvedOldGenerationIds: approvedOldGenerationIds,
+                       retentionDays: retentionDays,
+                       now: overrideNow ?? now, knownChildIds: children ?? [childA, childB],
+                       clockPolicy: clockPolicy, calendar: calendar)
+    }
+
+    /// 把 `newlyApplied` 灌進 A，模擬「條件寫入成功」。
+    private func merged(_ applied: AppliedStarEventSet, _ result: StarApplyResult) -> AppliedStarEventSet {
+        var set = applied
+        for (id, day) in result.newlyApplied { set.insert(id, firstSeenDay: day) }
+        return set
+    }
+
+    // MARK: - 1. §4.2 id 產生（UUIDv5）
+
+    /// RFC 9562（原 RFC 4122）的標準測試向量。`www.example.com` 那一條是 RFC 正文的例子。
+    func testUUIDv5MatchesPublishedTestVectors() {
+        XCTAssertEqual(
+            StarEventLedger.uuidV5(namespace: StarEventLedger.dnsNamespace, name: "www.example.com"),
+            UUID(uuidString: "2ED6657D-E927-568B-95E1-2665A8AEA6A2")
+        )
+        XCTAssertEqual(
+            StarEventLedger.uuidV5(namespace: StarEventLedger.dnsNamespace, name: "python.org"),
+            UUID(uuidString: "886313E1-3B8A-5372-9B90-0C9AEE199E5D")
+        )
+        XCTAssertEqual(
+            StarEventLedger.uuidV5(namespace: StarEventLedger.dnsNamespace, name: "www.example.org"),
+            UUID(uuidString: "74738FF5-5367-5958-9AEE-98FFFDCD1876")
+        )
+    }
+
+    /// 凍結的 namespace 常數＝`UUIDv5(DNS, "starevent.diandian.austinweng.com")`。
+    /// **這個常數改掉等於全家所有既有事件 id 失效（會重複加星）**，所以用公式重算一次擋住手改。
+    func testNamespaceConstantIsTheFrozenValue() {
+        XCTAssertEqual(
+            StarEventLedger.namespace,
+            StarEventLedger.uuidV5(namespace: StarEventLedger.dnsNamespace,
+                                   name: "starevent.diandian.austinweng.com")
+        )
+        XCTAssertEqual(StarEventLedger.namespace.uuidString, "F6AA0D8C-3CAA-5C89-BE76-4B8F7F9B993E")
+    }
+
+    /// 同一個使用者動作在不同裝置算出同一個 id；換指派或換日期就換 id。
+    func testSameSourceGivesTheSameIdAndDifferentSourcesDiffer() {
+        let assignment = UUID(uuidString: "0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001")!
+        let other = UUID(uuidString: "0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0002")!
+        let a = StarEventLedger.eventId(src: StarEventSource.taskAward(assignmentId: assignment, day: "20261002"))
+        let b = StarEventLedger.eventId(src: StarEventSource.taskAward(assignmentId: assignment, day: "20261002"))
+        let nextDay = StarEventLedger.eventId(src: StarEventSource.taskAward(assignmentId: assignment, day: "20261003"))
+        let otherAssignment = StarEventLedger.eventId(src: StarEventSource.taskAward(assignmentId: other, day: "20261002"))
+
+        XCTAssertEqual(a, b)
+        XCTAssertNotEqual(a, nextDay)
+        XCTAssertNotEqual(a, otherAssignment)
+        // 黃金值：src 格式或雜湊算錯都會在這裡爆掉。
+        XCTAssertEqual(a, UUID(uuidString: "4CD785A3-02E8-5EAC-95DB-BA75C1CA1F44"))
+    }
+
+    /// `name` 一律以 UTF-8 取位元組，**不做 Unicode 正規化**——所以組合字與預組字是不同的 id。
+    /// （正規化才是危險的：同一個 src 在不同 OS 版本可能算出不同 id。）
+    func testSourceBytesAreNotUnicodeNormalized() {
+        let precomposed = StarEventLedger.eventId(src: "adj:\u{00E9}")
+        let decomposed = StarEventLedger.eventId(src: "adj:e\u{0301}")
+        XCTAssertNotEqual(precomposed, decomposed)
+    }
+
+    /// §4.2 的 src 表格逐條對照（格式是相容性合約，改了就等於既有事件 id 全失效）。
+    func testSourceStringsMatchTheSpecTable() {
+        let id = UUID(uuidString: "0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001")!
+        XCTAssertEqual(StarEventSource.taskAward(assignmentId: id, day: "20261002"),
+                       "asg:0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001:20261002:award")
+        XCTAssertEqual(StarEventSource.taskAwardWithoutAssignment(instanceId: id),
+                       "asgx:0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001:award")
+        XCTAssertEqual(StarEventSource.rewardSpend(redemptionId: id),
+                       "rdm:0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001:spend")
+        XCTAssertEqual(StarEventSource.rewardRefund(redemptionId: id),
+                       "rdm:0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001:refund")
+        XCTAssertEqual(StarEventSource.penaltyApply(penaltyId: id),
+                       "pen:0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001:apply")
+        XCTAssertEqual(StarEventSource.penaltyMakeup(penaltyId: id),
+                       "pen:0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001:makeup")
+        XCTAssertEqual(StarEventSource.penaltyRevoke(penaltyId: id),
+                       "pen:0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001:revoke")
+        XCTAssertEqual(StarEventSource.dailyBonusSet(childId: id, day: "20261002"),
+                       "bonusset:0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001:20261002")
+        XCTAssertEqual(StarEventSource.adjustment(id), "adj:0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001")
+        XCTAssertEqual(StarEventSource.vaultRestore(childId: id, vaultRef: "v-7"),
+                       "restore:0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001:v-7")
+        XCTAssertEqual(StarEventSource.familyImport(id), "import:0BDB1EF9-2A6E-4C2E-9C9A-7A5A2E3B0001")
+    }
+
+    func testDayKeyUsesTheSameImplementationAsTheBonusRegister() {
+        XCTAssertEqual(StarEventLedger.dayKey(now, calendar: calendar),
+                       DailyBonusRegister.dayKey(for: now, calendar: calendar))
+    }
+
+    // MARK: - 2. §4.1 資料格式
+
+    /// 一般事件只寫 `dCur`／`dTot`，bonusset 只寫 `amount`。
+    func testWireFormatKeysMatchTheSpec() throws {
+        let general = award(child: childA, assignment: UUID(), stars: 5)
+        let bonusEvent = bonus(child: childA, amount: 3, at: now)
+
+        let generalJSON = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: XCTUnwrap(StarEvent.encodeList([general]))) as? [[String: Any]])
+        XCTAssertEqual(Set(generalJSON[0].keys), ["id", "src", "child", "dCur", "dTot", "at", "ep", "by"])
+
+        let bonusJSON = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: XCTUnwrap(StarEvent.encodeList([bonusEvent]))) as? [[String: Any]])
+        XCTAssertEqual(Set(bonusJSON[0].keys), ["id", "src", "child", "amount", "at", "ep", "by"])
+    }
+
+    func testEventsRoundTripThroughJSON() throws {
+        let events = [award(child: childA, assignment: UUID(), stars: 5),
+                      spend(child: childB, redemption: UUID(), cost: 8),
+                      bonus(child: childA, amount: 3, at: now)]
+        let data = try XCTUnwrap(StarEvent.encodeList(events))
+        let (decoded, issues) = StarEvent.decodeList(data)
+        XCTAssertEqual(issues, [])
+        XCTAssertEqual(decoded, events)
+        XCTAssertEqual(decoded[0].kind, .general)
+        XCTAssertEqual(decoded[2].kind, .bonusSet)
+    }
+
+    /// **一個壞欄位不可以吃掉整個成員的星星**：只丟壞掉的那一筆。
+    func testListDecodeDropsOnlyTheBrokenEntry() throws {
+        let good = award(child: childA, assignment: UUID(), stars: 5)
+        let goodJSON = try XCTUnwrap(String(data: XCTUnwrap(StarEvent.encodeList([good])), encoding: .utf8))
+        let inner = String(goodJSON.dropFirst().dropLast())            // 去掉外層 []
+        let mixed = "[\(inner),{\"id\":\"not-a-uuid\",\"src\":\"asg:x\"},\(inner)]"
+
+        let (events, issues) = StarEvent.decodeList(Data(mixed.utf8))
+        XCTAssertEqual(events.count, 2)
+        XCTAssertEqual(issues.count, 1)
+        XCTAssertTrue(issues[0].contains("[1]"), issues[0])
+    }
+
+    /// 整包解不開 → 空陣列＋一筆 issue（失效方向是「退回 1.16 行為」，不是丟錯讓同步停擺）。
+    func testWholeListDecodeFailureIsReportedNotThrown() {
+        let (events, issues) = StarEvent.decodeList(Data("{不是陣列}".utf8))
+        XCTAssertEqual(events, [])
+        XCTAssertEqual(issues.count, 1)
+    }
+
+    /// §4.1：記錄時 `at` 超過 now＋1 天就改成 now（小孩 iPad 把時間調快）。
+    func testRecordingClampsFutureTimestamps() {
+        let fast = StarEvent.general(src: "adj:x", child: childA, dCur: 1, dTot: 1,
+                                     ep: epoch, by: "m1", at: t(3 * 86_400), now: now)
+        XCTAssertEqual(fast.at, now)
+
+        let slightlyAhead = StarEvent.general(src: "adj:y", child: childA, dCur: 1, dTot: 1,
+                                              ep: epoch, by: "m1", at: t(3_600), now: now)
+        XCTAssertEqual(slightlyAhead.at, t(3_600), "只夾超過一天的，正常的時鐘偏差照留")
+    }
+
+    // MARK: - 3. §4.3 基準一定是伺服器值
+
+    func testBaselineComesFromTheServerRecordDataJSON() throws {
+        let data = try JSONEncoder.snapshotEncoder.encode(
+            snapshot([childSnap(id: childA, current: 10, total: 40, starsUpdatedAt: t(-60))]))
+        var record = FamilyRecordDTO(recordName: "family-TESTCODE01")
+        record.dataJSON = data
+
+        let base = try XCTUnwrap(ServerBaseline(serverRecord: record))
+        XCTAssertEqual(base.values[childA], StarsValue(currentStars: 10, totalStarsEarned: 40, starsUpdatedAt: t(-60)))
+    }
+
+    /// dataJSON 缺或解不開 → 沒有基準，這一輪不套用任何事件。
+    func testBaselineIsNilWithoutUsableDataJSON() {
+        XCTAssertNil(ServerBaseline(serverRecord: FamilyRecordDTO(recordName: "family-TESTCODE01")))
+        var broken = FamilyRecordDTO(recordName: "family-TESTCODE01")
+        broken.dataJSON = Data("壞掉".utf8)
+        XCTAssertNil(ServerBaseline(serverRecord: broken))
+    }
+
+    /// §4.5「建立者本機加星後立刻同步」：基準取伺服器值，自己的事件只加一次。
+    /// 這一條同時是 F1 的第一號風險——本機值早就含了 outbox 事件，拿它當基準就是重複加。
+    func testCreatorLocalAwardIsAppliedExactlyOnceAcrossTwoRounds() {
+        let event = award(child: childA, assignment: UUID(), stars: 5)
+
+        // 第一輪：伺服器是 10，本機已經是 15（PointsService 直接改了 store）。
+        let first = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated([event])))
+        XCTAssertEqual(first.values[childA]?.currentStars, 15)
+        XCTAssertEqual(first.values[childA]?.totalStarsEarned, 45)
+        XCTAssertEqual(first.appliedOrder, [event.id])
+
+        // 第二輪：伺服器已經是 15，同一筆事件還在 outbox 裡（還沒看到 A 就不會被移除）。
+        let applied = merged(AppliedStarEventSet(), first)
+        let second = StarEventLedger.apply(input(base: baseline([(childA, 15, 45)]),
+                                                 candidates: dated([event]), applied: applied))
+        XCTAssertEqual(second.values[childA]?.currentStars, 15, "第二輪不可以再加一次")
+        XCTAssertEqual(second.newlyApplied, [:])
+        XCTAssertEqual(second.skippedAlreadyApplied.map(\.id), [event.id])
+    }
+
+    // MARK: - 4. §4.4 I3／§4.5 重放與衝突
+
+    /// §4.5「同一筆成員記錄被讀了兩次（重放）」：第二次時 id 已在 A，略過。
+    func testReplayingTheSameMemberRecordAppliesOnce() {
+        let events = [award(child: childA, assignment: UUID(), stars: 5),
+                      spend(child: childA, redemption: UUID(), cost: 3)]
+        let round1 = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated(events)))
+        XCTAssertEqual(round1.values[childA]?.currentStars, 12)
+
+        let round2 = StarEventLedger.apply(input(base: baseline([(childA, 12, 45)]),
+                                                 candidates: dated(events),
+                                                 applied: merged(AppliedStarEventSet(), round1)))
+        XCTAssertEqual(round2.values[childA]?.currentStars, 12)
+        XCTAssertEqual(round2.skippedAlreadyApplied.count, 2)
+    }
+
+    /// §4.5「建立者兩台 1.17 裝置同時套用同一批事件」：
+    /// 一台的條件寫入成功，另一台從較新的記錄重算，那些 id 已在 A。
+    func testSecondCreatorDeviceFindsNothingLeftAfterAConflict() {
+        let events = [award(child: childA, assignment: UUID(), stars: 5)]
+        let deviceOne = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated(events)))
+
+        // 裝置二收到 serverRecordChanged，重讀伺服器（已含裝置一的結果與 A）再算一次。
+        let deviceTwo = StarEventLedger.apply(input(base: baseline([(childA, 15, 45)]),
+                                                    candidates: dated(events),
+                                                    applied: merged(AppliedStarEventSet(), deviceOne)))
+        XCTAssertEqual(deviceTwo.values[childA]?.currentStars, 15)
+        XCTAssertEqual(deviceTwo.appliedOrder, [])
+    }
+
+    /// §4.5「寫入成功後、改本機之前 App 被殺掉」：
+    /// 下一輪讀到的 canonical 已含這些事件，outbox 的同一筆看到 id 在 A 就不再套用。
+    func testKilledAfterWriteBeforeLocalRecomputesTheSameValue() {
+        let event = award(child: childA, assignment: UUID(), stars: 5)
+        let written = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated([event])))
+
+        let afterRelaunch = StarEventLedger.apply(input(base: baseline([(childA, 15, 45)]),
+                                                        candidates: dated([event]),
+                                                        applied: merged(AppliedStarEventSet(), written)))
+        XCTAssertEqual(afterRelaunch.values[childA]?.currentStars, 15)
+        XCTAssertTrue(afterRelaunch.newlyApplied.isEmpty)
+    }
+
+    /// §4.5「建立者和成員都核准了同一天同一個指派」：同一個 src ⇒ 同一個 id ⇒ 只套用一次。
+    /// **同一輪同時讀到兩筆**也只能加一次（`skippedDuplicateInBatch`）。
+    func testSameAssignmentApprovedOnTwoDevicesAppliesOnce() {
+        let assignment = UUID()
+        let creatorSide = award(child: childA, assignment: assignment, stars: 5, by: StarEvent.creatorAuthor)
+        let memberSide = award(child: childA, assignment: assignment, stars: 5, by: "m1")
+        XCTAssertEqual(creatorSide.id, memberSide.id)
+
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: dated([creatorSide, memberSide])))
+        XCTAssertEqual(result.values[childA]?.currentStars, 15)
+        XCTAssertEqual(result.appliedOrder.count, 1)
+        XCTAssertEqual(result.skippedDuplicateInBatch.count, 1)
+    }
+
+    /// §4.2「同一個 id、兩台 δ 不同」（連續天數加成不同／一台部分完成）：
+    /// 以第一個被套用的 δ 為準，另一台的本機值由下一輪重算修正。
+    func testSameIdWithDifferentDeltasKeepsTheFirstApplied() {
+        let assignment = UUID()
+        let full = award(child: childA, assignment: assignment, stars: 6, at: t(10))
+        let partial = award(child: childA, assignment: assignment, stars: 3, at: t(20))
+
+        let result = StarEventLedger.apply(input(
+            base: baseline([(childA, 10, 40)]),
+            candidates: [DatedStarEvent(event: full, serverSeenAt: t(10)),
+                         DatedStarEvent(event: partial, serverSeenAt: t(20))]))
+        XCTAssertEqual(result.values[childA]?.currentStars, 16, "先被套用的 δ（＋6）為準")
+        XCTAssertEqual(result.skippedDuplicateInBatch.map(\.dCur), [3])
+    }
+
+    /// §4.5 第一列：加法可交換，候選順序不影響結果；`appliedOrder` 也必須是決定性的。
+    func testResultIsIndependentOfCandidateOrder() {
+        let events = [award(child: childA, assignment: UUID(), stars: 5, at: t(1)),
+                      spend(child: childA, redemption: UUID(), cost: 4),
+                      award(child: childB, assignment: UUID(), stars: 2, at: t(3)),
+                      bonus(child: childA, amount: 3, at: t(4))]
+        let forward = dated(events)
+        let backward = Array(forward.reversed())
+
+        let base = baseline([(childA, 10, 40), (childB, 1, 1)])
+        let a = StarEventLedger.apply(input(base: base, candidates: forward))
+        let b = StarEventLedger.apply(input(base: base, candidates: backward))
+
+        XCTAssertEqual(a.values, b.values)
+        XCTAssertEqual(a.appliedOrder, b.appliedOrder)
+        XCTAssertEqual(a.register, b.register)
+        XCTAssertEqual(a.values[childA]?.currentStars, 10 + 5 - 4 + 3)
+    }
+
+    // MARK: - 5. §4.4 I4 世代與家長的決定
+
+    /// `ep` ≠ 目前 extEpoch（開關關閉後又打開，generation 加 1）：不自動套用，等家長確認。
+    func testOldGenerationEventsAreHeldForConfirmation() {
+        let stale = award(child: childA, assignment: UUID(), stars: 5, ep: "EPOCH-0")
+        let fresh = award(child: childA, assignment: UUID(), stars: 2)
+
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: dated([stale, fresh])))
+        XCTAssertEqual(result.values[childA]?.currentStars, 12)
+        XCTAssertEqual(result.needsConfirmation.map(\.id), [stale.id])
+        XCTAssertNil(result.newlyApplied[stale.id], "等確認的事件不進 A")
+    }
+
+    /// §4.6：家長在確認卡上對舊世代事件按［套用］→ 走一般套用流程（進 A、算 δ），
+    /// **不是在 ledger 外面自己加星**。其他檢查（年齡、小孩、上限）照走。
+    func testParentApprovedOldGenerationEventIsAppliedThroughTheNormalPath() {
+        let stale = award(child: childA, assignment: UUID(), stars: 5, ep: "EPOCH-0")
+
+        let approved = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                   candidates: dated([stale]),
+                                                   approvedOldGenerationIds: [stale.id]))
+        XCTAssertEqual(approved.values[childA]?.currentStars, 15)
+        XCTAssertEqual(approved.appliedOrder, [stale.id])
+        XCTAssertTrue(approved.needsConfirmation.isEmpty)
+
+        // 家長批准的是**那一筆**，不是整個舊世代。
+        let otherStale = award(child: childA, assignment: UUID(), stars: 3, ep: "EPOCH-0")
+        let partial = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                  candidates: dated([stale, otherStale]),
+                                                  approvedOldGenerationIds: [stale.id]))
+        XCTAssertEqual(partial.values[childA]?.currentStars, 15)
+        XCTAssertEqual(partial.needsConfirmation.map(\.id), [otherStale.id])
+    }
+
+    /// 家長已經決定過的事件（［套用］或［略過］）不會再被套用一次。
+    func testDecidedEventsAreNeverReapplied() {
+        let skipped = award(child: childA, assignment: UUID(), stars: 5)
+        let appliedBefore = award(child: childA, assignment: UUID(), stars: 7)
+        var decided = DecidedStarEventSet()
+        decided.record(skipped.id, .skipped, day: ExtDay.day(for: now))
+        decided.record(appliedBefore.id, .applied, day: ExtDay.day(for: now))
+
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: dated([skipped, appliedBefore]),
+                                                 decided: decided))
+        XCTAssertEqual(result.values[childA]?.currentStars, 10)
+        XCTAssertEqual(result.skippedAlreadyDecided.count, 2)
+        XCTAssertTrue(result.newlyApplied.isEmpty)
+    }
+
+    // MARK: - 6. §4.4 I5 事件不會靜默消失
+
+    /// §4.5「事件指到的小孩已被刪除（或延遲刪除中）」：事件保留、不套用、**不進 A**；
+    /// 小孩復原後照常套用。
+    func testEventsForAMissingChildAreHeldAndApplyAfterRestore() {
+        let event = award(child: childB, assignment: UUID(), stars: 5)
+
+        let held = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                               candidates: dated([event]), children: [childA]))
+        XCTAssertEqual(held.heldForMissingChild.map(\.id), [event.id])
+        XCTAssertTrue(held.newlyApplied.isEmpty)
+        XCTAssertNil(held.values[childB])
+
+        let restored = StarEventLedger.apply(input(base: baseline([(childA, 10, 40), (childB, 2, 2)]),
+                                                   candidates: dated([event]), children: [childA, childB]))
+        XCTAssertEqual(restored.values[childB]?.currentStars, 7)
+    }
+
+    /// §3.2 (g)：成員新建的小孩不在伺服器基準裡 → 從 0 起算，星星全部由事件決定。
+    func testChildMissingFromBaselineStartsFromZero() {
+        let event = award(child: childB, assignment: UUID(), stars: 4)
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated([event])))
+        XCTAssertEqual(result.values[childB], StarsValue(currentStars: 4, totalStarsEarned: 4,
+                                                         starsUpdatedAt: result.values[childB]?.starsUpdatedAt))
+        XCTAssertEqual(result.values[childB]?.starsUpdatedAt, now)
+    }
+
+    /// 已經在基準裡、但要強制中和成 0 的小孩（建立者端合併成員新建的小孩時用）。
+    func testNeutralizingBaselineZeroesTheChild() {
+        let event = award(child: childA, assignment: UUID(), stars: 4)
+        let base = baseline([(childA, 33, 99)]).neutralizing(childIds: [childA])
+        let result = StarEventLedger.apply(input(base: base, candidates: dated([event])))
+        XCTAssertEqual(result.values[childA]?.currentStars, 4)
+        XCTAssertEqual(result.values[childA]?.totalStarsEarned, 4)
+    }
+
+    /// **每一筆候選事件都要落在某一個桶子裡**（I5：結局只有四種，不會靜默消失）。
+    func testEveryCandidateLandsInExactlyOneBucket() {
+        let alreadyApplied = award(child: childA, assignment: UUID(), stars: 1)
+        let alreadyDecided = award(child: childA, assignment: UUID(), stars: 1)
+        let oldEpoch = award(child: childA, assignment: UUID(), stars: 1, ep: "EPOCH-0")
+        let tooOld = award(child: childA, assignment: UUID(), stars: 1)
+        let missingChild = award(child: childB, assignment: UUID(), stars: 1)
+        let duplicate = alreadyApplied
+        let staleBonus = bonus(child: childA, day: StarEventLedger.dayKey(t(-20 * 86_400), calendar: calendar),
+                               amount: 3, at: t(-20 * 86_400))
+        let malformed = StarEvent(id: UUID(), src: "bonusset:不是UUID:20261002", child: childA,
+                                  at: now, ep: epoch, by: "m1", amount: 3)
+        let fine = award(child: childA, assignment: UUID(), stars: 1)
+
+        var applied = AppliedStarEventSet()
+        applied.insert(alreadyApplied.id, firstSeenDay: ExtDay.day(for: now))
+        var decided = DecidedStarEventSet()
+        decided.record(alreadyDecided.id, .skipped, day: ExtDay.day(for: now))
+
+        let candidates = dated([alreadyDecided, oldEpoch, missingChild, staleBonus, malformed, fine])
+            + [DatedStarEvent(event: alreadyApplied, serverSeenAt: now),
+               DatedStarEvent(event: duplicate, serverSeenAt: now),
+               DatedStarEvent(event: tooOld, serverSeenAt: t(-100 * 86_400))]
+
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: candidates, applied: applied,
+                                                 decided: decided, children: [childA]))
+
+        let buckets = result.newlyApplied.count
+            + result.skippedAlreadyApplied.count + result.skippedAlreadyDecided.count
+            + result.skippedDuplicateInBatch.count + result.needsConfirmation.count
+            + result.expired.count + result.heldForMissingChild.count
+            + result.malformed.count + result.staleBonus.count + result.refusedAtCapacity.count
+        XCTAssertEqual(buckets, candidates.count, "有事件既沒被套用也沒被歸類＝靜默消失")
+        XCTAssertEqual(result.expired.map(\.id), [tooOld.id])
+        XCTAssertEqual(result.malformed.map(\.id), [malformed.id])
+        XCTAssertEqual(result.staleBonus.map(\.id), [staleBonus.id])
+        XCTAssertEqual(result.values[childA]?.currentStars, 11, "只有那一筆正常事件生效")
+    }
+
+    // MARK: - 7. §4.4 I3 年齡、窗口與修剪
+
+    /// 年齡以**伺服器時間**為準，不以成員給的 `at` 為準（`at` 可能被調快的時鐘拉到未來）。
+    func testAgeUsesServerTimeNotTheEventTimestamp() {
+        let fastClock = StarEvent.general(src: "adj:fast", child: childA, dCur: 5, dTot: 5,
+                                          ep: epoch, by: "m1", at: t(0), now: now)
+        let old = StarEvent.general(src: "adj:old", child: childA, dCur: 7, dTot: 7,
+                                    ep: epoch, by: "m1", at: now, now: now)
+
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: [
+            DatedStarEvent(event: fastClock, serverSeenAt: t(-5 * 86_400)),   // 伺服器說 5 天前 → 接受
+            DatedStarEvent(event: old, serverSeenAt: t(-95 * 86_400))         // 伺服器說 95 天前 → 過期
+        ]))
+        XCTAssertEqual(result.values[childA]?.currentStars, 15)
+        XCTAssertEqual(result.expired.map(\.id), [old.id])
+    }
+
+    /// 接受窗口＝保留期 − 30 天，§2.3 縮減時兩者一起縮。
+    func testAcceptanceWindowShrinksWithRetention() {
+        XCTAssertEqual(AppliedStarEventSet.acceptanceWindowDays(retentionDays: 120), 90)
+        XCTAssertEqual(AppliedStarEventSet.acceptanceWindowDays(retentionDays: 90), 60)
+
+        let event = award(child: childA, assignment: UUID(), stars: 5)
+        let seenAt = t(-70 * 86_400)
+        let wide = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                               candidates: [DatedStarEvent(event: event, serverSeenAt: seenAt)],
+                                               retentionDays: 120))
+        XCTAssertEqual(wide.values[childA]?.currentStars, 15)
+
+        let narrow = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: [DatedStarEvent(event: event, serverSeenAt: seenAt)],
+                                                 retentionDays: 90))
+        XCTAssertEqual(narrow.values[childA]?.currentStars, 10)
+        XCTAssertEqual(narrow.expired.map(\.id), [event.id])
+    }
+
+    /// §4.4 I3 的修剪例外：A 裡的 id 被修掉（超過保留期）時，同一筆事件的年齡一定也超過接受窗口，
+    /// 所以不會被重新套用。
+    func testPrunedAppliedIdCannotComeBackBecauseTheEventIsAlreadyExpired() {
+        let event = award(child: childA, assignment: UUID(), stars: 5)
+        let seenAt = t(-121 * 86_400)
+
+        var applied = AppliedStarEventSet()
+        applied.insert(event.id, firstSeenDay: ExtDay.day(for: seenAt))
+        applied.prune(today: ExtDay.day(for: now), retentionDays: 120)
+        XCTAssertFalse(applied.contains(event.id), "前提：id 已經被修掉")
+
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: [DatedStarEvent(event: event, serverSeenAt: seenAt)],
+                                                 applied: applied))
+        XCTAssertEqual(result.values[childA]?.currentStars, 10)
+        XCTAssertEqual(result.expired.map(\.id), [event.id])
+    }
+
+    /// §2.3：A 到上限就停止接受新事件（而不是修剪窗口內的 id）。
+    func testAtCapacityNewEventsAreRefusedNotApplied() {
+        var applied = AppliedStarEventSet()
+        let day = ExtDay.day(for: now)
+        for _ in 0 ..< AppliedStarEventSet.capacity { applied.insert(UUID(), firstSeenDay: day) }
+        XCTAssertTrue(applied.isAtCapacity)
+
+        let event = award(child: childA, assignment: UUID(), stars: 5)
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: dated([event]), applied: applied))
+        XCTAssertEqual(result.values[childA]?.currentStars, 10)
+        XCTAssertEqual(result.refusedAtCapacity.map(\.id), [event.id])
+        XCTAssertEqual(applied.count, AppliedStarEventSet.capacity, "不修剪窗口內的 id")
+    }
+
+    // MARK: - 8. §4.2 全勤暫存器
+
+    /// §4.5「全勤獎勵同一天關掉又打開」：暫存器取最終金額，差額只算一次。
+    func testDailyBonusToggledOffAndOnConvergesToTheFinalAmount() {
+        let events = [bonus(child: childA, amount: 3, at: t(10)),
+                      bonus(child: childA, amount: 0, at: t(20)),
+                      bonus(child: childA, amount: 3, at: t(30))]
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated(events)))
+        XCTAssertEqual(result.values[childA]?.currentStars, 13)
+        XCTAssertEqual(result.values[childA]?.totalStarsEarned, 43)
+        XCTAssertEqual(result.register.amount(childId: childA, dayKey: today), 3)
+        XCTAssertEqual(result.newlyApplied.count, 3, "贏家與輸家的 id 都要進 A，否則輸家永遠留在成員 outbox")
+    }
+
+    /// Stepper 3→4→3→4：只算「當天最終金額」的差額。
+    func testDailyBonusStepperBackAndForthOnlyCountsTheFinalAmount() {
+        let events = [bonus(child: childA, amount: 3, at: t(10)),
+                      bonus(child: childA, amount: 4, at: t(20)),
+                      bonus(child: childA, amount: 3, at: t(30)),
+                      bonus(child: childA, amount: 4, at: t(40))]
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated(events)))
+        XCTAssertEqual(result.values[childA]?.currentStars, 14)
+        XCTAssertEqual(result.register.byChild[childA]?[today]?.at, t(40))
+    }
+
+    /// §4.5「兩台同一天各發一次」：不是加兩次，而是收斂成當天的金額。
+    func testTwoDevicesIssuingTheSameDayBonusOnlyCountOnce() {
+        let deviceOne = bonus(child: childA, amount: 3, at: t(10))
+        let deviceTwo = bonus(child: childA, amount: 3, at: t(20))
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: dated([deviceOne, deviceTwo])))
+        XCTAssertEqual(result.values[childA]?.currentStars, 13)
+        XCTAssertEqual(result.supersededBonus.map(\.id), [deviceOne.id])
+        XCTAssertEqual(Set(result.newlyApplied.keys), [deviceOne.id, deviceTwo.id])
+    }
+
+    /// **亂序重放不可以把已經撤銷的全勤加回來**（F1 的第三號風險）。
+    /// 暫存器已經被 t(500) 的撤銷決定過，後到的 t(200)（金額 3）必須 δ＝0。
+    func testAnOlderBonusEventDoesNotResurrectARevokedBonus() {
+        var register = DailyBonusRegister()
+        register.set(DailyBonusRegister.Slot(amount: 0, opId: UUID(), at: t(500)), childId: childA, dayKey: today)
+
+        let lateArrival = bonus(child: childA, amount: 3, at: t(200))
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: dated([lateArrival]), register: register))
+        XCTAssertEqual(result.values[childA]?.currentStars, 10)
+        XCTAssertEqual(result.register.amount(childId: childA, dayKey: today), 0)
+        XCTAssertEqual(result.supersededBonus.map(\.id), [lateArrival.id])
+        XCTAssertNotNil(result.newlyApplied[lateArrival.id], "過時的事件也要進 A，否則永遠留在 outbox")
+    }
+
+    /// PR3 寫出的舊 JSON 沒有 `at`（解出 nil）：視為 `.distantPast`，照常被新事件決定。
+    func testBonusSlotWithoutTimestampIsTreatedAsDistantPast() {
+        var register = DailyBonusRegister()
+        register.set(DailyBonusRegister.Slot(amount: 2, opId: UUID()), childId: childA, dayKey: today)
+
+        let event = bonus(child: childA, amount: 5, at: t(100))
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: dated([event]), register: register))
+        XCTAssertEqual(result.values[childA]?.currentStars, 13, "δ＝5 − 2")
+        XCTAssertEqual(result.register.byChild[childA]?[today]?.at, t(100))
+    }
+
+    /// PR3 的舊 JSON（沒有 `at`）仍然解得開，`at` 是 nil。
+    func testBonusSlotDecodesFromPR3JSONWithoutTimestamp() throws {
+        let json = Data("{\"\(childA.uuidString)\":{\"\(today)\":{\"amount\":3,\"opId\":\"\(UUID().uuidString)\"}}}".utf8)
+        let register = try JSONDecoder.snapshotDecoder.decode(DailyBonusRegister.self, from: json)
+        XCTAssertEqual(register.amount(childId: childA, dayKey: today), 3)
+        XCTAssertNil(register.byChild[childA]?[today]?.at)
+    }
+
+    /// 暫存器只保留 7 天；更舊的 bonusset 直接視為已決定（skipped），不套用。
+    func testBonusOlderThanTheRegisterWindowIsStale() {
+        let oldDay = StarEventLedger.dayKey(t(-9 * 86_400), calendar: calendar)
+        let event = bonus(child: childA, day: oldDay, amount: 3, at: t(-9 * 86_400))
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated([event])))
+        XCTAssertEqual(result.values[childA]?.currentStars, 10)
+        XCTAssertEqual(result.staleBonus.map(\.id), [event.id])
+        XCTAssertTrue(result.newlyApplied.isEmpty)
+    }
+
+    /// 同一個 `at` 的兩筆：用 id 的位元組比大小，結果必須是決定性的。
+    func testBonusTieIsBrokenByEventId() {
+        let low = bonus(child: childA, amount: 2, at: t(10),
+                        opId: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!)
+        let high = bonus(child: childA, amount: 9, at: t(10),
+                         opId: UUID(uuidString: "FF000000-0000-0000-0000-000000000001")!)
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: dated([low, high])))
+        XCTAssertEqual(result.register.byChild[childA]?[today]?.opId, high.id)
+        XCTAssertEqual(result.values[childA]?.currentStars, 19)
+    }
+
+    /// F6：成員把時鐘調快時，`at` 被夾到「伺服器時間＋5 分鐘」，搶不走後來那筆的贏家位置。
+    func testFastMemberClockCannotWinTheBonusRegister() {
+        let fast = bonus(child: childA, amount: 9, at: t(86_400))      // 宣稱一天後
+        let later = bonus(child: childA, amount: 3, at: t(1_000))
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: [
+            DatedStarEvent(event: fast, serverSeenAt: t(0)),            // 夾到 t(300)
+            DatedStarEvent(event: later, serverSeenAt: t(1_000))
+        ]))
+        XCTAssertEqual(result.values[childA]?.currentStars, 13, "贏家是真正比較晚的那一筆")
+        XCTAssertEqual(result.register.byChild[childA]?[today]?.opId, later.id)
+    }
+
+    /// bonusset 的 src 解不開、或 src 裡的小孩和 `child` 欄位不一致 → malformed，不套用。
+    func testMalformedBonusSourceIsReported() {
+        let mismatched = StarEvent(id: UUID(),
+                                   src: StarEventSource.dailyBonusSet(childId: childB, day: today),
+                                   child: childA, at: now, ep: epoch, by: "m1", amount: 3)
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated([mismatched])))
+        XCTAssertEqual(result.malformed.map(\.id), [mismatched.id])
+        XCTAssertEqual(result.values[childA]?.currentStars, 10)
+    }
+
+    /// 不同小孩、不同日期各自獨立記帳。
+    func testBonusRegisterIsPerChildAndPerDay() {
+        let yesterday = StarEventLedger.dayKey(t(-86_400), calendar: calendar)
+        let events = [bonus(child: childA, amount: 3, at: t(10)),
+                      bonus(child: childA, day: yesterday, amount: 2, at: t(-80_000)),
+                      bonus(child: childB, amount: 5, at: t(10))]
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40), (childB, 0, 0)]),
+                                                 candidates: dated(events)))
+        XCTAssertEqual(result.values[childA]?.currentStars, 15)
+        XCTAssertEqual(result.values[childB]?.currentStars, 5)
+        XCTAssertEqual(result.register.amount(childId: childA, dayKey: yesterday), 2)
+    }
+
+    // MARK: - 9. §4.3 夾到 0 與星星時鐘
+
+    /// §4.5「兩邊同時兌換」：夾到 0，並回報差額（建立者要寫 `starsClamped` 並出卡片）。
+    func testClampToZeroReportsTheLostAmount() {
+        let events = [spend(child: childA, redemption: UUID(), cost: 8),
+                      spend(child: childA, redemption: UUID(), cost: 8)]
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated(events)))
+        XCTAssertEqual(result.values[childA]?.currentStars, 0)
+        XCTAssertEqual(result.clamped, [ClampedStars(child: childA, lostCurrent: 6, lostTotal: 0)])
+    }
+
+    /// **先加完再夾**：夾到 0 不可以是順序相依的。
+    func testClampHappensAfterSummingSoOrderDoesNotMatter() {
+        let spendFirst = [spend(child: childA, redemption: UUID(), cost: 9),
+                          award(child: childA, assignment: UUID(), stars: 7, at: t(5))]
+        let awardFirst = Array(spendFirst.reversed())
+        let base = baseline([(childA, 5, 40)])
+
+        let a = StarEventLedger.apply(input(base: base, candidates: dated(spendFirst)))
+        let b = StarEventLedger.apply(input(base: base, candidates: dated(awardFirst)))
+        XCTAssertEqual(a.values[childA]?.currentStars, 3)
+        XCTAssertEqual(b.values[childA]?.currentStars, 3)
+        XCTAssertTrue(a.clamped.isEmpty)
+    }
+
+    /// `totalStarsEarned` 也會被夾（全勤撤銷在 1.16 就是 `max(0, …)`）。
+    func testTotalStarsEarnedIsClampedToo() {
+        var register = DailyBonusRegister()
+        register.set(DailyBonusRegister.Slot(amount: 50, opId: UUID(), at: t(1)), childId: childA, dayKey: today)
+        let revoke = bonus(child: childA, amount: 0, at: t(100))
+
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: dated([revoke]), register: register))
+        XCTAssertEqual(result.values[childA]?.currentStars, 0)
+        XCTAssertEqual(result.values[childA]?.totalStarsEarned, 0)
+        XCTAssertEqual(result.clamped, [ClampedStars(child: childA, lostCurrent: 40, lostTotal: 10)])
+    }
+
+    /// §4.3：V ≠ B 時星星時鐘前推成 `max(now, B 的時鐘 ＋ 1 秒)`，讓 1.13／1.16 採用新值。
+    func testStarsClockIsPushedPastTheBaselineClock() {
+        let event = award(child: childA, assignment: UUID(), stars: 5)
+
+        let normal = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)], clock: t(-600)),
+                                                 candidates: dated([event])))
+        XCTAssertEqual(normal.values[childA]?.starsUpdatedAt, now)
+
+        // 基準的時鐘比 now 還新（舊版裝置把時鐘寫到未來）→ 用 B ＋ 1 秒。
+        let future = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)], clock: t(5_000)),
+                                                 candidates: dated([event])))
+        XCTAssertEqual(future.values[childA]?.starsUpdatedAt, t(5_001))
+    }
+
+    func testStarsClockIsUntouchedWhenNothingChanged() {
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)], clock: t(-600)), candidates: []))
+        XCTAssertEqual(result.values[childA]?.starsUpdatedAt, t(-600))
+    }
+
+    // MARK: - 10. §4.3 顯示值
+
+    /// 顯示與本機寫回：canonical ＋ 自己的待套用事件，**時鐘照 canonical**
+    /// （憑空製造比 canonical 新的時鐘，下一輪自己就會被判成 §4.8 的無法解釋差異）。
+    func testDisplayValuesKeepTheCanonicalClock() {
+        let pending = [award(child: childA, assignment: UUID(), stars: 5),
+                       spend(child: childA, redemption: UUID(), cost: 2)]
+        let values = StarEventLedger.displayValues(input(base: baseline([(childA, 10, 40)], clock: t(-600)),
+                                                         candidates: dated(pending)))
+        XCTAssertEqual(values[childA]?.currentStars, 13)
+        XCTAssertEqual(values[childA]?.totalStarsEarned, 45)
+        XCTAssertEqual(values[childA]?.starsUpdatedAt, t(-600))
+    }
+
+    /// 已經進 A 的事件不再重複計入顯示值（不然畫面會比 canonical 多一份）。
+    func testDisplayValuesIgnoreEventsAlreadyInTheAppliedSet() {
+        let event = award(child: childA, assignment: UUID(), stars: 5)
+        var applied = AppliedStarEventSet()
+        applied.insert(event.id, firstSeenDay: ExtDay.day(for: now))
+
+        let values = StarEventLedger.displayValues(input(base: baseline([(childA, 15, 45)], clock: t(-600)),
+                                                         candidates: dated([event]), applied: applied))
+        XCTAssertEqual(values[childA]?.currentStars, 15)
+    }
+
+    // MARK: - 11. §4.8 無法解釋的本機差異
+
+    func testUnexplainedNeedsBothANewerLocalClockAndADifferentValue() {
+        let canonical = StarsValue(currentStars: 10, totalStarsEarned: 40, starsUpdatedAt: t(-600))
+        let expected = StarsValue(currentStars: 15, totalStarsEarned: 45, starsUpdatedAt: t(-600))
+
+        // 本機和預期一致 → 不算差異。
+        XCTAssertFalse(StarEventLedger.isUnexplained(
+            local: StarsValue(currentStars: 15, totalStarsEarned: 45, starsUpdatedAt: t(-100)),
+            canonical: canonical, expected: expected))
+        // 值不同、但本機時鐘比 canonical 舊 → 不算（canonical 比較新，照 §4.3 覆蓋就好）。
+        XCTAssertFalse(StarEventLedger.isUnexplained(
+            local: StarsValue(currentStars: 18, totalStarsEarned: 48, starsUpdatedAt: t(-900)),
+            canonical: canonical, expected: expected))
+        // 值不同、而且本機時鐘比較新 → 這一輪不覆蓋這個小孩。
+        XCTAssertTrue(StarEventLedger.isUnexplained(
+            local: StarsValue(currentStars: 18, totalStarsEarned: 48, starsUpdatedAt: t(-100)),
+            canonical: canonical, expected: expected))
+        // totalStarsEarned 單獨不同也算。
+        XCTAssertTrue(StarEventLedger.isUnexplained(
+            local: StarsValue(currentStars: 15, totalStarsEarned: 99, starsUpdatedAt: t(-100)),
+            canonical: canonical, expected: expected))
+    }
+
+    /// 寬限期 30 分鐘**而且**至少 2 輪成功讀取，之後才出確認卡。
+    func testConfirmationNeedsBothTheGracePeriodAndTwoReads() {
+        let diff = UnexplainedStarDiff(childId: childA, firstSeenAt: t(-3_600), successfulReadsSince: 2,
+                                       localValue: StarsValue(currentStars: 18, totalStarsEarned: 48),
+                                       canonicalPlusPending: StarsValue(currentStars: 15, totalStarsEarned: 45))
+        XCTAssertTrue(StarEventLedger.needsConfirmation(diff, now: now))
+
+        var tooSoon = diff
+        tooSoon.firstSeenAt = t(-60)
+        XCTAssertFalse(StarEventLedger.needsConfirmation(tooSoon, now: now))
+
+        var tooFewReads = diff
+        tooFewReads.successfulReadsSince = 1
+        XCTAssertFalse(StarEventLedger.needsConfirmation(tooFewReads, now: now))
+
+        XCTAssertEqual(diff.currentDelta, 3)
+        XCTAssertEqual(diff.totalDelta, 3)
+    }
+
+    func testUnexplainedDiffRoundTripsThroughJSON() throws {
+        let diff = UnexplainedStarDiff(childId: childA, firstSeenAt: t(-3_600), successfulReadsSince: 3,
+                                       localValue: StarsValue(currentStars: 18, totalStarsEarned: 48,
+                                                              starsUpdatedAt: t(-100)),
+                                       canonicalPlusPending: StarsValue(currentStars: 15, totalStarsEarned: 45,
+                                                                        starsUpdatedAt: t(-600)))
+        let data = try JSONEncoder.snapshotEncoder.encode(diff)
+        XCTAssertEqual(try JSONDecoder.snapshotDecoder.decode(UnexplainedStarDiff.self, from: data), diff)
+    }
+}

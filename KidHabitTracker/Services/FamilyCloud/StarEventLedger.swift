@@ -1,0 +1,684 @@
+import CryptoKit
+import Foundation
+
+// MARK: - 星星事件（SYNC_1.17_SPEC.md §4，1.17 第 4 個 PR）
+//
+// **純值型別＋純函式**：不碰 CloudKit、不碰 SwiftData、不碰 UserDefaults、不碰檔案系統，
+// 也不是 @MainActor——性質測試（§11.2）要用它跑 2,000 個隨機序列，不能被主執行緒序列化。
+// 有狀態的那一層是 `StarEventRecorder`（@MainActor），持久化那一層是 `StarEventOutbox`。
+//
+// 這一層負責四件事：
+//   1. 事件格式與 id（§4.1、§4.2）——同一個使用者動作在不同裝置算出同一個 id。
+//   2. 「每筆事件只套用一次」的判斷（§4.4 I1–I5），和 PR3 的 `AppliedStarEventSet`／
+//      `DecidedStarEventSet` 對接。
+//   3. 星星重算（§4.3）——基準 **一律取伺服器值**，V = B + Σδ。
+//   4. §4.8「無法解釋的本機差異」的判定（卡片 UI 在 PR7）。
+
+// MARK: - §4.1 資料格式
+
+/// 一般事件與全勤暫存器事件共用一個型別，用 `amount` 是否存在區分（線上格式也照 §4.1 分開寫）。
+struct StarEvent: Codable, Sendable, Equatable, Identifiable {
+
+    enum Kind: Sendable, Equatable {
+        /// `dCur`／`dTot` 是差額。
+        case general
+        /// `amount` 是「這次操作之後，這個小孩當天的全勤金額」，**不是差額**。
+        case bonusSet
+    }
+
+    /// 一般事件＝`UUIDv5(namespace, src)`；bonusset＝每次操作一個隨機 UUID（§4.2）。
+    var id: UUID
+    var src: String
+    var child: UUID
+    /// 只用來顯示與排序全勤暫存器，**一般事件的仲裁完全不看它**（加法可交換）。
+    /// 記錄時夾到 now＋1 天（§4.1）；建立者端再夾到 modificationDate＋5 分鐘（§4.5、F6）。
+    var at: Date
+    /// 產生時看到的 extEpoch（§4.4 I4）。
+    var ep: String
+    /// memberId，或建立者的 `StarEvent.creatorAuthor`。
+    var by: String
+
+    // 一般事件
+    var dCur: Int = 0
+    var dTot: Int = 0
+    // 全勤暫存器事件
+    var amount: Int?
+
+    var kind: Kind { amount == nil ? .general : .bonusSet }
+
+    /// 建立者自己記的事件的 `by`。
+    static let creatorAuthor = "creator"
+
+    init(id: UUID, src: String, child: UUID, at: Date, ep: String, by: String,
+         dCur: Int = 0, dTot: Int = 0, amount: Int? = nil) {
+        self.id = id
+        self.src = src
+        self.child = child
+        self.at = at
+        self.ep = ep
+        self.by = by
+        self.dCur = dCur
+        self.dTot = dTot
+        self.amount = amount
+    }
+
+    // MARK: 工廠（記錄端）
+
+    /// 一般事件：id 由 src 決定，所以兩台裝置做同一個動作會得到同一個 id（§4.2）。
+    /// `at` 在這裡就先夾到 `now + 1 天`（§4.1），呼叫端不必自己記得夾。
+    static func general(src: String, child: UUID, dCur: Int, dTot: Int,
+                        ep: String, by: String, at: Date = .now, now: Date = .now) -> StarEvent {
+        StarEvent(id: StarEventLedger.eventId(src: src), src: src, child: child,
+                  at: StarEventLedger.clampedRecordingAt(at, now: now),
+                  ep: ep, by: by, dCur: dCur, dTot: dTot)
+    }
+
+    /// 全勤暫存器事件：**每次操作一個新 id**，`amount` 是這次操作之後當天的金額（撤銷＝0）。
+    /// 同一天可以有很多筆；套用端取 `at` 最新的一筆當目標值（§4.2）。
+    static func bonusSet(child: UUID, dayKey: String, amount: Int,
+                         ep: String, by: String, opId: UUID = UUID(),
+                         at: Date = .now, now: Date = .now) -> StarEvent {
+        StarEvent(id: opId,
+                  src: StarEventSource.dailyBonusSet(childId: child, day: dayKey),
+                  child: child,
+                  at: StarEventLedger.clampedRecordingAt(at, now: now),
+                  ep: ep, by: by, amount: amount)
+    }
+
+    // MARK: 線上格式（§4.1）
+
+    enum CodingKeys: String, CodingKey { case id, src, child, dCur, dTot, at, ep, by, amount }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        src = try c.decode(String.self, forKey: .src)
+        child = try c.decode(UUID.self, forKey: .child)
+        at = try c.decode(Date.self, forKey: .at)
+        ep = try c.decode(String.self, forKey: .ep)
+        by = try c.decode(String.self, forKey: .by)
+        amount = try c.decodeIfPresent(Int.self, forKey: .amount)
+        dCur = try c.decodeIfPresent(Int.self, forKey: .dCur) ?? 0
+        dTot = try c.decodeIfPresent(Int.self, forKey: .dTot) ?? 0
+    }
+
+    /// 一般事件只寫 `dCur`／`dTot`，bonusset 只寫 `amount`（§4.1 的兩個範例）。
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(src, forKey: .src)
+        try c.encode(child, forKey: .child)
+        try c.encode(at, forKey: .at)
+        try c.encode(ep, forKey: .ep)
+        try c.encode(by, forKey: .by)
+        if let amount {
+            try c.encode(amount, forKey: .amount)
+        } else {
+            try c.encode(dCur, forKey: .dCur)
+            try c.encode(dTot, forKey: .dTot)
+        }
+    }
+
+    // MARK: 整包編解碼（成員記錄的 starEventsJSON／outbox）
+
+    /// **單筆解不開時只丟那一筆**，不要讓一個壞欄位吃掉整個成員的星星（§4.4 I5 的精神）。
+    /// 整包解不開（連陣列都不是）時回空陣列並記 issue，失效方向是「退回 1.16 行為」。
+    static func decodeList(_ data: Data?, decoder: JSONDecoder = .snapshotDecoder) -> (events: [StarEvent], issues: [String]) {
+        guard let data, !data.isEmpty else { return ([], []) }
+        guard let boxes = try? decoder.decode([LossyEvent].self, from: data) else {
+            return ([], ["starEvents: JSON 解碼失敗（整包）"])
+        }
+        var events: [StarEvent] = []
+        var issues: [String] = []
+        for (index, box) in boxes.enumerated() {
+            if let event = box.event {
+                events.append(event)
+            } else {
+                issues.append("starEvents[\(index)]: 單筆解碼失敗，已略過")
+            }
+        }
+        return (events, issues)
+    }
+
+    static func encodeList(_ events: [StarEvent], encoder: JSONEncoder = .snapshotEncoder) -> Data? {
+        try? encoder.encode(events)
+    }
+
+    private struct LossyEvent: Decodable {
+        let event: StarEvent?
+        init(from decoder: Decoder) throws { event = try? StarEvent(from: decoder) }
+    }
+}
+
+// MARK: - §4.2 src（唯一正本，所有變動點共用）
+
+/// `src` 決定一般事件的 id，所以**每個字元都是相容性合約**：改了就等於全家所有既有事件 id 失效。
+enum StarEventSource {
+
+    /// 一般任務核准或部分完成（`PointsService.awardPoints`）。
+    /// 用 `assignmentId + 日期` 而不是 instanceId：每台裝置各自產生今日實例，用 instanceId
+    /// 會讓兩台核准同一天同一個指派各套用一次（§4.2）。
+    static func taskAward(assignmentId: UUID, day: String) -> String {
+        "asg:\(assignmentId.uuidString):\(day):award"
+    }
+
+    /// `TaskInstance.assignment` 是 optional（`TaskInstance.swift:7`）。拿不到 assignment 時的退路：
+    /// 冪等性退化成「以 instanceId 為準」（跨裝置可能各套用一次），但比起 `asg::<day>:award`
+    /// （空 id 會讓**不同指派共用同一個 id**、星星整批遺失）安全太多。規格沒有這一條，見 PR 說明。
+    static func taskAwardWithoutAssignment(instanceId: UUID) -> String {
+        "asgx:\(instanceId.uuidString):award"
+    }
+
+    /// 兌換獎勵（`PointsService.redeemReward`）。
+    static func rewardSpend(redemptionId: UUID) -> String { "rdm:\(redemptionId.uuidString):spend" }
+
+    /// 兌換被拒退回（`RewardManagementView.swift:159`）。
+    static func rewardRefund(redemptionId: UUID) -> String { "rdm:\(redemptionId.uuidString):refund" }
+
+    /// 記約定扣星（`PointsService.applyPenalty`）。δ 要用函式內 clamp 過的 `actual`。
+    static func penaltyApply(penaltyId: UUID) -> String { "pen:\(penaltyId.uuidString):apply" }
+
+    /// 補救任務核准（`PointsService.redeemPenalty`，**不走 awardPoints**）。
+    static func penaltyMakeup(penaltyId: UUID) -> String { "pen:\(penaltyId.uuidString):makeup" }
+
+    /// 撤銷約定（`PointsService.revokePenalty`）。
+    static func penaltyRevoke(penaltyId: UUID) -> String { "pen:\(penaltyId.uuidString):revoke" }
+
+    /// 全勤暫存器（`checkDailyBonus`／`revokeOrAdjustTodayBonus`）。
+    static func dailyBonusSet(childId: UUID, day: String) -> String {
+        "\(bonusPrefix):\(childId.uuidString):\(day)"
+    }
+
+    /// 確認卡［改成 N］［手動輸入］（§4.7、§4.8）。**每次都是新 id，沒有冪等性**——
+    /// 按鈕按下要立刻 disable，`record()` 失敗絕不自動重試。
+    static func adjustment(_ token: UUID = UUID()) -> String { "adj:\(token.uuidString)" }
+
+    /// vault 復原小孩或兌換（§5.3）。`vaultRef` 穩定時這個 src 就是冪等的。
+    static func vaultRestore(childId: UUID, vaultRef: String) -> String {
+        "restore:\(childId.uuidString):\(vaultRef)"
+    }
+
+    /// 匯入家庭資料帶來的星星差異。同樣沒有冪等性。
+    static func familyImport(_ token: UUID = UUID()) -> String { "import:\(token.uuidString)" }
+
+    static let bonusPrefix = "bonusset"
+
+    /// 解析 `bonusset:<childId>:<yyyyMMdd>`。格式不對回 nil（呼叫端當成 malformed 處理）。
+    static func parseDailyBonus(_ src: String) -> (child: UUID, day: String)? {
+        let parts = src.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == bonusPrefix,
+              let child = UUID(uuidString: String(parts[1])) else { return nil }
+        let day = String(parts[2])
+        guard day.count == 8, day.allSatisfy(\.isNumber) else { return nil }
+        return (child, day)
+    }
+}
+
+// MARK: - 星星值與基準
+
+/// 星星群組的值，和 `FamilySnapshotData.ChildSnap` 的星星三欄對齊
+/// （`SnapshotSchema.swift:180-193`，仲裁用自己的時鐘 `starsUpdatedAt`）。
+struct StarsValue: Codable, Sendable, Equatable {
+    var currentStars: Int
+    var totalStarsEarned: Int
+    var starsUpdatedAt: Date?
+
+    static let zero = StarsValue(currentStars: 0, totalStarsEarned: 0, starsUpdatedAt: nil)
+
+    init(currentStars: Int, totalStarsEarned: Int, starsUpdatedAt: Date? = nil) {
+        self.currentStars = currentStars
+        self.totalStarsEarned = totalStarsEarned
+        self.starsUpdatedAt = starsUpdatedAt
+    }
+}
+
+/// **§4.3 的基準 B：只能從「伺服器記錄解碼出來、還沒合併」的快照建構。**
+///
+/// 這個型別存在的唯一理由是在**型別層面**擋掉「拿本機 store 當基準」這個預設會犯的錯：
+/// `PointsService` 八處都把 `starsUpdatedAt = Date()`（:48、:68、:93、:127、:140、:161、:178、:197），
+/// 所以本機星星時鐘一定比 canonical 新；`SnapshotMergeService.swift:678-680` 的
+/// `starsWinner` 因此**一定保留本機值**，而本機值早就含了 outbox 事件。
+/// 拿 `mergeRemote` 之後的值當基準 ＝ 保證重複加星（F1）。
+/// 所以這裡**沒有**任何「從一組數值建構」的入口，只有兩條路：伺服器記錄、伺服器快照。
+struct ServerBaseline: Sendable, Equatable {
+
+    private(set) var values: [UUID: StarsValue]
+
+    private init(values: [UUID: StarsValue]) { self.values = values }
+
+    /// 正式路徑：`FamilyRecordDTO.dataJSON`（還沒合併）。dataJSON 缺或解不開 → nil，
+    /// 這一輪就**不要套用任何事件**（沒有基準就沒有正確答案）。
+    init?(serverRecord: FamilyRecordDTO, decoder: JSONDecoder = .snapshotDecoder) {
+        guard let data = serverRecord.dataJSON,
+              let snapshot = try? decoder.decode(FamilySnapshotData.self, from: data) else { return nil }
+        self.init(serverSnapshot: snapshot)
+    }
+
+    /// 已經解碼好的伺服器快照（建立者路線會先解一次，不必解兩遍；性質測試也走這條）。
+    init(serverSnapshot: FamilySnapshotData) {
+        var values: [UUID: StarsValue] = [:]
+        for child in serverSnapshot.children {
+            guard let id = child.id else { continue }
+            values[id] = StarsValue(currentStars: child.currentStars,
+                                    totalStarsEarned: child.totalStarsEarned,
+                                    starsUpdatedAt: child.starsUpdatedAt)
+        }
+        self.init(values: values)
+    }
+
+    /// §3.2 (g)：成員新建的小孩，星星群組**中和成 0**，星星全部由事件決定。
+    /// 基準裡本來就沒有的小孩會自動從 0 起算，這個方法是給「已經在基準裡、但要強制歸零」用的。
+    func neutralizing(childIds: Set<UUID>) -> ServerBaseline {
+        guard !childIds.isEmpty else { return self }
+        var copy = values
+        for id in childIds { copy[id] = .zero }
+        return ServerBaseline(values: copy)
+    }
+}
+
+/// 事件 ＋「建立者第一次看到它的伺服器時間」。
+/// 年齡一律以 `serverSeenAt` 為準，不以成員給的 `at` 為準——`at` 可能被調快的時鐘拉到未來（§4.4 I3）。
+struct DatedStarEvent: Sendable, Equatable {
+    var event: StarEvent
+    /// 成員記錄的 `modificationDate`；建立者自己 outbox 裡的事件用 now。
+    var serverSeenAt: Date
+
+    init(event: StarEvent, serverSeenAt: Date) {
+        self.event = event
+        self.serverSeenAt = serverSeenAt
+    }
+}
+
+// MARK: - 套用的輸入與輸出
+
+/// 星星時鐘要不要前推（§4.3）。
+enum StarClockPolicy: Sendable, Equatable {
+    /// 建立者上傳用：V ≠ B 的小孩把 `starsUpdatedAt` 推成 `max(now, B 的時鐘 + 1 秒)`，
+    /// 這樣 1.13／1.16 在最後寫入者勝時會採用新值。
+    case advanceWhenChanged
+    /// 顯示與本機寫回用：時鐘照 canonical，不要憑空製造比 canonical 新的時鐘
+    /// （否則下一輪自己會把自己判成 §4.8 的無法解釋差異）。
+    case keepCanonical
+}
+
+struct StarApplyInput: Sendable {
+
+    /// B：**只能是伺服器值**（型別層面保證）。
+    var base: ServerBaseline
+    /// 這一輪的候選事件（成員記錄 starEventsJSON ∪ 本機 outbox）。
+    var candidates: [DatedStarEvent]
+    /// A：已套用集合（§4.4 I1 單調）。
+    var applied: AppliedStarEventSet
+    /// 家長已經決定過的事件（套用／略過）。
+    var decided: DecidedStarEventSet
+    /// 全勤暫存器（§4.2）。
+    var register: DailyBonusRegister
+    /// 目前的 extEpoch；`ep` 不同的事件不自動套用（§4.4 I4）。
+    var epoch: String
+    /// §4.6：家長在確認卡上對**舊世代事件**按了［套用］的 id。
+    /// 這些 id 的 `ep` 檢查被跳過，其餘（A、已決定、年齡、小孩、上限）一律照走。
+    ///
+    /// 有這個入口，PR6a 就不必在 ledger 外面自己加星——那是 F1 最容易出現的地方。
+    /// 呼叫端把家長的選擇同時寫進 `extDecidedStarEvents`（applied），下一輪就不會再問一次。
+    var approvedOldGenerationIds: Set<UUID>
+    /// A 的保留期；接受窗口＝保留期 − 30（§2.3 縮減時兩者一起縮）。
+    var retentionDays: UInt32
+    var now: Date
+    /// 本機有的小孩（含 PendingChildDeletions）。不在這裡的小孩，事件保留但不套用（I5）。
+    var knownChildIds: Set<UUID>
+    var clockPolicy: StarClockPolicy
+    /// 全勤的日期換算曆法，和記錄端用的是同一套（`DailyBonusRegister.dayKey`）。
+    var calendar: Calendar
+
+    init(base: ServerBaseline,
+         candidates: [DatedStarEvent],
+         applied: AppliedStarEventSet = AppliedStarEventSet(),
+         decided: DecidedStarEventSet = DecidedStarEventSet(),
+         register: DailyBonusRegister = DailyBonusRegister(),
+         epoch: String,
+         approvedOldGenerationIds: Set<UUID> = [],
+         retentionDays: UInt32 = AppliedStarEventSet.defaultRetentionDays,
+         now: Date = .now,
+         knownChildIds: Set<UUID>,
+         clockPolicy: StarClockPolicy = .advanceWhenChanged,
+         calendar: Calendar = .current) {
+        self.base = base
+        self.candidates = candidates
+        self.applied = applied
+        self.decided = decided
+        self.register = register
+        self.epoch = epoch
+        self.approvedOldGenerationIds = approvedOldGenerationIds
+        self.retentionDays = retentionDays
+        self.now = now
+        self.knownChildIds = knownChildIds
+        self.clockPolicy = clockPolicy
+        self.calendar = calendar
+    }
+}
+
+/// 夾到 0 的紀錄（§4.3）：建立者要寫進 `extDeletionLogJSON`（kind＝`starsClamped`）並出卡片。
+struct ClampedStars: Sendable, Equatable {
+    var child: UUID
+    var lostCurrent: Int
+    var lostTotal: Int
+}
+
+/// `apply` 的結果。**每一筆候選事件都會落在其中一個桶子裡**（§4.4 I5：事件不會靜默消失），
+/// 單元測試 `testEveryCandidateLandsInExactlyOneBucket` 就是在驗這件事。
+struct StarApplyResult: Sendable, Equatable {
+
+    /// V：要寫進「準備上傳的快照」的值。
+    var values: [UUID: StarsValue] = [:]
+    /// 要加進 A 的 id → 建立者第一次看到的日子（`ExtDay`）。
+    var newlyApplied: [UUID: UInt32] = [:]
+    /// 套用順序（決定性；性質測試的不變式 (c) 直接檢查這個陣列沒有重複）。
+    var appliedOrder: [UUID] = []
+    /// 套用後的全勤暫存器。
+    var register: DailyBonusRegister = DailyBonusRegister()
+
+    var clamped: [ClampedStars] = []
+    /// `ep` ≠ 目前 epoch：等家長確認，預設［略過］（§4.6）。
+    var needsConfirmation: [StarEvent] = []
+    /// 年齡超過接受窗口（以 `serverSeenAt` 計）。
+    var expired: [StarEvent] = []
+    /// 小孩不在這台（刪除中或永久刪除）：事件保留、不進 A（I5）。
+    var heldForMissingChild: [StarEvent] = []
+    /// A 已達 8,000 上限：停止接受新事件，**不修剪窗口內的 id**（§2.3）。
+    var refusedAtCapacity: [StarEvent] = []
+    /// 超過暫存器保留天數的 bonusset：視為已決定（skipped），並提示成員（§4.2）。
+    var staleBonus: [StarEvent] = []
+    /// bonusset 的 src 解不開，或 src 裡的小孩和 `child` 欄位不一致。
+    var malformed: [StarEvent] = []
+    /// 進了 A 但沒有造成差額的 bonusset（亂序的舊操作、或同一批的輸家）。診斷用。
+    var supersededBonus: [StarEvent] = []
+    /// id 已經在 A 裡（重放；§4.4 I3）。
+    var skippedAlreadyApplied: [StarEvent] = []
+    /// 家長已經決定過（套用或略過）。
+    var skippedAlreadyDecided: [StarEvent] = []
+    /// **同一輪裡出現第二次的 id**：兩台裝置對同一個動作各記了一筆（同一個 src ⇒ 同一個 id），
+    /// 但 δ 可能不同。§4.2：以第一個被套用的 δ 為準，後面的直接丟掉。
+    /// 少了這一道，同一輪同時讀到兩台的事件就會加兩次（F1）。
+    var skippedDuplicateInBatch: [StarEvent] = []
+}
+
+// MARK: - StarEventLedger
+
+enum StarEventLedger {
+
+    // MARK: §4.2 UUIDv5
+
+    /// **永久凍結。改了等於全家所有既有事件 id 失效（＝會重複加星）。**
+    ///
+    /// 產生方式：`UUIDv5(namespace: DNS, name: "starevent.diandian.austinweng.com")`。
+    /// `testNamespaceConstantIsTheFrozenValue` 會用同一條公式重算一次，確認這個常數沒被手改。
+    static let namespace = UUID(uuidString: "F6AA0D8C-3CAA-5C89-BE76-4B8F7F9B993E")!
+
+    /// RFC 4122 的 DNS namespace（只有測試與上面那個常數的推導會用到）。
+    static let dnsNamespace = UUID(uuidString: "6BA7B810-9DAD-11D1-80B4-00C04FD430C8")!
+
+    /// 一般事件的 id。同一個 src 在任何裝置、任何時間都得到同一個 UUID。
+    static func eventId(src: String) -> UUID { uuidV5(namespace: namespace, name: src) }
+
+    /// RFC 4122 §4.3 的 UUIDv5（Foundation 沒有，用 CryptoKit 的 `Insecure.SHA1` 自己實作）。
+    /// `name` 一律以 UTF-8 取位元組，**不做任何 Unicode 正規化**——正規化會讓同一個 src
+    /// 在不同 OS 版本算出不同 id。
+    static func uuidV5(namespace: UUID, name: String) -> UUID {
+        var hasher = Insecure.SHA1()
+        hasher.update(data: Data(ExtBinary.bytes(of: namespace)))
+        hasher.update(data: Data(name.utf8))
+        var digest = Array(hasher.finalize())            // 20 B
+        digest[6] = (digest[6] & 0x0F) | 0x50            // version 5
+        digest[8] = (digest[8] & 0x3F) | 0x80            // variant RFC 4122
+        return ExtBinary.uuid(from: digest[0 ..< 16]) ?? UUID()
+    }
+
+    // MARK: 日期與時間夾限
+
+    /// 全勤與任務的 `yyyyMMdd`。**和 `TaskSchedulerService` 的去重規則同一套曆法**，
+    /// 實作只有一份（PR3 的 `DailyBonusRegister.dayKey`），這裡只是轉呼叫。
+    static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
+        DailyBonusRegister.dayKey(for: date, calendar: calendar)
+    }
+
+    /// 記錄端（§4.1）：`at` 超過 now＋1 天就改成 now。
+    static func clampedRecordingAt(_ at: Date, now: Date) -> Date {
+        at > now.addingTimeInterval(86_400) ? now : at
+    }
+
+    /// 建立者端（§4.5、F6）：再夾到「這筆記錄的伺服器時間＋5 分鐘」。
+    static func clampedServerAt(_ at: Date, serverSeenAt: Date) -> Date {
+        min(at, serverSeenAt.addingTimeInterval(300))
+    }
+
+    /// 接受窗口（§4.4 I3）：以 `serverSeenAt` 計，窗口＝保留期 − 30 天。
+    static func isWithinAcceptanceWindow(serverSeenAt: Date, now: Date,
+                                         retentionDays: UInt32 = AppliedStarEventSet.defaultRetentionDays) -> Bool {
+        let today = ExtDay.day(for: now)
+        let seen = ExtDay.day(for: serverSeenAt)
+        guard today > seen else { return true }
+        return today - seen <= AppliedStarEventSet.acceptanceWindowDays(retentionDays: retentionDays)
+    }
+
+    /// 暫存器保留天數之外的 `yyyyMMdd`（和 `DailyBonusRegister.prune` 同一條線）。
+    static func bonusCutoffDayKey(now: Date,
+                                  keepingDays: Int = DailyBonusRegister.defaultKeepingDays,
+                                  calendar: Calendar = .current) -> String {
+        let cutoffDate = calendar.date(byAdding: .day, value: -(max(keepingDays, 1) - 1), to: now) ?? now
+        return DailyBonusRegister.dayKey(for: cutoffDate, calendar: calendar)
+    }
+
+    // MARK: §4.3 套用與重算
+
+    /// **V = B + Σδ(這一輪新套用的事件)**，B 一律是伺服器值（型別層面由 `ServerBaseline` 保證）。
+    ///
+    /// 純函式：同樣的輸入永遠得到同樣的輸出，而且和候選事件的順序無關
+    /// （加法可交換；排序只是為了讓 `appliedOrder`、上限取捨與 log 具決定性）。
+    ///
+    /// 呼叫端（PR6a）要記住 §4.4 I2：`values` 與 `newlyApplied` 必須在**同一次條件寫入**裡
+    /// 一起寫出去，寫入成功之後才改本機 store。
+    static func apply(_ input: StarApplyInput) -> StarApplyResult {
+        var result = StarApplyResult()
+        result.values = input.base.values
+        result.register = input.register
+
+        // 1. 過濾（順序固定，讓結果可重現）
+        var survivors: [DatedStarEvent] = []
+        var acceptedIds: Set<UUID> = []
+        var projectedAppliedCount = input.applied.count
+        let bonusCutoff = bonusCutoffDayKey(now: input.now, calendar: input.calendar)
+
+        for dated in input.candidates.sorted(by: isOrderedBefore) {
+            let event = dated.event
+
+            if input.applied.contains(event.id) { result.skippedAlreadyApplied.append(event); continue }
+            if acceptedIds.contains(event.id) { result.skippedDuplicateInBatch.append(event); continue }
+            if input.decided.decision(for: event.id) != nil { result.skippedAlreadyDecided.append(event); continue }
+            if event.ep != input.epoch, !input.approvedOldGenerationIds.contains(event.id) {
+                result.needsConfirmation.append(event); continue
+            }
+            if !isWithinAcceptanceWindow(serverSeenAt: dated.serverSeenAt, now: input.now,
+                                         retentionDays: input.retentionDays) {
+                result.expired.append(event); continue
+            }
+            guard input.knownChildIds.contains(event.child) else {
+                result.heldForMissingChild.append(event); continue
+            }
+            if event.kind == .bonusSet {
+                guard let parsed = StarEventSource.parseDailyBonus(event.src), parsed.child == event.child else {
+                    result.malformed.append(event); continue
+                }
+                if parsed.day < bonusCutoff { result.staleBonus.append(event); continue }
+            }
+            guard projectedAppliedCount < AppliedStarEventSet.capacity else {
+                result.refusedAtCapacity.append(event); continue
+            }
+            projectedAppliedCount += 1
+            acceptedIds.insert(event.id)
+            survivors.append(dated)
+        }
+
+        // 2. 一般事件：直接加。加法可交換，夾到 0 留到最後一起做。
+        for dated in survivors where dated.event.kind == .general {
+            let event = dated.event
+            var value = result.values[event.child] ?? .zero
+            value.currentStars += event.dCur
+            value.totalStarsEarned += event.dTot
+            result.values[event.child] = value
+            result.newlyApplied[event.id] = ExtDay.day(for: dated.serverSeenAt)
+            result.appliedOrder.append(event.id)
+        }
+
+        // 3. 全勤暫存器：每個 (child, day) 取「夾限後 at 最新」的一筆當目標值（§4.2）。
+        applyBonusSets(survivors.filter { $0.event.kind == .bonusSet }, into: &result)
+
+        // 4. 夾到 0（§4.3）：全部加完才夾，**不要邊加邊夾**（邊加邊夾就變成順序相依）。
+        //    再處理星星時鐘。
+        for child in result.values.keys.sorted(by: ExtBinary.less) {
+            guard var value = result.values[child] else { continue }
+            let baseValue = input.base.values[child] ?? .zero
+            var lostCurrent = 0
+            var lostTotal = 0
+            if value.currentStars < 0 { lostCurrent = -value.currentStars; value.currentStars = 0 }
+            if value.totalStarsEarned < 0 { lostTotal = -value.totalStarsEarned; value.totalStarsEarned = 0 }
+            if lostCurrent > 0 || lostTotal > 0 {
+                result.clamped.append(ClampedStars(child: child, lostCurrent: lostCurrent, lostTotal: lostTotal))
+            }
+            let changed = value.currentStars != baseValue.currentStars
+                || value.totalStarsEarned != baseValue.totalStarsEarned
+            if changed, input.clockPolicy == .advanceWhenChanged {
+                let bumped = (baseValue.starsUpdatedAt ?? .distantPast).addingTimeInterval(1)
+                value.starsUpdatedAt = max(input.now, bumped)
+            }
+            result.values[child] = value
+        }
+
+        return result
+    }
+
+    /// 所有已啟用的 1.17 裝置**顯示與本機 store** 應該用的值（§4.3 第二段）：
+    /// canonical ＋ 自己的待套用事件。和 `apply` 共用同一套過濾，但不寫 A、不寫暫存器，
+    /// 星星時鐘照 canonical（`clockPolicy` 強制成 `.keepCanonical`）。
+    static func displayValues(_ input: StarApplyInput) -> [UUID: StarsValue] {
+        var display = input
+        display.clockPolicy = .keepCanonical
+        return apply(display).values
+    }
+
+    // MARK: §4.8 無法解釋的本機星星差異
+
+    /// 本機值和「canonical ＋ 自己的待套用事件」對不起來，而且本機時鐘比 canonical 新：
+    /// 很可能是同一個 Apple ID 上的另一台裝置（1.16，或還沒發布的 1.17）改的。
+    /// **這一輪不要覆蓋這個小孩的星星。**
+    static func isUnexplained(local: StarsValue, canonical: StarsValue, expected: StarsValue) -> Bool {
+        let localClock = local.starsUpdatedAt ?? .distantPast
+        let canonicalClock = canonical.starsUpdatedAt ?? .distantPast
+        guard localClock > canonicalClock else { return false }
+        return local.currentStars != expected.currentStars
+            || local.totalStarsEarned != expected.totalStarsEarned
+    }
+
+    /// 寬限期：30 分鐘**而且**至少經過 2 輪成功讀取 family-<code>，之後才出確認卡（卡片在 PR7）。
+    static func needsConfirmation(_ diff: UnexplainedStarDiff, now: Date,
+                                  grace: TimeInterval = UnexplainedStarDiff.defaultGrace,
+                                  minimumReads: Int = UnexplainedStarDiff.minimumReads) -> Bool {
+        guard diff.successfulReadsSince >= minimumReads else { return false }
+        return now.timeIntervalSince(diff.firstSeenAt) >= grace
+    }
+
+    // MARK: - 內部
+
+    /// 決定性排序：先看伺服器時間，再看 id 的位元組。
+    private static func isOrderedBefore(_ lhs: DatedStarEvent, _ rhs: DatedStarEvent) -> Bool {
+        if lhs.serverSeenAt != rhs.serverSeenAt { return lhs.serverSeenAt < rhs.serverSeenAt }
+        return ExtBinary.less(lhs.event.id, rhs.event.id)
+    }
+
+    private struct BonusKey: Hashable {
+        var child: UUID
+        var day: String
+    }
+
+    /// §4.2 的四個步驟。**同一批的每一筆 id 都要進 A（贏家與輸家都進）**，
+    /// 否則輸家會永遠留在成員的 outbox（違反 I5）。
+    private static func applyBonusSets(_ events: [DatedStarEvent], into result: inout StarApplyResult) {
+        guard !events.isEmpty else { return }
+
+        var groups: [BonusKey: [(dated: DatedStarEvent, at: Date)]] = [:]
+        for dated in events {
+            guard let parsed = StarEventSource.parseDailyBonus(dated.event.src) else { continue }
+            let key = BonusKey(child: parsed.child, day: parsed.day)
+            // 1. 每筆的 at 先夾到 min(at, 伺服器時間 + 5 分鐘)
+            groups[key, default: []].append((dated: dated,
+                                             at: clampedServerAt(dated.event.at, serverSeenAt: dated.serverSeenAt)))
+        }
+
+        for key in groups.keys.sorted(by: { lhs, rhs in
+            lhs.child == rhs.child ? lhs.day < rhs.day : ExtBinary.less(lhs.child, rhs.child)
+        }) {
+            guard let batch = groups[key] else { continue }
+            // 2. 取夾限後 at 最大的一筆；同時間用 id 的位元組比大小（決定性 tie-break）
+            guard let winner = batch.max(by: { lhs, rhs in
+                lhs.at == rhs.at ? ExtBinary.less(lhs.dated.event.id, rhs.dated.event.id) : lhs.at < rhs.at
+            }) else { continue }
+
+            let slot = result.register.byChild[key.child]?[key.day]
+            // PR3 寫出的舊 JSON 沒有 `at`（解出 nil）→ 視為 .distantPast，照常被新事件決定。
+            let slotAt = slot?.at ?? .distantPast
+
+            // 3. 這一格已經被更新的操作決定過 → 整批視為過時：δ = 0
+            if slot != nil, winner.at <= slotAt {
+                result.supersededBonus.append(contentsOf: batch.map { $0.dated.event })
+            } else {
+                let target = winner.dated.event.amount ?? 0
+                let delta = target - (slot?.amount ?? 0)
+                var value = result.values[key.child] ?? .zero
+                value.currentStars += delta
+                value.totalStarsEarned += delta
+                result.values[key.child] = value
+                result.register.set(DailyBonusRegister.Slot(amount: target,
+                                                            opId: winner.dated.event.id,
+                                                            at: winner.at),
+                                    childId: key.child, dayKey: key.day)
+                result.supersededBonus.append(contentsOf: batch
+                    .filter { $0.dated.event.id != winner.dated.event.id }
+                    .map { $0.dated.event })
+            }
+
+            // 4. 這一批的每一筆 id 都進 A
+            for entry in batch.sorted(by: { isOrderedBefore($0.dated, $1.dated) }) {
+                result.newlyApplied[entry.dated.event.id] = ExtDay.day(for: entry.dated.serverSeenAt)
+                result.appliedOrder.append(entry.dated.event.id)
+            }
+        }
+    }
+}
+
+// MARK: - §4.8 的持久狀態（存在 `UnexplainedStars.<code>`，UserDefaults；§2.6）
+
+struct UnexplainedStarDiff: Codable, Sendable, Equatable {
+
+    /// 寬限期 30 分鐘。
+    static let defaultGrace: TimeInterval = 30 * 60
+    /// 而且至少經過 2 輪成功讀取 family-<code>。
+    static let minimumReads = 2
+
+    var childId: UUID
+    var firstSeenAt: Date
+    var successfulReadsSince: Int
+    var localValue: StarsValue
+    var canonicalPlusPending: StarsValue
+
+    init(childId: UUID, firstSeenAt: Date, successfulReadsSince: Int = 1,
+         localValue: StarsValue, canonicalPlusPending: StarsValue) {
+        self.childId = childId
+        self.firstSeenAt = firstSeenAt
+        self.successfulReadsSince = successfulReadsSince
+        self.localValue = localValue
+        self.canonicalPlusPending = canonicalPlusPending
+    }
+
+    /// 差額（本機 − 預期）。卡片文案用：「這台『X』的星星和家庭資料差 ＋3」。
+    var currentDelta: Int { localValue.currentStars - canonicalPlusPending.currentStars }
+    var totalDelta: Int { localValue.totalStarsEarned - canonicalPlusPending.totalStarsEarned }
+}
