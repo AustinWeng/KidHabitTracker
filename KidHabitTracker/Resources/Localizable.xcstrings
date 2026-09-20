@@ -2545,8 +2545,8 @@
         }
       }
     },
-    "主題配色": {
-      "comment": "配色切換卡標題（小孩端「我的」頁；家長端設定也用）",
+    "主題顏色": {
+      "comment": "顏色切換卡標題（小孩端「我的」頁；家長端設定也用）",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -2564,7 +2564,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "主題配色"
+            "value": "主題顏色"
           }
         }
       }
@@ -3811,6 +3811,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "保留這台的資料並離開這個家庭？"
+          }
+        }
+      }
+    },
+    "修改生日": {
+      "comment": "1.17「我的」頁年齡膠囊的 VoiceOver 提示（點了會開生日編輯）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit birthday"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "たんじょうびをへんこう"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改生日"
           }
         }
       }
@@ -10690,7 +10714,7 @@
       }
     },
     "已賺回": {
-      "comment": "PenaltyStatus.displayName——補救完成、星星已加回",
+      "comment": "1.17 約定記錄卡的「已賺回」狀態膠囊（糖果貼紙／清爽繪本）",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -18645,7 +18669,7 @@
       }
     },
     "粉紅": {
-      "comment": "DoodlePalette.displayName——主題配色名（小孩端「我的」頁配色切換）",
+      "comment": "DoodlePalette.displayName——主題顏色名（小孩端「我的」頁顏色切換）",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -18664,78 +18688,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "粉紅"
-          }
-        }
-      }
-    },
-    "粉紫": {
-      "comment": "DoodlePalette.displayName",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Purple"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "パープル"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "粉紫"
-          }
-        }
-      }
-    },
-    "粉綠": {
-      "comment": "DoodlePalette.displayName",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Green"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "グリーン"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "粉綠"
-          }
-        }
-      }
-    },
-    "粉藍": {
-      "comment": "DoodlePalette.displayName",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Blue"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ブルー"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "粉藍"
           }
         }
       }
@@ -18892,6 +18844,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "約定記錄"
+          }
+        }
+      }
+    },
+    "紫色": {
+      "comment": "DoodlePalette.displayName——主題顏色名（小孩端「我的」頁顏色切換）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Purple"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パープル"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "紫色"
           }
         }
       }
@@ -19120,6 +19096,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "經典簡約"
+          }
+        }
+      }
+    },
+    "綠色": {
+      "comment": "DoodlePalette.displayName——主題顏色名（小孩端「我的」頁顏色切換）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Green"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "グリーン"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "綠色"
           }
         }
       }
@@ -19851,6 +19851,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "萬座毛"
+          }
+        }
+      }
+    },
+    "藍色": {
+      "comment": "DoodlePalette.displayName——主題顏色名（小孩端「我的」頁顏色切換）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blue"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブルー"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "藍色"
           }
         }
       }
@@ -21446,6 +21470,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "賺回"
+          }
+        }
+      }
+    },
+    "賺回星星": {
+      "comment": "1.17 今天頁補救任務卡的膠囊（星星後面）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Earn back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "とりもどす"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "賺回星星"
           }
         }
       }

@@ -27,7 +27,7 @@ struct DoodlePaletteSwitcher: View {
 
     private var styledBody: some View {
         VStack(alignment: .leading, spacing: 10) {
-            StyleSectionHeader(title: "主題配色")
+            StyleSectionHeader(title: "主題顏色")
 
             HStack(spacing: 4) {
                 ForEach(DoodlePalette.allCases) { palette in
@@ -123,7 +123,7 @@ struct DoodlePaletteSwitcher: View {
 
     private var legacyBody: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("主題配色")
+            Text("主題顏色")
                 .parentFont(.doodleHeadline())
                 .parentInk()
                 .scribbleUnderline()

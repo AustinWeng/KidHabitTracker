@@ -118,6 +118,12 @@ struct TodayView: View {
 
                             // Task list
                             taskListSection
+
+                            #if DEBUG
+                            // 1.17 截圖鉤子的底部錨點（比照 SettingsView 的
+                            // "settingsBottom"）。只在 DEBUG 編進去，Release 版面不受影響。
+                            Color.clear.frame(height: 1).id("todayBottom")
+                            #endif
                         }
                         .padding()
                     }
@@ -129,6 +135,19 @@ struct TodayView: View {
                         }
                         pendingScrollTaskId = nil
                     }
+                    #if DEBUG
+                    // 同 DashboardView／SettingsView 的鉤子家族：
+                    // -screenshotScroll=bottom 捲到任務清單底部，讓退回／部分完成／
+                    // 過期這些排在後面的卡也能入鏡（simctl 能截圖但不能捲）。
+                    .onAppear {
+                        let args = ProcessInfo.processInfo.arguments
+                        guard args.contains("-screenshotMode"),
+                              args.contains("-screenshotScroll=bottom") else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                            proxy.scrollTo("todayBottom", anchor: .bottom)
+                        }
+                    }
+                    #endif
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -825,9 +844,11 @@ struct TaskCardView: View {
 
                 // Task info
                 VStack(alignment: .leading, spacing: isStyled ? 4 : 6) {
-                    // 補救任務（1.9 約定）帶 🤝 前綴，其餘外觀同一般任務卡。
+                    // 補救任務（1.9 約定）在 classic 帶 🤝 前綴；B／C 依設計稿
+                    // （B-today.dc.html:116）改成星星後面的「賺回星星」膠囊，
+                    // 標題本身不再加 emoji。
                     // 1.17：B／C 不再畫刪除線，完成改由整張卡換色＋徽章表示。
-                    Text(task.isMakeup ? "🤝 \(task.taskTitle)" : task.taskTitle)
+                    Text(task.isMakeup && !isStyled ? "🤝 \(task.taskTitle)" : task.taskTitle)
                         .font(titleFont)
                         .foregroundStyle(isStyled ? tokens.ink : theme.ink)
                         .strikethrough(isApproved && !isStyled)
@@ -847,6 +868,9 @@ struct TaskCardView: View {
                         }
                         .accessibilityElement()
                         .accessibilityLabel(Text("\(task.maxPoints) 顆星"))
+                        if isStyled, task.isMakeup {
+                            makeupPill
+                        }
                         statusBadge
                     }
 
@@ -892,6 +916,19 @@ struct TaskCardView: View {
     /// 同一張卡每次啟動都倒向同一邊（`hashValue` 每個 process 不同，不能用）。
     private var doneBadgeTilt: Double {
         task.id.uuid.0.isMultiple(of: 2) ? -8 : 6
+    }
+
+    /// 補救任務（1.9 約定）的「賺回星星」膠囊——設計稿 B-today.dc.html:116
+    /// 的 `#FFE0EC` 粉底 12/700；C 沒有對應元件，改用同語意的 exercise 淡底
+    /// `#FFEDF1`＋`#C92F55` 字，和 C 其他狀態膠囊同一畫法（無框、無旋轉）。
+    private var makeupPill: some View {
+        Text("賺回星星")
+            .font(.styleCaption(12))
+            .foregroundStyle(visualStyle == .candy ? tokens.ink : Color(hex: "C92F55"))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(Color(hex: visualStyle == .candy ? "FFE0EC" : "FFEDF1")))
+            .fixedSize()
     }
 
     /// 狀態小字（§3.1 TodayView:662-688）。B 一律墨色 13/900（糖果色底上

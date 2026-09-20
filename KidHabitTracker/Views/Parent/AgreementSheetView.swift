@@ -549,8 +549,18 @@ struct AgreementRecordCard: View {
     var style: Style = .child
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.17（DESIGN_1.17_STYLES.md §5.2）：B／C 不得有墨色硬陰影、旋轉、半透明——
+    /// 2pt 墨框膠囊、`opacity(0.72)` 與懸在卡框外的旋轉章全部只留給 classic。
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     private var redeemed: Bool { record.statusEnum == .redeemed }
+
+    /// 家長選經典簡約（`.classic`）或畫面在 1.16 手繪分支時走 legacy。
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
+    private var candy: Bool { visualStyle == .candy }
 
     /// 1.13：卡上的「賺回 +N」與今天頁補救卡、審核列同一個數字——取補救
     /// 任務實際承諾的星數（已 clamp 到實扣），找不到實例時退回剩餘扣數。
@@ -562,6 +572,123 @@ struct AgreementRecordCard: View {
     }
 
     var body: some View {
+        if isStyled {
+            styledBody
+        } else {
+            legacyBody
+        }
+    }
+
+    // MARK: 1.17 糖果貼紙／清爽繪本
+
+    /// 卡內全部平面：白／淡色底、無墨框、無旋轉、無半透明。已賺回的卡改用
+    /// 綠底＋實心「已賺回」狀態膠囊（`AgreementRedeemedStamp` 的 B／C 分支）。
+    private var styledBody: some View {
+        VStack(alignment: .leading, spacing: candy ? 7 : 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(record.reason)
+                    .font(.styleTitle(candy ? 16 : 15))
+                    .foregroundStyle(styledInk)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 6)
+                HStack(spacing: 3) {
+                    Text("−\(record.stars)")
+                        .font(.styleNumber(candy ? 17 : 16))
+                        .foregroundStyle(styledDeductionInk)
+                    StyleStar(size: 13)
+                }
+                .fixedSize()
+                .accessibilityElement()
+                .accessibilityLabel(Text("扣 \(record.stars) 顆星"))
+            }
+
+            Text(timeLine)
+                .font(.styleCaption(candy ? 13 : 12.5))
+                .foregroundStyle(styledSubInk)
+
+            if redeemed {
+                AgreementRedeemedStamp()
+            } else if record.makeupInstanceId != nil {
+                styledMakeupRow
+            }
+        }
+        .padding(candy ? 14 : 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(
+            background: styledFill,
+            cornerRadius: tokens.cardRadius,
+            border: styledBorder,
+            flat: styledFlat
+        )
+    }
+
+    /// 「做『X』賺回 +N ⭐」——1.16 是 2pt 墨框膠囊，B／C 改成無框的淡綠膠囊。
+    private var styledMakeupRow: some View {
+        HStack(spacing: 6) {
+            Text("做「\(record.makeupTitle)」賺回")
+                .font(.styleCaption(candy ? 13 : 12.5))
+            Spacer(minLength: 6)
+            HStack(spacing: 3) {
+                Text("+\(earnBackStars)")
+                    .font(.styleNumber(candy ? 14 : 13))
+                StyleStar(size: 12)
+            }
+            .fixedSize()
+        }
+        .foregroundStyle(candy ? tokens.ink : AgreementRedeemedStamp.storybookInk)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(
+            Capsule().fill(
+                candy ? Self.candyMakeupTint : AgreementRedeemedStamp.storybookTintBg
+            )
+        )
+    }
+
+    /// B 的淡綠（＝糖果貼紙的 hygiene 類別淡底）；C 用 `E2F7F1`／`0E7C66`。
+    private static let candyMakeupTint = Color(hex: "D6F5CF")
+
+    /// 已賺回＝綠卡；小孩端的卡疊在白色「和爸媽的約定」卡裡，所以未完成的卡
+    /// 改用淡底（B `#EAF6FF`／C 暖灰）才分得出層次；家長端是白卡直接放在頁面上。
+    private var styledFill: Color {
+        if redeemed {
+            return candy ? tokens.doneFill : AgreementRedeemedStamp.storybookTintBg
+        }
+        if style == .child {
+            return candy ? tokens.bg : tokens.warmGray
+        }
+        return tokens.surface
+    }
+
+    private var styledBorder: Color? {
+        if redeemed {
+            return candy ? nil : AgreementRedeemedStamp.storybookTintBorder
+        }
+        if style == .child, !candy { return tokens.divider }
+        return nil
+    }
+
+    /// 卡中卡不再加柔影（避免白卡上浮兩層）。
+    private var styledFlat: Bool { style == .child }
+
+    private var styledInk: Color {
+        if candy { return tokens.ink }
+        return redeemed ? AgreementRedeemedStamp.storybookInk : tokens.ink
+    }
+
+    private var styledSubInk: Color {
+        if candy { return tokens.ink }
+        return redeemed ? AgreementRedeemedStamp.storybookInk : tokens.inkSoft
+    }
+
+    /// 扣星數：B 的糖果／淡色底一律墨色；C 用約定色組的暖紅。
+    private var styledDeductionInk: Color {
+        candy ? tokens.ink : Color(hex: "A0421A")
+    }
+
+    // MARK: 1.16 原樣（經典簡約）
+
+    private var legacyBody: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 text(record.reason, handwrite: 16)

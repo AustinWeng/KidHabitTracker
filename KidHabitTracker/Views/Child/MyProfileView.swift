@@ -83,6 +83,18 @@ struct MyProfileView: View {
                         if appState.scrollToAgreementsToken != nil {
                             scrollToAgreements(proxy)
                         }
+                        #if DEBUG
+                        // 截圖鉤子（同 DashboardView／SettingsView 家族）：
+                        // -screenshotScroll=bottom 捲到「約定記錄」區，讓本週總覽、
+                        // 等級、統計、約定、徽章這五個區塊入鏡（simctl 不能捲）。
+                        let args = ProcessInfo.processInfo.arguments
+                        if args.contains("-screenshotMode"),
+                           args.contains("-screenshotScroll=bottom") {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                                proxy.scrollTo(Self.agreementSectionAnchor, anchor: .center)
+                            }
+                        }
+                        #endif
                     }
                 }
             }
@@ -206,6 +218,8 @@ struct MyProfileView: View {
     }
 
     /// 年齡膠囊仍是生日編輯入口（S2.1.4 家長 PIN 閘門）。
+    /// 1.17（§5.2「所有可點元件 ≥ 44×44」）：膠囊本身維持設計稿尺寸，
+    /// 外面再包一層 44pt 的可點區（`contentShape` 讓整塊都吃得到點擊）。
     private var agePill: some View {
         Button {
             if child?.family != nil {
@@ -228,8 +242,11 @@ struct MyProfileView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, candy ? 3 : 4)
             .background(Capsule().fill(candy ? tokens.surface : tokens.warmGray))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityHint("修改生日")
     }
 
     private var totalStarsPill: some View {

@@ -479,6 +479,38 @@ struct DataSeeder {
             context.insert(instance)
         }
 
+        // 1.17 風格驗收鉤子：-screenshotTaskStates=six 讓阿倢的「今天」頁同時出現
+        // 六種任務卡（待完成／已完成／審核中／退回／部分完成／過期），供 §5.2 的
+        // 「風格 × 顏色」矩陣一次比對到所有狀態樣式。純 DEBUG 示範資料。
+        if ProcessInfo.processInfo.arguments.contains("-screenshotTaskStates=six") {
+            let extraStates: [(String, TaskStatus)] = [
+                ("take_out_trash", .rejected),
+                ("jump_rope", .partial),
+                ("pack_schoolbag", .expired),
+            ]
+            for (key, status) in extraStates {
+                guard let template = templates.first(where: { $0.builtinKey == key }) else { continue }
+                let assignment = TaskAssignment(template: template, assignedTo: jie, recurrenceRule: .daily)
+                context.insert(assignment)
+                let instance = TaskInstance(assignment: assignment, date: today)
+                instance.status = status
+                switch status {
+                case .rejected:
+                    instance.submittedAt = Calendar.current.date(byAdding: .hour, value: -3, to: Date())
+                    instance.reviewedAt = Calendar.current.date(byAdding: .hour, value: -1, to: Date())
+                    // 未走 String(localized:)：避免字串目錄被自動擷取出一個只給截圖用的 key。
+                    instance.rejectionReason = "垃圾袋還在門口喔，再檢查一次"
+                case .partial:
+                    instance.submittedAt = Calendar.current.date(byAdding: .hour, value: -4, to: Date())
+                    instance.reviewedAt = Calendar.current.date(byAdding: .hour, value: -2, to: Date())
+                    instance.pointsAwarded = max(1, template.pointValue / 2)
+                default:
+                    break
+                }
+                context.insert(instance)
+            }
+        }
+
         // Younger child's tasks: 1 approved, 1 submitted, 1 pending
         let peiTasks: [(String, TaskStatus)] = [
             ("brush_teeth", .approved),

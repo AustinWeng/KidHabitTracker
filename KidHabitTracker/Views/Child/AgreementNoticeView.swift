@@ -308,8 +308,53 @@ struct AgreementFallingStars: View {
 
 /// agreement-page.html 的 .stamp — AgreementRecordCard（我的頁／家長
 /// 記錄）與 TodayAgreementCard（今天頁）共用；偏移由呼叫端自下。
+///
+/// 1.17（DESIGN_1.17_STYLES.md §5.2「全畫面不得有墨色硬陰影、旋轉、半透明」）：
+/// B／C 改成不旋轉的實心狀態膠囊（白底＋綠字＋勾勾圖示，B 無框、C 1.5pt 淡綠框），
+/// 由呼叫端排進卡內而非懸在卡框外；classic 維持 1.16 的旋轉貼紙章。
 struct AgreementRedeemedStamp: View {
+    @Environment(\.visualStyle) private var visualStyle
+
+    /// B 的深綠（＝`doneCheck`）與 C 的綠（＝TodayAgreementCard 已補救字色）。
+    static let candyInk = Color(hex: "1F7A3A")
+    static let storybookInk = Color(hex: "0E7C66")
+    static let storybookTintBg = Color(hex: "E2F7F1")
+    static let storybookTintBorder = Color(hex: "BDEBDD")
+
     var body: some View {
+        switch visualStyle {
+        case .candy, .storybook: styledBody
+        case .classic:           legacyBody
+        }
+    }
+
+    // MARK: 1.17 B／C
+
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        return HStack(spacing: 4) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: candy ? 13 : 12, weight: .bold))
+            Text("已賺回")
+                .font(.styleTitle(candy ? 13.5 : 13))
+        }
+        .foregroundStyle(candy ? Self.candyInk : Self.storybookInk)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(.white))
+        .overlay(
+            Capsule().strokeBorder(
+                candy ? Color.clear : Self.storybookTintBorder,
+                lineWidth: 1.5
+            )
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("已賺回"))
+    }
+
+    // MARK: 1.16 原樣
+
+    private var legacyBody: some View {
         Text("已賺回 ✓")
             .font(.doodleHandwrite(13))
             .foregroundStyle(Color(hex: "4C8A4C"))

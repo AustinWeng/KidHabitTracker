@@ -278,7 +278,7 @@ C 的已完成狀態跟主題色走（主題 `tint` 底＋`tintBorder` 邊＋`bu
 | 188-281 `weeklyEarnedSection`、283-343 `weeklyRedeemedSection` | 系統字＋`Color(.systemBackground)` 白卡＋黑色 5% 陰影（277-279、339-341） | 設計稿改成一張「本週星星」卡＋兩格（賺到／用掉）；明細列可保留但用 `doodleCardStyle` 與新字型 |
 | 345-367 `balanceHeader` | `DoodleCard(tilt:-1.5)`＋星寶＋大數字 | 設計稿把星星數移到頂列膠囊，標題列改「星寶＋獎勵商店＋用星星換好玩的！」 |
 | 393-420 `insufficientStarsToast` | `DoodleCard(tilt:-1)` | 新卡片樣式，不旋轉 |
-| 440-489 `RewardCardView` | 買得起 `theme.pink`、買不起 `creamDeep`、旋轉 ±1.5°、圖示 2.5px 墨框、價格膠囊 2px 墨框 | B：卡片依獎勵輪替糖果色（黃／粉／藍／紫），白色 52pt 圖示圓，白色價格膠囊，白色「我要換」膠囊鈕；C：白卡＋64pt 高 `tint` 圖示框（價格標疊右上角）＋外框「我要換」鈕 |
+| 440-489 `RewardCardView` | 買得起 `theme.pink`、買不起 `creamDeep`、旋轉 ±1.5°、圖示 2.5px 墨框、價格膠囊 2px 墨框 | B：卡片依獎勵輪替糖果色（黃／粉／藍／紫），白色 52pt 圖示圓，白色價格膠囊，白色「我要換」膠囊鈕；C：白卡＋64pt 高圖示框，底色依清單順序輪替四色淡底（`#E7F0FF`／`#FFEDF1`／`#E2F7F1`／`#F1EAFF`）、圖示用對應深色（`#1F63CC`／`#C92F55`／`#0E7C66`／`#6B3FD6`），不吃主題色（實作：`VisualStyle.swift:407-427`）＋價格標疊右上角＋外框「我要換」鈕 |
 | 487 | **買不起 `.opacity(0.55)`** | **刪除**；改成卡底部「還差 N 顆」＋進度條（B 白底＋主題 `ringStrong`；C `hero` 底＋`vivid`），卡片維持可點（沿用 S2.2.4 的提示 toast） |
 | （新增） | 無「已申請」狀態卡 | 已申請的獎勵：B `#7FD8FF` 卡＋`reviewPill`；C 暖黃虛線卡＋`#FFF4D6` 等待膠囊 |
 
@@ -343,7 +343,7 @@ enum VisualStyle: String, CaseIterable, Identifiable {
 | 預設值 | 小孩 profile：`.candy`；家長 profile：`.storybook`；`"default"`（選人畫面、新手引導、PIN 閘門）：`.candy` |
 | 遷移 | 首次讀到家長 profile 沒有 `visualStyle.<id>` 時，看舊的全域 key `parentUIStyle`：`classic` → 寫入 `.classic`；`doodle` 或不存在 → `.storybook`。小孩一律從 `.candy` 開始。舊 key 保留不刪，方便 1.16 回滾 |
 | 同步 | 和 `doodlePalette` 一樣只存本機、不進 CloudKit（每台裝置各自設定，避免 1.17 同步範圍擴大） |
-| DEBUG 截圖掛鉤 | 仿 `-screenshotPalette=`（`DoodleTheme.swift:198-208`）新增 `-screenshotStyle=candy|storybook|classic`，強制覆寫 |
+| DEBUG 截圖掛鉤 | 仿 `-screenshotPalette=`（`DoodleTheme.swift:198-208`）新增 `-screenshotVisualStyle=candy|storybook|classic`，強制覆寫（實作：`DoodleTheme.swift:388`） |
 
 ### 4.2 ThemeManager 擴充（`Utilities/DoodleTheme.swift:170-228`）
 
@@ -354,7 +354,7 @@ enum VisualStyle: String, CaseIterable, Identifiable {
 
 ### 4.3 和 DoodlePalette／DoodleTheme／ParentUIStyle 的關係
 
-- `DoodlePalette` 維持四個 case，不改 rawValue（已存資料不需遷移）。顯示名稱建議改成設計稿用語：粉紅／藍色／綠色／紫色（`DoodleTheme.swift:11-14` 目前是粉紅／粉藍／粉綠／粉紫）。
+- `DoodlePalette` 維持四個 case，不改 rawValue（已存資料不需遷移）。顯示名稱已改成設計稿用語：粉紅／藍色／綠色／紫色（`DoodleTheme.swift:11-14`，1.16 是粉紅／粉藍／粉綠／粉紫）；切換卡標題也從「主題配色」改為「主題顏色」（`DoodlePaletteSwitcher.swift:30、126`）。
 - `DoodleTheme` 改由 `DoodleTheme.resolve(style:palette:)` 產生：`ink`、`inkSoft`、`paper`、`cream`、`bgBase`、`primary`、`yellow`、`gold`、`lime`、`green`、`red` 等欄位依第 1 節填值（例如 C 的 `primary` = `button` 色，B 的 `primary` = `candy` 色；`paper`／`cream` 兩者皆 `#FFFFFF`）。這一步讓 310 處 `theme.ink` 不改一行就換成新墨色。
 - 新增 `StyleTokens` 結構（第 1 節的完整欄位：`candy`／`vivid`／`button`／`text`／`tint`／`tintBorder`／`track`／`hero`／`shadowRGB`、狀態色組、`cardBorder`、`cardShadow`、圓角表），用 `\.styleTokens` 注入；新元件讀它，舊元件照舊讀 `\.doodleTheme`。
 - `ParentUIStyle` 環境值保留：家長選 `.classic` 時 `ParentTabView`（`Views/Parent/ParentTabView.swift:15-22、69-70`）照舊注入 `.classic`，其餘情況注入 `.doodle`，實際 B／C 由 `\.visualStyle` 決定。`ParentUIStyle.storageKey` 改為唯讀遷移來源。
@@ -387,7 +387,7 @@ enum VisualStyle: String, CaseIterable, Identifiable {
 
 ### 5.2 截圖驗收清單
 
-截圖指令參數：`-screenshotStyle=candy|storybook|classic`、`-screenshotPalette=pink|blue|green|purple`、`-screenshotTab=0..3`、`-screenshotParentStyle=`（遷移前相容）。每張截圖與對應的 `*.dc.html` 並排比對。
+截圖指令參數：`-screenshotVisualStyle=candy|storybook|classic`、`-screenshotPalette=pink|blue|green|purple`、`-screenshotTab=0..3`、`-screenshotParentStyle=`（遷移前相容）。每張截圖與對應的 `*.dc.html` 並排比對。
 
 **矩陣（必截）**：2 風格 × 4 顏色 × 下列 5 個畫面 = 40 張；家長端再加 `classic` × 4 顏色 × 總覽＝4 張。
 
