@@ -477,6 +477,9 @@ try SnapshotMergeService.mergeRemoteChain(chain, into: family, context: context)
 
 ## 11. 要 Austin 拍板的四件事
 
+> **已拍板（2026-09-23）：四件都照建議採用。** 已同步 SYNC_1.17_SPEC.md §5.3 與 §9 F23。
+
+
 1. **按［刪除］後暫存留 30 天**（§5.3、P2）：小孩的星星三個數字在 `_world` 可讀的記錄上多留 30 天（F23 的延伸），換來 vault 復原時基準不從 0 起算。不接受的話，復原一律走 `restore:` 事件（§7 的 F24 分支），代價是這台 outbox 裡指到他的事件要扣掉、算法多一層。
 2. **到期時重蓋標記時間戳**（§6.4）：延遲期間的活動不會撤銷刪除，只有家長按［撤銷］才算。另一個選項是沿用原始時間戳（活動即撤銷，靜默）。
 3. **`heldChildDeletionHours` 缺席＝24**（§6.1、P5）：需要把 PR3 的 DTO 欄位改成 optional；Console 上的 `appconfig-v1` 也建議明確填 24。
