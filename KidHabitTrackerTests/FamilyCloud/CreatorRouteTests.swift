@@ -18,6 +18,7 @@ import XCTest
 /// | 先寫成功再改本機 | `testWriteFailureLeavesLocalStarsOutboxAndMirrorUntouched` |
 /// | 每一份成員記錄合併前都呼叫 mayStillMerge（F15） | `testFamilyGoneMidBatchNeverPublishes` |
 /// | 成員事件被套用、內容合併、名單前進（§3.2 步驟 3–7 接成一條線） | `testActiveMemberEventsAreAppliedContentMergedAndRosterAdvanced` |
+/// | 等家長決定刪除的小孩不算「已知」：事件留成 held、不進 A，［保留］後才套用（§4.5、I5） | `testEventsForAChildParkedByAMemberTombstoneAreHeldUntilTheParentKeepsHim` |
 @MainActor
 final class CreatorRouteTests: XCTestCase {
 
@@ -260,9 +261,11 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertEqual(service.creatorRoundDiagnostic?.contains("applied=1"), true, service.creatorRoundDiagnostic ?? "nil")
     }
 
-    /// 設計 §8.2 風險 3：成員新建的小孩這一輪才進本機，他的事件先留著（I5）；下一輪記錄沒變（tag 相同）
-    /// 也要照樣解事件——「tag 相同就整筆跳過、連事件一起跳」會讓這些星星等 30 天。
-    func testMemberCreatedChildEventsAreHeldThenAppliedOnceHeIsKnown() async throws {
+    /// 成員新建的小孩這一輪才合併進本機：合併之後他就在匯出快照裡（V 有落點），事件**同一輪**套用
+    /// （規格 §4.5：成員新建小孩並在上面加星 → 星星群組中和成 0，星星全部由事件決定）。
+    /// `knownChildIds` 從合併之後的匯出快照推，所以「合併進來」和「可以套用」是同一件事，
+    /// 不必再等下一輪。第二輪記錄沒變（tag 相同）仍然解事件，但 id 已在 A → 不重複加（I3）。
+    func testMemberCreatedChildEventsAreAppliedTheRoundHeIsMergedIn() async throws {
         let world = try makeWorld()
         let gateway = FakeFamilyCloudGateway()
         await gateway.setMe(me)
@@ -270,6 +273,8 @@ final class CreatorRouteTests: XCTestCase {
         var newbornId: UUID?
         let memberSnapshot = try memberWorldSnapshot(cloning: world) { family2, _ in
             let newborn = UserProfile(family: family2, name: "小寶", role: .child, avatarName: "figure.child")
+            newborn.currentStars = 50      // 成員手上的星星值要被 (g) 中和掉，只有事件算數
+            newborn.totalStarsEarned = 50
             newbornId = newborn.id
             return [newborn]
         }
@@ -280,19 +285,91 @@ final class CreatorRouteTests: XCTestCase {
         _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
 
         let newborn = try XCTUnwrap((world.family.profiles ?? []).first { $0.id == newbornId })
-        XCTAssertEqual(newborn.currentStars, 0, "第一輪：小孩剛進來，事件保留不套用（I5）")
+        XCTAssertEqual(newborn.currentStars, 7, "第一輪：小孩合併進來、在匯出快照裡 → 事件同一輪套用（0 ＋ 7，不是 50 ＋ 7）")
+        XCTAssertEqual(newborn.totalStarsEarned, 7)
         let appliedFirst = try await serverApplied(gateway)
-        XCTAssertFalse(appliedFirst.contains(event.id))
-        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("held=1"), true, service.creatorRoundDiagnostic ?? "nil")
+        XCTAssertTrue(appliedFirst.contains(event.id))
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("applied=1"), true, service.creatorRoundDiagnostic ?? "nil")
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("held=0"), true, service.creatorRoundDiagnostic ?? "nil")
+        let publishedFirst = try await serverSnapshot(gateway)
+        XCTAssertEqual(publishedFirst.children.first { $0.id == newbornId }?.currentStars, 7)
+        XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
 
         _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
 
-        XCTAssertEqual(newborn.currentStars, 7, "第二輪：記錄沒變（tag 相同）仍然解事件，小孩已知 → 套用")
+        XCTAssertEqual(newborn.currentStars, 7, "第二輪：記錄沒變（tag 相同）仍然解事件，id 已在 A → 不重複加")
         XCTAssertEqual(newborn.totalStarsEarned, 7)
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("applied=0"), true, service.creatorRoundDiagnostic ?? "nil")
+        let publishedSecond = try await serverSnapshot(gateway)
+        XCTAssertEqual(publishedSecond.children.first { $0.id == newbornId }?.currentStars, 7)
+    }
+
+    /// 規格 §4.5 最後兩列、I5（驗收發現的星星遺失）：成員 B 早上給小孩 X 加了 5 顆（e1），下午刪掉 X
+    /// （標記也在 B 的記錄裡）。建立者晚上同步：X 被成員的標記判死 → park 進 `PendingChildDeletions`
+    /// 等家長決定，匯出快照沒有他 ⇒ **e1 不能套用**：套進 V 沒有落點、id 又記進 A，成員端看到 id 在 A
+    /// 就清掉 outbox，家長隔天按［保留］時那 5 顆永遠回不來。正確的結局：e1 留成 `heldForMissingChild`、
+    /// 不進 A、本機不動；家長按［保留］（走產品碼 `PendingChildDeletionDecision.keep`）之後下一輪——
+    /// 成員記錄一個位元都沒變、tag 相同也照樣解事件（設計 §8.2 風險 3）——才套用。
+    func testEventsForAChildParkedByAMemberTombstoneAreHeldUntilTheParentKeepsHim() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        // 小孩的活動時鐘固定在過去：成員「下午」寫的標記（now）一定比它新 → 合併時判死。
+        kid.updatedAt = canonicalClock
+        try world.context.save()
+
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)])
+        // 成員手上：X 已經刪掉（帶刪除標記），同一份記錄還帶著早上給 X 加 5 顆的事件。
+        let memberSnapshot = try memberWorldSnapshot(cloning: world) { family2, clone in
+            family2.appendTombstone(id: clone.id, kind: .profile)
+            clone.modelContext?.delete(clone)
+            return []
+        }
+        XCTAssertFalse(memberSnapshot.children.contains { $0.id == kid.id })
+        XCTAssertTrue(memberSnapshot.tombstones?.contains { $0.id == kid.id } ?? false)
+        let event = memberEvent(child: kid.id, delta: 5)
+        await gateway.setMemberRecord(memberRecord(snapshot: memberSnapshot, events: [event], tag: "tag-1"))
+        let service = makeService(gateway)
+
+        // 第一輪：X 被 park，e1 留著、不進 A、本機不動。
+        let uploadedFirst = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(uploadedFirst)
+        XCTAssertTrue(PendingChildDeletions.ids().contains(kid.id), "成員的標記把 X 判死 → park、等家長決定")
+        XCTAssertTrue((world.family.profiles ?? []).contains { $0.id == kid.id }, "park 不是刪：X 還在 store 裡")
+        let appliedFirst = try await serverApplied(gateway)
+        XCTAssertFalse(appliedFirst.contains(event.id), "e1 不能進 A：V 沒有 X 的落點")
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("held=1"), true, service.creatorRoundDiagnostic ?? "nil")
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("applied=0"), true, service.creatorRoundDiagnostic ?? "nil")
+        XCTAssertEqual(kid.currentStars, 0, "本機不動")
+        XCTAssertEqual(kid.totalStarsEarned, 0)
+        XCTAssertNil(kid.starsUpdatedAt)
+        let publishedFirst = try await serverSnapshot(gateway)
+        XCTAssertFalse(publishedFirst.children.contains { $0.id == kid.id }, "等家長決定的小孩不上傳")
+        XCTAssertTrue(publishedFirst.tombstones?.contains { $0.id == kid.id } ?? false, "成員的標記併進 canonical")
+        let rosterFirst = try await serverRoster(gateway)
+        XCTAssertEqual(rosterFirst.member(memberId: member)?.absorbedTag, "tag-1", "內容已吸收：第二輪只解事件")
+        XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
+
+        // 家長按［保留］：走產品碼那一條（updatedAt 推到標記之後、拿掉這台的標記、移出清單）。
+        try PendingChildDeletionDecision.keep(kid, family: world.family, context: world.context)
+        XCTAssertFalse(PendingChildDeletions.ids().contains(kid.id))
+
+        // 第二輪：成員記錄沒變（tag 相同）→ 只解事件；X 回到匯出快照 → e1 這一輪套用。
+        let uploadedSecond = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(uploadedSecond)
+        XCTAssertFalse(PendingChildDeletions.ids().contains(kid.id), "保留之後不會再被同一個標記 park 回去")
+        XCTAssertEqual(kid.currentStars, 5, "第二輪：e1 套用，星星 +5")
+        XCTAssertEqual(kid.totalStarsEarned, 5)
         let appliedSecond = try await serverApplied(gateway)
         XCTAssertTrue(appliedSecond.contains(event.id))
-        let published = try await serverSnapshot(gateway)
-        XCTAssertEqual(published.children.first { $0.id == newbornId }?.currentStars, 7)
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("applied=1"), true, service.creatorRoundDiagnostic ?? "nil")
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("held=0"), true, service.creatorRoundDiagnostic ?? "nil")
+        let publishedSecond = try await serverSnapshot(gateway)
+        let kidOnServer = try XCTUnwrap(publishedSecond.children.first { $0.id == kid.id }, "保留後 X 重新上傳")
+        XCTAssertEqual(kidOnServer.currentStars, 5)
+        XCTAssertEqual(kidOnServer.totalStarsEarned, 5)
+        XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
     }
 
     /// (c)：舊世代的事件不自動套用，列為等家長確認（§4.6、F17）。

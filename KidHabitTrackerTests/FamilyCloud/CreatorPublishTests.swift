@@ -1029,9 +1029,10 @@ final class CreatorPublishTests: XCTestCase {
                               newEpoch: { "ep-new" })
     }
 
-    /// `knownChildIds`／`localStars`／`me` 只有一個來源：合併關卡的 `Context`——(g) 中和用的
-    /// 本機星星和餵給 ledger 的 `knownChildIds` 是同一份資料。`memberEvents` 是成員記錄帶來的
-    /// 候選事件（`serverSeenAt`＝成員記錄的 modificationDate）。
+    /// `localStars`／`me` 來自合併關卡的 `Context`；`knownChildIds` 由 `CreatorRoundContent` 從
+    /// 匯出快照推出（這裡的快照用同一份 `localStars` 建，所以兩者一致——只有真的把小孩從快照
+    /// 拿掉，例如等家長決定刪除，兩者才會不同）。`memberEvents` 是成員記錄帶來的候選事件
+    /// （`serverSeenAt`＝成員記錄的 modificationDate）。
     private func content(localStars: [UUID: Int],
                          outbox events: [StarEvent] = [],
                          memberEvents: [DatedStarEvent] = [],

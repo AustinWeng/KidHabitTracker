@@ -895,7 +895,9 @@ final class CloudKitSyncService {
                     // F15：每個 await 回來都要再確認一次代碼沒換、家庭還在、這一輪沒被取消。
                     guard Self.mayStillMerge(family: family, code: code) else { return nil }
                     let roster = FamilyRoster(state.extras.roster)
-                    // (g) 中和用的本機星星＝餵給 ledger 的 knownChildIds（同一份，含 PendingChildDeletions）。
+                    // (g) 中和用的本機星星：合併之前取、含 PendingChildDeletions（見 `localStars(of:)`）。
+                    // **不是**餵給 ledger 的 knownChildIds——那一份從下面的 `exported`（合併之後、
+                    // 不含 PendingChildDeletions）推出，見 `CreatorRoundContent.knownChildIds`。
                     let ctx = MemberMergeGate.Context(
                         code: code, me: me, epoch: state.epoch, now: now,
                         localStars: Self.localStars(of: family.profiles ?? profiles),
@@ -955,6 +957,8 @@ final class CloudKitSyncService {
                     changes.sighted = plan.sighted
                     changes.missingRecordNames = batch.missing
                     // 匯出（合併之後、覆寫星星之前）：剝旅行四欄（F12）、排除 PendingChildDeletions。
+                    // 這一份同時決定 ledger 的 knownChildIds（`CreatorRoundContent.knownChildIds`）：
+                    // 這一輪被 park 的小孩不在裡面，他的事件留成 held、不進 A，家長按［保留］後才套用。
                     let exported = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles,
                                                       hiddenChildIds: PendingChildDeletions.ids())
                         .strippingTravelShare()
@@ -1081,9 +1085,11 @@ final class CloudKitSyncService {
         StarEventRecorder.shared.activate(session, generation: Int(generation), role: role)
     }
 
-    /// (g) 中和與 ledger 的 `knownChildIds` 共用的一份：建立者本機每個小孩的星星，
-    /// **含 `PendingChildDeletions` 裡的小孩**（他們還在 store 裡，只是不顯示、不匯出；
-    /// 他們的事件要留成 `heldForMissingChild`，不是被當成「不認識的小孩」丟掉）。
+    /// **只給 (g) 中和用**：建立者本機每個小孩的星星，**含 `PendingChildDeletions` 裡的小孩**
+    /// （他們還在 store 裡，只是不顯示、不匯出；中和成本機值，合併時本機那一側才贏）。
+    /// 不是 ledger 的 `knownChildIds`：那一份從合併之後的匯出快照推（不含 PendingChildDeletions），
+    /// 所以等家長決定刪除的小孩的事件會留成 `heldForMissingChild`、不進 A，而不是套進一個
+    /// 沒有落點的 V（推導見 `CreatorRoundContent.knownChildIds`）。
     private static func localStars(of profiles: [UserProfile]) -> [UUID: StarsValue] {
         var stars: [UUID: StarsValue] = [:]
         for child in profiles where child.role == .child {

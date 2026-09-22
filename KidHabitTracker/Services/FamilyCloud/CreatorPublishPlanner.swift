@@ -283,16 +283,15 @@ struct CreatorRosterChanges: Sendable {
 struct CreatorRoundContent: Sendable {
 
     /// 合併之後的本機匯出（已剝旅行四欄、已排除 `PendingChildDeletions`）。**星星還沒覆寫。**
+    /// 也是 `knownChildIds` 的唯一來源：V 只寫得進這裡面的小孩。
     var snapshot: FamilySnapshotData
     /// 成員記錄帶來的候選事件。`serverSeenAt` 一律是成員記錄的 `modificationDate`（§4.4 I3），
     /// 由 `MemberMergeGate` 產生——它是 `DatedStarEvent` 在建立者路線的唯一生產者。
     var memberCandidates: [DatedStarEvent]
     /// 建立者自己的 outbox。`serverSeenAt` 由 planner 一律填 `now`，呼叫端沒有機會填錯。
     var creatorOutbox: [StarEvent]
-    /// 這一輪合併關卡用的固定輸入（建立者身分、epoch、本機星星）。**`knownChildIds`、
-    /// `localStars`、`me` 都只從這裡推出**：(g) 中和用的本機星星和餵給 ledger 的
-    /// `knownChildIds` 是同一份資料，兩邊不可能漂移（漂移的後果正是：小孩在 (g) 被當成
-    /// 新小孩歸零、事件卻被當成未知小孩留住）。
+    /// 這一輪合併關卡用的固定輸入（建立者身分、epoch、(g) 中和用的本機星星）。
+    /// `localStars`、`me` 從這裡推出；**`knownChildIds` 不是**——它從 `snapshot` 推出，見下。
     var gate: MemberMergeGate.Context
     /// 家長對舊世代事件的決定（綁 epoch；epoch 不合的在讀取時就被丟掉了）。
     var approvals: OldGenerationDecisions?
@@ -302,10 +301,19 @@ struct CreatorRoundContent: Sendable {
     /// 延遲發布中的小孩刪除（§5.4）。nil＝沿用記錄上的值（6a 原樣搬運）。
     var heldTombstones: [HeldTombstone]?
 
-    /// 本機小孩 ∪ `PendingChildDeletions`（＝ `gate.localStars` 的 key）。不在這裡的小孩，
-    /// 事件保留不套用（I5）。
-    var knownChildIds: Set<UUID> { gate.knownChildIds }
-    /// 建立者本機的星星（含 `PendingChildDeletions` 裡的小孩），和 (g) 中和用的是同一份。
+    /// 餵給 `StarEventLedger.apply` 的 `knownChildIds`＝**合併之後、匯出快照裡的小孩**
+    /// （`family.profiles` − `PendingChildDeletions`，呼叫端在 `mergeRemoteChain` 之後匯出）。
+    /// 不在這裡的小孩，事件留成 `heldForMissingChild`、不進 A（I5，規格 §4.5 最後兩列）。
+    ///
+    /// **刻意和 (g) 中和用的 `gate.localStars` 不是同一份**：`localStars` 含等家長決定刪除的小孩
+    /// （他們還在 store 裡，中和要用本機值），但 V 只寫得進匯出快照裡的小孩——`overwritingStars`
+    /// 只覆寫快照裡有的、`applyStarsToLocalStore` 跳過 `PendingChildDeletions`。拿 `localStars.keys`
+    /// 當 known 的後果（驗收發現）：被成員標記判死、這一輪剛被 park 的小孩，事件照樣套進 V、
+    /// id 記進 A，值卻哪裡都沒落地；成員端看到 id 在 A 就清掉 outbox，家長隔天按［保留］時那
+    /// 幾顆星永遠回不來。從匯出快照推，兩邊不可能漂移：「哪些小孩的事件可以套用」和
+    /// 「V 寫得進哪些小孩」永遠是同一個集合，呼叫端也沒有第二個地方可以填錯。
+    var knownChildIds: Set<UUID> { Set(snapshot.children.compactMap(\.id)) }
+    /// (g) 中和用的建立者本機星星（**含** `PendingChildDeletions` 裡的小孩）。不是 `knownChildIds`。
     var localStars: [UUID: StarsValue] { gate.localStars }
     /// 建立者自己的 userRecordName（發現查詢驗身分要用）。
     var me: String? { gate.me }

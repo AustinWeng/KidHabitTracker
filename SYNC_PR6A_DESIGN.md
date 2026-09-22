@@ -127,13 +127,13 @@ let result = StarEventLedger.apply(StarApplyInput(
     approvedOldGenerationIds: approvals.ids(forEpoch: epoch),
     retentionDays: budget.retentionDays,  // §2.3 的容量階梯
     now: now,
-    knownChildIds: knownChildIds,         // 本機小孩 ∪ PendingChildDeletions
+    knownChildIds: knownChildIds,         // 合併之後、匯出快照裡的小孩（＝ V 的落點；不含 PendingChildDeletions）
     clockPolicy: .advanceWhenChanged,     // ← 建立者上傳用
     calendar: .current))
 ```
 
 - `serverSeenAt` 一律取**成員記錄的 `modificationDate`**，不取事件的 `at`（§4.4 I3）。建立者自己 outbox 的事件用 `now`（和 `StarSimulator.computeCreatorApply` 一致）。
-- `knownChildIds` 含 `PendingChildDeletions`：那些小孩的事件要被留成 `heldForMissingChild`（I5），不是被丟掉。
+- `knownChildIds` **不含** `PendingChildDeletions`，從**合併之後的匯出快照**推（`CreatorRoundContent.knownChildIds`），不是 (g) 的 `localStars.keys`：等家長決定刪除的小孩不在匯出快照裡，V 沒有他的落點（`overwritingStars` 只覆寫快照裡有的、步驟 7 跳過 PendingChildDeletions），所以他的事件要留成 `heldForMissingChild`（I5）、不進 A，家長按［保留］後下一輪再套用。含進去的後果（驗收發現）：事件套進 V、id 進 A、值沒地方落，成員端看到 id 在 A 就清掉 outbox，那幾顆星永遠遺失。
 - 這一步**只算值，不碰本機 store**（§3.2 步驟 5 最後一句）。
 
 ### 步驟 6：匯出、覆寫星星、更新 ext、一次條件寫入
@@ -298,7 +298,7 @@ enum MemberMergeGate {
         var now: Date
         var thisSchemaV: Int64
         var localStars: [UUID: StarsValue]     // (g)：建立者本機的星星（含 PendingChildDeletions）
-        var knownChildIds: Set<UUID>
+        // ledger 的 knownChildIds 不在這裡：從合併之後的匯出快照推（CreatorRoundContent.knownChildIds）
     }
     enum Verdict: Sendable, Equatable {
         case merge(PreparedMember)            // 內容合併＋事件套用

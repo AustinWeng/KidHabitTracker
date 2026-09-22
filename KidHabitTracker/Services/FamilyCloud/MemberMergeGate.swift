@@ -150,8 +150,14 @@ enum MemberMergeGate {
         var now: Date
         /// 這台寫得出來的 `schemaV`（(b)）。
         var thisSchemaV: Int64
-        /// (g)：建立者本機的星星值，**含 `PendingChildDeletions` 裡的小孩**。
-        /// 這裡沒有的小孩＝成員新建的，星星群組中和成 0。
+        /// (g)：建立者本機的星星值，**含 `PendingChildDeletions` 裡的小孩**（他們還在 store 裡，
+        /// 只是隱藏、不匯出；中和成本機值，合併時本機那一側才贏）。這裡沒有的小孩＝成員新建的，
+        /// 星星群組中和成 0。
+        ///
+        /// **只給 (g) 用，不是 ledger 的 `knownChildIds`**：那一份從合併之後的匯出快照推
+        /// （`CreatorRoundContent.knownChildIds`，不含 `PendingChildDeletions`）。兩個集合刻意不同：
+        /// 等家長決定刪除的小孩要留在這裡（中和），卻不能算「已知」——V 沒有他的落點，
+        /// 他的事件要留成 `heldForMissingChild`，不能套進 V、記進 A。
         var localStars: [UUID: StarsValue]
         /// (h)：canonical 已經有的刪除標記。
         var canonicalTombstones: Set<TombstoneKey>
@@ -171,10 +177,6 @@ enum MemberMergeGate {
             self.localStars = localStars
             self.canonicalTombstones = canonicalTombstones
         }
-
-        /// 餵給 `StarEventLedger.apply` 的 `knownChildIds`——和 (g) 中和用的是**同一份**資料，
-        /// 兩邊不會漂移（漂移的後果是：小孩在 (g) 被當成新小孩歸零、事件卻被當成未知小孩留住）。
-        var knownChildIds: Set<UUID> { Set(localStars.keys) }
     }
 
     /// (h) 的標記鍵。同一個 (id, kind) 只看一次，`deletedAt` 不進鍵
