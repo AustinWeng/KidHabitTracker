@@ -195,11 +195,13 @@ enum CreatorPublishCommit {
             }
         }
 
-        // 3. 鏡像＝剛剛真的寫出去的那一版（§4.6 還原的唯一來源）。
+        // 3. 鏡像＝剛剛真的寫出去的那一版（§4.6 還原的唯一來源；`starsWritten` 一起鏡，
+        //    parked 小孩的基準暫存才不會在舊版重建時跟著 ext 一起消失，設計 §5.5）。
         report.mirrorSaved = store.saveMirror(AppliedMirror(epoch: outcome.epoch,
                                                             applied: extras.applied,
                                                             decided: extras.decided,
                                                             register: extras.dailyBonus,
+                                                            starsWritten: extras.starsWritten,
                                                             savedAt: outcome.now),
                                               code: outcome.code)
 
@@ -251,6 +253,8 @@ enum CreatorPublishCommit {
             compared.insert(child.id)
             // B 沒有他但 V 有（canonical 還沒有這個小孩、這一輪有他的事件，V 從 0 起算）：
             // canonical 就是「伺服器上沒有」＝ 0／時鐘 distantPast，讓 §4.8 照常比。
+            // 家長剛按［保留］的小孩**不在這個分支**：B 已經由 `extStarsWritten` 補上他被 park 時的
+            // canonical 值（`ServerBaseline.merging(recorded:)`），這裡比的就是那一份。
             let canonical = outcome.baselineValues[child.id] ?? .zero
             let ownExpected = outcome.plan.ownExpectedValues[child.id] ?? canonical
             let local = StarsValue(currentStars: child.currentStars,

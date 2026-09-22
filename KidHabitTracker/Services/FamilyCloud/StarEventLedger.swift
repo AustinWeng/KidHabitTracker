@@ -277,6 +277,21 @@ struct ServerBaseline: Sendable, Equatable {
         for id in childIds { copy[id] = .zero }
         return ServerBaseline(values: copy)
     }
+
+    /// 等家長決定刪除（parked，`PendingChildDeletions`）的小孩已經不在 dataJSON 裡，但 1.17 最後一次
+    /// 寫出去的星星群組還記在記錄的 `extStarsWritten`（規格 §2.3、§4.7；設計 §5.5）。家長按［保留］那一輪
+    /// 他回到匯出快照、dataJSON 卻沒有他——沒有這一份，ledger 會拿 0 當 B[child]，held 住的事件
+    /// 套上去就變成「0 ＋ δ」，他原本的星星整組遺失（F2，驗收複驗發現）。
+    ///
+    /// **只補 dataJSON 沒有的小孩**，dataJSON 有的一律以 dataJSON 為準。來源仍然是伺服器記錄本身
+    /// （上一輪從 B 寫出去、由 `FamilyRecordExtras.decode(from:)` 解出來的值），所以這裡沒有開任何
+    /// 「從本機數值建構」的口子：本機 store 的值一樣進不來。
+    func merging(recorded: [UUID: StarsWrittenEntry]) -> ServerBaseline {
+        guard !recorded.isEmpty else { return self }
+        var copy = values
+        for (id, entry) in recorded where copy[id] == nil { copy[id] = entry.starsValue }
+        return ServerBaseline(values: copy)
+    }
 }
 
 /// 「**從伺服器記錄的 dataJSON 解出來、還沒合併**」的快照。
@@ -351,7 +366,9 @@ struct StarApplyInput: Sendable {
     /// A 的保留期；接受窗口＝保留期 − 30（§2.3 縮減時兩者一起縮）。
     var retentionDays: UInt32
     var now: Date
-    /// 本機有的小孩（含 PendingChildDeletions）。不在這裡的小孩，事件保留但不套用（I5）。
+    /// 這一輪匯出快照裡的小孩（**不含** `PendingChildDeletions`：等家長決定刪除的小孩不算「已知」，
+    /// 兩條路線同一條規則——建立者 `CreatorRoundContent.knownChildIds`、成員 `recalculateLocalStars`）。
+    /// 不在這裡的小孩，事件留成 `heldForMissingChild`、不進 A（I5）。
     var knownChildIds: Set<UUID>
     var clockPolicy: StarClockPolicy
     /// 全勤的日期換算曆法，和記錄端用的是同一套（`DailyBonusRegister.dayKey`）。

@@ -663,6 +663,20 @@ struct StarsWrittenEntry: Codable, Sendable, Equatable {
         self.starsUpdatedAt = starsUpdatedAt
     }
 
+    /// 從 §4.3 的星星值建構。欄位是非 optional 的：時鐘缺的寫 `.distantPast`
+    /// （寫 now 會讓下一輪把自己誤判成「舊版改過」，§4.7）。
+    init(_ value: StarsValue) {
+        self.init(currentStars: value.currentStars,
+                  totalStarsEarned: value.totalStarsEarned,
+                  starsUpdatedAt: value.starsUpdatedAt ?? .distantPast)
+    }
+
+    /// 還原成 §4.3 的星星值：`.distantPast` 就是「沒有時鐘」（和 `init(_:)` 互為反函式）。
+    var starsValue: StarsValue {
+        StarsValue(currentStars: currentStars, totalStarsEarned: totalStarsEarned,
+                   starsUpdatedAt: starsUpdatedAt == .distantPast ? nil : starsUpdatedAt)
+    }
+
     init(from decoder: Decoder) throws {
         var container = try decoder.unkeyedContainer()
         currentStars = try container.decode(Int.self)

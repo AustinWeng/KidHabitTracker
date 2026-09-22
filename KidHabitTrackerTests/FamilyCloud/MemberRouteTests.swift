@@ -48,6 +48,7 @@ final class MemberRouteTests: XCTestCase {
     override func tearDown() async throws {
         ICloudSignInTestOverride.forced = nil
         StarEventRecorder.shared.deactivate(code: code)
+        StarEventRecorder.shared.configure(outbox: .default(), defaults: .standard)
         let defaults = UserDefaults.standard
         for (key, value) in savedDefaults {
             if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
@@ -324,6 +325,42 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertEqual(kid.starsUpdatedAt, Date(timeIntervalSince1970: 1_000),
                        "§4.3：寫回的星星時鐘照 canonical，不要憑空製造比 canonical 新的時鐘")
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty, "這是解釋得了的差異")
+    }
+
+    /// §4.4 I3／I5、§4.5：成員端 outbox 超過 90 天（以本機記錄時間 `at` 為準）的事件在**回合開頭**移進
+    /// `expired`——這一輪就不送去成員記錄、也不算進本機顯示值；提示「有 N 筆星星變動沒能傳回」在
+    /// 第 7 個 PR，來源就是 `StarEventOutbox.expiredEvents`。沒有這一步，`expire` 在產品碼裡沒有任何呼叫點。
+    func testOutboxEventsOlderThan90DaysAreNotSentToTheMemberRecord() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MemberRouteTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let outbox = StarEventOutbox(directory: directory)
+        // 記錄器和服務共用同一個暫存 outbox（正式路徑兩邊都是 `.default()`）。
+        StarEventRecorder.shared.configure(outbox: outbox)
+
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        let now = Date()
+        let stale = StarEvent.general(src: "adj:stale", child: kid.id, dCur: 100, dTot: 100, ep: epoch, by: me,
+                                      at: now.addingTimeInterval(-91 * 86_400), now: now)
+        let fresh = pendingEvent(child: kid.id, dCur: 3, dTot: 3)
+        for event in [stale, fresh] { try outbox.appendPending(event, code: code, epoch: epoch) }
+        try outbox.commit(ids: [stale.id, fresh.id], code: code)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        let records = await gateway.memberRecords
+        let saved = try XCTUnwrap(records[memberName])
+        XCTAssertEqual(StarEvent.decodeList(saved.starEventsJSON).events.map(\.id), [fresh.id],
+                       "過期的那一筆不送去成員記錄")
+        XCTAssertEqual(outbox.expiredEvents(code: code).map(\.id), [stale.id], "移進 expired，有提示、不靜默消失")
+        XCTAssertEqual(outbox.allEvents(code: code).map(\.event.id), [fresh.id])
+        XCTAssertEqual(kid.currentStars, 3, "本機顯示值 ＝ canonical 0 ＋ 待套用的 3；過期的 100 不算")
     }
 
     /// PR6a 上線後必然出現的情境：建立者把成員的事件判成「等家長確認後略過」

@@ -826,8 +826,16 @@ final class CreatorPublishTests: XCTestCase {
         var mirrorRegister = DailyBonusRegister()
         mirrorRegister.set(DailyBonusRegister.Slot(amount: 3, opId: UUID(), at: at(-100)),
                            childId: childA, dayKey: StarEventLedger.dayKey(t0))
-        let mirror = AppliedMirror(epoch: epoch, applied: mirrorApplied, register: mirrorRegister, savedAt: at(-10))
+        // childB 正等家長決定刪除：dataJSON 早就沒有他，只有上一次寫出去的 extStarsWritten（鏡像裡）
+        // 還記著他的 canonical 值（設計 §5.5）。
+        let parkedEntry = StarsWrittenEntry(currentStars: 7, totalStarsEarned: 9, starsUpdatedAt: at(-200))
+        let mirror = AppliedMirror(epoch: epoch, applied: mirrorApplied, register: mirrorRegister,
+                                   starsWritten: [childA: StarsWrittenEntry(currentStars: 5, totalStarsEarned: 5,
+                                                                            starsUpdatedAt: at(-600)),
+                                                  childB: parkedEntry],
+                                   savedAt: at(-10))
         XCTAssertTrue(store.saveMirror(mirror, code: code))
+        XCTAssertEqual(store.loadMirror(code: code)?.starsWritten, mirror.starsWritten, "starsWritten 一起存檔、讀回")
 
         // 1.16 新建的記錄：只有四個 key。
         let gateway = FakeFamilyCloudGateway()
@@ -846,7 +854,9 @@ final class CreatorPublishTests: XCTestCase {
             context: context(mirror: store.loadMirror(code: code))
         ) { state in
             seen = state
-            return self.content(localStars: [self.childA: 5])
+            var content = self.content(localStars: [self.childA: 5])
+            content.parkedChildIds = [self.childB]
+            return content
         }
 
         let state = try XCTUnwrap(seen)
@@ -857,6 +867,60 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertEqual(outcome.extras.dailyBonus.amount(childId: childA, dayKey: StarEventLedger.dayKey(t0)), 3,
                        "暫存器一起還原，同一天的 bonusset 才不會拿 0 當基準再加一次")
         XCTAssertEqual(outcome.extras.epoch, "ep-new")
+        XCTAssertEqual(state.baseline.values[childB], parkedEntry.starsValue,
+                       "parked 小孩的基準從鏡像的 starsWritten 補回 B（dataJSON 沒有他）")
+        XCTAssertEqual(state.baseline.values[childA]?.currentStars, 5, "dataJSON 有的小孩以 dataJSON 為準")
+        XCTAssertEqual(outcome.extras.starsWritten[childB], parkedEntry, "暫存跟著這一次寫入繼續帶")
+        XCTAssertEqual(outcome.extras.starsWritten[childA]?.currentStars, 5)
+    }
+
+    /// 基準暫存的完整一圈（設計 §5.5；驗收複驗的 F2 第二層）：
+    /// park 那一輪 dataJSON 還有 childA＝20、匯出快照沒有他 → `extStarsWritten` 留下 20；
+    /// ［保留］那一輪 dataJSON 沒有他、他回到快照（本機 20）、事件 +5 → B[childA] ＝ 20、V ＝ 25，
+    /// 而且 `baselineValues`（§4.8 的比對基準）也是 20，本機 20 才不會被判成無法解釋。
+    func testParkedChildKeepsHisBaselineInExtStarsWrittenAndItSeedsTheNextRoundsB() async throws {
+        let gateway = await seeded(serverStars: [childA: 20, childB: 5])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+
+        var parked = content(localStars: [childB: 5])      // 快照沒有 childA（等家長決定刪除）
+        parked.parkedChildIds = [childA]
+        let first = try await publish(gateway, record: record, content: parked)
+
+        let savedFirst = try await savedSnapshot(gateway)
+        XCTAssertNil(savedFirst.children.first { $0.id == childA }, "parked 的小孩不上傳")
+        XCTAssertEqual(first.extras.starsWritten[childA]?.currentStars, 20, "B 裡的值留在 extStarsWritten")
+        XCTAssertEqual(first.extras.starsWritten[childA]?.starsUpdatedAt, at(-600))
+        XCTAssertEqual(first.extras.starsWritten[childB]?.currentStars, 5)
+
+        let fresher = try await gateway.fetchFamilyRecord(name: familyName)
+        XCTAssertNil(ServerBaseline(serverRecord: fresher)?.values[childA], "光看 dataJSON 已經沒有 childA")
+        let second = try await publish(gateway, record: fresher,
+                                       content: content(localStars: [childA: 20, childB: 5],
+                                                        outbox: [award("asg:a:award", child: childA, delta: 5)]))
+
+        XCTAssertEqual(second.baselineValues[childA]?.currentStars, 20, "B[childA] 從 extStarsWritten 補回")
+        XCTAssertEqual(second.values[childA]?.currentStars, 25, "20 ＋ 5，不是 0 ＋ 5")
+        XCTAssertEqual(second.plan.ownExpectedValues[childA]?.currentStars, 25, "§4.8 的比對對象也從 20 起算")
+        let saved = try await savedSnapshot(gateway)
+        XCTAssertEqual(saved.children.first { $0.id == childA }?.currentStars, 25)
+        XCTAssertEqual(second.extras.starsWritten[childA]?.currentStars, 25, "回到快照後照快照重算")
+
+        // 第三輪：沒有 parked、沒有事件 → B 直接是 dataJSON 的 25，暫存已經不需要。
+        let third = try await publish(gateway, record: try await gateway.fetchFamilyRecord(name: familyName),
+                                      content: content(localStars: [childA: 25, childB: 5]))
+        XCTAssertEqual(third.baselineValues[childA]?.currentStars, 25)
+        XCTAssertEqual(third.values[childA]?.currentStars, 25)
+    }
+
+    /// 暫存的來源限定 `ServerBaseline`：從沒進過 canonical 的 parked 小孩沒有東西可帶（不會寫本機值）。
+    func testParkedChildUnknownToTheServerIsNotCarried() async throws {
+        let gateway = await seeded(serverStars: [childA: 5])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        var parked = content(localStars: [childA: 5])
+        parked.parkedChildIds = [childB]
+        let outcome = try await publish(gateway, record: record, content: parked)
+        XCTAssertNil(outcome.extras.starsWritten[childB])
+        XCTAssertEqual(outcome.extras.starsWritten[childA]?.currentStars, 5)
     }
 
     /// 名單在 §4.6 之後全部退回 pending（成員要重新被核准）。
@@ -890,15 +954,24 @@ final class CreatorPublishTests: XCTestCase {
         var register = DailyBonusRegister()
         register.set(DailyBonusRegister.Slot(amount: 5, opId: UUID(), at: t0),
                      childId: childA, dayKey: "20260921")
-        let mirror = AppliedMirror(epoch: "ep-0", applied: applied, register: register, savedAt: t0)
+        let entry = StarsWrittenEntry(currentStars: 7, totalStarsEarned: 9, starsUpdatedAt: t0)
+        let mirror = AppliedMirror(epoch: "ep-0", applied: applied, register: register,
+                                   starsWritten: [childB: entry], savedAt: t0)
 
         let sameEpoch = mirror.restored(into: FamilyRecordExtras(), serverEpoch: nil)
         XCTAssertTrue(sameEpoch.applied.contains(id))
         XCTAssertEqual(sameEpoch.dailyBonus.amount(childId: childA, dayKey: "20260921"), 5)
+        XCTAssertEqual(sameEpoch.starsWritten[childB], entry)
 
         let otherEpoch = mirror.restored(into: FamilyRecordExtras(), serverEpoch: "ep-9")
         XCTAssertTrue(otherEpoch.applied.contains(id), "A 照還原")
         XCTAssertEqual(otherEpoch.dailyBonus.amount(childId: childA, dayKey: "20260921"), 0, "暫存器不還原")
+        XCTAssertEqual(otherEpoch.starsWritten[childB], entry, "星星基準不是事件記帳，不看 epoch 照還原")
+
+        // 記錄上已經有的小孩不被鏡像蓋掉（只補沒有的）。
+        var existing = FamilyRecordExtras()
+        existing.starsWritten = [childB: StarsWrittenEntry(currentStars: 1, totalStarsEarned: 1, starsUpdatedAt: t0)]
+        XCTAssertEqual(mirror.restored(into: existing, serverEpoch: nil).starsWritten[childB]?.currentStars, 1)
     }
 
     // MARK: - §4.7：偵測舊版寫入者覆寫星星

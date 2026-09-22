@@ -663,6 +663,9 @@ final class CloudKitSyncService {
                                    code: String, serverRecord: FamilyRecordDTO?,
                                    gate: FamilySyncGateState) async throws -> Bool {
         guard let record = serverRecord, let me = gate.me, !me.isEmpty else { return false }
+        // §4.4 I3／I5：成員端事件在 outbox 超過 90 天就過期（以本機記錄時間為準），回合開頭先移進
+        // `expired`，這一輪就不會再送去成員記錄；提示「有 N 筆星星變動沒能傳回」在第 7 個 PR。
+        expireStaleOutboxEvents(code: code, now: Date())
 
         // ② 建立者還不是 1.17（沒有 extEpoch 或沒有名單）：不寫記錄、不記事件、不做 §6。
         guard let epoch = gate.extras.epoch, !epoch.isEmpty, let roster = gate.extras.roster else {
@@ -853,6 +856,10 @@ final class CloudKitSyncService {
         let store = creatorStore
         let outbox = starOutbox
         let memberStore = self.memberStore
+        // §4.4 I5／§4.5：outbox 裡超過 90 天的事件在回合開頭移進 `expired`（有提示，不是靜默消失）。
+        // 建立者自己的事件 `serverSeenAt` 一律是 now，ledger 永遠不會把它們判成過期，所以指到
+        // 已永久刪除小孩的 held 事件只有這一條路離開候選。
+        expireStaleOutboxEvents(code: code, now: now)
 
         // 設計 §7.2：記錄上已經有 extEpoch 才啟用記錄器，epoch 一律取伺服器上的。第一次啟用
         // （這一輪才建 epoch）要等條件寫入成功之後（⑦）——發布失敗會留下一批 ep
@@ -959,8 +966,12 @@ final class CloudKitSyncService {
                     // 匯出（合併之後、覆寫星星之前）：剝旅行四欄（F12）、排除 PendingChildDeletions。
                     // 這一份同時決定 ledger 的 knownChildIds（`CreatorRoundContent.knownChildIds`）：
                     // 這一輪被 park 的小孩不在裡面，他的事件留成 held、不進 A，家長按［保留］後才套用。
+                    // 被排除的那幾個 id 同時交給 planner 當 `parkedChildIds`：他們在 B 裡的星星群組留在
+                    // `extStarsWritten`（基準暫存，設計 §5.5），［保留］那一輪 B 才補得回來。**同一刻取一次**，
+                    // 「快照排除誰」和「暫存誰」不可能漂移。
+                    let parked = PendingChildDeletions.ids()
                     let exported = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles,
-                                                      hiddenChildIds: PendingChildDeletions.ids())
+                                                      hiddenChildIds: parked)
                         .strippingTravelShare()
                     return CreatorRoundContent(snapshot: exported,
                                                gate: ctx,
@@ -968,7 +979,8 @@ final class CloudKitSyncService {
                                                creatorOutbox: outbox.committedEvents(code: code),
                                                approvals: store.loadApprovals(code: code, epoch: state.epoch),
                                                roster: changes,
-                                               journal: self.publishJournal.entries(code: code))
+                                               journal: self.publishJournal.entries(code: code),
+                                               parkedChildIds: parked)
                 }
         } catch let error as CreatorPublishError {
             switch error {
@@ -1060,8 +1072,17 @@ final class CloudKitSyncService {
         guard let state = try? CreatorServerState(record: record, context: publishContext) else { return [:] }
         // 有鏡像才算「被舊版重建」（沒有鏡像＝這台第一次啟用，見 noteCreatorRound）。
         if state.extrasRebuilt, publishContext.mirror != nil { creatorExtrasRebuilt = true }
+        // `snapshot` 是 1.16 那一段匯出的（已排除 PendingChildDeletions）；parked 小孩的基準暫存照帶。
         return CreatorStateOnlyPublish.fields(state: state, dataJSON: dataJSON, snapshot: snapshot,
+                                              parkedChildIds: PendingChildDeletions.ids(),
                                               context: publishContext)
+    }
+
+    /// 兩條路線的回合開頭各呼叫一次：把 outbox 裡超過 90 天的事件移進 `expired`（§4.4 I5：過期要
+    /// 提示，不是靜默消失；提示卡在第 7 個 PR，`starOutbox.expiredEvents(code:)` 是它的來源）。
+    /// 寫檔失敗只是這一輪多讀幾筆過期事件，不是資料遺失，所以吞掉錯誤、不影響同步。
+    private func expireStaleOutboxEvents(code: String, now: Date) {
+        _ = try? starOutbox.expire(now: now, code: code)
     }
 
     /// `extWriter`：`"<appVersion>(<build>)|<deviceIdentifier>"`（規格 §2.3）。
@@ -1122,9 +1143,11 @@ final class CloudKitSyncService {
 
         let hidden = PendingChildDeletions.ids()
         let children = (family.profiles ?? profiles).filter { $0.role == .child }
-        // `knownChildIds` 含 PendingChildDeletions（設計 §3.2 ⑥a）：那些小孩的事件要
-        // 保留、不套用（§4.4 I5），而不是被當成「小孩不在這台」丟掉。
-        let known = Set(children.map(\.id)).union(hidden)
+        // `knownChildIds` **不含** PendingChildDeletions，和建立者路線 `CreatorRoundContent.knownChildIds`
+        // 同一條規則：等家長決定刪除的小孩不算「已知」，他的事件留成 `heldForMissingChild`、不算進
+        // 顯示值（§4.4 I5）。下面的迴圈本來就跳過 hidden，所以這裡只是讓兩條路線的規則長得一樣；
+        // 事件本身留在 outbox 與成員記錄裡，等建立者那邊家長按［保留］後套用，或 90 天過期。
+        let known = Set(children.map(\.id)).subtracting(hidden)
         // 成員端沒有「建立者第一次看到這筆事件」的伺服器時間，用事件自己的記錄時間當年齡
         // 估計，並夾到 now（快錶把 `at` 推到未來時才不會永遠不過期）。建立者套用時會用
         // 真正的伺服器時間重新計齡（§4.5）。

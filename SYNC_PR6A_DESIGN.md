@@ -68,8 +68,9 @@ guard let data = record.dataJSON else { throw SyncError.invalidData }
 if SnapshotVersionProbe.isFromNewerApp(data) { syncBlockedNeedsUpgrade = true; return false }
 guard let decoded = ServerDecodedSnapshot(serverRecord: record) else { /* 無法解析：不動、不寫 */ }
 
-// 2b 基準 B：這一輪不再改變（§4.3）
-let baseline = ServerBaseline(serverSnapshot: decoded)
+// 2b 基準 B：這一輪不再改變（§4.3）。dataJSON 沒有、但 extStarsWritten 還記著的小孩
+//    （等家長決定刪除的 parked 小孩）從那裡補回（§5.5；在 2d 的 §4.6 還原之後做）
+let baseline = ServerBaseline(serverSnapshot: decoded).merging(recorded: extras.starsWritten)
 
 // 2c 本輪開始前的本機快照（(h) 的比對基準；**衝突重試之間不可以重取**）
 let preRound = FamilySnapshotData(from: family, profiles: visible, hiddenChildIds: pending)
@@ -193,7 +194,7 @@ _ = try await gateway.saveFamilyRecord(base: serverRecord, name: recordName, fie
 ```
  1. applyStarsToLocalStore(result.values)        ← 本機 store 的星星，用同一個 starsUpdatedAt
  2. creatorOutbox.remove(ids: result.appliedOrder ∪ 這一輪被 decided 收掉的)
- 3. AppliedMirror.save(epoch:applied:decided:register:)
+ 3. AppliedMirror.save(epoch:applied:decided:register:starsWritten:)   ← starsWritten 一起鏡（§5.5）
  4. journal.clear(written)                       ← 只清這一輪真的寫出去的
  5. approvals.clear(appliedIds, epoch:)
  6. lastSyncTime = now；memberUploadNotAllowed = false
@@ -380,13 +381,14 @@ try SnapshotMergeService.mergeRemoteChain(chain, into: family, context: context)
 
 ```json
 { "v": 1, "epoch": "…", "applied": "<base64 20B/筆>", "decided": "<base64 21B/筆>",
-  "register": { … }, "savedAt": "…" }
+  "register": { … }, "starsWritten": { "<childId>": [cur, tot, "starsUpdatedAt"] }, "savedAt": "…" }
 ```
 
 - 位置：`Application Support/SyncOutbox/`（和 outbox 同一個目錄，共用 `StarEventOutbox.writeAtomicallyWithFsync`，MemberRecordStore 之外唯一的檔案寫入點）。
 - **只在步驟 7 寫**（寫入成功之後），內容＝剛剛真的寫出去的那一版。
 - **讀的時機只有一個**：步驟 2 偵測到 `extrasLostToLegacyRebuild`（§4.6 第 1 條）。
 - `epoch` 欄位是安全閥：鏡像的 epoch 和伺服器現在的 epoch 不同時（例如中間換過世代），只還原 `applied`／`decided`，**不還原 register**（跨世代的全勤目標值沒有意義）。
+- `starsWritten`（§5.5 補的）：這一次寫出去的 `extStarsWritten`。還原時**只補記錄上沒有的小孩、不看 epoch**——它是 canonical 的星星值，不是事件記帳；dataJSON 還有的小孩在步驟 6 會被重算覆蓋，真正靠它的是 dataJSON 已經沒有的 parked 小孩。
 
 ### 5.2 `extDecidedStarEvents` 在 6a 要做的兩件事
 
@@ -420,6 +422,28 @@ struct EmptyPendingPublishSource: PendingPublishSource { … }   // 6a 的預設
 - 步驟 7 才 `journal.clear(written)`。
 - **衝突重試不清、不重算**：6a 的測試用一個假的 source 塞兩筆、注入兩次 `serverRecordChanged`，斷言最後寫出去的 `extDeletionLogJSON` 剛好兩筆、而且 `clear` 只被呼叫一次（F3）。
 - 夾到 0（`result.clamped`）在 6a 就要寫成 `kind = "starsClamped"` 的紀錄（§4.3 明寫），卡片在 PR7。
+
+### 5.5 等家長決定刪除的小孩的基準暫存（`extStarsWritten` 的第二個用途；和 §5.3 vault 復原共用）
+
+**問題（驗收複驗發現的 F2 第二層）。** 成員的標記把小孩 X 判死，建立者把他 park 進 `PendingChildDeletions`：不刪、隱藏、**不匯出**。park 那一輪 X 的事件留成 held（`knownChildIds` 從匯出快照推，0d533a7），這是對的；但那一輪寫出去的 dataJSON 已經沒有 X，之後每一輪 B 都沒有他。家長按［保留］那一輪 X 回到匯出快照，`StarEventLedger.apply` 對 B 沒有的小孩從 `.zero` 起算，held 的事件套上去變成「0 ＋ δ」上傳；本機的舊值（20）對不上「B（0）＋自己的事件」又被判成 §4.8 無法解釋、不覆寫——伺服器 5、本機 20、假卡片一張，X 原本的 20 顆整組遺失。初值 0 的測試剛好 0 ＋ 5 ＝ 5 看不出來。
+
+```
+ park 那一輪                                  ［保留］那一輪
+ dataJSON: X=20 ──匯出排除 X──► dataJSON: 沒有 X          dataJSON: 沒有 X ──► B[X]=nil → .zero → V=0+5 ✗
+ extStarsWritten: X=20 ────────► extStarsWritten: X=20 ─► B[X]=20（merging(recorded:)）→ V=25 ✓
+      ▲ 來源是 B（ServerBaseline），不是本機
+```
+
+**解法：暫存放在記錄上，不放本機。** 每一次寫入 `extStarsWritten` 時，快照裡的小孩照 §4.7 寫，再帶上 **`parkedChildIds`（匯出時被 `PendingChildDeletions` 排除的小孩）在 B 裡的星星群組**（`CreatorPublishPlanner.starsWritten(of:carrying:from:)`）；讀記錄時 B ＝ dataJSON 的值 ∪ `extStarsWritten` 裡 dataJSON 沒有的小孩（`ServerBaseline.merging(recorded:)`，在 `CreatorServerState.init` 的 §4.6 還原之後做）。
+
+- **為什麼不是本機 stash（`CreatorSyncStore.parkedBaselines`）**：建立者 Apple ID 有兩台 1.17（規格 §11.2 的模型）。A 台 park 了 X 並發布（伺服器從此沒有 X），B 台下一輪合併到 canonical 的標記也把 X park 起來，但 B 台的 B 裡已經沒有 X、本機 stash 什麼都存不到；家長在 B 台按［保留］→ 同一個洞。放在記錄上，任何一台建立者裝置讀到就有。本機值不能當來源（含自己的 outbox 事件，F1）；`extStarsWritten` 的值是上一輪從 B 寫出去的，仍然是伺服器值，`ServerBaseline` 的型別保護不變（沒有「從本機數值建構」的入口；`starsWritten(of:carrying:from:)` 的來源參數就是 `ServerBaseline`）。
+- **壽命**：跟 `PendingChildDeletions` 走。［保留］→ 他回到快照，`starsWritten(of:)` 那一半接手（值變成 V）；［刪除］（`PendingChildDeletionDecision.confirmDelete`）→ 下一輪他不在 `parkedChildIds`，這一次寫入就不再帶。不需要任何清除動作。held 的事件（自己 outbox 的、成員記錄上的）在小孩永久刪除後仍然每輪是候選、每輪 held（I5），直到 90 天過期——`StarEventOutbox.expire(now:code:)` 現在在兩條路線的回合開頭各呼叫一次（`CloudKitSyncService.expireStaleOutboxEvents`），以前全產品碼沒有呼叫點。
+- **舊版重建（§4.6 第 1 條）**：ext 洗掉時 `extStarsWritten` 一起沒了，所以 `AppliedMirror` 多鏡一份 `starsWritten`，還原時只補 dataJSON 沒有的小孩（§5.1）。同一個 Apple ID 的另一台如果沒有鏡像，parked 小孩的基準在這種雙重事故下會遺失（F5 級的罕見情況，和「無法還原的事件改為等確認」同一等級）。
+- **開關暫時關閉的那幾輪**：state-only 發布（§7.1 C）也帶 `parkedChildIds`，不會把暫存洗掉。
+- **和 §5.3（PR6b 的 vault 復原）共用**：vault 復原的小孩同樣是「回到快照、dataJSON 沒有他」；規格 §5.3 說星星差額以 `restore:` 事件套用、不直接寫值，那筆事件需要的基準就是這一份。6b 只要在小孩從 `PendingChildDeletions` 移到 vault 時讓他繼續留在 `parkedChildIds`（例如改成「parked ∪ vault 裡 30 天內的小孩」），暫存就自然帶到復原那一輪；不必再開第二種暫存。
+- **§4.7 不受影響**：`legacyOverwrite` 逐一比對時只看 dataJSON 有的小孩（沒有的交給刪除那條線），暫存的項目被跳過。
+
+**性質測試的模型跟著改**：`StarSimulator.snapshot(from:)` 以前把所有小孩（含 `deletedChildIds`）寫進 canonical，模擬器的伺服器從不丟掉被刪小孩的星星群組，2,000 序列對這條路是盲的。現在伺服器多一個 `absentFromDataJSON`：每一次寫 dataJSON（建立者發布、1.16 寫回、舊版重建）都重設成「當時被刪／park 的小孩」，讀取端的 canonical 快照沒有他們；復原（`actRestoreChild`）之後到下一次建立者發布之間他仍不在 dataJSON——這正是產品碼「B 沒有他、只剩 `extStarsWritten` 記得他」的那一輪。他的值留在 `server.stars`（＝`extStarsWritten` 的暫存），`serverBaseline()` 走產品碼的 `merging(recorded:)` 補回；1.16 寫回不動它（只寫 dataJSON）、舊版重建連它一起洗掉、鏡像一起還原；被刪小孩隱藏的那一列在 `recomputeLocal` 跳過（產品碼兩條路線都跳過 hidden）。負向對照（把 `merging(recorded:)` 改成回 `self`）：種子 6 在第 113 步抓到「復原後 canonical 0、預期 57」。
 
 ---
 
@@ -530,7 +554,8 @@ extension MemberMergeGate {
 |---|---|---|---|
 | 1 | **(g) 中和寫 `nil` 而不是 `.distantPast`** | 用了 `rebuilt(neutralizeStars: true)`（那條路寫 nil）→ 成員側星星時鐘 fallback 到 `updatedAt`（幾分鐘前）→ 中和後的 0 贏過本機 → 全家星星歸零 | `testNeutralisedMemberSnapshotNeverWinsTheStarsGroup`：三種情境（本機有／本機沒有／在 PendingChildDeletions）各一，斷言合併後本機星星不變、而且 `merged` 的 `starsUpdatedAt` 是本機那一側的值。再加一個 `neutralizingStars` 的直接單元測試斷言 `starsUpdatedAt == .distantPast` |
 | 2 | **V 覆寫時對「B 沒有的小孩」寫 0** | `overwritingStars` 寫成「查不到就 `.zero`」→ 建立者新建的小孩第一次上傳就被清成 0；vault 復原的小孩同理 | `testChildMissingFromBaselineKeepsItsExportedStars`（和 PR5 的 `testAChildMissingFromCanonicalKeepsHisStars` 對稱） |
-| 3 | **`absorbedTag` 相同就整筆跳過、連事件一起跳** | 上一輪因為容量上限或「小孩等家長決定刪除」而沒套用的事件，被永久跳過（最長要等成員 30 天後的強制重寫） | `testUnchangedMemberRecordStillContributesItsEvents`：第一輪讓事件落進 `heldForMissingChild`（小孩在 PendingChildDeletions），第二輪小孩復原、成員記錄沒變（tag 相同），斷言事件這一輪被套用 |
+| 3 | **`absorbedTag` 相同就整筆跳過、連事件一起跳** | 上一輪因為容量上限或「小孩等家長決定刪除」而沒套用的事件，被永久跳過（最長要等成員 30 天後的強制重寫） | `CreatorRouteTests.testEventsForAChildParkedByAMemberTombstoneAreHeldUntilTheParentKeepsHim`：第一輪讓事件落進 `heldForMissingChild`（小孩被成員的標記判死、park 進 PendingChildDeletions），第二輪家長按［保留］、成員記錄沒變（tag 相同），斷言事件這一輪被套用 |
+| 4 | **［保留］那一輪 B 沒有 parked 小孩，ledger 拿 0 當基準**（驗收複驗發現的第二層） | park 那一輪匯出排除了他，之後 dataJSON 就沒有他；家長按［保留］他回到快照，B[X]＝nil → `.zero`，held 的事件套上去變成「0 ＋ δ」上傳，本機的舊值對不上又被判成 §4.8 無法解釋——20 顆星整組遺失，只有初值 0 的測試看不出來 | §5.5 的基準暫存：`extStarsWritten` 帶著 parked 小孩在 B 裡的值，`ServerBaseline.merging(recorded:)` 補回。同一條測試改成初值 20／30、斷言 25／35 且 unexplained=0；`testCreatorsOwnHeldEventIsAppliedTogetherWithTheMembersAfterKeep`（建立者自己的 outbox 也有 X 的事件：20＋3＋5，擋掉「先上傳本機值」的錯誤修法）；`CreatorPublishTests.testParkedChildKeepsHisBaselineInExtStarsWrittenAndItSeedsTheNextRoundsB`；StarSimulator 改成被刪小孩從 canonical 快照消失（見 §5.5） |
 
 ### 8.3 最容易出重入問題（F15）的三個地方
 

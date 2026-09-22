@@ -237,7 +237,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | `extDeletionLogJSON` | Bytes | 最近 30 天由成員發起的刪除摘要：`[{kind, entityId, deletedAt, title, byMemberId, byLabel, publishedAt, vaultRef, decision}]`。只放摘要，不放被刪資料本身（§5.3） | 1.17 建立者 | 每筆約 220 B，上限 200 筆、44 KB |
 | `extHeldTombstonesJSON` | Bytes | 延遲發布中的小孩刪除（§5.4，Austin 已確認採用） | 1.17 建立者 | 通常是 0 到 2 筆 |
 | `extDataHash` | String | 1.17 寫入時算的 dataJSON SHA-256。讀取時若和實際 dataJSON 的雜湊不同，就知道上一次寫 dataJSON 的是舊版（§4.7） | 1.17 建立者（不論開關，只要記錄上有 extEpoch 就維護） | 64 B |
-| `extStarsWritten` | Bytes | 1.17 寫入時每個小孩的 `{childId: [currentStars, totalStarsEarned, starsUpdatedAt]}`，用來偵測舊版覆寫星星（§4.7） | 同上 | 每個小孩約 80 B |
+| `extStarsWritten` | Bytes | 1.17 寫入時每個小孩的 `{childId: [currentStars, totalStarsEarned, starsUpdatedAt]}`，用來偵測舊版覆寫星星（§4.7）。**也含等家長決定刪除（parked）的小孩**：他不在 dataJSON 裡，這裡留著他最後的 canonical 星星群組當 §4.3 的基準（§4.7 最後一條；SYNC_PR6A_DESIGN.md §5.5） | 同上 | 每個小孩約 80 B |
 | `extWriter` | String | `"<appVersion>(<build>)|<deviceIdentifier>"`，除錯用 | 1.17 建立者 | 小於 100 B |
 
 **1 MB 上限估計。** CKRecord 單筆上限約 1 MB，不含 asset。
@@ -617,7 +617,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | 建立者 Apple ID 上的舊版裝置用最後寫入者勝覆寫了星星群組 | extDataHash 與 extStarsWritten 偵測，出卡片讓家長確認；家長的選擇轉成 `adj:` 事件 | §4.7 |
 | 舊版新建了 family-<code>，ext* 全部遺失 | 用 AppliedMirror 還原 A；無法還原的事件改為等確認（預設略過）；名單全部退回 pending | §4.6 |
 | 開關關閉後又重新打開 | generation 變大 → 換新 extEpoch；舊世代事件在成員端依 §6.5 列出並捨棄，在建立者端列為等確認（預設略過） | §7.3 |
-| 事件指到的小孩已被刪除（或延遲刪除中） | 事件保留，不套用。小孩復原後照常套用；小孩永久刪除則在 90 天後過期 | I5 |
+| 事件指到的小孩已被刪除（或延遲刪除中） | 事件保留，不套用。小孩復原後照常套用——基準 B 從 `extStarsWritten` 留著的最後 canonical 值補回，不是從 0 起算（§4.7 最後一條）；小孩永久刪除則在 90 天後過期（outbox 的過期在每一輪同步開頭做） | I5 |
 | 成員送出的時間戳偏快 | `at` 記錄時夾到 now＋1 天、建立者端再夾到 modificationDate＋5 分鐘；年齡以伺服器時間為準 | I3 |
 
 ### 4.6 擴充欄位遺失的偵測與已決定事件
@@ -640,6 +640,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 - 偵測到之後逐一比對每個小孩：星星群組和 extStarsWritten 不同，就代表舊版改過星星，可能蓋掉了 1.17 剛套用的事件。確認卡內容：「建立家庭的 Apple ID 上有舊版裝置（裝置名稱：record.deviceName）改了『X』的星星：1.17 記錄的是 42，現在是 37。最近套用的變動有：…。［保留 37］［改成 42］［手動輸入］」。
 - ［改成 42］與［手動輸入］都產生一筆 `adj:<uuid>` 事件（差額＝目標值－目前 canonical 值），走一般套用流程，不直接改值，否則下一輪重算會蓋掉。
 - 建立者裝置的設定頁會列出「最近 30 天寫過這個家庭的舊版裝置」，並提示更新。
+- **extStarsWritten 的第二個用途：等家長決定刪除的小孩的基準暫存**（第 6a 個 PR 驗收複驗發現）。被成員的標記判死、park 進 PendingChildDeletions 的小孩不匯出，之後 dataJSON 就沒有他；家長按［保留］那一輪他回到快照，若 B 沒有他，§4.3 的 V 會從 0 起算，他原本的星星整組遺失。所以建立者每次寫入時，除了快照裡的小孩，也把 **parked 小孩在 B 裡的星星群組**留在 extStarsWritten；讀取時 B ＝ dataJSON 的值 ∪ extStarsWritten 裡 dataJSON 沒有的小孩（dataJSON 有的一律以 dataJSON 為準）。暫存放在記錄上而不是本機，因為建立者 Apple ID 的另一台裝置也可能 park 同一個小孩、也可能是按［保留］的那一台。［刪除］之後小孩不在 parked 集合，下一次寫入就不再帶。舊版重建把 ext 洗掉時由 AppliedMirror 一起還原（§4.6）。逐一比對時只看 dataJSON 有的小孩，暫存項目不會被誤判成「舊版改過」。PR6b 的 vault 復原（§5.3）用同一份基準。
 
 ### 4.8 無法解釋的本機星星差異（同 Apple ID 的舊版裝置或未發布的兄弟裝置）
 

@@ -337,6 +337,31 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertNil(ServerBaseline(serverRecord: broken))
     }
 
+    /// 等家長決定刪除的小孩不在 dataJSON、但 `extStarsWritten` 還記著他（基準暫存，設計 §5.5）：
+    /// **只補 dataJSON 沒有的小孩**，dataJSON 有的一律以 dataJSON 為準；`.distantPast` 還原成「沒有時鐘」。
+    func testBaselineMergingRecordedOnlyFillsChildrenMissingFromDataJSON() throws {
+        let data = try JSONEncoder.snapshotEncoder.encode(
+            snapshot([childSnap(id: childA, current: 10, total: 40, starsUpdatedAt: t(-60))]))
+        var record = FamilyRecordDTO(recordName: "family-TESTCODE01")
+        record.dataJSON = data
+        let base = try XCTUnwrap(ServerBaseline(serverRecord: record))
+
+        let merged = base.merging(recorded: [
+            childA: StarsWrittenEntry(currentStars: 99, totalStarsEarned: 99, starsUpdatedAt: t(0)),
+            childB: StarsWrittenEntry(currentStars: 20, totalStarsEarned: 30, starsUpdatedAt: .distantPast),
+        ])
+
+        XCTAssertEqual(merged.values[childA], StarsValue(currentStars: 10, totalStarsEarned: 40, starsUpdatedAt: t(-60)),
+                       "dataJSON 有的小孩不被 extStarsWritten 蓋掉")
+        XCTAssertEqual(merged.values[childB], StarsValue(currentStars: 20, totalStarsEarned: 30, starsUpdatedAt: nil),
+                       "dataJSON 沒有的小孩從暫存補回；distantPast ＝ 沒有時鐘")
+        XCTAssertEqual(base.merging(recorded: [:]), base)
+        // 互為反函式：StarsValue → StarsWrittenEntry → StarsValue 不變（含 nil 時鐘）。
+        let value = StarsValue(currentStars: 3, totalStarsEarned: 4, starsUpdatedAt: nil)
+        XCTAssertEqual(StarsWrittenEntry(value).starsValue, value)
+        XCTAssertEqual(StarsWrittenEntry(value).starsUpdatedAt, .distantPast)
+    }
+
     /// §4.5「建立者本機加星後立刻同步」：基準取伺服器值，自己的事件只加一次。
     /// 這一條同時是 F1 的第一號風險——本機值早就含了 outbox 事件，拿它當基準就是重複加。
     func testCreatorLocalAwardIsAppliedExactlyOnceAcrossTwoRounds() {

@@ -87,7 +87,8 @@ struct CreatorServerState: Sendable {
     let record: FamilyRecordDTO
     /// 伺服器 dataJSON 解出來、**還沒合併**的 canonical。合併與基準共用這一份，不解兩遍。
     let decoded: ServerDecodedSnapshot
-    /// §4.3 的 B。
+    /// §4.3 的 B：dataJSON 的星星值，再補上 dataJSON 沒有、但 `extStarsWritten` 還記著的小孩
+    /// （等家長決定刪除的 parked 小孩，設計 §5.5）。兩個來源都是這一筆伺服器記錄本身。
     let baseline: ServerBaseline
     /// 已經做過 §4.6 還原、名單已處理的 ext。
     let extras: FamilyRecordExtras
@@ -128,7 +129,6 @@ struct CreatorServerState: Sendable {
         }
         self.record = record
         self.decoded = decoded
-        self.baseline = ServerBaseline(serverSnapshot: decoded)
 
         let (raw, issues) = FamilyRecordExtras.decode(from: record)
         var extras = raw
@@ -171,6 +171,9 @@ struct CreatorServerState: Sendable {
         self.extrasRebuilt = rebuilt
         self.restoredFromMirror = restored
         self.membersResetToPending = resetCount
+        // B ＝ dataJSON ∪ extStarsWritten 裡 dataJSON 沒有的小孩。**在 §4.6 還原之後**才算：舊版重建
+        // 把 ext 洗掉的那一輪，parked 小孩的基準只剩鏡像裡的 `starsWritten` 還有（設計 §5.5）。
+        self.baseline = ServerBaseline(serverSnapshot: decoded).merging(recorded: extras.starsWritten)
     }
 
     /// §4.7：`SHA256(dataJSON) != extDataHash` ⇒ 上一次寫 dataJSON 的是舊版。
@@ -300,6 +303,10 @@ struct CreatorRoundContent: Sendable {
     var journal: [DeletionLogEntry]
     /// 延遲發布中的小孩刪除（§5.4）。nil＝沿用記錄上的值（6a 原樣搬運）。
     var heldTombstones: [HeldTombstone]?
+    /// 等家長決定刪除、這一輪被 `snapshot` 排除的小孩（`PendingChildDeletions`，呼叫端在匯出的同一刻取）。
+    /// 步驟 6 把他們在 B 裡的星星群組留在 `extStarsWritten`（基準暫存，設計 §5.5）：家長按［保留］那一輪
+    /// dataJSON 已經沒有他，B 就從這裡補回來；按［刪除］之後他不在這個集合，暫存自然停掉。
+    var parkedChildIds: Set<UUID>
 
     /// 餵給 `StarEventLedger.apply` 的 `knownChildIds`＝**合併之後、匯出快照裡的小孩**
     /// （`family.profiles` − `PendingChildDeletions`，呼叫端在 `mergeRemoteChain` 之後匯出）。
@@ -325,7 +332,8 @@ struct CreatorRoundContent: Sendable {
          approvals: OldGenerationDecisions? = nil,
          roster: CreatorRosterChanges = CreatorRosterChanges(),
          journal: [DeletionLogEntry] = [],
-         heldTombstones: [HeldTombstone]? = nil) {
+         heldTombstones: [HeldTombstone]? = nil,
+         parkedChildIds: Set<UUID> = []) {
         self.snapshot = snapshot
         self.gate = gate
         self.memberCandidates = memberCandidates
@@ -334,6 +342,7 @@ struct CreatorRoundContent: Sendable {
         self.roster = roster
         self.journal = journal
         self.heldTombstones = heldTombstones
+        self.parkedChildIds = parkedChildIds
     }
 }
 
@@ -398,6 +407,22 @@ enum CreatorPublishPlanner {
             written[id] = StarsWrittenEntry(currentStars: child.currentStars,
                                             totalStarsEarned: child.totalStarsEarned,
                                             starsUpdatedAt: child.starsUpdatedAt ?? .distantPast)
+        }
+        return written
+    }
+
+    /// `extStarsWritten` 的第二個用途（設計 §5.5）：快照裡的小孩照 `starsWritten(of:)`，再帶上
+    /// **等家長決定刪除、被快照排除的小孩在 B 裡的值**——他被 park 那一輪 dataJSON 還有他，之後就
+    /// 只剩這一欄記得他的 canonical 星星；家長按［保留］那一輪 `ServerBaseline.merging(recorded:)`
+    /// 從這裡補回 B[child]。來源限定 `ServerBaseline`（型別層面只能從伺服器記錄建），本機值進不來。
+    /// 不在 B 裡的 parked 小孩（從沒進過 canonical）沒有東西可帶，照舊。
+    static func starsWritten(of snapshot: FamilySnapshotData,
+                             carrying parked: Set<UUID>,
+                             from baseline: ServerBaseline) -> [UUID: StarsWrittenEntry] {
+        var written = starsWritten(of: snapshot)
+        for id in parked where written[id] == nil {
+            guard let value = baseline.values[id] else { continue }
+            written[id] = StarsWrittenEntry(value)
         }
         return written
     }
@@ -565,7 +590,10 @@ enum CreatorPublishPlanner {
         if let held = content.heldTombstones { extras.heldTombstones = held }
         if let syncState = context.syncStateToWrite { extras.syncState = syncState }
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
-        extras.starsWritten = starsWritten(of: snapshot)
+        // parked 小孩的基準暫存跟著每一次寫入走（設計 §5.5）；B 已含上一輪留下的暫存，所以會一直帶到
+        // 家長決定為止：［保留］→ 他回到快照、由 `starsWritten(of:)` 那一半接手；［刪除］→ 不在
+        // `parkedChildIds`，這一次就不再帶。
+        extras.starsWritten = starsWritten(of: snapshot, carrying: content.parkedChildIds, from: state.baseline)
         extras.writer = context.writer
         extras.prune(now: context.now, retentionDays: budget.retentionDays)
         // `prune` 用的是刪除紀錄的預設保留期；容量階梯縮短時要再夾一次。
@@ -611,9 +639,13 @@ enum CreatorStateOnlyPublish {
     /// 要疊到 1.16 四個 key 上的 ext 欄位（`FamilyRecordExtras.encodedFields()` 的全集，
     /// 內容＝這一次伺服器記錄上的 ext ＋ 開關狀態 ＋ §4.7 的雜湊與星星 ＋ writer）。
     /// A／已決定／暫存器／刪除紀錄原樣寫回（§4.6 有還原時含還原後的值），事件一筆都不套用。
+    /// - Parameter parkedChildIds: 等家長決定刪除、被 `snapshot` 排除的小孩（`PendingChildDeletions`）。
+    ///   他們在 B 裡的星星群組照樣留在 `extStarsWritten`（設計 §5.5）——開關暫時關閉的那幾輪
+    ///   不能把暫存洗掉，否則重新打開後家長按［保留］就沒有基準。
     static func fields(state: CreatorServerState,
                        dataJSON: Data,
                        snapshot: FamilySnapshotData,
+                       parkedChildIds: Set<UUID> = [],
                        context: CreatorPublishContext) -> [String: FamilyFieldValue] {
         var extras = state.extras
         extras.epoch = state.epoch
@@ -621,7 +653,8 @@ enum CreatorStateOnlyPublish {
         // §7.3 最後一列：只要記錄上有 extEpoch，每次寫 dataJSON 都維護 extDataHash 與 extStarsWritten，
         // 暫時關閉的 1.17 才不會被下一輪誤判成「舊版覆寫了星星」（§4.7）。
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
-        extras.starsWritten = CreatorPublishPlanner.starsWritten(of: snapshot)
+        extras.starsWritten = CreatorPublishPlanner.starsWritten(of: snapshot, carrying: parkedChildIds,
+                                                                 from: state.baseline)
         extras.writer = context.writer
         return extras.encodedFields()
     }

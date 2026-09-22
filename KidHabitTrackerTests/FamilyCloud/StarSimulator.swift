@@ -228,6 +228,9 @@ private final class SimDevice {
     var appliedMirror = AppliedStarEventSet()
     var decidedMirror = DecidedStarEventSet()
     var registerMirror = DailyBonusRegister()
+    /// 鏡像裡的 `extStarsWritten`（設計 §5.5）：被刪／park 的小孩不在 dataJSON 裡之後，只剩它記得
+    /// 他的 canonical 星星；舊版重建把 ext 洗掉時從這裡還原。
+    var starsWrittenMirror: [UUID: StarsValue] = [:]
     /// 讀不到 AppConfig 的那幾步：保守起見整輪同步什麼都不做（事件留在 outbox）。
     var blockedUntilStep = -1
 
@@ -272,7 +275,15 @@ private final class SimAppleID {
 }
 
 private struct SimServer {
+    /// 每個小孩的 canonical 星星值。**不在 dataJSON 裡的小孩（`absentFromDataJSON`）也留著**——對應
+    /// 產品碼 `extStarsWritten` 的基準暫存（設計 §5.5）：被刪／park 的小孩從發布那一輪起不在 dataJSON，
+    /// 家長按［保留］（`actRestoreChild`）之後、下一次建立者發布之前，B 只能從這裡補回。
+    /// 舊版重建（ext 洗掉）會連這一份一起洗掉，靠鏡像還原。
     var stars: [UUID: StarsValue] = [:]
+    /// 最近一次寫出去的 dataJSON **沒有**哪些小孩：每一次寫 dataJSON（建立者發布、1.16 寫回、舊版重建）
+    /// 都重設成當時被刪／park 的集合。復原後、下一次發布之前小孩仍在這裡——這正是產品碼
+    /// 「B 沒有他、只剩 extStarsWritten 記得他」的那一輪。
+    var absentFromDataJSON: Set<UUID> = []
     var applied = AppliedStarEventSet()
     var decided = DecidedStarEventSet()
     var register = DailyBonusRegister()
@@ -456,8 +467,8 @@ final class StarSimulator {
     private var clampAdjust: [UUID: SimAdjust] = [:]
     private var legacyAdjust: [UUID: SimAdjust] = [:]
 
-    /// `serverBaseline()` 的快取（key ＝ 當下的伺服器星星值）。見那個函式的說明。
-    private var baselineCache: (stars: [UUID: StarsValue], base: ServerBaseline)?
+    /// `serverBaseline()` 的快取（key ＝ 當下的伺服器星星值 ＋ 不在 dataJSON 裡的小孩）。見那個函式的說明。
+    private var baselineCache: (stars: [UUID: StarsValue], absent: Set<UUID>, base: ServerBaseline)?
 
     /// 乾淨序列（§11.2 (e) 明講「沒有跨時區」）全家共用的時區；其他序列是 nil ＝ 每台各自隨機。
     private var sequenceTimeZone: TimeZone?
@@ -1213,6 +1224,9 @@ final class StarSimulator {
         server.changeTag += 1
         server.modified = now
         server.hasDataJSON = true
+        // 這一次寫出去的 dataJSON ＝ 當下沒被刪／park 的小孩；被刪的小孩不在快照裡、事件也 held，
+        // `result.values` 對他只是 B 原樣（暫存跟著寫入走）。
+        server.absentFromDataJSON = deletedChildIds
 
         for clamp in result.clamped {
             stats.clamps += 1
@@ -1228,6 +1242,7 @@ final class StarSimulator {
         device.appliedMirror = server.applied
         device.decidedMirror = server.decided
         device.registerMirror = server.register
+        device.starsWrittenMirror = server.stars
 
         log("   暫存器：\(registerDump())")
         if !result.appliedOrder.isEmpty || !result.needsConfirmation.isEmpty {
@@ -1308,7 +1323,9 @@ final class StarSimulator {
         )
         let expected = StarEventLedger.displayValues(input)
 
-        for child in childIds {
+        // 被刪／park 的小孩在每台裝置上都是隱藏的一列：`applyStarsToLocalStore`／`recalculateLocalStars`
+        // 都跳過他，本機值原樣留著，復原之後才重算。
+        for child in childIds where !deletedChildIds.contains(child) {
             let canonical = server.stars[child] ?? .zero
             let local = apple.localStars[child] ?? .zero
             let target = expected[child] ?? canonical
@@ -1399,7 +1416,7 @@ final class StarSimulator {
         let device = pool[rng.int(0 ... (pool.count - 1))]
         let apple = appleIDs[device.appleID]
         let before = server.stars
-        let resolution = SnapshotMergeService.merge(local: snapshot(from: apple.localStars),
+        let resolution = SnapshotMergeService.merge(local: localSnapshot(from: apple.localStars),
                                                     remote: snapshot(from: server.stars))
         applyLegacyWrite(merged: resolution.merged, before: before, apple: apple,
                          describe: "\(device.label)（1.16）寫回家庭記錄，星星群組走最後寫入者勝")
@@ -1426,12 +1443,16 @@ final class StarSimulator {
             creator.appliedMirror = server.applied
             creator.decidedMirror = server.decided
             creator.registerMirror = server.register
+            creator.starsWrittenMirror = server.stars
         }
 
         let apple = appleIDs[device.appleID]
         let before = server.stars
         var wiped = SimServer(modified: now)
-        wiped.stars = snapshotStars(snapshot(from: apple.localStars))
+        // 1.16 的本機匯出也排除 parked 小孩：重建後的 dataJSON 沒有他，ext 裡的基準暫存也一起沒了，
+        // 等下一次建立者同步用鏡像還原（`recoverExtrasIfNeeded`）。
+        wiped.stars = snapshotStars(localSnapshot(from: apple.localStars))
+        wiped.absentFromDataJSON = deletedChildIds
         wiped.changeTag = server.changeTag + 1
         wiped.generation = server.generation
         wiped.hasDataJSON = true
@@ -1439,7 +1460,7 @@ final class StarSimulator {
         server = wiped
         stats.extrasLosses += 1
         stats.legacyWrites += 1
-        for child in childIds {
+        for child in childIds where !deletedChildIds.contains(child) {
             let after = server.stars[child] ?? .zero
             let old = before[child] ?? .zero
             legacyAdjust[child, default: SimAdjust()].cur += after.currentStars - old.currentStars
@@ -1452,18 +1473,23 @@ final class StarSimulator {
     private func applyLegacyWrite(merged: FamilySnapshotData, before: [UUID: StarsValue],
                                   apple: SimAppleID, describe: String) {
         let values = snapshotStars(merged)
-        server.stars = values
+        // 1.16 只寫 dataJSON、不碰 ext：被刪／park 的小孩不在兩邊的快照裡，他在 ext 裡的基準暫存留著。
+        var next = values
+        for child in deletedChildIds { next[child] = before[child] }
+        server.stars = next
+        server.absentFromDataJSON = deletedChildIds
         server.changeTag += 1
         server.modified = now
         stats.legacyWrites += 1
-        for child in childIds {
+        for child in childIds where !deletedChildIds.contains(child) {
             let after = values[child] ?? .zero
             let old = before[child] ?? .zero
             legacyAdjust[child, default: SimAdjust()].cur += after.currentStars - old.currentStars
             legacyAdjust[child, default: SimAdjust()].tot += after.totalStarsEarned - old.totalStarsEarned
         }
-        // 1.16 自己也把合併結果寫回本機 store（`mergeRemote`），同一個 Apple ID 的裝置跟著鏡射。
-        apple.localStars = values
+        // 1.16 自己也把合併結果寫回本機 store（`mergeRemote`），同一個 Apple ID 的裝置跟著鏡射；
+        // parked 小孩隱藏的那一列不在合併結果裡，原樣留著。
+        for (child, value) in values { apple.localStars[child] = value }
         log(describe)
         checkRunningTotals(after: "第 \(step) 步 1.16 寫回")
     }
@@ -1484,6 +1510,11 @@ final class StarSimulator {
         // 同一天後續的 bonusset 會拿 0 當基準再加一次（重複加星），所以這裡一起還原。
         // 這是模擬器對規格的補充，要寫進 PR 說明。
         server.register = device.registerMirror
+        // 設計 §5.5：`extStarsWritten` 一起鏡、一起還原——只補重建後的 dataJSON 沒有的小孩
+        // （被刪／park 的），dataJSON 有的以 dataJSON 為準（`AppliedMirror.restored` 同一條規則）。
+        for (child, value) in device.starsWrittenMirror where server.stars[child] == nil {
+            server.stars[child] = value
+        }
         markInFlightEventsAsOldGeneration()
         log("\(device.label) 偵測到 \(reason == .extrasLostToLegacyRebuild ? "舊版重建" : "第一次啟用")，換 epoch \(epoch)，"
             + "用鏡像還原 A（\(server.applied.count) 筆）、已決定（\(server.decided.count) 筆）、暫存器 \(registerDump())")
@@ -1542,7 +1573,8 @@ final class StarSimulator {
                 truth[index].expectation = .childDeleted
             }
         }
-        log("刪掉小孩 \(short(child))：指到它的事件保留、不套用（I5）")
+        log("刪掉小孩 \(short(child))：從 canonical 快照消失、指到它的事件保留、不套用（I5）；"
+            + "星星群組 \(server.stars[child]?.currentStars ?? 0)/\(server.stars[child]?.totalStarsEarned ?? 0) 留在 extStarsWritten 當基準暫存")
     }
 
     private func actRestoreChild() {
@@ -1555,7 +1587,7 @@ final class StarSimulator {
             if let id = truth[index].eventId, !ids.contains(id) { ids.append(id) }
         }
         for id in ids { reclassify(eventId: id, to: .shouldApply, from: [.childDeleted]) }
-        log("復原小孩 \(short(child))：保留的事件照常套用（\(ids.count) 個事件 id）")
+        log("復原小孩 \(short(child))：回到 canonical 快照、B 從暫存補回，保留的事件照常套用（\(ids.count) 個事件 id）")
     }
 
     private func actParentDecision() {
@@ -1873,18 +1905,41 @@ final class StarSimulator {
     /// （PR4 驗收 S3：擋掉「拿合併後的本機快照當基準」＝保證重複加星），
     /// 所以模擬器也走一次真正的編碼→解碼，順便確認星星三欄在正式格式裡活得下來。
     /// 一輪同步會問兩次，所以照 `server.stars` 的內容快取，值沒變就不重解。
+    ///
+    /// 被刪／park 的小孩不在 dataJSON 裡（`snapshot(from:)` 排除他），他的基準走產品碼的第二條路：
+    /// `ServerBaseline.merging(recorded:)` 從 `extStarsWritten`（這裡＝`server.stars` 裡被刪小孩的那幾筆）
+    /// 補回。以前模擬器把所有小孩都寫進 canonical，伺服器從不丟掉被刪小孩的星星群組，2,000 序列對
+    /// 「復原後 B 沒有他」這條路是盲的（驗收複驗發現）。
     private func serverBaseline() -> ServerBaseline {
-        if let cache = baselineCache, cache.stars == server.stars { return cache.base }
+        if let cache = baselineCache, cache.stars == server.stars, cache.absent == server.absentFromDataJSON {
+            return cache.base
+        }
         var record = FamilyRecordDTO(recordName: "family-SIMCODE01")
         // 兩個 `!`：這是模擬器自己剛編出來的資料，編不出來或解不回來就是模擬器壞了，要當場炸。
         record.dataJSON = try! JSONEncoder.snapshotEncoder.encode(snapshot(from: server.stars))
-        let base = ServerBaseline(serverRecord: record)!
-        baselineCache = (server.stars, base)
+        var recorded: [UUID: StarsWrittenEntry] = [:]
+        for child in server.absentFromDataJSON {
+            if let value = server.stars[child] { recorded[child] = StarsWrittenEntry(value) }
+        }
+        let base = ServerBaseline(serverRecord: record)!.merging(recorded: recorded)
+        baselineCache = (server.stars, server.absentFromDataJSON, base)
         return base
     }
 
+    /// 伺服器上的 dataJSON（讀取端看到的）：**最近一次寫出去時被刪／park 的小孩不在裡面**
+    /// （和產品碼一樣——建立者的匯出排除 `PendingChildDeletions`，1.16 的匯出也排除 parked 小孩），
+    /// 復原後要等下一次發布才回來。
     private func snapshot(from stars: [UUID: StarsValue]) -> FamilySnapshotData {
-        let children = childIds.map { id -> FamilySnapshotData.ChildSnap in
+        snapshot(from: stars, excluding: server.absentFromDataJSON)
+    }
+
+    /// 某一台裝置**現在**匯出的本機快照：當下被刪／park 的小孩不在裡面（隱藏的一列不匯出）。
+    private func localSnapshot(from stars: [UUID: StarsValue]) -> FamilySnapshotData {
+        snapshot(from: stars, excluding: deletedChildIds)
+    }
+
+    private func snapshot(from stars: [UUID: StarsValue], excluding hidden: Set<UUID>) -> FamilySnapshotData {
+        let children = childIds.filter { !hidden.contains($0) }.map { id -> FamilySnapshotData.ChildSnap in
             let value = stars[id] ?? .zero
             return FamilySnapshotData.ChildSnap(
                 id: id, name: "小孩\(short(id))", avatarName: "bear",

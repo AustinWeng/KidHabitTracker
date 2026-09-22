@@ -27,17 +27,22 @@ struct AppliedMirror: Sendable, Equatable {
     var applied: AppliedStarEventSet
     var decided: DecidedStarEventSet
     var register: DailyBonusRegister
+    /// 這一次寫出去的 `extStarsWritten`（§4.7）。它同時是等家長決定刪除的小孩的**基準暫存**
+    /// （設計 §5.5）：舊版重建把 ext 洗掉時，parked 小孩的最後 canonical 值只剩這裡還有。
+    var starsWritten: [UUID: StarsWrittenEntry]
     var savedAt: Date
 
     init(epoch: String,
          applied: AppliedStarEventSet = AppliedStarEventSet(),
          decided: DecidedStarEventSet = DecidedStarEventSet(),
          register: DailyBonusRegister = DailyBonusRegister(),
+         starsWritten: [UUID: StarsWrittenEntry] = [:],
          savedAt: Date) {
         self.epoch = epoch
         self.applied = applied
         self.decided = decided
         self.register = register
+        self.starsWritten = starsWritten
         self.savedAt = savedAt
     }
 
@@ -50,12 +55,16 @@ struct AppliedMirror: Sendable, Equatable {
     ///   `StarSimulator.recoverExtrasIfNeeded` 就是這樣做的，PR 說明要列出這一條補充。
     ///   伺服器上有 epoch 而且和鏡像不同時（中間換過世代），**不還原暫存器**：
     ///   跨世代的全勤目標值沒有意義（設計 §5.1 的安全閥）。
+    /// - `starsWritten` 只補記錄上還沒有的小孩、**不看 epoch**：它是 canonical 的星星值，不是
+    ///   事件記帳，換世代不影響它的意義。dataJSON 還有的小孩在步驟 6 會被 `starsWritten(of:)`
+    ///   重算覆蓋；真正靠它的是 dataJSON 已經沒有的 parked 小孩（設計 §5.5）。
     func restored(into extras: FamilyRecordExtras, serverEpoch: String?) -> FamilyRecordExtras {
         var next = extras
         for (id, day) in applied.entries { next.applied.insert(id, firstSeenDay: day) }
         for (id, entry) in decided.entries where next.decided.decision(for: id) == nil {
             next.decided.record(id, entry.decision, day: entry.day)
         }
+        for (id, entry) in starsWritten where next.starsWritten[id] == nil { next.starsWritten[id] = entry }
         let serverHasOtherEpoch = (serverEpoch.map { !$0.isEmpty && $0 != epoch }) ?? false
         guard !serverHasOtherEpoch else { return next }
         for (child, days) in register.byChild {
@@ -218,6 +227,9 @@ struct CreatorSyncStore: Sendable {
         var applied: Data
         var decided: Data
         var register: DailyBonusRegister
+        /// 和線上的 `extStarsWritten` 同一種寫法（小孩 id 字串 → 位置陣列）。optional：
+        /// 沒有這個欄位的舊檔照樣解得開（＝空）。
+        var starsWritten: [String: StarsWrittenEntry]?
         var savedAt: Date
 
         init(_ mirror: AppliedMirror) {
@@ -225,6 +237,9 @@ struct CreatorSyncStore: Sendable {
             applied = mirror.applied.packed()
             decided = mirror.decided.packed()
             register = mirror.register
+            starsWritten = mirror.starsWritten.isEmpty
+                ? nil
+                : Dictionary(uniqueKeysWithValues: mirror.starsWritten.map { ($0.key.uuidString, $0.value) })
             savedAt = mirror.savedAt
         }
 
@@ -233,6 +248,9 @@ struct CreatorSyncStore: Sendable {
                           applied: AppliedStarEventSet.unpack(applied),
                           decided: DecidedStarEventSet.unpack(decided),
                           register: register,
+                          starsWritten: Dictionary(uniqueKeysWithValues: (starsWritten ?? [:]).compactMap {
+                              key, entry in UUID(uuidString: key).map { ($0, entry) }
+                          }),
                           savedAt: savedAt)
         }
     }
