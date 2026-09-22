@@ -237,7 +237,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | `extDeletionLogJSON` | Bytes | 最近 30 天由成員發起的刪除摘要：`[{kind, entityId, deletedAt, title, byMemberId, byLabel, publishedAt, vaultRef, decision}]`。只放摘要，不放被刪資料本身（§5.3） | 1.17 建立者 | 每筆約 220 B，上限 200 筆、44 KB |
 | `extHeldTombstonesJSON` | Bytes | 延遲發布中的小孩刪除（§5.4，Austin 已確認採用） | 1.17 建立者 | 通常是 0 到 2 筆 |
 | `extDataHash` | String | 1.17 寫入時算的 dataJSON SHA-256。讀取時若和實際 dataJSON 的雜湊不同，就知道上一次寫 dataJSON 的是舊版（§4.7） | 1.17 建立者（不論開關，只要記錄上有 extEpoch 就維護） | 64 B |
-| `extStarsWritten` | Bytes | 1.17 寫入時每個小孩的 `{childId: [currentStars, totalStarsEarned, starsUpdatedAt]}`，用來偵測舊版覆寫星星（§4.7）。**也含等家長決定刪除（parked）的小孩**：他不在 dataJSON 裡，這裡留著他最後的 canonical 星星群組當 §4.3 的基準（§4.7 最後一條；SYNC_PR6A_DESIGN.md §5.5） | 同上 | 每個小孩約 80 B |
+| `extStarsWritten` | Bytes | 1.17 寫入時每個小孩的 `{childId: [currentStars, totalStarsEarned, starsUpdatedAt]}`，用來偵測舊版覆寫星星（§4.7）。**也含等家長決定刪除（parked）的小孩**——不論是這台還是另一台建立者裝置 park 的：他不在 dataJSON 裡，這裡留著他最後的 canonical 星星群組當 §4.3 的基準（§4.7 最後一條；SYNC_PR6A_DESIGN.md §5.5） | 同上 | 每個小孩約 80 B |
 | `extWriter` | String | `"<appVersion>(<build>)|<deviceIdentifier>"`，除錯用 | 1.17 建立者 | 小於 100 B |
 
 **1 MB 上限估計。** CKRecord 單筆上限約 1 MB，不含 asset。
@@ -286,7 +286,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 |---|---|---|
 | `MemberSyncState.<code>` | UserDefaults | 最後看到的 epoch 與 generation、這台是否已完成 §6 檢視（權威值在成員記錄的 `activation`） |
 | `StarEventOutbox.<code>` | Application Support/SyncOutbox/<code>.json | 這台產生、還沒被套用或決定的星星事件（§4.1）。建立者與成員都有。寫入方式見 §4.2（同步寫入加 fsync） |
-| `AppliedMirror.<code>` | Application Support，只在建立者裝置 | 最近一次成功讀寫的 A 與 extDecidedStarEvents 的本機鏡像，ext 遺失時用來還原（§4.6） |
+| `AppliedMirror.<code>` | Application Support，只在建立者裝置 | 最近一次成功寫出去的 A、已決定集合、全勤暫存器與 starsWritten（含其中哪幾筆是續帶的）的本機鏡像：ext 遺失時用來還原（§4.6）；也用來判斷記錄上既有的基準暫存這台上一輪認不認得（§4.7 最後一條） |
 | `PendingPublishJournal.<code>` | Application Support，只在建立者裝置 | 已偵測、還沒成功寫進 extDeletionLogJSON 的刪除摘要與 vault 參照；寫入成功才清（§3.2 (h)） |
 | `DecidedDeletions.<code>` | Application Support，只在建立者裝置 | 已經處理過的 (id, kind, deletedAt)，包括已保留、已復原、已撤銷，不再重複提示（§5.3） |
 | `UnexplainedStars.<code>` | UserDefaults | 無法解釋的本機星星差異與第一次發現的時間（§4.8） |
@@ -626,7 +626,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 
 1. **有 dataJSON 但沒有 extEpoch。** 這是第一次啟用，或舊版新建了記錄。
    - 產生新的 extEpoch。
-   - 如果本機 AppliedMirror 存在，先把鏡像裡的 A 與 extDecidedStarEvents 聯集回來，再寫出。
+   - 如果本機 AppliedMirror 存在，先把鏡像裡的 A 與 extDecidedStarEvents 聯集回來（全勤暫存器只在伺服器上沒有 epoch 時還原；starsWritten 只補記錄上沒有的小孩、不看 epoch——parked 小孩的基準暫存才不會跟著 ext 一起消失，§4.7 最後一條），再寫出。
    - 如果這台曾經寫過 extEpoch，顯示「雲端的同步紀錄被舊版重建，成員需要重新允許；有 N 筆星星變動等你確認」。名單全部退回 pending。
 2. **成員記錄的 epoch 不等於 extEpoch。** 這位成員的內容照常合併，但星星事件只列出來，不自動套用。
    - 家長在確認卡上逐筆或整批選［套用］或［略過］，**預設［略過］**，卡片註明「這些變動可能已經套用過，套用可能造成重複」。
@@ -640,7 +640,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 - 偵測到之後逐一比對每個小孩：星星群組和 extStarsWritten 不同，就代表舊版改過星星，可能蓋掉了 1.17 剛套用的事件。確認卡內容：「建立家庭的 Apple ID 上有舊版裝置（裝置名稱：record.deviceName）改了『X』的星星：1.17 記錄的是 42，現在是 37。最近套用的變動有：…。［保留 37］［改成 42］［手動輸入］」。
 - ［改成 42］與［手動輸入］都產生一筆 `adj:<uuid>` 事件（差額＝目標值－目前 canonical 值），走一般套用流程，不直接改值，否則下一輪重算會蓋掉。
 - 建立者裝置的設定頁會列出「最近 30 天寫過這個家庭的舊版裝置」，並提示更新。
-- **extStarsWritten 的第二個用途：等家長決定刪除的小孩的基準暫存**（第 6a 個 PR 驗收複驗發現）。被成員的標記判死、park 進 PendingChildDeletions 的小孩不匯出，之後 dataJSON 就沒有他；家長按［保留］那一輪他回到快照，若 B 沒有他，§4.3 的 V 會從 0 起算，他原本的星星整組遺失。所以建立者每次寫入時，除了快照裡的小孩，也把 **parked 小孩在 B 裡的星星群組**留在 extStarsWritten；讀取時 B ＝ dataJSON 的值 ∪ extStarsWritten 裡 dataJSON 沒有的小孩（dataJSON 有的一律以 dataJSON 為準）。暫存放在記錄上而不是本機，因為建立者 Apple ID 的另一台裝置也可能 park 同一個小孩、也可能是按［保留］的那一台。［刪除］之後小孩不在 parked 集合，下一次寫入就不再帶。舊版重建把 ext 洗掉時由 AppliedMirror 一起還原（§4.6）。逐一比對時只看 dataJSON 有的小孩，暫存項目不會被誤判成「舊版改過」。PR6b 的 vault 復原（§5.3）用同一份基準。
+- **extStarsWritten 的第二個用途：等家長決定刪除的小孩的基準暫存**（第 6a 個 PR 驗收複驗發現）。被成員的標記判死、park 進 PendingChildDeletions 的小孩不匯出，之後 dataJSON 就沒有他；家長按［保留］那一輪他回到快照，若 B 沒有他，§4.3 的 V 會從 0 起算，他原本的星星整組遺失。所以建立者每次寫入時，除了快照裡的小孩，也把 **parked 小孩在 B 裡的星星群組**留在 extStarsWritten；讀取時 B ＝ dataJSON 的值 ∪ extStarsWritten 裡 dataJSON 沒有的小孩（dataJSON 有的一律以 dataJSON 為準）。暫存放在記錄上而不是本機，因為建立者 Apple ID 的另一台裝置也可能 park 同一個小孩、也可能是按［保留］的那一台。記錄上既有、這一輪不在快照也不在 parked 集合的暫存項目，看這台上一輪認不認得（AppliedMirror 裡自己寫出去、且不是續帶的小孩）：認得而現在沒有了＝這台按了［刪除］（或刪除已鏡射過來），這一次寫入就丟掉；不認得＝另一台建立者裝置 park 的小孩（這台本機從沒有他，沒有東西可 park），原樣續帶並在 AppliedMirror 記成續帶——否則另一台只要在小孩建立到被刪除的整段期間沒同步過，它的下一輪就會把暫存洗掉。舊版重建把 ext 洗掉時由 AppliedMirror 一起還原（§4.6）。逐一比對時只看 dataJSON 有的小孩，暫存項目不會被誤判成「舊版改過」。PR6b 的 vault 復原（§5.3）用同一份基準。
 
 ### 4.8 無法解釋的本機星星差異（同 Apple ID 的舊版裝置或未發布的兄弟裝置）
 

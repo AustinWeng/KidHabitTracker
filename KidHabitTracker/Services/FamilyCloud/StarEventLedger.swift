@@ -283,9 +283,14 @@ struct ServerBaseline: Sendable, Equatable {
     /// 他回到匯出快照、dataJSON 卻沒有他——沒有這一份，ledger 會拿 0 當 B[child]，held 住的事件
     /// 套上去就變成「0 ＋ δ」，他原本的星星整組遺失（F2，驗收複驗發現）。
     ///
-    /// **只補 dataJSON 沒有的小孩**，dataJSON 有的一律以 dataJSON 為準。來源仍然是伺服器記錄本身
-    /// （上一輪從 B 寫出去、由 `FamilyRecordExtras.decode(from:)` 解出來的值），所以這裡沒有開任何
-    /// 「從本機數值建構」的口子：本機 store 的值一樣進不來。
+    /// **只補 dataJSON 沒有的小孩**，dataJSON 有的一律以 dataJSON 為準。
+    ///
+    /// 這是「伺服器記錄、伺服器快照」之外的**第三條入口**，但仍然只吃伺服器記錄上的東西：產品碼唯一的
+    /// 呼叫點是 `CreatorServerState.init`，餵的是 `FamilyRecordExtras.decode(from:)` 從這一筆記錄的
+    /// `extStarsWritten` 解出來的值（上一輪從 B 寫出去的，`CreatorPublishPlanner.starsWritten(of:carrying:…)`
+    /// 的來源參數就是 `ServerBaseline`）。參數型別是 `StarsWrittenEntry`——本機 store 的 `StarsValue`
+    /// 要進來得先手動包一層，而那樣的呼叫點在建立者路線一個都沒有；「不從本機數值建構」靠這條
+    /// 呼叫點約束守住，不是靠型別完全擋死。
     func merging(recorded: [UUID: StarsWrittenEntry]) -> ServerBaseline {
         guard !recorded.isEmpty else { return self }
         var copy = values

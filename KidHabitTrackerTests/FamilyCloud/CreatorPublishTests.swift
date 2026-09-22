@@ -18,6 +18,8 @@ import XCTest
 /// | 比這台新的記錄整輪不發布（版本探測在解碼之前，照 1.16） | `testRecordFromANewerAppStopsTheRoundBeforeBuildAndSave`、`testConflictRetryOntoANewerAppRecordStopsToo` |
 /// | §4.8 的比對對象是「B ＋ 自己的事件」，不是含成員 δ 的 V | `testMemberStarsReachTheCreatorsStoreWhenTheParentAlsoAwardedThisRound`、`testLocalExtraNotExplainedByOwnEventsIsStillFlaggedEvenWithMemberEvents` |
 /// | 換世代與寫新 generation 綁死 | `testRotationAlwaysLandsTheNewGenerationInTheSameWrite` |
+/// | parked 小孩的基準暫存：這台 park 的帶 B 值、別台 park 的（這台不認得）續帶、這台認得卻沒了的丟（設計 §5.5） | `testParkedChildKeepsHisBaselineInExtStarsWrittenAndItSeedsTheNextRoundsB`、`testStashOfAChildThisDeviceNeverKnewIsCarriedForwardAndTheMirrorRemembersThat`、`testStashOfAChildThisDeviceRecognizedLastRoundIsDroppedOnceHeIsGone` |
+/// | §4.7 逐一比對只看 dataJSON 有的小孩，暫存項目不算「舊版改過」 | `testLegacyWriteBackDoesNotReportAParkedStashAsAnOverwrite` |
 @MainActor
 final class CreatorPublishTests: XCTestCase {
 
@@ -923,6 +925,85 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertEqual(outcome.extras.starsWritten[childA]?.currentStars, 5)
     }
 
+    /// 續帶（設計 §5.5；複驗 F2 的邊角）：記錄上既有 childB 的基準暫存（另一台建立者裝置 park 的），
+    /// 這台從來沒有他——不在快照、不 parked、沒有鏡像可認 → 原樣續帶：值取 B（記錄上的），不進 dataJSON，
+    /// `carriedForward` 記下他。步驟 7 把這個集合寫進鏡像；下一輪拿著這份鏡像**照樣續帶**——他在鏡像的
+    /// `starsWritten` 裡，但被 `carriedForward` 排除，不會被當成「這台上一輪認得、現在沒有了＝刪掉了」。
+    func testStashOfAChildThisDeviceNeverKnewIsCarriedForwardAndTheMirrorRemembersThat() async throws {
+        let stash = StarsWrittenEntry(currentStars: 20, totalStarsEarned: 30, starsUpdatedAt: at(-200))
+        let gateway = await seeded(serverStars: [childA: 5], extraFields: [
+            FamilyRecordExtras.Key.starsWritten: starsWrittenField([childA: entry(5, clock: at(-600)), childB: stash])
+        ])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        XCTAssertNil(ServerBaseline(serverRecord: record)?.values[childB], "dataJSON 沒有 childB")
+
+        // 第一輪：沒有鏡像（這台從沒發布過）。
+        let first = try await publish(gateway, record: record, content: content(localStars: [childA: 5]))
+        XCTAssertEqual(first.baselineValues[childB], stash.starsValue, "B 從 extStarsWritten 補回")
+        XCTAssertEqual(first.extras.starsWritten[childB], stash, "不認得 → 續帶")
+        XCTAssertEqual(first.plan.carriedForward, [childB])
+        XCTAssertEqual(first.extras.starsWritten[childA]?.currentStars, 5)
+        let saved = try await savedSnapshot(gateway)
+        XCTAssertNil(saved.children.first { $0.id == childB }, "續帶不進 dataJSON")
+
+        // 步驟 7：鏡像記下「這一筆是續帶的」。
+        let world = try makeWorld()
+        _ = CreatorPublishCommit.commit(first, children: world.profiles, context: world.context,
+                                        store: store, outbox: outbox, defaults: defaults)
+        let mirror = try XCTUnwrap(store.loadMirror(code: code))
+        XCTAssertEqual(mirror.starsWritten[childB], stash)
+        XCTAssertEqual(mirror.carriedForward, [childB])
+        XCTAssertEqual(mirror.recognizedChildIds, [childA], "認得的只有快照裡的 childA")
+
+        // 第二輪：拿著自己的鏡像，childB 仍然不算這台認得的 → 還是續帶。
+        let fresher = try await gateway.fetchFamilyRecord(name: familyName)
+        let second = try await CreatorPublisher(gateway: gateway)
+            .publish(serverRecord: fresher, context: context(mirror: mirror)) { _ in
+                self.content(localStars: [self.childA: 5])
+            }
+        XCTAssertEqual(second.extras.starsWritten[childB], stash, "第二輪照樣續帶")
+        XCTAssertEqual(second.plan.carriedForward, [childB])
+        XCTAssertEqual(second.baselineValues[childB], stash.starsValue)
+    }
+
+    /// 反向確認：鏡像說這台上一輪**認得** childB（在快照裡或這台 park 的），這一輪他既不在快照也沒
+    /// parked ＝ 這台按了［刪除］（或刪除已鏡射過來）→ 暫存丟掉、不續帶；B 這一輪仍然有他（丟的是
+    /// 寫出去的那一份，不是讀進來的）。同一份鏡像、但他還 parked → 照 parked 那一半帶。
+    func testStashOfAChildThisDeviceRecognizedLastRoundIsDroppedOnceHeIsGone() async throws {
+        let stash = StarsWrittenEntry(currentStars: 20, totalStarsEarned: 30, starsUpdatedAt: at(-200))
+        let gateway = await seeded(serverStars: [childA: 5], extraFields: [
+            FamilyRecordExtras.Key.starsWritten: starsWrittenField([childA: entry(5, clock: at(-600)), childB: stash])
+        ])
+        let recognizing = AppliedMirror(epoch: epoch,
+                                        starsWritten: [childA: entry(5, clock: at(-600)), childB: stash],
+                                        savedAt: at(-10))
+        XCTAssertEqual(recognizing.recognizedChildIds, [childA, childB])
+
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let gone = try await CreatorPublisher(gateway: gateway)
+            .publish(serverRecord: record, context: context(mirror: recognizing)) { _ in
+                self.content(localStars: [self.childA: 5])            // childB 不在快照、不 parked
+            }
+        XCTAssertEqual(gone.baselineValues[childB], stash.starsValue, "讀進來的 B 這一輪還有他")
+        XCTAssertNil(gone.extras.starsWritten[childB], "認得、現在沒有了 → 丟")
+        XCTAssertTrue(gone.plan.carriedForward.isEmpty)
+        XCTAssertEqual(gone.extras.starsWritten[childA]?.currentStars, 5)
+
+        // 同一份鏡像、childB 還 parked：parked 那一半帶，不算續帶。
+        let again = await seeded(serverStars: [childA: 5], extraFields: [
+            FamilyRecordExtras.Key.starsWritten: starsWrittenField([childA: entry(5, clock: at(-600)), childB: stash])
+        ])
+        let parkedRecord = try await again.fetchFamilyRecord(name: familyName)
+        let kept = try await CreatorPublisher(gateway: again)
+            .publish(serverRecord: parkedRecord, context: context(mirror: recognizing)) { _ in
+                var content = self.content(localStars: [self.childA: 5])
+                content.parkedChildIds = [self.childB]
+                return content
+            }
+        XCTAssertEqual(kept.extras.starsWritten[childB], stash, "parked → 帶")
+        XCTAssertTrue(kept.plan.carriedForward.isEmpty, "parked 帶的不算續帶")
+    }
+
     /// 名單在 §4.6 之後全部退回 pending（成員要重新被核准）。
     func testExtrasRebuildResetsEveryMemberToPending() async throws {
         let roster = FamilyRosterPayload(members: [rosterMember(member, status: MemberRosterStatus.active)])
@@ -974,6 +1055,37 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertEqual(mirror.restored(into: existing, serverEpoch: nil).starsWritten[childB]?.currentStars, 1)
     }
 
+    /// 鏡像檔的兩個新欄位都是 optional：`starsWritten`（8810ce3）與 `carriedForward`（續帶）。
+    /// 先確認新格式存讀互為反函式，再把兩個欄位從檔案裡拿掉模擬舊版寫的檔——照樣解得開，兩者為空、
+    /// `recognizedChildIds` 為空（舊檔沒有續帶的概念，什麼都不算認得＝什麼都不會被丟）。
+    func testMirrorFileWithoutStarsWrittenOrCarriedForwardStillLoads() throws {
+        let id = UUID()
+        var applied = AppliedStarEventSet()
+        applied.insert(id, firstSeenDay: 1)
+        let mirror = AppliedMirror(epoch: epoch, applied: applied,
+                                   starsWritten: [childA: entry(7, clock: at(-600)), childB: entry(9, clock: at(-300))],
+                                   carriedForward: [childB], savedAt: t0)
+        XCTAssertTrue(store.saveMirror(mirror, code: code))
+        XCTAssertEqual(store.loadMirror(code: code), mirror, "新格式：存讀互為反函式（含 carriedForward）")
+        XCTAssertEqual(store.loadMirror(code: code)?.recognizedChildIds, [childA])
+
+        // 舊版寫的檔：mirror 物件裡沒有這兩個 key。
+        let url = store.fileURL(code: code)
+        var file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var stored = try XCTUnwrap(file["mirror"] as? [String: Any])
+        XCTAssertNotNil(stored.removeValue(forKey: "starsWritten"))
+        XCTAssertNotNil(stored.removeValue(forKey: "carriedForward"))
+        file["mirror"] = stored
+        try JSONSerialization.data(withJSONObject: file).write(to: url)
+
+        let legacy = try XCTUnwrap(store.loadMirror(code: code), "舊格式照樣解得開")
+        XCTAssertEqual(legacy.epoch, epoch)
+        XCTAssertTrue(legacy.applied.contains(id), "A 還在")
+        XCTAssertTrue(legacy.starsWritten.isEmpty)
+        XCTAssertTrue(legacy.carriedForward.isEmpty)
+        XCTAssertTrue(legacy.recognizedChildIds.isEmpty)
+    }
+
     // MARK: - §4.7：偵測舊版寫入者覆寫星星
 
     /// 1.16 寫回 dataJSON（只有四個 key，ext 留著）→ `SHA256(dataJSON) != extDataHash`，
@@ -1004,6 +1116,40 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertEqual(overwrite.children.first?.recorded.currentStars, 42, "1.17 上次寫出去的")
         XCTAssertEqual(overwrite.children.first?.current.currentStars, 37, "舊版現在寫的")
         XCTAssertEqual(seen?.epoch, epoch, "ext 還在，不換 epoch")
+    }
+
+    /// §4.7 與 §5.5 共用 `extStarsWritten` 之後唯一的護欄：1.16 寫回時 ext 帶著 parked childB 的基準暫存
+    /// （dataJSON 沒有他）→ 逐一比對只看 dataJSON 有的小孩，`children` 只有真的被改的 childA、
+    /// **不含 childB**（他不是「星星被改」，是等家長決定刪除）；暫存照樣補進 B、照樣續留在這一輪的寫入。
+    func testLegacyWriteBackDoesNotReportAParkedStashAsAnOverwrite() async throws {
+        let stash = StarsWrittenEntry(currentStars: 20, totalStarsEarned: 30, starsUpdatedAt: at(-200))
+        let gateway = await seeded(serverStars: [childA: 42], extraFields: [
+            FamilyRecordExtras.Key.starsWritten: starsWrittenField([childA: entry(42, clock: at(-600)), childB: stash])
+        ])
+        let legacyData = try JSONEncoder.snapshotEncoder.encode(snapshot(stars: [childA: 37], clock: at(-30)))
+        try await gateway.saveOverwritingFamilyRecord(name: familyName, fields: [
+            "familyCode": .string(code), "dataJSON": .data(legacyData),
+            "updatedAt": .date(at(-20)), "deviceName": .string("_legacy_iphone")
+        ])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+
+        var seen: CreatorServerState?
+        let outcome = try await CreatorPublisher(gateway: gateway)
+            .publish(serverRecord: record, context: context()) { state in
+                seen = state
+                var content = self.content(localStars: [self.childA: 37])
+                content.parkedChildIds = [self.childB]
+                return content
+            }
+
+        let state = try XCTUnwrap(seen)
+        let overwrite = try XCTUnwrap(state.legacyOverwrite, "雜湊對不起來 → 是舊版寫的")
+        XCTAssertEqual(overwrite.children.map(\.childId), [childA], "只有 dataJSON 有、值又不同的小孩")
+        XCTAssertEqual(overwrite.children.first?.recorded.currentStars, 42)
+        XCTAssertEqual(overwrite.children.first?.current.currentStars, 37)
+        XCTAssertEqual(state.baseline.values[childB], stash.starsValue, "暫存照樣補進 B")
+        XCTAssertEqual(outcome.extras.starsWritten[childB], stash, "parked → 這一輪照樣帶")
+        XCTAssertEqual(outcome.extras.starsWritten[childA]?.currentStars, 37, "dataJSON 有的照快照重算")
     }
 
     /// 上一次寫 dataJSON 的就是 1.17（雜湊對得起來）→ 不誤報。
@@ -1126,6 +1272,18 @@ final class CreatorPublishTests: XCTestCase {
                          content: CreatorRoundContent) async throws -> CreatorPublishOutcome {
         try await CreatorPublisher(gateway: gateway)
             .publish(serverRecord: record, context: context()) { _ in content }
+    }
+
+    private func entry(_ stars: Int, clock: Date) -> StarsWrittenEntry {
+        StarsWrittenEntry(currentStars: stars, totalStarsEarned: stars, starsUpdatedAt: clock)
+    }
+
+    /// 記錄上的 `extStarsWritten` 欄位，照產品碼的編碼器編（`seeded` 的 `extraFields` 用：可以塞
+    /// dataJSON 沒有的小孩，模擬別台留下的基準暫存）。
+    private func starsWrittenField(_ entries: [UUID: StarsWrittenEntry]) -> FamilyFieldValue {
+        var extras = FamilyRecordExtras()
+        extras.starsWritten = entries
+        return extras.encodedFields()[FamilyRecordExtras.Key.starsWritten] ?? .data(Data())
     }
 
     private func award(_ src: String, child: UUID, delta: Int, ep: String? = nil) -> StarEvent {

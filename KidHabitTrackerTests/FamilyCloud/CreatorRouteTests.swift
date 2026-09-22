@@ -21,6 +21,7 @@ import XCTest
 /// | 等家長決定刪除的小孩不算「已知」：事件留成 held、不進 A，［保留］後才套用（§4.5、I5） | `testEventsForAChildParkedByAMemberTombstoneAreHeldUntilTheParentKeepsHim` |
 /// | ［保留］那一輪 B[X] 從 `extStarsWritten` 的基準暫存補回，不是 0（設計 §5.5；F2 第二層） | 同上（初值 20／30 → 25／35）、`testCreatorsOwnHeldEventIsAppliedTogetherWithTheMembersAfterKeep` |
 /// | ［刪除］之後暫存停掉、held 事件保留到 90 天過期；過期在回合開頭做（§4.4 I5、§4.5） | `testConfirmingTheDeletionDropsTheParkedBaselineButKeepsHeldEventsForExpiry`、`testOutboxEventsOlderThan90DaysExpireAtTheStartOfTheRound` |
+/// | 另一台建立者裝置（本機從沒有 X）續帶暫存、不進 dataJSON；按［刪除］的那台照樣丟（設計 §5.5 的續帶） | `testAnotherCreatorDeviceThatNeverHadTheChildCarriesHisStashForward`、`testTheDeletingDeviceDropsAStashAnotherDeviceCarriedForward` |
 @MainActor
 final class CreatorRouteTests: XCTestCase {
 
@@ -533,6 +534,95 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
     }
 
+    /// 複驗 F2 的邊角（設計 §5.5 的續帶）：建立者 Apple ID 的另一台 1.17（B 台）在 X 建立到被成員刪除的
+    /// 整段期間都沒同步過，本機從來沒有 X。A 台 park X 並發布之後（dataJSON 沒有 X、extStarsWritten 有
+    /// X＝20），B 台的下一輪：merge 沒有 X 可 park、`parkedChildIds` 是空的——修法前 extStarsWritten 就
+    /// 不再帶 X，家長之後在 A 台按［保留］→ B[X]＝nil → V＝0＋5、本機 20 被判成無法解釋。現在 B 台認出
+    /// 「記錄上有、我不認得」的暫存原樣續帶（不進 dataJSON、e1 照樣 held）、鏡像記下它是續帶的，所以 B 台
+    /// 再跑一輪也不會把它當成「上一輪有、現在沒有＝我刪掉的」；A 台按［保留］得 25／35、unexplained＝0。
+    func testAnotherCreatorDeviceThatNeverHadTheChildCarriesHisStashForward() async throws {
+        let devices = try await parkOnDeviceAThenCarryOnDeviceB()
+        let kid = devices.kid
+
+        // B 台那一輪的結果：續帶、不進 dataJSON、e1 held、鏡像記下續帶。
+        XCTAssertTrue(PendingChildDeletions.ids().isEmpty, "B 台沒有 X，merge 沒有東西可 park")
+        XCTAssertFalse((devices.worldB.family.profiles ?? []).contains { $0.id == kid.id }, "B 台本機仍然沒有 X")
+        let carriedByB = try await serverStarsWritten(devices.gateway)
+        XCTAssertEqual(carriedByB[kid.id]?.currentStars, 20, "B 台不認得 X → 暫存原樣續帶")
+        XCTAssertEqual(carriedByB[kid.id]?.totalStarsEarned, 30)
+        let publishedByB = try await serverSnapshot(devices.gateway)
+        XCTAssertFalse(publishedByB.children.contains { $0.id == kid.id }, "續帶不進 dataJSON")
+        let appliedAfterB = try await serverApplied(devices.gateway)
+        XCTAssertFalse(appliedAfterB.contains(devices.event.id), "e1 在 B 台照樣 held、不進 A")
+        XCTAssertEqual(devices.serviceB.creatorRoundDiagnostic?.contains("held=1"), true,
+                       devices.serviceB.creatorRoundDiagnostic ?? "nil")
+        let mirrorB = try XCTUnwrap(devices.storeB.loadMirror(code: code))
+        XCTAssertEqual(mirrorB.carriedForward, [kid.id], "B 台的鏡像記下：這一筆是續帶的、不是我認得的")
+        XCTAssertFalse(mirrorB.recognizedChildIds.contains(kid.id))
+
+        // B 台再跑一輪：拿著自己的鏡像仍然不算認得 → 還是續帶。
+        let uploadedB2 = await devices.serviceB.syncAndWait(family: devices.worldB.family,
+                                                            profiles: devices.worldB.profiles,
+                                                            context: devices.worldB.context)
+        XCTAssertTrue(uploadedB2)
+        let carriedAgain = try await serverStarsWritten(devices.gateway)
+        XCTAssertEqual(carriedAgain[kid.id]?.currentStars, 20, "第二輪照樣續帶")
+
+        // 回到 A 台：家長按［保留］→ B[X] 從 B 台續帶的暫存補回 20，e1 套用 → 25／35。
+        PendingChildDeletions.replace(with: devices.parkedOnA)
+        try PendingChildDeletionDecision.keep(kid, family: devices.world.family, context: devices.world.context)
+        let uploadedA2 = await devices.serviceA.syncAndWait(family: devices.world.family,
+                                                            profiles: devices.world.profiles,
+                                                            context: devices.world.context)
+        XCTAssertTrue(uploadedA2)
+        XCTAssertEqual(kid.currentStars, 25, "B[X] ＝ 續帶的 20，e1 套用 → 25（修法前 B 台洗掉暫存 → 0 ＋ 5）")
+        XCTAssertEqual(kid.totalStarsEarned, 35)
+        let appliedAfterKeep = try await serverApplied(devices.gateway)
+        XCTAssertTrue(appliedAfterKeep.contains(devices.event.id))
+        let publishedAfterKeep = try await serverSnapshot(devices.gateway)
+        XCTAssertEqual(publishedAfterKeep.children.first { $0.id == kid.id }?.currentStars, 25)
+        XCTAssertEqual(publishedAfterKeep.children.first { $0.id == kid.id }?.totalStarsEarned, 35)
+        XCTAssertEqual(devices.serviceA.creatorRoundDiagnostic?.contains("unexplained=0"), true,
+                       devices.serviceA.creatorRoundDiagnostic ?? "nil")
+        XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty, "20 對得上基準，不是無法解釋的差異")
+    }
+
+    /// 反向確認（跨裝置）：B 台續帶過的暫存，A 台按［刪除］之後照樣被丟——A 台的鏡像記得自己 park 過 X
+    /// （認得），現在他既不在 store 也沒 parked ＝ 家長決定刪除；B 台之後再跑一輪，記錄上已經沒有東西可
+    /// 續帶，鏡像的續帶集合也跟著清空。
+    func testTheDeletingDeviceDropsAStashAnotherDeviceCarriedForward() async throws {
+        let devices = try await parkOnDeviceAThenCarryOnDeviceB()
+        let kid = devices.kid
+        let kidId = kid.id
+        let carriedByB = try await serverStarsWritten(devices.gateway)
+        XCTAssertEqual(carriedByB[kidId]?.currentStars, 20, "前置：B 台續帶了")
+
+        // 回到 A 台：家長按［刪除］（走產品碼那一條）。
+        PendingChildDeletions.replace(with: devices.parkedOnA)
+        XCTAssertEqual(store.loadMirror(code: code)?.recognizedChildIds.contains(kidId), true, "A 台的鏡像認得 X（自己 park 的）")
+        try PendingChildDeletionDecision.confirmDelete(kid, family: devices.world.family, context: devices.world.context)
+        XCTAssertFalse(PendingChildDeletions.ids().contains(kidId))
+        let uploadedA2 = await devices.serviceA.syncAndWait(family: devices.world.family,
+                                                            profiles: devices.world.profiles,
+                                                            context: devices.world.context)
+        XCTAssertTrue(uploadedA2)
+        let afterDelete = try await serverStarsWritten(devices.gateway)
+        XCTAssertNil(afterDelete[kidId], "A 台認得 X、現在沒有了 → 丟，即使 B 台剛續帶過")
+        XCTAssertEqual(store.loadMirror(code: code)?.starsWritten[kidId], nil)
+        let appliedAfterDelete = try await serverApplied(devices.gateway)
+        XCTAssertFalse(appliedAfterDelete.contains(devices.event.id), "e1 仍然 held（I5）")
+
+        // B 台再跑一輪：記錄上沒有 X 的暫存，沒有東西可續帶；鏡像的續帶集合清空。
+        PendingChildDeletions.replace(with: [])
+        let uploadedB2 = await devices.serviceB.syncAndWait(family: devices.worldB.family,
+                                                            profiles: devices.worldB.profiles,
+                                                            context: devices.worldB.context)
+        XCTAssertTrue(uploadedB2)
+        let afterB2 = try await serverStarsWritten(devices.gateway)
+        XCTAssertNil(afterB2[kidId])
+        XCTAssertEqual(devices.storeB.loadMirror(code: code)?.carriedForward, [])
+    }
+
     /// §4.4 I5／§4.5：outbox 裡超過 90 天的事件在**回合開頭**移進 `expired`（`StarEventOutbox.expire`）。
     /// 建立者自己的事件 `serverSeenAt` 一律是 now，ledger 永遠不會判它過期——沒有這一步，指到已刪小孩的
     /// held 事件會永遠每輪當候選，指到還在的小孩的 91 天舊事件則會被套進 V（本機沒有它，又變成 §4.8 差異）。
@@ -1007,6 +1097,67 @@ final class CreatorRouteTests: XCTestCase {
 
     private func makeService(_ gateway: FakeFamilyCloudGateway) -> CloudKitSyncService {
         CloudKitSyncService(gateway: gateway, outbox: outbox, creatorStore: store)
+    }
+
+    /// 兩台建立者裝置（同一個 Apple ID）：A 台＝這個測試類別預設的 `outbox`／`store`；B 台有自己的
+    /// outbox 與鏡像目錄、本機從來沒有 X。
+    private struct TwoCreatorDevices {
+        let world: World
+        let kid: UserProfile
+        let event: StarEvent
+        let gateway: FakeFamilyCloudGateway
+        let serviceA: CloudKitSyncService
+        let worldB: World
+        let serviceB: CloudKitSyncService
+        let storeB: CreatorSyncStore
+        /// A 台 park 那一輪之後的 `PendingChildDeletions`（回到 A 台之前要先放回去）。
+        let parkedOnA: Set<UUID>
+    }
+
+    /// 共同前置：A 台 park X（20／30）並發布（暫存 20／30 在 extStarsWritten），然後 B 台跑一輪。
+    /// 測試程序裡 `PendingChildDeletions` 是共用的 UserDefaults，B 台那一輪之前先清空模擬「B 台沒有
+    /// park 任何人」；回傳時仍是 B 台的狀態（空）。
+    private func parkOnDeviceAThenCarryOnDeviceB() async throws -> TwoCreatorDevices {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.updatedAt = canonicalClock
+        kid.currentStars = 20
+        kid.totalStarsEarned = 30
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)])
+        let memberSnapshot = try memberWorldSnapshot(cloning: world) { family2, clone in
+            family2.appendTombstone(id: clone.id, kind: .profile)
+            clone.modelContext?.delete(clone)
+            return []
+        }
+        let event = memberEvent(child: kid.id, delta: 5)
+        await gateway.setMemberRecord(memberRecord(snapshot: memberSnapshot, events: [event], tag: "tag-1"))
+        let serviceA = makeService(gateway)
+
+        // A 台：park X，暫存 20／30。
+        let uploadedA1 = await serviceA.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(uploadedA1)
+        XCTAssertTrue(PendingChildDeletions.ids().contains(kid.id), "前置：A 台 park 了 X")
+        let carriedByA = try await serverStarsWritten(gateway)
+        XCTAssertEqual(carriedByA[kid.id]?.currentStars, 20, "前置：A 台留下暫存")
+        let parkedOnA = PendingChildDeletions.ids()
+
+        // B 台：自己的目錄（outbox、鏡像）、本機沒有 X、沒有 park 任何人。
+        PendingChildDeletions.replace(with: [])
+        let worldB = try makeWorld(withChild: false)
+        let directoryB = directory.appendingPathComponent("deviceB", isDirectory: true)
+        try FileManager.default.createDirectory(at: directoryB, withIntermediateDirectories: true)
+        let storeB = CreatorSyncStore(directory: directoryB)
+        let serviceB = CloudKitSyncService(gateway: gateway, outbox: StarEventOutbox(directory: directoryB),
+                                           creatorStore: storeB)
+        let uploadedB1 = await serviceB.syncAndWait(family: worldB.family, profiles: worldB.profiles, context: worldB.context)
+        XCTAssertTrue(uploadedB1)
+        return TwoCreatorDevices(world: world, kid: kid, event: event, gateway: gateway, serviceA: serviceA,
+                                 worldB: worldB, serviceB: serviceB, storeB: storeB, parkedOnA: parkedOnA)
     }
 
     private func snapshotFields(of world: World) throws -> [String: FamilyFieldValue] {

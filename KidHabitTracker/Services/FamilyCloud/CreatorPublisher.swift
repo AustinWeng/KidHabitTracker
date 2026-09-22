@@ -197,11 +197,13 @@ enum CreatorPublishCommit {
 
         // 3. 鏡像＝剛剛真的寫出去的那一版（§4.6 還原的唯一來源；`starsWritten` 一起鏡，
         //    parked 小孩的基準暫存才不會在舊版重建時跟著 ext 一起消失，設計 §5.5）。
+        //    `carriedForward`＝其中續帶、這台不認得的小孩：下一輪算「這台認得誰」時要排除。
         report.mirrorSaved = store.saveMirror(AppliedMirror(epoch: outcome.epoch,
                                                             applied: extras.applied,
                                                             decided: extras.decided,
                                                             register: extras.dailyBonus,
                                                             starsWritten: extras.starsWritten,
+                                                            carriedForward: outcome.plan.carriedForward,
                                                             savedAt: outcome.now),
                                               code: outcome.code)
 

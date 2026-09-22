@@ -30,6 +30,11 @@ struct AppliedMirror: Sendable, Equatable {
     /// 這一次寫出去的 `extStarsWritten`（§4.7）。它同時是等家長決定刪除的小孩的**基準暫存**
     /// （設計 §5.5）：舊版重建把 ext 洗掉時，parked 小孩的最後 canonical 值只剩這裡還有。
     var starsWritten: [UUID: StarsWrittenEntry]
+    /// `starsWritten` 裡**續帶**的小孩：記錄上既有、但這台既不認得（不在 store）也沒 park 的
+    /// ——另一台建立者裝置 park 的小孩（設計 §5.5 的續帶）。分開記的理由：下一輪判斷「這台上一輪
+    /// 認得誰」（`recognizedChildIds`）要把他們排除，否則續帶一輪之後就會被當成「這台認得、現在
+    /// 卻沒有了＝這台按了［刪除］」而把暫存丟掉。
+    var carriedForward: Set<UUID>
     var savedAt: Date
 
     init(epoch: String,
@@ -37,14 +42,21 @@ struct AppliedMirror: Sendable, Equatable {
          decided: DecidedStarEventSet = DecidedStarEventSet(),
          register: DailyBonusRegister = DailyBonusRegister(),
          starsWritten: [UUID: StarsWrittenEntry] = [:],
+         carriedForward: Set<UUID> = [],
          savedAt: Date) {
         self.epoch = epoch
         self.applied = applied
         self.decided = decided
         self.register = register
         self.starsWritten = starsWritten
+        self.carriedForward = carriedForward
         self.savedAt = savedAt
     }
+
+    /// 這台上一次寫出去時**認得**的小孩：在快照裡的、或這台自己 park 的——不含續帶的。
+    /// 步驟 6 用它決定記錄上既有、這一輪卻不在快照也沒 park 的暫存項目該丟還是續帶（設計 §5.5）：
+    /// 認得 → 這台按了［刪除］（或刪除已鏡射過來）→ 丟；不認得 → 另一台 park 的 → 續帶。
+    var recognizedChildIds: Set<UUID> { Set(starsWritten.keys).subtracting(carriedForward) }
 
     /// §4.6 第 1 條的還原：把鏡像聯集回這一輪要寫出去的 ext。
     ///
@@ -230,6 +242,8 @@ struct CreatorSyncStore: Sendable {
         /// 和線上的 `extStarsWritten` 同一種寫法（小孩 id 字串 → 位置陣列）。optional：
         /// 沒有這個欄位的舊檔照樣解得開（＝空）。
         var starsWritten: [String: StarsWrittenEntry]?
+        /// `starsWritten` 裡續帶的小孩 id。optional，同上：舊檔沒有＝空（＝全部當成這台認得的）。
+        var carriedForward: [String]?
         var savedAt: Date
 
         init(_ mirror: AppliedMirror) {
@@ -240,6 +254,9 @@ struct CreatorSyncStore: Sendable {
             starsWritten = mirror.starsWritten.isEmpty
                 ? nil
                 : Dictionary(uniqueKeysWithValues: mirror.starsWritten.map { ($0.key.uuidString, $0.value) })
+            carriedForward = mirror.carriedForward.isEmpty
+                ? nil
+                : mirror.carriedForward.map(\.uuidString).sorted()
             savedAt = mirror.savedAt
         }
 
@@ -251,6 +268,7 @@ struct CreatorSyncStore: Sendable {
                           starsWritten: Dictionary(uniqueKeysWithValues: (starsWritten ?? [:]).compactMap {
                               key, entry in UUID(uuidString: key).map { ($0, entry) }
                           }),
+                          carriedForward: Set((carriedForward ?? []).compactMap { UUID(uuidString: $0) }),
                           savedAt: savedAt)
         }
     }

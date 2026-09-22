@@ -221,7 +221,8 @@ struct CreatorPublishContext: Sendable {
     /// 呼叫端沒有辦法「只換 epoch、不寫 generation」——那樣每一輪都會換一個新 epoch，
     /// 全部事件永久停在 `needsConfirmation`（F17 的緩解反過來咬人）。
     var syncStateToWrite: ExtSyncState?
-    /// §4.6 還原用的本機鏡像（步驟 2 讀一次，整輪共用）。
+    /// 本機鏡像（步驟 2 讀一次，整輪共用）。兩個用途：§4.6 的還原；步驟 6 判斷記錄上既有的基準暫存
+    /// 「這台上一輪認不認得」（`AppliedMirror.recognizedChildIds`，設計 §5.5 的續帶）。
     var mirror: AppliedMirror?
     /// 換 epoch 時用的產生器（測試要可預測）。
     var newEpoch: @Sendable () -> String
@@ -305,7 +306,8 @@ struct CreatorRoundContent: Sendable {
     var heldTombstones: [HeldTombstone]?
     /// 等家長決定刪除、這一輪被 `snapshot` 排除的小孩（`PendingChildDeletions`，呼叫端在匯出的同一刻取）。
     /// 步驟 6 把他們在 B 裡的星星群組留在 `extStarsWritten`（基準暫存，設計 §5.5）：家長按［保留］那一輪
-    /// dataJSON 已經沒有他，B 就從這裡補回來；按［刪除］之後他不在這個集合，暫存自然停掉。
+    /// dataJSON 已經沒有他，B 就從這裡補回來；按［刪除］之後他不在這個集合、而這台上一輪認得他（鏡像），
+    /// 暫存就丟掉。另一台建立者裝置 park 的小孩不會在這裡（這台本機沒有他），由步驟 6 的續帶處理。
     var parkedChildIds: Set<UUID>
 
     /// 餵給 `StarEventLedger.apply` 的 `knownChildIds`＝**合併之後、匯出快照裡的小孩**
@@ -376,6 +378,9 @@ struct CreatorPublishPlan: Sendable {
     /// 「無法解釋」，成員的星星在建立者手機上永遠看不到（F2／F18 反向誤判）。
     /// 要寫回本機的值仍然是 V（`values`）。和成員路線 `recalculateLocalStars` 的算法相同。
     var ownExpectedValues: [UUID: StarsValue]
+    /// `extras.starsWritten` 裡續帶的小孩（另一台建立者裝置 park 的，設計 §5.5）：步驟 7 記進
+    /// `AppliedMirror.carriedForward`，下一輪算「這台認得誰」時排除。
+    var carriedForward: Set<UUID>
 
     /// V。
     var values: [UUID: StarsValue] { result.values }
@@ -411,20 +416,46 @@ enum CreatorPublishPlanner {
         return written
     }
 
-    /// `extStarsWritten` 的第二個用途（設計 §5.5）：快照裡的小孩照 `starsWritten(of:)`，再帶上
-    /// **等家長決定刪除、被快照排除的小孩在 B 裡的值**——他被 park 那一輪 dataJSON 還有他，之後就
-    /// 只剩這一欄記得他的 canonical 星星；家長按［保留］那一輪 `ServerBaseline.merging(recorded:)`
-    /// 從這裡補回 B[child]。來源限定 `ServerBaseline`（型別層面只能從伺服器記錄建），本機值進不來。
-    /// 不在 B 裡的 parked 小孩（從沒進過 canonical）沒有東西可帶，照舊。
+    /// 步驟 6 要寫進 `extStarsWritten` 的內容，以及其中哪幾筆是續帶的（步驟 7 要記進 `AppliedMirror`）。
+    /// 兩者由同一個函式一起算出來，「寫了什麼」和「哪些算續帶」不可能漂移。
+    struct StarsWrittenOutput: Sendable, Equatable {
+        var entries: [UUID: StarsWrittenEntry]
+        /// 記錄上既有、這台既不認得也沒 park、這一輪原樣續帶的小孩（另一台建立者裝置 park 的）。
+        var carriedForward: Set<UUID>
+    }
+
+    /// `extStarsWritten` 的第二個用途（設計 §5.5）：快照裡的小孩照 `starsWritten(of:)`，再帶上兩種
+    /// **不在快照裡的小孩在 B 裡的值**——來源限定 `ServerBaseline`（型別層面只能從伺服器記錄建），
+    /// 本機值進不來；不在 B 裡的（從沒進過 canonical）沒有東西可帶。
+    ///
+    /// 1. `parked`：這台等家長決定刪除、被快照排除的小孩。他被 park 那一輪 dataJSON 還有他，之後就只剩
+    ///    這一欄記得他的 canonical 星星；家長按［保留］那一輪 `ServerBaseline.merging(recorded:)` 從這裡
+    ///    補回 B[child]。
+    /// 2. **續帶**（複驗 F2 的邊角）：`recorded`（記錄上既有的暫存）裡不在快照、也不 parked 的小孩，
+    ///    分兩種——這台**上一輪認得**（`recognized`：上一次寫出去時在快照裡或這台 park 的）而現在
+    ///    既不在快照也沒 park ＝ 這台按了［刪除］（或刪除已鏡射過來），暫存丟掉；**不認得** ＝ 另一台
+    ///    建立者裝置 park 的小孩（這台本機從來沒有他，merge 沒有東西可 park），原樣續帶。沒有這一條，
+    ///    建立者 Apple ID 的另一台只要在小孩建立到被成員刪除的整段期間沒同步過，它的下一輪就會把
+    ///    暫存洗掉，家長之後在原來那台按［保留］仍然從 0 起算。續帶的項目只影響 B、不進 dataJSON
+    ///    （`overwritingStars` 只碰快照裡的小孩），事件對他照樣 held，沒有 F1 風險。
     static func starsWritten(of snapshot: FamilySnapshotData,
                              carrying parked: Set<UUID>,
-                             from baseline: ServerBaseline) -> [UUID: StarsWrittenEntry] {
+                             recorded: [UUID: StarsWrittenEntry],
+                             recognized: Set<UUID>,
+                             from baseline: ServerBaseline) -> StarsWrittenOutput {
         var written = starsWritten(of: snapshot)
         for id in parked where written[id] == nil {
             guard let value = baseline.values[id] else { continue }
             written[id] = StarsWrittenEntry(value)
         }
-        return written
+        var carried: Set<UUID> = []
+        for id in recorded.keys.sorted(by: ExtBinary.less)
+        where written[id] == nil && !parked.contains(id) && !recognized.contains(id) {
+            guard let value = baseline.values[id] else { continue }
+            written[id] = StarsWrittenEntry(value)
+            carried.insert(id)
+        }
+        return StarsWrittenOutput(entries: written, carriedForward: carried)
     }
 
     /// ext 與 1.16 的四個 key 合成**同一份** fields（§4.4 I2：套用結果與記帳在同一次寫入）。
@@ -592,8 +623,13 @@ enum CreatorPublishPlanner {
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
         // parked 小孩的基準暫存跟著每一次寫入走（設計 §5.5）；B 已含上一輪留下的暫存，所以會一直帶到
         // 家長決定為止：［保留］→ 他回到快照、由 `starsWritten(of:)` 那一半接手；［刪除］→ 不在
-        // `parkedChildIds`，這一次就不再帶。
-        extras.starsWritten = starsWritten(of: snapshot, carrying: content.parkedChildIds, from: state.baseline)
+        // `parkedChildIds`、而這台上一輪認得他（鏡像），這一次就丟掉。另一台建立者裝置 park 的小孩
+        // （這台不認得）原樣續帶，並記進鏡像的 `carriedForward`，下一輪才不會被當成「這台刪掉的」。
+        let written = starsWritten(of: snapshot, carrying: content.parkedChildIds,
+                                   recorded: state.extras.starsWritten,
+                                   recognized: context.mirror?.recognizedChildIds ?? [],
+                                   from: state.baseline)
+        extras.starsWritten = written.entries
         extras.writer = context.writer
         extras.prune(now: context.now, retentionDays: budget.retentionDays)
         // `prune` 用的是刪除紀錄的預設保留期；容量階梯縮短時要再夾一次。
@@ -618,7 +654,8 @@ enum CreatorPublishPlanner {
                                   publishedJournalEntries: publishedJournal,
                                   roster: roster,
                                   stoppedAbsorbing: budget.stopAbsorbing,
-                                  ownExpectedValues: ownExpected)
+                                  ownExpectedValues: ownExpected,
+                                  carriedForward: written.carriedForward)
     }
 }
 
@@ -641,7 +678,8 @@ enum CreatorStateOnlyPublish {
     /// A／已決定／暫存器／刪除紀錄原樣寫回（§4.6 有還原時含還原後的值），事件一筆都不套用。
     /// - Parameter parkedChildIds: 等家長決定刪除、被 `snapshot` 排除的小孩（`PendingChildDeletions`）。
     ///   他們在 B 裡的星星群組照樣留在 `extStarsWritten`（設計 §5.5）——開關暫時關閉的那幾輪
-    ///   不能把暫存洗掉，否則重新打開後家長按［保留］就沒有基準。
+    ///   不能把暫存洗掉，否則重新打開後家長按［保留］就沒有基準。另一台 park 的小孩（這台不認得）
+    ///   同樣續帶；這條路不寫鏡像，所以續帶的集合不記，下一輪建立者路線照舊用上一份鏡像判斷。
     static func fields(state: CreatorServerState,
                        dataJSON: Data,
                        snapshot: FamilySnapshotData,
@@ -654,7 +692,9 @@ enum CreatorStateOnlyPublish {
         // 暫時關閉的 1.17 才不會被下一輪誤判成「舊版覆寫了星星」（§4.7）。
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
         extras.starsWritten = CreatorPublishPlanner.starsWritten(of: snapshot, carrying: parkedChildIds,
-                                                                 from: state.baseline)
+                                                                 recorded: state.extras.starsWritten,
+                                                                 recognized: context.mirror?.recognizedChildIds ?? [],
+                                                                 from: state.baseline).entries
         extras.writer = context.writer
         return extras.encodedFields()
     }
