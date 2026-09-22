@@ -666,10 +666,10 @@ final class CloudKitSyncService {
         MemberDeparture(code: code, gateway: gateway)
     }
 
-    /// §5.3「最近刪除」的模型：journal／vault／鏡像／outbox 都是這個服務正在用的那幾份（同一棵目錄樹）。
+    /// §5.3「最近刪除」的模型：journal／vault／鏡像都是這個服務正在用的那幾份（同一棵目錄樹）。
     func makeRecentDeletionsModel(code: String) -> RecentDeletionsModel {
         RecentDeletionsModel(code: code, deletionStore: deletionStore, creatorStore: creatorStore,
-                             outbox: starOutbox, device: deviceIdentifier)
+                             device: deviceIdentifier)
     }
 
     /// 總覽橫幅關閉：這幾筆之後不再顯示（`seenBanners`）。

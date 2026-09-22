@@ -193,7 +193,9 @@ enum StarEventSource {
     /// 按鈕按下要立刻 disable，`record()` 失敗絕不自動重試。
     static func adjustment(_ token: UUID = UUID()) -> String { "adj:\(token.uuidString)" }
 
-    /// vault 復原小孩或兌換（§5.3）。`vaultRef` 穩定時這個 src 就是冪等的。
+    /// vault 復原小孩（§5.3）的事件源格式。`vaultRef` 穩定時這個 src 就是冪等的。
+    /// **6b 起復原不記事件**（驗收 B1：「鏡像沒有暫存」≠「記錄上沒有」，補差額事件會雙算），
+    /// 目前沒有產品碼寫這種事件；格式保留，套用端把它當一般事件、不需特判。
     static func vaultRestore(childId: UUID, vaultRef: String) -> String {
         "restore:\(childId.uuidString):\(vaultRef)"
     }

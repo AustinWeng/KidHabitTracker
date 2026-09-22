@@ -14,9 +14,14 @@ import SwiftData
 //     expired       超過 30 天（檔案已修剪）                        反灰＋「已超過 30 天」
 //     restorable    vault 在這台、未過期、還沒決定                  ［復原］（PIN）
 //
-// 復原（§7）的鐵則：**星星不直接寫值**。小孩的星星三欄以「這台鏡像裡的暫存」（＝記錄上的 B[X]，
-// 設計 §5.5）當種子交給 `SnapshotMergeService.mergeRemoteChain`；沒有種子（F24 雙重事故）才以
-// `restore:<childId>:<vaultRef>` 事件把差額記進 outbox（走 `StarEventRecorder`，`vaultRef` 穩定 ⇒ 冪等）。
+// 復原（§7）的鐵則：**星星不直接寫值，也不記事件**。小孩的星星三欄以「這台鏡像裡的暫存」
+// （＝記錄上的 B[X]，設計 §5.5）當種子交給 `SnapshotMergeService.mergeRemoteChain`；鏡像沒有他的
+// 暫存就整個不復原、回 `.needsSyncFirst`（「請先完成一次同步再復原」）。理由（6b 驗收 B1）：
+// 「這台鏡像沒有」≠「記錄上沒有」——另一台建立者裝置可能已經把他的暫存發布上去（這台從 park 起
+// 條件寫入一直失敗時鏡像就是舊的），此時以 `restore:` 事件補差額，下一輪 V ＝ B[X]（別台的暫存）
+// ＋ δ 會把同一批星星算兩次（F1）。先同步一輪，記錄上有暫存就會被 parked ∪ vault 續帶回這台的
+// 鏡像（種子就有了）；真的沒有（F24 雙重事故）則持續提示先同步——失效方向安全：多按一次同步、
+// 極端下復原不了，但絕不雙算。
 // 這個檔案裡沒有 `currentStars +=`／`-=`、沒有 `child.currentStars =`（`RecentDeletionsModelTests` 原始碼比對）。
 //
 // 這個檔案**沒有一行會在開關關閉時被執行**：入口只有設定頁的「最近刪除」列（建立者路線跑過、
@@ -258,7 +263,8 @@ enum VaultRestoreBuilder {
                 payload,
                 children: payload.children.map { child in
                     guard child.id == id else { return child }
-                    // 種子（暫存）當星星；沒有種子 → 0／0／distantPast，差額另外走 `restore:` 事件。
+                    // 種子（暫存）當星星。呼叫端保證小孩一定帶種子（沒有種子不復原，B1）；
+                    // `?? .zero` 只是型別上的退路，不是允許從 0 重建。
                     return replacing(child, assignments: child.assignments, growthRecords: child.growthRecords,
                                      updatedAt: updatedAt, stars: seed ?? .zero)
                 },
@@ -330,23 +336,6 @@ enum VaultRestoreBuilder {
             note: snap.note, updatedAt: updatedAt)
     }
 
-    /// 沒有種子時 `restore:` 事件的差額（設計 §7）：偵測那一輪的 canonical 值；拿不到（從沒進過 canonical）
-    /// 就退回 vault 的本機值 − 這台 outbox 裡指到他、還沒進 A 的事件總和（否則那批事件之後套用會算兩次）。
-    static func restoreDelta(file: VaultFile, childId: UUID,
-                             outbox: [StoredStarEvent], applied: AppliedStarEventSet?) -> (cur: Int, tot: Int) {
-        if let canonical = file.canonicalStars {
-            return (canonical.currentStars, canonical.totalStarsEarned)
-        }
-        guard let child = file.payload.children.first(where: { $0.id == childId }) else { return (0, 0) }
-        var cur = child.currentStars
-        var tot = child.totalStarsEarned
-        for stored in outbox where stored.event.child == childId && stored.event.kind == .general {
-            if let applied, applied.contains(stored.event.id) { continue }
-            cur -= stored.event.dCur
-            tot -= stored.event.dTot
-        }
-        return (cur, tot)
-    }
 }
 
 // MARK: - 模型
@@ -358,10 +347,9 @@ enum RecentDeletionError: LocalizedError, Equatable {
     case vaultUnavailable(device: String?)
     /// 已有另一位同名的小孩（P4：`apply` 的同名回退會認領他）。
     case sameNameChild(String)
-    /// 沒有種子、記錄器還沒啟用：要先完成一次同步才有 epoch 可記事件。
+    /// 小孩在這台鏡像裡沒有暫存（種子）：先同步一輪把記錄上的暫存續帶回來再復原
+    /// （B1：不能拿「鏡像沒有」當「記錄上也沒有」的證據，補差額事件會雙算）。
     case needsSyncFirst
-    /// `restore:` 事件寫不進 outbox（和變動點同一條規則：整個復原不做）。
-    case eventWriteFailed
     case unknownKind
     /// 這個小孩不在延遲清單（已到期、已撤銷、或這台不是建立者路線）。
     case notHeld
@@ -379,8 +367,6 @@ enum RecentDeletionError: LocalizedError, Equatable {
             return String(localized: "已有另一位叫「\(name)」的小孩，請先改名再復原。")
         case .needsSyncFirst:
             return String(localized: "請先完成一次同步再復原。")
-        case .eventWriteFailed:
-            return String(localized: "星星紀錄寫入失敗，這次沒有復原。請再試一次。")
         case .unknownKind:
             return String(localized: "這一筆的資料格式無法辨識。")
         case .notHeld:
@@ -395,7 +381,7 @@ enum RestoreOutcome: Sendable, Equatable {
     case alreadyAlive
 }
 
-/// 「最近刪除」的模型：列狀態、復原、撤銷。`@MainActor`（動 SwiftData 與 `StarEventRecorder.shared`）。
+/// 「最近刪除」的模型：列狀態、復原、撤銷。`@MainActor`（動 SwiftData）。
 @MainActor
 @Observable
 final class RecentDeletionsModel {
@@ -404,7 +390,6 @@ final class RecentDeletionsModel {
     @ObservationIgnored private let deletionStore: CreatorDeletionStore
     @ObservationIgnored private let vault: DeletionVault
     @ObservationIgnored private let creatorStore: CreatorSyncStore
-    @ObservationIgnored private let outbox: StarEventOutbox
     @ObservationIgnored private let device: String
     @ObservationIgnored private let defaults: UserDefaults
     /// 測試可撥的時鐘。
@@ -416,18 +401,16 @@ final class RecentDeletionsModel {
     private(set) var isDemo = false
     #endif
 
-    /// vault、鏡像、outbox 都跟著 `deletionStore.directory` 走（和 `CloudKitSyncService` 同一條推導規則）。
+    /// vault 與鏡像都跟著 `deletionStore.directory` 走（和 `CloudKitSyncService` 同一條推導規則）。
     init(code: String,
          deletionStore: CreatorDeletionStore = .default(),
          creatorStore: CreatorSyncStore? = nil,
-         outbox: StarEventOutbox? = nil,
          device: String,
          defaults: UserDefaults = .standard) {
         self.code = code
         self.deletionStore = deletionStore
         self.vault = DeletionVault.sibling(of: deletionStore.directory)
         self.creatorStore = creatorStore ?? CreatorSyncStore(directory: deletionStore.directory)
-        self.outbox = outbox ?? StarEventOutbox(directory: deletionStore.directory)
         self.device = device
         self.defaults = defaults
     }
@@ -461,7 +444,7 @@ final class RecentDeletionsModel {
 
     // MARK: 復原（設計 §7）
 
-    /// 需要家長 PIN。星星只走種子（暫存）或 `restore:` 事件，不直接寫值。
+    /// 需要家長 PIN。星星只走種子（暫存）、不直接寫值也不記事件；小孩沒有種子 → `.needsSyncFirst`（B1）。
     @discardableResult
     func restore(_ row: RecentDeletionRow, family: Family, context: ModelContext,
                  proof: ParentPINProof) throws -> RestoreOutcome {
@@ -501,38 +484,18 @@ final class RecentDeletionsModel {
         let updatedAt = max(now, latestTombstone.addingTimeInterval(1))
 
         var seed: StarsValue?
-        var delta: (cur: Int, tot: Int)?
         if kind == .profile {
-            let mirror = creatorStore.loadMirror(code: code)
-            if let stash = mirror?.starsWritten[id] {
-                // 種子＝這台每一輪帶出去的暫存（＝記錄上的 B[X]）；不記事件。
-                seed = stash.starsValue
-            } else {
-                let diff = VaultRestoreBuilder.restoreDelta(file: file, childId: id,
-                                                            outbox: outbox.allEvents(code: code), applied: mirror?.applied)
-                if diff.cur != 0 || diff.tot != 0 { delta = diff }
+            // 種子＝這台每一輪帶出去的暫存（＝記錄上的 B[X]）；不記事件。
+            guard let stash = creatorStore.loadMirror(code: code)?.starsWritten[id] else {
+                // 鏡像沒有他的暫存 ≠ 記錄上也沒有（B1，見檔頭）：這裡不准以 `restore:` 事件補差額
+                // ——別台可能已發布他的暫存，事件下一輪會和它相加（F1 雙算）。先同步一輪：記錄上有
+                // 暫存就會被 parked ∪ vault 續帶回鏡像；真的沒有（F24）則持續提示，絕不雙算。
+                throw RecentDeletionError.needsSyncFirst
             }
+            seed = stash.starsValue
         }
         let snapshot = VaultRestoreBuilder.restoreSnapshot(file.payload, kind: kind, entityId: id,
                                                            updatedAt: updatedAt, stars: seed)
-
-        // 沒有種子 → 差額以 `restore:` 事件記進 outbox（兩階段：先寫事件、存檔成功才 commit）。
-        let recorder = StarEventRecorder.shared
-        if let delta {
-            let outcome = recorder.record { session in
-                StarEvent.general(src: StarEventSource.vaultRestore(childId: id, vaultRef: ref), child: id,
-                                  dCur: delta.cur, dTot: delta.tot, ep: session.epoch, by: session.by, at: now, now: now)
-            }
-            switch outcome {
-            case .failed:
-                recorder.discard()
-                throw RecentDeletionError.eventWriteFailed
-            case .notRecording:
-                throw RecentDeletionError.needsSyncFirst
-            case .recorded:
-                break
-            }
-        }
 
         // 4. 交給合併引擎：規則 2 讓實體活、標記從 Family.tombstones 消失；apply 建回相依資料。
         do {
@@ -543,10 +506,8 @@ final class RecentDeletionsModel {
             try context.save()
         } catch {
             context.rollback()
-            recorder.discard()
             throw error
         }
-        recorder.commit()
 
         // 5. 決定；vault 檔留到 30 天（重按是 no-op：實體活著）。
         deletionStore.decide(entityId: id.uuidString, kind: kind.rawValue, deletedAt: row.entry.deletedAt,

@@ -292,14 +292,29 @@ final class AppConfigSwitchTests: XCTestCase {
         let loaded = try XCTUnwrap(AppConfigCache.load(from: defaults))
         XCTAssertNil(loaded.config?.heldChildDeletionHours)
         XCTAssertEqual(loaded.lastKnownHeldHours, 6)
-        // 6a 以前存下來的快取（沒有 lastKnownHeldHours、config 帶 heldChildDeletionHours: 0）照樣解得開。
+        // 6a 開發版存下來的快取（沒有版本欄位；當時 DTO 的時數非 optional，缺欄位被編成 0）：
+        // 照樣解得開，而且 `load` 一次性把那個 0 修回 nil（有效值退回 24）——不修的話升級後第一小時
+        // 延遲功能等於被關閉（P5，6b 驗收 B4）。
         let legacy = Data("""
         {"config":{"memberSyncEnabled":true,"generation":1,"minBuild":0,"heldChildDeletionHours":0},
          "verdict":"trusted","fetchedAt":0,"lastKnownMinBuild":0,"lastKnownGeneration":1}
         """.utf8)
-        let decoded = try JSONDecoder().decode(AppConfigCache.self, from: legacy)
-        XCTAssertEqual(decoded.config?.heldChildDeletionHours, 0)
-        XCTAssertNil(decoded.lastKnownHeldHours)
+        let raw = try JSONDecoder().decode(AppConfigCache.self, from: legacy)
+        XCTAssertNil(raw.v, "6a 的檔沒有版本欄位")
+        XCTAssertEqual(raw.config?.heldChildDeletionHours, 0, "raw 解碼原樣（修正在 load）")
+        defaults.set(legacy, forKey: AppConfigCache.defaultsKey)
+        let migrated = try XCTUnwrap(AppConfigCache.load(from: defaults))
+        XCTAssertNil(migrated.config?.heldChildDeletionHours, "舊檔的 0 一定是缺欄位 → 修回 nil")
+        XCTAssertNil(migrated.lastKnownHeldHours)
+        XCTAssertEqual(migrated.v, AppConfigCache.currentVersion)
+        XCTAssertEqual(AppConfigSwitch.heldChildDeletionHours(cache: migrated), 24,
+                       "升級後第一小時仍是預設 24，不是立即發布")
+        // 新版存檔（帶版本欄位）的明確 0 是真 0，load 不動它。
+        AppConfigCache(config: zero, verdict: "trusted", fetchedAt: now).save(to: defaults)
+        let explicitZero = try XCTUnwrap(AppConfigCache.load(from: defaults))
+        XCTAssertEqual(explicitZero.v, AppConfigCache.currentVersion)
+        XCTAssertEqual(explicitZero.config?.heldChildDeletionHours, 0, "新版的明確 0 不被修正")
+        XCTAssertEqual(AppConfigSwitch.heldChildDeletionHours(cache: explicitZero), 0)
     }
 
     /// 正式 gateway 的 CKRecord → DTO：欄位不存在 → nil（不是 0）；存在 → 原值。

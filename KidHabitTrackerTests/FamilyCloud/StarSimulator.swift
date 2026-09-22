@@ -340,6 +340,10 @@ struct SimStats {
     var heldEvents = 0
     /// 收斂之後仍然留著的 §4.8 差異（純顯示落差，沒有任何待送出的事件）。見 PR 說明的發現 3。
     var staleClockDiffs = 0
+    /// §5.4 的延遲刪除（`actDeleteChildHeld`）掛號次數。
+    var heldChildDeletes = 0
+    /// §5.3 的 vault 復原（`actRestoreFromVault`）成功次數。
+    var vaultRestores = 0
 
     mutating func add(_ other: SimStats) {
         starActions += other.starActions
@@ -354,6 +358,8 @@ struct SimStats {
         unexplainedDiffs += other.unexplainedDiffs
         heldEvents += other.heldEvents
         staleClockDiffs += other.staleClockDiffs
+        heldChildDeletes += other.heldChildDeletes
+        vaultRestores += other.vaultRestores
     }
 }
 
@@ -432,6 +438,10 @@ final class StarSimulator {
     private var initialStars: [UUID: StarsValue] = [:]
     private var knownChildIds: Set<UUID> = []
     private var deletedChildIds: Set<UUID> = []
+    /// §5.4 的延遲發布（`actDeleteChildHeld`）：child → 到期步數。延遲期間小孩**完全照常**
+    /// （事件照常記、照常套用、canonical 快照有他），到期那一刻才等同立即刪除
+    /// （＝ heldTombstone 併入 Family.tombstones：事件開始 held、從 dataJSON 消失、暫存留著）。
+    private var heldDeletions: [UUID: Int] = [:]
 
     private var assignments: [SimAssignment] = []
     private var redemptions: [SimRedemption] = []
@@ -581,6 +591,7 @@ final class StarSimulator {
     // MARK: 動作分派
 
     private func performRandomAction() {
+        expireHeldDeletions()
         var weights: [(Int, () -> Void)] = [
             (20, { self.actApproveTask() }),
             (5, { self.actApproveMakeup() }),
@@ -604,7 +615,9 @@ final class StarSimulator {
                 (1, { self.actFlipSwitch() }),
                 (1, { self.actAppConfigUnreadable() }),
                 (1, { self.actDeleteChild() }),
+                (1, { self.actDeleteChildHeld() }),
                 (1, { self.actRestoreChild() }),
+                (1, { self.actRestoreFromVault() }),
                 (2, { self.actParentDecision() }),
                 (5, { self.actDuplicateApprove(divergent: false) }),
                 (1, { self.actDuplicateApprove(divergent: true) }),
@@ -1462,9 +1475,9 @@ final class StarSimulator {
         stats.legacyWrites += 1
         for child in childIds where !deletedChildIds.contains(child) {
             let after = server.stars[child] ?? .zero
-            let old = before[child] ?? .zero
-            legacyAdjust[child, default: SimAdjust()].cur += after.currentStars - old.currentStars
-            legacyAdjust[child, default: SimAdjust()].tot += after.totalStarsEarned - old.totalStarsEarned
+            let old = legacyBefore(child, before: before)
+            legacyAdjust[child, default: SimAdjust()].cur += after.currentStars - old.cur
+            legacyAdjust[child, default: SimAdjust()].tot += after.totalStarsEarned - old.tot
         }
         log("\(device.label)（1.16）重建了家庭記錄：ext* 全部遺失，等建立者用 AppliedMirror 還原")
         checkRunningTotals(after: "第 \(step) 步 舊版重建家庭記錄")
@@ -1483,15 +1496,25 @@ final class StarSimulator {
         stats.legacyWrites += 1
         for child in childIds where !deletedChildIds.contains(child) {
             let after = values[child] ?? .zero
-            let old = before[child] ?? .zero
-            legacyAdjust[child, default: SimAdjust()].cur += after.currentStars - old.currentStars
-            legacyAdjust[child, default: SimAdjust()].tot += after.totalStarsEarned - old.totalStarsEarned
+            let old = legacyBefore(child, before: before)
+            legacyAdjust[child, default: SimAdjust()].cur += after.currentStars - old.cur
+            legacyAdjust[child, default: SimAdjust()].tot += after.totalStarsEarned - old.tot
         }
         // 1.16 自己也把合併結果寫回本機 store（`mergeRemote`），同一個 Apple ID 的裝置跟著鏡射；
         // parked 小孩隱藏的那一列不在合併結果裡，原樣留著。
         for (child, value) in values { apple.localStars[child] = value }
         log(describe)
         checkRunningTotals(after: "第 \(step) 步 1.16 寫回")
+    }
+
+    /// 1.16 覆寫記帳（`legacyAdjust`）的「覆寫前的值」。伺服器條目在（正常情況）就用它；
+    /// 條目**遺失**時（舊版重建把 ext 洗掉、鏡像還原之前的窗口——只有已刪小孩的暫存會這樣遺失，
+    /// 復原動作又可能讓他在窗口內回到活著）用**使用者視角的目前值**（＝預期公式此刻的值，
+    /// (a) 不變式保證遺失前一刻兩者相等）。拿 0 當前值會把小孩的整個星星值誤記成一次覆寫差
+    /// ——ext 遺失是記錄層的事故，使用者看到的 canonical 並沒有變（種子 1330 抓到的模型記帳縫）。
+    private func legacyBefore(_ child: UUID, before: [UUID: StarsValue]) -> (cur: Int, tot: Int) {
+        if let value = before[child] { return (value.currentStars, value.totalStarsEarned) }
+        return expectedCanonical(child)
     }
 
     /// §4.6：建立者讀到「有 dataJSON 但沒有 extEpoch」→ 產生新 epoch，用本機鏡像還原 A。
@@ -1562,18 +1585,47 @@ final class StarSimulator {
     }
 
     private func actDeleteChild() {
-        let live = liveChildIds
-        guard live.count > 1 else { return }   // 至少留一個小孩，序列才有東西可做
-        let child = live[rng.int(0 ... (live.count - 1))]
+        // 至少留一個小孩，序列才有東西可做——把掛號中的延遲刪除也算成「將要消失的」，
+        // 全部到期之後仍然要剩至少一個。
+        let candidates = liveChildIds.filter { heldDeletions[$0] == nil }
+        guard candidates.count > 1 else { return }
+        let child = candidates[rng.int(0 ... (candidates.count - 1))]
+        finalizeChildDeletion(child, describe: "刪掉小孩")
+    }
+
+    /// §5.4：成員刪小孩走發布延遲（設計 §9.4 承諾的動作）。延遲期間小孩完全照常——事件照常記、
+    /// 照常套用、canonical 快照有他；到期那一刻（`expireHeldDeletions`）才等同 `actDeleteChild`。
+    private func actDeleteChildHeld() {
+        let candidates = liveChildIds.filter { heldDeletions[$0] == nil }
+        guard candidates.count > 1 else { return }
+        let child = candidates[rng.int(0 ... (candidates.count - 1))]
+        let due = step + rng.int(2 ... 30)
+        heldDeletions[child] = due
+        stats.heldChildDeletes += 1
+        log("成員刪小孩 \(short(child))，發布延遲中（第 \(due) 步到期）：期間照常顯示、事件照常套用（§5.4）")
+    }
+
+    /// 到期的延遲刪除在下一個動作（或收斂）前生效。每步都檢查，序列與收斂都涵蓋。
+    private func expireHeldDeletions() {
+        // **決定性順序**：Dictionary 的迭代順序每次跑都可能不同，固定種子就重播不出來。
+        for child in heldDeletions.keys.sorted(by: ExtBinary.less) {
+            guard let due = heldDeletions[child], step >= due else { continue }
+            finalizeChildDeletion(child, describe: "延遲到期，刪掉小孩")
+        }
+    }
+
+    /// 立即刪與延遲到期共用的刪除本體（I5：canonical 快照消失、事件保留、暫存留在 extStarsWritten）。
+    private func finalizeChildDeletion(_ child: UUID, describe: String) {
         deletedChildIds.insert(child)
         knownChildIds.remove(child)
+        heldDeletions.removeValue(forKey: child)
         for index in truth.indices where truth[index].child == child {
             guard let id = truth[index].eventId, appliedLog[id] == nil else { continue }
             if truth[index].expectation == .shouldApply || truth[index].expectation == .crossTimezone {
                 truth[index].expectation = .childDeleted
             }
         }
-        log("刪掉小孩 \(short(child))：從 canonical 快照消失、指到它的事件保留、不套用（I5）；"
+        log("\(describe) \(short(child))：從 canonical 快照消失、指到它的事件保留、不套用（I5）；"
             + "星星群組 \(server.stars[child]?.currentStars ?? 0)/\(server.stars[child]?.totalStarsEarned ?? 0) 留在 extStarsWritten 當基準暫存")
     }
 
@@ -1588,6 +1640,32 @@ final class StarSimulator {
         }
         for id in ids { reclassify(eventId: id, to: .shouldApply, from: [.childDeleted]) }
         log("復原小孩 \(short(child))：回到 canonical 快照、B 從暫存補回，保留的事件照常套用（\(ids.count) 個事件 id）")
+    }
+
+    /// §5.3：家長在「最近刪除」從 vault 復原（設計 §9.4 承諾的動作）。星星的記帳語意和
+    /// `actRestoreChild`（家長按［保留］）相同——B 從暫存補回、保留的事件恢復套用；差別是
+    /// 復原那台建立者裝置的本機值被**種子**（鏡像裡的暫存）蓋掉、時鐘＝種子的時鐘（設計 §7）。
+    /// 鏡像沒有他的暫存 → 產品碼回 `.needsSyncFirst`、什麼都不動（6b 驗收 B1），這裡就跳過。
+    private func actRestoreFromVault() {
+        guard let child = deletedChildIds.sorted(by: ExtBinary.less).first else { return }
+        let pool = creatorDevices
+        guard !pool.isEmpty else { return }
+        let device = pool[rng.int(0 ... (pool.count - 1))]
+        guard let seed = device.starsWrittenMirror[child] else {
+            log("vault 復原小孩 \(short(child))：\(device.label) 的鏡像沒有他的暫存 → needsSyncFirst，這一步不做（B1）")
+            return
+        }
+        deletedChildIds.remove(child)
+        knownChildIds.insert(child)
+        appleIDs[device.appleID].localStars[child] = seed
+        var ids: [UUID] = []
+        for index in truthByChild[child] ?? [] where truth[index].expectation == .childDeleted {
+            if let id = truth[index].eventId, !ids.contains(id) { ids.append(id) }
+        }
+        for id in ids { reclassify(eventId: id, to: .shouldApply, from: [.childDeleted]) }
+        stats.vaultRestores += 1
+        log("家長在 \(device.label) 從 vault 復原小孩 \(short(child))：本機＝種子（暫存 \(seed.currentStars)/\(seed.totalStarsEarned)）、"
+            + "B 從暫存補回，保留的事件照常套用（\(ids.count) 個事件 id）")
     }
 
     private func actParentDecision() {
@@ -1653,6 +1731,8 @@ final class StarSimulator {
         // 放一小時再看，§4.8 的寬限期才會到（30 分鐘 ＋ 至少 2 輪成功讀取）。
         step += 90
         for device in devices { device.blockedUntilStep = -1 }
+        // 延遲刪除的到期最遲在掛號後 30 步，+90 之後全部到期（收斂是「所有延遲都走完」的世界）。
+        expireHeldDeletions()
         log("—— 收斂：解除所有 AppConfig 封鎖，時間前進到 \(shortTime(now)) ——")
 
         for round in 0 ..< 14 {

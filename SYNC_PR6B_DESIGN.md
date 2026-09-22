@@ -327,20 +327,24 @@ try SnapshotMergeService.mergeRemoteChain(chain, into: family, context: context)
  6. 觸發同步 → 發布：小孩回到快照，V ＝ B[X]（暫存）＋ held 的事件；成員與 1.13 依規則 2 拿回他
 ```
 
-**星星的種子與 `restore:` 事件：**
+**星星的種子（6b 驗收 B1 之後：只走種子，不記事件）：**
 
 ```
  種子 ＝ mirror.starsWritten[X]            // 這台每一輪帶出去的暫存（parked ∪ vault 30 天），＝記錄上的 B[X]
  有種子 → 本機以種子重建；不記事件。下一輪 V ＝ B[X] ＋ Σheld；本機＝canonical ⇒ §4.8 不會判成無法解釋
- 沒有種子（F24 雙重事故：舊版重建洗掉 ext 而且鏡像也沒了）
-      → 本機以 0／0／distantPast 重建
-      → StarEventRecorder.shared.record { StarEvent(src: vaultRestore(childId:, vaultRef:),
-                                                    dCur: canonicalStars.cur, dTot: canonicalStars.tot) }
-        canonicalStars 缺時退回 vault 本機值 − 這台 outbox 裡指到 X、還沒套用的事件總和（否則那批事件之後套用會算兩次）
-      → `.failed` ⇒ 整個復原回滾（和變動點同一條規則）；`.notRecording`（記錄器未啟用）⇒ 提示「請先完成一次同步再復原」
+ 沒有種子 → 整個復原不做，丟 `.needsSyncFirst`（「請先完成一次同步再復原」）
+      同步一輪會把記錄上的暫存（parked ∪ vault 30 天內）續帶回鏡像，種子就有了；
+      真的沒有任何暫存（F24 雙重事故）則持續提示——失效方向安全：多按一次同步、
+      極端下復原不了，但絕不雙算
 ```
 
-- 為什麼不用「一律 `restore:` 事件、δ＝vault − B」：vault 的本機值含當時還沒發布的自己 outbox 事件，那些事件現在仍在 outbox（held），事件 δ 再算一次就重複（F1）。種子直接取暫存、事件只在暫存不存在時補，是唯一不重複也不遺失的組合；`vaultRef` 穩定 ⇒ 事件冪等，同一次復原重試不會加兩次。
+- **為什麼拿掉「無種子以 `restore:` 事件補差額」的分支（B1）**：「這台鏡像沒有」≠「記錄上沒有」
+  ——另一台建立者裝置可能已把 X 的暫存發布上去（這台從 park 起條件寫入一直失敗時鏡像就是舊的），
+  差額事件下一輪會和 B[X]（別台的暫存）相加，同一批星星算兩次（F1）。要保留事件分支就得證明
+  「記錄上此刻確實沒有暫存」，本機做不到（讀取後別台仍可能發布）；needsSyncFirst 的失效方向安全。
+  `StarEventSource.vaultRestore` 的格式保留（套用端當一般事件），目前沒有寫入端。
+- 為什麼不用「一律 `restore:` 事件、δ＝vault − B」：vault 的本機值含當時還沒發布的自己 outbox 事件，
+  那些事件現在仍在 outbox（held），事件 δ 再算一次就重複（F1）。
 - 非小孩實體：沒有星星，步驟 3 只改 updatedAt。1.13 已硬刪的等級、成長、約定從 canonical 拿回來，不用特別處理。
 - 「已刪除」的小孩若已被別台在 30 天內重新建立同 id（不可能，id 是 UUID）——略。同名檢查已涵蓋人為重建。
 

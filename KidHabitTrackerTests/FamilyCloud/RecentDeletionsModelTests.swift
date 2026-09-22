@@ -8,7 +8,8 @@ import XCTest
 /// | 鐵則 | 這裡的測試 |
 /// |---|---|
 /// | 復原後實體在全家復活（規則 2）：本機活、標記消失、下一輪發布、成員舊標記再送也殺不掉 | `testRestoringAMemberDeletedTemplateRevivesItForTheWholeFamily`、`testRestoringADeactivatedAssignmentBringsBackOnlyThatAssignment` |
-/// | 小孩的星星只走種子（暫存）或 `restore:` 事件，不直接寫值；下一輪 `unexplained=0` | `testRestoringADeletedChildSeedsStarsFromTheStashAndRecordsNoEvent`、`testRestoringWithoutAStashRecordsARestoreEventInstead`、`testRestoreNeverWritesStarsDirectly` |
+/// | 小孩的星星只走種子（暫存），不直接寫值、不記事件；沒有種子 → 先同步（B1，不雙算）；下一輪 `unexplained=0` | `testRestoringADeletedChildSeedsStarsFromTheStashAndRecordsNoEvent`、`testRestoreWithoutAStashNeedsASyncFirstAndNeverDoubleCounts`、`testRestoreNeverWritesStarsDirectly` |
+/// | 端對端：刪除 → 期間成員事件 held → vault 復原 → 事件補上（20＋5＝25），一顆不差 | `testHeldEventSurvivesDeletionAndLandsAfterVaultRestore` |
 /// | 已決定的不再提示；橫幅一筆只顯示一次 | `testBannerShowsOnceUntilDismissedAndNeverForDecidedEntries` |
 /// | vault 不在這台 → 反灰、按了也不做事 | `testRowIsGreyedOutWhenTheVaultLivesOnAnotherDevice` |
 /// | 同名小孩 → 拒絕（P4） | `testRestoreRefusesWhenAChildWithTheSameNameExists` |
@@ -271,9 +272,83 @@ final class RecentDeletionsModelTests: XCTestCase {
         XCTAssertNil(service.creatorNewDeletionBanner)
     }
 
-    /// F24 雙重事故：鏡像沒了、記錄上的暫存也沒了 → 復原以 0／0 重建，差額以 `restore:<childId>:<vaultRef>`
-    /// 事件記進 outbox（id 由 src 決定 ⇒ 冪等）；下一輪 V ＝ 0 ＋ δ ＝ 原本的值，本機與 canonical 都回到 20／30。
-    func testRestoringWithoutAStashRecordsARestoreEventInstead() async throws {
+    /// 端對端（6b 驗收 B3）：規格 §5.3／§5.4 全鏈接線後「一顆不差」。
+    /// X 有 20／30 → 成員刪除 X（成員記錄帶標記＋一筆 +5／+5 事件）→ park（時數 0）→ 家長確認
+    /// ［刪除］→ 發布：X 不在 dataJSON、暫存 20／30 留在 extStarsWritten、+5 事件 held 不進 A、
+    /// 不遺失 → 30 天內從 vault 復原（種子＝暫存 20／30）→ 下一輪：held 的事件套用，
+    /// **本機與伺服器都是 25／35**。零件各自的測試（暫存續帶、held 不丟、種子＝暫存）原本都綠，
+    /// 這一支把「接線後 25」釘住。
+    func testHeldEventSurvivesDeletionAndLandsAfterVaultRestore() async throws {
+        saveTrustedConfig(heldHours: 0)
+        let src = StarEventSource.adjustment()
+        let heldEventId = StarEventLedger.eventId(src: src)
+        // 事件要指到情境裡的小孩：closure 拿到小孩 id 再組事件放進成員記錄。
+        let (world, kid, gateway, service) = try await deletedChildScenario(memberEvents: { kidId in
+            [StarEvent.general(src: src, child: kidId, dCur: 5, dTot: 5, ep: self.epoch, by: self.member)]
+        })
+        let kidId = kid.id
+
+        // 第 1 輪：偵測＋park（時數 0）。事件指到 parked 小孩 → held、不進 A。
+        let round1 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(round1)
+        XCTAssertTrue(PendingChildDeletions.ids().contains(kidId))
+        let appliedAfterPark = try await serverApplied(gateway)
+        XCTAssertFalse(appliedAfterPark.contains(heldEventId), "park 期間事件 held、不進 A")
+
+        // 家長確認［刪除］→ 第 2 輪發布：X 不在 dataJSON、暫存留（vault 30 天內算 parked）、事件仍 held。
+        try PendingChildDeletionDecision.confirmDelete(kid, family: world.family, context: world.context, deletionStore: deletionStore)
+        let round2 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(round2)
+        let publishedDeleted = try await serverSnapshot(gateway)
+        XCTAssertFalse(publishedDeleted.children.contains { $0.id == kidId }, "刪除已發布")
+        XCTAssertTrue(publishedDeleted.tombstones?.contains { $0.id == kidId } ?? false)
+        let stashOnRecord = try await serverStarsWritten(gateway)
+        XCTAssertEqual(stashOnRecord[kidId]?.currentStars, 20, "暫存留 30 天（P2）")
+        XCTAssertEqual(stashOnRecord[kidId]?.totalStarsEarned, 30)
+        let appliedAfterDelete = try await serverApplied(gateway)
+        XCTAssertFalse(appliedAfterDelete.contains(heldEventId), "刪除後事件仍 held、不遺失（I5）")
+
+        // 30 天內從 vault 復原：種子＝暫存 20／30，不記事件。
+        let model = service.makeRecentDeletionsModel(code: code)
+        model.reload(published: service.creatorDeletionLog)
+        let row = try XCTUnwrap(model.rows.first { $0.entityId == kidId })
+        XCTAssertEqual(row.entry.decision, "deleted")
+        XCTAssertEqual(row.state, .restorable)
+        XCTAssertEqual(try model.restore(row, family: world.family, context: world.context, proof: try proof(world)), .restored)
+        let restored = try XCTUnwrap((world.family.profiles ?? []).first { $0.id == kidId })
+        XCTAssertEqual(restored.currentStars, 20, "復原當下＝種子（事件下一輪才套用）")
+        XCTAssertEqual(restored.totalStarsEarned, 30)
+        XCTAssertTrue(outbox.allEvents(code: code).isEmpty, "復原不記事件")
+
+        // 下一輪：小孩回到 canonical、held 的 +5 套用 → 本機與伺服器都是 25／35，一顆不差。
+        let round3 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(round3)
+        XCTAssertEqual(restored.currentStars, 25, "20（暫存）＋ 5（held 事件）＝ 25")
+        XCTAssertEqual(restored.totalStarsEarned, 35)
+        let published = try await serverSnapshot(gateway)
+        let publishedKid = try XCTUnwrap(published.children.first { $0.id == kidId })
+        XCTAssertEqual(publishedKid.currentStars, 25)
+        XCTAssertEqual(publishedKid.totalStarsEarned, 35)
+        XCTAssertFalse(published.tombstones?.contains { $0.id == kidId } ?? false, "標記消失")
+        let appliedFinal = try await serverApplied(gateway)
+        XCTAssertTrue(appliedFinal.contains(heldEventId), "事件進 A：不會再套用第二次")
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("unexplained=0"), true, service.creatorRoundDiagnostic ?? "nil")
+
+        // 再一輪（成員記錄還帶著同一筆事件）：已在 A → 不重複套用，仍是 25／35。
+        let round4 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(round4)
+        XCTAssertEqual(restored.currentStars, 25)
+        let publishedAgain = try await serverSnapshot(gateway)
+        XCTAssertEqual(publishedAgain.children.first { $0.id == kidId }?.currentStars, 25)
+    }
+
+    /// B1（F1 雙算的邊角）：**「這台鏡像沒有暫存」≠「記錄上也沒有」**。另一台建立者裝置可能已把
+    /// X 的暫存（20／30）發布上去，而這台從 park 起條件寫入一直失敗、鏡像是舊的——舊行為在這裡以
+    /// `restore:` 事件補差額 ＋20／＋30，下一輪 V ＝ B[X]（記錄上的暫存 20）＋ δ ＝ 40／60，同一批
+    /// 星星算兩次。新行為：沒有種子一律 `.needsSyncFirst`（什麼都不動）；同步一輪把記錄上的暫存
+    /// 續帶回鏡像（parked ∪ vault），再復原就有種子，最終 canonical 仍是 20／30，**不是 40／60**。
+    /// 負向對照：改回「無種子記 `restore:` 事件」的舊行為，最後一段的 20／30 斷言必紅（會變 40／60）。
+    func testRestoreWithoutAStashNeedsASyncFirstAndNeverDoubleCounts() async throws {
         saveTrustedConfig(heldHours: 0)
         let (world, kid, gateway, service) = try await deletedChildScenario()
         let kidId = kid.id
@@ -283,47 +358,53 @@ final class RecentDeletionsModelTests: XCTestCase {
         let synced2 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
         XCTAssertTrue(synced2)
 
-        // 事故：鏡像遺失 ＋ 記錄上的 extStarsWritten 被洗掉。
+        // B1 的事故：這台鏡像沒有 X 的暫存，但**記錄上的 extStarsWritten 還有**（＝另一台建立者
+        // 裝置發布的暫存；這台的鏡像因為條件寫入一直失敗而停在舊版）。
         store.clear(code: code)
         XCTAssertNil(store.loadMirror(code: code))
-        var fields = await gateway.fields(of: familyName)
-        fields.removeValue(forKey: FamilyRecordExtras.Key.starsWritten)
-        await gateway.seedFamilyRecord(name: familyName, fields: fields, creator: me)
+        let stashOnRecord = try await serverStarsWritten(gateway)
+        XCTAssertEqual(stashOnRecord[kidId]?.currentStars, 20, "前置：記錄上的暫存還在")
 
         let model = service.makeRecentDeletionsModel(code: code)
         model.reload(published: service.creatorDeletionLog)
         let row = try XCTUnwrap(model.rows.first { $0.entityId == kidId })
         XCTAssertEqual(row.state, .restorable)
-        let ref = try XCTUnwrap(row.entry.vaultRef)
-        XCTAssertEqual(try model.restore(row, family: world.family, context: world.context, proof: try proof(world)), .restored)
-        let restored = try XCTUnwrap((world.family.profiles ?? []).first { $0.id == kidId })
-        XCTAssertEqual(restored.currentStars, 0, "沒有種子：以 0 重建，差額走事件")
-        XCTAssertEqual(restored.totalStarsEarned, 0)
-        let events = outbox.allEvents(code: code)
-        XCTAssertEqual(events.count, 1)
-        let event = try XCTUnwrap(events.first)
-        XCTAssertEqual(event.st, .committed, "存檔成功後 commit")
-        XCTAssertEqual(event.event.src, StarEventSource.vaultRestore(childId: kidId, vaultRef: ref))
-        XCTAssertEqual(event.event.id, StarEventLedger.eventId(src: event.event.src), "id 由 src 決定 ⇒ 同一次復原重試不會加兩次")
-        XCTAssertEqual(event.event.child, kidId)
-        XCTAssertEqual(event.event.dCur, 20, "δ ＝ vault 的 canonicalStars")
-        XCTAssertEqual(event.event.dTot, 30)
-        XCTAssertEqual(event.event.by, StarEvent.creatorAuthor)
+        XCTAssertThrowsError(try model.restore(row, family: world.family, context: world.context, proof: try proof(world))) { error in
+            XCTAssertEqual(error as? RecentDeletionError, .needsSyncFirst, "沒有種子 → 先同步，不走事件")
+        }
+        XCTAssertFalse((world.family.profiles ?? []).contains { $0.id == kidId }, "整個復原不做")
+        XCTAssertTrue(outbox.allEvents(code: code).isEmpty, "**沒有** `restore:` 事件（B1：事件會雙算）")
+        XCTAssertFalse(deletionStore.decided(code: code).contains { $0.decision == .restored }, "不記決定")
 
-        let round3 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
-        XCTAssertTrue(round3)
-        XCTAssertEqual(restored.currentStars, 20, "V ＝ 0 ＋ δ")
+        // 「先完成一次同步」：X 在 vault 30 天內仍算 parked，記錄上的暫存被續帶回這台的鏡像。
+        let synced3 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(synced3)
+        let stash = try XCTUnwrap(store.loadMirror(code: code)?.starsWritten[kidId], "同步一輪 → 鏡像有種子了")
+        XCTAssertEqual(stash.currentStars, 20)
+        XCTAssertEqual(stash.totalStarsEarned, 30)
+
+        // 再復原：種子＝暫存，一顆不差；下一輪 canonical 仍是 20／30——不是 40／60（雙算釘死）。
+        model.reload(published: service.creatorDeletionLog)
+        let rowAfterSync = try XCTUnwrap(model.rows.first { $0.entityId == kidId })
+        XCTAssertEqual(try model.restore(rowAfterSync, family: world.family, context: world.context, proof: try proof(world)), .restored)
+        let restored = try XCTUnwrap((world.family.profiles ?? []).first { $0.id == kidId })
+        XCTAssertEqual(restored.currentStars, 20, "種子＝暫存")
         XCTAssertEqual(restored.totalStarsEarned, 30)
+        XCTAssertTrue(outbox.allEvents(code: code).isEmpty, "復原自始至終不記事件")
+
+        let round4 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(round4)
+        XCTAssertEqual(restored.currentStars, 20, "不是 40：暫存沒有被事件再加一次")
+        XCTAssertEqual(restored.totalStarsEarned, 30, "不是 60")
         XCTAssertEqual(service.creatorRoundDiagnostic?.contains("unexplained=0"), true, service.creatorRoundDiagnostic ?? "nil")
         let published = try await serverSnapshot(gateway)
         let publishedKid = try XCTUnwrap(published.children.first { $0.id == kidId })
         XCTAssertEqual(publishedKid.currentStars, 20)
         XCTAssertEqual(publishedKid.totalStarsEarned, 30)
-        XCTAssertTrue(outbox.allEvents(code: code).isEmpty, "事件進 A 之後從 outbox 移除")
     }
 
-    /// 原始碼比對：復原只透過合併引擎（種子）或 `restore:` 事件動星星；事件先寫、存檔成功才 commit；
-    /// `ParentPINProof` 只在 PIN 閘門鑄造。
+    /// 原始碼比對：復原只透過合併引擎（種子）動星星——不直接寫值、也**不記任何星星事件**
+    /// （B1：無種子的差額事件會和別台發布的暫存相加、雙算）；`ParentPINProof` 只在 PIN 閘門鑄造。
     func testRestoreNeverWritesStarsDirectly() throws {
         let file = try source("KidHabitTracker/Services/FamilyCloud/RecentDeletions.swift")
         let code = file.split(separator: "\n")
@@ -331,23 +412,22 @@ final class RecentDeletionsModelTests: XCTestCase {
             .joined(separator: "\n")
         for forbidden in ["currentStars +=", "currentStars -=", "totalStarsEarned +=", "totalStarsEarned -=",
                           ".currentStars =", ".totalStarsEarned =", ".starsUpdatedAt =", "starsUpdatedAt: Date()",
-                          "ServerBaseline(", "saveFamilyRecord"] {
-            XCTAssertFalse(code.contains(forbidden), "復原不能直接寫星星：\(forbidden)")
+                          "ServerBaseline(", "saveFamilyRecord",
+                          "StarEventRecorder", "StarEventSource.vaultRestore(", "StarEventOutbox"] {
+            XCTAssertFalse(code.contains(forbidden), "復原不能直接寫星星、不能記事件：\(forbidden)")
         }
-        for required in ["StarEventSource.vaultRestore(", "StarEventRecorder.shared", "mergeRemoteChain(",
-                         "loadMirror(code:", "starsWritten[id]", "recorder.commit()", "recorder.discard()"] {
+        for required in ["mergeRemoteChain(", "loadMirror(code:", "starsWritten[id]",
+                         "RecentDeletionError.needsSyncFirst"] {
             XCTAssertTrue(code.contains(required), "復原要接上 \(required)")
         }
         let restore = try section(from: "func restore(_ row: RecentDeletionRow", in: file)
-        let recordAt = try XCTUnwrap(restore.range(of: "recorder.record {")).lowerBound
+        let seedAt = try XCTUnwrap(restore.range(of: "loadMirror(code: code)?.starsWritten[id]")).lowerBound
         let mergeAt = try XCTUnwrap(restore.range(of: "mergeRemoteChain(")).lowerBound
         let saveAt = try XCTUnwrap(restore.range(of: "try context.save()")).lowerBound
-        let commitAt = try XCTUnwrap(restore.range(of: "recorder.commit()")).lowerBound
         let decideAt = try XCTUnwrap(restore.range(of: "title: row.entry.title ?? file.title")).lowerBound
-        XCTAssertLessThan(recordAt, mergeAt, "事件先寫（兩階段提交的第 1 步）")
+        XCTAssertLessThan(seedAt, mergeAt, "先拿種子（沒有就 needsSyncFirst），才進合併")
         XCTAssertLessThan(mergeAt, saveAt)
-        XCTAssertLessThan(saveAt, commitAt, "存檔成功才 commit")
-        XCTAssertLessThan(commitAt, decideAt, "復原成功才記決定")
+        XCTAssertLessThan(saveAt, decideAt, "存檔成功才記決定")
         // 憑證只在 PIN 閘門鑄造：`ParentPINProof` 的 init 是 private（FamilyRoster.swift 只宣告 `verify`），
         // 產品碼裡呼叫 `ParentPINProof.verify(` 的只有 `ParentPINGateSheet`。
         let root = repoRoot()
@@ -634,7 +714,10 @@ final class RecentDeletionsModelTests: XCTestCase {
     }
 
     /// 共同前置：小孩 20／30、時鐘在過去；成員剛刪了他（標記＝現在）。
-    private func deletedChildScenario() async throws -> (World, UserProfile, FakeFamilyCloudGateway, CloudKitSyncService) {
+    /// `memberEvents`：成員記錄額外帶的事件（closure 拿到小孩 id），端對端測試用。
+    private func deletedChildScenario(
+        memberEvents: ((UUID) -> [StarEvent])? = nil
+    ) async throws -> (World, UserProfile, FakeFamilyCloudGateway, CloudKitSyncService) {
         let world = try makeWorld()
         let kid = try XCTUnwrap(world.profiles.first)
         kid.updatedAt = canonicalClock
@@ -650,7 +733,7 @@ final class RecentDeletionsModelTests: XCTestCase {
             family2.appendTombstone(id: clone.id, kind: .profile)
             context2.delete(clone)
         }
-        await gateway.setMemberRecord(memberRecord(snapshot: memberSnapshot, tag: "tag-1"))
+        await gateway.setMemberRecord(memberRecord(snapshot: memberSnapshot, events: memberEvents?(kid.id) ?? [], tag: "tag-1"))
         return (world, kid, gateway, makeService(gateway))
     }
 
@@ -685,8 +768,8 @@ final class RecentDeletionsModelTests: XCTestCase {
                                    status: MemberRosterStatus.active, firstSeenAt: canonicalClock)
     }
 
-    private func memberRecord(snapshot: FamilySnapshotData? = nil, tag: String = "tag-1",
-                              modificationDate: Date? = nil) -> MemberRecordDTO {
+    private func memberRecord(snapshot: FamilySnapshotData? = nil, events: [StarEvent] = [],
+                              tag: String = "tag-1", modificationDate: Date? = nil) -> MemberRecordDTO {
         var record = MemberRecordDTO(recordName: memberName)
         record.creatorUserRecordName = member
         record.memberId = member
@@ -695,6 +778,7 @@ final class RecentDeletionsModelTests: XCTestCase {
         record.epoch = epoch
         record.schemaV = MemberRecordPlanner.schemaVersion
         record.dataJSON = snapshot.flatMap { try? MemberSnapshotCodec.payload($0) }
+        record.starEventsJSON = events.isEmpty ? nil : StarEvent.encodeList(events, encoder: MemberRecordCoder.encoder)
         record.recordChangeTag = tag
         record.modificationDate = modificationDate ?? Date()
         record.updatedAt = modificationDate ?? Date()
@@ -742,6 +826,19 @@ final class RecentDeletionsModelTests: XCTestCase {
         let fields = await gateway.fields(of: familyName)
         guard let data = fields[FamilyRecordExtras.Key.heldTombstones]?.dataValue else { return [] }
         return try JSONDecoder.snapshotDecoder.decode([HeldTombstone].self, from: data)
+    }
+
+    /// 記錄上的 `extStarsWritten`（§4.7；也是 parked 小孩的基準暫存，設計 §5.5）。
+    private func serverStarsWritten(_ gateway: FakeFamilyCloudGateway) async throws -> [UUID: StarsWrittenEntry] {
+        let fields = await gateway.fields(of: familyName)
+        let data = try XCTUnwrap(fields[FamilyRecordExtras.Key.starsWritten]?.dataValue)
+        let byString = try JSONDecoder.snapshotDecoder.decode([String: StarsWrittenEntry].self, from: data)
+        return Dictionary(uniqueKeysWithValues: byString.compactMap { key, entry in UUID(uuidString: key).map { ($0, entry) } })
+    }
+
+    private func serverApplied(_ gateway: FakeFamilyCloudGateway) async throws -> AppliedStarEventSet {
+        let fields = await gateway.fields(of: familyName)
+        return AppliedStarEventSet.unpack(fields[FamilyRecordExtras.Key.appliedStarEvents]?.dataValue)
     }
 
     // MARK: - 原始碼比對輔助

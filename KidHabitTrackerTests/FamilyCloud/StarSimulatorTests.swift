@@ -156,6 +156,7 @@ final class StarSimulatorTests: XCTestCase {
           換世代 \(total.generationFlips)、舊版重建 \(total.extrasLosses)、家長確認 \(total.parentDecisions)
           §4.8 無法解釋差異 \(total.unexplainedDiffs)（收斂後仍留著的純顯示落差 \(total.staleClockDiffs)）
           小孩被刪而保留的事件 \(total.heldEvents)
+          延遲刪除掛號 \(total.heldChildDeletes)、vault 復原 \(total.vaultRestores)
         """)
         XCTAssertTrue(failures.isEmpty, "\(label)有 \(failures.count) 個失敗：\n\n" + failures.joined(separator: "\n\n"))
     }

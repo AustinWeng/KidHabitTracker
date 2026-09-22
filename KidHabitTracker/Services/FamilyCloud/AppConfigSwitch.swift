@@ -205,6 +205,13 @@ struct AppConfigCache: Codable, Sendable, Equatable {
 
     static let defaultsKey = "AppConfigCache"
 
+    /// 快取格式版本。**2 ＝ 6b 之後**：`heldChildDeletionHours` 用 optional 區分「缺欄位」與「明確 0」。
+    /// 舊檔（6a 開發版）沒有這個欄位（解回 nil），而且當時 DTO 的時數是非 optional、缺欄位被編成 0
+    /// ——那個 0 一定是「缺欄位」（6b 之前 CloudKit 記錄根本沒有這個欄位），`load` 一次性把它修回 nil，
+    /// 不然升級後第一小時（快取重讀前）延遲功能等於被關閉（P5，6b 驗收 B4）。
+    static let currentVersion = 2
+    var v: Int?
+
     /// **只有驗證通過時才放值**；impostor 與 unverifiable 都是 nil。
     var config: AppConfigDTO?
     /// trusted / impostor / unverifiable
@@ -219,6 +226,7 @@ struct AppConfigCache: Codable, Sendable, Equatable {
     init(config: AppConfigDTO?, verdict: String, fetchedAt: Date,
          lastKnownMinBuild: Int64? = nil, lastKnownGeneration: Int64? = nil,
          lastKnownHeldHours: Int64? = nil) {
+        self.v = Self.currentVersion
         self.config = config
         self.verdict = verdict
         self.fetchedAt = fetchedAt
@@ -240,9 +248,18 @@ struct AppConfigCache: Codable, Sendable, Equatable {
     /// 這是**純本機**的快取，不跨裝置、不上雲，所以用預設的日期策略
     /// （`timeIntervalSinceReferenceDate`，原樣還原），不是快照用的 ISO8601——
     /// ISO8601 會把時間截到秒，存回來的 `fetchedAt` 就不等於當初那一個 Date。
+    ///
+    /// 舊檔（`v == nil`，6a 開發版）的一次性修正見 `currentVersion` 的說明：當時的 0 一定是
+    /// 「缺欄位」，改回 nil（有效值退回 24），下一次 `save` 就帶新版本、之後的 0 是真 0。
     static func load(from defaults: UserDefaults = .standard) -> AppConfigCache? {
         guard let data = defaults.data(forKey: defaultsKey) else { return nil }
-        return try? JSONDecoder().decode(AppConfigCache.self, from: data)
+        guard var cache = try? JSONDecoder().decode(AppConfigCache.self, from: data) else { return nil }
+        if cache.v == nil {
+            if cache.config?.heldChildDeletionHours == 0 { cache.config?.heldChildDeletionHours = nil }
+            if cache.lastKnownHeldHours == 0 { cache.lastKnownHeldHours = nil }
+            cache.v = currentVersion
+        }
+        return cache
     }
 
     func save(to defaults: UserDefaults = .standard) {
