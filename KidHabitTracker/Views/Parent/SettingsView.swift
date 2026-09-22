@@ -151,6 +151,9 @@ struct SettingsView: View {
     @State private var showTravelShareDetail = false
     /// 刪除所有資料：owner 刪共享 zone 失敗的原因（阻止本機刪除並提示，比照私有 zone）。
     @State private var travelShareDeleteError: String?
+    /// 1.17 §5.3：「最近刪除（30 天）」的推頁（模型在按下入口時建，截圖掛鉤用假資料）。
+    @State private var showRecentDeletions = false
+    @State private var recentDeletionsModel: RecentDeletionsModel?
 
     private var family: Family? { families.first }
 
@@ -504,6 +507,12 @@ struct SettingsView: View {
         .navigationDestination(isPresented: $showTravelShareDetail) {
             TravelShareDetailView()
         }
+        // 1.17 §5.3：「最近刪除（30 天）」。
+        .navigationDestination(isPresented: $showRecentDeletions) {
+            if let recentDeletionsModel {
+                RecentDeletionsView(model: recentDeletionsModel)
+            }
+        }
         #if DEBUG
         // Same hook family as DashboardView: "-screenshotScroll=bottom"
         // scrolls to the last settings card so simulator captures can verify
@@ -547,6 +556,14 @@ struct SettingsView: View {
             if args.contains("-screenshotPush=diaryExport") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     showDiaryExport = true
+                }
+            }
+            // 1.17 §5.3：「最近刪除」清單（六種列狀態的假資料，不碰檔案）。
+            if args.contains("-screenshotPush=recentDeletions") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    recentDeletionsModel = RecentDeletionsModel.demo(code: "DEMO01",
+                                                                     device: CloudKitSyncService.localDeviceIdentifier)
+                    showRecentDeletions = true
                 }
             }
             if args.contains("-screenshotPush=fonts") {
@@ -896,6 +913,9 @@ struct SettingsView: View {
             inviteAndJoinRows
             syncStatusCard
             parentRows
+            if showsRecentDeletionsRow {
+                recentDeletionsRow
+            }
         } header: {
             DoodleSectionHeader(text: String(localized: "家長帳號共享"))
         } footer: {
@@ -1111,6 +1131,45 @@ struct SettingsView: View {
             }
             .settingsCardRow(background: theme.paper)
         }
+    }
+
+    /// 1.17 §5.3：只在建立者路線跑過的家庭顯示（`<code>.deletions.json` 存在；純讀檔存在性檢查）。
+    private var showsRecentDeletionsRow: Bool {
+        !familyCode.isEmpty && syncService.hasRecentDeletionsEntry(code: familyCode)
+    }
+
+    /// 右側數字：延遲發布中 ＋ 還沒決定的紀錄。
+    private var recentDeletionsPendingCount: Int {
+        let heldIds = Set(syncService.creatorHeldDeletions.map { $0.childId.uuidString })
+        let undecided = syncService.creatorDeletionLog.filter { entry in
+            entry.decision == nil && entry.kind != DeletionLogEntry.starsClampedKind
+                && !heldIds.contains(entry.entityId.uppercased())
+        }
+        return heldIds.count + undecided.count
+    }
+
+    /// 「最近刪除（30 天）」入口（家庭成員列的下方）。
+    private var recentDeletionsRow: some View {
+        Button {
+            recentDeletionsModel = syncService.makeRecentDeletionsModel(code: familyCode)
+            showRecentDeletions = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "clock.arrow.circlepath",
+                iconFill: theme.orange.opacity(0.55),
+                title: String(localized: "最近刪除（30 天）")
+            ) {
+                if recentDeletionsPendingCount > 0 {
+                    Text("\(recentDeletionsPendingCount)")
+                        .parentFont(.doodleBody(14))
+                        .parentInkSoft()
+                }
+                rowChevron
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.paper)
     }
 
     // MARK: - Reward Settings Section

@@ -320,6 +320,7 @@ final class CreatorRouteTests: XCTestCase {
     /// 看不出基準遺失。正解 25／35，兩邊都要是，unexplained 要是 0；基準來自 park 那一輪留在
     /// `extStarsWritten` 的暫存（設計 §5.5）。
     func testEventsForAChildParkedByAMemberTombstoneAreHeldUntilTheParentKeepsHim() async throws {
+        saveTrustedConfig(on: true, generation: 1, heldHours: 0)   // 6b：這裡測 park 之後的記帳，延遲關掉
         let world = try makeWorld()
         let kid = try XCTUnwrap(world.profiles.first)
         // 小孩的活動時鐘固定在過去：成員「下午」寫的標記（now）一定比它新 → 合併時判死。
@@ -402,6 +403,7 @@ final class CreatorRouteTests: XCTestCase {
     /// A 含兩個 id，outbox 清掉 e0。修法前是 0 ＋ 3 ＋ 5 ＝ 8。這一條同時擋掉「保留那一輪先上傳本機值、
     /// 事件再 held 一輪」的錯誤修法：本機 23 已含 e0，拿它當基準再套 e0 就是重複加星（F1）。
     func testCreatorsOwnHeldEventIsAppliedTogetherWithTheMembersAfterKeep() async throws {
+        saveTrustedConfig(on: true, generation: 1, heldHours: 0)   // 6b：延遲關掉
         let world = try makeWorld()
         let kid = try XCTUnwrap(world.profiles.first)
         kid.updatedAt = canonicalClock
@@ -474,9 +476,12 @@ final class CreatorRouteTests: XCTestCase {
     }
 
     /// 家長按［刪除］（走產品碼 `PendingChildDeletionDecision.confirmDelete`）：X 從 store 消失、標記寫進本機。
-    /// 下一輪 X 不在 `parkedChildIds`，基準暫存從 `extStarsWritten` 拿掉；e0／e1 仍然是候選、仍然 held
-    /// （I5：指到永久刪除小孩的事件保留到 90 天過期，不進 A、不靜默消失），e0 留在 outbox。
+    /// 6b（設計 §5.3、P2）：X 的 vault 檔還在 30 天內 → 仍算 `parkedChildIds`，基準暫存**繼續留**在
+    /// `extStarsWritten`（vault 復原時 B[X] 才不會從 0 起算）；vault 過期（31 天）之後的那一輪才拿掉。
+    /// e0／e1 仍然是候選、仍然 held（I5：指到永久刪除小孩的事件保留到 90 天過期，不進 A、不靜默消失），
+    /// e0 留在 outbox。
     func testConfirmingTheDeletionDropsTheParkedBaselineButKeepsHeldEventsForExpiry() async throws {
+        saveTrustedConfig(on: true, generation: 1, heldHours: 0)   // 6b：延遲關掉
         let world = try makeWorld()
         let kid = try XCTUnwrap(world.profiles.first)
         let kidId = kid.id
@@ -520,7 +525,7 @@ final class CreatorRouteTests: XCTestCase {
         let uploadedAfterDelete = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
         XCTAssertTrue(uploadedAfterDelete)
         let carriedAfterDelete = try await serverStarsWritten(gateway)
-        XCTAssertNil(carriedAfterDelete[kidId], "不再 parked → 暫存這一輪就停掉")
+        XCTAssertEqual(carriedAfterDelete[kidId]?.currentStars, 20, "vault 還在 30 天內 → 暫存繼續留（6b P2）")
         let publishedAfterDelete = try await serverSnapshot(gateway)
         XCTAssertFalse(publishedAfterDelete.children.contains { $0.id == kidId })
         XCTAssertTrue(publishedAfterDelete.tombstones?.contains { $0.id == kidId } ?? false)
@@ -532,6 +537,16 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertEqual(outbox.allEvents(code: code).map(\.event.id), [own.id], "held 的事件留在 outbox，等 90 天過期")
         XCTAssertTrue(outbox.expiredEvents(code: code).isEmpty, "還沒 90 天，不能提早過期")
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
+
+        // vault 過期（31 天後的回合開頭修剪掉）：X 不再 parked、這台認得他 → 暫存這一輪才停掉。
+        let vault = DeletionVault.sibling(of: directory)
+        XCTAssertEqual(vault.childIds(code: code, now: Date()), [kidId], "前置：偵測那一輪寫了 X 的 vault 檔")
+        XCTAssertEqual(vault.prune(code: code, now: Date().addingTimeInterval(31 * 86_400)), 1)
+        let uploadedAfterExpiry = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(uploadedAfterExpiry)
+        let carriedAfterExpiry = try await serverStarsWritten(gateway)
+        XCTAssertNil(carriedAfterExpiry[kidId], "vault 過期、不 parked、這台認得他 → 丟")
+        XCTAssertEqual(outbox.allEvents(code: code).map(\.event.id), [own.id], "e0 仍然 held")
     }
 
     /// 複驗 F2 的邊角（設計 §5.5 的續帶）：建立者 Apple ID 的另一台 1.17（B 台）在 X 建立到被成員刪除的
@@ -587,8 +602,9 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty, "20 對得上基準，不是無法解釋的差異")
     }
 
-    /// 反向確認（跨裝置）：B 台續帶過的暫存，A 台按［刪除］之後照樣被丟——A 台的鏡像記得自己 park 過 X
-    /// （認得），現在他既不在 store 也沒 parked ＝ 家長決定刪除；B 台之後再跑一輪，記錄上已經沒有東西可
+    /// 反向確認（跨裝置）：B 台續帶過的暫存，A 台按［刪除］之後——6b（P2）：A 台的 vault 還有 X（30 天）
+    /// → 仍算 parked → 暫存留著、B 台也照樣續帶；A 台的 vault 過期之後那一輪才被丟（A 台的鏡像記得自己
+    /// park 過 X，現在他既不在 store 也不在 vault ＝ 家長決定刪除）；B 台再跑一輪，記錄上已經沒有東西可
     /// 續帶，鏡像的續帶集合也跟著清空。
     func testTheDeletingDeviceDropsAStashAnotherDeviceCarriedForward() async throws {
         let devices = try await parkOnDeviceAThenCarryOnDeviceB()
@@ -607,19 +623,40 @@ final class CreatorRouteTests: XCTestCase {
                                                             context: devices.world.context)
         XCTAssertTrue(uploadedA2)
         let afterDelete = try await serverStarsWritten(devices.gateway)
-        XCTAssertNil(afterDelete[kidId], "A 台認得 X、現在沒有了 → 丟，即使 B 台剛續帶過")
-        XCTAssertEqual(store.loadMirror(code: code)?.starsWritten[kidId], nil)
+        XCTAssertEqual(afterDelete[kidId]?.currentStars, 20, "6b：A 台的 vault 還有 X → 暫存留著（P2）")
+        XCTAssertEqual(store.loadMirror(code: code)?.starsWritten[kidId]?.currentStars, 20)
+        XCTAssertTrue(store.loadMirror(code: code)?.carriedForward.isEmpty ?? false, "自己 vault 內的不算續帶")
         let appliedAfterDelete = try await serverApplied(devices.gateway)
         XCTAssertFalse(appliedAfterDelete.contains(devices.event.id), "e1 仍然 held（I5）")
 
-        // B 台再跑一輪：記錄上沒有 X 的暫存，沒有東西可續帶；鏡像的續帶集合清空。
+        // B 台再跑一輪：記錄上還有 X 的暫存、刪除紀錄也還有他 → 照樣續帶。
         PendingChildDeletions.replace(with: [])
         let uploadedB2 = await devices.serviceB.syncAndWait(family: devices.worldB.family,
                                                             profiles: devices.worldB.profiles,
                                                             context: devices.worldB.context)
         XCTAssertTrue(uploadedB2)
         let afterB2 = try await serverStarsWritten(devices.gateway)
-        XCTAssertNil(afterB2[kidId])
+        XCTAssertEqual(afterB2[kidId]?.currentStars, 20)
+        XCTAssertEqual(devices.storeB.loadMirror(code: code)?.carriedForward, [kidId])
+
+        // A 台的 vault 過期（31 天）：A 台認得 X、現在既不在 store 也不在 vault → 丟，即使 B 台剛續帶過。
+        let vaultA = DeletionVault.sibling(of: directory)
+        XCTAssertEqual(vaultA.prune(code: code, now: Date().addingTimeInterval(31 * 86_400)), 1)
+        let uploadedA3 = await devices.serviceA.syncAndWait(family: devices.world.family,
+                                                            profiles: devices.world.profiles,
+                                                            context: devices.world.context)
+        XCTAssertTrue(uploadedA3)
+        let afterExpiry = try await serverStarsWritten(devices.gateway)
+        XCTAssertNil(afterExpiry[kidId], "A 台認得 X、現在沒有了 → 丟")
+        XCTAssertEqual(store.loadMirror(code: code)?.starsWritten[kidId], nil)
+
+        // B 台再跑一輪：記錄上沒有 X 的暫存，沒有東西可續帶；鏡像的續帶集合清空。
+        let uploadedB3 = await devices.serviceB.syncAndWait(family: devices.worldB.family,
+                                                            profiles: devices.worldB.profiles,
+                                                            context: devices.worldB.context)
+        XCTAssertTrue(uploadedB3)
+        let afterB3 = try await serverStarsWritten(devices.gateway)
+        XCTAssertNil(afterB3[kidId])
         XCTAssertEqual(devices.storeB.loadMirror(code: code)?.carriedForward, [])
     }
 
@@ -1037,9 +1074,19 @@ final class CreatorRouteTests: XCTestCase {
         for required in ["CreatorPublisher(gateway:", "CreatorPublishCommit.commit(", "MemberMergeGate.prepare(",
                          "MemberMergeGate.fold(", "mergeRemoteChain(", "fetchMembers(names: roster.fetchTargets)",
                          "MemberDiscoveryThrottle.shouldQuery", "loadMirror(code:", "loadApprovals(code:",
-                         "mayStillMerge", "strippingTravelShare()", "return true"] {
+                         "mayStillMerge", "strippingTravelShare()", "return true",
+                         "deletionDetector.newDeletions(", "deletionStore.record(", "localDiaryActivity(of:"] {
             XCTAssertTrue(body.contains(required), "建立者路線要接上 \(required)")
         }
+        // 6b（F3）：日誌先於任何本機改動——`deletionStore.record(` 在 `mergeRemoteChain(` 之前，
+        // 而且 `preRound`／日記時鐘在 `build` 閉包之外（衝突重試不重取）。
+        let recordAt = try XCTUnwrap(body.range(of: "deletionStore.record(")).lowerBound
+        let mergeAt = try XCTUnwrap(body.range(of: "mergeRemoteChain(")).lowerBound
+        XCTAssertLessThan(recordAt, mergeAt, "每筆刪除先寫日誌再動本機")
+        let preRoundAt = try XCTUnwrap(body.range(of: "let preRound = FamilySnapshotData(")).lowerBound
+        let buildAt = try XCTUnwrap(body.range(of: ".publish(serverRecord: record")).lowerBound
+        XCTAssertLessThan(preRoundAt, buildAt, "preRound 在任何合併之前取一次，衝突重試不重取")
+        XCTAssertFalse(body.contains("EmptyPendingPublishSource"), "正式路線用真的日誌，不是 6a 的空實作")
         // fold 之前的 await（批次讀、發現、背景解碼）回來之後都要再 mayStillMerge（F15）。
         XCTAssertGreaterThanOrEqual(body.components(separatedBy: "Self.mayStillMerge(family: family, code: code)").count - 1, 4)
         // 分流：`case .creator:` 接的是 performCreatorSync，不再是 break。
@@ -1118,6 +1165,7 @@ final class CreatorRouteTests: XCTestCase {
     /// 測試程序裡 `PendingChildDeletions` 是共用的 UserDefaults，B 台那一輪之前先清空模擬「B 台沒有
     /// park 任何人」；回傳時仍是 B 台的狀態（空）。
     private func parkOnDeviceAThenCarryOnDeviceB() async throws -> TwoCreatorDevices {
+        saveTrustedConfig(on: true, generation: 1, heldHours: 0)   // 6b：延遲關掉，第一輪就 park
         let world = try makeWorld()
         let kid = try XCTUnwrap(world.profiles.first)
         kid.updatedAt = canonicalClock
@@ -1235,10 +1283,12 @@ final class CreatorRouteTests: XCTestCase {
             .strippingTravelShare()
     }
 
-    private func saveTrustedConfig(on: Bool, generation: Int64) {
+    /// `heldHours`：6b 的 §5.4 延遲時數。測 park 之後的星星記帳時傳 0（延遲關掉＝6a 行為），
+    /// 記錄上的 extSyncState 是 on／generation 1，所以 on: true、generation: 1 不會觸發 state-only 寫入。
+    private func saveTrustedConfig(on: Bool, generation: Int64, heldHours: Int64? = 24) {
         AppConfigCache(
             config: AppConfigDTO(memberSyncEnabled: on, generation: generation, minBuild: 0,
-                                 heldChildDeletionHours: 24, note: nil, updatedAt: Date(),
+                                 heldChildDeletionHours: heldHours, note: nil, updatedAt: Date(),
                                  creatorUserRecordName: AppConfigSwitch.trustedOwnerRecordName,
                                  lastModifiedUserRecordName: AppConfigSwitch.trustedOwnerRecordName),
             verdict: AppConfigSwitch.Verdict.trusted.storageValue, fetchedAt: Date(),

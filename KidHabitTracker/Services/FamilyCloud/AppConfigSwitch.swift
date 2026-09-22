@@ -148,6 +148,23 @@ enum AppConfigSwitch {
         return true
     }
 
+    // MARK: - §5.4 刪小孩的延遲時數（純函式；SYNC_PR6B_DESIGN.md §6.1、P5）
+
+    /// 這一輪要用的 `heldChildDeletionHours`：
+    ///
+    ///     驗證通過的設定值（過期也可用——它不是開關）
+    ///     ?? 最後一次驗證通過的值
+    ///     ?? 24（規格 §2.5／§5.4 的預設）
+    ///
+    /// 記錄上**沒有這個欄位**的家庭走預設 24；明確設 0 才是立即發布；負值當 0。
+    /// 同一輪固定；到期時間寫在 `HeldTombstone.heldUntil`，之後改時數不影響已經在延遲中的那幾筆。
+    static func heldChildDeletionHours(cache: AppConfigCache?) -> Int64 {
+        let configured = cache?.verifiedConfig?.heldChildDeletionHours
+            ?? cache?.lastKnownHeldHours
+            ?? HeldDeletionPolicy.defaultHours
+        return max(configured, 0)
+    }
+
     // MARK: - 建立者要不要改 extSyncState（純函式，§7.3；SYNC_PR6A_DESIGN.md §7.1 B）
 
     /// 建立者這一輪要寫進 `family-<code>.extSyncState` 的值。**nil ＝ 不必改**，沿用記錄上的值。
@@ -196,14 +213,18 @@ struct AppConfigCache: Codable, Sendable, Equatable {
     /// 最後一次驗證通過的 minBuild／generation，**過期也留著**（`effectiveOn` 第 4 條用）。
     var lastKnownMinBuild: Int64?
     var lastKnownGeneration: Int64?
+    /// 最後一次驗證通過、而且記錄上真的有這個欄位的 `heldChildDeletionHours`（6b 設計 §6.1）。
+    var lastKnownHeldHours: Int64?
 
     init(config: AppConfigDTO?, verdict: String, fetchedAt: Date,
-         lastKnownMinBuild: Int64? = nil, lastKnownGeneration: Int64? = nil) {
+         lastKnownMinBuild: Int64? = nil, lastKnownGeneration: Int64? = nil,
+         lastKnownHeldHours: Int64? = nil) {
         self.config = config
         self.verdict = verdict
         self.fetchedAt = fetchedAt
         self.lastKnownMinBuild = lastKnownMinBuild
         self.lastKnownGeneration = lastKnownGeneration
+        self.lastKnownHeldHours = lastKnownHeldHours
     }
 
     func isFresh(now: Date = .now, freshness: TimeInterval = AppConfigSwitch.freshness) -> Bool {
@@ -295,11 +316,13 @@ final class AppConfigReader {
             verdict: verdict.storageValue,
             fetchedAt: now,
             lastKnownMinBuild: cached?.lastKnownMinBuild,
-            lastKnownGeneration: cached?.lastKnownGeneration
+            lastKnownGeneration: cached?.lastKnownGeneration,
+            lastKnownHeldHours: cached?.lastKnownHeldHours
         )
         if let config, verdict.isTrusted {
             next.lastKnownMinBuild = config.minBuild
             next.lastKnownGeneration = config.generation
+            if let hours = config.heldChildDeletionHours { next.lastKnownHeldHours = hours }
         }
         cached = next
         next.save(to: defaults)

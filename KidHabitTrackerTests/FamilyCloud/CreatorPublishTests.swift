@@ -187,6 +187,51 @@ final class CreatorPublishTests: XCTestCase {
         let logged = outcome.extras.deletionLog.filter { $0.kind == DeletionLogEntry.starsClampedKind }
         XCTAssertEqual(logged.count, 1)
         XCTAssertEqual(logged.first?.entityId, childA.uuidString)
+        // 6b（設計 §4.3）：鍵一律整秒（經 ISO8601 一來一回不變）、`publishedAt` 有值。
+        let entry = try XCTUnwrap(logged.first)
+        XCTAssertEqual(entry.deletedAt, DeletionKey.wholeSecond(entry.deletedAt), "deletedAt 取整秒")
+        XCTAssertNotNil(entry.publishedAt)
+        let roundTripped = try JSONDecoder.snapshotDecoder.decode(
+            [DeletionLogEntry].self, from: try JSONEncoder.snapshotEncoder.encode([entry]))
+        XCTAssertEqual(roundTripped.first?.key, entry.key, "鍵經記錄一來一回不變")
+    }
+
+    /// 6b（設計 §4.3、P8）：記錄上既有的與 journal 同鍵 → 只有一筆、記錄為底；journal 的 `decision` 非 nil
+    /// 才覆蓋；新的一筆 `publishedAt` 缺就填 now；同一輪 journal 裡重複的鍵也只留一筆。
+    /// 情境：commit 在「寫入成功、journal.clear 之前」被殺掉，下一輪同一筆再進來。
+    func testDeletionLogIsDeduplicatedByKeyAndTheRecordWins() async throws {
+        let id = UUID().uuidString
+        let existing = DeletionLogEntry(kind: "template", entityId: id, deletedAt: at(-60), title: "刷牙",
+                                        byMemberId: member, publishedAt: at(-50))
+        // 同一筆、帶毫秒（鍵取整秒後相同）、標題不同：記錄為底，標題不被蓋掉。
+        let duplicate = DeletionLogEntry(kind: "template", entityId: id.lowercased(),
+                                         deletedAt: at(-60).addingTimeInterval(0.4), title: "別的標題")
+        let decisionUpdate = DeletionLogEntry(kind: "template", entityId: id, deletedAt: at(-60),
+                                              decision: DeletionDecision.kept.rawValue)
+        let fresh = DeletionLogEntry(kind: "reward", entityId: UUID().uuidString, deletedAt: at(-30.7))
+
+        let merged = CreatorPublishPlanner.mergedDeletionLog(existing: [existing],
+                                                             journal: [duplicate, decisionUpdate, fresh, fresh],
+                                                             now: t0)
+
+        XCTAssertEqual(merged.count, 2)
+        XCTAssertEqual(merged[0].title, "刷牙", "記錄既有的為底")
+        XCTAssertEqual(merged[0].publishedAt, at(-50))
+        XCTAssertEqual(merged[0].byMemberId, member)
+        XCTAssertEqual(merged[0].decision, "kept", "journal 的決定覆蓋")
+        XCTAssertEqual(merged[1].kind, "reward")
+        XCTAssertEqual(merged[1].deletedAt, DeletionKey.wholeSecond(at(-30.7)), "新的一筆也取整秒")
+        XCTAssertEqual(merged[1].publishedAt, t0, "publishedAt 缺就填 now")
+        // 走整條 plan：記錄上已有一筆、journal 又帶同一筆 → 寫出去仍是一筆，而且它算「已發布」（step 7 會清）。
+        var seedExtras = FamilyRecordExtras()
+        seedExtras.deletionLog = [existing]
+        let gateway = await seeded(serverStars: [childA: 5], extras: seedExtras)
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        var round = content(localStars: [childA: 5])
+        round.journal = [duplicate]
+        let outcome = try await publish(gateway, record: record, content: round)
+        XCTAssertEqual(outcome.extras.deletionLog.filter { $0.entityId == id }.count, 1)
+        XCTAssertEqual(outcome.plan.publishedJournalEntries.count, 1, "同鍵已在記錄上 → 這一筆算已發布、step 7 清掉")
     }
 
     /// 全勤獎勵走暫存器（§4.2）：`amount` 是「這次操作之後當天的金額」，不是差額；
@@ -931,7 +976,8 @@ final class CreatorPublishTests: XCTestCase {
     /// `starsWritten` 裡，但被 `carriedForward` 排除，不會被當成「這台上一輪認得、現在沒有了＝刪掉了」。
     func testStashOfAChildThisDeviceNeverKnewIsCarriedForwardAndTheMirrorRemembersThat() async throws {
         let stash = StarsWrittenEntry(currentStars: 20, totalStarsEarned: 30, starsUpdatedAt: at(-200))
-        let gateway = await seeded(serverStars: [childA: 5], extraFields: [
+        // 6b：續帶只對「記錄上還有 profile 刪除紀錄」的小孩做（另一台 park 他時記的那一筆）。
+        let gateway = await seeded(serverStars: [childA: 5], extras: extrasWithDeletionLog(of: childB), extraFields: [
             FamilyRecordExtras.Key.starsWritten: starsWrittenField([childA: entry(5, clock: at(-600)), childB: stash])
         ])
         let record = try await gateway.fetchFamilyRecord(name: familyName)
@@ -990,7 +1036,7 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertEqual(gone.extras.starsWritten[childA]?.currentStars, 5)
 
         // 同一份鏡像、childB 還 parked：parked 那一半帶，不算續帶。
-        let again = await seeded(serverStars: [childA: 5], extraFields: [
+        let again = await seeded(serverStars: [childA: 5], extras: extrasWithDeletionLog(of: childB), extraFields: [
             FamilyRecordExtras.Key.starsWritten: starsWrittenField([childA: entry(5, clock: at(-600)), childB: stash])
         ])
         let parkedRecord = try await again.fetchFamilyRecord(name: familyName)
@@ -1002,6 +1048,81 @@ final class CreatorPublishTests: XCTestCase {
             }
         XCTAssertEqual(kept.extras.starsWritten[childB], stash, "parked → 帶")
         XCTAssertTrue(kept.plan.carriedForward.isEmpty, "parked 帶的不算續帶")
+    }
+
+    /// 續帶的壽命（6b 設計 §5.4、P1）：記錄上有 childB 的暫存、這台不認得他，但記錄上**沒有**他的 profile
+    /// 刪除紀錄（30 天後被修剪掉，或從來沒有）→ 不續帶、`carriedForward` 空。沒有這一條，所有認得 X 的
+    /// 裝置都不再發布時，孤兒暫存會被別台永遠續帶。負向對照：上一支測試同一份記錄多了紀錄就續帶。
+    func testStashWithoutADeletionLogEntryIsNotCarriedForward() async throws {
+        let stash = StarsWrittenEntry(currentStars: 20, totalStarsEarned: 30, starsUpdatedAt: at(-200))
+        var seed = FamilyRecordExtras()
+        // 只有一筆**過期**的紀錄（31 天前）：planner 先修剪再算續帶 → 等於沒有。
+        seed.deletionLog = [DeletionLogEntry(kind: "profile", entityId: childB.uuidString, deletedAt: at(-31 * 86_400),
+                                             title: "沛沛", publishedAt: at(-31 * 86_400))]
+        let gateway = await seeded(serverStars: [childA: 5], extras: seed, extraFields: [
+            FamilyRecordExtras.Key.starsWritten: starsWrittenField([childA: entry(5, clock: at(-600)), childB: stash])
+        ])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let outcome = try await publish(gateway, record: record, content: content(localStars: [childA: 5]))
+        XCTAssertEqual(outcome.baselineValues[childB], stash.starsValue, "讀進來的 B 這一輪還有他")
+        XCTAssertNil(outcome.extras.starsWritten[childB], "沒有（30 天內的）刪除紀錄 → 不續帶")
+        XCTAssertTrue(outcome.plan.carriedForward.isEmpty)
+        XCTAssertTrue(outcome.extras.deletionLog.isEmpty, "過期的紀錄被修剪掉")
+        XCTAssertEqual(outcome.extras.starsWritten[childA]?.currentStars, 5)
+        // 純函式層面：`carryable` 不含就不帶，含就帶。
+        let baseline = try XCTUnwrap(ServerBaseline(serverRecord: record)).merging(recorded: [childB: stash])
+        let without = CreatorPublishPlanner.starsWritten(of: snapshot(stars: [childA: 5], clock: t0), carrying: [],
+                                                         recorded: [childB: stash], recognized: [], carryable: [],
+                                                         from: baseline)
+        XCTAssertNil(without.entries[childB])
+        let with = CreatorPublishPlanner.starsWritten(of: snapshot(stars: [childA: 5], clock: t0), carrying: [],
+                                                      recorded: [childB: stash], recognized: [], carryable: [childB],
+                                                      from: baseline)
+        XCTAssertEqual(with.entries[childB], stash)
+        XCTAssertEqual(with.carriedForward, [childB])
+    }
+
+    /// 6b §6.4 的退路：到期時本機標記被重蓋成 now，家長之後按［刪除］的決定更新帶的鍵是重蓋後的時間，
+    /// 記錄上那一筆摘要的鍵是成員原始的時間 → 同 (id, kind)、還沒決定、不晚於決定時標記的那一筆吃下
+    /// 決定（不多一筆），而且這筆決定更新算「已發布」（step 7 清掉）。決定不能往**更新**的紀錄套
+    /// （成員之後又刪一次的那筆不受影響）。
+    func testDecisionUpdateWithARestampedKeyLandsOnTheOriginalEntry() async throws {
+        let id = childB.uuidString
+        let original = DeletionLogEntry(kind: "profile", entityId: id, deletedAt: at(-90_000), title: "沛沛",
+                                        byMemberId: member, publishedAt: at(-89_000))
+        let newer = DeletionLogEntry(kind: "profile", entityId: id, deletedAt: at(-10), title: "沛沛",
+                                     byMemberId: member, publishedAt: at(-5))
+        let restamped = DeletionLogEntry(kind: "profile", entityId: id, deletedAt: at(-3_600),
+                                         title: "沛沛", decision: DeletionDecision.deleted.rawValue)
+
+        let merged = CreatorPublishPlanner.mergeDeletionLog(existing: [original, newer], journal: [restamped], now: t0)
+        XCTAssertEqual(merged.entries.count, 2, "決定更新不多一筆")
+        XCTAssertEqual(merged.entries[0].decision, "deleted", "落在原始那一筆（deletedAt ≤ 決定時標記）")
+        XCTAssertNil(merged.entries[1].decision, "更新的那一筆（成員又刪一次）不受影響")
+        XCTAssertEqual(merged.absorbed[restamped.key], original.key)
+        // 沒有可吃下的（都已決定）→ 當成新的一筆。
+        var decided = original
+        decided.decision = "kept"
+        let fresh = CreatorPublishPlanner.mergeDeletionLog(existing: [decided], journal: [restamped], now: t0)
+        XCTAssertEqual(fresh.entries.count, 2)
+        XCTAssertEqual(fresh.entries[1].deletedAt, at(-3_600))
+        XCTAssertEqual(fresh.absorbed[restamped.key], restamped.key)
+        // 沒有決定的 journal 項目不走退路（不同時間＝不同筆）。
+        let plain = DeletionLogEntry(kind: "profile", entityId: id, deletedAt: at(-3_600), title: "沛沛")
+        XCTAssertEqual(CreatorPublishPlanner.mergedDeletionLog(existing: [original], journal: [plain], now: t0).count, 2)
+
+        // 走整條 plan：記錄上有原始那一筆、journal 帶重蓋鍵的決定更新 → 寫出去仍是一筆、決定套上、算已發布。
+        var seed = FamilyRecordExtras()
+        seed.deletionLog = [original]
+        let gateway = await seeded(serverStars: [childA: 5], extras: seed)
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        var round = content(localStars: [childA: 5])
+        round.journal = [restamped]
+        let outcome = try await publish(gateway, record: record, content: round)
+        XCTAssertEqual(outcome.extras.deletionLog.count, 1)
+        XCTAssertEqual(outcome.extras.deletionLog.first?.decision, "deleted")
+        XCTAssertEqual(outcome.extras.deletionLog.first?.deletedAt, at(-90_000), "鍵仍是成員原始的時間")
+        XCTAssertEqual(outcome.plan.publishedJournalEntries.map(\.key), [restamped.key], "決定更新算已發布 → step 7 清掉")
     }
 
     /// 名單在 §4.6 之後全部退回 pending（成員要重新被核准）。
@@ -1272,6 +1393,14 @@ final class CreatorPublishTests: XCTestCase {
                          content: CreatorRoundContent) async throws -> CreatorPublishOutcome {
         try await CreatorPublisher(gateway: gateway)
             .publish(serverRecord: record, context: context()) { _ in content }
+    }
+
+    /// 記錄上有這個小孩的 profile 刪除紀錄（另一台 park 他時記的）：續帶的前提（6b P1）。
+    private func extrasWithDeletionLog(of childId: UUID) -> FamilyRecordExtras {
+        var extras = FamilyRecordExtras()
+        extras.deletionLog = [DeletionLogEntry(kind: "profile", entityId: childId.uuidString, deletedAt: at(-300),
+                                               title: "沛沛", byMemberId: member, publishedAt: at(-290))]
+        return extras
     }
 
     private func entry(_ stars: Int, clock: Date) -> StarsWrittenEntry {

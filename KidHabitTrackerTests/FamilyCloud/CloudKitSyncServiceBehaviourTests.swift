@@ -379,13 +379,18 @@ final class CloudKitSyncServiceBehaviourTests: XCTestCase {
         XCTAssertTrue(writes.isEmpty)
     }
 
-    /// 開關關閉時完全不走新路徑：不寫成員記錄、不查詢成員、不碰 AppConfig、不碰私有庫。
+    /// 開關關閉時完全不走新路徑：不寫成員記錄、不查詢成員、不碰 AppConfig、不碰私有庫，
+    /// 本機也不留建立者路線的檔案（`<code>.creator.json`、`<code>.deletions.json`）。
     func testSwitchOffNeverTouchesAnyOfTheNewRecordTypes() async throws {
         let world = try makeWorld()
         let gateway = FakeFamilyCloudGateway()
         await gateway.seedFamilyRecord(name: familyName, fields: try snapshotFields(of: world))
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BehaviourTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
 
-        let service = CloudKitSyncService(gateway: gateway)
+        let service = CloudKitSyncService(gateway: gateway, outbox: StarEventOutbox(directory: directory))
         _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
 
         for method in ["fetchAppConfig", "saveMemberRecord", "fetchMemberRecords",
@@ -394,6 +399,12 @@ final class CloudKitSyncServiceBehaviourTests: XCTestCase {
             let count = await gateway.callCount(method)
             XCTAssertEqual(count, 0, "開關關閉時不該呼叫 \(method)")
         }
+        XCTAssertFalse(CreatorDeletionStore(directory: directory).exists(code: code),
+                       "開關關閉跑完一輪：<code>.deletions.json 不存在（6b 鐵則）")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: DeletionVault.sibling(of: directory).directory.path),
+                       "開關關閉跑完一輪：DeletionVault/ 連目錄都不存在（6b 鐵則）")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: CreatorSyncStore(directory: directory).fileURL(code: code).path),
+                       "開關關閉跑完一輪：<code>.creator.json 不存在")
     }
 
     // MARK: - 測試世界

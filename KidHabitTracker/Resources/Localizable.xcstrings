@@ -27012,6 +27012,1250 @@
           }
         }
       }
+    },
+    "這一筆現在不能復原。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：復原錯誤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This item can’t be restored right now."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この項目は今は復元できません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這一筆現在不能復原。"
+          }
+        }
+      }
+    },
+    "完整資料存在「%@」，請在那台裝置復原。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：反灰說明／錯誤；%@=裝置名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The full data is on “%@”. Restore it from that device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全なデータは「%@」にあります。その端末で復元してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完整資料存在「%@」，請在那台裝置復原。"
+          }
+        }
+      }
+    },
+    "完整資料已不在這台裝置，無法復原。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：復原錯誤",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The full data is no longer on this device, so it can’t be restored."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全なデータはもうこの端末にないため、復元できません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完整資料已不在這台裝置，無法復原。"
+          }
+        }
+      }
+    },
+    "已有另一位叫「%@」的小孩，請先改名再復原。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：同名小孩（P4）；%@=小孩名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is already another child named “%@”. Rename that child first, then restore."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」という名前の子どもがすでにいます。先に名前を変えてから復元してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已有另一位叫「%@」的小孩，請先改名再復原。"
+          }
+        }
+      }
+    },
+    "請先完成一次同步再復原。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：記錄器未啟用",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish one sync first, then restore."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先に一度同期を完了してから復元してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先完成一次同步再復原。"
+          }
+        }
+      }
+    },
+    "星星紀錄寫入失敗，這次沒有復原。請再試一次。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：restore 事件寫入失敗",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The star record couldn’t be written, so nothing was restored. Please try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星の記録を書き込めなかったため、復元されませんでした。もう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星星紀錄寫入失敗，這次沒有復原。請再試一次。"
+          }
+        }
+      }
+    },
+    "這一筆的資料格式無法辨識。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：vault 檔 kind 未知",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This item’s data format isn’t recognized."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この項目のデータ形式を認識できません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這一筆的資料格式無法辨識。"
+          }
+        }
+      }
+    },
+    "這一筆已不在延遲發布中。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：撤銷時已到期／已撤銷",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This deletion is no longer being held."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この削除はもう保留中ではありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這一筆已不在延遲發布中。"
+          }
+        }
+      }
+    },
+    "媽媽的 iPhone": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：截圖 demo 的成員暱稱",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mom’s iPhone"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ママの iPhone"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "媽媽的 iPhone"
+          }
+        }
+      }
+    },
+    "晚睡": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：截圖 demo 的約定",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stayed up late"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "夜ふかし"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "晚睡"
+          }
+        }
+      }
+    },
+    "看卡通": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：截圖 demo 的獎勵",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Watch cartoons"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アニメを見る"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "看卡通"
+          }
+        }
+      }
+    },
+    "最近刪除": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：頁標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently Deleted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近削除した項目"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近刪除"
+          }
+        }
+      }
+    },
+    "另一位家長刪除的項目會先留在這裡 30 天。復原後會回到全家的裝置；小孩的日記不在同步範圍內，復原小孩救不回日記。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：頁首說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Items deleted by the other parent stay here for 30 days. Restored items come back on every family device; diaries aren’t synced, so restoring a child doesn’t bring back their diary."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一人の保護者が削除した項目は 30 日間ここに残ります。復元すると家族全員の端末に戻ります。日記は同期の対象外のため、子どもを復元しても日記は戻りません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一位家長刪除的項目會先留在這裡 30 天。復原後會回到全家的裝置；小孩的日記不在同步範圍內，復原小孩救不回日記。"
+          }
+        }
+      }
+    },
+    "最近 30 天沒有另一位家長刪除的項目。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：空清單",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing has been deleted by the other parent in the last 30 days."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近 30 日間に、もう一人の保護者が削除した項目はありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近 30 天沒有另一位家長刪除的項目。"
+          }
+        }
+      }
+    },
+    "完整資料只存在偵測到刪除的那台裝置，30 天後自動清除。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：頁尾說明 1",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The full data is kept only on the device that noticed the deletion, and is cleared after 30 days."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全なデータは削除を検知した端末にだけ保存され、30 日後に自動的に消去されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完整資料只存在偵測到刪除的那台裝置，30 天後自動清除。"
+          }
+        }
+      }
+    },
+    "延遲發布中的小孩會在期限到了之後才從全家刪除；期限內可以撤銷。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：頁尾說明 2",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A child whose deletion is being held is removed from the family only when the hold ends; you can cancel it before then."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留中の子どもは期限が来てから家族全員から削除されます。期限内なら取り消せます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "延遲發布中的小孩會在期限到了之後才從全家刪除；期限內可以撤銷。"
+          }
+        }
+      }
+    },
+    "（沒有名稱）": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：紀錄沒有標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(No name)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（名前なし）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（沒有名稱）"
+          }
+        }
+      }
+    },
+    "這台正在等你決定：到總覽的卡片上選「保留」或「刪除」。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：awaiting 列說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device is waiting for your decision: choose Keep or Delete on the card in the overview."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末はあなたの判断を待っています。ホームのカードで「残す」か「削除」を選んでください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台正在等你決定：到總覽的卡片上選「保留」或「刪除」。"
+          }
+        }
+      }
+    },
+    "復原小孩會找回他的任務、成長紀錄與星星；日記救不回來。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：小孩列說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restoring a child brings back their tasks, growth records and stars; the diary can’t be recovered."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子どもを復元すると、タスク・成長記録・星は戻りますが、日記は戻りません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復原小孩會找回他的任務、成長紀錄與星星；日記救不回來。"
+          }
+        }
+      }
+    },
+    "完整資料已不在這台裝置。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：反灰說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The full data is no longer on this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全なデータはもうこの端末にありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完整資料已不在這台裝置。"
+          }
+        }
+      }
+    },
+    "已超過 30 天，無法復原。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：反灰說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More than 30 days have passed, so it can’t be restored."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 日を過ぎたため、復元できません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已超過 30 天，無法復原。"
+          }
+        }
+      }
+    },
+    "復原": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復元"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復原"
+          }
+        }
+      }
+    },
+    "撤銷": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：延遲中的撤銷按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Deletion"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取り消す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤銷"
+          }
+        }
+      }
+    },
+    "等你決定": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：awaiting 列的按鈕（跳總覽卡片）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your call"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "判断待ち"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等你決定"
+          }
+        }
+      }
+    },
+    "無法完成": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：錯誤 alert 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Complete"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了できませんでした"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法完成"
+          }
+        }
+      }
+    },
+    "已復原": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：提示 alert 標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復元しました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已復原"
+          }
+        }
+      }
+    },
+    "復原刪除的項目需要家長同意，請輸入家長 PIN。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：PIN 閘門副標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restoring a deleted item needs a parent’s approval. Enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除した項目の復元には保護者の同意が必要です。保護者 PIN を入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復原刪除的項目需要家長同意，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "撤銷這次刪除需要家長同意，請輸入家長 PIN。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：PIN 閘門副標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelling this deletion needs a parent’s approval. Enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この削除の取り消しには保護者の同意が必要です。保護者 PIN を入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤銷這次刪除需要家長同意，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "這個項目已經在了，不需要復原。": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：實體已活著",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This item is already here; nothing to restore."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この項目はすでにあります。復元は不要です。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個項目已經在了，不需要復原。"
+          }
+        }
+      }
+    },
+    "recentDeletions.kind.template": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：種類標籤（單數）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスク"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任務"
+          }
+        }
+      }
+    },
+    "recentDeletions.kind.reward": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：種類標籤（單數）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reward"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ごほうび"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "獎勵"
+          }
+        }
+      }
+    },
+    "recentDeletions.kind.profile": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：種類標籤（單數）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Child"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子ども"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "小孩"
+          }
+        }
+      }
+    },
+    "recentDeletions.kind.assignment": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：種類標籤（單數）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assignment"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "割り当て"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指派"
+          }
+        }
+      }
+    },
+    "recentDeletions.kind.level": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：種類標籤（單數）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Level"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "レベル"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等級"
+          }
+        }
+      }
+    },
+    "recentDeletions.kind.growth": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：種類標籤（單數）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Growth record"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成長記録"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成長紀錄"
+          }
+        }
+      }
+    },
+    "recentDeletions.kind.penalty": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：種類標籤（單數）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Promise"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "約束"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "約定"
+          }
+        }
+      }
+    },
+    "recentDeletions.kind.unknown": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：種類標籤（未知）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Item"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "項目"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "項目"
+          }
+        }
+      }
+    },
+    "延遲發布中（剩 %lld 小時）": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：held 列；%lld=剩餘小時",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Publishing delayed (%lld hour left)"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Publishing delayed (%lld hours left)"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開待ち（残り %lld 時間）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "延遲發布中（剩 %lld 小時）"
+          }
+        }
+      }
+    },
+    "延遲發布中（剩 %lld 分鐘）": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：held 列；%lld=剩餘分鐘",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Publishing delayed (%lld minute left)"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Publishing delayed (%lld minutes left)"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開待ち（残り %lld 分）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "延遲發布中（剩 %lld 分鐘）"
+          }
+        }
+      }
+    },
+    "已保留 %@": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：decided 列；%@=日期",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kept %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残しました %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保留 %@"
+          }
+        }
+      }
+    },
+    "已復原 %@": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：decided 列；%@=日期",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復元しました %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已復原 %@"
+          }
+        }
+      }
+    },
+    "已撤銷 %@": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：decided 列；%@=日期",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelled %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取り消しました %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已撤銷 %@"
+          }
+        }
+      }
+    },
+    "已確認刪除 %@": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：decided 列；%@=日期",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deletion confirmed %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除を確定しました %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已確認刪除 %@"
+          }
+        }
+      }
+    },
+    "最近刪除（30 天）": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：設定頁入口",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently Deleted (30 days)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近削除した項目（30 日）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近刪除（30 天）"
+          }
+        }
+      }
+    },
+    "%@ 刪除了 %lld 項": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：總覽橫幅標題；%1$@=成員暱稱、%2$lld=項數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ deleted %#@items@"
+          },
+          "substitutions": {
+            "items": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg item"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg items"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ が %lld 件を削除しました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 刪除了 %lld 項"
+          }
+        }
+      }
+    },
+    "可在「最近刪除」復原": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：總覽橫幅副標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore from Recently Deleted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「最近削除した項目」から復元できます"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可在「最近刪除」復原"
+          }
+        }
+      }
+    },
+    "小孩": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：延遲橫幅找不到小孩名時的退路",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Child"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子ども"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "小孩"
+          }
+        }
+      }
+    },
+    "「%@」將在 %lld 小時後從全家刪除": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：延遲橫幅標題；%1$@=小孩名、%2$lld=小時",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” will be deleted for the whole family in %#@hours@"
+          },
+          "substitutions": {
+            "hours": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg hour"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg hours"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」は %lld 時間後に家族全員から削除されます"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」將在 %lld 小時後從全家刪除"
+          }
+        }
+      }
+    },
+    "%@ 發起，可在「最近刪除」撤銷": {
+      "comment": "1.17 §5.3 最近刪除（PR6b）：延遲橫幅副標；%@=成員暱稱",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Started by %@ — cancel it from Recently Deleted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ が開始しました。「最近削除した項目」で取り消せます"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 發起，可在「最近刪除」撤銷"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

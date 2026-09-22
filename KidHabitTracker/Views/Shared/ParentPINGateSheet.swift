@@ -17,6 +17,8 @@ struct ParentPINGateSheet: View {
     let family: Family
     var subtitle: String = String(localized: "這個動作需要家長同意，請輸入家長 PIN。")
     let onVerified: () -> Void
+    /// 1.17「最近刪除」：復原／撤銷要帶著憑證呼叫模型（`ParentPINProof` 只在這裡鑄造）。
+    var onVerifiedProof: ((ParentPINProof) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var pin = ""
@@ -160,12 +162,14 @@ struct ParentPINGateSheet: View {
     }
 
     private func verifyPIN() {
-        if family.verifyAndMigratePIN(pin) {
+        // 同一次驗證（`ParentPINProof.verify` 內部就是 `family.verifyAndMigratePIN`）：通過才有憑證。
+        if let proof = ParentPINProof.verify(pin: pin, family: family) {
             // 同一組 PIN 驗證成功——與 PINEntryView 一樣把共用的嘗試紀錄歸零。
             attempts = 0
             lockedUntilEpoch = 0
             lastAttemptEpoch = 0
             onVerified()
+            onVerifiedProof?(proof)
             dismiss()
         } else {
             showError = true

@@ -479,7 +479,7 @@ actor CloudKitFamilyCloudGateway: FamilyCloudGateway {
             memberSyncEnabled: ((record["memberSyncEnabled"] as? NSNumber)?.int64Value ?? 0) != 0,
             generation: (record["generation"] as? NSNumber)?.int64Value ?? 0,
             minBuild: (record["minBuild"] as? NSNumber)?.int64Value ?? 0,
-            heldChildDeletionHours: (record["heldChildDeletionHours"] as? NSNumber)?.int64Value ?? 0,
+            heldChildDeletionHours: (record["heldChildDeletionHours"] as? NSNumber)?.int64Value,
             note: record["note"] as? String,
             updatedAt: record["updatedAt"] as? Date,
             creatorUserRecordName: record.creatorUserRecordID?.recordName,

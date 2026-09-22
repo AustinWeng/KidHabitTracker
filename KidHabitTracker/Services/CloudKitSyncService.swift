@@ -94,6 +94,14 @@ final class CloudKitSyncService {
     /// 1.17（建立者路線）：這一輪的摘要代號（成員數、套用數、等確認數…）。
     /// **不含家庭代碼、不含 Apple ID**。
     var creatorRoundDiagnostic: String?
+    /// 1.17 §5.4（建立者路線）：延遲發布中的小孩刪除（最近一次成功寫出去的 `extHeldTombstonesJSON`）。
+    /// 「最近刪除」的［撤銷］列與倒數從這裡來（畫面在 PR7）。
+    var creatorHeldDeletions: [HeldTombstone] = []
+    /// 1.17 §5.3（建立者路線）：最近一次成功寫出去的 `extDeletionLogJSON`（30 天、200 筆）。
+    var creatorDeletionLog: [DeletionLogEntry] = []
+    /// 1.17 §5.3（建立者路線）：總覽的一次性橫幅「X 刪除了 N 項，可在「最近刪除」復原」。
+    /// `noteCreatorRound` 從記錄上的紀錄算（還沒決定、還沒看過、成員發起的），關閉後寫進 `seenBanners`。
+    var creatorNewDeletionBanner: DeletionBanner?
     /// 上面的 1.17 狀態屬於哪個家庭代碼：換代碼（離開、清除、加入另一個家庭）時一起重設，
     /// 不讓上一個家庭的說明與時間留在設定頁。
     private var familyStatusCode: String?
@@ -114,12 +122,17 @@ final class CloudKitSyncService {
     private let starOutbox: StarEventOutbox
     @ObservationIgnored
     private let creatorStore: CreatorSyncStore
-    /// (h) 刪除偵測（6a 是 no-op；6b 換成 `CreatorDeletionDetector`）。
+    /// (h) 刪除偵測（純函式；測試可注入 `NoOpDeletionDetector`）。
     @ObservationIgnored
     private let deletionDetector: any CreatorDeletionDetecting
-    /// `PendingPublishJournal`（6a 是永遠空的實作；本體在 6b）。
+    /// `PendingPublishJournal`／`DecidedDeletions`／延遲清單本機副本（`<code>.deletions.json`，和 outbox 同目錄）。
+    /// **開關關閉時沒有任何一行會碰它**（唯一的呼叫點在 `performCreatorSync`）。
     @ObservationIgnored
-    private let publishJournal: any PendingPublishSource
+    private let deletionStore: CreatorDeletionStore
+    /// `DeletionVault/<code>/`：被刪實體的完整資料，只在這台（§5.3；6b）。永遠在 outbox 目錄底下
+    /// （`DeletionVault.sibling(of:)`），和其他三個本機檔同一棵樹。**開關關閉時沒有任何一行會碰它**。
+    @ObservationIgnored
+    private let vault: DeletionVault
     /// §7.3 讀取時機（設計 §7.1 A）：AppConfig 只在 App 冷啟動與回前景讀，同步路徑不碰。
     @ObservationIgnored
     private lazy var appConfigReader = AppConfigReader(gateway: gateway)
@@ -145,8 +158,9 @@ final class CloudKitSyncService {
         self.gateway = gateway
         self.starOutbox = .default()
         self.creatorStore = .default()
-        self.deletionDetector = NoOpDeletionDetector()
-        self.publishJournal = EmptyPendingPublishSource()
+        self.deletionDetector = CreatorDeletionDetector()
+        self.deletionStore = .default()
+        self.vault = .default()
         // 換 Apple ID 時把身分與記錄快取丟掉：釘住的建立者比對、刪除權限預檢與
         // mayCreateFamilyRecord 都以 userRecordName 為準，不能用上一個帳號的答案。
         accountChangeObserver = NotificationCenter.default.addObserver(
@@ -162,13 +176,16 @@ final class CloudKitSyncService {
     init(gateway: FamilyCloudGateway,
          outbox: StarEventOutbox = .default(),
          creatorStore: CreatorSyncStore? = nil,
-         deletionDetector: any CreatorDeletionDetecting = NoOpDeletionDetector(),
-         publishJournal: any PendingPublishSource = EmptyPendingPublishSource()) {
+         deletionDetector: any CreatorDeletionDetecting = CreatorDeletionDetector(),
+         deletionStore: CreatorDeletionStore? = nil) {
         self.gateway = gateway
         self.starOutbox = outbox
         self.creatorStore = creatorStore ?? CreatorSyncStore(directory: outbox.directory)
         self.deletionDetector = deletionDetector
-        self.publishJournal = publishJournal
+        let store = deletionStore ?? CreatorDeletionStore(directory: outbox.directory)
+        self.deletionStore = store
+        // vault 跟著 deletions.json 的目錄走（注入被檔案佔住的目錄時，vault 也一起寫不進去）。
+        self.vault = DeletionVault.sibling(of: store.directory)
     }
 
     /// 1.17 §7.3 讀取時機（設計 §7.1 A）：App 冷啟動與回前景呼叫；快取 ≤ 1 小時就不讀。
@@ -187,7 +204,11 @@ final class CloudKitSyncService {
     /// must never crash sync.
     /// v4 note: no longer used as an apply-gate (read-merge-write is
     /// idempotent against our own uploads) — written for diagnostics only.
-    private var deviceIdentifier: String {
+    private var deviceIdentifier: String { Self.localDeviceIdentifier }
+
+    /// 同一個值的靜態入口（`@MainActor`，和整個類別一樣）：兩段式卡片的［刪除］掛鉤替 vault 檔補
+    /// `vaultRef` 時用（`CreatorDeletionHooks`，不經 `shared`）。
+    static var localDeviceIdentifier: String {
         let key = "syncDeviceId"
         if let fromKeychain = KeychainStore.string(for: key) { return fromKeychain }
         if let legacy = UserDefaults.standard.string(forKey: key) {
@@ -645,6 +666,27 @@ final class CloudKitSyncService {
         MemberDeparture(code: code, gateway: gateway)
     }
 
+    /// §5.3「最近刪除」的模型：journal／vault／鏡像／outbox 都是這個服務正在用的那幾份（同一棵目錄樹）。
+    func makeRecentDeletionsModel(code: String) -> RecentDeletionsModel {
+        RecentDeletionsModel(code: code, deletionStore: deletionStore, creatorStore: creatorStore,
+                             outbox: starOutbox, device: deviceIdentifier)
+    }
+
+    /// 總覽橫幅關閉：這幾筆之後不再顯示（`seenBanners`）。
+    func dismissNewDeletionBanner() {
+        guard let banner = creatorNewDeletionBanner else { return }
+        if let code = familyStatusCode, !code.isEmpty {
+            deletionStore.markBannerSeen(banner.keys, code: code)
+        }
+        creatorNewDeletionBanner = nil
+    }
+
+    /// 「最近刪除」的入口要不要顯示：建立者路線跑過至少一輪（`<code>.deletions.json` 存在）。
+    /// 純讀檔存在性檢查，開關關閉的家庭永遠是 false。
+    func hasRecentDeletionsEntry(code: String) -> Bool {
+        deletionStore.exists(code: code)
+    }
+
     /// 這台在成員記錄 `activation.reviewedByDevice` 裡的代號（§6.4）。
     /// internal：§6 的檢視畫面與 `MemberRouteTests` 都要拿它，**不對外暴露 deviceIdentifier 原值**。
     var memberDeviceTag: String { MemberActivation.deviceTag(deviceIdentifier) }
@@ -860,6 +902,11 @@ final class CloudKitSyncService {
         // 建立者自己的事件 `serverSeenAt` 一律是 now，ledger 永遠不會把它們判成過期，所以指到
         // 已永久刪除小孩的 held 事件只有這一條路離開候選。
         expireStaleOutboxEvents(code: code, now: now)
+        // §5.3：vault 檔 30 天壽命，回合開頭修剪一次（和 outbox 的過期同一處）。
+        vault.prune(code: code, now: now)
+        // §5.4：這一輪的延遲時數，整輪固定（AppConfig 缺欄位＝24、明確 0＝立即；只讀本機快取，
+        // 不碰 CloudKit）。到期時間寫在 `HeldTombstone.heldUntil`，之後改時數不影響已經在延遲中的。
+        let heldHours = AppConfigSwitch.heldChildDeletionHours(cache: AppConfigCache.load())
 
         // 設計 §7.2：記錄上已經有 extEpoch 才啟用記錄器，epoch 一律取伺服器上的。第一次啟用
         // （這一輪才建 epoch）要等條件寫入成功之後（⑦）——發布失敗會留下一批 ep
@@ -879,6 +926,8 @@ final class CloudKitSyncService {
         //    不重取**（合併過再取就看不到被 canonical 殺掉的實體，成員發起的刪除會被誤判成沒有）。
         let preRound = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles,
                                           hiddenChildIds: PendingChildDeletions.ids())
+        // (h) 小孩的 (A) 要和合併規則 2 用同一份日記時鐘（`mergeRemoteChain` 也是這一支），同一刻取。
+        let localDiary = SnapshotMergeService.localDiaryActivity(of: family.profiles ?? profiles)
 
         // ③ 的結果整輪只讀一次：衝突重試沿用讀回來的成員 DTO（設計 §2 步驟 6）。
         var fetched: MemberRecordStore.BatchFetch?
@@ -886,6 +935,8 @@ final class CloudKitSyncService {
         var discoveryOutcome: FamilyRoster.DiscoveryOutcome?
         var lastState: CreatorServerState?
         var lastPlan: MemberMergeGate.MergePlan?
+        var lastDetected: [DetectedDeletion] = []
+        var deletionStats = CreatorDeletionRoundStats()
         var buildError: Error?
 
         let outcome: CreatorPublishOutcome
@@ -940,18 +991,68 @@ final class CloudKitSyncService {
                         Self.mayStillMerge(family: family, code: code)
                     }
                     guard !plan.stoppedEarly else { return nil }
+
+                    // (h) 刪除偵測：**先算 → 先寫日誌 → 再剝 → 再合併**（F3：日誌先於任何本機改動）。
+                    //     ① §6.3 延遲清單以記錄重建（記錄有、本機沒有 → 加；本機有、記錄與 journal 都沒有
+                    //        → 別台撤銷或到期了 → 丟，撤銷的補進 decisions；記錄解不開 → 以本機為準）。
+                    //     ② 候選＝成員標記 − canonical 標記（`fold` 算好）；新刪除＝真的會殺掉 `preRound`
+                    //        裡的實體、而且不在 journal ∪ 記錄上的紀錄 ∪ 延遲清單 ∪ 已決定（純函式）。
+                    //     ③ 小孩且時數 > 0 → 延遲（§5.4）；其餘立即。每筆先切一份 vault（失敗只記診斷）。
+                    //     ④ journal ＋ 延遲清單 ＋ 補進來的決定**同一次原子寫入**；寫檔失敗 ⇒ 這一輪
+                    //        不合併、不發布（回 nil）。
+                    //     ⑤ 剝除：延遲中與已決定的標記從成員快照拿掉，到期的合成一折只有標記的快照接在
+                    //        鏈尾（重蓋時間戳）。**延遲中的標記從這裡起就進不了 `Family.tombstones`**
+                    //        （它會經私有庫鏡射到 1.13 裝置硬刪，§5.5）。
+                    //     衝突重試：`known.journal` 已含第一次嘗試寫下的項目 ⇒ 不重複；`preRound` 不重取
+                    //     ⇒ 不漏記；到期項目由記錄重建再算一次 ⇒ 同一折照樣接上。
+                    let recordHeldUnknown = state.decodeIssues.contains { $0.hasPrefix(FamilyRecordExtras.Key.heldTombstones) }
+                    let journalEntries = self.deletionStore.entries(code: code)
+                    let heldState = HeldTombstoneFilter.reconcile(
+                        record: state.extras.heldTombstones, recordUnknown: recordHeldUnknown,
+                        local: self.deletionStore.held(code: code),
+                        unpublishedKeys: Set(journalEntries.map(\.key)),
+                        decisions: self.deletionStore.decided(code: code),
+                        logged: state.extras.deletionLog, now: now)
+                    let known = KnownDeletions(journal: journalEntries,
+                                               logged: state.extras.deletionLog,
+                                               held: heldState.held,
+                                               decided: self.deletionStore.decided(code: code) + heldState.newDecisions)
+                    let detected = self.deletionDetector.newDeletions(from: plan.candidateTombstones,
+                                                                      preRound: preRound, known: known,
+                                                                      localActivity: localDiary, now: now)
+                    let label: (String) -> String? = { roster.member(memberId: $0)?.label }
+                    let split = HeldDeletionPolicy.split(detected, hours: heldHours, now: now, byLabel: label)
+                    let vaultRefs = self.vault.save(detected, from: preRound, canonicalStars: state.baseline.values,
+                                                    byLabel: label, code: code, device: self.deviceIdentifier, now: now)
+                    let newEntries = detected.map { $0.logEntry(byLabel: label($0.byMemberId), vaultRef: vaultRefs[$0.key]) }
+                    guard self.deletionStore.record(newEntries, held: split.held, replacingHeld: heldState.remaining,
+                                                    decisions: heldState.newDecisions, code: code) else {
+                        self.creatorRoundDiagnostic = "deletion-journal-write-failed"
+                        return nil
+                    }
+                    // 診斷用：整輪偵測到的（衝突重試的第二次嘗試看到的是已記過的，不會再回報）。
+                    for item in detected where !lastDetected.contains(where: { $0.key == item.key }) {
+                        lastDetected.append(item)
+                    }
+                    deletionStats.vaulted += vaultRefs.count
+                    deletionStats.due = heldState.due.count
+                    let heldNow = heldState.remaining + split.held
+                    deletionStats.delayed = heldNow.count
+                    let chain = HeldTombstoneFilter.strip(plan.chain,
+                                                          heldChildIds: Set((heldState.held + split.held).map(\.childId)),
+                                                          decided: known.allDecisions)
+                        + (heldState.due.isEmpty ? []
+                           : [FamilySnapshotData.tombstonesOnly(HeldTombstoneFilter.restamped(heldState.due, now: now),
+                                                                exportedAt: now)])
+
                     do {
-                        try SnapshotMergeService.mergeRemoteChain(plan.chain, into: family, context: context)
+                        try SnapshotMergeService.mergeRemoteChain(chain, into: family, context: context)
                     } catch {
                         // 合併失敗＝這一輪不發布（照 1.16：mergeRemote 丟錯就走一般錯誤處理）。
                         buildError = error
                         return nil
                     }
                     self.lastDownloadSyncTime = Date()
-                    // (h) 刪除偵測：6a 是 no-op 偵測器，只把候選（成員標記 − canonical 標記）算出來；
-                    //     真正的「新刪除」判定、vault 與 PendingPublishJournal 在 6b。
-                    _ = self.deletionDetector.newDeletions(from: plan.candidateTombstones,
-                                                           preRound: preRound, now: now)
                     lastPlan = plan
 
                     // ⑤ 的候選：成員事件由 `fold` 產生（`serverSeenAt`＝成員記錄的 modificationDate，
@@ -968,7 +1069,8 @@ final class CloudKitSyncService {
                     // 這一輪被 park 的小孩不在裡面，他的事件留成 held、不進 A，家長按［保留］後才套用。
                     // 被排除的那幾個 id 同時交給 planner 當 `parkedChildIds`：他們在 B 裡的星星群組留在
                     // `extStarsWritten`（基準暫存，設計 §5.5），［保留］那一輪 B 才補得回來。**同一刻取一次**，
-                    // 「快照排除誰」和「暫存誰」不可能漂移。
+                    // 「快照排除誰」和「暫存誰」不可能漂移。6b（P2）：vault 內 30 天的小孩也算 parked——按
+                    // ［刪除］之後暫存繼續留 30 天，vault 復原時 B[X] 才不會從 0 起算（F23 的範圍內：只有數字）。
                     let parked = PendingChildDeletions.ids()
                     let exported = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles,
                                                       hiddenChildIds: parked)
@@ -979,8 +1081,9 @@ final class CloudKitSyncService {
                                                creatorOutbox: outbox.committedEvents(code: code),
                                                approvals: store.loadApprovals(code: code, epoch: state.epoch),
                                                roster: changes,
-                                               journal: self.publishJournal.entries(code: code),
-                                               parkedChildIds: parked)
+                                               journal: self.deletionStore.entries(code: code),
+                                               heldTombstones: heldNow,
+                                               parkedChildIds: parked.union(self.vault.childIds(code: code, now: now)))
                 }
         } catch let error as CreatorPublishError {
             switch error {
@@ -1015,7 +1118,7 @@ final class CloudKitSyncService {
                                                  context: context,
                                                  store: store,
                                                  outbox: outbox,
-                                                 journal: publishJournal)
+                                                 journal: deletionStore)
         // 設計 §7.2：這一輪建的（或換的）epoch 現在才算數。
         activateCreatorRecorder(code: code, epoch: outcome.epoch,
                                 generation: outcome.extras.syncState?.generation ?? 0)
@@ -1024,24 +1127,44 @@ final class CloudKitSyncService {
         }
         lastSyncTime = Date()
         memberUploadNotAllowed = false
+        deletionStats.detected = lastDetected.count
         noteCreatorRound(state: lastState, plan: lastPlan, fetch: fetched, outcome: outcome, report: report,
-                         hadMirror: publishContext.mirror != nil)
+                         hadMirror: publishContext.mirror != nil, deletions: deletionStats)
 
         // ⑧ 只有 family-<code> 的條件寫入成功才回 true（`syncAndWait` 的語意不變；旅行共享的
         //    owner 選舉靠它）。
         return true
     }
 
+    /// (h) 這一輪的刪除統計（診斷用）。
+    private struct CreatorDeletionRoundStats {
+        /// 整輪偵測到的新刪除（衝突重試不重複計）。
+        var detected = 0
+        /// 這一輪寫出去的延遲清單長度。
+        var delayed = 0
+        /// 這一輪到期、合成標記併入合併的。
+        var due = 0
+        /// 這一輪寫成功的 vault 檔數。
+        var vaulted = 0
+    }
+
     /// 建立者這一輪的診斷欄位（設定頁與 PR7 的卡片用）。**不含家庭代碼、不含 Apple ID**。
     private func noteCreatorRound(state: CreatorServerState?, plan: MemberMergeGate.MergePlan?,
                                   fetch: MemberRecordStore.BatchFetch?, outcome: CreatorPublishOutcome,
-                                  report: CreatorPublishCommit.Report, hadMirror: Bool) {
+                                  report: CreatorPublishCommit.Report, hadMirror: Bool,
+                                  deletions: CreatorDeletionRoundStats) {
         // §4.6 第 1 條的兩種情況只有鏡像分得出來：這台從沒寫過 ext（沒有鏡像）就是第一次啟用，
         // 不是「被舊版重建」——第一次開啟不該跳「成員需要重新允許」的卡片。
         creatorExtrasRebuilt = (state?.extrasRebuilt ?? false) && hadMirror
         creatorLegacyOverwrite = state?.legacyOverwrite
         creatorMembersNeedingUpgrade = plan?.skipNotes(.needsUpgrade).count ?? 0
         creatorStoppedAbsorbing = outcome.plan.stoppedAbsorbing
+        // §5.3／§5.4：最近一次真的寫出去的延遲清單與刪除紀錄（「最近刪除」與總覽橫幅的來源）。
+        creatorHeldDeletions = outcome.extras.heldTombstones
+        creatorDeletionLog = outcome.extras.deletionLog
+        creatorNewDeletionBanner = DeletionBanner.build(log: outcome.extras.deletionLog,
+                                                        seen: deletionStore.seenBanners(code: outcome.code),
+                                                        now: outcome.now)
         let result = outcome.plan.result
         var parts = [
             "members=\(plan?.mergedCount ?? 0)/\(fetch?.found.count ?? 0)",
@@ -1051,6 +1174,10 @@ final class CloudKitSyncService {
             "confirm=\(result.needsConfirmation.count)",
             "held=\(result.heldForMissingChild.count)",
             "unexplained=\(report.unexplained.count)",
+            "deletions=\(deletions.detected)",
+            "delayed=\(deletions.delayed)",
+            "due=\(deletions.due)",
+            "vaulted=\(deletions.vaulted)",
             "attempts=\(outcome.attempts)"
         ]
         if let diagnostic = fetch?.diagnostic { parts.append("fetch=\(diagnostic)") }
@@ -1072,9 +1199,11 @@ final class CloudKitSyncService {
         guard let state = try? CreatorServerState(record: record, context: publishContext) else { return [:] }
         // 有鏡像才算「被舊版重建」（沒有鏡像＝這台第一次啟用，見 noteCreatorRound）。
         if state.extrasRebuilt, publishContext.mirror != nil { creatorExtrasRebuilt = true }
-        // `snapshot` 是 1.16 那一段匯出的（已排除 PendingChildDeletions）；parked 小孩的基準暫存照帶。
+        // `snapshot` 是 1.16 那一段匯出的（已排除 PendingChildDeletions）；parked 小孩（含 vault 內 30 天的）
+        // 的基準暫存照帶。
         return CreatorStateOnlyPublish.fields(state: state, dataJSON: dataJSON, snapshot: snapshot,
-                                              parkedChildIds: PendingChildDeletions.ids(),
+                                              parkedChildIds: PendingChildDeletions.ids()
+                                                  .union(vault.childIds(code: code, now: publishContext.now)),
                                               context: publishContext)
     }
 
@@ -1639,6 +1768,9 @@ final class CloudKitSyncService {
         creatorStoppedAbsorbing = false
         creatorLegacyOverwrite = nil
         creatorRoundDiagnostic = nil
+        creatorHeldDeletions = []
+        creatorDeletionLog = []
+        creatorNewDeletionBanner = nil
     }
 
     /// 1.17：寫回 family-<code> 的錯誤是不是「成員沒有寫入權限」（純判定在 FamilyUploadRejection）。

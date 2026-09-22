@@ -438,10 +438,15 @@ enum CreatorPublishPlanner {
     ///    建立者 Apple ID 的另一台只要在小孩建立到被成員刪除的整段期間沒同步過，它的下一輪就會把
     ///    暫存洗掉，家長之後在原來那台按［保留］仍然從 0 起算。續帶的項目只影響 B、不進 dataJSON
     ///    （`overwritingStars` 只碰快照裡的小孩），事件對他照樣 held，沒有 F1 風險。
+    ///
+    /// - Parameter carryable: 續帶的壽命上限（6b 設計 §5.4、P1）：只有記錄上還有 profile 刪除紀錄的小孩
+    ///   才續帶（`carryableChildIds(in:)`）。紀錄 30 天後被修剪，孤兒暫存（所有認得他的裝置都不再發布）
+    ///   就跟著停；認得的照舊由 `recognized` 決定、parked／vault 內的照舊由 `parked` 決定，不受這一條影響。
     static func starsWritten(of snapshot: FamilySnapshotData,
                              carrying parked: Set<UUID>,
                              recorded: [UUID: StarsWrittenEntry],
                              recognized: Set<UUID>,
+                             carryable: Set<UUID>,
                              from baseline: ServerBaseline) -> StarsWrittenOutput {
         var written = starsWritten(of: snapshot)
         for id in parked where written[id] == nil {
@@ -450,12 +455,17 @@ enum CreatorPublishPlanner {
         }
         var carried: Set<UUID> = []
         for id in recorded.keys.sorted(by: ExtBinary.less)
-        where written[id] == nil && !parked.contains(id) && !recognized.contains(id) {
+        where written[id] == nil && !parked.contains(id) && !recognized.contains(id) && carryable.contains(id) {
             guard let value = baseline.values[id] else { continue }
             written[id] = StarsWrittenEntry(value)
             carried.insert(id)
         }
         return StarsWrittenOutput(entries: written, carriedForward: carried)
+    }
+
+    /// 記錄上（這一輪要寫出去的）刪除紀錄裡有 profile 紀錄的小孩：續帶只對他們做。
+    static func carryableChildIds(in log: [DeletionLogEntry]) -> Set<UUID> {
+        Set(log.filter { $0.kind == Tombstone.Kind.profile.rawValue }.compactMap { UUID(uuidString: $0.entityId) })
     }
 
     /// ext 與 1.16 的四個 key 合成**同一份** fields（§4.4 I2：套用結果與記帳在同一次寫入）。
@@ -481,6 +491,56 @@ enum CreatorPublishPlanner {
             }
             return total + entry.key.utf8.count + value
         }
+    }
+
+    /// `extDeletionLogJSON`（§5.3）的合成（設計 §4.3、P8）：記錄上既有的為底，journal（含這一輪的
+    /// starsClamped）以**整秒鍵**去重——同鍵時既有的那一筆留著，只有 journal 的 `decision`／`vaultRef`
+    /// 非 nil 才覆蓋（家長的決定、vault 參照要能跟著更新）；新的一筆 `publishedAt` 缺就填 `now`。
+    /// 同一輪 journal 裡重複的鍵也只留第一筆。順序：既有照舊、新的照 journal 的順序接在後面。
+    static func mergedDeletionLog(existing: [DeletionLogEntry],
+                                  journal: [DeletionLogEntry],
+                                  now: Date) -> [DeletionLogEntry] {
+        mergeDeletionLog(existing: existing, journal: journal, now: now).entries
+    }
+
+    struct MergedDeletionLog: Sendable {
+        var entries: [DeletionLogEntry]
+        /// journal 的鍵 → 它併進去的那一筆記錄的鍵（同鍵＝自己；決定更新的退路＝被吃下的那一筆）。
+        /// 步驟 7 只清「目標真的留在記錄上」的 journal 項目。
+        var absorbed: [DeletionKey: DeletionKey]
+    }
+
+    static func mergeDeletionLog(existing: [DeletionLogEntry],
+                                 journal: [DeletionLogEntry],
+                                 now: Date) -> MergedDeletionLog {
+        var merged = existing.map(CreatorDeletionStore.normalized)
+        var index: [DeletionKey: Int] = [:]
+        var absorbed: [DeletionKey: DeletionKey] = [:]
+        for (position, entry) in merged.enumerated() where index[entry.key] == nil {
+            index[entry.key] = position
+        }
+        for raw in journal {
+            let entry = CreatorDeletionStore.normalized(raw)
+            // 決定更新的退路（§6.4 到期重蓋時間戳之後，本機標記是重蓋後的 now，摘要的鍵是成員原始的
+            // deletedAt）：同 (id, kind)、還沒決定、不晚於它的那一筆吃下這個決定，不多一筆。
+            let target = index[entry.key]
+                ?? (entry.decision != nil
+                    ? CreatorDeletionStore.pendingIndex(in: merged, identity: entry.key.identity, notAfter: entry.deletedAt)
+                    : nil)
+            if let position = target {
+                if let decision = entry.decision { merged[position].decision = decision }
+                if let vaultRef = entry.vaultRef { merged[position].vaultRef = vaultRef }
+                if merged[position].title == nil { merged[position].title = entry.title }
+                absorbed[entry.key] = merged[position].key
+                continue
+            }
+            var fresh = entry
+            if fresh.publishedAt == nil { fresh.publishedAt = now }
+            index[fresh.key] = merged.count
+            absorbed[fresh.key] = fresh.key
+            merged.append(fresh)
+        }
+        return MergedDeletionLog(entries: merged, absorbed: absorbed)
     }
 
     // MARK: 步驟 5 ＋ 6
@@ -607,16 +667,19 @@ enum CreatorPublishPlanner {
         }
         extras.roster = roster.payload
 
-        // 刪除紀錄＝既有 ＋ PendingPublishJournal 的全部內容 ＋ 這一輪夾到 0 的紀錄（§4.3）。
+        // 刪除紀錄＝既有 ＋ PendingPublishJournal 的全部內容 ＋ 這一輪夾到 0 的紀錄（§4.3），**以鍵去重**
+        // （設計 §4.3、P8）：commit 在「寫入成功、journal.clear 之前」被殺掉，下一輪同一筆會再進來一次；
+        // 記錄上既有的為底，journal 的 `decision`／`vaultRef` 非 nil 才覆蓋。`deletedAt` 一律整秒。
         let clampEntries = result.clamped.map {
             DeletionLogEntry(kind: DeletionLogEntry.starsClampedKind,
                              entityId: $0.child.uuidString,
-                             deletedAt: context.now,
+                             deletedAt: DeletionKey.wholeSecond(context.now),
                              title: "currentStars -\($0.lostCurrent) / totalStarsEarned -\($0.lostTotal)",
                              publishedAt: context.now)
         }
-        extras.deletionLog = DeletionLogEntry.pruned(extras.deletionLog + content.journal + clampEntries,
-                                                     now: context.now,
+        let mergedLog = mergeDeletionLog(existing: extras.deletionLog,
+                                         journal: content.journal + clampEntries, now: context.now)
+        extras.deletionLog = DeletionLogEntry.pruned(mergedLog.entries, now: context.now,
                                                      retentionDays: budget.deletionLogRetentionDays)
         if let held = content.heldTombstones { extras.heldTombstones = held }
         if let syncState = context.syncStateToWrite { extras.syncState = syncState }
@@ -625,9 +688,12 @@ enum CreatorPublishPlanner {
         // 家長決定為止：［保留］→ 他回到快照、由 `starsWritten(of:)` 那一半接手；［刪除］→ 不在
         // `parkedChildIds`、而這台上一輪認得他（鏡像），這一次就丟掉。另一台建立者裝置 park 的小孩
         // （這台不認得）原樣續帶，並記進鏡像的 `carriedForward`，下一輪才不會被當成「這台刪掉的」。
+        // 續帶的壽命（6b 設計 §5.4、P1）：只在記錄上還有他的 profile 刪除紀錄時續帶——紀錄 30 天後
+        // 被修剪掉，孤兒暫存就跟著停，不會被永遠續帶。
         let written = starsWritten(of: snapshot, carrying: content.parkedChildIds,
                                    recorded: state.extras.starsWritten,
                                    recognized: context.mirror?.recognizedChildIds ?? [],
+                                   carryable: carryableChildIds(in: extras.deletionLog),
                                    from: state.baseline)
         extras.starsWritten = written.entries
         extras.writer = context.writer
@@ -638,10 +704,13 @@ enum CreatorPublishPlanner {
 
         let encoded = fields(extras: extras, dataJSON: dataJSON,
                              code: context.code, device: context.deviceIdentifier, now: context.now)
-        // 真的留在記錄上的那幾筆才算「已發布」——被修剪掉的下一輪要再送一次（F3）。
-        let publishedIds = Set(extras.deletionLog.map { "\($0.kind)|\($0.entityId)|\($0.deletedAt.timeIntervalSince1970)" })
-        let publishedJournal = content.journal.filter {
-            publishedIds.contains("\($0.kind)|\($0.entityId)|\($0.deletedAt.timeIntervalSince1970)")
+        // 真的留在記錄上的那幾筆才算「已發布」——被修剪掉的下一輪要再送一次（F3）。鍵是整秒的
+        // `DeletionKey`：帶毫秒的鍵經 ISO8601 一來一回會對不上，journal 就永遠清不掉（設計 §4.3）。
+        // 決定更新被既有的一筆吃下（退路）時，看那一筆有沒有留在記錄上。
+        let publishedKeys = Set(extras.deletionLog.map(\.key))
+        let publishedJournal = content.journal.filter { entry in
+            guard let target = mergedLog.absorbed[CreatorDeletionStore.normalized(entry).key] else { return false }
+            return publishedKeys.contains(target)
         }
 
         return CreatorPublishPlan(result: result,
@@ -691,10 +760,13 @@ enum CreatorStateOnlyPublish {
         // §7.3 最後一列：只要記錄上有 extEpoch，每次寫 dataJSON 都維護 extDataHash 與 extStarsWritten，
         // 暫時關閉的 1.17 才不會被下一輪誤判成「舊版覆寫了星星」（§4.7）。
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
-        extras.starsWritten = CreatorPublishPlanner.starsWritten(of: snapshot, carrying: parkedChildIds,
-                                                                 recorded: state.extras.starsWritten,
-                                                                 recognized: context.mirror?.recognizedChildIds ?? [],
-                                                                 from: state.baseline).entries
+        extras.starsWritten = CreatorPublishPlanner.starsWritten(
+            of: snapshot, carrying: parkedChildIds,
+            recorded: state.extras.starsWritten,
+            recognized: context.mirror?.recognizedChildIds ?? [],
+            carryable: CreatorPublishPlanner.carryableChildIds(
+                in: DeletionLogEntry.pruned(state.extras.deletionLog, now: context.now)),
+            from: state.baseline).entries
         extras.writer = context.writer
         return extras.encodedFields()
     }

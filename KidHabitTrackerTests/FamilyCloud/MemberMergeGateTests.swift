@@ -612,11 +612,13 @@ final class MemberMergeGateTests: XCTestCase {
         XCTAssertTrue(merged.candidateTombstones.isEmpty)
     }
 
-    /// 6a 的空實作一筆都不回報 ⇒ **6a 不改變 1.16 的刪除行為**（vault 與日誌在 6b）。
+    /// 空實作一筆都不回報（＝6a 的行為，測試用；正式偵測器見 `CreatorDeletionDetectorTests`）。
     func testNoOpDetectorReportsNoNewDeletionsIn6a() throws {
         let candidates = [CandidateTombstone(id: childId("x"), kind: "template", deletedAt: t0, memberId: m1)]
         XCTAssertTrue(NoOpDeletionDetector().newDeletions(from: candidates,
                                                           preRound: snapshot(children: [child(knownChild)]),
+                                                          known: KnownDeletions(),
+                                                          localActivity: [:],
                                                           now: t0).isEmpty)
     }
 

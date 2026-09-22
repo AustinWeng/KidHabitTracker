@@ -164,7 +164,9 @@ struct AppConfigDTO: Codable, Sendable, Equatable {
     var memberSyncEnabled: Bool = false
     var generation: Int64 = 0
     var minBuild: Int64 = 0
-    var heldChildDeletionHours: Int64 = 0
+    /// §5.4 的延遲時數。**nil＝記錄上沒有這個欄位**，有效值退回預設 24（`AppConfigSwitch.heldChildDeletionHours`）；
+    /// 明確設 0 才是立即發布。欄位缺席和明確設 0 在型別上分得開（6b 設計 §6.1、P5）。
+    var heldChildDeletionHours: Int64?
     var note: String?
     var updatedAt: Date?
 

@@ -45,22 +45,30 @@ struct CandidateTombstone: Sendable, Equatable, Hashable {
     var memberId: String
 }
 
-/// (h) 的「新刪除」判定介面。**6a 只留介面**，實作（`CreatorDeletionDetector`）在 6b，
-/// 這樣衝突重試與發布日誌的語意在 6a 就可以先接上、先測。
+/// (h) 的「新刪除」判定介面。正式實作是 `CreatorDeletionDetector`（純函式，6b）；
+/// `NoOpDeletionDetector` 留給只想驗合併與星星、不想有刪除紀錄的測試。
 protocol CreatorDeletionDetecting: Sendable {
-    /// - Parameter preRound: **本輪開始前**（`mergeRemote(canonical)` 之前）的本機快照。
-    ///   之後才取的快照看不到被 canonical 殺掉的實體，成員發起的刪除會被誤判成「沒有新刪除」。
+    /// - Parameters:
+    ///   - preRound: **本輪開始前**（任何合併之前）的本機快照。之後才取的快照看不到被 canonical
+    ///     殺掉的實體，成員發起的刪除會被誤判成「沒有新刪除」；衝突重試之間也不重取。
+    ///   - known: (B) 的四個集合（journal／記錄上的紀錄／延遲清單／已決定），每一次 `build` 重組。
+    ///   - localActivity: `SnapshotMergeService.localDiaryActivity(of:)`——小孩的 (A) 要和合併規則 2
+    ///     判死結果一致，漏傳會把「只有日記有活動」的小孩記成刪除（假橫幅）。
     func newDeletions(from candidates: [CandidateTombstone],
                       preRound: FamilySnapshotData,
-                      now: Date) -> [CandidateTombstone]
+                      known: KnownDeletions,
+                      localActivity: [UUID: Date],
+                      now: Date) -> [DetectedDeletion]
 }
 
-/// 6a 的空實作：一筆都不回報 ⇒ **6a 不改變 1.16 的刪除行為**（設計 §4.2 (h)）。
+/// 空實作：一筆都不回報（＝6a 的行為）。測試用。
 struct NoOpDeletionDetector: CreatorDeletionDetecting {
     init() {}
     func newDeletions(from candidates: [CandidateTombstone],
                       preRound: FamilySnapshotData,
-                      now: Date) -> [CandidateTombstone] { [] }
+                      known: KnownDeletions,
+                      localActivity: [UUID: Date],
+                      now: Date) -> [DetectedDeletion] { [] }
 }
 
 // MARK: - 背景解碼的產物

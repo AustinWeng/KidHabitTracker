@@ -204,6 +204,17 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertTrue(creatorStore.saveMirror(AppliedMirror(epoch: "e", savedAt: now), code: code))
         XCTAssertTrue(creatorStore.recordDecision([UUID()], decision: .applied, code: code, epoch: "e"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: creatorStore.fileURL(code: code).path))
+        // 6b：`<code>.deletions.json`（PendingPublishJournal／DecidedDeletions）也在同一個目錄。
+        let deletionStore = CreatorDeletionStore(directory: outbox.directory)
+        XCTAssertTrue(deletionStore.record([DeletionLogEntry(kind: "template", entityId: UUID().uuidString, deletedAt: now)],
+                                           code: code))
+        XCTAssertTrue(deletionStore.exists(code: code))
+        // 6b：`DeletionVault/<code>/` 也在同一棵樹下。
+        let vault = DeletionVault.sibling(of: outbox.directory)
+        XCTAssertNotNil(vault.save(VaultFile(kind: "template", entityId: UUID().uuidString, deletedAt: now, savedAt: now,
+                                             device: "_d", payload: FamilySnapshotData.tombstonesOnly([], exportedAt: now)),
+                                   code: code))
+        XCTAssertTrue(vault.exists(code: code))
         MemberSyncState(epoch: "e", generation: 1, by: me,
                         role: FamilySyncRoute.member.diagnosticName, activated: true)
             .save(code: code, in: defaults)
@@ -214,6 +225,9 @@ final class MemberDepartureTests: XCTestCase {
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: creatorStore.fileURL(code: code).path),
                        "<code>.creator.json 要和 outbox 一起清")
+        XCTAssertFalse(deletionStore.exists(code: code), "<code>.deletions.json 要和 outbox 一起清（6b）")
+        XCTAssertTrue(deletionStore.entries(code: code).isEmpty)
+        XCTAssertFalse(vault.exists(code: code), "DeletionVault/<code>/ 要和 outbox 一起清（6b）")
         XCTAssertNil(creatorStore.loadMirror(code: code))
         XCTAssertTrue(creatorStore.loadApprovals(code: code, epoch: "e").isEmpty)
         XCTAssertTrue(outbox.committedEvents(code: code).isEmpty)
@@ -236,11 +250,20 @@ final class MemberDepartureTests: XCTestCase {
                 .save(code: c, in: defaults)
         }
 
+        let vault = DeletionVault.sibling(of: outbox.directory)
+        for c in [code, other] {
+            XCTAssertNotNil(vault.save(VaultFile(kind: "reward", entityId: UUID().uuidString, deletedAt: now, savedAt: now,
+                                                 device: "_d", payload: FamilySnapshotData.tombstonesOnly([], exportedAt: now)),
+                                       code: c))
+        }
+
         MemberDeparture.clearLocalSyncState(code: code, outbox: outbox, creatorStore: creatorStore, defaults: defaults)
 
         XCTAssertNil(creatorStore.loadMirror(code: code))
         XCTAssertTrue(outbox.committedEvents(code: code).isEmpty)
         XCTAssertNil(MemberSyncState.load(code: code, in: defaults))
+        XCTAssertFalse(vault.exists(code: code), "vault 不另傳也清得到（永遠在 outbox 目錄底下）")
+        XCTAssertTrue(vault.exists(code: other), "別的代碼的 vault 不動")
         XCTAssertNotNil(creatorStore.loadMirror(code: other), "別的代碼不動")
         XCTAssertEqual(outbox.committedEvents(code: other).count, 1)
         XCTAssertNotNil(MemberSyncState.load(code: other, in: defaults))

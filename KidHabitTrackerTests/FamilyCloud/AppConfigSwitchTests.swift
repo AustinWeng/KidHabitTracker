@@ -254,6 +254,97 @@ final class AppConfigSwitchTests: XCTestCase {
         XCTAssertNil(unverifiable.verifiedConfig)
     }
 
+    // MARK: - 4b. §5.4 的延遲時數（6b 設計 §6.1、P5）
+
+    /// 缺欄位 ＝ 24（不是 0）；驗證通過的值優先（過期也可用）；沒有就退回最後一次驗證通過的值；
+    /// 明確 0 ＝ 立即；負值當 0；冒名的設定值拿不出來。
+    func testHeldChildDeletionHoursFallBackToTwentyFourNotZero() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(AppConfigSwitch.heldChildDeletionHours(cache: nil), 24, "從沒讀過 AppConfig")
+        var missing = config()
+        missing.heldChildDeletionHours = nil
+        XCTAssertEqual(AppConfigSwitch.heldChildDeletionHours(
+            cache: AppConfigCache(config: missing, verdict: "trusted", fetchedAt: now)), 24, "記錄上沒有這個欄位")
+        XCTAssertEqual(AppConfigSwitch.heldChildDeletionHours(
+            cache: AppConfigCache(config: missing, verdict: "trusted", fetchedAt: now, lastKnownHeldHours: 6)), 6,
+                       "缺欄位但以前讀過 → 最後一次的值")
+        var zero = config()
+        zero.heldChildDeletionHours = 0
+        XCTAssertEqual(AppConfigSwitch.heldChildDeletionHours(
+            cache: AppConfigCache(config: zero, verdict: "trusted", fetchedAt: now, lastKnownHeldHours: 6)), 0,
+                       "明確 0 ＝ 立即，勝過最後一次的值")
+        var negative = config()
+        negative.heldChildDeletionHours = -5
+        XCTAssertEqual(AppConfigSwitch.heldChildDeletionHours(
+            cache: AppConfigCache(config: negative, verdict: "trusted", fetchedAt: now)), 0, "負值當 0")
+        XCTAssertEqual(AppConfigSwitch.heldChildDeletionHours(
+            cache: AppConfigCache(config: config(), verdict: "trusted", fetchedAt: now.addingTimeInterval(-86_400))), 24,
+                       "過期也可用（它不是開關）")
+        XCTAssertEqual(AppConfigSwitch.heldChildDeletionHours(
+            cache: AppConfigCache(config: zero, verdict: "impostor", fetchedAt: now, lastKnownHeldHours: 12)), 12,
+                       "冒名的設定值拿不出來 → 最後一次驗證通過的值")
+        // 快取經 UserDefaults 一來一回，缺欄位仍是 nil、lastKnownHeldHours 留著。
+        let suite = "AppConfigSwitchTests.heldHours"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        AppConfigCache(config: missing, verdict: "trusted", fetchedAt: now, lastKnownHeldHours: 6).save(to: defaults)
+        let loaded = try XCTUnwrap(AppConfigCache.load(from: defaults))
+        XCTAssertNil(loaded.config?.heldChildDeletionHours)
+        XCTAssertEqual(loaded.lastKnownHeldHours, 6)
+        // 6a 以前存下來的快取（沒有 lastKnownHeldHours、config 帶 heldChildDeletionHours: 0）照樣解得開。
+        let legacy = Data("""
+        {"config":{"memberSyncEnabled":true,"generation":1,"minBuild":0,"heldChildDeletionHours":0},
+         "verdict":"trusted","fetchedAt":0,"lastKnownMinBuild":0,"lastKnownGeneration":1}
+        """.utf8)
+        let decoded = try JSONDecoder().decode(AppConfigCache.self, from: legacy)
+        XCTAssertEqual(decoded.config?.heldChildDeletionHours, 0)
+        XCTAssertNil(decoded.lastKnownHeldHours)
+    }
+
+    /// 正式 gateway 的 CKRecord → DTO：欄位不存在 → nil（不是 0）；存在 → 原值。
+    func testAppConfigDTOKeepsAMissingHeldHoursFieldAsNil() {
+        let record = CKRecord(recordType: "AppConfig", recordID: CKRecord.ID(recordName: AppConfigSwitch.recordName))
+        record["memberSyncEnabled"] = 1 as NSNumber
+        record["generation"] = 2 as NSNumber
+        let missing = CloudKitFamilyCloudGateway.appConfigDTO(from: record)
+        XCTAssertNil(missing.heldChildDeletionHours, "缺欄位 ＝ nil，有效值由 AppConfigSwitch 退回 24")
+        XCTAssertTrue(missing.memberSyncEnabled)
+        record["heldChildDeletionHours"] = 0 as NSNumber
+        XCTAssertEqual(CloudKitFamilyCloudGateway.appConfigDTO(from: record).heldChildDeletionHours, 0, "明確 0 留 0")
+        record["heldChildDeletionHours"] = 48 as NSNumber
+        XCTAssertEqual(CloudKitFamilyCloudGateway.appConfigDTO(from: record).heldChildDeletionHours, 48)
+    }
+
+    /// 讀到缺欄位的 AppConfig 不會把以前記住的時數洗掉；讀到有欄位的就更新。
+    @MainActor
+    func testReaderKeepsTheLastKnownHeldHoursWhenTheFieldIsMissing() async throws {
+        ICloudSignInTestOverride.forced = true
+        defer { ICloudSignInTestOverride.forced = nil }
+        let suite = "AppConfigSwitchTests.reader-held"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        AppConfigCache(config: config(), verdict: "trusted", fetchedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                       lastKnownMinBuild: 0, lastKnownGeneration: 1, lastKnownHeldHours: 12).save(to: defaults)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(austin)
+        var missing = config()
+        missing.heldChildDeletionHours = nil
+        await gateway.setAppConfig(missing)
+        let reader = AppConfigReader(gateway: gateway, defaults: defaults)
+        await reader.refreshIfStale(now: Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertNil(reader.cached?.verifiedConfig?.heldChildDeletionHours)
+        XCTAssertEqual(reader.cached?.lastKnownHeldHours, 12, "缺欄位不洗掉最後一次的值")
+        XCTAssertEqual(AppConfigSwitch.heldChildDeletionHours(cache: reader.cached), 12)
+        var explicit = config()
+        explicit.heldChildDeletionHours = 0
+        await gateway.setAppConfig(explicit)
+        await reader.refresh(now: Date(timeIntervalSince1970: 1_800_010_000))
+        XCTAssertEqual(reader.cached?.lastKnownHeldHours, 0)
+        XCTAssertEqual(AppConfigSwitch.heldChildDeletionHours(cache: reader.cached), 0)
+    }
+
     // MARK: - 5. 讀取（AppConfigReader ＋ Fake gateway）
 
     @MainActor
@@ -285,6 +376,7 @@ final class AppConfigSwitchTests: XCTestCase {
         XCTAssertEqual(cached.verifiedConfig?.generation, 3)
         XCTAssertEqual(cached.lastKnownMinBuild, 9)
         XCTAssertEqual(cached.lastKnownGeneration, 3)
+        XCTAssertEqual(cached.lastKnownHeldHours, 24, "6b：延遲時數也記住最後一次驗證通過的值")
         XCTAssertEqual(AppConfigCache.load(from: defaults), cached, "要真的落地，冷啟動才讀得回來")
 
         // 新鮮的快取不再打 CloudKit。

@@ -27,6 +27,12 @@ struct DashboardView: View {
     @State private var agreementChild: UserProfile?
     /// WP2：另一台裝置刪除、等這台家長決定的小孩（PendingChildDeletions）。
     @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
+    /// 1.17 §5.3：橫幅點進「最近刪除」（建立者路線）。
+    @AppStorage("familyCode") private var familyCode = ""
+    @State private var showRecentDeletions = false
+    @State private var recentDeletionsModel: RecentDeletionsModel?
+
+    private var syncService: CloudKitSyncService { .shared }
 
     private var hiddenChildIds: Set<UUID> {
         PendingChildDeletions.parse(pendingChildDeletionsRaw)
@@ -87,6 +93,14 @@ struct DashboardView: View {
                     // until the underlying init failure is resolved.
                     if cloudKitFellBack {
                         cloudKitFallbackBanner
+                    }
+
+                    // 1.17 §5.3／§5.4（建立者路線）：成員發起的新刪除（一次性）與延遲發布中的小孩。
+                    if let banner = syncService.creatorNewDeletionBanner {
+                        memberDeletionBanner(banner)
+                    }
+                    ForEach(syncService.creatorHeldDeletions, id: \.childId) { held in
+                        heldDeletionBanner(held)
                     }
 
                     // WP2：另一台裝置刪除的小孩，等這台家長決定（刪除／保留）。
@@ -169,6 +183,12 @@ struct DashboardView: View {
                         ThemeManager.storedPalette(forOwnerID: child.id.uuidString)
                     )
             }
+            // 1.17 §5.3：橫幅 → 「最近刪除（30 天）」。
+            .navigationDestination(isPresented: $showRecentDeletions) {
+                if let recentDeletionsModel {
+                    RecentDeletionsView(model: recentDeletionsModel)
+                }
+            }
             #if DEBUG
             // S4 smoke-test hook (an extension of -screenshotMode):
             // launching with "-screenshotTab=growth" lands directly on
@@ -191,6 +211,21 @@ struct DashboardView: View {
                 if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
                    ProcessInfo.processInfo.arguments.contains("-screenshotTab=travel") {
                     screenshotPushTravel = true
+                }
+                // 1.17 §5.3／§5.4：-screenshotDeletionBanner 撥出「媽媽的 iPhone 刪除了 2 項」橫幅
+                // 與「沛沛延遲發布中（剩 18 小時）」那一行（假狀態，不碰檔案）。
+                if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
+                   ProcessInfo.processInfo.arguments.contains("-screenshotDeletionBanner") {
+                    let mom = String(localized: "媽媽的 iPhone")
+                    syncService.creatorNewDeletionBanner = DeletionBanner(byLabel: mom, count: 2, keys: [])
+                    if let younger = children.first(where: { $0.name == DataSeeder.demoYoungerChildName }) {
+                        let tombstoneAt = Date().addingTimeInterval(-6 * 3_600)
+                        syncService.creatorHeldDeletions = [
+                            HeldTombstone(childId: younger.id, tombstoneAt: tombstoneAt,
+                                          heldUntil: tombstoneAt.addingTimeInterval(24 * 3_600),
+                                          byMemberId: "_member_demo", byLabel: mom)
+                        ]
+                    }
                 }
                 // 約定 sheet 驗證鉤子：-screenshotAgreement=sheet 直接打開
                 // 第一位小孩的約定 sheet（simctl 可截圖但不能點）。
@@ -242,6 +277,63 @@ struct DashboardView: View {
                 subtitle: String(localized: "資料目前僅存在本機——點我看原因"),
                 tint: theme.red,
                 kind: .danger,
+                action: nil
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 1.17 §5.3／§5.4 成員發起的刪除（建立者路線）
+
+    private func openRecentDeletions() {
+        recentDeletionsModel = syncService.makeRecentDeletionsModel(code: familyCode)
+        showRecentDeletions = true
+    }
+
+    /// 「媽媽的 iPhone 刪除了 2 項，可在「最近刪除」復原」：點卡片進清單，右側 X 關閉（之後不再顯示）。
+    private func memberDeletionBanner(_ banner: DeletionBanner) -> some View {
+        let who = banner.byLabel ?? String(localized: "另一位家長")
+        return HStack(alignment: .center, spacing: 8) {
+            Button {
+                openRecentDeletions()
+            } label: {
+                bannerContent(
+                    icon: "trash.slash.fill",
+                    title: String(localized: "\(who) 刪除了 \(banner.count) 項"),
+                    subtitle: String(localized: "可在「最近刪除」復原"),
+                    tint: theme.orange,
+                    kind: .review,
+                    action: nil
+                )
+            }
+            .buttonStyle(.plain)
+            Button {
+                syncService.dismissNewDeletionBanner()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title3)
+                    .parentInkSoft()
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "關閉"))
+        }
+    }
+
+    /// 「『沛沛』將在 18 小時後從全家刪除（媽媽的 iPhone 發起），可在「最近刪除」撤銷」。
+    private func heldDeletionBanner(_ held: HeldTombstone) -> some View {
+        let name = allProfiles.first(where: { $0.id == held.childId })?.name ?? String(localized: "小孩")
+        let who = held.byLabel ?? String(localized: "另一位家長")
+        let hours = max(1, Int((held.heldUntil.timeIntervalSince(Date()) / 3_600).rounded(.up)))
+        return Button {
+            openRecentDeletions()
+        } label: {
+            bannerContent(
+                icon: "clock.badge.exclamationmark.fill",
+                title: String(localized: "「\(name)」將在 \(hours) 小時後從全家刪除"),
+                subtitle: String(localized: "\(who) 發起，可在「最近刪除」撤銷"),
+                tint: theme.orange,
+                kind: .review,
                 action: nil
             )
         }

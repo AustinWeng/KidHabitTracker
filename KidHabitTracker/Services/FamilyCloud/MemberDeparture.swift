@@ -99,6 +99,7 @@ struct MemberDeparture {
         // 的 epoch 會擋掉大部分，但沒有理由留下來）。
         Self.clearLocalSyncState(code: code, outbox: outbox,
                                  creatorStore: CreatorSyncStore(directory: outbox.directory),
+                                 deletionStore: CreatorDeletionStore(directory: outbox.directory),
                                  defaults: defaults)
         return removed
     }
@@ -107,7 +108,9 @@ struct MemberDeparture {
     ///
     /// 清的是這台在這個代碼上留下、**不在 store 裡**（所以 `DeviceLocalWipe` 刪 store 檔清不到）
     /// 的東西：recorder 的 session、outbox（`<code>.outbox.json`）、建立者的
-    /// `<code>.creator.json`（AppliedMirror／舊世代決定）、`MemberSyncState.<code>`。
+    /// `<code>.creator.json`（AppliedMirror／舊世代決定）、`<code>.deletions.json`
+    /// （PendingPublishJournal／DecidedDeletions／延遲清單本機副本）、`DeletionVault/<code>/`
+    /// （被刪實體的完整資料，6b）、`MemberSyncState.<code>`。
     /// 少清 `<code>.creator.json` 的後果：家長在建立者手機「只清除這台」後用同一個代碼重建家庭，
     /// 舊的 AppliedMirror 還在；§4.6「舊版重建 ext」一觸發就把上一個世代的 A 聯集回去，
     /// 那批 id 從此被當成已套用 ⇒ 對應的星星永遠不會再套用（F2）。
@@ -123,11 +126,16 @@ struct MemberDeparture {
     static func clearLocalSyncState(code: String,
                                     outbox: StarEventOutbox = .default(),
                                     creatorStore: CreatorSyncStore = .default(),
+                                    deletionStore: CreatorDeletionStore = .default(),
+                                    vault: DeletionVault? = nil,
                                     defaults: UserDefaults = .standard) {
         guard !code.isEmpty else { return }
         StarEventRecorder.shared.deactivate(code: code)
         try? outbox.clear(code: code)
         creatorStore.clear(code: code)
+        deletionStore.clear(code: code)
+        // vault 永遠在 outbox 目錄底下（`DeletionVault.sibling(of:)`），不另傳也清得到。
+        (vault ?? DeletionVault.sibling(of: outbox.directory)).clear(code: code)
         MemberSyncState.clear(code: code, in: defaults)
     }
 }
