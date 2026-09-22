@@ -1,3 +1,4 @@
+import SwiftData
 import XCTest
 @testable import KidHabitTracker
 
@@ -15,7 +16,8 @@ import XCTest
 /// | (e)(f)(g)(h) | 照常收 | 這四道只改快照的內容，不影響事件 |
 /// | (i) 重入 | 整輪停手 | 代碼換了／家庭沒了就什麼都不要寫（F15） |
 ///
-/// 全部是純值運算：沒有 gateway、沒有 SwiftData、沒有 UserDefaults。
+/// 除了 `testChainLandsInTheStoreThroughMergeRemoteChain`（in-memory store，驗疊合鏈真的只 apply 一次）
+/// 之外全部是純值運算：沒有 gateway、沒有 SwiftData、沒有 UserDefaults。
 final class MemberMergeGateTests: XCTestCase {
 
     // MARK: - 固定值
@@ -704,14 +706,86 @@ final class MemberMergeGateTests: XCTestCase {
                                          evaluation(newer, roster: both, context: ctx)],
                                         canonical: canonical, mayStillMerge: { true })
 
-        // 呼叫端要做的事：把這條鏈折成一份，最後只 apply 一次。
-        var folded = plan.chain[0]
-        for remote in plan.chain.dropFirst() {
-            folded = SnapshotMergeService.merge(local: folded, remote: remote).merged
-        }
+        // 呼叫端要做的事：拿**正式的**疊合實作（`SnapshotMergeService.foldingChain`：本機匯出當 local、
+        // 每一折都帶 localActivity）把整條鏈折成一份，最後只 apply 一次——測試裡不自己寫疊合迴圈。
+        let local = snapshot(familyName: "本機",
+                             children: [child(knownChild, name: "本機名字", current: 5, total: 5, clock: at(-days(30)))])
+        let folded = SnapshotMergeService.foldingChain(local: local, remotes: plan.chain, localActivity: [:]).merged
+        XCTAssertEqual(folded.children.count, 1)
         XCTAssertEqual(folded.children.first?.name, "新名字")
         XCTAssertEqual(folded.children.first?.currentStars, 5, "疊了兩位成員，星星一顆都沒被帶進來")
         XCTAssertEqual(plan.mergedCount, 2)
+    }
+
+    /// 同一條鏈進真的 store：`mergeRemoteChain` 只 apply 一次——小孩只有一列、名字是最後一位的、
+    /// 星星還是本機的（(g) 中和 ＋ 疊合都走正式實作）。
+    @MainActor
+    func testChainLandsInTheStoreThroughMergeRemoteChain() throws {
+        let canonical = snapshot(familyName: "canonical",
+                                 children: [child(knownChild, current: 5, total: 5, clock: at(-days(30)))])
+        let older = try record(memberId: m1, modifiedAt: at(10),
+                               snapshot: snapshot(familyName: "比較舊",
+                                                  children: [child(knownChild, name: "舊名字", current: 77, total: 77, clock: at(10))]))
+        let newer = try record(memberId: m2, modifiedAt: at(20), tag: "tag-2",
+                               snapshot: snapshot(familyName: "比較新",
+                                                  children: [child(knownChild, name: "新名字", current: 99, total: 99, clock: at(20))]))
+        let both = FamilyRoster(FamilyRosterPayload(members: [rosterMember(m1), rosterMember(m2)]))
+        let ctx = context(now: at(100),
+                          localStars: [knownChild: StarsValue(currentStars: 5, totalStarsEarned: 5,
+                                                              starsUpdatedAt: at(-days(30)))])
+        let plan = MemberMergeGate.fold([evaluation(older, roster: both, context: ctx),
+                                         evaluation(newer, roster: both, context: ctx)],
+                                        canonical: canonical, mayStillMerge: { true })
+        XCTAssertEqual(plan.chain.count, 3)
+
+        let world = try makeWorld(childId: knownChild, name: "本機名字", stars: 5, clock: at(-days(30)))
+        let suite = "MemberMergeGateTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try SnapshotMergeService.mergeRemoteChain(plan.chain, into: world.family, context: world.context,
+                                                  pendingDefaults: defaults)
+
+        let children = try world.context.fetch(FetchDescriptor<UserProfile>()).filter { $0.role == .child }
+        XCTAssertEqual(children.count, 1, "疊三份快照只 apply 一次，同一個小孩只有一列")
+        XCTAssertEqual(children.first?.id, knownChild)
+        XCTAssertEqual(children.first?.name, "新名字", "內容仲裁是最後寫入者勝")
+        XCTAssertEqual(children.first?.currentStars, 5, "成員快照裡的 77／99 一顆都進不來（(g) 中和）")
+        XCTAssertEqual(children.first?.totalStarsEarned, 5)
+        XCTAssertTrue(PendingChildDeletions.ids(in: defaults).isEmpty)
+    }
+
+    private struct World {
+        var container: ModelContainer
+        var context: ModelContext
+        var family: Family
+    }
+
+    @MainActor
+    private func makeWorld(childId: UUID, name: String, stars: Int, clock: Date) throws -> World {
+        let schema = Schema([
+            Family.self, UserProfile.self, TaskTemplate.self,
+            TaskAssignment.self, TaskInstance.self, Reward.self,
+            RewardRedemption.self, StreakRecord.self, Achievement.self,
+            LevelDefinition.self, GrowthRecord.self, PenaltyRecord.self,
+            DiaryEntry.self,
+            TravelTrip.self, TravelPlace.self, TravelPhoto.self,
+        ])
+        let container = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)]
+        )
+        let context = container.mainContext
+        let family = Family(name: "本機家庭", parentPIN: "0000")
+        context.insert(family)
+        let child = UserProfile(family: family, name: name, role: .child, avatarName: "bear")
+        context.insert(child)
+        child.id = childId
+        child.currentStars = stars
+        child.totalStarsEarned = stars
+        child.starsUpdatedAt = clock
+        child.updatedAt = clock
+        try context.save()
+        return World(container: container, context: context, family: family)
     }
 
     // MARK: - 步驟 3a：這一筆要解到什麼程度

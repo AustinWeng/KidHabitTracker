@@ -17,16 +17,15 @@ import StoreKit
 // 純邏輯（`verify`／`effectiveOn`）和讀取快取（`AppConfigReader`）分開：
 // 前者好測、沒有副作用；後者是唯一碰 gateway 與 UserDefaults 的地方。
 //
-// **這個 PR（第 3 個）的鐵則：開關關閉時行為和 1.16 完全相同。**
+// **鐵則：開關關閉時行為和 1.16 完全相同。**
 // 所以 `AppConfigReader` 刻意**沒有**被接到 `performSync` 上——同步路徑一次
 // CloudKit 讀取都不會多，呼叫序列仍然是「讀標記 → 讀家庭 → 條件寫入」。
-// 冷啟動／回前景的重讀時機（§7.3 的表格第 1 列）留給接線那個 PR，
-// 屆時開關已經有真實用途。
+// 讀取時機（§7.3 的表格第 1 列）在第 6a 個 PR 接上：`KidHabitTrackerApp.init`（冷啟動）與
+// 回前景（`scenePhase == .active`）呼叫 `CloudKitSyncService.refreshAppConfigIfStale()`，
+// 快取 ≤ 1 小時就不讀。`effectiveOn` 只吃本機快取（不讀網路）。
 //
-// PR3 的 `effectiveOn` 只吃本機快取（不讀網路），而快取只有 `AppConfigReader`
-// 寫得進去、這個 PR 又沒有呼叫它——所以實務上恆為 false。
-// 就算它算出 true（例如伺服器上的 `extSyncState.on` 已經是真），
-// `FamilySyncRoute` 的結果也只是寫進診斷 log，**沒有任何寫入路徑會分流**。
+// 建立者把 AppConfig 的值寫進 `extSyncState` 的判定是下面的 `creatorStateWrite`
+// （同樣只吃快取，同步函式）；接線在 `CloudKitSyncService.noteFamilySyncGate`。
 
 enum AppConfigSwitch {
 
@@ -148,6 +147,39 @@ enum AppConfigSwitch {
         if thisBuild < minBuild { return false }
         return true
     }
+
+    // MARK: - 建立者要不要改 extSyncState（純函式，§7.3；SYNC_PR6A_DESIGN.md §7.1 B）
+
+    /// 建立者這一輪要寫進 `family-<code>.extSyncState` 的值。**nil ＝ 不必改**，沿用記錄上的值。
+    ///
+    /// 逐條對應規格 §7.3「建立者什麼時候改 extSyncState」：
+    /// 1. 只有「快取新鮮**而且**驗證通過」的 AppConfig 才算數；讀取失敗或過期 → nil。
+    /// 2. `thisBuild < minBuild`：這個 build 被擋掉了，不替全家開或關開關 → nil。
+    /// 3. **記錄上還沒有 extSyncState、而 AppConfig 是關閉 → nil。** 這一條是鐵則的機器可驗證
+    ///    形式：開關從沒開過的家庭，就算 Austin 的 AppConfig 記錄存在（預設 `memberSyncEnabled = 0`），
+    ///    1.16 的寫入序列也一個位元都不多——`CloudKitSyncServiceBehaviourTests` 的四個 key 斷言靠它。
+    /// 4. 其餘：`on` 或 `generation` 任一不同就寫。**關閉方向也要寫**——Austin 把開關關掉時
+    ///    `effectiveOn` 已經是 false（kill switch），建立者走不到建立者路線，沒有這一條就再也
+    ///    寫不出 `on = false`，成員也就不會照 extSyncState 停下來（§7.3「開啟變成關閉」）。
+    ///
+    /// 「換世代」在型別上綁在這個值上：`CreatorPublishContext.configGeneration` 只能從
+    /// `syncStateToWrite?.generation` 推出，所以 rotate 一定伴隨新 generation 落地（F17）。
+    static func creatorStateWrite(
+        verifiedConfig: AppConfigDTO?,
+        isFresh: Bool,
+        current: ExtSyncState?,
+        thisBuild: Int64,
+        now: Date = .now
+    ) -> ExtSyncState? {
+        guard isFresh, let config = verifiedConfig else { return nil }
+        guard thisBuild >= config.minBuild else { return nil }
+        let desired = ExtSyncState(on: config.memberSyncEnabled, generation: config.generation, decidedAt: now)
+        guard let current else {
+            return desired.on ? desired : nil
+        }
+        guard current.on != desired.on || current.generation != desired.generation else { return nil }
+        return desired
+    }
 }
 
 // MARK: - 快取（§2.6 `AppConfigCache`，UserDefaults）
@@ -204,8 +236,9 @@ struct AppConfigCache: Codable, Sendable, Equatable {
 
 // MARK: - 讀取（唯一碰 gateway 的地方）
 
-/// §7.3 的讀取時機：冷啟動；回前景時快取超過 1 小時；同步開始前快取超過 1 小時。
-/// **PR3 還沒有任何呼叫端**（見檔頭），接線在開關真的有用途的那個 PR。
+/// §7.3 的讀取時機：冷啟動；回前景時快取超過 1 小時。
+/// 呼叫端只有一個：`CloudKitSyncService.refreshAppConfigIfStale()`（App 冷啟動與回前景），
+/// **同步路徑（`performSync`）不碰它**（見檔頭）。
 @MainActor
 final class AppConfigReader {
 

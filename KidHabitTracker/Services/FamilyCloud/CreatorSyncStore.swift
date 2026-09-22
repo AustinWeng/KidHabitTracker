@@ -194,8 +194,13 @@ struct CreatorSyncStore: Sendable {
     }
 
     /// 「只清除這台」、離開家庭、刪除整個家庭時一起清掉（§3.5、§3.6）。
+    /// 唯一的呼叫點是 `MemberDeparture.clearLocalSyncState`（三條路都經過它）。
+    /// 檔案不在就什麼都不做（和 `StarEventOutbox.clear` 同一個寫法）。
     func clear(code: String) {
-        try? FileManager.default.removeItem(at: fileURL(code: code))
+        guard !code.isEmpty else { return }
+        let url = fileURL(code: code)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     // MARK: - 內部：檔案格式

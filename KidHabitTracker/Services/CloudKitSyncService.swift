@@ -81,7 +81,20 @@ final class CloudKitSyncService {
     var memberUploadState: MemberUploadState = .idle
     /// 1.17：成員記錄這一輪的診斷代號。**不含家庭代碼、不含 Apple ID**（PR3 的 log 規則）。
     var memberRecordDiagnostic: String?
-    /// 上面三個 1.17 狀態屬於哪個家庭代碼：換代碼（離開、清除、加入另一個家庭）時一起重設，
+    /// 1.17 §4.6 第 1 條（建立者路線）：雲端的 ext* 被舊版重建，名單已全部退回 pending，
+    /// 成員需要重新允許；PR7 出卡片。
+    var creatorExtrasRebuilt = false
+    /// 1.17 §3.2 (b)（建立者路線）：這一輪有幾位成員的記錄比這台新而被略過（PR7 提示更新）。
+    var creatorMembersNeedingUpgrade = 0
+    /// 1.17 §2.3（建立者路線）：容量階梯踩到底，這一輪沒有套用任何成員記錄，只發布自己的。
+    var creatorStoppedAbsorbing = false
+    /// 1.17 §4.7（建立者路線）：上一次寫 dataJSON 的是建立者 Apple ID 上的舊版裝置、而且改了
+    /// 星星。nil＝沒有偵測到（或記錄上還沒有 extEpoch）。確認卡在 PR7。
+    var creatorLegacyOverwrite: CreatorLegacyOverwrite?
+    /// 1.17（建立者路線）：這一輪的摘要代號（成員數、套用數、等確認數…）。
+    /// **不含家庭代碼、不含 Apple ID**。
+    var creatorRoundDiagnostic: String?
+    /// 上面的 1.17 狀態屬於哪個家庭代碼：換代碼（離開、清除、加入另一個家庭）時一起重設，
     /// 不讓上一個家庭的說明與時間留在設定頁。
     private var familyStatusCode: String?
 
@@ -94,6 +107,22 @@ final class CloudKitSyncService {
     /// `@ObservationIgnored` 讓 Observation 的 init-accessor macro 不去合成儲存屬性。
     @ObservationIgnored
     private let gateway: FamilyCloudGateway
+    /// 1.17 第 6a 個 PR：建立者路線的本機檔案（outbox 與 `<code>.creator.json` 同一個目錄）。
+    /// 正式路徑用 `.default()`（Application Support/SyncOutbox），測試注入暫存目錄。
+    /// **開關關閉時沒有任何一行會碰它們**（唯一的呼叫點在 `performCreatorSync`）。
+    @ObservationIgnored
+    private let starOutbox: StarEventOutbox
+    @ObservationIgnored
+    private let creatorStore: CreatorSyncStore
+    /// (h) 刪除偵測（6a 是 no-op；6b 換成 `CreatorDeletionDetector`）。
+    @ObservationIgnored
+    private let deletionDetector: any CreatorDeletionDetecting
+    /// `PendingPublishJournal`（6a 是永遠空的實作；本體在 6b）。
+    @ObservationIgnored
+    private let publishJournal: any PendingPublishSource
+    /// §7.3 讀取時機（設計 §7.1 A）：AppConfig 只在 App 冷啟動與回前景讀，同步路徑不碰。
+    @ObservationIgnored
+    private lazy var appConfigReader = AppConfigReader(gateway: gateway)
     /// 換 Apple ID 之後清掉 gateway 的 userRecordName 與 CKRecord 快取。
     @ObservationIgnored
     private var accountChangeObserver: NSObjectProtocol?
@@ -114,6 +143,10 @@ final class CloudKitSyncService {
     private init() {
         let gateway = CloudKitFamilyCloudGateway()
         self.gateway = gateway
+        self.starOutbox = .default()
+        self.creatorStore = .default()
+        self.deletionDetector = NoOpDeletionDetector()
+        self.publishJournal = EmptyPendingPublishSource()
         // 換 Apple ID 時把身分與記錄快取丟掉：釘住的建立者比對、刪除權限預檢與
         // mayCreateFamilyRecord 都以 userRecordName 為準，不能用上一個帳號的答案。
         accountChangeObserver = NotificationCenter.default.addObserver(
@@ -124,9 +157,25 @@ final class CloudKitSyncService {
     }
 
     /// 測試注入（`@testable` 可見）。刻意**不**訂閱 `CKAccountChanged`：
-    /// 單元測試不要有背景副作用。
-    init(gateway: FamilyCloudGateway) {
+    /// 單元測試不要有背景副作用。`outbox`／`creatorStore` 不傳就用正式位置
+    /// （建立者路線的測試一律傳暫存目錄，別把測試事件留給其他測試）。
+    init(gateway: FamilyCloudGateway,
+         outbox: StarEventOutbox = .default(),
+         creatorStore: CreatorSyncStore? = nil,
+         deletionDetector: any CreatorDeletionDetecting = NoOpDeletionDetector(),
+         publishJournal: any PendingPublishSource = EmptyPendingPublishSource()) {
         self.gateway = gateway
+        self.starOutbox = outbox
+        self.creatorStore = creatorStore ?? CreatorSyncStore(directory: outbox.directory)
+        self.deletionDetector = deletionDetector
+        self.publishJournal = publishJournal
+    }
+
+    /// 1.17 §7.3 讀取時機（設計 §7.1 A）：App 冷啟動與回前景呼叫；快取 ≤ 1 小時就不讀。
+    /// **不在同步路徑上**：`performSync` 只從本機快取（`AppConfigCache`）讀開關值，
+    /// 開關關閉時一輪同步的 CloudKit 呼叫序列和 1.16 一模一樣。
+    func refreshAppConfigIfStale() async {
+        await appConfigReader.refreshIfStale()
     }
 
     /// Stable per-install device identifier, persisted in the Keychain with
@@ -342,20 +391,43 @@ final class CloudKitSyncService {
             // `noteFamilySyncGate` 是同步函式（不多一個 await、不多一段重入窗口），
             // `effectiveOn` 為假時連 `currentUserRecordName()` 都不呼叫，`decide` 的第一行是
             // `guard effectiveOn else { return .legacy }`，所以控制流必然落到 `case .legacy`
-            // 的 break，下面那一段 1.16 的 read-merge-write 一行都沒改。
+            // 再往下走 1.16 的 read-merge-write（第 6a 個 PR 唯一的例外是 state-only 發布：只有
+            // 釘住的建立者手上有新鮮且驗證過的 AppConfig 要寫時，才多問一次身分、多帶開關欄位）。
             var gate = noteFamilySyncGate(serverRecord: serverRecord, code: code)
             if gate.effectiveOn {
+                gate = await resolveMemberRoute(gate, serverRecord: serverRecord, code: code)
+            } else if gate.creatorStateWrite != nil {
+                // 1.17 第 6a 個 PR（設計 §7.1 B）：開關還沒生效（或已經不再生效），但這台手上有
+                // 新鮮且驗證過的 AppConfig 要寫進 extSyncState——只有釘住的建立者寫得到，所以要
+                // 問一次身分（唯一多出來的網路呼叫）。route 仍然是 `.legacy`：走 1.16 的
+                // read-merge-write，只在同一次條件寫入裡多帶開關欄位（§7.1 C，見下面的 state-only）。
+                // `creatorStateWrite` 在「記錄上沒有 extSyncState 而 AppConfig 是關閉」時恆為 nil，
+                // 開關從沒開過的家庭走不進這個分支。
                 gate = await resolveMemberRoute(gate, serverRecord: serverRecord, code: code)
             }
             switch gate.route {
             case .legacy, .waitingForIdentity, .waitingForPin, .haltedPinMismatch:
                 noteMemberSyncHalted(gate.route == .haltedPinMismatch)
+                // 1.17 第 6a 個 PR（設計 §7.2）：開關從開變關、或這台不再是建立者／成員 → 停止記錄
+                // 星星事件。**只在這個代碼曾經啟用過**（`MemberSyncState.<code>` 存在）才做——
+                // 開關從沒開過的家庭連一次 UserDefaults 寫入都不會發生。拿不到身分／還沒釘住的
+                // 暫時狀態不動（下一輪就會恢復，中途停掉會讓這段期間的加星沒有事件）。
+                if gate.route == .legacy || gate.route == .haltedPinMismatch,
+                   MemberSyncState.load(code: code) != nil {
+                    StarEventRecorder.shared.deactivate(code: code)
+                }
             case .member:
                 return try await performMemberSync(family: family, profiles: profiles, context: context,
                                                    code: code, serverRecord: serverRecord, gate: gate)
             case .creator:
-                break   // 建立者路線是第 6a 個 PR；在那之前照走 1.16 的那一段
+                // 1.17 第 6a 個 PR：建立者路線（規格 §3.2 的八個步驟）。
+                return try await performCreatorSync(family: family, profiles: profiles, context: context,
+                                                    code: code, serverRecord: serverRecord, gate: gate)
             }
+            // 1.17 第 6a 個 PR（設計 §7.1 C）：state-only 發布的輸入。只有「釘住的建立者＝自己、
+            // 記錄的建立者＝自己」而且這一輪有要寫的 extSyncState 時才非 nil；其餘情況——含開關
+            // 從沒開過的家庭、成員、拿不到身分——恆為 nil，下面 1.16 的那一段一個位元都不多寫。
+            let creatorStateWrite: ExtSyncState? = gate.isVerifiedCreator ? gate.creatorStateWrite : nil
 
             var attempt = 0
             while true {
@@ -404,12 +476,22 @@ final class CloudKitSyncService {
                 // 1.16 的四個 key，一次 save。`base:` 一定要傳這一輪讀回來的那一筆——
                 // gateway 靠它把伺服器回來的 CKRecord 原件送回去，這一版不認得的欄位
                 // 才不會在條件寫入時被清掉（規格 §2.7）。
-                let fields: [String: FamilyFieldValue] = [
+                var fields: [String: FamilyFieldValue] = [
                     "familyCode": .string(code),
                     "dataJSON":   .data(jsonData),
                     "updatedAt":  .date(Date()),
                     "deviceName": .string(deviceIdentifier)
                 ]
+                // 1.17 第 6a 個 PR（設計 §7.1 C）：state-only 發布——`creatorStateWrite` 為 nil
+                //（開關從沒開過、或這台不是建立者）時這一段不執行，寫出去的仍然只有 1.16 的四個 key。
+                // 衝突重試時 `serverRecord` 已換成較新的那一版，ext 也跟著從它重算。
+                if let stateWrite = creatorStateWrite, let record = serverRecord {
+                    for (key, value) in creatorStateOnlyFields(record: record, stateWrite: stateWrite,
+                                                               dataJSON: jsonData, snapshot: mergedSnapshot,
+                                                               code: code) {
+                        fields[key] = value
+                    }
+                }
 
                 do {
                     // default policy: fails on stale change tag
@@ -476,8 +558,18 @@ final class CloudKitSyncService {
             thisBuild: AppConfigSwitch.currentBuild,
             debugOverride: nil
         )
-        var state = FamilySyncGateState(route: .legacy, extras: extras, effectiveOn: effectiveOn, me: nil)
-        guard effectiveOn || !decodeIssues.isEmpty else { return state }
+        // 1.17 第 6a 個 PR（設計 §7.1 B）：建立者這一輪要不要把 AppConfig 寫進 extSyncState。
+        // 純函式、同一份快取、不多一段重入窗口。「記錄上沒有 extSyncState 而 AppConfig 是關閉」→ nil，
+        // 所以開關從沒開過的家庭在這裡拿到的仍然是 route＝.legacy、什麼都不寫。
+        let creatorStateWrite = AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: cache?.verifiedConfig,
+            isFresh: cache?.isFresh() ?? false,
+            current: extras.syncState,
+            thisBuild: AppConfigSwitch.currentBuild
+        )
+        var state = FamilySyncGateState(route: .legacy, extras: extras, effectiveOn: effectiveOn, me: nil,
+                                        creatorStateWrite: creatorStateWrite)
+        guard effectiveOn || creatorStateWrite != nil || !decodeIssues.isEmpty else { return state }
         state.route = FamilySyncRoute.decide(
             effectiveOn: effectiveOn,
             pinnedCreator: FamilyCreatorPin.pinned(code: code),
@@ -497,13 +589,20 @@ final class CloudKitSyncService {
                                     code: String) async -> FamilySyncGateState {
         var gate = gate
         gate.me = await currentUserRecordName()
+        let pinnedCreator = FamilyCreatorPin.pinned(code: code)
+        let recordCreator = AppleIDRelation.resolvedName(serverRecord?.creatorUserRecordName,
+                                                         currentUserName: gate.me)
         gate.route = FamilySyncRoute.decide(
             effectiveOn: gate.effectiveOn,
-            pinnedCreator: FamilyCreatorPin.pinned(code: code),
-            recordCreatorResolved: AppleIDRelation.resolvedName(serverRecord?.creatorUserRecordName,
-                                                               currentUserName: gate.me),
+            pinnedCreator: pinnedCreator,
+            recordCreatorResolved: recordCreator,
             me: gate.me
         )
+        // 1.17 第 6a 個 PR：state-only 發布（設計 §7.1 C）看的是「釘住的建立者＝自己而且記錄的
+        // 建立者＝自己」，不看 `effectiveOn`——`route == .creator` 多了 `effectiveOn` 這個前提。
+        if let me = gate.me, !me.isEmpty, let pinnedCreator, !pinnedCreator.isEmpty {
+            gate.isVerifiedCreator = (pinnedCreator == me && recordCreator == me)
+        }
         print("[FamilySync] route=\(gate.route.diagnosticName)")
         return gate
     }
@@ -518,12 +617,19 @@ final class CloudKitSyncService {
         }
     }
 
-    /// 一輪同步算出來的分流依據。`me` 只有在 `effectiveOn` 為真時才會被填。
+    /// 一輪同步算出來的分流依據。`me` 只有在 `effectiveOn` 為真（或這一輪有 `creatorStateWrite`）
+    /// 時才會被填。
     private struct FamilySyncGateState {
         var route: FamilySyncRoute = .legacy
         var extras = FamilyRecordExtras()
         var effectiveOn = false
         var me: String?
+        /// 1.17 第 6a 個 PR（設計 §7.1 B）：這一輪要寫進 extSyncState 的值；nil＝不必改。
+        /// 只有釘住的建立者用得到（`isVerifiedCreator`）。
+        var creatorStateWrite: ExtSyncState?
+        /// 釘住的建立者＝自己而且記錄的建立者＝自己（`resolveMemberRoute` 填）。
+        /// 和 `route == .creator` 的差別：後者還要求 `effectiveOn`；state-only 發布（§7.1 C）看這個。
+        var isVerifiedCreator = false
     }
 
     private var memberStore: MemberRecordStore { MemberRecordStore(gateway: gateway) }
@@ -719,6 +825,275 @@ final class CloudKitSyncService {
         return false
     }
 
+    // MARK: - 1.17 第 6a 個 PR：建立者路線（規格 §3.2；SYNC_PR6A_DESIGN.md §2）
+
+    /// 建立者路線：§3.2 的八個步驟，每一步在程式碼裡都標了 ①–⑧。
+    ///
+    /// 骨架照 `performMemberSync`（早退、`mayStillMerge`、race guard、診斷欄位），差別在
+    /// 「寫的是 family-`<code>`、而且回 true」。四條鐵則在這裡的對應物：
+    /// * **開關關閉時不走這裡**：唯一的呼叫點是 `performSync` 的 `case .creator`，而
+    ///   `FamilySyncRoute.decide` 的第一行是 `guard effectiveOn else { return .legacy }`。
+    /// * **星星基準一律伺服器值**：B 由 `CreatorServerState`（型別層面只吃伺服器記錄）在
+    ///   `CreatorPublisher.publish` 的重試迴圈裡重建；這個函式裡**沒有** `ServerBaseline(`。
+    /// * **先寫成功再改本機**：這個函式裡**沒有** `saveFamilyRecord`（整條路線唯一的寫入點在
+    ///   `CreatorPublisher.publish`），本機 store 的星星只在 `CreatorPublishCommit.commit` 裡改，
+    ///   而它只吃寫入成功才做得出來的 `CreatorPublishOutcome`。
+    /// * **每一份成員記錄合併前都呼叫 `mayStillMerge`**：`MemberMergeGate.fold` 的迴圈第一行。
+    ///
+    /// `CreatorRouteTests` 用原始碼比對把這幾件事釘住。
+    private func performCreatorSync(family: Family, profiles: [UserProfile], context: ModelContext,
+                                    code: String, serverRecord: FamilyRecordDTO?,
+                                    gate: FamilySyncGateState) async throws -> Bool {
+        // ① 閘門：共用 1.16——`performSync` 開頭的 `FamilySyncGate.allows`、刪除標記、
+        //    `cleanUpMemberRecordAfterFamilyDeletion`、`drainMemberRecordCleanupQueue` 都在分流之前
+        //    做完了。建立者路線的前提是記錄存在（route 看的 extSyncState 就在記錄上）；記錄不在的
+        //    家庭落在 1.16 那一段（那邊才有 `mayCreateFamilyRecord`）。
+        guard let record = serverRecord, let me = gate.me, !me.isEmpty else { return false }
+        let now = Date()
+        let store = creatorStore
+        let outbox = starOutbox
+        let memberStore = self.memberStore
+
+        // 設計 §7.2：記錄上已經有 extEpoch 才啟用記錄器，epoch 一律取伺服器上的。第一次啟用
+        // （這一輪才建 epoch）要等條件寫入成功之後（⑦）——發布失敗會留下一批 ep
+        // 不存在於伺服器的事件，下一輪全部變成「等家長確認」。
+        if let epoch = gate.extras.epoch, !epoch.isEmpty {
+            activateCreatorRecorder(code: code, epoch: epoch,
+                                    generation: gate.extras.syncState?.generation ?? 0)
+        }
+
+        // 這一輪從頭到尾不變的輸入（衝突重試之間也不變）：now、要寫的 extSyncState（§7.3）、
+        // §4.6 還原用的鏡像（② 讀一次，整輪共用）。
+        let publishContext = CreatorPublishContext(
+            code: code, deviceIdentifier: deviceIdentifier, writer: creatorWriter, now: now,
+            syncStateToWrite: gate.creatorStateWrite, mirror: store.loadMirror(code: code))
+
+        // ②c 本輪開始前的本機快照：(h) 刪除偵測的比對基準。**在任何合併之前取、衝突重試之間
+        //    不重取**（合併過再取就看不到被 canonical 殺掉的實體，成員發起的刪除會被誤判成沒有）。
+        let preRound = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles,
+                                          hiddenChildIds: PendingChildDeletions.ids())
+
+        // ③ 的結果整輪只讀一次：衝突重試沿用讀回來的成員 DTO（設計 §2 步驟 6）。
+        var fetched: MemberRecordStore.BatchFetch?
+        var discovered: [MemberRecordDTO] = []
+        var discoveryOutcome: FamilyRoster.DiscoveryOutcome?
+        var lastState: CreatorServerState?
+        var lastPlan: MemberMergeGate.MergePlan?
+        var buildError: Error?
+
+        let outcome: CreatorPublishOutcome
+        do {
+            // ⑥ 發布：整條路線唯一的條件寫入在 `CreatorPublisher.publish` 裡（V 與 A 同一次寫出，
+            //    I2）；serverRecordChanged 用較新的記錄從 ② 重做，最多 2 次。`build` 每一次嘗試都
+            //    會被呼叫一次。
+            outcome = try await CreatorPublisher(gateway: gateway)
+                .publish(serverRecord: record, context: publishContext) { state in
+                    // ② 讀記錄 → 版本探測 → `ServerDecodedSnapshot`（合併與基準共用一份）→ B →
+                    //    ext 檢查（§4.6 epoch 決策與鏡像還原、§4.7 舊版覆寫偵測、§7.3 extSyncState）：
+                    //    全部在 `CreatorServerState`，publisher 在迴圈裡用**這一次要寫的記錄**重建。
+                    lastState = state
+                    // F15：每個 await 回來都要再確認一次代碼沒換、家庭還在、這一輪沒被取消。
+                    guard Self.mayStillMerge(family: family, code: code) else { return nil }
+                    let roster = FamilyRoster(state.extras.roster)
+                    // (g) 中和用的本機星星＝餵給 ledger 的 knownChildIds（同一份，含 PendingChildDeletions）。
+                    let ctx = MemberMergeGate.Context(
+                        code: code, me: me, epoch: state.epoch, now: now,
+                        localStars: Self.localStars(of: family.profiles ?? profiles),
+                        canonicalTombstones: MemberMergeGate.tombstoneKeys(of: state.decoded.snapshot))
+
+                    // ③ 讀成員記錄（只在第一次嘗試）。
+                    if fetched == nil {
+                        // ③a 名單上 active／pending 的成員（上限 20）以 recordID 批次讀，每批 5 筆，
+                        //     partialFailure 逐筆：unknownItem＝記錄已不在，其他錯誤＝這一位這一輪略過。
+                        let batch = await memberStore.fetchMembers(names: roster.fetchTargets)
+                        guard Self.mayStillMerge(family: family, code: code) else { return nil }
+                        // ③b 需要時跑發現查詢（§3.4，10 分鐘節流；失敗不更新計時，只記診斷）。
+                        if MemberDiscoveryThrottle.shouldQuery(code: code, trigger: .syncRound, now: now) {
+                            switch await memberStore.discover(code: code) {
+                            case .records(let records):
+                                discovered = records
+                                // 先在名單的副本上算一次結果（純函式）；節流的計時等寫入成功才更新（⑦）。
+                                var probe = roster
+                                discoveryOutcome = probe.discovered(records, code: code, me: me, now: now)
+                            case .failed(let reason):
+                                MemberDiscoveryThrottle.noteFailure(code: code, reason: reason)
+                            }
+                            guard Self.mayStillMerge(family: family, code: code) else { return nil }
+                        }
+                        fetched = batch
+                    }
+                    guard let batch = fetched else { return nil }
+
+                    // ④ 九道關卡：`prepare`（背景解碼＋(a)–(h)，nonisolated）→ `fold`（迴圈第一行是
+                    //    mayStillMerge，(i)）→ `mergeRemoteChain` **一次 apply**（canonical 在鏈的第一折）。
+                    let evaluations = await MemberMergeGate.prepare(batch.found, roster: roster, in: ctx)
+                    let plan = MemberMergeGate.fold(evaluations, canonical: state.decoded.snapshot) {
+                        Self.mayStillMerge(family: family, code: code)
+                    }
+                    guard !plan.stoppedEarly else { return nil }
+                    do {
+                        try SnapshotMergeService.mergeRemoteChain(plan.chain, into: family, context: context)
+                    } catch {
+                        // 合併失敗＝這一輪不發布（照 1.16：mergeRemote 丟錯就走一般錯誤處理）。
+                        buildError = error
+                        return nil
+                    }
+                    self.lastDownloadSyncTime = Date()
+                    // (h) 刪除偵測：6a 是 no-op 偵測器，只把候選（成員標記 − canonical 標記）算出來；
+                    //     真正的「新刪除」判定、vault 與 PendingPublishJournal 在 6b。
+                    _ = self.deletionDetector.newDeletions(from: plan.candidateTombstones,
+                                                           preRound: preRound, now: now)
+                    lastPlan = plan
+
+                    // ⑤ 的候選：成員事件由 `fold` 產生（`serverSeenAt`＝成員記錄的 modificationDate，
+                    //    §4.4 I3），建立者自己的 outbox 由 planner 補 `serverSeenAt = now`。套用本身
+                    //    （`StarEventLedger.apply`，base＝② 的 B）在 `CreatorPublishPlanner.plan`，
+                    //    只算值、不碰本機 store。
+                    var changes = CreatorRosterChanges()
+                    changes.discovered = discovered
+                    changes.absorbed = plan.absorbed          // 只有真的合併過內容的 active 成員前進 absorbedTag
+                    changes.sighted = plan.sighted
+                    changes.missingRecordNames = batch.missing
+                    // 匯出（合併之後、覆寫星星之前）：剝旅行四欄（F12）、排除 PendingChildDeletions。
+                    let exported = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles,
+                                                      hiddenChildIds: PendingChildDeletions.ids())
+                        .strippingTravelShare()
+                    return CreatorRoundContent(snapshot: exported,
+                                               gate: ctx,
+                                               memberCandidates: plan.candidates,
+                                               creatorOutbox: outbox.committedEvents(code: code),
+                                               approvals: store.loadApprovals(code: code, epoch: state.epoch),
+                                               roster: changes,
+                                               journal: self.publishJournal.entries(code: code))
+                }
+        } catch let error as CreatorPublishError {
+            switch error {
+            case .needsUpgrade:
+                // 語意照 1.16 的版本閘門：不套用、不覆寫，請使用者更新。
+                syncBlockedNeedsUpgrade = true
+                return false
+            case .noBaseline:
+                // 語意照 1.16：dataJSON 缺 → invalidData；解不開 → 「雲端資料無法解析」，都不寫。
+                guard let data = record.dataJSON else { throw SyncError.invalidData }
+                syncError = String(localized: "雲端資料無法解析，已暫停同步（版本 \(SnapshotVersionProbe.version(of: data) ?? -1)）")
+                return false
+            case .stopped:
+                // 代碼換了／家庭沒了／合併失敗：這一輪什麼都沒寫。
+                if let buildError { throw buildError }
+                return false
+            }
+        }
+        // 其他錯誤（`FamilyCloudError`：重試用盡、離線、被拒…）照 1.16 往外丟，由 performSync 的
+        // 一般錯誤處理接（建立者＝釘住的建立者，不可能是「成員寫回被拒」）。
+
+        syncBlockedNeedsUpgrade = false
+        // await 回來：家庭可能已經被離開／清除／刪除（和 1.16 的 race guard 同一種檢查）。
+        // 伺服器已經寫成功（V 與 A 都在上面）所以回 true；本機這一份沒有東西可改，也不能改
+        // （Family 可能已經從 store 刪掉）。
+        guard Self.mayStillMerge(family: family, code: code) else { return true }
+
+        // ⑦ 寫入成功之後（順序固定、每一項只有一個呼叫點）：本機星星（含 §4.8 保護）→ 清 outbox
+        //    中已進 A／已決定的 → AppliedMirror → PendingPublishJournal → 本機的舊世代決定。
+        let report = CreatorPublishCommit.commit(outcome,
+                                                 children: family.profiles ?? profiles,
+                                                 context: context,
+                                                 store: store,
+                                                 outbox: outbox,
+                                                 journal: publishJournal)
+        // 設計 §7.2：這一輪建的（或換的）epoch 現在才算數。
+        activateCreatorRecorder(code: code, epoch: outcome.epoch,
+                                generation: outcome.extras.syncState?.generation ?? 0)
+        if let discoveryOutcome {
+            MemberDiscoveryThrottle.noteSuccess(code: code, outcome: discoveryOutcome, now: now)
+        }
+        lastSyncTime = Date()
+        memberUploadNotAllowed = false
+        noteCreatorRound(state: lastState, plan: lastPlan, fetch: fetched, outcome: outcome, report: report,
+                         hadMirror: publishContext.mirror != nil)
+
+        // ⑧ 只有 family-<code> 的條件寫入成功才回 true（`syncAndWait` 的語意不變；旅行共享的
+        //    owner 選舉靠它）。
+        return true
+    }
+
+    /// 建立者這一輪的診斷欄位（設定頁與 PR7 的卡片用）。**不含家庭代碼、不含 Apple ID**。
+    private func noteCreatorRound(state: CreatorServerState?, plan: MemberMergeGate.MergePlan?,
+                                  fetch: MemberRecordStore.BatchFetch?, outcome: CreatorPublishOutcome,
+                                  report: CreatorPublishCommit.Report, hadMirror: Bool) {
+        // §4.6 第 1 條的兩種情況只有鏡像分得出來：這台從沒寫過 ext（沒有鏡像）就是第一次啟用，
+        // 不是「被舊版重建」——第一次開啟不該跳「成員需要重新允許」的卡片。
+        creatorExtrasRebuilt = (state?.extrasRebuilt ?? false) && hadMirror
+        creatorLegacyOverwrite = state?.legacyOverwrite
+        creatorMembersNeedingUpgrade = plan?.skipNotes(.needsUpgrade).count ?? 0
+        creatorStoppedAbsorbing = outcome.plan.stoppedAbsorbing
+        let result = outcome.plan.result
+        var parts = [
+            "members=\(plan?.mergedCount ?? 0)/\(fetch?.found.count ?? 0)",
+            "missing=\(fetch?.missing.count ?? 0)",
+            "skipped=\(fetch?.skipped.count ?? 0)",
+            "applied=\(result.appliedOrder.count)",
+            "confirm=\(result.needsConfirmation.count)",
+            "held=\(result.heldForMissingChild.count)",
+            "unexplained=\(report.unexplained.count)",
+            "attempts=\(outcome.attempts)"
+        ]
+        if let diagnostic = fetch?.diagnostic { parts.append("fetch=\(diagnostic)") }
+        if report.storeSaveFailed { parts.append("store-save-failed") }
+        if let plan, !plan.issues.isEmpty { parts.append("issues=\(plan.issues.count)") }
+        creatorRoundDiagnostic = parts.joined(separator: " ")
+    }
+
+    /// 設計 §7.1 C：state-only 發布要疊到 1.16 四個 key 上的 ext 欄位。
+    /// 經過 `CreatorServerState`（§4.6 還原、名單退回 pending、epoch 的 create／rotate 判定）
+    /// 但不讀成員、不套事件。版本閘門與解碼在 1.16 那一段已經做過，所以建不出 state 只可能是
+    /// 極端情況：退回什麼都不多寫（＝1.16 行為）。
+    private func creatorStateOnlyFields(record: FamilyRecordDTO, stateWrite: ExtSyncState,
+                                        dataJSON: Data, snapshot: FamilySnapshotData,
+                                        code: String) -> [String: FamilyFieldValue] {
+        let publishContext = CreatorPublishContext(
+            code: code, deviceIdentifier: deviceIdentifier, writer: creatorWriter, now: Date(),
+            syncStateToWrite: stateWrite, mirror: creatorStore.loadMirror(code: code))
+        guard let state = try? CreatorServerState(record: record, context: publishContext) else { return [:] }
+        // 有鏡像才算「被舊版重建」（沒有鏡像＝這台第一次啟用，見 noteCreatorRound）。
+        if state.extrasRebuilt, publishContext.mirror != nil { creatorExtrasRebuilt = true }
+        return CreatorStateOnlyPublish.fields(state: state, dataJSON: dataJSON, snapshot: snapshot,
+                                              context: publishContext)
+    }
+
+    /// `extWriter`：`"<appVersion>(<build>)|<deviceIdentifier>"`（規格 §2.3）。
+    private var creatorWriter: String {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        return "\(Self.appVersion ?? "0")(\(build))|\(deviceIdentifier)"
+    }
+
+    /// 設計 §7.2：建立者的記錄器啟用。`by` 是 `StarEvent.creatorAuthor`、role 是 creator、
+    /// `clearingOutbox` **永遠 false**（換世代時舊事件不清，讓它們走「等確認、預設略過」或 90 天
+    /// 過期）。已經是同一個 session、而且狀態也已經存好時不重複 activate——`activate` 會重設
+    /// 進行中的交易，同步中途家長剛按的加星若還沒 commit 就會被丟掉。
+    private func activateCreatorRecorder(code: String, epoch: String, generation: Int64) {
+        let session = StarEventRecorder.Session(code: code, epoch: epoch, by: StarEvent.creatorAuthor)
+        let role = FamilySyncRoute.creator.diagnosticName
+        if StarEventRecorder.shared.session == session,
+           let stored = MemberSyncState.load(code: code),
+           stored.activated, stored.role == role, stored.generation == Int(generation) {
+            return
+        }
+        StarEventRecorder.shared.activate(session, generation: Int(generation), role: role)
+    }
+
+    /// (g) 中和與 ledger 的 `knownChildIds` 共用的一份：建立者本機每個小孩的星星，
+    /// **含 `PendingChildDeletions` 裡的小孩**（他們還在 store 裡，只是不顯示、不匯出；
+    /// 他們的事件要留成 `heldForMissingChild`，不是被當成「不認識的小孩」丟掉）。
+    private static func localStars(of profiles: [UserProfile]) -> [UUID: StarsValue] {
+        var stars: [UUID: StarsValue] = [:]
+        for child in profiles where child.role == .child {
+            stars[child.id] = StarsValue(currentStars: child.currentStars,
+                                         totalStarsEarned: child.totalStarsEarned,
+                                         starsUpdatedAt: child.starsUpdatedAt)
+        }
+        return stars
+    }
+
     /// §3.1 步驟 6a（SYNC_PR5_DESIGN.md:327）：把本機 store 的星星重算成
     /// 「canonical ＋ 這台還沒被套用的事件」，值不同才寫回；§4.8 判定為「無法解釋」的
     /// 小孩跳過不覆蓋，只記下差異與發現時間（確認卡在第 7 個 PR）。
@@ -830,7 +1205,11 @@ final class CloudKitSyncService {
     /// 所以 1.16 行為下這裡只有一次 UserDefaults 讀取，一個網路呼叫都不多打。
     private func cleanUpMemberRecordAfterFamilyDeletion(code: String, status: RemoteDeletionStatus) async {
         guard status.isDeleted else { return }
-        guard MemberSyncState.load(code: code) != nil else { return }
+        guard let state = MemberSyncState.load(code: code) else { return }
+        // 1.17 第 6a 個 PR（設計 §2 步驟 1）：建立者**自己**沒有成員記錄——`retireMine` 會先
+        // `locateMine`，找不到就進不了刪除，等於白打一次網路呼叫。這台曾經以建立者身分啟用過
+        // 記錄器（role＝creator）就直接略過。
+        guard state.role != FamilySyncRoute.creator.diagnosticName else { return }
         guard let me = await currentUserRecordName(), !me.isEmpty else { return }
         await retireMemberRecord(code: code, me: me, reason: .leaving)
     }
@@ -1226,6 +1605,11 @@ final class CloudKitSyncService {
         memberNeedsActivationReview = false
         memberUploadState = .idle
         memberRecordDiagnostic = nil
+        creatorExtrasRebuilt = false
+        creatorMembersNeedingUpgrade = 0
+        creatorStoppedAbsorbing = false
+        creatorLegacyOverwrite = nil
+        creatorRoundDiagnostic = nil
     }
 
     /// 1.17：寫回 family-<code> 的錯誤是不是「成員沒有寫入權限」（純判定在 FamilyUploadRejection）。

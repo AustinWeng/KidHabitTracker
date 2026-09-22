@@ -190,7 +190,118 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertEqual(readiness.unsentStarEvents, 0)
     }
 
+    // MARK: - 5. 本機同步狀態的清除（1.17 第 6a 個 PR 驗收必修 4）
+
+    /// `retire` 之後 outbox、`<code>.creator.json`（AppliedMirror／舊世代決定）、`MemberSyncState`
+    /// 全部不在。少清建立者檔的後果：同一個代碼重建家庭時 §4.6 把上一個世代的 A 聯集回去，
+    /// 那批 id 從此被當成已套用，對應的星星永遠不會再套用（F2）。
+    func testRetireClearsTheCreatorSyncStoreFileTogetherWithTheOutbox() async throws {
+        let outbox = makeOutbox()
+        let event = StarEvent.general(src: "a", child: UUID(), dCur: 1, dTot: 1, ep: "e", by: me)
+        _ = try outbox.appendPending(event, code: code, epoch: "e")
+        try outbox.commit(ids: [event.id], code: code)
+        let creatorStore = CreatorSyncStore(directory: outbox.directory)
+        XCTAssertTrue(creatorStore.saveMirror(AppliedMirror(epoch: "e", savedAt: now), code: code))
+        XCTAssertTrue(creatorStore.recordDecision([UUID()], decision: .applied, code: code, epoch: "e"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: creatorStore.fileURL(code: code).path))
+        MemberSyncState(epoch: "e", generation: 1, by: me,
+                        role: FamilySyncRoute.member.diagnosticName, activated: true)
+            .save(code: code, in: defaults)
+        let gateway = FakeFamilyCloudGateway()
+        await seedMyRecord(gateway, withContent: true)
+
+        _ = await makeDeparture(gateway, outbox: outbox).retire()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: creatorStore.fileURL(code: code).path),
+                       "<code>.creator.json 要和 outbox 一起清")
+        XCTAssertNil(creatorStore.loadMirror(code: code))
+        XCTAssertTrue(creatorStore.loadApprovals(code: code, epoch: "e").isEmpty)
+        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty)
+        XCTAssertNil(MemberSyncState.load(code: code, in: defaults))
+    }
+
+    /// 三條路共用的清除函式本身：只清這個代碼的，別的代碼一格不動；空代碼什麼都不做；
+    /// 檔案本來就不在（開關從沒開過的家庭）也不會炸。
+    func testClearLocalSyncStateOnlyTouchesTheGivenCode() throws {
+        let outbox = makeOutbox()
+        let creatorStore = CreatorSyncStore(directory: outbox.directory)
+        let other = "OTHER00002"
+        for c in [code, other] {
+            let event = StarEvent.general(src: "a-\(c)", child: UUID(), dCur: 1, dTot: 1, ep: "e", by: me)
+            _ = try outbox.appendPending(event, code: c, epoch: "e")
+            try outbox.commit(ids: [event.id], code: c)
+            XCTAssertTrue(creatorStore.saveMirror(AppliedMirror(epoch: "e", savedAt: now), code: c))
+            MemberSyncState(epoch: "e", generation: 1, by: StarEvent.creatorAuthor,
+                            role: FamilySyncRoute.creator.diagnosticName, activated: true)
+                .save(code: c, in: defaults)
+        }
+
+        MemberDeparture.clearLocalSyncState(code: code, outbox: outbox, creatorStore: creatorStore, defaults: defaults)
+
+        XCTAssertNil(creatorStore.loadMirror(code: code))
+        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty)
+        XCTAssertNil(MemberSyncState.load(code: code, in: defaults))
+        XCTAssertNotNil(creatorStore.loadMirror(code: other), "別的代碼不動")
+        XCTAssertEqual(outbox.committedEvents(code: other).count, 1)
+        XCTAssertNotNil(MemberSyncState.load(code: other, in: defaults))
+
+        MemberDeparture.clearLocalSyncState(code: "", outbox: outbox, creatorStore: creatorStore, defaults: defaults)
+        XCTAssertNotNil(creatorStore.loadMirror(code: other), "空代碼什麼都不做")
+        // 再清一次已經空的代碼：沒有檔案也不會炸。
+        MemberDeparture.clearLocalSyncState(code: code, outbox: outbox, creatorStore: creatorStore, defaults: defaults)
+        XCTAssertNil(creatorStore.loadMirror(code: code))
+    }
+
+    /// 三條路都要經過同一個清除函式（UI 無法單元測試，用原始碼比對釘住）：
+    /// `retire()`（成員路線的離開／只清這台）、`DeviceLocalWipe.armClearingLocalState()`（建立者與
+    /// 1.16 路線的只清這台／離開，含「已被刪除」頁的清除）、`SettingsView.deleteLocalData()`
+    /// （刪除整個家庭）。
+    func testAllThreeDeparturePathsClearTheLocalSyncState() throws {
+        let departure = try source("KidHabitTracker/Services/FamilyCloud/MemberDeparture.swift")
+        XCTAssertTrue(try body(of: "func retire(", in: departure).contains("Self.clearLocalSyncState(code: code"))
+
+        let wipe = try source("KidHabitTracker/Services/DeviceLocalWipe.swift")
+        let armBody = try body(of: "static func armClearingLocalState()", in: wipe)
+        let clearAt = try XCTUnwrap(armBody.range(of: "MemberDeparture.clearLocalSyncState(code: code)"))
+        let armAt = try XCTUnwrap(armBody.range(of: "\n        arm()"))
+        XCTAssertLessThan(clearAt.lowerBound, armAt.lowerBound, "要在 arm() 清掉家庭代碼之前清")
+
+        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        let deleteBody = try body(of: "private func deleteLocalData()", in: settings)
+        let clearInDelete = try XCTUnwrap(deleteBody.range(of: "MemberDeparture.clearLocalSyncState(code: code)"))
+        let journalClear = try XCTUnwrap(deleteBody.range(of: "WholeFamilyDeletionJournal.clear()"))
+        XCTAssertLessThan(clearInDelete.lowerBound, journalClear.lowerBound,
+                          "代碼從進行中紀錄拿，要在它被清掉之前")
+        // 建立者的「只清除這台／離開」（非成員路線那一支）與「已被刪除」頁的清除都走 armClearingLocalState。
+        XCTAssertTrue(try body(of: "private func armDeferredDeviceWipe()", in: settings)
+            .contains("DeviceLocalWipe.armClearingLocalState()"))
+        let deleted = try source("KidHabitTracker/Views/Launch/FamilyDeletedView.swift")
+        XCTAssertTrue(try body(of: "private func clearThisDevice()", in: deleted)
+            .contains("DeviceLocalWipe.armClearingLocalState()"))
+    }
+
     // MARK: - 測試世界
+
+    private func source(_ relativePath: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        guard let text = try? String(contentsOf: root.appendingPathComponent(relativePath), encoding: .utf8) else {
+            throw XCTSkip("讀不到原始碼 \(relativePath)")
+        }
+        return text
+    }
+
+    /// 從 `marker` 起、到下一個同層成員宣告為止的原始碼片段。
+    private func body(of marker: String, in text: String) throws -> String {
+        let start = try XCTUnwrap(text.range(of: marker), marker)
+        let rest = text[start.upperBound...]
+        let ends = ["\n    private func ", "\n    static func ", "\n    func ", "\n    /// ",
+                    "\n    @MainActor\n", "\n    @discardableResult\n", "\n    // MARK: "]
+            .compactMap { rest.range(of: $0)?.lowerBound }
+        return String(rest[..<(ends.min() ?? rest.endIndex)])
+    }
 
     private func makeOutbox() -> StarEventOutbox {
         StarEventOutbox(directory: tempRoot.appendingPathComponent("outbox", isDirectory: true))

@@ -97,6 +97,13 @@ enum DeviceLocalWipe {
         TravelLocalCaches.removeAll()
         TravelShareIntro.hasShown = false
         Task { await TravelShareEngine.shared.resetState() }
+        // 1.17 §3.5／§3.6：這台在這個代碼上的同步狀態（outbox、<code>.creator.json、
+        // MemberSyncState、recorder session）住在 Application Support/SyncOutbox，不在 store 裡，
+        // performIfPending 刪 store 檔清不到；要在 arm() 清掉代碼之前另外清。
+        // 開關從沒開過的家庭沒有這些檔案，這裡是空操作。
+        if let code = UserDefaults.standard.string(forKey: familyCodeKey), !code.isEmpty {
+            MemberDeparture.clearLocalSyncState(code: code)
+        }
         arm()
     }
 

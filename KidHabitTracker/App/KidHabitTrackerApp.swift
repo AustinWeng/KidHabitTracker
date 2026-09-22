@@ -36,6 +36,13 @@ struct KidHabitTrackerApp: App {
         // 下一輪重算（V ＝ canonical ＋ Σ事件）會把那些星星抹掉（F2 最大的來源）。
         // 開關關閉時那個 key 不存在（1.16 從來沒有人寫過它），這一行是 no-op。
         StarEventRecorder.shared.prime()
+        // 1.17 遠端開關（SYNC_1.17_SPEC.md §7.3 讀取時機第 1 列；SYNC_PR6A_DESIGN.md §7.1 A）：
+        // AppConfig 的讀取放在**同步路徑之外**——冷啟動讀一次（快取 ≤ 1 小時就不讀），
+        // `performSync` 完全不碰 AppConfig（開關值只從本機快取讀）。fire-and-forget：不擋啟動。
+        // TEST_HOST 裡不做：模擬器沒有 iCloud 帳號，測試也不該有背景副作用。
+        if !TravelShareEnvironment.isRunningUnitTests {
+            Task { @MainActor in await CloudKitSyncService.shared.refreshAppConfigIfStale() }
+        }
     }
 
     #if DEBUG
@@ -422,6 +429,10 @@ struct ContentView: View {
                     let childNames = allProfiles.filter { $0.role == .child }
                         .excludingPendingDeletion(pendingChildDeletionsRaw).map(\.name)
                     NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
+                    // 1.17 遠端開關（§7.3 讀取時機第 1 列、設計 §7.1 A）：回前景時快取超過 1 小時
+                    // 就重讀 AppConfig。和同步路徑分開：這一輪 performSync 讀的是當下的快取，
+                    // 讀回來的新值從下一輪起生效（最長 60 秒節流或下次回前景）。
+                    Task { @MainActor in await CloudKitSyncService.shared.refreshAppConfigIfStale() }
                     if let family = families.first {
                         CloudKitSyncService.shared.syncIfStale(
                             family: family, profiles: allProfiles, context: modelContext

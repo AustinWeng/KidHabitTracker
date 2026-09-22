@@ -105,13 +105,27 @@ struct CreatorServerState: Sendable {
     /// ext 欄位的解碼診斷（不含家庭代碼與 Apple ID）。
     let decodeIssues: [String]
 
-    /// dataJSON 缺或解不開 → nil。
+    /// dataJSON 缺或解不開 → `CreatorPublishError.noBaseline`；由比這台新的 App 寫出 →
+    /// `CreatorPublishError.needsUpgrade`。
     ///
-    /// **沒有基準就沒有正確答案**：這一輪一個事件都不能套用，也不該發布
+    /// **版本探測一定在解碼之前**（語意逐字照 1.16 `CloudKitSyncService.performSync` 的版本閘門：
+    /// 「Written by a newer app — do NOT apply, do NOT upload」）：synthesized Codable 會把不認識
+    /// 的欄位靜默丟掉，v5 用 v4 解會「成功」，合併後再以 v4 格式整份寫回就把新欄位弄丟了，
+    /// 而且 `extDataHash` 會被更新成「這是 1.17 寫的」，§4.7 也偵測不到。這一輪一個事件都不套用、
+    /// 什麼都不寫，呼叫端設 `syncBlockedNeedsUpgrade` 請使用者更新。衝突重試拿到的較新記錄
+    /// 也走這裡（`CreatorPublisher.publish` 在迴圈裡重建這個型別）。
+    ///
+    /// **沒有基準就沒有正確答案**：解不開時這一輪一個事件都不能套用，也不該發布
     /// （1.16 在同一種情況是「雲端資料無法解析，已暫停同步」然後不寫）。
-    /// 失敗回 nil 而不是硬著頭皮用 0 當基準——後者會把全家星星清成 0（F2）。
-    init?(record: FamilyRecordDTO, context: CreatorPublishContext) {
-        guard let decoded = ServerDecodedSnapshot(serverRecord: record) else { return nil }
+    /// 丟錯而不是硬著頭皮用 0 當基準——後者會把全家星星清成 0（F2）。
+    init(record: FamilyRecordDTO, context: CreatorPublishContext) throws {
+        guard let data = record.dataJSON else { throw CreatorPublishError.noBaseline }
+        if SnapshotVersionProbe.isFromNewerApp(data) {
+            throw CreatorPublishError.needsUpgrade(version: SnapshotVersionProbe.version(of: data))
+        }
+        guard let decoded = ServerDecodedSnapshot(serverRecord: record) else {
+            throw CreatorPublishError.noBaseline
+        }
         self.record = record
         self.decoded = decoded
         self.baseline = ServerBaseline(serverSnapshot: decoded)
@@ -197,21 +211,28 @@ struct CreatorPublishContext: Sendable {
     /// 「V ≠ B 的小孩 starsUpdatedAt ＝ max(now, B 的時鐘＋1 秒)」在重試之間跳動。
     var now: Date
     var calendar: Calendar
-    /// 驗證過的 AppConfig.generation（換世代判定，§7.3）。nil＝這一輪沒有新鮮的 AppConfig。
-    var configGeneration: Int64?
     /// 這一輪要寫的 `extSyncState`（§7.3）。nil＝沿用記錄上的值。
+    ///
+    /// **換世代（rotate）與「寫新 generation」在型別上綁死**：`decideEpoch` 用的
+    /// `configGeneration` 只能從這裡推出來（`syncStateToWrite?.generation`），沒有第二個入口。
+    /// 呼叫端沒有辦法「只換 epoch、不寫 generation」——那樣每一輪都會換一個新 epoch，
+    /// 全部事件永久停在 `needsConfirmation`（F17 的緩解反過來咬人）。
     var syncStateToWrite: ExtSyncState?
     /// §4.6 還原用的本機鏡像（步驟 2 讀一次，整輪共用）。
     var mirror: AppliedMirror?
     /// 換 epoch 時用的產生器（測試要可預測）。
     var newEpoch: @Sendable () -> String
 
+    /// 換世代判定用的 AppConfig.generation（§7.3）：**只由 `syncStateToWrite` 推出**，
+    /// 不是獨立的欄位。nil＝這一輪沒有要寫的狀態 ⇒ 不可能換世代；有要寫的狀態而它的
+    /// generation 比記錄上的大 ⇒ 換世代，而且新 generation 在同一次寫入裡落地。
+    var configGeneration: Int64? { syncStateToWrite?.generation }
+
     init(code: String,
          deviceIdentifier: String,
          writer: String? = nil,
          now: Date = .now,
          calendar: Calendar = .current,
-         configGeneration: Int64? = nil,
          syncStateToWrite: ExtSyncState? = nil,
          mirror: AppliedMirror? = nil,
          newEpoch: @escaping @Sendable () -> String = { UUID().uuidString }) {
@@ -220,7 +241,6 @@ struct CreatorPublishContext: Sendable {
         self.writer = writer
         self.now = now
         self.calendar = calendar
-        self.configGeneration = configGeneration
         self.syncStateToWrite = syncStateToWrite
         self.mirror = mirror
         self.newEpoch = newEpoch
@@ -269,8 +289,11 @@ struct CreatorRoundContent: Sendable {
     var memberCandidates: [DatedStarEvent]
     /// 建立者自己的 outbox。`serverSeenAt` 由 planner 一律填 `now`，呼叫端沒有機會填錯。
     var creatorOutbox: [StarEvent]
-    /// 本機小孩 ∪ `PendingChildDeletions`。不在這裡的小孩，事件保留不套用（I5）。
-    var knownChildIds: Set<UUID>
+    /// 這一輪合併關卡用的固定輸入（建立者身分、epoch、本機星星）。**`knownChildIds`、
+    /// `localStars`、`me` 都只從這裡推出**：(g) 中和用的本機星星和餵給 ledger 的
+    /// `knownChildIds` 是同一份資料，兩邊不可能漂移（漂移的後果正是：小孩在 (g) 被當成
+    /// 新小孩歸零、事件卻被當成未知小孩留住）。
+    var gate: MemberMergeGate.Context
     /// 家長對舊世代事件的決定（綁 epoch；epoch 不合的在讀取時就被丟掉了）。
     var approvals: OldGenerationDecisions?
     var roster: CreatorRosterChanges
@@ -278,27 +301,31 @@ struct CreatorRoundContent: Sendable {
     var journal: [DeletionLogEntry]
     /// 延遲發布中的小孩刪除（§5.4）。nil＝沿用記錄上的值（6a 原樣搬運）。
     var heldTombstones: [HeldTombstone]?
+
+    /// 本機小孩 ∪ `PendingChildDeletions`（＝ `gate.localStars` 的 key）。不在這裡的小孩，
+    /// 事件保留不套用（I5）。
+    var knownChildIds: Set<UUID> { gate.knownChildIds }
+    /// 建立者本機的星星（含 `PendingChildDeletions` 裡的小孩），和 (g) 中和用的是同一份。
+    var localStars: [UUID: StarsValue] { gate.localStars }
     /// 建立者自己的 userRecordName（發現查詢驗身分要用）。
-    var me: String?
+    var me: String? { gate.me }
 
     init(snapshot: FamilySnapshotData,
+         gate: MemberMergeGate.Context,
          memberCandidates: [DatedStarEvent] = [],
          creatorOutbox: [StarEvent] = [],
-         knownChildIds: Set<UUID> = [],
          approvals: OldGenerationDecisions? = nil,
          roster: CreatorRosterChanges = CreatorRosterChanges(),
          journal: [DeletionLogEntry] = [],
-         heldTombstones: [HeldTombstone]? = nil,
-         me: String? = nil) {
+         heldTombstones: [HeldTombstone]? = nil) {
         self.snapshot = snapshot
+        self.gate = gate
         self.memberCandidates = memberCandidates
         self.creatorOutbox = creatorOutbox
-        self.knownChildIds = knownChildIds
         self.approvals = approvals
         self.roster = roster
         self.journal = journal
         self.heldTombstones = heldTombstones
-        self.me = me
     }
 }
 
@@ -326,6 +353,12 @@ struct CreatorPublishPlan: Sendable {
     var roster: FamilyRoster
     /// 這一輪沒有套用任何成員事件（容量階梯踩到底，§2.3）。
     var stoppedAbsorbing: Bool
+    /// §4.8 的比對對象：**B ＋ 這台自己 outbox 的事件**（`StarEventLedger.displayValues`，
+    /// 時鐘照 canonical）。**不含成員事件**——本機 store 只可能反映家長自己在這台按過的星星，
+    /// 拿含成員 δ 的 V 去比，只要同一輪「家長自己加過星」且「成員也有事件」就必然被判成
+    /// 「無法解釋」，成員的星星在建立者手機上永遠看不到（F2／F18 反向誤判）。
+    /// 要寫回本機的值仍然是 V（`values`）。和成員路線 `recalculateLocalStars` 的算法相同。
+    var ownExpectedValues: [UUID: StarsValue]
 
     /// V。
     var values: [UUID: StarsValue] { result.values }
@@ -431,6 +464,24 @@ enum CreatorPublishPlanner {
             clockPolicy: .advanceWhenChanged,           // ← 建立者上傳用
             calendar: context.calendar))
 
+        // §4.8 的比對對象：B ＋ **這台自己的事件**（不含成員的），和成員路線 `recalculateLocalStars`
+        // 同一個算法（`displayValues` 只吃自己的事件、時鐘照 canonical）。A／已決定／暫存器用
+        // **這一輪套用前**的那一份：用套用後的 A 的話，自己的事件全部變成 skippedAlreadyApplied，
+        // 比對對象就退化成 B，家長剛在這台加的星星會被判成「無法解釋」。
+        let ownExpected = StarEventLedger.displayValues(StarApplyInput(
+            base: state.baseline,
+            candidates: content.creatorOutbox.map { DatedStarEvent(event: $0, serverSeenAt: context.now) },
+            applied: state.extras.applied,
+            decided: state.extras.decided,
+            register: state.extras.dailyBonus,
+            epoch: state.epoch,
+            approvedOldGenerationIds: approvals?.applied ?? [],
+            retentionDays: budget.retentionDays,
+            now: context.now,
+            knownChildIds: content.knownChildIds,
+            clockPolicy: .keepCanonical,
+            calendar: context.calendar))
+
         // ---- 步驟 6：匯出、覆寫星星、更新 ext、一次條件寫入 ----------------------
         let snapshot = overwritingStars(content.snapshot, with: result.values)
         let dataJSON = try JSONEncoder.snapshotEncoder.encode(snapshot)
@@ -448,6 +499,17 @@ enum CreatorPublishPlanner {
             for id in result.appliedOrder where approvals.applied.contains(id) {
                 extras.decided.record(id, .applied, day: today)
                 consumed.insert(id)
+            }
+            // 已經在 A（上一輪套用成功但本機決定集合沒清到、或別台先套用了）或已經被決定過的
+            // 批准 id 也要消化掉：否則它每一輪都落在 skippedAlreadyApplied／skippedAlreadyDecided、
+            // 永遠不被 consume，PR7 的確認卡就一直在。已在 A 的照樣記成 `.applied`（事實如此）。
+            for id in approvals.applied where !consumed.contains(id) {
+                if state.extras.decided.decision(for: id) != nil {
+                    consumed.insert(id)
+                } else if state.extras.applied.contains(id) {
+                    extras.decided.record(id, .applied, day: today)
+                    consumed.insert(id)
+                }
             }
             for id in approvals.skipped {
                 extras.decided.record(id, .skipped, day: today)
@@ -519,6 +581,40 @@ enum CreatorPublishPlanner {
                                   consumedApprovals: consumed,
                                   publishedJournalEntries: publishedJournal,
                                   roster: roster,
-                                  stoppedAbsorbing: budget.stopAbsorbing)
+                                  stoppedAbsorbing: budget.stopAbsorbing,
+                                  ownExpectedValues: ownExpected)
+    }
+}
+
+// MARK: - 設計 §7.1 C：state-only 發布（開關還沒生效／已經不再生效時，建立者只寫開關狀態）
+
+/// `effectiveOn` 為假、但這台（釘住的建立者）手上有新鮮且驗證過的 AppConfig 要寫進 `extSyncState`
+/// 時，走的是 1.16 的 read-merge-write，**只在同一次條件寫入裡多帶 ext 欄位**：不讀成員、不套事件、
+/// 不動名單的 status。沒有這條路，`extSyncState.on` 永遠寫不出去（雞生蛋：走建立者路線要
+/// `effectiveOn`，而 `effectiveOn` 要看建立者寫的 `extSyncState`），關閉方向也一樣寫不出 `off`。
+///
+/// 為什麼要經過 `CreatorServerState` 而不是只填五個欄位：§4.6 第 1 條——舊版新建了記錄、ext* 全沒了
+/// 的那一輪，正好就是 `extSyncState` 也不見、`effectiveOn` 為假、只能走這條路的一輪。若只寫
+/// 開關與新 epoch、不還原 `AppliedMirror`，下一輪建立者路線看到 epoch 已存在就 `.keep`，
+/// A 從此遺失 ⇒ 成員的舊事件全部再套用一次（F1）。所以 §4.6 的還原、名單退回 pending、
+/// epoch 的 create／rotate 判定都沿用同一個型別，這裡只負責把結果編成欄位。
+enum CreatorStateOnlyPublish {
+
+    /// 要疊到 1.16 四個 key 上的 ext 欄位（`FamilyRecordExtras.encodedFields()` 的全集，
+    /// 內容＝這一次伺服器記錄上的 ext ＋ 開關狀態 ＋ §4.7 的雜湊與星星 ＋ writer）。
+    /// A／已決定／暫存器／刪除紀錄原樣寫回（§4.6 有還原時含還原後的值），事件一筆都不套用。
+    static func fields(state: CreatorServerState,
+                       dataJSON: Data,
+                       snapshot: FamilySnapshotData,
+                       context: CreatorPublishContext) -> [String: FamilyFieldValue] {
+        var extras = state.extras
+        extras.epoch = state.epoch
+        if let syncState = context.syncStateToWrite { extras.syncState = syncState }
+        // §7.3 最後一列：只要記錄上有 extEpoch，每次寫 dataJSON 都維護 extDataHash 與 extStarsWritten，
+        // 暫時關閉的 1.17 才不會被下一輪誤判成「舊版覆寫了星星」（§4.7）。
+        extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
+        extras.starsWritten = CreatorPublishPlanner.starsWritten(of: snapshot)
+        extras.writer = context.writer
+        return extras.encodedFields()
     }
 }

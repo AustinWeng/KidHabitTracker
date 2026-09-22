@@ -15,6 +15,9 @@ import XCTest
 /// | 套用結果與記帳（A）在**同一次**條件寫入 | `testStarsAndAppliedSetAreWrittenInOneSave` |
 /// | 先寫成功再改本機 | `testFailedSaveLeavesTheLocalStoreUntouched`、`testCommitWritesStarsThenClearsOutboxThenSavesMirror` |
 /// | 每一次嘗試都重新合併、重入時停手 | `testConflictRetryRebuildsTheContentFromTheFresherRecord`、`testFamilyGoneDuringTheRetryNeverSavesAgain` |
+/// | 比這台新的記錄整輪不發布（版本探測在解碼之前，照 1.16） | `testRecordFromANewerAppStopsTheRoundBeforeBuildAndSave`、`testConflictRetryOntoANewerAppRecordStopsToo` |
+/// | §4.8 的比對對象是「B ＋ 自己的事件」，不是含成員 δ 的 V | `testMemberStarsReachTheCreatorsStoreWhenTheParentAlsoAwardedThisRound`、`testLocalExtraNotExplainedByOwnEventsIsStillFlaggedEvenWithMemberEvents` |
+/// | 換世代與寫新 generation 綁死 | `testRotationAlwaysLandsTheNewGenerationInTheSameWrite` |
 @MainActor
 final class CreatorPublishTests: XCTestCase {
 
@@ -105,6 +108,40 @@ final class CreatorPublishTests: XCTestCase {
         let uploaded = saved.children.first { $0.id == childB }
         XCTAssertEqual(uploaded?.currentStars, 30, "匯出值原樣上傳")
         XCTAssertEqual(uploaded?.totalStarsEarned, 30)
+    }
+
+    /// 另一半：B 沒有這個小孩、但這一輪**有他的事件**（建立者剛建的小孩、家長已經核准過任務）
+    /// → V 從 0 起算＝Σδ，寫進上傳快照與本機（本機也只反映那些事件，§4.8 解釋得了）。
+    /// 這是規格 S8 的設計：復原／匯入／調整一律轉成事件，星星只由事件決定，
+    /// 所以不會有「匯出值 30 ＋ δ」這種算法。
+    func testChildMissingFromTheBaselineWithEventsStartsFromZero() async throws {
+        let world = try makeWorld()
+        let child = try XCTUnwrap(world.profiles.first)
+        child.currentStars = 4                   // 本機只反映那一筆事件
+        child.totalStarsEarned = 4
+        child.starsUpdatedAt = at(-100)
+        try world.context.save()
+
+        let gateway = await seeded(serverStars: [childB: 7])      // canonical 還沒有這個小孩
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let outcome = try await publish(gateway, record: record,
+                                        content: content(localStars: [child.id: 4, childB: 7],
+                                                         outbox: [award("asg:new:award", child: child.id, delta: 4)]))
+
+        XCTAssertNil(outcome.baselineValues[child.id], "B 沒有他")
+        XCTAssertEqual(outcome.values[child.id]?.currentStars, 4, "0 ＋ 4，不是匯出值再加 4")
+        XCTAssertEqual(outcome.values[child.id]?.totalStarsEarned, 4)
+        XCTAssertEqual(outcome.values[child.id]?.starsUpdatedAt, t0, "V ≠ B（沒有）⇒ 時鐘前推到 now")
+        let saved = try await savedSnapshot(gateway)
+        XCTAssertEqual(saved.children.first { $0.id == child.id }?.currentStars, 4)
+        XCTAssertEqual(outcome.extras.applied.count, 1)
+
+        let report = CreatorPublishCommit.commit(outcome, children: world.profiles, context: world.context,
+                                                 store: store, outbox: outbox, defaults: defaults)
+        XCTAssertTrue(report.unexplained.isEmpty, "本機的 4 就是那一筆事件，解釋得了")
+        XCTAssertEqual(report.starsWritten, 1)
+        XCTAssertEqual(child.currentStars, 4)
+        XCTAssertEqual(child.starsUpdatedAt, t0, "本機和寫出去的那一份用同一個星星時鐘")
     }
 
     /// `overwritingStars` 的直接單元測試（純函式，和上面那條的兩個方向）。
@@ -507,6 +544,250 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertTrue(report.unexplained.isEmpty)
     }
 
+    /// §4.8 的比對對象是「B ＋ **這台自己的**事件」，不含成員事件（驗收必修 1）。
+    ///
+    /// B＝5（時鐘 T0）→ 家長在建立者手機核准任務 +5（本機 10、時鐘比 T0 新）→ 成員記錄帶 +3
+    /// → V＝13 寫上雲端。步驟 7 若拿 V 當 expected：本機 10 ≠ 13 而且時鐘較新 ⇒ 誤判「無法解釋」
+    /// ⇒ 不覆蓋，成員那 3 顆星在建立者手機上永遠看不到、還累積一筆假的 UnexplainedStarDiff
+    /// （F2／F18 反向）。正確答案：自己的 +5 解釋得了本機的 10，寫回 V＝13。
+    func testMemberStarsReachTheCreatorsStoreWhenTheParentAlsoAwardedThisRound() async throws {
+        let world = try makeWorld()
+        let child = try XCTUnwrap(world.profiles.first)
+        child.currentStars = 10
+        child.totalStarsEarned = 10
+        child.starsUpdatedAt = at(-100)          // 家長剛按過：比 canonical 的 at(-600) 新
+        try world.context.save()
+
+        let gateway = await seeded(serverStars: [child.id: 5], clock: at(-600))
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let own = award("asg:a:award", child: child.id, delta: 5)
+        let outcome = try await publish(
+            gateway, record: record,
+            content: content(localStars: [child.id: 10], outbox: [own],
+                             memberEvents: [memberAward("asg:b:award", child: child.id, delta: 3, seenAt: at(-200))]))
+        XCTAssertEqual(outcome.values[child.id]?.currentStars, 13, "V ＝ B(5) ＋ 自己的 5 ＋ 成員的 3")
+        XCTAssertEqual(outcome.plan.ownExpectedValues[child.id]?.currentStars, 10, "比對對象只含自己的事件")
+        XCTAssertEqual(outcome.plan.ownExpectedValues[child.id]?.starsUpdatedAt, at(-600), "比對對象的時鐘照 canonical")
+
+        let report = CreatorPublishCommit.commit(outcome, children: world.profiles, context: world.context,
+                                                 store: store, outbox: outbox, defaults: defaults)
+
+        XCTAssertTrue(report.unexplained.isEmpty, "家長自己加的 5 顆可以解釋本機的 10")
+        XCTAssertEqual(report.starsWritten, 1)
+        XCTAssertEqual(child.currentStars, 13, "成員的 3 顆星在建立者本機看得到")
+        XCTAssertEqual(child.totalStarsEarned, 13)
+        XCTAssertEqual(child.starsUpdatedAt, outcome.values[child.id]?.starsUpdatedAt)
+        XCTAssertTrue(UnexplainedStarStore.load(code: code, in: defaults).isEmpty, "不記假的差異")
+    }
+
+    /// 反向：本機比「B ＋ 自己的事件」還多 2 顆（同一個 Apple ID 的 1.16 裝置經鏡射改的），
+    /// 成員事件**不能**拿來解釋這個差額——照樣判成無法解釋、不覆蓋。這一條特別挑 V 剛好等於本機值
+    /// 的情境：拿 V 當比對對象會把這個差異漏掉，F18 的保護就被上一條的修法放寬了。
+    func testLocalExtraNotExplainedByOwnEventsIsStillFlaggedEvenWithMemberEvents() async throws {
+        let world = try makeWorld()
+        let child = try XCTUnwrap(world.profiles.first)
+        child.currentStars = 12                  // B(5) ＋ 自己的 5 ＋ 來路不明的 2
+        child.totalStarsEarned = 12
+        child.starsUpdatedAt = at(-100)
+        try world.context.save()
+
+        let gateway = await seeded(serverStars: [child.id: 5], clock: at(-600))
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let own = award("asg:a:award", child: child.id, delta: 5)
+        let outcome = try await publish(
+            gateway, record: record,
+            content: content(localStars: [child.id: 12], outbox: [own],
+                             memberEvents: [memberAward("asg:b:award", child: child.id, delta: 2, seenAt: at(-200))]))
+        XCTAssertEqual(outcome.values[child.id]?.currentStars, 12, "V 剛好也是 12——拿 V 比就會漏掉這個差異")
+
+        let report = CreatorPublishCommit.commit(outcome, children: world.profiles, context: world.context,
+                                                 store: store, outbox: outbox, defaults: defaults)
+
+        XCTAssertEqual(report.unexplained, [child.id])
+        XCTAssertEqual(report.starsWritten, 0)
+        XCTAssertEqual(child.currentStars, 12, "不覆蓋")
+        let diff = try XCTUnwrap(UnexplainedStarStore.load(code: code, in: defaults)[child.id])
+        XCTAssertEqual(diff.canonicalPlusPending.currentStars, 10, "記的是「B ＋ 自己的事件」")
+        XCTAssertEqual(diff.localValue.currentStars, 12)
+    }
+
+    /// 和成員路線一致：等家長決定刪除的小孩（PendingChildDeletions）與捨棄清單裡的小孩，
+    /// 步驟 7 一格都不碰——他們不在比對範圍，也不該被 V 覆蓋。
+    func testCommitSkipsChildrenPendingDeletionOrDiscarded() async throws {
+        let world = try makeWorld()
+        let child = try XCTUnwrap(world.profiles.first)
+        child.currentStars = 3
+        child.totalStarsEarned = 3
+        child.starsUpdatedAt = at(-700)          // 比 canonical 舊：不擋的話一定會被 V 覆蓋
+        try world.context.save()
+
+        let gateway = await seeded(serverStars: [child.id: 5], clock: at(-600))
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let outcome = try await publish(gateway, record: record, content: content(localStars: [child.id: 5]))
+
+        PendingChildDeletions.replace(with: [child.id], in: defaults)
+        var report = CreatorPublishCommit.commit(outcome, children: world.profiles, context: world.context,
+                                                 store: store, outbox: outbox, defaults: defaults)
+        XCTAssertEqual(child.currentStars, 3, "等家長決定刪除的小孩不碰")
+        XCTAssertEqual(report.starsWritten, 0)
+
+        PendingChildDeletions.replace(with: [], in: defaults)
+        let discarded = DiscardList(entries: [DiscardedEntry(id: child.id, kind: DiscardedEntry.Kind.profile,
+                                                              discardedVersion: t0)])
+        report = CreatorPublishCommit.commit(outcome, children: world.profiles, context: world.context,
+                                             store: store, outbox: outbox, discarded: discarded, defaults: defaults)
+        XCTAssertEqual(child.currentStars, 3, "捨棄清單裡的小孩不碰")
+        XCTAssertEqual(report.starsWritten, 0)
+
+        // 對照組：兩個都不在 → 照常覆蓋成 V。
+        report = CreatorPublishCommit.commit(outcome, children: world.profiles, context: world.context,
+                                             store: store, outbox: outbox, defaults: defaults)
+        XCTAssertEqual(child.currentStars, 5)
+        XCTAssertEqual(report.starsWritten, 1)
+    }
+
+    /// 家長按過［套用］、但 id 已經在 A（上一輪套用成功而本機決定集合沒清到，或別台先套用了）：
+    /// 這一輪落在 skippedAlreadyApplied，照樣要 consume、也要記成 .applied——否則永遠不被清掉，
+    /// PR7 的確認卡就一直在。
+    func testApprovedIdAlreadyInTheAppliedSetIsStillConsumed() async throws {
+        let stale = award("asg:old:award", child: childA, delta: 4, ep: "ep-0")
+        var applied = AppliedStarEventSet()
+        applied.insert(stale.id, firstSeenDay: ExtDay.day(for: t0))
+        let gateway = await seeded(serverStars: [childA: 9], applied: applied)
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        XCTAssertTrue(store.recordDecision([stale.id], decision: .applied, code: code, epoch: epoch))
+
+        var round = content(localStars: [childA: 9], outbox: [stale])
+        round.approvals = store.loadApprovals(code: code, epoch: epoch)
+        let outcome = try await publish(gateway, record: record, content: round)
+
+        XCTAssertEqual(outcome.values[childA]?.currentStars, 9, "已在 A：不再套一次")
+        XCTAssertEqual(outcome.plan.result.skippedAlreadyApplied.map(\.id), [stale.id])
+        XCTAssertEqual(outcome.plan.consumedApprovals, [stale.id])
+        XCTAssertEqual(outcome.extras.decided.decision(for: stale.id), .applied)
+
+        let world = try makeWorld()
+        CreatorPublishCommit.commit(outcome, children: world.profiles, context: world.context,
+                                    store: store, outbox: outbox, defaults: defaults)
+        XCTAssertTrue(store.loadApprovals(code: code, epoch: epoch).isEmpty, "卡片可以收掉了")
+    }
+
+    // MARK: - 步驟 2：版本探測（語意照 1.16 的版本閘門）
+
+    /// 記錄由比這台新的 App 寫出（`version` 比 `FamilySnapshotData.currentVersion` 大）→ **整輪不發布**：
+    /// `build` 不會被呼叫、`saveFamilyRecord` 一次都不會發生，丟 `.needsUpgrade`（呼叫端設
+    /// `syncBlockedNeedsUpgrade`）。1.16 的閘門說「不能讀也不能覆寫」：v5 用 v4 解會「成功」，
+    /// 整份寫回就把新欄位弄丟、還把 extDataHash 更新成「1.17 寫的」，§4.7 也偵測不到。
+    func testRecordFromANewerAppStopsTheRoundBeforeBuildAndSave() async throws {
+        let newer = try newerSnapshotData(version: 99)
+        let gateway = await seeded(serverStars: [childA: 5], extraFields: ["dataJSON": .data(newer)])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        await gateway.reset()
+
+        var builds = 0
+        let publisher = CreatorPublisher(gateway: gateway)
+        do {
+            _ = try await publisher.publish(serverRecord: record, context: context()) { _ in
+                builds += 1
+                return self.content(localStars: [self.childA: 5])
+            }
+            XCTFail("應該丟 needsUpgrade")
+        } catch let error as CreatorPublishError {
+            XCTAssertEqual(error, .needsUpgrade(version: 99))
+        }
+        XCTAssertEqual(builds, 0, "連合併都不做")
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 0, "不覆寫")
+        let onServer = await gateway.fields(of: familyName)
+        XCTAssertEqual(SnapshotVersionProbe.version(of: try XCTUnwrap(onServer["dataJSON"]?.dataValue)), 99,
+                       "伺服器上那一份一個位元都沒動")
+    }
+
+    /// 衝突重試拿到的較新記錄也可能是新版寫的（另一台剛升級）：第二次嘗試一樣停手，不再寫。
+    func testConflictRetryOntoANewerAppRecordStopsToo() async throws {
+        let gateway = await seeded(serverStars: [childA: 5])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let newer = try newerSnapshotData(version: 5)
+        await gateway.setConflicts(1, serverFields: ["dataJSON": .data(newer)])
+        await gateway.reset()
+
+        var builds = 0
+        let publisher = CreatorPublisher(gateway: gateway)
+        do {
+            _ = try await publisher.publish(serverRecord: record, context: context()) { _ in
+                builds += 1
+                return self.content(localStars: [self.childA: 5])
+            }
+            XCTFail("應該丟 needsUpgrade")
+        } catch let error as CreatorPublishError {
+            XCTAssertEqual(error, .needsUpgrade(version: 5))
+        }
+        XCTAssertEqual(builds, 1, "第一次正常合併；重試時探測到新版就停")
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 1, "只有那一次遇到衝突的嘗試，沒有第二次寫入")
+    }
+
+    /// 同版本但 dataJSON 解不開 → `.noBaseline`（沒有基準就沒有正確答案），同樣不合併、不寫。
+    func testUndecodableRecordStopsWithNoBaseline() async throws {
+        let gateway = await seeded(serverStars: [childA: 5],
+                                   extraFields: ["dataJSON": .data(Data("{\"version\":4,\"children\":\"nope\"}".utf8))])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        await gateway.reset()
+
+        var builds = 0
+        do {
+            _ = try await CreatorPublisher(gateway: gateway).publish(serverRecord: record, context: context()) { _ in
+                builds += 1
+                return self.content(localStars: [self.childA: 5])
+            }
+            XCTFail("應該丟 noBaseline")
+        } catch let error as CreatorPublishError {
+            XCTAssertEqual(error, .noBaseline)
+        }
+        XCTAssertEqual(builds, 0)
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 0)
+    }
+
+    // MARK: - §7.3：換世代與寫新 generation 綁死
+
+    /// `configGeneration` 只能從 `syncStateToWrite` 推出：要寫 generation 2 → 換一個新 epoch
+    /// **而且**新的 extSyncState 在同一次寫入落地；下一輪記錄上已經是 generation 2 → keep。
+    /// 呼叫端沒有辦法「只換 epoch、不寫 generation」——那會讓每一輪都換一個新 epoch，
+    /// 全部事件永久停在 needsConfirmation（F17 的緩解反過來咬人）。
+    func testRotationAlwaysLandsTheNewGenerationInTheSameWrite() async throws {
+        let gateway = await seeded(serverStars: [childA: 5])      // 記錄上：generation 1、epoch ep-1
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let next = ExtSyncState(on: true, generation: 2, decidedAt: t0)
+
+        var decisions: [FamilyRecordExtras.EpochDecision] = []
+        let rotated = try await CreatorPublisher(gateway: gateway)
+            .publish(serverRecord: record, context: context(syncState: next)) { state in
+                decisions.append(state.epochDecision)
+                return self.content(localStars: [self.childA: 5])
+            }
+        XCTAssertEqual(decisions, [.rotate(from: epoch, to: "ep-new", reason: .generationChanged)])
+        XCTAssertEqual(rotated.epoch, "ep-new")
+        XCTAssertEqual(rotated.extras.syncState?.generation, 2)
+        let written = try await gateway.fetchFamilyRecord(name: familyName)
+        let onServer = FamilyRecordExtras.decode(from: written).extras
+        XCTAssertEqual(onServer.epoch, "ep-new")
+        XCTAssertEqual(onServer.syncState?.generation, 2, "新 generation 和新 epoch 同一次寫入")
+
+        // 同一個 context 再跑一輪：記錄上已經是 generation 2 → keep，不會每一輪換一個 epoch。
+        let kept = try await CreatorPublisher(gateway: gateway)
+            .publish(serverRecord: written, context: context(syncState: next)) { state in
+                decisions.append(state.epochDecision)
+                return self.content(localStars: [self.childA: 5])
+            }
+        XCTAssertEqual(decisions.last, .keep("ep-new"))
+        XCTAssertEqual(kept.epoch, "ep-new")
+
+        // 沒有要寫的狀態 ⇒ 不可能換世代（型別上沒有第二個入口）。
+        XCTAssertNil(CreatorPublishContext(code: code, deviceIdentifier: "d").configGeneration)
+        XCTAssertEqual(CreatorPublishContext(code: code, deviceIdentifier: "d", syncStateToWrite: next).configGeneration, 2)
+    }
+
     // MARK: - 重入（F15）
 
     /// 重試之間家庭被離開／清除／刪掉：`build` 回 nil ＝ 這一輪停手，**第二次寫入不會發生**。
@@ -722,6 +1003,17 @@ final class CreatorPublishTests: XCTestCase {
                       "outcome 的 init 不能開放：它是「寫入成功」的唯一憑證")
         XCTAssertTrue(text.contains("_ outcome: CreatorPublishOutcome"),
                       "本機星星的寫回只能吃 outcome")
+        XCTAssertTrue(text.contains("expected: ownExpected)"),
+                      "§4.8 的比對對象是 ownExpectedValues（B ＋ 自己的事件），不是 V")
+
+        // 4. 版本探測在解碼 canonical 之前（照 1.16：synthesized Codable 會把不認識的欄位靜默丟掉）。
+        let planner = try source("KidHabitTracker/Services/FamilyCloud/CreatorPublishPlanner.swift")
+        let probe = try XCTUnwrap(planner.range(of: "SnapshotVersionProbe.isFromNewerApp(data)"))
+        let decode = try XCTUnwrap(planner.range(of: "ServerDecodedSnapshot(serverRecord: record)"))
+        XCTAssertLessThan(probe.lowerBound, decode.lowerBound, "版本探測一定在解碼 canonical 之前")
+        // 5. 換世代的依據只能從 syncStateToWrite 推出（沒有獨立的 configGeneration 欄位）。
+        XCTAssertTrue(planner.contains("var configGeneration: Int64? { syncStateToWrite?.generation }"))
+        XCTAssertFalse(planner.contains("self.configGeneration ="), "configGeneration 不能是可以單獨設定的欄位")
     }
 
     // MARK: - 工具
@@ -729,22 +1021,30 @@ final class CreatorPublishTests: XCTestCase {
     private func at(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
 
     private func context(mirror: AppliedMirror? = nil,
-                         syncState: ExtSyncState? = nil,
-                         configGeneration: Int64? = nil) -> CreatorPublishContext {
+                         syncState: ExtSyncState? = nil) -> CreatorPublishContext {
         CreatorPublishContext(code: code, deviceIdentifier: "_this_device",
                               writer: "1.17.0(3)|_this_device", now: t0,
-                              calendar: .current, configGeneration: configGeneration,
+                              calendar: .current,
                               syncStateToWrite: syncState, mirror: mirror,
                               newEpoch: { "ep-new" })
     }
 
+    /// `knownChildIds`／`localStars`／`me` 只有一個來源：合併關卡的 `Context`——(g) 中和用的
+    /// 本機星星和餵給 ledger 的 `knownChildIds` 是同一份資料。`memberEvents` 是成員記錄帶來的
+    /// 候選事件（`serverSeenAt`＝成員記錄的 modificationDate）。
     private func content(localStars: [UUID: Int],
                          outbox events: [StarEvent] = [],
+                         memberEvents: [DatedStarEvent] = [],
                          familyName: String = "測試家庭") -> CreatorRoundContent {
-        CreatorRoundContent(snapshot: snapshot(stars: localStars, clock: t0, familyName: familyName),
-                            creatorOutbox: events,
-                            knownChildIds: Set(localStars.keys),
-                            me: me)
+        let gate = MemberMergeGate.Context(
+            code: code, me: me, epoch: epoch, now: t0,
+            localStars: localStars.mapValues {
+                StarsValue(currentStars: $0, totalStarsEarned: $0, starsUpdatedAt: t0)
+            })
+        return CreatorRoundContent(snapshot: snapshot(stars: localStars, clock: t0, familyName: familyName),
+                                   gate: gate,
+                                   memberCandidates: memberEvents,
+                                   creatorOutbox: events)
     }
 
     private func publish(_ gateway: FakeFamilyCloudGateway,
@@ -759,12 +1059,25 @@ final class CreatorPublishTests: XCTestCase {
                           ep: ep ?? epoch, by: StarEvent.creatorAuthor, at: t0, now: t0)
     }
 
+    /// 成員記錄帶來的事件：作者是成員，`serverSeenAt` 是成員記錄的 modificationDate（§4.4 I3）。
+    private func memberAward(_ src: String, child: UUID, delta: Int, seenAt: Date) -> DatedStarEvent {
+        DatedStarEvent(event: StarEvent.general(src: src, child: child, dCur: delta, dTot: max(delta, 0),
+                                                ep: epoch, by: member, at: seenAt, now: seenAt),
+                       serverSeenAt: seenAt)
+    }
+
+    /// 「比這台新的 App」寫出的 dataJSON：`version` 比 `FamilySnapshotData.currentVersion` 大。
+    private func newerSnapshotData(version: Int) throws -> Data {
+        try JSONEncoder.snapshotEncoder.encode(snapshot(stars: [childA: 5], clock: t0, version: version))
+    }
+
     private func rosterMember(_ memberId: String, status: String) -> FamilyRosterPayload.Member {
         FamilyRosterPayload.Member(memberId: memberId, recordName: "family-\(code)-m-\(memberId)",
                                    status: status, firstSeenAt: at(-86_400))
     }
 
-    private func snapshot(stars: [UUID: Int], clock: Date?, familyName: String = "測試家庭") -> FamilySnapshotData {
+    private func snapshot(stars: [UUID: Int], clock: Date?, familyName: String = "測試家庭",
+                          version: Int = 4) -> FamilySnapshotData {
         let children = stars.sorted { ExtBinary.less($0.key, $1.key) }.map { id, value in
             FamilySnapshotData.ChildSnap(
                 id: id, name: "小孩", avatarName: "bear",
@@ -775,7 +1088,7 @@ final class CreatorPublishTests: XCTestCase {
                 bonusHistory: nil, birthDate: nil, gender: nil, growthRecords: nil)
         }
         return FamilySnapshotData(
-            version: 4, exportedAt: t0, familyName: familyName,
+            version: version, exportedAt: t0, familyName: familyName,
             levelDefinitions: [], taskTemplates: [], rewards: [], children: children,
             tombstones: nil, instances: nil, redemptions: nil, achievements: nil, penalties: nil,
             penaltyCapEnabled: true, penaltyCap: 5, penaltySettingsUpdatedAt: nil,

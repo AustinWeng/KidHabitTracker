@@ -2494,6 +2494,12 @@ struct SettingsView: View {
         // （1.13：key 統一由 PINLockoutPolicy 管理，含 1.12.2 新增的
         // pinLastAttemptEpoch。）
         PINLockoutPolicy.clearPersistedState()
+        // 1.17 §3.6：這台在這個代碼上的同步狀態（outbox、<code>.creator.json、MemberSyncState）
+        // 住在 Application Support/SyncOutbox，上面刪的幾列碰不到；代碼在 deleteAllData 就已經
+        // 清掉了，從進行中紀錄拿（它在下一行才被清）。
+        if let code = WholeFamilyDeletionJournal.pending()?.code, !code.isEmpty {
+            MemberDeparture.clearLocalSyncState(code: code)
+        }
         WholeFamilyDeletionJournal.clear()
         // 1.16 家庭刪除修正：角色跟著家庭走；加入後待設 PIN 的旗標也作廢。
         FamilyRoleStore.clear()

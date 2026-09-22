@@ -1336,6 +1336,11 @@ extension SnapshotMergeService {
     /// pending child that comes back in the merged result (another device
     /// kept or restored it) leaves the list and shows again. The list is only
     /// written after `apply` saved.
+    ///
+    /// 1.17 第 6a 個 PR：本體搬到 `mergeRemoteChain`，這裡只是**單元素包裝**——
+    /// `mergeRemote(r)` 與 `mergeRemoteChain([r])` 逐位元等價（`foldingChain` 對單一 remote
+    /// 就是 `merge(local:remote:localActivity:)` 本身；`MergeSemanticsTests` 另外把 1.16 的
+    /// 四行本體原樣抄一份當第二個獨立來源，比對 store 狀態與待決清單）。
     @MainActor
     @discardableResult
     static func mergeRemote(
@@ -1344,12 +1349,37 @@ extension SnapshotMergeService {
         context: ModelContext,
         pendingDefaults: UserDefaults = .standard
     ) throws -> Bool {
+        try mergeRemoteChain([remote], into: family, context: context, pendingDefaults: pendingDefaults)
+    }
+
+    /// 1.17 第 6a 個 PR（SYNC_PR6A_DESIGN.md §4.4）：canonical ＋ N 位成員的快照**依序疊好、
+    /// 最後只 apply 一次**（5b 之後第三個動到合併引擎的入口）。
+    ///
+    ///     local ← 匯出（扣掉 PendingChildDeletions）
+    ///     res   ← merge(local, r1, localActivity: 這台的日記時間)
+    ///     for ri in r2…rn:
+    ///         res ← merge(res.merged, ri, localActivity: 同一份)   ← 上一折的 merged 當新的 local
+    ///         各 delete*／deactivate* 集合取聯集
+    ///     apply(res) 一次；PendingChildDeletions 的收尾和 mergeRemote 完全一樣
+    ///
+    /// `localActivity`（這台的日記時間）**每一折都傳**：只有小孩標記的仲裁讀它
+    /// （`childActivityClock`），漏傳會讓「只有日記有活動」的小孩被成員的舊標記殺掉。
+    /// 空鏈＝什麼都不做（回 false）。
+    @MainActor
+    @discardableResult
+    static func mergeRemoteChain(
+        _ remotes: [FamilySnapshotData],
+        into family: Family,
+        context: ModelContext,
+        pendingDefaults: UserDefaults = .standard
+    ) throws -> Bool {
+        guard !remotes.isEmpty else { return false }
         let profiles = family.profiles ?? []
         let pending = PendingChildDeletions.ids(in: pendingDefaults)
         let visible = profiles.filter { !pending.contains($0.id) }
         let localSnapshot = FamilySnapshotData(from: family, profiles: visible, hiddenChildIds: [])
-        let resolution = merge(
-            local: localSnapshot, remote: remote,
+        let resolution = foldingChain(
+            local: localSnapshot, remotes: remotes,
             localActivity: localDiaryActivity(of: visible)
         )
         let mergedIds = Set(resolution.merged.children.compactMap(\.id))
@@ -1358,6 +1388,49 @@ extension SnapshotMergeService {
         let existing = Set(((try? context.fetch(FetchDescriptor<UserProfile>())) ?? []).map(\.id))
         PendingChildDeletions.replace(with: stillPending.intersection(existing), in: pendingDefaults)
         return resolution.hasLocalOnlyContent
+    }
+
+    /// `mergeRemoteChain` 的純函式部分：把 `remotes` 依序折進 `local`。
+    ///
+    /// * 只有一個 remote 時**就是** `merge(local:remote:localActivity:)`，不多做任何事
+    ///   （1.16 行為的保證靠這一行）。
+    /// * 兩個以上：上一折的 `merged` 當下一折的 `local`，`localActivity` 每一折照傳；
+    ///   `hasLocalOnlyContent` 取或、各 delete*／deactivate* 集合取聯集，**再扣掉最後仍在
+    ///   `merged` 裡的實體**——第 k 折被標記判死、第 k+1 折又被「刪除之後才編輯」的那一版
+    ///   復活的實體，不能留在判死集合裡（留著的話 `apply` 會把本機那一列刪掉／停用／停在
+    ///   parked，再依 `merged` 插一列同 id 的新列）。單一折沒有這種情況：判死的一定不在
+    ///   `merged` 裡，所以這一步對單一 remote 是恆等，但為了逐位元等價仍然直接早退。
+    static func foldingChain(
+        local: FamilySnapshotData,
+        remotes: [FamilySnapshotData],
+        localActivity: [UUID: Date]
+    ) -> MergeResolution {
+        precondition(!remotes.isEmpty, "mergeRemoteChain 至少要有一個 remote")
+        var resolution = merge(local: local, remote: remotes[0], localActivity: localActivity)
+        guard remotes.count > 1 else { return resolution }
+        for remote in remotes.dropFirst() {
+            let next = merge(local: resolution.merged, remote: remote, localActivity: localActivity)
+            resolution.merged = next.merged
+            resolution.hasLocalOnlyContent = resolution.hasLocalOnlyContent || next.hasLocalOnlyContent
+            resolution.deactivateTemplateIds.formUnion(next.deactivateTemplateIds)
+            resolution.deactivateRewardIds.formUnion(next.deactivateRewardIds)
+            resolution.deactivateAssignmentIds.formUnion(next.deactivateAssignmentIds)
+            resolution.deleteProfileIds.formUnion(next.deleteProfileIds)
+            resolution.deleteLevelIds.formUnion(next.deleteLevelIds)
+            resolution.deleteGrowthRecordIds.formUnion(next.deleteGrowthRecordIds)
+            resolution.deletePenaltyIds.formUnion(next.deletePenaltyIds)
+            resolution.deleteRedemptionIds.formUnion(next.deleteRedemptionIds)
+        }
+        let merged = resolution.merged
+        resolution.deactivateTemplateIds.subtract(merged.taskTemplates.compactMap(\.id))
+        resolution.deactivateRewardIds.subtract(merged.rewards.compactMap(\.id))
+        resolution.deactivateAssignmentIds.subtract(merged.children.flatMap { $0.assignments.compactMap(\.id) })
+        resolution.deleteProfileIds.subtract(merged.children.compactMap(\.id))
+        resolution.deleteLevelIds.subtract(merged.levelDefinitions.compactMap(\.id))
+        resolution.deleteGrowthRecordIds.subtract(merged.children.flatMap { ($0.growthRecords ?? []).map(\.id) })
+        resolution.deletePenaltyIds.subtract((merged.penalties ?? []).map(\.id))
+        resolution.deleteRedemptionIds.subtract((merged.redemptions ?? []).map(\.id))
+        return resolution
     }
 
     /// 1.17 §6.2 第 3 步：以建立者的 canonical 快照覆蓋本機（`.canonicalWins` 的

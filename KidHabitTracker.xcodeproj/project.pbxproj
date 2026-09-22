@@ -115,6 +115,7 @@
 		800E07F592CEE293B95DB55B /* ICloudImportGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B08D1803B773B730C4304162 /* ICloudImportGate.swift */; };
 		81599560D60F570E205FCA41 /* DeviceWipePendingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7E9311BFCB972C51E352D7 /* DeviceWipePendingView.swift */; };
 		84342D8AD84851502639EB98 /* Enums.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65AC923F17972B1CA08BF451 /* Enums.swift */; };
+		862D46220819222D9F3F0065 /* CreatorRouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9025B2C58634B854E4803118 /* CreatorRouteTests.swift */; };
 		862D9DBF0752016AD13CD902 /* DiaryRecorderServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 151EBF4F59E085556571B7D2 /* DiaryRecorderServiceTests.swift */; };
 		8659972B7624DEC15FDFE4B8 /* FontsLicenseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB31925EADDB9B50EE296E96 /* FontsLicenseView.swift */; };
 		868E5847FC1167AFAFBFB20E /* Fredoka-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 10BF3D360D4F46569CC3E35F /* Fredoka-Medium.ttf */; };
@@ -396,6 +397,7 @@
 		8F6DF6DDB2F1989A3ADAF469 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
 		8F82311780D8D3E2AABD8070 /* FakeFamilyCloudGateway.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeFamilyCloudGateway.swift; sourceTree = "<group>"; };
 		901B8FB0CB8A08269CE51995 /* MemberActivationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberActivationTests.swift; sourceTree = "<group>"; };
+		9025B2C58634B854E4803118 /* CreatorRouteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatorRouteTests.swift; sourceTree = "<group>"; };
 		90407475CD167AAF2BD4C963 /* StarBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StarBadge.swift; sourceTree = "<group>"; };
 		925A745917AC502E8C487D73 /* PenaltyRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PenaltyRecord.swift; sourceTree = "<group>"; };
 		9326AD4F161010AA14FBCC85 /* Achievement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Achievement.swift; sourceTree = "<group>"; };
@@ -503,6 +505,7 @@
 				621DE58685297C6B72F479C9 /* AppConfigSwitchTests.swift */,
 				02E162B921165C23FD36F878 /* CloudKitSyncServiceBehaviourTests.swift */,
 				2634D01F63A73E22F923AA92 /* CreatorPublishTests.swift */,
+				9025B2C58634B854E4803118 /* CreatorRouteTests.swift */,
 				8F82311780D8D3E2AABD8070 /* FakeFamilyCloudGateway.swift */,
 				55830866B70F14C879D830C3 /* FamilyCloudGatewayTests.swift */,
 				1CB3741DA920CF332BB007A7 /* FamilyRecordExtrasTests.swift */,
@@ -1205,6 +1208,7 @@
 				74E09DDB7423FCD46832D88F /* ChildCardGridLayoutTests.swift in Sources */,
 				FE7A14F10262CF424644ADF4 /* CloudKitSyncServiceBehaviourTests.swift in Sources */,
 				E8CEB7345765554BC7793226 /* CreatorPublishTests.swift in Sources */,
+				862D46220819222D9F3F0065 /* CreatorRouteTests.swift in Sources */,
 				8E050B95DDD4B50A0F4A8231 /* DataSeederRestoreTests.swift in Sources */,
 				5CC87D3FBCBB9EEE57B15722 /* DiaryAudioValidatorTests.swift in Sources */,
 				001E19BE57CF02E3A4112409 /* DiaryEntryTests.swift in Sources */,

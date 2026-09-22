@@ -663,7 +663,278 @@ final class MergeSemanticsTests: XCTestCase {
                        "Family 已經被刪")
     }
 
-    // MARK: - 6. 文案與接線
+    // MARK: - 6. 1.17 第 6a 個 PR：mergeRemoteChain（SYNC_PR6A_DESIGN.md §4.4）
+
+    /// 兩個 store 要能逐位元比對：種子的每一個 id 與時間戳都固定。
+    private struct Seed {
+        let family: Family
+        let elder: UserProfile
+        let younger: UserProfile
+        let template: TaskTemplate
+    }
+
+    private let seedElderId = UUID(uuidString: "E1DE0000-0000-0000-0000-000000000001")!
+    private let seedYoungerId = UUID(uuidString: "E1DE0000-0000-0000-0000-000000000002")!
+    private let seedTemplateId = UUID(uuidString: "E1DE0000-0000-0000-0000-000000000003")!
+    private let seedNewChildId = UUID(uuidString: "E1DE0000-0000-0000-0000-000000000004")!
+    private let seedNewTemplateId = UUID(uuidString: "E1DE0000-0000-0000-0000-000000000005")!
+
+    private func makeSeed(in context: ModelContext, diaryAt: Date? = nil) throws -> Seed {
+        let family = Family(name: "測試家庭", parentPIN: "0000")
+        context.insert(family)
+        let elder = UserProfile(family: family, name: "哥哥", role: .child, avatarName: "figure.child")
+        let younger = UserProfile(family: family, name: "妹妹", role: .child, avatarName: "figure.child")
+        for p in [elder, younger] { context.insert(p) }
+        elder.id = seedElderId
+        younger.id = seedYoungerId
+        for p in [elder, younger] {
+            p.createdAt = base
+            p.updatedAt = base
+            p.starsUpdatedAt = base
+        }
+        elder.currentStars = 5
+        elder.totalStarsEarned = 5
+        let template = TaskTemplate(family: family, title: "刷牙", iconName: "mouth",
+                                    category: .hygiene, difficulty: .easy)
+        context.insert(template)
+        template.id = seedTemplateId
+        template.createdAt = base
+        template.updatedAt = base
+        if let diaryAt {
+            let entry = DiaryEntry(child: elder, text: "今天去公園", audioData: Data([1, 2, 3]), audioDuration: 3)
+            context.insert(entry)
+            entry.createdAt = diaryAt
+            entry.updatedAt = diaryAt
+        }
+        try context.save()
+        return Seed(family: family, elder: elder, younger: younger, template: template)
+    }
+
+    private func export(_ seed: Seed) -> FamilySnapshotData {
+        FamilySnapshotData(from: seed.family, profiles: seed.family.profiles ?? [], hiddenChildIds: [])
+    }
+
+    /// 另一台的快照：沒有 `victim`、帶著他的刪除標記。
+    private func deleting(_ victim: UUID, from snapshot: FamilySnapshotData, at deletedAt: Date) -> FamilySnapshotData {
+        copy(snapshot,
+             children: snapshot.children.filter { $0.id != victim },
+             tombstones: (snapshot.tombstones ?? []) + [profileTomb(victim, at: deletedAt)])
+    }
+
+    /// 另一台改了家庭名、哥哥的名字與星星、新增一個小孩與一個範本、刪掉本機那個範本。
+    private func rewriting(_ snapshot: FamilySnapshotData) -> FamilySnapshotData {
+        let later = base.addingTimeInterval(60)
+        let children = snapshot.children.map { c -> FamilySnapshotData.ChildSnap in
+            guard c.id == seedElderId else { return c }
+            return FamilySnapshotData.ChildSnap(
+                id: c.id, name: "哥哥（改名）", avatarName: c.avatarName,
+                currentStars: 9, totalStarsEarned: 12, currentStreak: c.currentStreak,
+                longestStreak: c.longestStreak, assignments: c.assignments,
+                updatedAt: later, streakUpdatedAt: c.streakUpdatedAt, starsUpdatedAt: later,
+                lastCompletedDate: c.lastCompletedDate, lastDailyBonusDate: c.lastDailyBonusDate,
+                lastDailyBonusAmount: c.lastDailyBonusAmount, bonusHistory: c.bonusHistory,
+                birthDate: c.birthDate, gender: c.gender, growthRecords: c.growthRecords)
+        } + [child(seedNewChildId, "弟弟", updatedAt: later)]
+        let newTemplate = FamilySnapshotData.TemplateSnap(
+            id: seedNewTemplateId, title: "收玩具", taskDescription: nil, iconName: "cube",
+            category: TaskCategory.chores.rawValue, difficulty: Difficulty.easy.rawValue,
+            pointValue: 1, requiresProof: false, sortOrder: 1, updatedAt: later, builtinKey: nil)
+        return FamilySnapshotData(
+            version: snapshot.version, exportedAt: snapshot.exportedAt, familyName: "改過的家庭名",
+            levelDefinitions: snapshot.levelDefinitions,
+            taskTemplates: snapshot.taskTemplates.filter { $0.id != seedTemplateId } + [newTemplate],
+            rewards: snapshot.rewards, children: children,
+            tombstones: (snapshot.tombstones ?? [])
+                + [.init(id: seedTemplateId, kind: Tombstone.Kind.template.rawValue, deletedAt: later)],
+            instances: snapshot.instances, redemptions: snapshot.redemptions,
+            achievements: snapshot.achievements, penalties: snapshot.penalties,
+            penaltyCapEnabled: snapshot.penaltyCapEnabled, penaltyCap: snapshot.penaltyCap,
+            penaltySettingsUpdatedAt: snapshot.penaltySettingsUpdatedAt,
+            travelShareURL: nil, travelShareUpdatedAt: nil, travelShareGeneration: nil,
+            travelOwnerRecordName: nil)
+    }
+
+    /// store 的指紋：匯出內容（含星星與時鐘、去掉 exportedAt）、待決清單、各種列的 id 與停用狀態。
+    private struct StoreFingerprint: Equatable {
+        var contentHash: String
+        var pending: Set<UUID>
+        var childIds: Set<UUID>
+        var inactiveTemplateIds: Set<UUID>
+        var templateIds: Set<UUID>
+        var levelIds: Set<UUID>
+        var diaryCount: Int
+        var tombstoneKeys: Set<String>
+    }
+
+    private func fingerprint(_ family: Family, context: ModelContext, defaults: UserDefaults) throws -> StoreFingerprint {
+        let export = FamilySnapshotData(from: family, profiles: family.profiles ?? [], hiddenChildIds: [])
+        let templates = try context.fetch(FetchDescriptor<TaskTemplate>())
+        return StoreFingerprint(
+            contentHash: try MemberSnapshotCodec.contentHash(export),
+            pending: PendingChildDeletions.ids(in: defaults),
+            childIds: Set(try childRows(context).map(\.id)),
+            inactiveTemplateIds: Set(templates.filter { !$0.isActive }.map(\.id)),
+            templateIds: Set(templates.map(\.id)),
+            levelIds: Set(try context.fetch(FetchDescriptor<LevelDefinition>()).map(\.id)),
+            diaryCount: try context.fetch(FetchDescriptor<DiaryEntry>()).count,
+            tombstoneKeys: Set(family.tombstones.map { "\($0.id.uuidString)|\($0.kind)" }))
+    }
+
+    /// **1.16 的 `mergeRemote` 本體，原樣抄一份當第二個獨立來源**（匯出 → merge → apply →
+    /// PendingChildDeletions）。`mergeRemote` 改成 `mergeRemoteChain([r])` 的包裝之後，
+    /// 這一份就是「1.16 行為」的定義。
+    private func legacyMergeRemote(_ remote: FamilySnapshotData, into family: Family,
+                                   context: ModelContext, defaults: UserDefaults) throws -> Bool {
+        let profiles = family.profiles ?? []
+        let pending = PendingChildDeletions.ids(in: defaults)
+        let visible = profiles.filter { !pending.contains($0.id) }
+        let localSnapshot = FamilySnapshotData(from: family, profiles: visible, hiddenChildIds: [])
+        let resolution = SnapshotMergeService.merge(
+            local: localSnapshot, remote: remote,
+            localActivity: SnapshotMergeService.localDiaryActivity(of: visible)
+        )
+        let mergedIds = Set(resolution.merged.children.compactMap(\.id))
+        let stillPending = pending.subtracting(mergedIds).union(resolution.deleteProfileIds)
+        try SnapshotMergeService.apply(resolution, to: family, context: context, hiddenChildIds: stillPending)
+        let existing = Set(((try? context.fetch(FetchDescriptor<UserProfile>())) ?? []).map(\.id))
+        PendingChildDeletions.replace(with: stillPending.intersection(existing), in: defaults)
+        return resolution.hasLocalOnlyContent
+    }
+
+    /// 同一組輸入分別走 1.16 本體與 `mergeRemoteChain([r])`（各自一個全新的 store 與 UserDefaults），
+    /// 兩邊的回傳值與 store 指紋必須相同；同一份 remote 再跑第二輪（冪等、parked 的收尾）也要相同。
+    private func assertChainMatchesLegacy(diaryAt: Date? = nil,
+                                          remote: (Seed) -> FamilySnapshotData,
+                                          line: UInt = #line) throws {
+        let legacyDefaults = try XCTUnwrap(UserDefaults(suiteName: "\(suiteName!)-legacy"))
+        let chainDefaults = try XCTUnwrap(UserDefaults(suiteName: "\(suiteName!)-chain"))
+        defer {
+            legacyDefaults.removePersistentDomain(forName: "\(suiteName!)-legacy")
+            chainDefaults.removePersistentDomain(forName: "\(suiteName!)-chain")
+        }
+        let legacyContainer = try makeContainer()
+        let chainContainer = try makeContainer()
+        let legacy = try makeSeed(in: legacyContainer.mainContext, diaryAt: diaryAt)
+        let chain = try makeSeed(in: chainContainer.mainContext, diaryAt: diaryAt)
+        XCTAssertEqual(try fingerprint(legacy.family, context: legacyContainer.mainContext, defaults: legacyDefaults),
+                       try fingerprint(chain.family, context: chainContainer.mainContext, defaults: chainDefaults),
+                       "兩個種子要一模一樣", line: line)
+        let snapshot = try cloud(remote(legacy))
+
+        for round in 1...2 {
+            let legacyResult = try legacyMergeRemote(snapshot, into: legacy.family,
+                                                     context: legacyContainer.mainContext, defaults: legacyDefaults)
+            let chainResult = try SnapshotMergeService.mergeRemoteChain([snapshot], into: chain.family,
+                                                                        context: chainContainer.mainContext,
+                                                                        pendingDefaults: chainDefaults)
+            XCTAssertEqual(legacyResult, chainResult, "第 \(round) 輪的 hasLocalOnlyContent", line: line)
+            XCTAssertEqual(try fingerprint(legacy.family, context: legacyContainer.mainContext, defaults: legacyDefaults),
+                           try fingerprint(chain.family, context: chainContainer.mainContext, defaults: chainDefaults),
+                           "第 \(round) 輪之後 store 狀態要相同", line: line)
+        }
+    }
+
+    /// `mergeRemote(r)` ≡ `mergeRemoteChain([r])`：四種情境各跑兩輪，1.16 行為的保證靠這一條。
+    func testMergeRemoteChainWithOneRemoteEqualsTheLegacyMergeRemote() throws {
+        // 1. 另一台刪了哥哥 → parked。
+        try assertChainMatchesLegacy { seed in
+            self.deleting(seed.elder.id, from: self.export(seed), at: self.base.addingTimeInterval(30))
+        }
+        // 2. 同上，但這台在刪除之後寫了日記 → 靠 localActivity 復活。
+        try assertChainMatchesLegacy(diaryAt: base.addingTimeInterval(120)) { seed in
+            self.deleting(seed.elder.id, from: self.export(seed), at: self.base.addingTimeInterval(30))
+        }
+        // 3. 改名、改星星（最後寫入者勝）、新增小孩與範本、刪掉本機的範本。
+        try assertChainMatchesLegacy { seed in self.rewriting(self.export(seed)) }
+        // 4. 什麼都沒變的 remote（純冪等）。
+        try assertChainMatchesLegacy { seed in self.export(seed) }
+    }
+
+    /// 設計 §4.4：`localActivity`（這台的日記時間）**每一折都要傳**。canonical 沒有哥哥的標記、
+    /// 第二折的成員記錄帶著標記（刪除時間在哥哥 updatedAt 之後、日記之前）：正式實作把哥哥留下；
+    /// 對照組——第二折漏傳 localActivity 的疊合——會把「只有日記有活動」的哥哥判死。
+    func testChainPassesTheLocalDiaryActivityOnEveryFold() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let seed = try makeSeed(in: context, diaryAt: base.addingTimeInterval(120))
+        let local = export(seed)
+        let canonical = try cloud(local)
+        let member = try cloud(deleting(seed.elder.id, from: local, at: base.addingTimeInterval(30)))
+        let activity = SnapshotMergeService.localDiaryActivity(of: seed.family.profiles ?? [])
+        XCTAssertEqual(activity[seed.elder.id], base.addingTimeInterval(120))
+
+        // 對照組：第二折漏傳 localActivity 就會判死——證明下面的斷言是有力的。
+        let first = SnapshotMergeService.merge(local: local, remote: canonical, localActivity: activity)
+        let careless = SnapshotMergeService.merge(local: first.merged, remote: member)
+        XCTAssertTrue(careless.deleteProfileIds.contains(seed.elder.id), "對照組：漏傳就判死")
+
+        let careful = SnapshotMergeService.foldingChain(local: local, remotes: [canonical, member],
+                                                        localActivity: activity)
+        XCTAssertFalse(careful.deleteProfileIds.contains(seed.elder.id))
+        XCTAssertTrue(careful.merged.children.contains { $0.id == seed.elder.id })
+
+        try SnapshotMergeService.mergeRemoteChain([canonical, member], into: seed.family,
+                                                  context: context, pendingDefaults: defaults)
+        XCTAssertTrue(PendingChildDeletions.ids(in: defaults).isEmpty)
+        XCTAssertEqual(Set(try childRows(context).map(\.id)), [seed.elder.id, seed.younger.id])
+        XCTAssertEqual(try context.fetch(FetchDescriptor<DiaryEntry>()).count, 1, "日記還在")
+        XCTAssertFalse(seed.family.tombstones.contains { $0.id == seed.elder.id }, "復活＝丟掉標記，推回其他裝置")
+    }
+
+    /// 第 k 折被判死、第 k+1 折又被「刪除之後才編輯」的那一版復活的實體，不能留在判死集合裡：
+    /// canonical 帶哥哥的標記（第一折判死），成員那一版在標記之後又改過哥哥（第二折復活）。
+    /// 留在 `deleteProfileIds` 的話，`apply` 會把本機那一列 parked、再依 merged 插一列同 id 的新列。
+    func testAChildSentencedInOneFoldButRevivedInALaterFoldKeepsItsRow() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let seed = try makeSeed(in: context)
+        let local = export(seed)
+        let canonical = try cloud(deleting(seed.elder.id, from: local, at: base.addingTimeInterval(30)))
+        let edited = copy(local, children: local.children.map { c in
+            guard c.id == seed.elder.id else { return c }
+            return child(seed.elder.id, "哥哥（刪除之後改的）", updatedAt: base.addingTimeInterval(60))
+        })
+        let member = try cloud(edited)
+
+        let resolution = SnapshotMergeService.foldingChain(local: local, remotes: [canonical, member], localActivity: [:])
+        XCTAssertFalse(resolution.deleteProfileIds.contains(seed.elder.id), "第二折復活了，判死集合要扣掉他")
+        XCTAssertTrue(resolution.merged.children.contains { $0.id == seed.elder.id })
+        XCTAssertFalse(resolution.merged.tombstones?.contains { $0.id == seed.elder.id } ?? false)
+
+        try SnapshotMergeService.mergeRemoteChain([canonical, member], into: seed.family,
+                                                  context: context, pendingDefaults: defaults)
+        let rows = try childRows(context)
+        XCTAssertEqual(rows.count, 2, "同一列，沒有多插一列同 id 的小孩")
+        XCTAssertTrue(rows.contains { $0 === seed.elder }, "還是原本那一列")
+        XCTAssertEqual(seed.elder.name, "哥哥（刪除之後改的）")
+        XCTAssertTrue(PendingChildDeletions.ids(in: defaults).isEmpty, "沒有被 parked")
+        XCTAssertFalse(seed.family.tombstones.contains { $0.id == seed.elder.id })
+    }
+
+    /// `mergeRemote` 是 `mergeRemoteChain([remote])` 的包裝；`mergeRemoteChain` 裡 `apply` 只有一個呼叫點；
+    /// `foldingChain` 的第一折與迴圈裡的每一折都傳 `localActivity`。
+    func testMergeRemoteIsTheSingleElementChainAndTheChainAppliesOnce() throws {
+        let merge = try source("KidHabitTracker/Services/SnapshotMergeService.swift")
+        let wrapper = try section(from: "static func mergeRemote(", in: merge)
+        XCTAssertTrue(wrapper.contains("try mergeRemoteChain([remote], into: family, context: context, pendingDefaults: pendingDefaults)"))
+        XCTAssertFalse(wrapper.contains("apply("), "包裝裡不能再有第二份疊合／apply")
+        let chain = try section(from: "static func mergeRemoteChain(", in: merge)
+        XCTAssertEqual(chain.components(separatedBy: "try apply(").count - 1, 1, "疊好之後只 apply 一次")
+        XCTAssertTrue(chain.contains("localActivity: localDiaryActivity(of: visible)"))
+        let fold = try section(from: "static func foldingChain(", in: merge)
+        XCTAssertEqual(fold.components(separatedBy: "localActivity: localActivity)").count - 1, 2,
+                       "第一折與迴圈裡的每一折都要傳 localActivity")
+    }
+
+    private func section(from marker: String, in text: String) throws -> String {
+        let start = try XCTUnwrap(text.range(of: marker), marker)
+        let rest = text[start.upperBound...]
+        let ends = ["\n    static func ", "\n    private static func ", "\n    /// ", "\n    // MARK: ", "\n}\n"]
+            .compactMap { rest.range(of: $0)?.lowerBound }
+        return String(rest[..<(ends.min() ?? rest.endIndex)])
+    }
+
+    // MARK: - 7. 文案與接線
 
     private static let languages = ["zh-Hant", "en", "ja"]
 

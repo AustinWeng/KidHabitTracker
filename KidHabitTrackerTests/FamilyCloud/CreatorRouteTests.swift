@@ -1,0 +1,854 @@
+import CloudKit
+import SwiftData
+import XCTest
+@testable import KidHabitTracker
+
+/// 1.17 第 6a 個 PR：建立者路線的**行為**測試（規格 §3.2 八步、§3.4、§4.3、§4.4 I2、§7.1、§9 的
+/// F1／F2／F15；SYNC_PR6A_DESIGN.md §2、§7、§8、§9）。
+///
+/// 和 `MemberRouteTests` 同一種切法：用 `CloudKitSyncService(gateway:outbox:creatorStore:)` 把真的那一條
+/// 路跑完，斷言的是對外行為（gateway 呼叫序列、寫上去的欄位、本機 store、旗標、回傳值）。
+/// `CreatorPublishTests` 驗的是零件（步驟 5–7 的純函式與 publisher）；這裡驗的是零件有沒有被接成一條線
+/// ——上一輪驗收 FAIL 的主因正是「零件齊全、產品碼呼叫點為 0」。
+///
+/// | 鐵則 | 這裡的測試 |
+/// |---|---|
+/// | 開關關閉時和 1.16 逐字相同（含 AppConfig 說「關」而記錄上沒有 extSyncState） | `testSwitchOffKeepsTheExact116CallSequence`、`testTrustedOffConfigWithNoSyncStateWritesNothingExtra` |
+/// | 星星基準一律伺服器值，衝突重試用較新的記錄重建 B | `testConflictRetryRebuildsTheBaselineFromTheFresherRecord` |
+/// | 先寫成功再改本機 | `testWriteFailureLeavesLocalStarsOutboxAndMirrorUntouched` |
+/// | 每一份成員記錄合併前都呼叫 mayStillMerge（F15） | `testFamilyGoneMidBatchNeverPublishes` |
+/// | 成員事件被套用、內容合併、名單前進（§3.2 步驟 3–7 接成一條線） | `testActiveMemberEventsAreAppliedContentMergedAndRosterAdvanced` |
+@MainActor
+final class CreatorRouteTests: XCTestCase {
+
+    private let code = "TESTCODE01"
+    /// 這台＝釘住的建立者＝記錄的建立者。
+    private let me = "_creator_A"
+    private let member = "_member_B"
+    private let otherMember = "_member_C"
+    private let epoch = "ep-1"
+    private var familyName: String { "family-\(code)" }
+    private var tombstoneName: String { "family-\(code)-tombstone" }
+    private var memberName: String { "family-\(code)-m-\(member)" }
+    private var otherMemberName: String { "family-\(code)-m-\(otherMember)" }
+    private let canonicalClock = Date(timeIntervalSince1970: 1_700_000_000)
+
+    private var directory: URL!
+    private var outbox: StarEventOutbox!
+    private var store: CreatorSyncStore!
+    private var savedDefaults: [String: Any?] = [:]
+    private var touchedKeys: [String] {
+        ["familyCode",
+         FamilyCreatorPin.key(for: code),
+         TravelShareSettings.iCloudSyncKey,
+         AppConfigCache.defaultsKey,
+         DebugSwitchOverride.defaultsKey,
+         PendingChildDeletions.key,
+         PendingMemberRecordCleanup.key,
+         MemberSyncState.key(code: code),
+         UnexplainedStarStore.key(code: code),
+         MemberDiscoveryThrottle.key(code: code),
+         MemberRecordLabel.key(for: code)]
+    }
+
+    override func setUp() async throws {
+        let defaults = UserDefaults.standard
+        savedDefaults = Dictionary(uniqueKeysWithValues: touchedKeys.map { ($0, defaults.object(forKey: $0)) })
+        for key in touchedKeys { defaults.removeObject(forKey: key) }
+        defaults.set(code, forKey: "familyCode")
+        defaults.set(true, forKey: TravelShareSettings.iCloudSyncKey)
+        // 建立者路線的前提：釘住的建立者就是這台。
+        _ = FamilyCreatorPin.pinIfAbsent(me, code: code)
+        ICloudSignInTestOverride.forced = true
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CreatorRouteTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        outbox = StarEventOutbox(directory: directory)
+        store = CreatorSyncStore(directory: directory)
+        // 記錄器和服務共用同一個暫存 outbox：建立者在這台記的事件才會被這一輪發布。
+        StarEventRecorder.shared.configure(outbox: outbox)
+        StarEventRecorder.shared.deactivate(code: code)
+    }
+
+    override func tearDown() async throws {
+        ICloudSignInTestOverride.forced = nil
+        StarEventRecorder.shared.deactivate(code: code)
+        StarEventRecorder.shared.configure(outbox: .default(), defaults: .standard)
+        let defaults = UserDefaults.standard
+        for (key, value) in savedDefaults {
+            if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+        }
+        savedDefaults = [:]
+        if let directory { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    // MARK: - 1. 開關關閉：和 1.16 逐字相同
+
+    /// 釘住的建立者是這台、伺服器上沒有 extSyncState：呼叫序列必須和 1.16 逐字相同，寫上去的剛好四個 key。
+    func testSwitchOffKeepsTheExact116CallSequence() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await gateway.seedFamilyRecord(name: familyName, fields: try snapshotFields(of: world), creator: me)
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let calls = await gateway.calls
+        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "saveFamilyRecord"],
+                       "1.16 的序列：刪除標記 → 家庭記錄 → 條件寫入，連身分都不問")
+        let writes = await gateway.savedFields
+        let write = try XCTUnwrap(writes.last)
+        XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"])
+        XCTAssertFalse(StarEventRecorder.shared.isRecording)
+        XCTAssertNil(MemberSyncState.load(code: code), "開關從沒開過：連一次 UserDefaults 寫入都不該有")
+    }
+
+    /// 鐵則的邊角：Austin 的 AppConfig 記錄存在但是「關」（預設值）、記錄上又還沒有 extSyncState
+    /// ——建立者**不可以**因此多寫一個 `extSyncState.on = false`。開關從沒開過的家庭一個位元都不多。
+    func testTrustedOffConfigWithNoSyncStateWritesNothingExtra() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await gateway.seedFamilyRecord(name: familyName, fields: try snapshotFields(of: world), creator: me)
+        saveTrustedConfig(on: false, generation: 0)
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let calls = await gateway.calls
+        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "saveFamilyRecord"])
+        let writes = await gateway.savedFields
+        let write = try XCTUnwrap(writes.last)
+        XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"],
+                       "記錄上沒有 extSyncState 而 AppConfig 是關閉 → 什麼 ext 都不寫")
+    }
+
+    // MARK: - 2. 建立者路線：寫 family-<code> 且回 true（§3.2 ⑥⑧）
+
+    /// 成員 0 人、發現查詢已在節流內：和 1.16 只差一次身分查詢；ext 和 dataJSON 在**同一次**寫入。
+    func testCreatorRouteWithNoMembersPublishesInOneSaveAndReturnsTrue() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world)
+        MemberDiscoveryThrottle.save(MemberDiscoveryThrottle.State(lastQueryAt: Date()), code: code)
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded, "⑧：只有 family-<code> 條件寫入成功才回 true")
+        let calls = await gateway.calls
+        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "currentUserRecordName", "saveFamilyRecord"],
+                       "成員 0 人時和 1.16 只差一次身分查詢（名單空 → 不批次讀；節流內 → 不查詢）")
+        let writes = await gateway.savedFields
+        XCTAssertEqual(writes.count, 1, "I2：整輪只有一次條件寫入")
+        let keys = Set(try XCTUnwrap(writes.last).fields.keys)
+        for key in ["familyCode", "dataJSON", "updatedAt", "deviceName",
+                    FamilyRecordExtras.Key.epoch, FamilyRecordExtras.Key.appliedStarEvents,
+                    FamilyRecordExtras.Key.roster, FamilyRecordExtras.Key.syncState,
+                    FamilyRecordExtras.Key.dataHash, FamilyRecordExtras.Key.starsWritten] {
+            XCTAssertTrue(keys.contains(key), "同一次寫入要帶 \(key)")
+        }
+        XCTAssertNotNil(service.lastSyncTime)
+        XCTAssertNil(service.syncError)
+        // 設計 §7.2：建立者的記錄器已啟用，epoch 取伺服器上的、role 是 creator。
+        XCTAssertTrue(StarEventRecorder.shared.isRecording)
+        XCTAssertEqual(StarEventRecorder.shared.session?.epoch, epoch)
+        XCTAssertEqual(StarEventRecorder.shared.session?.by, StarEvent.creatorAuthor)
+        let state = try XCTUnwrap(MemberSyncState.load(code: code))
+        XCTAssertEqual(state.role, FamilySyncRoute.creator.diagnosticName)
+        XCTAssertTrue(state.activated)
+        XCTAssertNotNil(store.loadMirror(code: code), "⑦：寫成功之後才有鏡像")
+        XCTAssertFalse(service.creatorExtrasRebuilt, "第一次啟用不是「被舊版重建」")
+    }
+
+    /// §3.4：發現查詢把不在名單上的成員加成 pending（不合併內容），10 分鐘內第二輪不再查。
+    func testDiscoveryAddsAPendingMemberAndIsThrottled() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world)
+        let event = memberEvent(child: kid.id, delta: 5)
+        await gateway.setMemberRecord(memberRecord(events: [event]))
+
+        let service = makeService(gateway)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        let queries = await gateway.memberQueries
+        XCTAssertEqual(queries, [FakeFamilyCloudGateway.MemberQuery(familyCode: code, limit: MemberRecordStore.queryLimit)])
+        let fetchesFirstRound = await gateway.callCount("fetchMemberRecords")
+        XCTAssertEqual(fetchesFirstRound, 0, "名單在讀取時是空的，沒有人可以批次讀")
+        let roster = try await serverRoster(gateway)
+        XCTAssertEqual(roster.status(memberId: member), MemberRosterStatus.pending)
+        XCTAssertEqual(kid.currentStars, 0, "pending 的成員：內容不合併、事件不套用")
+        let appliedFirstRound = try await serverApplied(gateway)
+        XCTAssertFalse(appliedFirstRound.contains(event.id))
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        let queriesAfter = await gateway.callCount("queryMemberRecords")
+        XCTAssertEqual(queriesAfter, 1, "10 分鐘內不再查")
+        let batches = await gateway.memberFetchBatches
+        XCTAssertEqual(batches, [[memberName]], "pending 也在批次讀清單裡（記 lastSeenAt）")
+        let after = try await serverRoster(gateway)
+        XCTAssertEqual(after.status(memberId: member), MemberRosterStatus.pending, "合併流程永遠不改 status")
+        XCTAssertNotNil(after.member(memberId: member)?.lastSeenAt)
+        XCTAssertEqual(kid.currentStars, 0)
+    }
+
+    // MARK: - 3. 成員事件被套用、內容合併、名單前進（§3.2 ③④⑤⑥⑦ 接成一條線）
+
+    func testActiveMemberEventsAreAppliedContentMergedAndRosterAdvanced() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 3
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)])
+        // 成員手上：同一個小孩星星是 99（要被中和掉）、多了一個成員新建的小孩「小寶」。
+        let memberSnapshot = try memberWorldSnapshot(cloning: world) { family2, clone in
+            clone.currentStars = 99
+            clone.totalStarsEarned = 99
+            clone.starsUpdatedAt = Date()
+            let newborn = UserProfile(family: family2, name: "小寶", role: .child, avatarName: "figure.child")
+            newborn.currentStars = 50
+            newborn.totalStarsEarned = 50
+            return [newborn]
+        }
+        let event = memberEvent(child: kid.id, delta: 5)
+        await gateway.setMemberRecord(memberRecord(snapshot: memberSnapshot, events: [event], tag: "tag-1"))
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let batches = await gateway.memberFetchBatches
+        XCTAssertEqual(batches, [[memberName]], "③a：名單上的 active 成員以 recordID 批次讀")
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 1, "I2：一次條件寫入")
+        // ⑤⑥：V ＝ B ＋ δ 寫進上傳快照（不是成員的 99，也不是 99＋5）。
+        let published = try await serverSnapshot(gateway)
+        let publishedKid = try XCTUnwrap(published.children.first { $0.id == kid.id })
+        XCTAssertEqual(publishedKid.currentStars, 8)
+        XCTAssertEqual(publishedKid.totalStarsEarned, 15)
+        // (g)：成員新建的小孩內容合併進來，但星星群組中和成 0——星星只走事件。
+        let newbornOnServer = try XCTUnwrap(published.children.first { $0.name == "小寶" })
+        XCTAssertEqual(newbornOnServer.currentStars, 0)
+        // A 與 dataJSON 同一次寫出。
+        let applied = try await serverApplied(gateway)
+        XCTAssertTrue(applied.contains(event.id))
+        // ⑦：本機 store 用同一個值與同一個時鐘（線上格式只到秒）。
+        XCTAssertEqual(kid.currentStars, 8)
+        XCTAssertEqual(kid.totalStarsEarned, 15)
+        XCTAssertEqual(kid.starsUpdatedAt?.timeIntervalSince1970 ?? 0,
+                       publishedKid.starsUpdatedAt?.timeIntervalSince1970 ?? -1, accuracy: 1)
+        let localNewborn = try XCTUnwrap((world.family.profiles ?? []).first { $0.name == "小寶" }, "④：內容合併進本機")
+        XCTAssertEqual(localNewborn.currentStars, 0)
+        // 名單：只有真的合併過內容的 active 成員前進 absorbedTag。
+        let roster = try await serverRoster(gateway)
+        XCTAssertEqual(roster.member(memberId: member)?.absorbedTag, "tag-1")
+        XCTAssertEqual(roster.status(memberId: member), MemberRosterStatus.active)
+        XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("applied=1"), true, service.creatorRoundDiagnostic ?? "nil")
+    }
+
+    /// 設計 §8.2 風險 3：成員新建的小孩這一輪才進本機，他的事件先留著（I5）；下一輪記錄沒變（tag 相同）
+    /// 也要照樣解事件——「tag 相同就整筆跳過、連事件一起跳」會讓這些星星等 30 天。
+    func testMemberCreatedChildEventsAreHeldThenAppliedOnceHeIsKnown() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)])
+        var newbornId: UUID?
+        let memberSnapshot = try memberWorldSnapshot(cloning: world) { family2, _ in
+            let newborn = UserProfile(family: family2, name: "小寶", role: .child, avatarName: "figure.child")
+            newbornId = newborn.id
+            return [newborn]
+        }
+        let event = memberEvent(child: try XCTUnwrap(newbornId), delta: 7)
+        await gateway.setMemberRecord(memberRecord(snapshot: memberSnapshot, events: [event], tag: "tag-1"))
+        let service = makeService(gateway)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        let newborn = try XCTUnwrap((world.family.profiles ?? []).first { $0.id == newbornId })
+        XCTAssertEqual(newborn.currentStars, 0, "第一輪：小孩剛進來，事件保留不套用（I5）")
+        let appliedFirst = try await serverApplied(gateway)
+        XCTAssertFalse(appliedFirst.contains(event.id))
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("held=1"), true, service.creatorRoundDiagnostic ?? "nil")
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(newborn.currentStars, 7, "第二輪：記錄沒變（tag 相同）仍然解事件，小孩已知 → 套用")
+        XCTAssertEqual(newborn.totalStarsEarned, 7)
+        let appliedSecond = try await serverApplied(gateway)
+        XCTAssertTrue(appliedSecond.contains(event.id))
+        let published = try await serverSnapshot(gateway)
+        XCTAssertEqual(published.children.first { $0.id == newbornId }?.currentStars, 7)
+    }
+
+    /// (c)：舊世代的事件不自動套用，列為等家長確認（§4.6、F17）。
+    func testOldGenerationMemberEventsWaitForConfirmation() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)])
+        let stale = StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 5, dTot: 5,
+                                      ep: "ep-0", by: member)
+        await gateway.setMemberRecord(memberRecord(events: [stale]))
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        XCTAssertEqual(kid.currentStars, 0, "ep ≠ extEpoch：不套用")
+        let applied = try await serverApplied(gateway)
+        XCTAssertFalse(applied.contains(stale.id))
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("confirm=1"), true, service.creatorRoundDiagnostic ?? "nil")
+    }
+
+    // MARK: - 4. 建立者自己的 outbox（§3.2 ⑤⑦、§4.4 I5）
+
+    func testCreatorOutboxEventIsPublishedThenRemoved() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 3
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world)
+        // 家長在這台加了 2 顆：事件已經在 outbox（committed），本機也已經照 PointsService 改了。
+        let own = StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 2, dTot: 2,
+                                    ep: epoch, by: StarEvent.creatorAuthor)
+        try outbox.appendPending(own, code: code, epoch: epoch)
+        try outbox.commit(ids: [own.id], code: code)
+        kid.currentStars = 5
+        kid.totalStarsEarned = 12
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let published = try await serverSnapshot(gateway)
+        XCTAssertEqual(published.children.first { $0.id == kid.id }?.currentStars, 5, "V ＝ B(3) ＋ 自己的 2")
+        let applied = try await serverApplied(gateway)
+        XCTAssertTrue(applied.contains(own.id))
+        XCTAssertTrue(outbox.allEvents(code: code).isEmpty, "⑦：id 進了 A 才從 outbox 移除")
+        XCTAssertEqual(kid.currentStars, 5, "本機值解釋得了（B ＋ 自己的事件），不留 §4.8 旗標")
+        XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
+        let mirror = try XCTUnwrap(store.loadMirror(code: code))
+        XCTAssertEqual(mirror.epoch, epoch)
+        XCTAssertTrue(mirror.applied.contains(own.id))
+    }
+
+    // MARK: - 5. 先寫成功再改本機（F2）
+
+    func testWriteFailureLeavesLocalStarsOutboxAndMirrorUntouched() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 3
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)])
+        let seededFields = await gateway.fields(of: familyName)
+        let event = memberEvent(child: kid.id, delta: 5)
+        await gateway.setMemberRecord(memberRecord(events: [event]))
+        let own = StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 1, dTot: 1,
+                                    ep: epoch, by: StarEvent.creatorAuthor)
+        try outbox.appendPending(own, code: code, epoch: epoch)
+        try outbox.commit(ids: [own.id], code: code)
+        await gateway.setErrorAlways("saveFamilyRecord", FamilyCloudError(code: .networkUnavailable, message: "offline"))
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(uploaded)
+        XCTAssertEqual(kid.currentStars, 3, "寫入失敗：本機星星一格都不動")
+        XCTAssertEqual(kid.totalStarsEarned, 10)
+        XCTAssertEqual(outbox.allEvents(code: code).map(\.event.id), [own.id], "outbox 留著，下一輪再送")
+        XCTAssertNil(store.loadMirror(code: code), "鏡像只在寫成功之後才寫")
+        let afterFields = await gateway.fields(of: familyName)
+        XCTAssertEqual(afterFields["dataJSON"], seededFields["dataJSON"], "伺服器沒變")
+        XCTAssertEqual(service.syncError?.hasPrefix("同步失敗："), true, service.syncError ?? "nil")
+        XCTAssertNil(service.lastSyncTime)
+    }
+
+    // MARK: - 6. 衝突重試：B 一定從較新的記錄重建（F1，設計 §8.1 風險 1）
+
+    func testConflictRetryRebuildsTheBaselineFromTheFresherRecord() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let event = memberEvent(child: kid.id, delta: 5)
+        // 「別台已經把同一批事件套進去了」的較新版本：星星 8／15，A 含這筆 id。
+        kid.currentStars = 8
+        kid.totalStarsEarned = 15
+        kid.starsUpdatedAt = canonicalClock.addingTimeInterval(1)
+        try world.context.save()
+        let fresherData = try JSONEncoder.snapshotEncoder.encode(
+            FamilySnapshotData(from: world.family, profiles: world.profiles, hiddenChildIds: []))
+        var appliedOnServer = AppliedStarEventSet()
+        appliedOnServer.insert(event.id, firstSeenDay: ExtDay.day(for: Date()))
+        // 這一輪讀到的版本：星星 3／10、A 空。
+        kid.currentStars = 3
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)])
+        await gateway.setMemberRecord(memberRecord(events: [event]))
+        await gateway.setConflicts(1, serverFields: [
+            "dataJSON": .data(fresherData),
+            FamilyRecordExtras.Key.appliedStarEvents: .data(appliedOnServer.packed())
+        ])
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 2, "一次衝突 ＋ 一次成功")
+        let fetches = await gateway.callCount("fetchMemberRecords")
+        XCTAssertEqual(fetches, 1, "衝突重試不重讀成員記錄")
+        let published = try await serverSnapshot(gateway)
+        XCTAssertEqual(published.children.first { $0.id == kid.id }?.currentStars, 8,
+                       "B 從較新的記錄（8）重建、id 已在 A → 不再加：是 8 不是 13")
+        XCTAssertEqual(kid.currentStars, 8)
+        XCTAssertEqual(kid.totalStarsEarned, 15)
+    }
+
+    // MARK: - 7. 重入（F15）
+
+    /// 批次讀成員記錄期間家長離開了家庭（代碼被清掉）：這一輪什麼都不可以寫、也不能 crash。
+    func testFamilyGoneMidBatchNeverPublishes() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)])
+        await gateway.setMemberRecord(memberRecord(events: [memberEvent(child: kid.id, delta: 5)]))
+        MemberDiscoveryThrottle.save(MemberDiscoveryThrottle.State(lastQueryAt: Date()), code: code)
+        // 每個呼叫 300 ms：Fake 在進入 fetchMemberRecords 時先記下呼叫再睡——趁它睡的時候清掉代碼。
+        await gateway.setDelay(.milliseconds(300))
+
+        let service = makeService(gateway)
+        let running = Task { @MainActor in
+            await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        }
+        var reachedBatch = false
+        for _ in 0..<100 {
+            try await Task.sleep(for: .milliseconds(20))
+            let calls = await gateway.calls
+            if calls.last == "fetchMemberRecords" { reachedBatch = true; break }
+        }
+        XCTAssertTrue(reachedBatch, "前提：真的已經在批次讀成員記錄")
+        UserDefaults.standard.removeObject(forKey: "familyCode")   // ← 離開家庭／清除這台（批次讀還在等回應）
+        let uploaded = await running.value
+
+        XCTAssertFalse(uploaded)
+        let batches = await gateway.memberFetchBatches
+        XCTAssertEqual(batches.count, 1, "批次讀真的送出去了（回來之後才發現代碼換了）")
+        let writes = await gateway.savedFields
+        XCTAssertTrue(writes.isEmpty, "代碼換掉之後一個位元都不可以寫")
+        XCTAssertEqual(kid.currentStars, 0, "本機也一格都沒動")
+    }
+
+    // MARK: - 8. 版本閘門（照 1.16）
+
+    func testNewerServerSnapshotBlocksTheCreatorRoute() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        let fromTheFuture = Data(#"{"version":99,"familyName":"未來"}"#.utf8)
+        var extras = FamilyRecordExtras()
+        extras.syncState = ExtSyncState(on: true, generation: 1, decidedAt: Date())
+        var fields = extras.encodedFields()
+        fields["dataJSON"] = .data(fromTheFuture)
+        await gateway.seedFamilyRecord(name: familyName, fields: fields, creator: me)
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(uploaded)
+        XCTAssertTrue(service.syncBlockedNeedsUpgrade)
+        let writes = await gateway.savedFields
+        XCTAssertTrue(writes.isEmpty, "不可以用舊格式覆寫新版寫的資料")
+        let fetches = await gateway.callCount("fetchMemberRecords")
+        XCTAssertEqual(fetches, 0, "整輪停在 ②，成員記錄也不讀")
+        let queries = await gateway.callCount("queryMemberRecords")
+        XCTAssertEqual(queries, 0)
+    }
+
+    // MARK: - 9. 名單：記錄已不在、批次讀逐筆失敗（§3.2 ③a）
+
+    func testMissingMemberRecordIsMarkedButKeptOnTheRoster() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)])
+        // 記錄不存在（成員離開或換了 Apple ID）。
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let batches = await gateway.memberFetchBatches
+        XCTAssertEqual(batches, [[memberName]])
+        let roster = try await serverRoster(gateway)
+        XCTAssertNotNil(roster.member(memberId: member)?.missingSince, "標記「記錄已不在」")
+        XCTAssertEqual(roster.status(memberId: member), MemberRosterStatus.active, "不從名單刪掉，交給家長決定")
+    }
+
+    /// partialFailure 逐筆：一位讀失敗（不是 unknownItem）只略過那一位、下一輪再讀；另一位照常合併。
+    func testPartialFetchFailureSkipsOnlyThatMember() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [
+            rosterMember(member, status: MemberRosterStatus.active),
+            rosterMember(otherMember, status: MemberRosterStatus.active)
+        ])
+        let fromB = memberEvent(child: kid.id, delta: 5)
+        await gateway.setMemberRecord(memberRecord(events: [fromB], tag: "tag-B"))
+        var fromC = memberRecord(events: [StarEvent.general(src: StarEventSource.adjustment(), child: kid.id,
+                                                             dCur: 9, dTot: 9, ep: epoch, by: otherMember)],
+                                 tag: "tag-C")
+        fromC.recordName = otherMemberName
+        fromC.creatorUserRecordName = otherMember
+        fromC.memberId = otherMember
+        await gateway.setMemberRecord(fromC)
+        await gateway.setMemberFetchError(otherMemberName, FamilyCloudError(code: .networkUnavailable, message: "flaky"), once: true)
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        XCTAssertEqual(kid.currentStars, 5, "B 的事件套用了，C 的這一輪略過")
+        let roster = try await serverRoster(gateway)
+        XCTAssertNil(roster.member(memberId: otherMember)?.absorbedTag, "讀失敗的那一位名單一格都不動")
+        XCTAssertNil(roster.member(memberId: otherMember)?.missingSince, "讀失敗 ≠ 記錄不在")
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("skipped=1"), true, service.creatorRoundDiagnostic ?? "nil")
+    }
+
+    // MARK: - 10. 開關接線（設計 §7.1 B／C、§7.2）
+
+    /// 雞生蛋的解：記錄上還沒有 extSyncState、這台手上有新鮮且驗證過的 AppConfig 說「開」
+    /// → 走 1.16 的 read-merge-write，只多寫開關欄位（state-only），不讀成員、不套事件。
+    /// 下一輪 extSyncState.on 已經在記錄上 → 才走完整的建立者路線。
+    func testStateOnlyPublishTurnsTheSwitchOnThenTheNextRoundTakesTheCreatorRoute() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await gateway.seedFamilyRecord(name: familyName, fields: try snapshotFields(of: world), creator: me)
+        saveTrustedConfig(on: true, generation: 1)
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let calls = await gateway.calls
+        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "currentUserRecordName", "saveFamilyRecord"],
+                       "state-only：和 1.16 只差一次身分查詢，不讀成員、不查詢")
+        let after = await gateway.fields(of: familyName)
+        let state = try JSONDecoder.snapshotDecoder.decode(ExtSyncState.self,
+                                                           from: try XCTUnwrap(after[FamilyRecordExtras.Key.syncState]?.dataValue))
+        XCTAssertTrue(state.on)
+        XCTAssertEqual(state.generation, 1)
+        let newEpoch = try XCTUnwrap(after[FamilyRecordExtras.Key.epoch]?.stringValue)
+        XCTAssertFalse(newEpoch.isEmpty, "第一次開啟：建立 extEpoch")
+        let dataJSON = try XCTUnwrap(after["dataJSON"]?.dataValue)
+        XCTAssertEqual(after[FamilyRecordExtras.Key.dataHash]?.stringValue, FamilyRecordExtras.hash(ofDataJSON: dataJSON),
+                       "§4.7：只要有 extEpoch 就維護 extDataHash")
+        XCTAssertNotNil(after[FamilyRecordExtras.Key.starsWritten])
+        XCTAssertFalse(StarEventRecorder.shared.isRecording, "state-only 不啟用記錄器（effectiveOn 仍是 false）")
+        XCTAssertFalse(service.creatorExtrasRebuilt, "第一次開啟不是「被舊版重建」")
+
+        await gateway.reset()
+        let second = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(second)
+        let secondCalls = await gateway.calls
+        XCTAssertEqual(secondCalls, ["fetchFamilyRecord", "fetchFamilyRecord", "currentUserRecordName", "queryMemberRecords", "saveFamilyRecord"],
+                       "第二輪：完整的建立者路線（名單空 → 只有發現查詢）")
+        XCTAssertTrue(StarEventRecorder.shared.isRecording)
+        XCTAssertEqual(StarEventRecorder.shared.session?.epoch, newEpoch, "epoch 一律取伺服器上的")
+        XCTAssertEqual(MemberSyncState.load(code: code)?.role, FamilySyncRoute.creator.diagnosticName)
+    }
+
+    /// 關閉方向：AppConfig 說「關」（kill switch）時 effectiveOn 已經是 false，建立者仍然要把
+    /// `extSyncState.on = false` 寫出去，成員才會照 extSyncState 停下來；記錄器也要停。
+    func testStateOnlyPublishWritesTheSwitchOffAndDeactivatesTheRecorder() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)])
+        await gateway.setMemberRecord(memberRecord(events: [memberEvent(child: kid.id, delta: 5)]))
+        // 上一輪還是建立者路線：記錄器啟用中。
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: StarEvent.creatorAuthor),
+                                          generation: 1, role: FamilySyncRoute.creator.diagnosticName)
+        saveTrustedConfig(on: false, generation: 1)
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let fetches = await gateway.callCount("fetchMemberRecords")
+        XCTAssertEqual(fetches, 0, "關閉：不讀成員、不套事件")
+        let queries = await gateway.callCount("queryMemberRecords")
+        XCTAssertEqual(queries, 0)
+        let after = await gateway.fields(of: familyName)
+        let state = try JSONDecoder.snapshotDecoder.decode(ExtSyncState.self,
+                                                           from: try XCTUnwrap(after[FamilyRecordExtras.Key.syncState]?.dataValue))
+        XCTAssertFalse(state.on)
+        XCTAssertEqual(after[FamilyRecordExtras.Key.epoch]?.stringValue, epoch, "關閉不換 epoch")
+        let roster = try await serverRoster(gateway)
+        XCTAssertEqual(roster.status(memberId: member), MemberRosterStatus.active, "名單原樣")
+        XCTAssertEqual(kid.currentStars, 0, "成員的事件沒被套用")
+        XCTAssertFalse(StarEventRecorder.shared.isRecording, "設計 §7.2：route 退回 legacy → deactivate")
+        XCTAssertEqual(MemberSyncState.load(code: code)?.activated, false)
+    }
+
+    /// §3.6 的建立者 guard：整個家庭被刪掉時，建立者自己沒有成員記錄，不該多打網路呼叫去找。
+    func testCreatorSkipsMemberRecordCleanupAfterFamilyDeletion() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await gateway.seedFamilyRecord(
+            name: tombstoneName,
+            fields: ["dataJSON": .data(FamilyDeletionMarker(issuer: .creator, deviceId: "_other").encoded())],
+            creator: me)
+        // 記錄不在 ＋ 標記是釘住的建立者寫的 ＝ deletedByCreator。
+        MemberSyncState(epoch: epoch, generation: 1, by: StarEvent.creatorAuthor,
+                        role: FamilySyncRoute.creator.diagnosticName, activated: true).save(code: code)
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(uploaded)
+        for method in ["fetchMemberRecords", "queryMemberRecords", "deleteRecord", "saveFamilyRecord"] {
+            let count = await gateway.callCount(method)
+            XCTAssertEqual(count, 0, "建立者不該為了找自己的成員記錄呼叫 \(method)")
+        }
+    }
+
+    // MARK: - 11. 結構保證（原始碼比對）
+
+    /// 設計 §0 的四條鐵則在 `performCreatorSync` 裡的對應物。
+    func testCreatorSyncBodyKeepsTheStructuralGuarantees() throws {
+        let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
+        let body = try section(from: "private func performCreatorSync(", in: sync)
+        XCTAssertFalse(body.contains("saveFamilyRecord"), "整條建立者路線唯一的寫入點在 CreatorPublisher.publish")
+        XCTAssertFalse(body.contains("ServerBaseline("), "B 只能在 CreatorServerState 裡從伺服器記錄建")
+        XCTAssertFalse(body.contains("currentStars ="), "本機星星只在 CreatorPublishCommit 裡改")
+        for required in ["CreatorPublisher(gateway:", "CreatorPublishCommit.commit(", "MemberMergeGate.prepare(",
+                         "MemberMergeGate.fold(", "mergeRemoteChain(", "fetchMembers(names: roster.fetchTargets)",
+                         "MemberDiscoveryThrottle.shouldQuery", "loadMirror(code:", "loadApprovals(code:",
+                         "mayStillMerge", "strippingTravelShare()", "return true"] {
+            XCTAssertTrue(body.contains(required), "建立者路線要接上 \(required)")
+        }
+        // fold 之前的 await（批次讀、發現、背景解碼）回來之後都要再 mayStillMerge（F15）。
+        XCTAssertGreaterThanOrEqual(body.components(separatedBy: "Self.mayStillMerge(family: family, code: code)").count - 1, 4)
+        // 分流：`case .creator:` 接的是 performCreatorSync，不再是 break。
+        let perform = try section(from: "private func performSync(", in: sync)
+        let creatorCase = try XCTUnwrap(perform.range(of: "case .creator:"))
+        let afterCase = String(perform[creatorCase.upperBound...].prefix(400))
+        XCTAssertTrue(afterCase.contains("performCreatorSync("), "case .creator 要呼叫 performCreatorSync")
+        XCTAssertFalse(String(afterCase.prefix(200)).contains("break"))
+        // 開關的讀取不在同步路徑上：noteFamilySyncGate 仍是同步函式，performSync 不碰 AppConfigReader。
+        XCTAssertFalse(perform.contains("AppConfigReader"))
+        XCTAssertFalse(perform.contains("refreshIfStale"))
+        let gate = try section(from: "private func noteFamilySyncGate(", in: sync)
+        XCTAssertFalse(gate.contains("await"))
+        XCTAssertTrue(gate.contains("AppConfigSwitch.creatorStateWrite("))
+        // App 的兩個讀取時機（§7.3 表格第 1 列）。
+        let app = try source("KidHabitTracker/App/KidHabitTrackerApp.swift")
+        XCTAssertEqual(app.components(separatedBy: "CloudKitSyncService.shared.refreshAppConfigIfStale()").count - 1, 2,
+                       "冷啟動（init）與回前景（scenePhase）各一次")
+    }
+
+    // MARK: - 測試世界
+
+    private struct World {
+        let container: ModelContainer
+        let context: ModelContext
+        let family: Family
+        let profiles: [UserProfile]
+    }
+
+    private func makeWorld(withChild: Bool = true) throws -> World {
+        let schema = Schema([
+            Family.self, UserProfile.self, TaskTemplate.self,
+            TaskAssignment.self, TaskInstance.self, Reward.self,
+            RewardRedemption.self, StreakRecord.self, Achievement.self,
+            LevelDefinition.self, GrowthRecord.self, PenaltyRecord.self,
+            DiaryEntry.self,
+            TravelTrip.self, TravelPlace.self, TravelPhoto.self,
+        ])
+        let container = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)]
+        )
+        let context = container.mainContext
+        let family = Family(name: "測試家庭", parentPIN: "0000")
+        context.insert(family)
+        var profiles: [UserProfile] = []
+        if withChild {
+            let child = UserProfile(family: family, name: "小倢", role: .child, avatarName: "figure.child")
+            context.insert(child)
+            profiles = [child]
+        }
+        try context.save()
+        return World(container: container, context: context, family: family, profiles: profiles)
+    }
+
+    private func makeService(_ gateway: FakeFamilyCloudGateway) -> CloudKitSyncService {
+        CloudKitSyncService(gateway: gateway, outbox: outbox, creatorStore: store)
+    }
+
+    private func snapshotFields(of world: World) throws -> [String: FamilyFieldValue] {
+        let snapshot = FamilySnapshotData(from: world.family, profiles: world.profiles, hiddenChildIds: [])
+        return [
+            "familyCode": .string(code),
+            "dataJSON": .data(try JSONEncoder.snapshotEncoder.encode(snapshot)),
+            "updatedAt": .date(canonicalClock),
+            "deviceName": .string("_seeded_device")
+        ]
+    }
+
+    /// 建立者路線的完整前提：開關開（extSyncState.on）、有 extEpoch、名單、記錄的建立者是這台
+    /// （釘住的建立者也是這台）。`extDataHash`／`extStarsWritten` 和 dataJSON 對得起來（§4.7 不誤報）。
+    private func seedCreatorFamily(_ gateway: FakeFamilyCloudGateway,
+                                   world: World,
+                                   roster members: [FamilyRosterPayload.Member] = [],
+                                   generation: Int64 = 1) async {
+        var fields = (try? snapshotFields(of: world)) ?? [:]
+        let data = fields["dataJSON"]?.dataValue ?? Data()
+        let exported = FamilySnapshotData(from: world.family, profiles: world.profiles, hiddenChildIds: [])
+        var extras = FamilyRecordExtras()
+        extras.syncState = ExtSyncState(on: true, generation: generation, decidedAt: canonicalClock)
+        extras.epoch = epoch
+        extras.roster = FamilyRosterPayload(members: members)
+        extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: data)
+        extras.starsWritten = CreatorPublishPlanner.starsWritten(of: exported)
+        for (key, value) in extras.encodedFields() { fields[key] = value }
+        await gateway.seedFamilyRecord(name: familyName, fields: fields, creator: me)
+    }
+
+    private func rosterMember(_ memberId: String, status: String) -> FamilyRosterPayload.Member {
+        FamilyRosterPayload.Member(memberId: memberId, recordName: "family-\(code)-m-\(memberId)",
+                                   status: status, firstSeenAt: canonicalClock)
+    }
+
+    /// 成員 B 的記錄：三者一致（creator＝memberId＝名字裡的 id）、familyCode 對、剛寫的。
+    private func memberRecord(snapshot: FamilySnapshotData? = nil,
+                              events: [StarEvent] = [],
+                              tag: String = "tag-1") -> MemberRecordDTO {
+        var record = MemberRecordDTO(recordName: memberName)
+        record.creatorUserRecordName = member
+        record.memberId = member
+        record.familyCode = code
+        record.state = MemberRecordState.active
+        record.epoch = epoch
+        record.schemaV = MemberRecordPlanner.schemaVersion
+        record.dataJSON = snapshot.flatMap { try? MemberSnapshotCodec.payload($0) }
+        record.starEventsJSON = events.isEmpty ? nil : StarEvent.encodeList(events, encoder: MemberRecordCoder.encoder)
+        record.recordChangeTag = tag
+        record.modificationDate = Date()
+        record.updatedAt = Date()
+        return record
+    }
+
+    /// 成員記錄帶來、建立者還沒套用的一筆一般事件（`by` 是成員）。
+    private func memberEvent(child: UUID, delta: Int) -> StarEvent {
+        StarEvent.general(src: StarEventSource.adjustment(), child: child,
+                          dCur: delta, dTot: max(delta, 0), ep: epoch, by: member)
+    }
+
+    /// 成員手上那份家庭資料：把建立者的快照合併進第二個 store（小孩 id 相同），再依 `mutate` 改動，
+    /// 匯出成成員記錄的 dataJSON（剝旅行四欄，走成員記錄的 canonical encoder）。
+    private func memberWorldSnapshot(cloning world: World,
+                                     mutate: (Family, UserProfile) throws -> [UserProfile]) throws -> FamilySnapshotData {
+        let world2 = try makeWorld(withChild: false)
+        let creatorSnapshot = FamilySnapshotData(from: world.family, profiles: world.profiles, hiddenChildIds: [])
+        try SnapshotMergeService.mergeRemote(creatorSnapshot, into: world2.family, context: world2.context)
+        let kid = try XCTUnwrap(world.profiles.first)
+        let clone = try XCTUnwrap((world2.family.profiles ?? []).first { $0.id == kid.id },
+                                  "合併應該把同 id 的小孩帶進第二個 store")
+        for inserted in try mutate(world2.family, clone) { world2.context.insert(inserted) }
+        try world2.context.save()
+        return FamilySnapshotData(from: world2.family, profiles: world2.family.profiles ?? [], hiddenChildIds: [])
+            .strippingTravelShare()
+    }
+
+    private func saveTrustedConfig(on: Bool, generation: Int64) {
+        AppConfigCache(
+            config: AppConfigDTO(memberSyncEnabled: on, generation: generation, minBuild: 0,
+                                 heldChildDeletionHours: 24, note: nil, updatedAt: Date(),
+                                 creatorUserRecordName: AppConfigSwitch.trustedOwnerRecordName,
+                                 lastModifiedUserRecordName: AppConfigSwitch.trustedOwnerRecordName),
+            verdict: AppConfigSwitch.Verdict.trusted.storageValue, fetchedAt: Date(),
+            lastKnownMinBuild: 0, lastKnownGeneration: generation
+        ).save(to: .standard)
+    }
+
+    // MARK: - 讀伺服器上的結果
+
+    private func serverSnapshot(_ gateway: FakeFamilyCloudGateway) async throws -> FamilySnapshotData {
+        let fields = await gateway.fields(of: familyName)
+        let data = try XCTUnwrap(fields["dataJSON"]?.dataValue)
+        return try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data)
+    }
+
+    private func serverRoster(_ gateway: FakeFamilyCloudGateway) async throws -> FamilyRoster {
+        let fields = await gateway.fields(of: familyName)
+        let data = try XCTUnwrap(fields[FamilyRecordExtras.Key.roster]?.dataValue)
+        return FamilyRoster(try JSONDecoder.snapshotDecoder.decode(FamilyRosterPayload.self, from: data))
+    }
+
+    private func serverApplied(_ gateway: FakeFamilyCloudGateway) async throws -> AppliedStarEventSet {
+        let fields = await gateway.fields(of: familyName)
+        return AppliedStarEventSet.unpack(fields[FamilyRecordExtras.Key.appliedStarEvents]?.dataValue)
+    }
+
+    // MARK: - 原始碼比對輔助（和 MemberRouteTests 同一套）
+
+    private func source(_ relativePath: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        guard let text = try? String(contentsOf: root.appendingPathComponent(relativePath), encoding: .utf8) else {
+            throw XCTSkip("讀不到原始碼 \(relativePath)")
+        }
+        return text
+    }
+
+    private func section(from marker: String, in text: String) throws -> String {
+        let start = try XCTUnwrap(text.range(of: marker), marker)
+        let rest = text[start.upperBound...]
+        let ends = ["\n    private func ", "\n    static func ", "\n    func ", "\n    private enum ",
+                    "\n    private var ", "\n    private struct ", "\n    private static var ",
+                    "\n    private static func ", "\n    @MainActor\n", "\n    // MARK: ", "\n    #if DEBUG\n"]
+            .compactMap { rest.range(of: $0)?.lowerBound }
+        return String(rest[..<(ends.min() ?? rest.endIndex)])
+    }
+}

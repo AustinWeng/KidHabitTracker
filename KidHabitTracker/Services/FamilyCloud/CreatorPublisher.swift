@@ -61,6 +61,11 @@ enum CreatorPublishError: Error, Equatable {
     /// 伺服器記錄沒有 dataJSON 或解不開 ⇒ **沒有基準就沒有正確答案**，這一輪一個事件都不套用、
     /// 什麼都不寫（1.16 在同一種情況是「雲端資料無法解析，已暫停同步」）。
     case noBaseline
+    /// 伺服器記錄由比這台新的 App 寫出（`SnapshotVersionProbe.isFromNewerApp`）：不能讀也不能
+    /// 覆寫，**整輪不發布**（`build` 不會被呼叫、`saveFamilyRecord` 不會發生），呼叫端設
+    /// `syncBlockedNeedsUpgrade` 請使用者更新——語意照 1.16 `CloudKitSyncService.performSync`
+    /// 的版本閘門。`version` 是記錄上的快照版本（診斷用）。
+    case needsUpgrade(version: Int?)
     /// 這一輪被呼叫端喊停（代碼換了、家庭沒了、`mayStillMerge` 翻假）。
     case stopped
 }
@@ -99,9 +104,8 @@ struct CreatorPublisher {
         while true {
             // 步驟 2：**B 一定從這一次要寫入的那筆記錄重建**。沿用上一次的 B 再把同一批事件
             // 加一次，就是 F1 的教科書寫法（別台已經套過、A 也更新了，我們的 B 卻是舊的）。
-            guard let state = CreatorServerState(record: record, context: context) else {
-                throw CreatorPublishError.noBaseline
-            }
+            // 版本探測也在這裡（`.needsUpgrade`）：比這台新的記錄整輪不發布，重試拿到的也一樣。
+            let state = try CreatorServerState(record: record, context: context)
             // 步驟 2c–4：合併 canonical 與成員、匯出。
             guard let content = await build(state) else { throw CreatorPublishError.stopped }
             // 步驟 5＋6：純函式，重試時整份重算。
@@ -158,6 +162,9 @@ enum CreatorPublishCommit {
         var storeSaveFailed = false
     }
 
+    /// - Parameter discarded: 捨棄清單（§6.3）裡的小孩不碰，和成員路線 `recalculateLocalStars`
+    ///   同一條規則。建立者路線目前沒有捨棄清單（它是成員記錄上的 `discardedJSON`），接線時
+    ///   傳預設的空清單即可；留這個入口是讓兩條路線的規則長得一樣。
     @discardableResult
     static func commit(_ outcome: CreatorPublishOutcome,
                        children: [UserProfile],
@@ -165,12 +172,13 @@ enum CreatorPublishCommit {
                        store: CreatorSyncStore,
                        outbox: StarEventOutbox,
                        journal: any PendingPublishSource = EmptyPendingPublishSource(),
+                       discarded: DiscardList = DiscardList(),
                        defaults: UserDefaults = .standard) -> Report {
         var report = Report()
 
         // 1. 本機 store 的星星。
         report = applyStarsToLocalStore(outcome, children: children, context: context,
-                                        defaults: defaults, into: report)
+                                        discarded: discarded, defaults: defaults, into: report)
 
         // 2. outbox：看到 id 進 A 或被決定了才移除（§4.4 I5）。
         let extras = outcome.extras
@@ -214,38 +222,51 @@ enum CreatorPublishCommit {
     /// （只有條件寫入成功才做得出來的型別）⇒「先寫成功再改本機」在型別層面成立。
     ///
     /// 和成員路線的 `recalculateLocalStars` 同一套 §4.8 規則：本機時鐘比 canonical 新、
-    /// 而且值和「這一輪寫出去的 V」對不起來 → 很可能是同一個 Apple ID 上的另一台
-    /// （1.16，或還沒發布的 1.17）改的，**這一輪不覆蓋**，只記下差異與發現時間（F18）。
+    /// 而且值和「**B ＋ 這台自己的待套用事件**」（`plan.ownExpectedValues`）對不起來 → 很可能是
+    /// 同一個 Apple ID 上的另一台（1.16，或還沒發布的 1.17）改的，**這一輪不覆蓋**，只記下差異
+    /// 與發現時間（F18）。比對對象**不是** V：V 含成員的 δ，本機 store 不可能先反映它們，
+    /// 拿 V 比會把「家長自己加了星＋成員也有事件」的正常一輪判成無法解釋，成員的星星就永遠
+    /// 到不了建立者手機（F2）。通過比對的小孩寫回的值仍然是 V（含成員的星星）。
+    ///
+    /// 等家長決定刪除的小孩（`PendingChildDeletions`，隱藏、不匯出）與捨棄清單裡的小孩一律不碰，
+    /// 和成員路線同一條規則。
     private static func applyStarsToLocalStore(_ outcome: CreatorPublishOutcome,
                                                children: [UserProfile],
                                                context: ModelContext,
+                                               discarded: DiscardList,
                                                defaults: UserDefaults,
                                                into report: Report) -> Report {
         var report = report
         var diffs = UnexplainedStarStore.load(code: outcome.code, in: defaults)
         var compared: Set<UUID> = []
         var changed = false
+        let hidden = PendingChildDeletions.ids(in: defaults)
+        let discardedChildIds = discarded.profileIds
 
         for child in children where child.role == .child {
-            // V 沒有這個小孩＝這一輪沒有替他算出值（只在這台的小孩、等家長決定刪除的小孩）：
+            guard !hidden.contains(child.id), !discardedChildIds.contains(child.id) else { continue }
+            // V 沒有這個小孩＝這一輪沒有替他算出值（只在這台、還沒進過 canonical 又沒有事件的小孩）：
             // 一格都不碰。拿 0 當基準就是把他的星星清成 0（F2）。
             guard let expected = outcome.values[child.id] else { continue }
             compared.insert(child.id)
-            let canonical = outcome.baselineValues[child.id] ?? expected
+            // B 沒有他但 V 有（canonical 還沒有這個小孩、這一輪有他的事件，V 從 0 起算）：
+            // canonical 就是「伺服器上沒有」＝ 0／時鐘 distantPast，讓 §4.8 照常比。
+            let canonical = outcome.baselineValues[child.id] ?? .zero
+            let ownExpected = outcome.plan.ownExpectedValues[child.id] ?? canonical
             let local = StarsValue(currentStars: child.currentStars,
                                    totalStarsEarned: child.totalStarsEarned,
                                    starsUpdatedAt: child.starsUpdatedAt)
 
-            if StarEventLedger.isUnexplained(local: local, canonical: canonical, expected: expected) {
+            if StarEventLedger.isUnexplained(local: local, canonical: canonical, expected: ownExpected) {
                 report.unexplained.append(child.id)
                 if var diff = diffs[child.id] {
                     diff.successfulReadsSince += 1
                     diff.localValue = local
-                    diff.canonicalPlusPending = expected
+                    diff.canonicalPlusPending = ownExpected
                     diffs[child.id] = diff
                 } else {
                     diffs[child.id] = UnexplainedStarDiff(childId: child.id, firstSeenAt: outcome.now,
-                                                          localValue: local, canonicalPlusPending: expected)
+                                                          localValue: local, canonicalPlusPending: ownExpected)
                 }
                 continue
             }

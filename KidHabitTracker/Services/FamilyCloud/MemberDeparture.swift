@@ -94,12 +94,40 @@ struct MemberDeparture {
         }
         let removed = await MemberRecordStore(gateway: gateway)
             .retireMine(code: code, me: me, reason: reason, now: now, defaults: defaults)
-        // 記錄收掉之後這台就不再是成員：停止記錄事件，並清掉這個代碼的 outbox——
+        // 記錄收掉之後這台就不再是成員：停止記錄事件，並清掉這個代碼的 outbox 與建立者檔——
         // 事件已經沒有任何管道送得出去，留著只會在重新加入同一個代碼時被誤送（§4.4 I4
         // 的 epoch 會擋掉大部分，但沒有理由留下來）。
+        Self.clearLocalSyncState(code: code, outbox: outbox,
+                                 creatorStore: CreatorSyncStore(directory: outbox.directory),
+                                 defaults: defaults)
+        return removed
+    }
+
+    /// §3.5／§3.6：「只清除這台」、離開、刪除整個家庭三條路共用的本機同步狀態清除。
+    ///
+    /// 清的是這台在這個代碼上留下、**不在 store 裡**（所以 `DeviceLocalWipe` 刪 store 檔清不到）
+    /// 的東西：recorder 的 session、outbox（`<code>.outbox.json`）、建立者的
+    /// `<code>.creator.json`（AppliedMirror／舊世代決定）、`MemberSyncState.<code>`。
+    /// 少清 `<code>.creator.json` 的後果：家長在建立者手機「只清除這台」後用同一個代碼重建家庭，
+    /// 舊的 AppliedMirror 還在；§4.6「舊版重建 ext」一觸發就把上一個世代的 A 聯集回去，
+    /// 那批 id 從此被當成已套用 ⇒ 對應的星星永遠不會再套用（F2）。
+    ///
+    /// 三個呼叫點（`MemberDepartureTests` 用原始碼比對釘住）：
+    /// * `retire()`——成員路線的離開／只清這台；
+    /// * `DeviceLocalWipe.armClearingLocalState()`——建立者與 1.16 路線的只清這台／離開，
+    ///   含「這個家庭已被刪除」頁的清除；
+    /// * `SettingsView.deleteLocalData()`——刪除整個家庭。
+    ///
+    /// 開關從沒開過的家庭：沒有檔案、沒有 session、沒有 key，這裡除了一次 UserDefaults
+    /// `removeObject` 之外什麼都不會發生（和 `DeviceLocalWipe.arm` 清其他 key 同一個等級）。
+    static func clearLocalSyncState(code: String,
+                                    outbox: StarEventOutbox = .default(),
+                                    creatorStore: CreatorSyncStore = .default(),
+                                    defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
         StarEventRecorder.shared.deactivate(code: code)
         try? outbox.clear(code: code)
+        creatorStore.clear(code: code)
         MemberSyncState.clear(code: code, in: defaults)
-        return removed
     }
 }
