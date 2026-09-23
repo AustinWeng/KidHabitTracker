@@ -1,8 +1,44 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-09-18
-> 目前版本：**1.16.0 (2) 已上架（2026-09-19 13:31 手動發布，READY_FOR_SALE）**，兩機實測紀錄見 TWO_PHONE_TEST_1.16.md｜前一版 1.13.0（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節
+> 上次更新：2026-09-24
+> 目前版本：**1.16.0 (2) 已上架（2026-09-19 13:31 手動發布，READY_FOR_SALE）**，兩機實測紀錄見 TWO_PHONE_TEST_1.16.md｜前一版 1.13.0（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節｜**1.17.0 (1)**（提交 8bc5538）已於 2026-09-24 02:56 上傳 TestFlight，完整實測通過才送審，見最上面「1.17.0」節
 > 下次打開時請說：「**繼續上架點點任務**」
+
+---
+
+## 1.17.0 雙風格介面＋跨 Apple ID 雙向同步（開關關閉）（2026-09-24 已上傳 TestFlight，build 1，尚未送審）
+
+> **送審 build**：1.17.0 (1)，提交 8bc5538（分支 claude/1.17），2026-09-24 02:56 上傳 TestFlight（Upload succeeded）。之後只動文件的提交不影響這個 build。
+> **正式簽章**：Apple Distribution（team 4LBU4C8HPU）；entitlements aps-environment=production、icloud-container-environment=Production、兩個容器（`iCloud.com.austinweng.KidHabitTracker` 與 `iCloud.com.austinweng.KidHabitTracker.travel`）；Info.plist ITSAppUsesNonExemptEncryption=false。
+
+### 發布策略
+- **完整實測通過才送審**：三機實測（TWO_PHONE_TEST_1.17.md，當天照 RUNSHEET_1.17.md 走）全部通過之後才送審。
+- releaseType **MANUAL**：審核通過後由 Austin 手動發布。
+- **審核備註走 B 路線**：揭露雙向同步，並承諾開放給 App Store 使用者之前，先送一版開啟狀態、審核員可以實測的版本。草稿在本機實測資料夾 `~/DianDianTest117/asc117/`（REVIEW_NOTES_1.17_B.md，中文對照 REVIEW_NOTES_1.17_B_zh.md），**Austin 9/24 過目後定稿**；APPSTORE_REVIEW_NOTES.md 等定稿後再更新。
+- 遠端開關（appconfig-v1 的 memberSyncEnabled）在 1.17 上架期間一律是 0；雙向同步等下一版才打開。
+
+### CloudKit（主容器 Production，**部署在上傳前**）
+- [x] **Development 補欄位（2026-09-23）**：補上 1.17 會寫入、Development 還沒有的 18 個欄位（FamilySync 10 個、FamilyMember 8 個）。缺欄位在開關關閉時看不出來，要到建立者第一次寫擴充欄位、或成員第一次寫成員記錄時才整筆被拒（設定頁紅字「雲端服務設定中，請稍後再試或聯絡開發者」）；Production 的 Console 不能加欄位，只能回 Development 補好再部署。
+- [x] **22:04 部署到 Production**：FamilySync 加 11 個 ext 欄位（含 9/19 就在 Development 的 extEpoch，都沒有索引）；新增 FamilyMember（14 欄，只有 familyCode 是 QUERYABLE）、AppConfig（5 欄）兩個型別。權限：FamilyMember `_icloud` Read＋Create、`_creator` Write、`_world` 無；AppConfig `_world`／`_icloud` Read、`_creator` Write；FamilySync 維持 `_world` Read、`_icloud` Create、`_creator` Write。Changes 分頁沒有任何 Delete／Remove，部署後讀回三個型別的欄位、索引、權限都符合預期。FamilySync 四個 1.16 舊欄位的自動索引（1.16 稽核 A2）刻意不在這次部署，之後另外單獨部署。
+  **坑（Diff View 的假刪除）**：新型別依字母序排在舊型別前面時（FamilyMember 排在 FamilySync 前），文字 diff 會把舊型別顯示成「−」行（這次是 `RECORD TYPE FamilySync (` 和四個舊欄位，共 5 行），實際上沒有刪除。要看 Changes 分頁的語意清單有沒有 Delete／Remove，部署後再讀回舊欄位、索引與權限，確認都沒變。
+- [x] **22:10 建立 appconfig-v1**（Console 開發者模式，沒有按 Act As iCloud Account）：memberSyncEnabled 0、generation 0、minBuild 0、heldChildDeletionHours 24，note 留空。Created By 與 Modified By 都是 Austin 的 `_1095e3d78c9d7b880c11aa725ed5f173`，和 AppConfigSwitch.swift 寫死的值逐字相同。
+- 報告在本機實測資料夾：`~/DianDianTest117/SCHEMA_AUDIT_1.17.md`（部署前稽核）、`~/DianDianTest117/DEPLOY_1.17_REPORT.md`（部署與建立紀錄，含完整 Diff View 對照）。
+
+### TestFlight
+- [x] **2026-09-24 00:44 清理外部群組「Family」**（Austin 授權，經 App Store Connect API）：移出 3 位非本人測試員（只移出群組）、關閉不限人數的公開連結，只剩 sunfly。內部群組「測試」（mchiao、sunfly）照常自動拿到每個 build，沒有改動。紀錄在本機實測資料夾 `~/DianDianTest117/asc117/family_cleanup/`。
+  **坑**：App Manager 金鑰 `CW4SRXXJ36` 寫群組（PATCH betaGroups、DELETE 測試員關聯）會回 403 FORBIDDEN_ERROR，要改用 **Admin 金鑰 `AX4U24N8CU`**。唯讀盤點照樣可以用 App Manager 金鑰。
+
+### 送審 checklist
+- [ ] 三機實測（TWO_PHONE_TEST_1.17.md）全部通過。
+- [ ] 商店截圖 60 張。
+- [ ] 描述改一句（【家長這邊】介面風格那一行，三語；草稿在本機實測資料夾 `~/DianDianTest117/asc117/DESCRIPTION_1.17_draft.md`）。
+- [ ] What's New 用版本 A（APPSTORE_COPY_1.17.md 第一節，不提雙向同步）。
+- [ ] 審核備註 B 定稿。
+- [ ] 用 asc_push_117.py 推素材。
+- [ ] 送審。
+
+### 已知延到下一版
+- 開啟雙向之前必做的事（F27 (e)(f)、F30、低於 minBuild 的假舊版卡、build 號跨版本遞增、審核備註 B 路線的承諾等），見 SYNC_1.17_SPEC.md §13「開啟雙向前必做（下一版）」。
 
 ---
 
