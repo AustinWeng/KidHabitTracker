@@ -56,7 +56,8 @@ enum PreActivationBackup {
         return url
     }
 
-    /// 設定頁的「匯出家庭資料」要分享這些檔案（畫面在 PR7）。新的排前面。
+    /// 設定頁「資料管理 → 雙向同步前的備份」（`PreActivationBackupsView`）列出並分享這些檔案
+    /// （PR7 驗收必修 4）。新的排前面。
     static func files(in directory: URL? = nil) -> [URL] {
         let directory = directory ?? defaultDirectory()
         let urls = (try? FileManager.default.contentsOfDirectory(

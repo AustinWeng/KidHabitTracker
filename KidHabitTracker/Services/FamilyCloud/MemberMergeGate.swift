@@ -509,6 +509,9 @@ enum MemberMergeGate {
     struct AbsorbedMember: Sendable, Equatable {
         var memberId: String
         var recordChangeTag: String?
+        /// 成員自己取的暱稱（§2.4）。PR7 驗收必修 3：合併過內容的那一輪也要把暱稱帶上名單——
+        /// 一直有新修改的成員每一輪都是 absorbed、走不到 `sighted`，改過的暱稱會永遠上不了名單。
+        var label: String? = nil
     }
 
     /// 這一輪「有看到記錄」的一位（名單只更新 `lastSeenAt`／`label`／`recordName`）。
@@ -570,7 +573,8 @@ enum MemberMergeGate {
                 plan.candidateTombstones.append(contentsOf: member.candidateTombstones)
                 // `absorbed` 自己會把 `lastSeenAt` 一起更新，所以合併過的不必再進 `sighted`。
                 plan.absorbed.append(AbsorbedMember(memberId: member.memberId,
-                                                    recordChangeTag: member.recordChangeTag))
+                                                    recordChangeTag: member.recordChangeTag,
+                                                    label: member.label))
                 if !member.generationMatches { plan.oldGenerationMemberIds.append(member.memberId) }
             case .eventsOnly(let events, let reason):
                 plan.candidates.append(contentsOf: events)

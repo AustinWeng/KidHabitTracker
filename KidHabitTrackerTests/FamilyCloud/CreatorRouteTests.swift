@@ -51,6 +51,12 @@ final class CreatorRouteTests: XCTestCase {
          PendingMemberRecordCleanup.key,
          MemberSyncState.key(code: code),
          UnexplainedStarStore.key(code: code),
+         // PR7 §4.8 出處與［加進家庭］安全閘：每輪重算都會寫，別讓同代碼的其他測試類別讀到。
+         SelfWrittenStars.key(code: code),
+         StarSiblingWriters.key(code: code),
+         // PR7 驗收 UI 接線：成員狀態卡的兩個一次性提示（被略過、過期）。
+         SkippedStarEventsNotice.key(code: code),
+         SeenExpiredStarEvents.key(code: code),
          MemberDiscoveryThrottle.key(code: code),
          MemberRecordLabel.key(for: code)]
     }

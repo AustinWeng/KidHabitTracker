@@ -809,4 +809,114 @@ final class StarEventRecorderTests: XCTestCase {
         let session = StarEventRecorder.Session(code: code, epoch: epoch, by: member)
         XCTAssertTrue(session.excludedChildIds.isEmpty)
     }
+
+    // MARK: - PR7 驗收必修 1：§4.8 出處寫入點 (d)（`SelfWrittenStars`）
+
+    /// 記了事件的寫入：commit 成功才把**整筆交易**的差額累加進出處，時鐘換成寫入後的時鐘。
+    /// 同一個小孩在一次交易裡記兩筆（例如核准＋全勤），差額從第一筆之前算起。
+    /// 沒有出處時什麼都不建（沒有基準，加出來的也不是交代得出來的值）。
+    ///
+    /// 負向對照（驗收時手動跑）：把 `commit()` 裡的 `accumulateProvenance` 拿掉 → 必翻紅。
+    func testCommitAccumulatesTheWholeTransactionIntoTheProvenance() throws {
+        enable()
+        let container = try makeContainer()
+        let context = container.mainContext
+        let fixture = try seed(in: context, stars: 10, total: 100)
+        let child = fixture.child
+        child.starsUpdatedAt = Date(timeIntervalSince1970: 1_000)
+        try context.save()
+
+        // 沒有出處：累加不會憑空建一份。
+        XCTAssertEqual(PointsService.applyPenalty(child: child, stars: 1, recordId: UUID()), 1)
+        try context.save()
+        StarEventRecorder.shared.commit()
+        XCTAssertNil(SelfWrittenStars.load(code: code, in: defaults)[child.id])
+
+        // 有出處（例如上一輪重算記下的值，這裡刻意和本機差 2：模擬本機混了別台鏡射來的 2 顆）。
+        let anchor = StarsValue(currentStars: child.currentStars - 2, totalStarsEarned: 100,
+                                starsUpdatedAt: Date(timeIntervalSince1970: 1_000))
+        SelfWrittenStars.record([child.id: anchor], code: code, in: defaults)
+        XCTAssertEqual(PointsService.applyPenalty(child: child, stars: 1, recordId: UUID()), 1)
+        XCTAssertEqual(PointsService.applyPenalty(child: child, stars: 2, recordId: UUID()), 2)
+        try context.save()
+        StarEventRecorder.shared.commit()
+
+        let after = try XCTUnwrap(SelfWrittenStars.load(code: code, in: defaults)[child.id])
+        XCTAssertEqual(after.currentStars, anchor.currentStars - 3, "整筆交易的差額（−1 −2），不是直接蓋成本機值")
+        XCTAssertEqual(after.totalStarsEarned, 100)
+        XCTAssertEqual(after.starsUpdatedAt, child.starsUpdatedAt, "時鐘換成寫入後的時鐘")
+        XCTAssertEqual(SelfWrittenStars.unaccounted(local: StarsValue(of: child), recorded: after)?.cur, 2,
+                       "別台鏡射來的 2 顆仍然交代不出來（F18 不會被自己的寫入洗掉）")
+    }
+
+    /// 事件沒成立（discard、交易中有一筆寫失敗）：出處一格都不動。
+    func testDiscardedOrFailedTransactionLeavesTheProvenanceAlone() throws {
+        enable()
+        let container = try makeContainer()
+        let context = container.mainContext
+        let fixture = try seed(in: context, stars: 10, total: 100)
+        let child = fixture.child
+        let anchor = StarsValue(of: child)
+        SelfWrittenStars.record([child.id: anchor], code: code, in: defaults)
+
+        XCTAssertEqual(PointsService.applyPenalty(child: child, stars: 2, recordId: UUID()), 2)
+        StarEventRecorder.shared.discard()
+        context.rollback()
+        XCTAssertEqual(SelfWrittenStars.load(code: code, in: defaults)[child.id], anchor, "discard：不累加")
+
+        XCTAssertEqual(PointsService.applyPenalty(child: child, stars: 2, recordId: UUID()), 2)
+        try breakOutbox()
+        XCTAssertEqual(StarEventRecorder.shared.record { _ in self.sampleEvent("adj:second") }, .failed)
+        try repairOutbox()
+        StarEventRecorder.shared.commit()
+        XCTAssertEqual(SelfWrittenStars.load(code: code, in: defaults)[child.id], anchor,
+                       "交易失敗整批丟棄：這筆寫入沒有事件交代，出處不能先記")
+    }
+
+    /// 未啟用（開關關閉）：`record` 第一行就 return，連出處註記都不會留，commit 也不碰出處。
+    func testRecordingOffNeverTouchesTheProvenance() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let fixture = try seed(in: context, stars: 10, total: 100)
+        let anchor = StarsValue(currentStars: 7, totalStarsEarned: 100, starsUpdatedAt: nil)
+        SelfWrittenStars.record([fixture.child.id: anchor], code: code, in: defaults)
+
+        XCTAssertEqual(PointsService.applyPenalty(child: fixture.child, stars: 2, recordId: UUID()), 2)
+        try context.save()
+        StarEventRecorder.shared.commit()
+
+        XCTAssertEqual(SelfWrittenStars.load(code: code, in: defaults)[fixture.child.id], anchor)
+        assertNothingWritten()
+    }
+
+    /// 停用（開關關閉、被移出、等檢視）與換世代的啟用（清空 outbox）：整份出處清掉——
+    /// 停用期間星星照 1.16 加減、不記事件，舊出處交代不了本機值。
+    func testDeactivateAndClearingActivationDropTheProvenance() {
+        let value = StarsValue(currentStars: 1, totalStarsEarned: 1, starsUpdatedAt: nil)
+        enable()
+        SelfWrittenStars.record([UUID(): value], code: code, in: defaults)
+        StarEventRecorder.shared.deactivate(code: code)
+        XCTAssertTrue(SelfWrittenStars.load(code: code, in: defaults).isEmpty, "deactivate 清掉")
+
+        SelfWrittenStars.record([UUID(): value], code: code, in: defaults)
+        enable()
+        XCTAssertFalse(SelfWrittenStars.load(code: code, in: defaults).isEmpty, "平常的 activate 不清")
+        StarEventRecorder.shared.activate(
+            StarEventRecorder.Session(code: code, epoch: "EPOCH-2", by: member), clearingOutbox: true)
+        XCTAssertTrue(SelfWrittenStars.load(code: code, in: defaults).isEmpty, "換世代清掉")
+    }
+
+    /// 接線：會改本機星星的記錄點全部帶小孩（出處寫入點 (d)）。少帶一個的後果是方向安全的
+    /// （那個小孩出 §4.8 卡片），但［加進家庭］會把那筆自己的變動當成別台的——所以用原始碼比對釘住。
+    func testEveryStarMutationPointPassesTheChildForProvenance() throws {
+        let points = try source("KidHabitTracker/Services/PointsService.swift")
+        XCTAssertEqual(points.components(separatedBy: "StarEventRecorder.shared.record(writing: child, {").count - 1, 8,
+                       "PointsService 八個變動點")
+        XCTAssertFalse(points.contains("StarEventRecorder.shared.record({"), "不能有不帶小孩的變動點")
+        let refund = try source("KidHabitTracker/Views/Parent/RewardManagementView.swift")
+        XCTAssertTrue(refund.contains("StarEventRecorder.shared.record(writing: child, {"), "兌換被拒的退回")
+        XCTAssertFalse(refund.contains("StarEventRecorder.shared.record({"))
+        let recorder = try source("KidHabitTracker/Services/FamilyCloud/StarEventRecorder.swift")
+        XCTAssertTrue(recorder.contains("StarEventRecorder.shared.noteProvenance("), "匯入家庭資料（先改值、後記事件）")
+    }
 }

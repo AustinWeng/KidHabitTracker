@@ -42,6 +42,10 @@ struct KidHabitTrackerApp: App {
         // TEST_HOST 裡不做：模擬器沒有 iCloud 帳號，測試也不該有背景副作用。
         if !TravelShareEnvironment.isRunningUnitTests {
             Task { @MainActor in await CloudKitSyncService.shared.refreshAppConfigIfStale() }
+            // 1.17 §3.5（PR7 驗收必修 2）：離線時離開家庭留下、還沒刪掉的自己的成員記錄。
+            // **不看有沒有家庭代碼**（離開後代碼已清，同步那一輪根本不會跑）；佇列空的時候
+            // 只有一次 UserDefaults 讀取，開關從沒開過的家庭永遠是空的。
+            Task { @MainActor in await CloudKitSyncService.shared.retryPendingMemberRecordCleanup() }
         }
     }
 
@@ -359,7 +363,9 @@ struct ContentView: View {
     }
 
     /// 1.17 §6 檢視畫面的截圖驗證入口：只有 DEBUG 且帶 `-screenshotMemberActivation`
-    /// 啟動參數時才不是 nil（正式 build 連這個判斷都編不進去）。
+    /// 啟動參數時才不是 nil（正式 build 連這個判斷都編不進去）。正式的呈現在
+    /// `ParentTabView` 的 fullScreenCover（自動跳出＋設定頁入口，PR7 驗收必修 5）；
+    /// 要驗那一條路徑用 `-screenshotMemberActivationCover`。
     private var memberActivationScreenshotFamily: Family? {
         #if DEBUG
         guard ProcessInfo.processInfo.arguments.contains("-screenshotMemberActivation"),
@@ -383,7 +389,8 @@ struct ContentView: View {
                 RemovedFromFamilyView { removedNoticeDismissed = true }
             } else if let family = memberActivationScreenshotFamily {
                 // 1.17 §6 的檢視畫面在截圖驗證時的入口（DEBUG、只認啟動參數）。
-                // 正式的顯示條件是 `CloudKitSyncService.memberNeedsActivationReview`，接線在第 7 個 PR。
+                // 正式的顯示條件是 `CloudKitSyncService.memberNeedsActivationReview`：由 `ParentTabView`
+                // 的 fullScreenCover 自動跳出（不掛在這棵分支樹，§6 是家長的事、不能擋小孩端）。
                 MemberActivationView(family: family, profiles: allProfiles,
                                      coordinator: CloudKitSyncService.shared
                                         .makeActivationCoordinator(code: familyCode))
@@ -449,6 +456,9 @@ struct ContentView: View {
                     // 就重讀 AppConfig。和同步路徑分開：這一輪 performSync 讀的是當下的快取，
                     // 讀回來的新值從下一輪起生效（最長 60 秒節流或下次回前景）。
                     Task { @MainActor in await CloudKitSyncService.shared.refreshAppConfigIfStale() }
+                    // 1.17 §3.5（PR7 驗收必修 2）：成員記錄清理佇列回前景再試一次——放在
+                    // `families.first` 之外：離開家庭之後這台可能已經沒有家庭了。
+                    Task { @MainActor in await CloudKitSyncService.shared.retryPendingMemberRecordCleanup() }
                     if let family = families.first {
                         CloudKitSyncService.shared.syncIfStale(
                             family: family, profiles: allProfiles, context: modelContext

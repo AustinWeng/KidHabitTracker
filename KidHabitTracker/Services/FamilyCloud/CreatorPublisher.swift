@@ -176,9 +176,14 @@ enum CreatorPublishCommit {
                        defaults: UserDefaults = .standard) -> Report {
         var report = Report()
 
-        // 1. 本機 store 的星星。
+        // 1. 本機 store 的星星。發布的 await 期間才記下的自己的事件（outbox 裡已 committed、
+        //    這一輪沒算進 V）所屬的小孩，§4.8 的出處自翻這一輪不套用（見 `applyStarsToLocalStore`）。
+        let lateOwnChildIds = Set(outbox.committedEvents(code: outcome.code)
+            .filter { !outcome.plan.ownCandidateIds.contains($0.id) }
+            .map(\.child))
         report = applyStarsToLocalStore(outcome, children: children, context: context,
-                                        discarded: discarded, defaults: defaults, into: report)
+                                        discarded: discarded, lateOwnChildIds: lateOwnChildIds,
+                                        defaults: defaults, into: report)
 
         // 2. outbox：看到 id 進 A 或被決定了才移除（§4.4 I5）。
         let extras = outcome.extras
@@ -234,10 +239,16 @@ enum CreatorPublishCommit {
     ///
     /// 等家長決定刪除的小孩（`PendingChildDeletions`，隱藏、不匯出）與捨棄清單裡的小孩一律不碰，
     /// 和成員路線同一條規則。
+    ///
+    /// §4.8 出處（`SelfWrittenStars`）：這一輪**沒有**旗標的小孩一律記成最後的本機值（寫入點 (b)），
+    /// 和成員路線同一條規則。`lateOwnChildIds`＝發布的 await 期間家長又在這台加扣過星的小孩：
+    /// 他們的本機值含那幾筆新事件、V 卻不含，就算本機值＝出處也不能直接採用 V（會把剛加的星星
+    /// 退回去、下一輪才又加回來），這一輪照 PR6a 的規則記旗標不覆蓋，下一輪事件算進來就自然解開。
     private static func applyStarsToLocalStore(_ outcome: CreatorPublishOutcome,
                                                children: [UserProfile],
                                                context: ModelContext,
                                                discarded: DiscardList,
+                                               lateOwnChildIds: Set<UUID> = [],
                                                defaults: UserDefaults,
                                                into report: Report) -> Report {
         var report = report
@@ -270,7 +281,8 @@ enum CreatorPublishCommit {
             // 本機值和「自己最後寫的」三元組全等 → 殘留是自己造成的 → 直接採用 V、清旗標、
             // 不出卡。**不能**用「沒有待套用事件」當條件（F18 會被靜默蓋掉，§4.8 明文否決）。
             if StarEventLedger.isUnexplained(local: local, canonical: canonical, expected: ownExpected),
-               !SelfWrittenStars.isSelfWritten(local: local, recorded: selfWritten[child.id]) {
+               lateOwnChildIds.contains(child.id)
+                || !SelfWrittenStars.isSelfWritten(local: local, recorded: selfWritten[child.id]) {
                 report.unexplained.append(child.id)
                 if var diff = diffs[child.id] {
                     diff.successfulReadsSince += 1
@@ -289,7 +301,11 @@ enum CreatorPublishCommit {
             diffs[child.id] = nil
             guard local.currentStars != expected.currentStars
                     || local.totalStarsEarned != expected.totalStarsEarned
-                    || local.starsUpdatedAt != expected.starsUpdatedAt else { continue }
+                    || local.starsUpdatedAt != expected.starsUpdatedAt else {
+                // 本機值本來就是 V：一樣記成出處（寫入點 (b)，同成員路線）。
+                selfWrittenUpdates[child.id] = local
+                continue
+            }
             child.currentStars = expected.currentStars
             child.totalStarsEarned = expected.totalStarsEarned
             // **和寫出去的那一份同一個時鐘**（§4.3）：本機再自己取一個 now，下一輪就會
@@ -301,19 +317,21 @@ enum CreatorPublishCommit {
         }
         UnexplainedStarStore.save(diffs.filter { compared.contains($0.key) }, code: outcome.code, in: defaults)
 
-        guard changed else { return report }
-        do {
-            try context.save()
-            // 寫入點 (b)：存檔成功了，這些值從此是「這台自己寫的」。
-            SelfWrittenStars.record(selfWrittenUpdates, code: outcome.code, in: defaults)
-        } catch {
-            // 和 `SnapshotMergeService.apply` 同一種處理：存檔失敗就把這一輪的星星改動
-            // 整批退回，不要讓半套的值留在 context 裡被畫面與下一輪匯出看見。
-            // 出處也不記（store 裡實際還是舊值）。
-            context.rollback()
-            report.storeSaveFailed = true
-            report.starsWritten = 0
+        if changed {
+            do {
+                try context.save()
+            } catch {
+                // 和 `SnapshotMergeService.apply` 同一種處理：存檔失敗就把這一輪的星星改動
+                // 整批退回，不要讓半套的值留在 context 裡被畫面與下一輪匯出看見。
+                // 出處也一筆都不記（store 裡實際還是舊值）。
+                context.rollback()
+                report.storeSaveFailed = true
+                report.starsWritten = 0
+                return report
+            }
         }
+        // 寫入點 (b)：存檔成功了（或這一輪根本不用存），這些值從此是「這台交代得出來的」。
+        SelfWrittenStars.record(selfWrittenUpdates, code: outcome.code, in: defaults)
         return report
     }
 }

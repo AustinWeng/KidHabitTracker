@@ -784,6 +784,8 @@ enum MemberRecordPlanner {
         }
         if inputs.events.isEmpty { dto.clearedFields.insert(MemberRecordDTO.Field.starEventsJSON) }
         if inputs.discarded.isEmpty { dto.clearedFields.insert(MemberRecordDTO.Field.discardedJSON) }
+        // PR7 驗收必修 3：沒有暱稱（從沒取過、或家長清空了）＝伺服器上也不留，下一輪比對才會相等。
+        if inputs.label == nil { dto.clearedFields.insert(MemberRecordDTO.Field.label) }
 
         // 5. 和**記錄上目前的值**比（不是和這台上次寫的值比）。
         if let existing = inputs.existing, unchanged(dto, comparedTo: existing) {
@@ -1084,7 +1086,10 @@ enum PendingMemberRecordCleanup {
 // MARK: - 成員暱稱（§2.4 的 `label`）
 
 /// 成員自己取的暱稱，例如「媽媽的 iPhone」。
-/// **不自動帶入裝置名稱或 Apple ID 名稱**（規格明文）；沒設就是 nil，畫面在 PR7。
+/// **不自動帶入裝置名稱或 Apple ID 名稱**（規格明文）；沒設就是 nil。
+/// 畫面（PR7 驗收必修 3）：設定頁成員路線的「這台的暱稱」列（`MemberNicknameRow`），以及
+/// §6 檢視畫面的暱稱欄（開始雙向同步前、啟用完成卡）。改了之後下一輪成員同步就會重寫記錄
+/// （`MemberRecordPlanner.unchanged` 有比 label），建立者的名單在 sighted／absorbed 時更新。
 enum MemberRecordLabel {
     static func key(for code: String) -> String { "memberRecordLabel.\(code)" }
 
@@ -1094,11 +1099,14 @@ enum MemberRecordLabel {
         return (value?.isEmpty ?? true) ? nil : value
     }
 
+    /// 暱稱會進公開庫的成員記錄、顯示在建立者的名單與核准卡上：夠認出是誰就好，太長截掉。
+    static let maxLength = 40
+
     static func set(_ label: String?, code: String, in defaults: UserDefaults = .standard) {
         guard !code.isEmpty else { return }
         let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let trimmed, !trimmed.isEmpty {
-            defaults.set(trimmed, forKey: key(for: code))
+            defaults.set(String(trimmed.prefix(maxLength)), forKey: key(for: code))
         } else {
             defaults.removeObject(forKey: key(for: code))
         }

@@ -49,7 +49,7 @@ struct PointsService {
             total = basePoints + bonus
         }
 
-        guard StarEventRecorder.shared.record({ session in
+        guard StarEventRecorder.shared.record(writing: child, { session in
             // `assignment` 是 optional（TaskInstance.swift:7）。拿不到時退到
             // `asgx:<instanceId>:award`：冪等性退化成「以 instanceId 為準」，但比起
             // 空 id 讓不同指派共用同一個事件 id（星星整批遺失）安全太多。
@@ -87,7 +87,7 @@ struct PointsService {
         // 寫入失敗一樣回 nil，呼叫端用 `StarEventRecorder.shared.lastFailure` 分辨
         // 「星星不夠」和「紀錄寫不進去」。
         let redemptionId = UUID()
-        guard StarEventRecorder.shared.record({ session in
+        guard StarEventRecorder.shared.record(writing: child, { session in
             StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: redemptionId),
                               child: child.id, dCur: -reward.cost, dTot: 0,
                               ep: session.epoch, by: session.by)
@@ -123,7 +123,7 @@ struct PointsService {
         // 1.17（§4.2）：全勤走暫存器事件，`amount` 是「這次操作之後，這個小孩當天的
         // 全勤金額」。上面的 `lastDailyBonusDate` 去重保證走到這裡時當天金額是 0，
         // 所以操作後就是 `bonus`。寫入失敗回 0（＝沒有發獎勵），星星不動。
-        guard StarEventRecorder.shared.record({ session in
+        guard StarEventRecorder.shared.record(writing: child, { session in
             StarEvent.bonusSet(child: child.id, dayKey: StarEventLedger.dayKey(today),
                                amount: bonus, ep: session.epoch, by: session.by)
         }) != .failed else { return 0 }
@@ -168,7 +168,7 @@ struct PointsService {
 
         if !family.dailyCompletionBonusEnabled {
             // Feature turned off — revoke the bonus entirely.
-            guard StarEventRecorder.shared.record({ session in
+            guard StarEventRecorder.shared.record(writing: child, { session in
                 StarEvent.bonusSet(child: child.id, dayKey: StarEventLedger.dayKey(today),
                                    amount: 0, ep: session.epoch, by: session.by)
             }) != .failed else { return false }
@@ -185,7 +185,7 @@ struct PointsService {
             let newAmount = max(1, family.dailyCompletionBonusStars)
             guard newAmount != oldAmount else { return true }
             let diff = newAmount - oldAmount
-            guard StarEventRecorder.shared.record({ session in
+            guard StarEventRecorder.shared.record(writing: child, { session in
                 StarEvent.bonusSet(child: child.id, dayKey: StarEventLedger.dayKey(today),
                                    amount: newAmount, ep: session.epoch, by: session.by)
             }) != .failed else { return false }
@@ -218,7 +218,7 @@ struct PointsService {
         guard stars > 0 else { return 0 }
         let actual = min(stars, max(0, child.currentStars))
         guard actual > 0 else { return 0 }
-        guard StarEventRecorder.shared.record({ session in
+        guard StarEventRecorder.shared.record(writing: child, { session in
             StarEvent.general(src: StarEventSource.penaltyApply(penaltyId: recordId),
                               child: child.id, dCur: -actual, dTot: 0,
                               ep: session.epoch, by: session.by)
@@ -242,7 +242,7 @@ struct PointsService {
         if giveBack > 0 {
             // 1.17（§4.2）：補救任務**不走 awardPoints**，src 一定是 `pen:<id>:makeup`。
             // 寫入失敗就整個不動（記錄狀態也不改），呼叫端看 transactionFailed 回捲。
-            guard StarEventRecorder.shared.record({ session in
+            guard StarEventRecorder.shared.record(writing: child, { session in
                 StarEvent.general(src: StarEventSource.penaltyMakeup(penaltyId: record.id),
                                   child: child.id, dCur: giveBack, dTot: 0,
                                   ep: session.epoch, by: session.by)
@@ -267,7 +267,7 @@ struct PointsService {
         let refund = record.remainingStars
         if refund > 0 {
             // 1.17（§4.2）：`pen:<id>:revoke`，δ ＝ 淨值 `remainingStars`。
-            guard StarEventRecorder.shared.record({ session in
+            guard StarEventRecorder.shared.record(writing: child, { session in
                 StarEvent.general(src: StarEventSource.penaltyRevoke(penaltyId: record.id),
                                   child: child.id, dCur: refund, dTot: 0,
                                   ep: session.epoch, by: session.by)

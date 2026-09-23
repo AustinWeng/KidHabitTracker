@@ -263,7 +263,7 @@ struct DashboardView: View {
                                 detectedAt: now)
                             LegacyOverwriteStore.save(state, code: code)
                         }
-                    case "unexplained":
+                    case "unexplained", "unexplainedlocked":
                         if let elder {
                             UnexplainedStarStore.save([elder.id: UnexplainedStarDiff(
                                 childId: elder.id, firstSeenAt: now.addingTimeInterval(-3_600),
@@ -273,6 +273,16 @@ struct DashboardView: View {
                                 canonicalPlusPending: StarsValue(currentStars: 42, totalStarsEarned: 127,
                                                                  starsUpdatedAt: now.addingTimeInterval(-7_200)))],
                                 code: code)
+                            // PR7 驗收必修 1：［加進家庭］的金額＝本機 − 出處。`unexplained` 種一份比本機
+                            // 少 3 顆的出處（兩顆按鈕）；`unexplainedlocked` 不種（只有［以家庭資料為準］）。
+                            StarSiblingWriters.clear(code: code)
+                            SelfWrittenStars.clear(code: code)
+                            if kind == "unexplained" {
+                                SelfWrittenStars.record([elder.id: StarsValue(
+                                    currentStars: elder.currentStars - 3,
+                                    totalStarsEarned: elder.totalStarsEarned - 3,
+                                    starsUpdatedAt: now.addingTimeInterval(-7_200))], code: code)
+                            }
                         }
                     case "oldgen":
                         if let elder, let younger {

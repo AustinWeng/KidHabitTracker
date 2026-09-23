@@ -392,6 +392,7 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
             case MemberRecordDTO.Field.contentHash: saved.contentHash = nil
             case MemberRecordDTO.Field.starEventsJSON: saved.starEventsJSON = nil
             case MemberRecordDTO.Field.discardedJSON: saved.discardedJSON = nil
+            case MemberRecordDTO.Field.label: saved.label = nil
             default: break
             }
         }

@@ -61,6 +61,9 @@ struct SyncConfirmationCardsView: View {
     /// onAppear／每輪同步完成／每次決定後 reload。
     @State private var legacyEntries: [LegacyItem] = []
     @State private var visibleDiffs: [UnexplainedStarDiff] = []
+    /// §4.8 卡［加進家庭］的金額要用的出處（`SelfWrittenStars`）與安全閘（`StarSiblingWriters`）。
+    @State private var starAnchors: [UUID: StarsValue] = [:]
+    @State private var siblingWriterKnown = false
     /// 舊世代事件卡的展開狀態（預設收合，只看得到摘要與按鈕）。
     @State private var oldGenerationExpanded = false
 
@@ -201,29 +204,44 @@ struct SyncConfirmationCardsView: View {
 
     // MARK: - 3. §4.8 無法解釋差異卡
 
+    /// PR7 驗收必修 1：［加進家庭］只加「這台交代不出來的那一部分」（`addableDelta`），
+    /// 卡片上講的數字就是這一筆；算不出安全的金額時只給［以家庭資料為準］（不可能重複加星的那顆）。
     private func unexplainedCard(child: UserProfile, diff: UnexplainedStarDiff) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let addable = UnexplainedStarCard.addableDelta(local: StarsValue(of: child),
+                                                       recorded: starAnchors[child.id],
+                                                       siblingWriterKnown: siblingWriterKnown)
+        let currentDelta = addable?.cur ?? diff.currentDelta
+        let totalDelta = addable?.tot ?? diff.totalDelta
+        return VStack(alignment: .leading, spacing: 10) {
             cardHeader(icon: "questionmark.circle.fill",
                        fill: theme.orange.opacity(0.45),
-                       title: String(localized: "這台「\(child.name)」的星星和家庭資料差 \(UnexplainedStarCard.signedDelta(diff.currentDelta)) 顆，可能是同一個 Apple ID 上還沒更新的裝置加扣的。"))
-            if diff.totalDelta != diff.currentDelta {
-                Text("累積星星差 \(UnexplainedStarCard.signedDelta(diff.totalDelta)) 顆。")
+                       title: String(localized: "這台「\(child.name)」的星星和家庭資料差 \(UnexplainedStarCard.signedDelta(currentDelta)) 顆，可能是同一個 Apple ID 上還沒更新的裝置加扣的。"))
+            if totalDelta != currentDelta {
+                Text("累積星星差 \(UnexplainedStarCard.signedDelta(totalDelta)) 顆。")
                     .parentFont(.doodleBody(13))
                     .parentInkSoft()
             }
+            if addable == nil {
+                Text("這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話請再手動調整星星。")
+                    .parentFont(.doodleBody(13))
+                    .parentInkSoft()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 10) {
-                Button {
-                    pendingAction = .unexplainedAdd(childId: child.id, name: child.name)
-                } label: {
-                    Text("加進家庭").frame(maxWidth: .infinity)
+                if addable != nil {
+                    Button {
+                        pendingAction = .unexplainedAdd(childId: child.id, name: child.name)
+                    } label: {
+                        Text("加進家庭").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.doodle(.primary, fullWidth: true))
                 }
-                .buttonStyle(.doodle(.primary, fullWidth: true))
                 Button {
                     pendingAction = .unexplainedAdopt(childId: child.id, name: child.name)
                 } label: {
                     Text("以家庭資料為準").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.doodle(.ghost, fullWidth: true))
+                .buttonStyle(.doodle(addable == nil ? .primary : .ghost, fullWidth: true))
             }
         }
         .padding(14)
@@ -294,14 +312,18 @@ struct SyncConfirmationCardsView: View {
                     .parentFont(.doodleHandwrite(15))
                     .parentInk()
                 Spacer(minLength: 8)
+                // PR7 驗收建議 7：分組的兩顆按鈕要念出是哪個小孩、幾筆（畫面上看得到左邊的名字，
+                // VoiceOver 逐顆掃過去時只聽得到「略過」「套用」）。
                 Button(String(localized: "略過")) {
                     pendingAction = .oldGeneration(ids: group.ids, decision: .skipped)
                 }
                 .buttonStyle(.doodle(.ghost))
+                .accessibilityLabel(String(localized: "略過「\(name)」的 \(group.events.count) 筆"))
                 Button(String(localized: "套用")) {
                     pendingAction = .oldGeneration(ids: group.ids, decision: .applied)
                 }
                 .buttonStyle(.doodle(.ghost))
+                .accessibilityLabel(String(localized: "套用「\(name)」的 \(group.events.count) 筆"))
             }
             ForEach(group.events, id: \.id) { event in
                 eventRow(event)
@@ -360,7 +382,9 @@ struct SyncConfirmationCardsView: View {
 
     private func cardHeader(icon: String, fill: Color, title: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
+            // PR7 驗收建議 7：合併後的標頭不要先念出 SF Symbol 的名稱。
             DoodleIconBadge(systemName: icon, tint: theme.ink, fill: fill, size: 36)
+                .accessibilityHidden(true)
             Text(title)
                 .parentFont(.doodleHandwrite(15))
                 .parentInk()
@@ -399,7 +423,8 @@ struct SyncConfirmationCardsView: View {
                 triggerSync()
             }
         case .unexplainedAdd(let childId, _):
-            if syncService.addUnexplainedDiffToFamily(childId: childId, code: familyCode, proof: proof) {
+            if syncService.addUnexplainedDiffToFamily(childId: childId, code: familyCode,
+                                                      profiles: allProfiles, proof: proof) {
                 triggerSync()
             }
         case .unexplainedAdopt(let childId, _):
@@ -423,6 +448,8 @@ struct SyncConfirmationCardsView: View {
         guard !familyCode.isEmpty else {
             legacyEntries = []
             visibleDiffs = []
+            starAnchors = [:]
+            siblingWriterKnown = false
             return
         }
         legacyEntries = LegacyOverwriteStore.load(code: familyCode).children
@@ -430,5 +457,7 @@ struct SyncConfirmationCardsView: View {
             .sorted { ExtBinary.less($0.childId, $1.childId) }
         visibleDiffs = UnexplainedStarCard.visibleDiffs(UnexplainedStarStore.load(code: familyCode),
                                                         now: Date())
+        starAnchors = SelfWrittenStars.load(code: familyCode)
+        siblingWriterKnown = StarSiblingWriters.isKnown(code: familyCode)
     }
 }

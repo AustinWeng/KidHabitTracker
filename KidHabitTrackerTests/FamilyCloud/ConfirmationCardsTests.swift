@@ -55,6 +55,10 @@ final class ConfirmationCardsTests: XCTestCase {
          LegacyOverwriteStore.key(code: code),
          RemovedNoticeAcknowledged.key(code: code),
          SelfWrittenStars.key(code: code),
+         StarSiblingWriters.key(code: code),
+         // PR7 驗收 UI 接線：成員狀態卡的兩個一次性提示（被略過、過期）。
+         SkippedStarEventsNotice.key(code: code),
+         SeenExpiredStarEvents.key(code: code),
          SeenExtrasRebuilt.key(code: code)]
     }
 
@@ -315,10 +319,17 @@ final class ConfirmationCardsTests: XCTestCase {
     }
 
     /// §2.2［加進家庭］：一筆 `adj:` 進 outbox（committed）、旗標保留、`decidedAt` 記下，
-    /// 卡片不再出現、按第二次無效（不會重複加星）。
+    /// 卡片不再出現、按第二次無效（不會重複加星）。金額＝本機 − 出處（這裡兩者之差正好 ＋5）；
+    /// 按下之後出處＝本機值（別台的那一份已經有事件交代了）。
     func testAddToFamilyRecordsOneAdjustmentAndSuppressesTheCard() throws {
         let world = try makeWorld()
         let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 8
+        kid.totalStarsEarned = 15
+        kid.starsUpdatedAt = canonicalClock.addingTimeInterval(900)
+        try world.context.save()
+        SelfWrittenStars.record([kid.id: StarsValue(currentStars: 3, totalStarsEarned: 10,
+                                                    starsUpdatedAt: canonicalClock)], code: code)
         let ripe = UnexplainedStarDiff(childId: kid.id, firstSeenAt: Date().addingTimeInterval(-3_600),
                                        successfulReadsSince: 2,
                                        localValue: StarsValue(currentStars: 8, totalStarsEarned: 15),
@@ -328,18 +339,22 @@ final class ConfirmationCardsTests: XCTestCase {
 
         let service = CloudKitSyncService(gateway: FakeFamilyCloudGateway(), outbox: outbox, creatorStore: store)
         let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: world.family))
-        XCTAssertTrue(service.addUnexplainedDiffToFamily(childId: kid.id, code: code, proof: proof))
+        XCTAssertTrue(service.addUnexplainedDiffToFamily(childId: kid.id, code: code,
+                                                         profiles: world.profiles, proof: proof))
 
         let events = outbox.committedEvents(code: code)
         XCTAssertEqual(events.count, 1)
-        XCTAssertEqual(events.first?.dCur, 5, "差額＝本機 − 預期")
+        XCTAssertEqual(events.first?.dCur, 5, "差額＝本機 − 出處")
         XCTAssertEqual(events.first?.dTot, 5)
         XCTAssertEqual(events.first?.src.hasPrefix("adj:"), true)
         let stored = try XCTUnwrap(UnexplainedStarStore.load(code: code)[kid.id])
         XCTAssertNotNil(stored.decidedAt, "決定記下來")
         XCTAssertTrue(UnexplainedStarCard.visibleDiffs([kid.id: stored], now: Date()).isEmpty, "卡片不再出")
+        XCTAssertEqual(SelfWrittenStars.load(code: code)[kid.id], StarsValue(of: kid),
+                       "按下之後出處＝本機值：下一輪重算直接採用 canonical＋待套用（含這筆 adj）")
 
-        XCTAssertFalse(service.addUnexplainedDiffToFamily(childId: kid.id, code: code, proof: proof),
+        XCTAssertFalse(service.addUnexplainedDiffToFamily(childId: kid.id, code: code,
+                                                          profiles: world.profiles, proof: proof),
                        "按第二次無效（不會第二筆 adj）")
         XCTAssertEqual(outbox.committedEvents(code: code).count, 1)
     }
@@ -441,6 +456,96 @@ final class ConfirmationCardsTests: XCTestCase {
         XCTAssertEqual(diff.currentDelta, 5)
         XCTAssertEqual(service.creatorRoundDiagnostic?.contains("unexplained=1"), true,
                        service.creatorRoundDiagnostic ?? "nil")
+    }
+
+    /// PR7 驗收必修 1（建立者路線）：［加進家庭］的金額＝本機 − 出處。上一輪本機＝V 時就記下的出處
+    /// （寫入點 (b)，沒改寫也記）讓鏡射進來的 5 顆算得出來；上一次寫 family-<code> 的是這台自己，
+    /// 同一個 Apple ID 沒有別台會自己送星星，所以給［加進家庭］，只加那 5 顆。
+    func testCreatorRouteAddToFamilyAddsExactlyTheMirroredStars() async throws {
+        _ = FamilyCreatorPin.pinIfAbsent(creator, code: code)
+        saveTrustedConfig(on: true, generation: 1)
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 3
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(creator)
+        await seedCreatorFamily(gateway, world: world, lastWriter: CloudKitSyncService.localDeviceIdentifier)
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox, creatorStore: store)
+        let first = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(first)
+        XCTAssertFalse(StarSiblingWriters.isKnown(code: code), "前置：上一次是這台自己寫的")
+
+        kid.currentStars = 8                      // 同 Apple ID 的舊版裝置經鏡射 +5
+        kid.totalStarsEarned = 15
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertNotNil(UnexplainedStarStore.load(code: code)[kid.id])
+
+        let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: world.family))
+        XCTAssertTrue(service.addUnexplainedDiffToFamily(childId: kid.id, code: code,
+                                                         profiles: world.profiles, proof: proof))
+        let adjustments = outbox.committedEvents(code: code).filter { $0.src.hasPrefix("adj:") }
+        XCTAssertEqual(adjustments.map(\.dCur), [5])
+        XCTAssertEqual(adjustments.map(\.dTot), [5])
+    }
+
+    /// PR7 驗收必修 1「按鈕本身」（建立者路線）：family-<code> 上一次是同一個 Apple ID 的**另一台**寫的
+    /// （`deviceName` 不是這台）——那台會自己把星星送進家庭資料（1.17 發布事件、舊版直接寫星星），
+    /// 鏡射進這台的那一份這台分辨不出是不是它已經（或即將）送出的，［加進家庭］不給、服務層入口不記。
+    ///
+    /// 負向對照（驗收時手動跑）：把建立者路線 build 裡的 `StarSiblingWriters.note` 拿掉 → 必翻紅。
+    func testCreatorRouteWithholdsAddToFamilyOnceAnotherDeviceWroteTheFamilyRecord() async throws {
+        _ = FamilyCreatorPin.pinIfAbsent(creator, code: code)
+        saveTrustedConfig(on: true, generation: 1)
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 3
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(creator)
+        await seedCreatorFamily(gateway, world: world)       // deviceName＝"_seeded_device"：別台寫的
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox, creatorStore: store)
+        let first = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(first)
+        XCTAssertTrue(StarSiblingWriters.isKnown(code: code))
+
+        kid.currentStars = 8
+        kid.totalStarsEarned = 15
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertNotNil(UnexplainedStarStore.load(code: code)[kid.id], "差異照樣記下（不靜默）")
+
+        XCTAssertNil(UnexplainedStarCard.addableDelta(
+            local: StarsValue(of: kid), recorded: SelfWrittenStars.load(code: code)[kid.id],
+            siblingWriterKnown: StarSiblingWriters.isKnown(code: code)))
+        let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: world.family))
+        XCTAssertFalse(service.addUnexplainedDiffToFamily(childId: kid.id, code: code,
+                                                          profiles: world.profiles, proof: proof))
+        XCTAssertTrue(outbox.committedEvents(code: code).filter { $0.src.hasPrefix("adj:") }.isEmpty)
+    }
+
+    /// ［加進家庭］金額的純判定：沒有出處、差額為 0、已知有會自己送星星的兄弟裝置 → 都不給（nil）。
+    func testAddableDeltaRefusesWheneverItCannotBeSafe() {
+        let local = StarsValue(currentStars: 8, totalStarsEarned: 15, starsUpdatedAt: canonicalClock)
+        XCTAssertNil(UnexplainedStarCard.addableDelta(local: local, recorded: nil, siblingWriterKnown: false),
+                     "沒有出處＝不知道哪一部分是自己的")
+        XCTAssertNil(UnexplainedStarCard.addableDelta(local: local, recorded: local, siblingWriterKnown: false),
+                     "差額全是自己的殘留")
+        let anchor = StarsValue(currentStars: 6, totalStarsEarned: 13, starsUpdatedAt: canonicalClock)
+        XCTAssertNil(UnexplainedStarCard.addableDelta(local: local, recorded: anchor, siblingWriterKnown: true),
+                     "兄弟裝置的事件可能已經（或即將）套用")
+        let delta = UnexplainedStarCard.addableDelta(local: local, recorded: anchor, siblingWriterKnown: false)
+        XCTAssertEqual(delta?.cur, 2)
+        XCTAssertEqual(delta?.tot, 2)
     }
 
     // MARK: - 4. §4.6 第 2 條：舊世代事件卡的決定資料流
@@ -618,8 +723,10 @@ final class ConfirmationCardsTests: XCTestCase {
     private func seedCreatorFamily(_ gateway: FakeFamilyCloudGateway,
                                    world: World,
                                    roster members: [FamilyRosterPayload.Member] = [],
-                                   generation: Int64 = 1) async {
+                                   generation: Int64 = 1,
+                                   lastWriter: String = "_seeded_device") async {
         var fields = (try? snapshotFields(of: world)) ?? [:]
+        fields["deviceName"] = .string(lastWriter)
         let data = fields["dataJSON"]?.dataValue ?? Data()
         let exported = FamilySnapshotData(from: world.family, profiles: world.profiles, hiddenChildIds: [])
         var extras = FamilyRecordExtras()

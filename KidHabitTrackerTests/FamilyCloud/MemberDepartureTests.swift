@@ -303,6 +303,62 @@ final class MemberDepartureTests: XCTestCase {
             .contains("DeviceLocalWipe.armClearingLocalState()"))
     }
 
+    /// PR7 驗收必修 2：清理佇列在 App 冷啟動與每次回前景各試一次，**不依賴家庭代碼**
+    /// （離開家庭之後代碼已清、同步那一輪根本不跑）。App 的生命週期無法單元測試，用原始碼比對釘住：
+    /// 冷啟動那一處在 `init()`（`var body` 之前），回前景那一處在 `scenePhase == .active` 的區塊裡、
+    /// 而且不包在 `families.first` 裡（離開之後這台可能已經沒有家庭）。
+    /// 行為本身（沒有代碼也刪得掉）在 `MemberRouteTests.testCleanupQueueIsRetriedEvenWithoutAFamilyCode`。
+    ///
+    /// 負向對照（驗收時手動跑）：拿掉任何一個呼叫點 → 必翻紅。
+    func testCleanupQueueIsRetriedAtLaunchAndOnEveryForegroundWithoutAFamily() throws {
+        let app = try source("KidHabitTracker/App/KidHabitTrackerApp.swift")
+        let call = "await CloudKitSyncService.shared.retryPendingMemberRecordCleanup()"
+        XCTAssertEqual(app.components(separatedBy: call).count - 1, 2, "冷啟動＋回前景各一處")
+        let first = try XCTUnwrap(app.range(of: call))
+        let sceneBody = try XCTUnwrap(app.range(of: "var body: some Scene {"))
+        XCTAssertLessThan(first.lowerBound, sceneBody.lowerBound, "冷啟動那一處在 init()")
+        let active = try XCTUnwrap(app.range(of: "if phase == .active, !isHaltedForRelaunch {"))
+        let second = try XCTUnwrap(app.range(of: call, range: first.upperBound..<app.endIndex))
+        XCTAssertLessThan(active.lowerBound, second.lowerBound, "回前景那一處在 scenePhase == .active 裡")
+        let familyGate = try XCTUnwrap(app.range(of: "if let family = families.first {",
+                                                 range: active.upperBound..<app.endIndex))
+        XCTAssertLessThan(second.lowerBound, familyGate.lowerBound, "不包在 families.first 裡")
+
+        let service = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
+        let retry = try body(of: "func retryPendingMemberRecordCleanup()", in: service)
+        XCTAssertFalse(retry.contains("familyCode"), "不看家庭代碼")
+        XCTAssertTrue(retry.contains("PendingMemberRecordCleanup.entries().isEmpty"),
+                      "佇列空的時候只有一次 UserDefaults 讀取（開關從沒開過的家庭永遠是空的）")
+        XCTAssertTrue(retry.contains("Self.isICloudSignedIn"), "沒登入 iCloud 不碰 CKContainer")
+    }
+
+    /// 隱私頁的清理文案要和實作一致（PR7 驗收必修 2 的附帶問題）：重試在「開啟或回到 App」、
+    /// 最多保留天數就是佇列的 `retentionDays`；舊的「下次開啟 App 重試」（當時根本不會重試）不能再出現。
+    func testPrivacyPageDescribesTheActualRetryBehaviour() throws {
+        let page = try source("KidHabitTracker/Views/Parent/FamilySyncPrivacyView.swift")
+        XCTAssertTrue(page.contains("之後每次開啟或回到 App 都會再試，最多 \(PendingMemberRecordCleanup.retentionDays) 天（需要登入 iCloud）"))
+        XCTAssertFalse(page.contains("離線時會在下次開啟 App 重試"))
+    }
+
+    /// PR7 修正輪新增／改寫的文案三語齊全（編進 App bundle 的 en／ja 表查得到，不是退回 key 本身）。
+    func testPR7FixStringsAreLocalizedInEnglishAndJapanese() throws {
+        let keys = [
+            "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。",
+            "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話請再手動調整星星。",
+            "雙向同步暫停中。",
+            "雙向同步暫停中，有 %lld 筆星星變動暫停傳回。",
+        ]
+        for lproj in ["en", "ja"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            for key in keys {
+                let value = bundle.localizedString(forKey: key, value: "MISSING", table: nil)
+                XCTAssertNotEqual(value, "MISSING", "\(lproj) 缺：\(key)")
+                XCTAssertNotEqual(value, key, "\(lproj) 還是中文原文：\(key)")
+            }
+        }
+    }
+
     // MARK: - 測試世界
 
     private func source(_ relativePath: String) throws -> String {

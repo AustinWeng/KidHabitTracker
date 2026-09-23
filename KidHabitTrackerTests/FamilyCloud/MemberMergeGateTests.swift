@@ -676,8 +676,11 @@ final class MemberMergeGateTests: XCTestCase {
                                         mayStillMerge: { true })
 
         XCTAssertEqual(plan.chain.map(\.familyName), ["canonical", "比較舊", "比較新"])
-        XCTAssertEqual(plan.absorbed, [MemberMergeGate.AbsorbedMember(memberId: m1, recordChangeTag: "tag-1"),
-                                       MemberMergeGate.AbsorbedMember(memberId: m2, recordChangeTag: "tag-2")])
+        // PR7 驗收必修 3：合併過內容的那一位也帶著記錄上的暱稱（名單要更新 label）。
+        XCTAssertEqual(plan.absorbed, [MemberMergeGate.AbsorbedMember(memberId: m1, recordChangeTag: "tag-1",
+                                                                      label: "媽媽的 iPhone"),
+                                       MemberMergeGate.AbsorbedMember(memberId: m2, recordChangeTag: "tag-2",
+                                                                      label: "媽媽的 iPhone")])
         XCTAssertFalse(plan.stoppedEarly)
     }
 

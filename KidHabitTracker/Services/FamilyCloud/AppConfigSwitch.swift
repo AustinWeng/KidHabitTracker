@@ -362,9 +362,16 @@ enum DebugSwitchOverride {
 
     /// 環境與帳號都要過。任何一項拿不到＝不可用（fail-closed）。
     static func isAvailable(environment: AppStore.Environment?, userRecordName: String?) -> Bool {
-        guard let environment, environment == .sandbox || environment == .xcode else { return false }
+        guard isEligibleEnvironment(environment) else { return false }
         guard let userRecordName, allowedRecordNames.contains(userRecordName) else { return false }
         return true
+    }
+
+    /// 第一道：只有 TestFlight（sandbox）與 Xcode 直接跑的 build。App Store（production）或拿不到
+    /// 環境一律 false——呼叫端可以先問這一道，不過就連 Apple ID 都不必去問（PR7 驗收建議 10）。
+    static func isEligibleEnvironment(_ environment: AppStore.Environment?) -> Bool {
+        guard let environment else { return false }
+        return environment == .sandbox || environment == .xcode
     }
 
     /// `AppTransaction.shared` 的 environment。

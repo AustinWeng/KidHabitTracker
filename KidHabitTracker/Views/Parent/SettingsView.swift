@@ -95,8 +95,12 @@ struct SettingsView: View {
     @State private var showSyncLab = false
     /// 1.17 PR7（§3.5）：「已被移出（保留離線副本）」列重新打開全螢幕頁。
     @State private var showRemovedPage = false
-    /// 1.17 PR7（§6）：設定頁常駐入口重新進入檢視畫面（§6.2「之後可以從設定頁重新進入」）。
-    @State private var showActivationReview = false
+    /// 1.17 PR7 驗收必修 4（§6.2 第 1 步）：「資料管理 → 雙向同步前的備份」的推頁與清單
+    /// （目錄列舉改成事件驅動：onAppear、同步完成、§6 檢視收起時各查一次）。
+    @State private var showPreActivationBackups = false
+    @State private var preActivationBackups: [PreActivationBackupEntry] = []
+    /// 1.17 PR7 驗收必修 6（§4.7 最後一條）：最近 30 天寫過這個家庭的舊版裝置（建立者路線）。
+    @State private var legacyWriters: [LegacyOverwriteStore.Writer] = []
     /// 1.17 PR7（B5-5）：「最近刪除」入口的檔案存在性改成事件驅動——原本是 computed
     /// property，每次 body 重繪都 stat 一次檔案；改在 onAppear 與同步完成時各查一次。
     @State private var hasRecentDeletions = false
@@ -550,18 +554,19 @@ struct SettingsView: View {
         .fullScreenCover(isPresented: $showRemovedPage) {
             RemovedFromFamilyView { showRemovedPage = false }
         }
-        // 1.17 PR7（§6.2）：設定頁常駐的檢視入口。收起時不改任何狀態——
-        // 家長按「暫時不要」由 coordinator 記 declined（維持單向）。
-        .fullScreenCover(isPresented: $showActivationReview) {
-            if let family = families.first {
-                MemberActivationView(family: family, profiles: allProfiles,
-                                     coordinator: syncService.makeActivationCoordinator(code: familyCode),
-                                     onFinished: { showActivationReview = false })
-            }
+        // 1.17 PR7 驗收必修 5（§6.2）：§6 檢視的全螢幕由 ParentTabView 呈現（自動跳出與這一頁的
+        // 入口共用 `appState.showMemberActivationReview`，見 `openActivationReview`）。
+        // 1.17 PR7 驗收必修 4（§6.2 第 1 步）：§6 啟用前的備份檔。
+        .navigationDestination(isPresented: $showPreActivationBackups) {
+            PreActivationBackupsView(entries: preActivationBackups)
         }
         // 1.17 PR7（B5-5）：入口的檔案存在性查詢改事件驅動（不再每次 body 重繪 stat 一次）。
         .onAppear { refreshRecentDeletionsRow() }
         .onChange(of: syncService.lastSyncTime) { _, _ in refreshRecentDeletionsRow() }
+        // 備份檔在 §6 檢視完成時才寫出來：cover 收起時重查一次（成員路線不會動 lastSyncTime）。
+        .onChange(of: appState.showMemberActivationReview) { _, showing in
+            if !showing { refreshRecentDeletionsRow() }
+        }
         #if DEBUG
         // Same hook family as DashboardView: "-screenshotScroll=bottom"
         // scrolls to the last settings card so simulator captures can verify
@@ -652,6 +657,66 @@ struct SettingsView: View {
             // 1.17 PR7（§1.2）：成員端「等待允許」狀態卡（取景搭配 -screenshotScroll=sync）。
             if args.contains("-screenshotMemberWaiting") {
                 syncService.memberRosterStatus = MemberRosterStatus.pending
+            }
+            // 1.17 PR7 修正（§7.3 S12）：成員端「雙向同步暫停中，有 N 筆暫停傳回」
+            // （-screenshotMemberPaused=N，取景搭配 -screenshotScroll=familyCode）。
+            if let arg = args.first(where: { $0.hasPrefix("-screenshotMemberPaused=") }),
+               let onHold = Int(arg.dropFirst("-screenshotMemberPaused=".count)) {
+                syncService.memberPausedStarEvents = onHold
+            }
+            // 1.17 PR7 驗收必修 3／6：成員端——暱稱列＋狀態卡下方的三個提示（資料太大、過期、被略過）
+            // （取景搭配 -screenshotScroll=familyCode）。
+            if args.contains("-screenshotMemberNotices") {
+                syncService.twoWaySyncRoute = .member
+                syncService.memberUploadState = .submittedWaitingForMerge(at: Date())
+                syncService.memberRecordDiagnostic = MemberRecordProblem.tooLargeCode
+                syncService.memberExpiredStarEvents = 2
+                syncService.memberSkippedStarEvents = 3
+                MemberRecordLabel.set(String(localized: "媽媽的 iPhone"), code: familyCode)
+            }
+            // 1.17 PR7 驗收必修 6：建立者端——成員版本比這台新、容量診斷（取景 -screenshotScroll=familyCode）
+            // 與舊版裝置清單（取景 -screenshotScroll=sync）。
+            if args.contains("-screenshotCreatorNotices") {
+                syncService.twoWaySyncRoute = .creator
+                syncService.creatorRoster = FamilyRosterPayload(members: [])
+                syncService.creatorMembersNeedingUpgrade = 1
+                syncService.creatorStoppedAbsorbing = true
+                syncService.creatorRefusedAtCapacity = 4
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    legacyWriters = [
+                        LegacyOverwriteStore.Writer(deviceName: "iPad (2018)", lastWrittenAt: Date().addingTimeInterval(-7_200),
+                                                    lastDetectedAt: Date()),
+                        LegacyOverwriteStore.Writer(deviceName: "3F2504E0-4F89-11D3-9A0C-0305E82C3301",
+                                                    lastWrittenAt: Date().addingTimeInterval(-3 * 86_400),
+                                                    lastDetectedAt: Date()),
+                    ]
+                }
+            }
+            // 1.17 PR7 驗收必修 4：「雙向同步前的備份」列（-screenshotScroll=data）與推頁（=preActivationBackups）。
+            if args.contains("-screenshotPreActivationBackups") || args.contains("-screenshotPush=preActivationBackups") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    preActivationBackups = [
+                        PreActivationBackupEntry(url: URL(fileURLWithPath: NSTemporaryDirectory())
+                                                    .appendingPathComponent("\(familyCode)-20260923-141502.json"),
+                                                 savedAt: Date().addingTimeInterval(-3_600), byteCount: 245_760),
+                        PreActivationBackupEntry(url: URL(fileURLWithPath: NSTemporaryDirectory())
+                                                    .appendingPathComponent("\(familyCode)-20260901-090011.json"),
+                                                 savedAt: Date().addingTimeInterval(-22 * 86_400), byteCount: 198_400),
+                    ]
+                }
+                if args.contains("-screenshotPush=preActivationBackups") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { showPreActivationBackups = true }
+                }
+            }
+            if args.contains("-screenshotScroll=data") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    scrollProxy.scrollTo("settingsData", anchor: .center)
+                }
+            }
+            if args.contains("-screenshotScroll=legacyWriters") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                    scrollProxy.scrollTo("settingsLegacyWriters", anchor: .center)
+                }
             }
             // 1.16 旅行共享：撥假狀態（-screenshotTravelShare=…）＋ push 詳情頁。
             TravelShareScreenshotHook.applyIfRequested()
@@ -758,7 +823,8 @@ struct SettingsView: View {
             case .deleteWholeFamily:
                 DeleteWholeFamilySheet(
                     familyCode: familyCode,
-                    isVerifiedCreator: effectiveRole == .creator
+                    isVerifiedCreator: effectiveRole == .creator,
+                    twoWaySyncActive: syncService.twoWaySyncRoute == .creator
                 ) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                         deleteAllData()
@@ -1016,7 +1082,14 @@ struct SettingsView: View {
             if syncService.creatorRoster != nil {
                 familyMembersRow
             }
-            // 1.17 PR7（§6.2）：有修改要檢視時的常駐入口（正式全螢幕接線在後續）。
+            // 1.17 PR7 驗收必修 3（§2.4）：成員自己取暱稱——建立者的核准卡、「由 X 發起」與刪除
+            // 橫幅都靠它認人。只有成員路線才有（`twoWaySyncRoute` 開關關閉時永遠 nil）；被移出後不給。
+            if syncService.twoWaySyncRoute == .member, !syncService.memberRemovedFromFamily {
+                MemberNicknameRow(code: familyCode, onSaved: syncAfterEdit)
+                    .settingsCardRow(background: theme.paper)
+            }
+            // 1.17 PR7（§6.2「之後可以從設定頁重新進入」）：有修改要檢視時的常駐入口。第一次是
+            // ParentTabView 自動跳出（必修 5），這一列開同一個全螢幕（`openActivationReview`）。
             if syncService.memberNeedsActivationReview {
                 activationReviewRow
             }
@@ -1031,9 +1104,36 @@ struct SettingsView: View {
         } header: {
             DoodleSectionHeader(text: String(localized: "家長帳號共享"))
         } footer: {
-            // 1.17：用代碼加入的家長（不同 Apple ID）寫不回公開庫——不再承諾「任何變更都會自動推送」。
-            DoodleSectionFooter(text: String(localized: "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可加入。建立家庭的裝置所做的變更會自動同步給其他家長；用代碼加入的家長所做的修改，目前只保存在自己的裝置。"))
+            DoodleSectionFooter(text: Self.parentSectionFooter(twoWaySyncActive: twoWayFooterActive))
         }
+    }
+
+    /// footer 換成雙向說明的條件：這台**真的**在雙向同步——建立者路線，或成員已經完成 §6、沒在等建立者
+    /// 更新、沒被移出。等建立者更新或還沒做 §6 檢視時，「用代碼加入的家長所做的修改，目前只保存在自己的
+    /// 裝置」仍然是事實（成員狀態卡也這樣講），照舊用 1.16 的原句。開關關閉時 `twoWaySyncRoute` 是 nil。
+    private var twoWayFooterActive: Bool {
+        switch syncService.twoWaySyncRoute {
+        case .creator?:
+            return true
+        case .member?:
+            return !syncService.memberWaitingForCreatorUpgrade
+                && !syncService.memberNeedsActivationReview
+                && !syncService.memberRemovedFromFamily
+        default:
+            return false
+        }
+    }
+
+    /// 「家長帳號共享」區的 footer。
+    /// * 1.16 路線（開關關閉，`twoWaySyncRoute == nil`）：一字不動——用代碼加入的家長（不同 Apple ID）
+    ///   寫不回公開庫，不承諾「任何變更都會自動推送」。
+    /// * 雙向同步開啟時（PR7 驗收建議 2）：上面那句和同一頁的成員狀態卡（「已送出，等合併」）矛盾，
+    ///   改成照實寫——合併後同步給全家、延遲「幾分鐘到幾小時」（鐵則 3，不寫「即時」）。
+    static func parentSectionFooter(twoWaySyncActive: Bool) -> String {
+        if twoWaySyncActive {
+            return String(localized: "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可加入。雙向同步開啟時，用代碼加入的家長所做的修改，會在建立家庭的那支手機合併後同步給全家，通常需要幾分鐘到幾小時。")
+        }
+        return String(localized: "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可加入。建立家庭的裝置所做的變更會自動同步給其他家長；用代碼加入的家長所做的修改，目前只保存在自己的裝置。")
     }
 
     /// Family code — display and copy. WP1：代碼空白（而且不是刪除進行中）→「家庭代碼遺失」卡。
@@ -1214,9 +1314,9 @@ struct SettingsView: View {
                     .parentFont(.doodleBody(12))
                     .parentInkSoft()
                     .fixedSize(horizontal: false, vertical: true)
-                if syncService.memberNeedsActivationReview {
+                if syncService.memberNeedsActivationReview, syncService.memberPausedStarEvents == nil {
                     Button {
-                        showActivationReview = true
+                        openActivationReview()
                     } label: {
                         Text("開始檢視")
                     }
@@ -1235,6 +1335,13 @@ struct SettingsView: View {
                     .parentFont(.doodleBody(12))
                     .foregroundStyle(Color.appDanger)
             }
+
+            // 1.17 PR7 驗收必修 6：成員端（過期、被略過、成員記錄寫入錯誤）與建立者端（成員版本比
+            // 這台新、容量診斷）的提示。資料來源只有兩條雙向路線會設、回到 1.16 路線時收掉——
+            // 開關關閉時 `hasAny` 為假，這一格連間距都不多（鐵則 1）。
+            if TwoWaySyncNoticesView.hasAny(syncService) {
+                TwoWaySyncNoticesView()
+            }
         }
         .settingsCardRow(background: theme.cream)
     }
@@ -1243,6 +1350,14 @@ struct SettingsView: View {
     /// 回 nil ＝ 沒有 1.17 狀態要講，維持既有的中性說明（3d55e5b）。
     /// 鐵則 3：延遲照 §3.3 寫「幾分鐘到幾小時」，不寫「即時」。
     private var memberSyncStateText: String? {
+        // §7.3「開啟變成關閉」（PR7 驗收必修 6 的 S12）：這台曾以成員身分啟用過、現在開關關了。
+        // 放第一順位：關閉期間其他成員狀態（等待允許、已送出…）都停在關閉前的那一刻，已經不成立。
+        // 只有 `memberPausedStarEvents` 非 nil 才出現——開關從沒開過的家庭永遠是 nil（鐵則 1）。
+        if let onHold = syncService.memberPausedStarEvents {
+            return onHold > 0
+                ? String(localized: "雙向同步暫停中，有 \(onHold) 筆星星變動暫停傳回。")
+                : String(localized: "雙向同步暫停中。")
+        }
         if syncService.memberSyncHaltedPinMismatch {
             return String(localized: "這個家庭的雲端資料建立者和這台記得的不同，雙向同步已暫停。")
         }
@@ -1323,10 +1438,10 @@ struct SettingsView: View {
         return String(localized: "成員 \(active) 位・等待允許 \(pending) 位")
     }
 
-    /// 1.17 PR7（§6.2）：檢視入口（fullScreenCover 掛在 listWithSheets 附近的修飾層）。
+    /// 1.17 PR7（§6.2）：檢視入口。全螢幕由 ParentTabView 呈現（和自動跳出共用同一個旗標）。
     private var activationReviewRow: some View {
         Button {
-            showActivationReview = true
+            openActivationReview()
         } label: {
             DoodleSettingsRow(
                 icon: "arrow.triangle.2.circlepath.icloud.fill",
@@ -1360,8 +1475,25 @@ struct SettingsView: View {
     }
 
     /// 1.17 §5.3（B5-5）：檔案存在性查詢改事件驅動（onAppear 與 lastSyncTime 變化時）。
+    /// PR7 驗收必修 4／6：同一個時機順便重查 §6 備份檔清單與舊版裝置清單（都不在 body 裡碰檔案）。
     private func refreshRecentDeletionsRow() {
         hasRecentDeletions = !familyCode.isEmpty && syncService.hasRecentDeletionsEntry(code: familyCode)
+        preActivationBackups = PreActivationBackupEntry.load()
+        legacyWriters = familyCode.isEmpty ? [] : LegacyOverwriteStore.recentWriters(code: familyCode)
+    }
+
+    /// PR7 驗收必修 5：設定頁的 §6 入口（「開始檢視」鈕與常駐列）打開**同一個**全螢幕——
+    /// ParentTabView 的 cover（`appState.showMemberActivationReview`）。旗標已經是 true 卻沒看到畫面
+    /// ＝上一次呈現撞上別的 sheet 沒成功（SwiftUI 不會自己重試）：先收再開，家長不會被卡住。
+    private func openActivationReview() {
+        guard appState.showMemberActivationReview else {
+            appState.showMemberActivationReview = true
+            return
+        }
+        appState.showMemberActivationReview = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            appState.showMemberActivationReview = true
+        }
     }
 
     /// 1.17 PR7（§5.5 緩解 2）：刪小孩確認訊息。1.16 的句子一字不動；成員路線（這台在這個
@@ -1738,6 +1870,15 @@ struct SettingsView: View {
                     .listRowBackground(Color.clear)
             }
 
+            // 1.17 PR7 驗收必修 6（§4.7 最後一條）：建立者裝置列出最近 30 天寫過這個家庭的舊版裝置
+            // ＋最後寫入時間＋「請把家裡所有裝置更新到最新版」。資料只有建立者路線會寫；開關關閉時
+            // `twoWaySyncRoute` 永遠 nil，這一列一行都不長（鐵則 1）。
+            if syncService.twoWaySyncRoute == .creator, !legacyWriters.isEmpty {
+                LegacyWritersCard(writers: legacyWriters)
+                    .settingsCardRow(background: theme.cream)
+                    .id("settingsLegacyWriters")
+            }
+
             Button {
                 runSyncCheck()
             } label: {
@@ -2046,12 +2187,13 @@ struct SettingsView: View {
         }
         // 1.17 交接項 (1)（SYNC_PR7_DESIGN.md §3.1）：手動同步＝發現查詢一定查（§3.4，
         // 不受 10 分鐘節流）。`requestMemberDiscovery` 嚴守包在 `creatorRoster != nil`
-        // 內——開關關閉時它永遠是 nil，一行都不多。家庭快照同步本身是 1.16 既有 API
-        // （其他 UI 入口同款、同節流），手動檢查順帶跑一輪，1.16 家庭的行為與回前景同構。
+        // 內——開關關閉時它永遠是 nil，一行都不多。
+        // PR7 驗收建議 1：順帶跑的那一輪家庭同步**只在雙向路線上**才跑（`twoWaySyncRoute` 開關關閉時
+        // 永遠 nil）——1.16 的「立即同步並檢查狀態」只 flush＋抓鏡射診斷，開關關閉時一行不多。
         if syncService.creatorRoster != nil {
             syncService.requestMemberDiscovery(.manualSync)
         }
-        if let family = families.first {
+        if syncService.twoWaySyncRoute != nil, let family = families.first {
             syncService.sync(family: family, profiles: allProfiles, context: modelContext)
         }
         Task {
@@ -2083,6 +2225,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             .settingsCardRow(background: theme.paper)
+            .id("settingsData")
 
             Button {
                 showImporter = true
@@ -2105,6 +2248,12 @@ struct SettingsView: View {
                     .parentInk()
                     .fixedSize(horizontal: false, vertical: true)
                     .settingsCardRow(background: theme.red)
+            }
+
+            // 1.17 PR7 驗收必修 4（§6.2 第 1 步「設定頁可以分享這個檔案」）：§6 啟用前自動存的備份。
+            // 檔案只在成員這台真的啟用過雙向同步才存在——開關從沒開過的家庭一份都沒有，這一列不長。
+            if !preActivationBackups.isEmpty {
+                preActivationBackupsRow
             }
 
             // 1.11 匯出批：小孩日記備份（zip＝離線 HTML 相簿＋原聲＋照片）。
@@ -2159,6 +2308,26 @@ struct SettingsView: View {
         } footer: {
             DoodleSectionFooter(text: String(localized: "匯出：將完整家庭資料存為 JSON 檔，可透過 AirDrop 或訊息傳給另一位家長。\n匯入：將另一位家長的匯出檔與現有資料合併，較新的變更會被保留，不會整批覆蓋。\n恢復預設：把誤刪的內建任務範本與獎勵補回來，已有的項目不會重複。"))
         }
+    }
+
+    /// §6 的「移除前會自動存一份備份檔，可以在『設定 → 資料管理 → 雙向同步前的備份』找到」
+    /// 指的就是這一列（`MemberActivationView.backupHint`；標題共用 `PreActivationBackupsView.title`）。
+    private var preActivationBackupsRow: some View {
+        Button {
+            showPreActivationBackups = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "externaldrive.fill.badge.timemachine",
+                iconFill: theme.green.opacity(0.6),
+                title: PreActivationBackupsView.title,
+                subtitle: String(localized: "\(preActivationBackups.count) 份")
+            ) {
+                rowChevron
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.paper)
     }
 
     // MARK: - About / Legal Section
@@ -2935,7 +3104,8 @@ struct SettingsView: View {
             try SnapshotMergeService.mergeRemote(incoming, into: currentFamily, context: modelContext)
             // merge 內部已存檔成功（失敗會 rollback＋rethrow，進不了這一行）。
             FamilyImportStarDelta.recordAfterImport(before: starsBeforeImport,
-                                                    after: FamilyImportStarDelta.stars(of: currentFamily.profiles ?? []))
+                                                    after: FamilyImportStarDelta.stars(of: currentFamily.profiles ?? []),
+                                                    profiles: currentFamily.profiles ?? [])
             if let code = pendingJoinCode {
                 // WP3（稽核 travel A4）：旅行共享的 claim 以這個家庭的雲端快照為準，不和本機的
                 // claim 仲裁——本機若留著別的家庭（較早建立）的 claim，它會贏、被上傳到這個家庭的

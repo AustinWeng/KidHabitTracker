@@ -30581,30 +30581,6 @@
         }
       }
     },
-    "移除前會自動存一份備份檔，可以在「設定 → 匯出家庭資料」找到。": {
-      "comment": "1.17 §6.2 備份說明（PR5，PR7 補三語）",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A backup file is saved automatically before anything is removed. You can find it under Settings → Export Family Data."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取り除く前に、バックアップファイルが自動で保存されます。「設定 → 家族データをエクスポート」から確認できます。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "移除前會自動存一份備份檔，可以在「設定 → 匯出家庭資料」找到。"
-          }
-        }
-      }
-    },
     "開始之後，你在這台做的新修改都會正常傳回。": {
       "comment": "1.17 §6.2 要點 4：新修改照常傳回（PR5，PR7 補三語）",
       "extractionState": "manual",
@@ -31949,30 +31925,6 @@
         }
       }
     },
-    "離開家庭或清除裝置時，會刪除自己留在雲端的同步資料；離線時會在下次開啟 App 重試。": {
-      "comment": "1.17 隱私頁 §3.5 清理與重試（PR7 §5）",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leaving the family or clearing the device deletes your sync data in the cloud; if offline, it retries next time the app opens."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ファミリーからの退出や端末の消去時には、クラウドに残した同期データを削除します。オフラインの場合は、次回アプリを開いたときに再試行します。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "離開家庭或清除裝置時，會刪除自己留在雲端的同步資料；離線時會在下次開啟 App 重試。"
-          }
-        }
-      }
-    },
     "30 天沒有更新的成員記錄會標成「久未同步」，由建立者決定是否移除。": {
       "comment": "1.17 隱私頁 F14 緩解（PR7 §5）",
       "extractionState": "manual",
@@ -32190,7 +32142,7 @@
       }
     },
     "雙向同步暫停中，有 %lld 筆星星變動暫停傳回。": {
-      "comment": "1.17 §1.2 成員端暫停補充（PR7；呼叫點待接）",
+      "comment": "1.17 §7.3 開啟變成關閉：成員端暫停提示（PR7 驗收必修 6 S12；設定頁同步狀態卡）",
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -32257,6 +32209,740 @@
           "stringUnit": {
             "state": "translated",
             "value": "家長略過了 %lld 筆星星變動，這些星星不會加進家庭資料。"
+          }
+        }
+      }
+    },
+    "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。": {
+      "comment": "1.17 隱私頁 §3.5 清理與重試（PR7 驗收必修 2：冷啟動＋回前景重試、180 天、需登入 iCloud）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leaving the family or clearing this device deletes your sync data in the cloud. If that fails because you’re offline, the app tries again each time you open it or return to it, for up to 180 days (requires iCloud sign-in)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーを退出したりこの端末を消去したりすると、クラウドに残した同期データを削除します。その時点でオフラインのため削除できなかった場合は、アプリを開くたび・アプリに戻るたびに最大 180 日間再試行します（iCloud へのサインインが必要です）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。"
+          }
+        }
+      }
+    },
+    "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話請再手動調整星星。": {
+      "comment": "1.17 §4.8 無法解釋差異卡：算不出安全的［加進家庭］金額時只給［以家庭資料為準］（PR7 驗收必修 1）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device can’t tell where this difference came from. To avoid adding stars twice, it can only follow the family data. Adjust the stars by hand if needed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この差がどこから来たのかをこの端末では判別できないため、ほしの二重加算を防ぐために家族のデータに合わせることしかできません。必要に応じて、ほしを手動で調整してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話請再手動調整星星。"
+          }
+        }
+      }
+    },
+    "雙向同步暫停中。": {
+      "comment": "1.17 §7.3 開啟變成關閉：成員端暫停提示（沒有暫停傳回的星星變動時；PR7 驗收必修 6 S12）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two-way sync is paused."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期は一時停止中です。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雙向同步暫停中。"
+          }
+        }
+      }
+    },
+    "資料太大，無法傳回。這台的修改仍保留在這台裝置。": {
+      "comment": "1.17 PR7 驗收 UI 接線：§3.1 成員記錄 limitExceeded（設定頁成員狀態卡）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The data is too large to send back. Your changes are still kept on this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "データが大きすぎて送信できません。この端末の変更はこの端末に残っています。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "資料太大，無法傳回。這台的修改仍保留在這台裝置。"
+          }
+        }
+      }
+    },
+    "雲端暫時無法接收，已保留在這台，之後會再試。": {
+      "comment": "1.17 PR7 驗收 UI 接線：§3.1 成員記錄 quotaExceeded（設定頁成員狀態卡）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cloud can’t accept changes right now. They’re kept on this device and will be retried later."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラウドが一時的に受け付けられないため、この端末に保持しています。あとで再試行します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端暫時無法接收，已保留在這台，之後會再試。"
+          }
+        }
+      }
+    },
+    "這台的暱稱": {
+      "comment": "1.17 PR7 驗收 UI 接線：§2.4 成員暱稱（設定頁列標題、輸入框標題）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Device's Nickname"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末のニックネーム"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台的暱稱"
+          }
+        }
+      }
+    },
+    "給這台取個暱稱": {
+      "comment": "1.17 PR7 驗收 UI 接線：§2.4 成員暱稱（§6 檢視畫面區塊標題）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name This Device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末に名前を付ける"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "給這台取個暱稱"
+          }
+        }
+      }
+    },
+    "建立家庭的手機上的家長會用這個名字認出這台，例如「媽媽的 iPhone」。不會自動帶入裝置名稱或 Apple ID 名稱。": {
+      "comment": "1.17 PR7 驗收 UI 接線：§2.4 成員暱稱說明（規格：不自動帶入裝置名稱或 Apple ID 名稱）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The parent on the phone that created the family uses this name to recognize this device, like “Mom’s iPhone”. The device name and Apple ID name are never filled in automatically."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーを作成した端末の保護者は、この名前でこの端末を見分けます（例：「ママの iPhone」）。端末名や Apple ID の名前が自動で入ることはありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立家庭的手機上的家長會用這個名字認出這台，例如「媽媽的 iPhone」。不會自動帶入裝置名稱或 Apple ID 名稱。"
+          }
+        }
+      }
+    },
+    "例如：媽媽的 iPhone": {
+      "comment": "1.17 PR7 驗收 UI 接線：§2.4 成員暱稱輸入框提示",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e.g. Mom's iPhone"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例：ママの iPhone"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如：媽媽的 iPhone"
+          }
+        }
+      }
+    },
+    "有 %lld 位家長用的點點任務比這台新，要把這台更新到最新版，才能合併他們的修改。": {
+      "comment": "1.17 PR7 驗收 UI 接線：§3.2 (b) 成員版本比這台新（設定頁同步狀態卡、家庭成員頁）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@parents@ on a newer version of DotDot Tasks than this device. Update this device to the latest version to merge their changes."
+          },
+          "substitutions": {
+            "parents": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg parent is"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg parents are"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 人の保護者が、この端末より新しいバージョンのポチポチクエストを使っています。変更を反映するには、この端末を最新バージョンに更新してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 %lld 位家長用的點點任務比這台新，要把這台更新到最新版，才能合併他們的修改。"
+          }
+        }
+      }
+    },
+    "家庭資料快要超過雲端單筆記錄的上限，暫停合併其他家長的修改（修改仍保留在他們的裝置上，不會遺失）。": {
+      "comment": "1.17 PR7 驗收 UI 接線：§2.3 容量階梯踩到底、停止合併成員記錄的診斷（設定頁同步狀態卡）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The family data is close to the cloud’s size limit for a single record, so merging other parents’ changes is paused (their changes stay on their devices and aren’t lost)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族のデータがクラウドの 1 件あたりの上限に近づいているため、ほかの保護者の変更の反映を一時停止しています（変更は各端末に残っており、失われません）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家庭資料快要超過雲端單筆記錄的上限，暫停合併其他家長的修改（修改仍保留在他們的裝置上，不會遺失）。"
+          }
+        }
+      }
+    },
+    "已套用的星星變動紀錄到達上限，有 %lld 筆新的星星變動暫停套用（仍保留在各裝置上，不會遺失）。": {
+      "comment": "1.17 PR7 驗收 UI 接線：§2.3 A 到上限 8,000 筆（設定頁同步狀態卡）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The record of applied star changes is full, so %#@changes@ (they stay on each device and aren’t lost)."
+          },
+          "substitutions": {
+            "changes": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg new star change is on hold"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg new star changes are on hold"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "反映済みのほしの変動の記録が上限に達したため、新しいほしの変動 %lld 件の反映を保留しています（各端末に残っており、失われません）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已套用的星星變動紀錄到達上限，有 %lld 筆新的星星變動暫停套用（仍保留在各裝置上，不會遺失）。"
+          }
+        }
+      }
+    },
+    "家裡有裝置還在使用舊版的點點任務": {
+      "comment": "1.17 PR7 驗收 UI 接線：§4.7 最近 30 天寫過這個家庭的舊版裝置（設定頁 iCloud 同步區標題）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A device in your family is still on an older version of DotDot Tasks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ご家族の端末に、旧バージョンのポチポチクエストを使っているものがあります"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家裡有裝置還在使用舊版的點點任務"
+          }
+        }
+      }
+    },
+    "建立家庭的 Apple ID 上，最近 30 天有舊版裝置寫過家庭資料。舊版寫回時可能蓋掉剛套用的星星變動；收到小孩的刪除時，也會立刻永久刪除，包括日記。": {
+      "comment": "1.17 PR7 驗收 UI 接線：§4.7／§5.5 舊版裝置清單說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the last 30 days, an older-version device on the family creator’s Apple ID wrote the family data. When it writes back, it may overwrite star changes that were just applied, and when it receives a child’s deletion, it deletes the child permanently right away — including the diary."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーを作成した Apple ID で、この 30 日間に旧バージョンの端末が家族のデータを書き込みました。旧バージョンが書き戻すと、反映したばかりのほしの変動が上書きされることがあります。また、子どもの削除を受け取ると、日記を含めて直ちに完全に削除します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立家庭的 Apple ID 上，最近 30 天有舊版裝置寫過家庭資料。舊版寫回時可能蓋掉剛套用的星星變動；收到小孩的刪除時，也會立刻永久刪除，包括日記。"
+          }
+        }
+      }
+    },
+    "舊版裝置": {
+      "comment": "1.17 PR7 驗收 UI 接線：§4.7 舊版裝置清單（裝置名稱是識別碼或沒有時）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Older-version device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旧バージョンの端末"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "舊版裝置"
+          }
+        }
+      }
+    },
+    "請把家裡所有裝置更新到最新版。": {
+      "comment": "1.17 PR7 驗收 UI 接線：§4.7 舊版裝置清單結尾",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please update every device in your family to the latest version."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ご家族のすべての端末を最新バージョンに更新してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請把家裡所有裝置更新到最新版。"
+          }
+        }
+      }
+    },
+    "雙向同步前的備份": {
+      "comment": "1.17 PR7 驗收 UI 接線：§6.2 啟用前備份（設定頁資料管理列＋推頁標題；§6 畫面的路徑同一組字）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backups Before Two-Way Sync"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期前のバックアップ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雙向同步前的備份"
+          }
+        }
+      }
+    },
+    "移除前會自動存一份備份檔，可以在「設定 → 資料管理 → 雙向同步前的備份」找到。": {
+      "comment": "1.17 PR7 驗收 UI 接線：§6.2 備份位置（和設定頁實際的列一致：設定／資料管理／雙向同步前的備份）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A backup file is saved automatically before anything is removed. You can find it under Settings → Data → Backups Before Two-Way Sync."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取り除く前に、バックアップファイルが自動で保存されます。「設定 → データ管理 → 双方向同期前のバックアップ」から確認できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除前會自動存一份備份檔，可以在「設定 → 資料管理 → 雙向同步前的備份」找到。"
+          }
+        }
+      }
+    },
+    "開始雙向同步之前，這台自動存下的完整家庭資料。可以分享給自己保存；要把被移除的修改拿回來，用「匯入家庭資料」選這個檔案（匯入是合併，較新的變更為準，不會整批覆蓋）。": {
+      "comment": "1.17 PR7 驗收 UI 接線：§6.2 啟用前備份頁說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete family data this device saved automatically before two-way sync started. You can share it to keep a copy. To get removed changes back, choose this file with “Import Family Data” (importing merges — newer changes win, nothing is overwritten wholesale)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期を始める前に、この端末が自動で保存した家族データ全体です。共有して手元に保存できます。取り除かれた変更を戻したいときは、「家族データをインポート」でこのファイルを選んでください（インポートは統合です。新しい変更が優先され、一括では上書きされません）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始雙向同步之前，這台自動存下的完整家庭資料。可以分享給自己保存；要把被移除的修改拿回來，用「匯入家庭資料」選這個檔案（匯入是合併，較新的變更為準，不會整批覆蓋）。"
+          }
+        }
+      }
+    },
+    "目前沒有備份檔。": {
+      "comment": "1.17 PR7 驗收 UI 接線：§6.2 啟用前備份頁（空）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No backup files yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックアップファイルはまだありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前沒有備份檔。"
+          }
+        }
+      }
+    },
+    "分享": {
+      "comment": "1.17 PR7 驗收 UI 接線：§6.2 啟用前備份頁每一列的分享鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分享"
+          }
+        }
+      }
+    },
+    "%lld 份": {
+      "comment": "1.17 PR7 驗收 UI 接線：§6.2 設定頁「雙向同步前的備份」列副標（份數）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@files@"
+          },
+          "substitutions": {
+            "files": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg file"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg files"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 份"
+          }
+        }
+      }
+    },
+    "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可加入。雙向同步開啟時，用代碼加入的家長所做的修改，會在建立家庭的那支手機合併後同步給全家，通常需要幾分鐘到幾小時。": {
+      "comment": "1.17 PR7 驗收 UI 接線（建議 2）：家長帳號共享區 footer，雙向同步開啟時（關閉時用 1.16 原句）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send the family code to the other parent; they can join by entering it in the app. With two-way sync on, changes made by a parent who joined with the code sync to the whole family after the phone that created the family merges them — usually within minutes to hours."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「家族コード」をもう一人の保護者に送り、アプリでコードを入力すると参加できます。双方向同期がオンのときは、家族コードで参加した保護者の変更も、ファミリーを作成した端末がまとめたあとに家族全員に同期されます（通常、数分から数時間かかります）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可加入。雙向同步開啟時，用代碼加入的家長所做的修改，會在建立家庭的那支手機合併後同步給全家，通常需要幾分鐘到幾小時。"
+          }
+        }
+      }
+    },
+    "略過「%@」的 %lld 筆": {
+      "comment": "1.17 PR7 驗收 UI 接線（建議 7）：舊世代事件卡分組［略過］的 VoiceOver 標籤；%1$@=小孩、%2$lld=筆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip %#@changes@ for “%1$@”"
+          },
+          "substitutions": {
+            "changes": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg change"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg changes"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」の %2$lld 件をスキップ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "略過「%1$@」的 %2$lld 筆"
+          }
+        }
+      }
+    },
+    "套用「%@」的 %lld 筆": {
+      "comment": "1.17 PR7 驗收 UI 接線（建議 7）：舊世代事件卡分組［套用］的 VoiceOver 標籤；%1$@=小孩、%2$lld=筆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply %#@changes@ for “%1$@”"
+          },
+          "substitutions": {
+            "changes": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg change"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg changes"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」の %2$lld 件を反映"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套用「%1$@」的 %2$lld 筆"
+          }
+        }
+      }
+    },
+    "其他家長手機上的點點任務下次開啟時，會刪除他們留在雲端的同步資料。": {
+      "comment": "1.17 PR7 驗收 UI 接線（建議 9）：§3.6 刪除整個家庭確認頁（只在雙向同步的建立者路線顯示）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The next time DotDot Tasks opens on other parents’ phones, it deletes the sync data they left in the cloud."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの保護者の端末で次にポチポチクエストを開いたときに、クラウドに残した同期データが削除されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他家長手機上的點點任務下次開啟時，會刪除他們留在雲端的同步資料。"
           }
         }
       }

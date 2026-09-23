@@ -421,6 +421,30 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertEqual(sighted.label, "媽媽")
     }
 
+    /// PR7 驗收必修 3（§2.4）：成員改了暱稱、而且這一輪又被合併（absorbed）時，名單上的暱稱也要更新——
+    /// 一直有新修改的成員每一輪都是 absorbed、永遠走不到 sighted，暱稱會永遠停在舊的（或「未命名的裝置」）。
+    /// 記錄上沒有暱稱時不覆蓋名單上既有的（和 `sawRecord` 同一條規則）。
+    func testAbsorbedMemberCarriesTheNicknameOntoTheRoster() async throws {
+        var named = rosterMember(member, status: MemberRosterStatus.active)
+        named.label = "舊名字"
+        var keep = rosterMember("_m2", status: MemberRosterStatus.active)
+        keep.label = "阿嬤的 iPad"
+        let gateway = await seeded(serverStars: [childA: 5],
+                                   roster: FamilyRosterPayload(members: [named, keep]))
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+
+        var round = content(localStars: [childA: 5])
+        round.roster.absorbed = [
+            MemberMergeGate.AbsorbedMember(memberId: member, recordChangeTag: "tag-9", label: "媽媽的 iPhone"),
+            MemberMergeGate.AbsorbedMember(memberId: "_m2", recordChangeTag: "tag-3", label: nil),
+        ]
+        let outcome = try await publish(gateway, record: record, content: round)
+
+        XCTAssertEqual(outcome.plan.roster.member(memberId: member)?.label, "媽媽的 iPhone")
+        XCTAssertEqual(outcome.plan.roster.member(memberId: member)?.absorbedTag, "tag-9")
+        XCTAssertEqual(outcome.plan.roster.member(memberId: "_m2")?.label, "阿嬤的 iPad", "記錄上沒有暱稱不覆蓋")
+    }
+
     // MARK: - 步驟 7：寫入成功之後
 
     /// **先寫成功再改本機。** 寫入失敗時本機星星、outbox、鏡像一個位元都不動——
@@ -1323,6 +1347,64 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertEqual(FamilyRecordBudget.ladder.map(\.stopAbsorbing), [false, false, false, true])
         // 接受窗口永遠是保留期 − 30（I3 的安全邊界，兩者一起縮）。
         XCTAssertEqual(AppliedStarEventSet.acceptanceWindowDays(retentionDays: 90), 60)
+    }
+
+    // MARK: - PR7 驗收必修 1：§4.8 出處（建立者路線，寫入點 (b)）
+
+    /// 本機值本來就等於 V（這一輪不用改寫）也記成出處——建立者版的「值相同也記」。
+    /// 之後這台自己的事件在淨變動 0 的一輪被套用、本機寫回又沒發生（例如被殺掉），
+    /// 下一輪本機值仍然等於出處，才能直接採用 V、不留旗標。
+    ///
+    /// 負向對照（驗收時手動跑）：把 `applyStarsToLocalStore` 裡「值相同也記」拿掉 → 必翻紅。
+    func testCreatorRecordsProvenanceEvenWhenNothingIsRewritten() async throws {
+        let world = try makeWorld()
+        let child = try XCTUnwrap(world.profiles.first)
+        child.currentStars = 5
+        child.totalStarsEarned = 5
+        child.starsUpdatedAt = at(-600)
+        try world.context.save()
+
+        let gateway = await seeded(serverStars: [child.id: 5], clock: at(-600))
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let outcome = try await publish(gateway, record: record, content: content(localStars: [child.id: 5]))
+        let report = CreatorPublishCommit.commit(outcome, children: world.profiles, context: world.context,
+                                                 store: store, outbox: outbox, defaults: defaults)
+
+        XCTAssertEqual(report.starsWritten, 0, "前置：本機值就是 V，不用改寫")
+        XCTAssertEqual(SelfWrittenStars.load(code: code, in: defaults)[child.id], StarsValue(of: child),
+                       "沒改寫也記成出處（交代得出來的值）")
+    }
+
+    /// 發布的 await 期間家長又在這台加了 3 顆（事件已 committed，但不在這一輪算 V 的候選裡）：
+    /// 本機值＝出處也**不能**直接採用 V——V 不含這一筆，採用了就是把剛加的星星退回去。
+    /// 這一輪照 PR6a 的規則記旗標不覆蓋，下一輪事件算進來就解開。
+    ///
+    /// 負向對照（驗收時手動跑）：把 `lateOwnChildIds` 的判斷拿掉 → 必翻紅（本機被退回 5）。
+    func testOwnEventRecordedDuringThePublishIsNotRolledBackBySelfHeal() async throws {
+        let world = try makeWorld()
+        let child = try XCTUnwrap(world.profiles.first)
+        child.currentStars = 8
+        child.totalStarsEarned = 8
+        child.starsUpdatedAt = at(60)            // 發布途中按的：比 canonical 新
+        try world.context.save()
+        // 出處跟著這一筆寫入累加過（寫入點 (d)）：本機值＝出處。
+        SelfWrittenStars.record([child.id: StarsValue(of: child)], code: code, in: defaults)
+
+        let gateway = await seeded(serverStars: [child.id: 5], clock: at(-600))
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        // 這一輪的候選（建構快照那一刻的 outbox）沒有它……
+        let outcome = try await publish(gateway, record: record, content: content(localStars: [child.id: 5]))
+        // ……但它在 commit 之前已經進了 outbox（committed）。
+        let late = award("adj:late", child: child.id, delta: 3)
+        try outbox.appendPending(late, code: code, epoch: epoch)
+        try outbox.commit(ids: [late.id], code: code)
+
+        let report = CreatorPublishCommit.commit(outcome, children: world.profiles, context: world.context,
+                                                 store: store, outbox: outbox, defaults: defaults)
+
+        XCTAssertEqual(child.currentStars, 8, "不能把剛加的 3 顆退回去")
+        XCTAssertEqual(report.unexplained, [child.id], "這一輪照 PR6a 的規則記旗標不覆蓋")
+        XCTAssertEqual(outbox.committedEvents(code: code).map(\.id), [late.id], "事件留著，下一輪套用")
     }
 
     // MARK: - 原始碼比對（把兩條結構性保證釘住）

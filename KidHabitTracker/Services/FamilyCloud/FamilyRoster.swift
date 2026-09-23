@@ -149,11 +149,13 @@ struct FamilyRoster: Sendable, Equatable {
     ///
     /// 只有 active 會被寫入——被 (b) schemaV 擋下、被 (d) 時效擋下、或只解了事件沒合併
     /// 內容的一律不叫這支，否則那一位的內容會被下一輪的「tag 相同 → 跳過」永久跳過。
+    /// `label`：記錄上成員自己取的暱稱（空的不覆蓋，同 `sawRecord`）。
     @discardableResult
-    mutating func absorbed(memberId: String, tag: String?, at now: Date) -> Bool {
+    mutating func absorbed(memberId: String, tag: String?, label: String? = nil, at now: Date) -> Bool {
         guard let index = payload.members.firstIndex(where: { $0.memberId == memberId }),
               payload.members[index].status == MemberRosterStatus.active
         else { return false }
+        if let label, !label.isEmpty { payload.members[index].label = label }
         payload.members[index].absorbedTag = tag
         payload.members[index].lastMergedAt = now
         payload.members[index].lastSeenAt = now

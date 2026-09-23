@@ -41,6 +41,12 @@ final class FamilyMembersFlowTests: XCTestCase {
          PendingMemberRecordCleanup.key,
          MemberSyncState.key(code: code),
          UnexplainedStarStore.key(code: code),
+         // PR7 §4.8 出處與［加進家庭］安全閘：每輪重算都會寫，別讓同代碼的其他測試類別讀到。
+         SelfWrittenStars.key(code: code),
+         StarSiblingWriters.key(code: code),
+         // PR7 驗收 UI 接線：成員狀態卡的兩個一次性提示（被略過、過期）。
+         SkippedStarEventsNotice.key(code: code),
+         SeenExpiredStarEvents.key(code: code),
          MemberDiscoveryThrottle.key(code: code),
          MemberRecordLabel.key(for: code),
          LegacyOverwriteStore.key(code: code),
@@ -328,6 +334,36 @@ final class FamilyMembersFlowTests: XCTestCase {
         XCTAssertFalse(LegacyOverwriteStore.hasRecentDetection(code: code))
 
         XCTAssertFalse(RemovedNoticeAcknowledged.isAcknowledged(code: ""), "空代碼永遠 false")
+    }
+
+    // MARK: - 4b. PR7 驗收必修 6：最近 30 天寫過這個家庭的舊版裝置（§4.7 最後一條）
+
+    /// 每一台舊版寫入者各一列（同一台以記錄上的 `deviceName` 原值區分）、最後寫入的排前面；
+    /// 30 天沒再偵測到就從清單拿掉；PR7 之前存下、沒有 `writers` 的紀錄照樣解得開、補成一台。
+    func testRecentLegacyWritersListEachOldDeviceForThirtyDays() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        LegacyOverwriteStore.record(CreatorLegacyOverwrite(deviceName: "iPad (2018)",
+                                                           writtenAt: t0.addingTimeInterval(-3_600), children: []),
+                                    code: code, now: t0.addingTimeInterval(-86_400))
+        LegacyOverwriteStore.record(CreatorLegacyOverwrite(deviceName: "3F2504E0-4F89-11D3-9A0C-0305E82C3301",
+                                                           writtenAt: t0.addingTimeInterval(-60), children: []),
+                                    code: code, now: t0)
+        let writers = LegacyOverwriteStore.recentWriters(code: code, now: t0)
+        XCTAssertEqual(writers.map(\.deviceName), ["3F2504E0-4F89-11D3-9A0C-0305E82C3301", "iPad (2018)"],
+                       "兩台各一列，最後寫入的排前面")
+        XCTAssertEqual(writers.map(LegacyWritersCard.name(of:)),
+                       [String(localized: "舊版裝置"), "iPad (2018)"], "識別碼（UUID 形狀）不給人看")
+
+        XCTAssertTrue(LegacyOverwriteStore.recentWriters(code: code, now: t0.addingTimeInterval(31 * 86_400)).isEmpty,
+                      "30 天沒再偵測到就拿掉")
+
+        // PR7 之前的格式：JSON 裡根本沒有 writers 這一欄。
+        let old = LegacyOverwriteStore.State(lastDetectedAt: t0, lastDeviceName: "舊 iPad", lastWrittenAt: t0)
+        let data = try JSONEncoder().encode(old)
+        XCTAssertFalse(try XCTUnwrap(String(data: data, encoding: .utf8)).contains("writers"), "前置：舊格式")
+        UserDefaults.standard.set(data, forKey: LegacyOverwriteStore.key(code: code))
+        XCTAssertEqual(LegacyOverwriteStore.recentWriters(code: code, now: t0).map(\.deviceName), ["舊 iPad"],
+                       "舊紀錄解得開、補成一台")
     }
 
     // MARK: - 5. PIN 閘門

@@ -168,7 +168,7 @@ struct RewardManagementView: View {
                 // 1.17（§4.2）：退回走 `rdm:<id>:refund`，跨裝置只退一次
                 // （:148 的 `status == .requested` 只擋得住這一台的連點）。
                 // 寫入失敗就把狀態改回 .requested 並且不存檔——星星不能動。
-                guard StarEventRecorder.shared.record({ session in
+                guard StarEventRecorder.shared.record(writing: child, { session in
                     StarEvent.general(src: StarEventSource.rewardRefund(redemptionId: redemption.id),
                                       child: child.id, dCur: redemption.pointsSpent, dTot: 0,
                                       ep: session.epoch, by: session.by)

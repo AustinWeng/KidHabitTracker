@@ -165,8 +165,67 @@ enum UnexplainedStarCard {
             .sorted { ExtBinary.less($0.childId, $1.childId) }
     }
 
+    /// ［加進家庭］要記的 `adj:` 金額——**PR7 驗收必修 1 的安全語意**。
+    ///
+    /// ＝本機值 − 出處（`SelfWrittenStars.unaccounted`）＝這台交代不出來、從別台鏡射進來的星星。
+    /// **不是**卡片旗標上的「本機 − (canonical＋待套用)」：那個數字會把「自己已經被套用過的事件」的
+    /// 殘留一起算進去（淨變動 0 的那一輪 canonical 時鐘沒前推，本機還掛著那幾顆），照它加就是
+    /// 把已在 A 的事件再加一次。自己的事件——不論還在 outbox、已經套用、還是被略過——都在出處裡
+    /// 交代過了（`SelfWrittenStars` 的不變式），所以不會出現在這個差額裡。
+    ///
+    /// 回 nil ＝這張卡**不給**［加進家庭］，只能［以家庭資料為準］：
+    ///   * 沒有出處：不知道本機值哪一部分是自己的（剛重新啟用、或從沒有乾淨的一輪）；
+    ///   * 算出來兩個數字都是 0：差異全是這台自己的殘留，沒有別台的東西可以加；
+    ///   * `siblingWriterKnown`：同一個 Apple ID 上還有**會自己把星星送進家庭資料**的裝置
+    ///     （成員：記錄上檢視過的另一台 1.17；建立者：另一台寫過 family-<code> 的裝置）。
+    ///     鏡射來的那一份可能正是它的事件（已經或即將套用），這台分辨不出來，加了就可能重複。
+    static func addableDelta(local: StarsValue, recorded: StarsValue?,
+                             siblingWriterKnown: Bool) -> (cur: Int, tot: Int)? {
+        guard !siblingWriterKnown,
+              let delta = SelfWrittenStars.unaccounted(local: local, recorded: recorded),
+              delta.cur != 0 || delta.tot != 0 else { return nil }
+        return delta
+    }
+
     /// 卡片文案的「差 ＋3 顆」：帶正負號的差額字串。
     static func signedDelta(_ delta: Int) -> String {
         delta > 0 ? "+\(delta)" : "\(delta)"
+    }
+}
+
+// MARK: - §4.8 卡［加進家庭］的安全閘：同一個 Apple ID 上會自己送星星的裝置
+
+/// `StarSiblingWriters.<code>`（UserDefaults，Bool）：這台知道同一個 Apple ID 上還有**會自己把星星
+/// 送進家庭資料**的裝置。知道了，§4.8 卡就不給［加進家庭］（`UnexplainedStarCard.addableDelta`）：
+/// 鏡射進本機的那一份星星可能是那台的事件（已經套用、或那台稍後自己發布），這台分辨不出來，
+/// 照單加進家庭就重複加星（PR7 驗收必修 1「按鈕在任何情境下都不能把已在 A 的事件再加一次」）。
+///
+/// 兩條路線各自的證據（都只在新路線上記，開關關閉時這個 key 從來沒被寫過）：
+///   * 成員路線：自己 Apple ID 的成員記錄上，`activation.reviewedByDevice` 還有別台——
+///     另一台 1.17 完成了 §6 檢視，它的星星變動會寫成事件送出。（成員 Apple ID 的 1.16 裝置
+///     寫不進任何公開記錄，所以正是 F18 要靠［加進家庭］救回的那種，不會被這個閘擋掉。）
+///   * 建立者路線：family-<code> 上一次的寫入者（`deviceName`）不是這台——同一個 Apple ID 的
+///     另一台（1.17 會發布事件、1.16 以前會用最後寫入者勝直接寫星星）都會自己把星星送進家庭資料。
+///
+/// 只記「看過」，不自動清（寧可少一顆按鈕，也不要重複加星）；離開／清除這台時跟著清
+/// （`MemberDeparture.clearLocalSyncState`）。
+enum StarSiblingWriters {
+
+    static func key(code: String) -> String { "StarSiblingWriters.\(code)" }
+
+    static func isKnown(code: String, in defaults: UserDefaults = .standard) -> Bool {
+        guard !code.isEmpty else { return false }
+        return defaults.bool(forKey: key(code: code))
+    }
+
+    /// 值真的改變才寫（每輪同步都會呼叫）。
+    static func note(code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty, !defaults.bool(forKey: key(code: code)) else { return }
+        defaults.set(true, forKey: key(code: code))
+    }
+
+    static func clear(code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        defaults.removeObject(forKey: key(code: code))
     }
 }

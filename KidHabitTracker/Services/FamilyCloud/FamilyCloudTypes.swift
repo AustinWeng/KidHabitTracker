@@ -147,6 +147,9 @@ struct MemberRecordDTO: Sendable, Equatable {
         static let contentHash = "contentHash"
         static let starEventsJSON = "starEventsJSON"
         static let discardedJSON = "discardedJSON"
+        /// PR7 驗收必修 3：成員把暱稱清空時，伺服器上的舊暱稱要真的清掉——否則 `unchanged`
+        /// 每一輪都看到「nil ≠ 記錄上的舊暱稱」而重寫一次（nil 欄位本來就不覆寫伺服器上的值）。
+        static let label = "label"
     }
 }
 

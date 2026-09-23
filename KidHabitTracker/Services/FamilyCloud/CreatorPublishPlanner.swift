@@ -379,6 +379,11 @@ struct CreatorPublishPlan: Sendable {
     /// 「無法解釋」，成員的星星在建立者手機上永遠看不到（F2／F18 反向誤判）。
     /// 要寫回本機的值仍然是 V（`values`）。和成員路線 `recalculateLocalStars` 的算法相同。
     var ownExpectedValues: [UUID: StarsValue]
+    /// 這一輪算進 `ownExpectedValues` 的「這台自己的事件」id（`CreatorRoundContent.creatorOutbox`）。
+    /// 步驟 7 用它找出**發布的 await 期間才記下**的自己的事件（outbox 裡有、這一輪沒算到）：
+    /// 那幾個小孩的本機值含這些事件、V 與 `ownExpectedValues` 卻不含，§4.8 的出處自翻
+    /// 這一輪不能套用在他們身上（套了就把剛加的星星退回去，下一輪才又加回來）。
+    var ownCandidateIds: Set<UUID> = []
     /// `extras.starsWritten` 裡續帶的小孩（另一台建立者裝置 park 的，設計 §5.5）：步驟 7 記進
     /// `AppliedMirror.carriedForward`，下一輪算「這台認得誰」時排除。
     var carriedForward: Set<UUID>
@@ -656,7 +661,8 @@ enum CreatorPublishPlanner {
             // **只有真的合併過內容的 active 成員才前進 `absorbedTag`**：被 schemaV／時效擋下、
             // 或只解了事件沒合併內容的一律不動，否則那一位的內容會被下一輪永久跳過（F2）。
             for member in content.roster.absorbed {
-                _ = roster.absorbed(memberId: member.memberId, tag: member.recordChangeTag, at: context.now)
+                _ = roster.absorbed(memberId: member.memberId, tag: member.recordChangeTag,
+                                    label: member.label, at: context.now)
             }
         }
         for member in content.roster.sighted {
@@ -725,6 +731,7 @@ enum CreatorPublishPlanner {
                                   roster: roster,
                                   stoppedAbsorbing: budget.stopAbsorbing,
                                   ownExpectedValues: ownExpected,
+                                  ownCandidateIds: Set(content.creatorOutbox.map(\.id)),
                                   carriedForward: written.carriedForward)
     }
 }

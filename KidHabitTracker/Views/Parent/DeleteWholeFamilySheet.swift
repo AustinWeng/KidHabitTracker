@@ -7,6 +7,9 @@ struct DeleteWholeFamilySheet: View {
     let familyCode: String
     /// false＝角色 unknown：加上「如果你是之後加入的，請改用離開家庭」的提醒。
     let isVerifiedCreator: Bool
+    /// 1.17 §3.6（PR7 驗收建議 9）：這台正走雙向同步的建立者路線——多一句「其他家長的裝置會刪除
+    /// 他們留在雲端的同步資料」。開關關閉時永遠 false，這一頁與 1.16 一字不差。
+    var twoWaySyncActive: Bool = false
     let onConfirm: () -> Void
 
     @Environment(\.doodleTheme) private var theme
@@ -53,6 +56,14 @@ struct DeleteWholeFamilySheet: View {
                         .parentFont(.doodleBody(13))
                         .parentInkSoft(0.9)
                         .fixedSize(horizontal: false, vertical: true)
+
+                    // 1.17 §3.6：成員記錄只有成員自己刪得掉（`_creator`＝Write），建立者照實說明。
+                    if twoWaySyncActive {
+                        Text("其他家長手機上的點點任務下次開啟時，會刪除他們留在雲端的同步資料。")
+                            .parentFont(.doodleBody(13))
+                            .parentInkSoft(0.9)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
                     if !isVerifiedCreator {
                         // 強烈提醒：深色字＋紅底框（appDanger 是粉紅卡片色，拿來當字色對比不夠）。

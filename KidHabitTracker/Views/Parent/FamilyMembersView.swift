@@ -65,6 +65,11 @@ struct FamilyMembersView: View {
                     leakNoticeCard
                 }
 
+                // §3.2 (b)（PR7 驗收必修 6）：有成員的版本比這台新 → 只略過那幾位、提示更新這台。
+                if syncService.creatorMembersNeedingUpgrade > 0 {
+                    warningCard(TwoWaySyncNoticeText.membersNeedUpgrade(syncService.creatorMembersNeedingUpgrade))
+                }
+
                 ForEach(pendingMembers, id: \.memberId) { member in
                     pendingCard(member)
                 }
@@ -141,14 +146,19 @@ struct FamilyMembersView: View {
     }
 
     private var leakNoticeCard: some View {
+        warningCard(String(localized: "有很多不明的加入要求，家庭代碼可能已經外流。你可以不允許陌生的要求；換代碼的功能會在之後的版本提供。"))
+    }
+
+    private func warningCard(_ text: String) -> some View {
         Label {
-            Text("有很多不明的加入要求，家庭代碼可能已經外流。你可以不允許陌生的要求；換代碼的功能會在之後的版本提供。")
+            Text(text)
                 .parentFont(.doodleBody(13))
                 .foregroundStyle(theme.orangeText)
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(theme.orangeText)
+                .accessibilityHidden(true)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -163,6 +173,7 @@ struct FamilyMembersView: View {
             HStack(spacing: 12) {
                 DoodleIconBadge(systemName: "person.badge.clock.fill", tint: theme.ink,
                                 fill: theme.orange.opacity(0.45), size: 36)
+                    .accessibilityHidden(true)   // PR7 驗收建議 7：不念 SF Symbol 名稱
                 VStack(alignment: .leading, spacing: 2) {
                     Text("「\(displayLabel(member))」想同步修改")
                         .parentFont(.doodleHandwrite(16))
@@ -172,6 +183,7 @@ struct FamilyMembersView: View {
                         .parentFont(.doodleBody(12))
                         .parentInkSoft()
                 }
+                .accessibilityElement(children: .combine)
                 Spacer(minLength: 0)
             }
 
@@ -212,6 +224,7 @@ struct FamilyMembersView: View {
             HStack(spacing: 12) {
                 DoodleIconBadge(systemName: "person.fill.checkmark", tint: theme.ink,
                                 fill: theme.green.opacity(0.5), size: 36)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(displayLabel(member))
                         .parentFont(.doodleHandwrite(16))
@@ -227,6 +240,7 @@ struct FamilyMembersView: View {
                             .parentInkSoft()
                     }
                 }
+                .accessibilityElement(children: .combine)
                 Spacer(minLength: 8)
                 Button {
                     memberToRemove = member
@@ -237,17 +251,26 @@ struct FamilyMembersView: View {
                         .frame(width: 32, height: 32)
                 }
                 .buttonStyle(.plain)
+                // PR7 驗收建議 7：［移除］是獨立的按鈕（不再被整列合併吃掉），念出是移除誰。
                 .accessibilityLabel(String(localized: "移除成員"))
+                .accessibilityValue(displayLabel(member))
             }
 
-            if member.missingSince != nil {
-                badge(text: String(localized: "記錄已不在"))
-                Text("這位成員可能已離開、換了 Apple ID 或刪除了 App。你可以把他移除。")
-                    .parentFont(.doodleBody(12))
-                    .parentInkSoft()
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if staleMemberIds.contains(member.memberId) {
-                badge(text: String(localized: "久未同步"))
+            // 狀態徽章與說明合成一句（「久未同步」「記錄已不在…」），和上面的名字分開念。
+            // 沒有徽章時整塊不長（不多一格間距）；有的話內層間距和外層一樣，版面不變。
+            if member.missingSince != nil || staleMemberIds.contains(member.memberId) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if member.missingSince != nil {
+                        badge(text: String(localized: "記錄已不在"))
+                        Text("這位成員可能已離開、換了 Apple ID 或刪除了 App。你可以把他移除。")
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        badge(text: String(localized: "久未同步"))
+                    }
+                }
+                .accessibilityElement(children: .combine)
             }
 
             pendingDecisionNote(member)
@@ -256,7 +279,6 @@ struct FamilyMembersView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.paper)
         .doodleShadowOffsetPadding()
-        .accessibilityElement(children: .combine)
     }
 
     private var removedSection: some View {
@@ -277,6 +299,7 @@ struct FamilyMembersView: View {
             HStack(spacing: 12) {
                 DoodleIconBadge(systemName: "person.fill.xmark", tint: theme.ink,
                                 fill: theme.paper, size: 32)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(displayLabel(member))
                         .parentFont(.doodleHandwrite(15))

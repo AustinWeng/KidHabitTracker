@@ -36,7 +36,13 @@ final class CloudKitSyncServiceBehaviourTests: XCTestCase {
          DebugSwitchOverride.defaultsKey,
          // 1.17 §3.5：跨家庭保留的清理佇列。這裡清掉只是避免別支測試留下的項目
          // 讓 performSync 多打一次 deleteRecord（正式路徑上它本來就幾乎永遠是空的）。
-         PendingMemberRecordCleanup.key]
+         PendingMemberRecordCleanup.key,
+         // PR7 §4.8 出處與［加進家庭］安全閘（同代碼的其他測試類別會寫）。
+         SelfWrittenStars.key(code: code),
+         StarSiblingWriters.key(code: code),
+         // PR7 驗收 UI 接線：成員狀態卡的兩個一次性提示（被略過、過期）。
+         SkippedStarEventsNotice.key(code: code),
+         SeenExpiredStarEvents.key(code: code)]
     }
 
     /// `@MainActor` 的測試類別要用 async 版的 setUp／tearDown：同步版在 XCTestCase 上是

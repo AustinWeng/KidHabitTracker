@@ -28,7 +28,10 @@ struct FamilySyncPrivacyView: View {
                     String(localized: "刪除紀錄會包含執行偵測的裝置名稱，方便你找到存有完整資料的那台裝置。"),
                 ])
                 section(title: String(localized: "刪除與保留"), lines: [
-                    String(localized: "離開家庭或清除裝置時，會刪除自己留在雲端的同步資料；離線時會在下次開啟 App 重試。"),
+                    // §3.5 照實寫（PR7 驗收必修 2）：重試在 App 冷啟動與每次回前景（不需要還在家庭裡），
+                    // 佇列保留 180 天（`PendingMemberRecordCleanup.retentionDays`）；沒登入 iCloud 時
+                    // 刪不了也不會排進重試（問不到自己是誰，記錄名字猜不出來）。
+                    String(localized: "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。"),
                     // F14 緩解：30 天久未同步標記。
                     String(localized: "30 天沒有更新的成員記錄會標成「久未同步」，由建立者決定是否移除。"),
                     // F23（Austin 2026-09-22 接受＋09-23 範圍延長到刪除後 30 天）。

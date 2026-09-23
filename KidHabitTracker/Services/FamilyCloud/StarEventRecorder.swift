@@ -117,27 +117,43 @@ enum UnexplainedStarStore {
 }
 
 /// §2.6／§4.8「已知殘留」（PR7）：`SelfWrittenStars.<code>`（UserDefaults）——
-/// **這台自己最後寫進本機 store 的星星值**（childId → 三元組 cur／tot／clock）。
+/// **這台自己寫進本機 store、而且交代得出來的星星值**（childId → 三元組 cur／tot／clock，
+/// 下面稱「出處」）。規格 §4.8 的「這台自己最後一次寫進本機 store 的星星值」。
 ///
-/// 用途只有一個：§4.8 判成「無法解釋」之後的出處判定。本機值和這裡**三元組全等**
-/// ＝那筆「較新的本機值」是這台的同步機制自己寫的（殘留，不是別台鏡射來的）→
-/// 直接採用重算值、清旗標、不出卡片；不等（或沒有記錄）→ 照舊記差異、走確認卡。
+/// ## 兩個用途
+/// 1. §4.8 判成「無法解釋」之後的出處判定：本機值和出處**三元組全等**＝那筆「較新的本機值」
+///    是這台自己造成的殘留（例如自己的事件在淨變動 0 的那一輪被套用，canonical 時鐘沒前推）
+///    → 直接採用重算值、清旗標、不出卡片；不等（或沒有記錄）→ 照舊記差異、走確認卡。
+/// 2. 確認卡［加進家庭］的金額：`unaccounted(local:recorded:)`＝本機值 − 出處＝這台交代不出來、
+///    從別台鏡射進來的那一部分（F18）。**不是**「本機 − canonical − 待套用」——後者會把
+///    「自己已經被套用的事件」的殘留一起算進去，按下去就重複加星（PR7 驗收必修 1）。
+///
 /// 這是規格指定的做法：**不能**用「沒有待套用事件就清旗標」——F18（同 Apple ID 的
 /// 1.16 加扣星）正好就是一筆待套用事件都沒有的情況，那樣會靜默蓋掉 1.16 的星星。
 ///
-/// 寫入點＝1.17 同步機制寫本機 store 星星的全部三處：
-///   (a) 成員路線 `recalculateLocalStars` 覆寫之後；
-///   (b) 建立者路線 `CreatorPublishCommit.applyStarsToLocalStore` 覆寫之後；
-///   (c) §4.8 確認卡［以家庭資料為準］覆寫之後。
-/// 三處都在 `context.save()` **成功之後**才記（rollback 的那一輪什麼都不記，
-/// 記了會把「別台稍後鏡射來同一個值」誤判成自己寫的——R2 的方向錯誤）。
+/// ## 不變式：出處的數字＝本機值裡「帳本（canonical＋自己的事件）交代得出來」的部分
+/// 所以「本機值 − 出處」永遠只剩別台鏡射進來的星星。維持它的寫入點：
+///   (a) 成員路線 `recalculateLocalStars`：這一輪**沒有**旗標的小孩一律記成最後的本機值
+///       （覆寫過就是重算值；沒覆寫＝本機值本來就等於 canonical＋待套用，一樣交代得出來）；
+///   (b) 建立者路線 `CreatorPublishCommit.applyStarsToLocalStore`：同一條規則；
+///   (c) §4.8 確認卡［以家庭資料為準］覆寫之後、［加進家庭］記下 `adj:` 之後；
+///   (d) **這台自己記了事件的每一次寫入**（`PointsService` 八處、兌換退回、匯入家庭資料）：
+///       出處跟著加上同一筆差額（`accumulate`），時鐘換成寫入後的時鐘——規格字面的
+///       「自己每一次寫進 store」。只加差額、不直接蓋成寫入後的值：寫入前本機若已經混了
+///       別台鏡射來的星星（F18），直接蓋掉就等於把它們當成自己的，下一輪會被靜默採用 canonical；
+///   (e) 成員路線 ③、建立者路線合併 canonical 時，星星群組被 canonical 的較新值蓋掉的小孩
+///       （本機＝canonical，沒有別台的東西）。
+/// 出處的記錄一律在 `context.save()`／outbox commit **成功之後**（rollback 的那一輪什麼都
+/// 不記，記了會把「別台稍後鏡射來同一個值」誤判成自己寫的——R2 的方向錯誤）。
+/// 開關關閉、被移出、等檢視時（`StarEventRecorder.deactivate`）整份清掉：之後重新啟用，
+/// 出處從第一輪重算重新建立，不帶上一段的舊帳。
 ///
 /// 編碼用預設的 `JSONEncoder`（Date ＝ Double，全精度）而不是 `snapshotEncoder`
 /// （ISO8601 會截掉次秒）：時鐘差一微秒就不算「同一筆」，寧可多出一張卡片，
 /// 也不能把別台的值誤判成自己寫的。
 ///
-/// **開關關閉時從來沒有人寫過這個 key**：三個寫入點全部只在兩條新路線上。
-/// 離開／清除（`MemberDeparture.clearLocalSyncState`）時清掉。
+/// **開關關閉時從來沒有人寫過這個 key**：寫入點全部只在兩條新路線上（(d) 在記錄器未啟用時
+/// `record` 第一行就 return，不會留下任何出處註記）。離開／清除（`MemberDeparture.clearLocalSyncState`）時清掉。
 enum SelfWrittenStars {
 
     static func key(code: String) -> String { "SelfWrittenStars.\(code)" }
@@ -175,6 +191,37 @@ enum SelfWrittenStars {
     static func isSelfWritten(local: StarsValue, recorded: StarsValue?) -> Bool {
         guard let recorded else { return false }
         return recorded == local
+    }
+
+    /// 寫入點 (d)：這台自己記了事件的一次寫入（`before` → `after`）。出處加上同一筆差額、
+    /// 時鐘換成 `after` 的時鐘。**沒有出處就什麼都不做**：沒有基準，加出來的也不是
+    /// 「交代得出來的值」（之後第一輪沒有旗標的重算會重新建立）。
+    static func accumulate(childId: UUID, before: StarsValue, after: StarsValue,
+                           code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        guard var anchor = load(code: code, in: defaults)[childId] else { return }
+        anchor.currentStars += after.currentStars - before.currentStars
+        anchor.totalStarsEarned += after.totalStarsEarned - before.totalStarsEarned
+        anchor.starsUpdatedAt = after.starsUpdatedAt
+        record([childId: anchor], code: code, in: defaults)
+    }
+
+    /// 本機值裡這台交代不出來的部分（＝從別台鏡射進來的星星）。**沒有出處＝不知道**（nil），
+    /// 呼叫端一律當成「不能加」處理。
+    static func unaccounted(local: StarsValue, recorded: StarsValue?) -> (cur: Int, tot: Int)? {
+        guard let recorded else { return nil }
+        return (local.currentStars - recorded.currentStars,
+                local.totalStarsEarned - recorded.totalStarsEarned)
+    }
+}
+
+extension StarsValue {
+    /// 小孩在本機 store 的星星三元組（出處與 §4.8 比對用）。
+    @MainActor
+    init(of profile: UserProfile) {
+        self.init(currentStars: profile.currentStars,
+                  totalStarsEarned: profile.totalStarsEarned,
+                  starsUpdatedAt: profile.starsUpdatedAt)
     }
 }
 
@@ -227,6 +274,16 @@ final class StarEventRecorder {
     /// 這次交易已經寫進 outbox、還沒 commit 的事件 id。
     private(set) var openTransaction: [UUID] = []
 
+    /// §4.8 出處寫入點 (d)（`SelfWrittenStars`）：這次交易裡「記事件 → 改星星」的小孩，
+    /// 改之前的三元組。commit 成功時讀改之後的值，把差額累加進出處；discard 就整批丟掉。
+    /// 同一個小孩在一次交易裡記好幾筆（核准＋全勤）時只留**第一筆之前**的值，差額才是整筆交易的。
+    private var openProvenance: [UUID: ProvenanceNote] = [:]
+
+    private struct ProvenanceNote {
+        let before: StarsValue
+        let profile: UserProfile
+    }
+
     private var outbox: StarEventOutbox
     private var defaults: UserDefaults
     private var deferredCommitScheduled = false
@@ -241,6 +298,7 @@ final class StarEventRecorder {
         self.outbox = outbox
         if let defaults { self.defaults = defaults }
         openTransaction = []
+        openProvenance = [:]
         transactionFailed = false
         lastFailure = nil
     }
@@ -251,10 +309,17 @@ final class StarEventRecorder {
     ///
     /// `.notRecording` 和 `.recorded` 都要繼續改星星，只有 `.failed` 要中止，所以變動點寫成：
     /// ```swift
-    /// guard StarEventRecorder.shared.record({ … }) != .failed else { return … }
+    /// guard StarEventRecorder.shared.record(writing: child, { … }) != .failed else { return … }
     /// ```
+    ///
+    /// - Parameter writing: 接著要改星星的那個小孩（`PointsService` 八處、兌換退回）。有傳就在
+    ///   記錄成功時記下改之前的值，commit 成功後把這筆交易的差額累加進 §4.8 的出處
+    ///   （`SelfWrittenStars` 寫入點 (d)）。不改本機星星的呼叫點（確認卡的 `adj:`）傳 nil。
+    ///   **會改星星卻不傳**的話：自翻那一側仍然安全（出處對不上 → 出 §4.8 卡片，不會靜默採用），
+    ///   但［加進家庭］會把這筆自己的變動當成別台的——所以每個會改星星的呼叫點都要帶
+    ///   （`StarEventRecorderTests.testEveryStarMutationPointPassesTheChildForProvenance` 用原始碼比對釘住）。
     @discardableResult
-    func record(_ make: (Session) -> StarEvent) -> Outcome {
+    func record(writing profile: UserProfile? = nil, _ make: (Session) -> StarEvent) -> Outcome {
         guard let session else { return .notRecording }   // ← 鐵則：未啟用時一個位元都不寫
         let event = make(session)
         // §6.3：只在這台的小孩不同步，他的星星照 1.16 在本機加減，但不產生事件
@@ -263,6 +328,9 @@ final class StarEventRecorder {
         do {
             try outbox.appendPending(event, code: session.code, epoch: session.epoch)
             openTransaction.append(event.id)
+            if let profile, profile.id == event.child {
+                noteProvenance(profile, before: StarsValue(of: profile))
+            }
             lastFailure = nil
             scheduleDeferredCommit()
             return .recorded
@@ -274,12 +342,23 @@ final class StarEventRecorder {
         }
     }
 
+    /// 出處寫入點 (d) 的另一個入口：星星**先改了才記事件**的路徑（匯入家庭資料：合併先存檔、
+    /// 差額事件後記），由呼叫端自己給「改之前」的值。只在這次交易已經有記錄成功的事件時才收，
+    /// commit 成功才累加（同 `record(writing:)`）。
+    func noteProvenance(_ profile: UserProfile, before: StarsValue) {
+        guard session != nil, !openTransaction.isEmpty else { return }
+        guard openProvenance[profile.id] == nil else { return }
+        openProvenance[profile.id] = ProvenanceNote(before: before, profile: profile)
+    }
+
     /// 本機 store 存檔成功之後呼叫。
     /// 這次交易中只要有任何一筆失敗，**一律改成丟棄**——不留半套，寧可少也不要幽靈加星。
     func commit() {
         let ids = openTransaction
         let failed = transactionFailed
+        let notes = openProvenance
         openTransaction = []
+        openProvenance = [:]
         transactionFailed = false
         guard let session, !ids.isEmpty else { return }
         do {
@@ -287,9 +366,24 @@ final class StarEventRecorder {
                 try outbox.discard(ids: Set(ids), code: session.code)
             } else {
                 try outbox.commit(ids: Set(ids), code: session.code)
+                // 事件確定成立（committed）了，這筆寫入才算「交代得出來」。commit 失敗的事件
+                // 下次啟動會被 `prime` 丟掉——那時本機的改動就沒有事件，出處不能先記。
+                accumulateProvenance(notes, code: session.code)
             }
         } catch {
             print("[StarEvents] outbox commit 失敗：\(error)")
+        }
+    }
+
+    /// 出處寫入點 (d)：把這次交易每個小孩的「改之前 → 現在」差額累加進 `SelfWrittenStars`。
+    /// 讀的是 commit 當下的本機值——正式的呼叫點都在同一個主執行緒區段裡「改值 → save → commit」，
+    /// 中間插不進私有庫鏡射的合併。小孩已經被刪掉（或 context 已不在）就略過（讀不到值）。
+    private func accumulateProvenance(_ notes: [UUID: ProvenanceNote], code: String) {
+        for (childId, note) in notes {
+            let profile = note.profile
+            guard profile.modelContext != nil, !profile.isDeleted else { continue }
+            SelfWrittenStars.accumulate(childId: childId, before: note.before,
+                                        after: StarsValue(of: profile), code: code, in: defaults)
         }
     }
 
@@ -297,6 +391,7 @@ final class StarEventRecorder {
     func discard() {
         let ids = openTransaction
         openTransaction = []
+        openProvenance = [:]
         transactionFailed = false
         guard let session, !ids.isEmpty else { return }
         do {
@@ -336,6 +431,7 @@ final class StarEventRecorder {
         }
         session = Session(code: code, epoch: state.epoch, by: state.by)
         openTransaction = []
+        openProvenance = [:]
         transactionFailed = false
         // 上次在「寫 outbox」與「存檔」之間被殺掉留下的 pending：兩邊都沒發生，丟掉。
         if let dropped = try? outbox.dropPending(code: code), !dropped.isEmpty {
@@ -352,9 +448,12 @@ final class StarEventRecorder {
                   clearingOutbox: Bool = false) {
         if clearingOutbox {
             try? outbox.clear(code: session.code)
+            // 舊世代的事件清掉了，出處裡「靠那些事件交代得出來」的部分也跟著作廢。
+            SelfWrittenStars.clear(code: session.code, in: defaults)
         }
         self.session = session
         openTransaction = []
+        openProvenance = [:]
         transactionFailed = false
         MemberSyncState(epoch: session.epoch, generation: generation, by: session.by,
                         role: role, activated: true)
@@ -363,16 +462,22 @@ final class StarEventRecorder {
 
     /// 開關關掉、kill switch、被移出家庭、角色不再是建立者或成員時呼叫。
     /// **不清空 outbox**：已經產生的事件要留到被套用或決定為止（§4.4 I5）。
+    ///
+    /// §4.8 的出處（`SelfWrittenStars`）整份清掉：停用期間星星照 1.16 在本機加減、不記事件，
+    /// 舊出處從此交代不了本機值；留著的話，重新啟用後［加進家庭］會拿舊出處算出一筆
+    /// 包含整段停用期間變動的金額。重新啟用後第一輪沒有旗標的重算會重新建立。
     func deactivate(code: String? = nil) {
         let code = code ?? session?.code
         session = nil
         openTransaction = []
+        openProvenance = [:]
         transactionFailed = false
         guard let code, !code.isEmpty else { return }
         if var state = MemberSyncState.load(code: code, in: defaults) {
             state.activated = false
             state.save(code: code, in: defaults)
         }
+        SelfWrittenStars.clear(code: code, in: defaults)
     }
 
     /// 還沒送出去的事件（只有 committed 的算數）。PR5 的成員記錄寫入會用它。
@@ -424,6 +529,14 @@ enum FamilyImportStarDelta {
     struct StarPair: Equatable, Sendable {
         let cur: Int
         let tot: Int
+        /// 合併前的星星時鐘（§4.8 出處累加用；`compute` 不看它）。
+        var clock: Date?
+
+        init(cur: Int, tot: Int, clock: Date? = nil) {
+            self.cur = cur
+            self.tot = tot
+            self.clock = clock
+        }
     }
 
     /// 匯入前後各抓一次的快照。
@@ -431,7 +544,8 @@ enum FamilyImportStarDelta {
     static func stars(of profiles: [UserProfile]) -> [UUID: StarPair] {
         var map: [UUID: StarPair] = [:]
         for profile in profiles where profile.role == .child {
-            map[profile.id] = StarPair(cur: profile.currentStars, tot: profile.totalStarsEarned)
+            map[profile.id] = StarPair(cur: profile.currentStars, tot: profile.totalStarsEarned,
+                                       clock: profile.starsUpdatedAt)
         }
         return map
     }
@@ -443,9 +557,14 @@ enum FamilyImportStarDelta {
     /// 這裡的「動作」（匯入合併）已持久化，事件寫進 outbox 即 commit；record 失敗時
     /// recorder 依既有規則把這批整筆丟棄（寧可少也不要幽靈加星），沒記到的差異由
     /// §4.8 的無法解釋差異卡兜底——方向安全，只是要家長確認。
+    ///
+    /// - Parameter profiles: 合併之後的小孩（`currentFamily.profiles`）。記成事件的那幾個小孩，
+    ///   這筆匯入差額也累加進 §4.8 的出處（`SelfWrittenStars` 寫入點 (d)）——否則已經有旗標的小孩，
+    ///   ［加進家庭］會把匯入差額（它自己已經是一筆 `import:` 事件）再加一次。
     @MainActor
     @discardableResult
-    static func recordAfterImport(before: [UUID: StarPair], after: [UUID: StarPair]) -> Int {
+    static func recordAfterImport(before: [UUID: StarPair], after: [UUID: StarPair],
+                                  profiles: [UserProfile] = []) -> Int {
         let deltas = compute(before: before, after: after)
         guard !deltas.isEmpty else { return 0 }
         var recorded = 0
@@ -455,7 +574,15 @@ enum FamilyImportStarDelta {
                                   dCur: delta.dCur, dTot: delta.dTot,
                                   ep: session.epoch, by: session.by)
             }
-            if outcome == .recorded { recorded += 1 }
+            guard outcome == .recorded else { continue }
+            recorded += 1
+            // 合併前就在的小孩才有「改之前」的值（新小孩沒有出處可累加）。
+            if let base = before[delta.child],
+               let profile = profiles.first(where: { $0.id == delta.child && $0.role == .child }) {
+                StarEventRecorder.shared.noteProvenance(
+                    profile, before: StarsValue(currentStars: base.cur, totalStarsEarned: base.tot,
+                                                starsUpdatedAt: base.clock))
+            }
         }
         StarEventRecorder.shared.commit()
         return recorded

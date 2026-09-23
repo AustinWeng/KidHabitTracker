@@ -140,9 +140,13 @@ struct MemberDeparture {
         // PR7：舊版覆寫的偵測紀錄與「已被移出」頁的已讀旗標也是這個代碼的本機同步狀態。
         LegacyOverwriteStore.clear(code: code, in: defaults)
         RemovedNoticeAcknowledged.clear(code: code, in: defaults)
-        // PR7 §4.8：星星出處與 §4.6 重建卡的已讀旗標——同一批本機同步狀態。
+        // PR7 §4.8：星星出處、［加進家庭］的安全閘與 §4.6 重建卡的已讀旗標——同一批本機同步狀態。
         SelfWrittenStars.clear(code: code, in: defaults)
+        StarSiblingWriters.clear(code: code, in: defaults)
         SeenExtrasRebuilt.clear(code: code, in: defaults)
+        // PR7 驗收必修 6：成員狀態卡的兩個一次性提示（被略過、過期）也是這個代碼的本機狀態。
+        SkippedStarEventsNotice.clear(code: code, in: defaults)
+        SeenExpiredStarEvents.clear(code: code, in: defaults)
     }
 }
 

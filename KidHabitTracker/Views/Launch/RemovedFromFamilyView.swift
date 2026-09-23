@@ -12,7 +12,12 @@ import SwiftData
 ///      的事件已送不出去，仍列數字讓家長知道，確認後 retire（冪等）＋重新開啟時刪檔。
 ///
 /// 顯示條件在 `KidHabitTrackerApp`：`memberRemovedFromFamily && !RemovedNoticeAcknowledged`。
-/// **開關關閉時看不到這一頁**：`memberRemovedFromFamily` 只有成員路線會設。
+/// **開關關閉時看不到這一頁**：`memberRemovedFromFamily` 只有成員路線會設（回到 1.16 路線時收掉）。
+///
+/// 風格（PR7 驗收指示 5）：這一頁掛在 App 分支樹，不在 ParentTabView 裡，拿不到它注入的
+/// `\.parentUIStyle`——所以自己依 `\.visualStyle`（目前這個人的風格；還沒選人時是預設的糖果貼紙）
+/// 注入：經典簡約走原生（grouped 底色、系統字），糖果貼紙／清爽繪本走 `\.styleTokens`
+/// （`DoodlePaperBackground`、`parentFont`、`doodleCardStyle` 各自依風格分支）。
 struct RemovedFromFamilyView: View {
 
     /// ① 之後回到原本的畫面（App 分支樹用 @State 立刻收起；設定頁的重新進入用它關 cover）。
@@ -20,6 +25,7 @@ struct RemovedFromFamilyView: View {
 
     @Environment(AppState.self) private var appState
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
     @Query private var families: [Family]
     @AppStorage("familyCode") private var familyCode: String = ""
 
@@ -59,29 +65,34 @@ struct RemovedFromFamilyView: View {
                         fill: theme.orange.opacity(0.45),
                         size: 70
                     )
+                    .accessibilityHidden(true)
                     Spacer()
                 }
                 .padding(.top, 24)
 
                 Text("你已被移出這個家庭")
-                    .font(.title2.bold())
+                    .parentFont(.doodleDisplay(24))
+                    .parentInk()
                     .frame(maxWidth: .infinity)
                     .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
 
                 Text("建立家庭的家長不再接收這台的修改。這台上的資料還在，你可以保留離線副本，或清除這台裝置上的資料。")
-                    .font(.body)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
                     .fixedSize(horizontal: false, vertical: true)
 
                 keepCard
                 clearCard
             }
-            .foregroundStyle(.primary)
+            .parentInk()
             .padding(.horizontal, 24)
             .padding(.bottom, 32)
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
         }
-        .background(Color.appBackground.ignoresSafeArea())
+        .background { DoodlePaperBackground() }
+        .parentTint()
         .sheet(item: $pinAction) { action in
             if let family = families.first {
                 ParentPINGateSheet(family: family, subtitle: action.pinPrompt, onVerified: {}) { _ in
@@ -106,6 +117,8 @@ struct RemovedFromFamilyView: View {
         } message: {
             Text("這台會先關閉 iCloud 同步，再清除這台裝置上的資料（包含孩子的日記錄音、照片與旅行照片），完成後需要重新開啟 App。其他裝置不受影響。清除後無法復原，建議先匯出備份。")
         }
+        // 放在最外層：背景、卡片、按鈕與 PIN sheet 都依同一個風格分支（見型別註解）。
+        .environment(\.parentUIStyle, visualStyle.parentUIStyle)
     }
 
     // MARK: - Cards
@@ -126,9 +139,14 @@ struct RemovedFromFamilyView: View {
             .disabled(isWorking)
 
             Text("資料留在這台，之後不再和這個家庭同步。")
-                .font(.footnote)
+                .parentFont(.doodleBody(13))
+                .parentInkSoft()
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.paper)
+        .doodleShadowOffsetPadding()
     }
 
     private var clearCard: some View {
@@ -143,9 +161,14 @@ struct RemovedFromFamilyView: View {
             .disabled(isWorking)
 
             Text("只清除這台裝置，完成後需要重新開啟 App；其他裝置不受影響。")
-                .font(.footnote)
+                .parentFont(.doodleBody(13))
+                .parentInkSoft()
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.paper)
+        .doodleShadowOffsetPadding()
     }
 
     // MARK: - Actions
