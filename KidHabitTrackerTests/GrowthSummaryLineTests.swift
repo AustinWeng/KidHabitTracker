@@ -89,6 +89,105 @@ final class GrowthSummaryLineTests: XCTestCase {
         XCTAssertEqual(GrowthMeasurementSummaryText(values: values, date: date).oneLine, expected)
     }
 
+    // MARK: - 大字級（1.17 獨立驗收必修）
+
+    /// 會跟著系統字級放大的兩種字：經典簡約的次要說明（`.footnote`），以及日文介面兩種新風格的
+    /// Zen Maru Gothic Bold 13（`Font.custom` 預設跟著 `.body` 放大）。
+    /// 中英文的兩種新風格是固定點數的 SF Rounded，不跟字級放大。
+    private func scalingFonts() throws -> [(name: String, font: Font)] {
+        let zenMaru = DoodleFontFamily.zenMaruBold.rawValue
+        XCTAssertTrue(DoodleFontFamily.isRegistered(zenMaru), "App 內附的 Zen Maru 要註冊得到")
+        return [
+            ("經典簡約 .footnote", ParentFontSpec.doodleBody(13).classicFont),
+            ("日文 Zen Maru 13", .custom(zenMaru, size: 13)),
+        ]
+    }
+
+    private func render<V: View>(_ view: V, width: CGFloat, font: Font,
+                                 size: DynamicTypeSize) throws -> RenderedPixels {
+        let sized = view
+            .font(font)
+            .foregroundStyle(Color.black)
+            .frame(width: width, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(\.dynamicTypeSize, size)
+        return try XCTUnwrap(RenderedPixels(sized, scale: 2))
+    }
+
+    /// AX1–AX5、寬 150／190pt：數值和日期都完整畫出來。
+    ///
+    /// 量法：數值、日期各自單獨畫（同字型、同字級、同寬、不限行數）＝完整內容要佔的行。副標的行數
+    /// 要等於兩者相加，最後一行的墨跡寬度要等於日期單獨畫時最後一行的寬度（沒有被換成「…」、
+    /// 也沒有整段縮小）。原本的寫法（兩行版限兩行）寬 150pt 從 AX1 起、190pt 從 AX3 起只剩兩行，
+    /// 日期被截掉。
+    func testLargeTextNeverCutsTheDate() throws {
+        let sizes: [DynamicTypeSize] = [
+            .accessibility1, .accessibility2, .accessibility3, .accessibility4, .accessibility5,
+        ]
+        for (name, font) in try scalingFonts() {
+            for date in [date, "Sep 13, 2026"] {
+                for width in [150, 190] as [CGFloat] {
+                    for size in sizes {
+                        let label = "\(name) \(size) 寬 \(Int(width))pt「\(date)」"
+                        let pixels = try render(GrowthMeasurementSummaryText(values: values, date: date),
+                                                width: width, font: font, size: size)
+                        let valuesAlone = try render(Text(values), width: width, font: font, size: size)
+                        let dateAlone = try render(Text(date), width: width, font: font, size: size)
+                        let bands = pixels.inkBands()
+                        let valueBands = valuesAlone.inkBands()
+                        let dateBands = dateAlone.inkBands()
+                        XCTAssertEqual(bands.count, valueBands.count + dateBands.count,
+                                       "\(label)：\(bands.count) 行，完整內容要 \(valueBands.count)＋\(dateBands.count) 行")
+                        guard let last = bands.last, let dateLast = dateBands.last else {
+                            XCTFail("\(label)：沒有墨跡")
+                            continue
+                        }
+                        let lastWidth = pixels.inkWidth(rows: last.top...last.bottom)
+                        let dateLastWidth = dateAlone.inkWidth(rows: dateLast.top...dateLast.bottom)
+                        XCTAssertEqual(Double(lastWidth), Double(dateLastWidth), accuracy: 3,
+                                       "\(label)：最後一行 \(lastWidth)px，日期的最後一行 \(dateLastWidth)px")
+                    }
+                }
+            }
+        }
+    }
+
+    /// 預設字級：和這次修改前（兩行版限兩行）逐像素相同——iPhone 上本來就剛好兩行、iPad 一行，
+    /// 商店截圖不用重拍。三種字（清爽繪本 SF Rounded、經典簡約 .footnote、日文 Zen Maru）、
+    /// 中英日期、寬 150–600pt 都比。
+    func testDefaultSizeRendersExactlyAsBefore() throws {
+        /// 7bd7b6a 的寫法（只差在兩行版有 `.lineLimit(2)`）。兩行版和 App 一樣用 `String` 變數建
+        /// `Text`（原樣顯示）；直接寫字串內插會變成 `LocalizedStringKey`，日文 Zen Maru 的字形寬度會不同。
+        struct TwoLineLimited: View {
+            let values: String
+            let date: String
+            var body: some View {
+                let twoLines: String = "\(values)\n\(date)"
+                ViewThatFits(in: .horizontal) {
+                    Text(GrowthMeasurementSummaryText.oneLine(values: values, date: date))
+                        .lineLimit(1)
+                    Text(twoLines)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+        }
+        let fonts: [(name: String, font: Font)] = [(name: "清爽繪本 SF Rounded 13", font: font)]
+            + (try scalingFonts())
+        for (name, font) in fonts {
+            for date in [date, "Sep 13, 2026"] {
+                for width in [150, 180, 190, 240, 600] as [CGFloat] {
+                    let now = try render(GrowthMeasurementSummaryText(values: values, date: date),
+                                         width: width, font: font, size: .large)
+                    let before = try render(TwoLineLimited(values: values, date: date),
+                                            width: width, font: font, size: .large)
+                    XCTAssertTrue(now.samePixels(as: before),
+                                  "\(name) 寬 \(Int(width))pt「\(date)」：預設字級的畫面變了")
+                }
+            }
+        }
+    }
+
     /// 數值與日期從同一筆紀錄組出來；缺的值寫「身高 —」「體重 —」。
     func testPartsComeFromOneRecord() {
         let day = Date(timeIntervalSince1970: 1_789_000_000)

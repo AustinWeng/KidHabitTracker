@@ -106,8 +106,11 @@ final class RewardCatalogOrderTests: XCTestCase {
                        ["排第一", "排第二", "便宜但排最後"])
     }
 
-    /// 預設獎勵的建立時間照目錄順序錯開：「選晚餐菜色」一定排在「晚睡 15 分鐘」前面，
-    /// 不靠時鐘解析度。
+    /// 預設獎勵的建立時間照目錄順序錯開：同一個基準、第 n 個往後 n 毫秒——由目錄序號決定，
+    /// 不是各自在 `Reward.init` 讀時鐘。「選晚餐菜色」一定排在「晚睡 15 分鐘」前面，不靠時鐘解析度。
+    ///
+    /// 只比先後的話舊寫法（不指定 createdAt）也會過：記憶體資料庫照插入順序回傳，迴圈裡連續讀的
+    /// `Date()` 本來就遞增。所以這裡比「和目錄序號對得上的間隔」：舊寫法的間隔是時鐘給的幾微秒，會失敗。
     func testSeededDefaultsFollowCatalogOrder() throws {
         let container = try makeContainer()
         let context = ModelContext(container)
@@ -118,33 +121,54 @@ final class RewardCatalogOrderTests: XCTestCase {
         XCTAssertEqual(seeded.count, DataSeeder.defaultRewards.count)
 
         let byKey = Dictionary(uniqueKeysWithValues: seeded.map { ($0.builtinKey!, $0) })
-        let createdInCatalogOrder = DataSeeder.defaultRewards.compactMap { byKey[$0.key]?.createdAt }
-        XCTAssertEqual(createdInCatalogOrder, createdInCatalogOrder.sorted())
-        XCTAssertEqual(Set(createdInCatalogOrder).count, createdInCatalogOrder.count, "建立時間不能相同")
+        let createdInCatalogOrder = try DataSeeder.defaultRewards.map { try XCTUnwrap(byKey[$0.key]?.createdAt) }
+        let base = try XCTUnwrap(createdInCatalogOrder.first)
+        for (index, createdAt) in createdInCatalogOrder.enumerated() {
+            XCTAssertEqual(createdAt.timeIntervalSince(base), Double(index) * 0.001, accuracy: 0.000_01,
+                           "第 \(index) 個（\(DataSeeder.defaultRewards[index].key)）的建立時間要是基準＋\(index) 毫秒")
+        }
 
-        let order = seeded.sortedInCatalogOrder().compactMap(\.builtinKey)
-        let dinner = try XCTUnwrap(order.firstIndex(of: "choose_dinner"))
-        let stayUp = try XCTUnwrap(order.firstIndex(of: "stay_up_15min"))
-        XCTAssertEqual(stayUp, dinner + 1)
+        // 資料庫列順序不固定：不管拿到什麼順序，排出來都是目錄順序（兩個 15 星的照目錄先後）。
+        for input in [seeded, Array(seeded.reversed())] {
+            XCTAssertEqual(input.sortedInCatalogOrder().compactMap(\.builtinKey),
+                           DataSeeder.defaultRewards.map(\.key))
+        }
     }
 
     #if DEBUG
-    /// 商店截圖的示範資料：核准的那筆兌換每次都是同一個獎勵（原本在兩個 15 星的獎勵之間隨機）。
+    /// 商店截圖的示範資料：三筆兌換每次都挑同樣的獎勵，核准的那筆固定是「晚睡 15 分鐘」
+    /// （原本只照星數排，在兩個 15 星的獎勵之間跳）。
+    ///
+    /// 記憶體資料庫的 `family.rewards` 照插入順序回傳，只重種幾次抓不到「列順序不固定」（舊寫法也會過）；
+    /// 正式的 SQLite 資料庫列順序不固定，所以把同一組獎勵用不同順序交給挑選的那一段
+    /// （`DataSeeder.demoRedemptionRewards`），每種順序都要挑到同樣三個。
     func testDemoRedemptionsPickTheSameRewardsEveryTime() throws {
-        var picks: Set<[String]> = []
-        for _ in 0..<4 {
-            let container = try makeContainer()
-            let context = ModelContext(container)
-            DataSeeder.seedScreenshotDemoData(in: context)
-            try context.save()
-            let redemptions = try context.fetch(FetchDescriptor<RewardRedemption>())
-            let keys = redemptions
-                .sorted { $0.requestedAt > $1.requestedAt }
-                .map { "\($0.status.rawValue):\($0.reward?.builtinKey ?? "-")" }
-            picks.insert(keys)
+        let container = try makeContainer()
+        let context = ModelContext(container)
+        DataSeeder.seedScreenshotDemoData(in: context)
+        try context.save()
+
+        // 種出來的三筆（新到舊）：待審＝最便宜、核准＝晚睡 15 分鐘、拒絕＝買一本新書。
+        let redemptions = try context.fetch(FetchDescriptor<RewardRedemption>())
+        let keys = redemptions
+            .sorted { $0.requestedAt > $1.requestedAt }
+            .map { "\($0.status.rawValue):\($0.reward?.builtinKey ?? "-")" }
+        XCTAssertEqual(keys, ["requested:tv_15min", "approved:stay_up_15min", "denied:new_book"])
+
+        // 同一組獎勵換各種順序（原順序、倒序、每一種輪轉）交給挑選那一段，結果都一樣。
+        let family = try XCTUnwrap(try context.fetch(FetchDescriptor<Family>()).first)
+        let rewards = family.rewards ?? []
+        XCTAssertEqual(rewards.count, DataSeeder.defaultRewards.count)
+        var orders: [[Reward]] = [rewards, Array(rewards.reversed())]
+        for shift in 1..<rewards.count {
+            orders.append(Array(rewards[shift...] + rewards[..<shift]))
         }
-        XCTAssertEqual(picks.count, 1, "\(picks)")
-        XCTAssertTrue(picks.first?.contains { $0.hasSuffix(":stay_up_15min") } ?? false, "\(picks)")
+        for (index, order) in orders.enumerated() {
+            let picks = DataSeeder.demoRedemptionRewards(from: order)
+            let got = [picks.pending, picks.approved, picks.denied].map { $0?.builtinKey ?? "-" }
+            XCTAssertEqual(got, ["tv_15min", "stay_up_15min", "new_book"],
+                           "輸入順序 \(index)：\(order.compactMap(\.builtinKey))")
+        }
     }
     #endif
 }

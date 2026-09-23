@@ -207,6 +207,7 @@
 		C5148CC20CB303B1C0D83E2D /* TravelShareModelActorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC51C9516BD64AFE6FA8A2D8 /* TravelShareModelActorTests.swift */; };
 		C68EA956859E2C4F9BB65D77 /* VisualStyleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D82F2ABEBF82403B6717514 /* VisualStyleTests.swift */; };
 		C717B55219901BBC9D80D249 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B645A0572364C1CD51AAD35A /* Assets.xcassets */; };
+		C7387556E346DF6069F3E2FE /* DemoAgreementSeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE6C8FB2BEAD163EE95394A7 /* DemoAgreementSeedTests.swift */; };
 		C7C5DD9264C0F30118314143 /* StarEventLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A1D2A836AEED8D6633992E /* StarEventLedger.swift */; };
 		CCAAD73473E01D9B9B139334 /* DiaryAudioValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658006D0D0A8E7248C2BB87C /* DiaryAudioValidator.swift */; };
 		CDB34CCC4EE386CB204DBE61 /* LevelDefinition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FEE585742D4D2BC632C44D /* LevelDefinition.swift */; };
@@ -564,6 +565,7 @@
 		F967D323C00C96C4F89521CD /* TravelTrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelTrip.swift; sourceTree = "<group>"; };
 		FC17EA01227FA5EFCD3A2D66 /* DeletionVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeletionVault.swift; sourceTree = "<group>"; };
 		FC51C9516BD64AFE6FA8A2D8 /* TravelShareModelActorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelShareModelActorTests.swift; sourceTree = "<group>"; };
+		FE6C8FB2BEAD163EE95394A7 /* DemoAgreementSeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoAgreementSeedTests.swift; sourceTree = "<group>"; };
 		FEC5BF58C5CD90233C135852 /* KidHabitTracker.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = KidHabitTracker.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FF8AD8870E2945B7A7FFAC23 /* FakeTravelShareGateway.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeTravelShareGateway.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -634,6 +636,7 @@
 				0A58E221FDED3AD20EB5FD7A /* ChildCardGridLayoutTests.swift */,
 				AF827FC9858DD7738A0423B0 /* ChildFamilyOrderTests.swift */,
 				4ECB5DE6C0F553824BFC398D /* DataSeederRestoreTests.swift */,
+				FE6C8FB2BEAD163EE95394A7 /* DemoAgreementSeedTests.swift */,
 				2F034C5EA6E6C9F76FA3B0EB /* DiaryAudioValidatorTests.swift */,
 				99752A186C8AAD7A2E305F53 /* DiaryEntryTests.swift */,
 				48065F0DA7FF80DF06C02068 /* DiaryExportServiceTests.swift */,
@@ -1337,6 +1340,7 @@
 				862D46220819222D9F3F0065 /* CreatorRouteTests.swift in Sources */,
 				8E050B95DDD4B50A0F4A8231 /* DataSeederRestoreTests.swift in Sources */,
 				1945ADE80A03D1E0AA0FC07B /* DeletionVaultTests.swift in Sources */,
+				C7387556E346DF6069F3E2FE /* DemoAgreementSeedTests.swift in Sources */,
 				5CC87D3FBCBB9EEE57B15722 /* DiaryAudioValidatorTests.swift in Sources */,
 				001E19BE57CF02E3A4112409 /* DiaryEntryTests.swift in Sources */,
 				89EBA034609A176AA9F9244A /* DiaryExportServiceTests.swift in Sources */,

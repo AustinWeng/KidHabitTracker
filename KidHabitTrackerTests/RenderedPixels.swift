@@ -66,6 +66,11 @@ struct RenderedPixels {
         return maxX >= minX ? maxX - minX + 1 : 0
     }
 
+    /// 兩張圖尺寸相同、每個像素都一樣。
+    func samePixels(as other: RenderedPixels) -> Bool {
+        width == other.width && height == other.height && bytes == other.bytes
+    }
+
     /// 和指定顏色（0–255）每個通道都差在 `tolerance` 以內。
     func matches(_ x: Int, _ y: Int, _ color: (Int, Int, Int), tolerance: Int = 3) -> Bool {
         let p = rgba(x, y)

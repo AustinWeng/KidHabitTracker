@@ -567,21 +567,21 @@ struct DataSeeder {
         // pending-redemption banner/queue and the dashboard history list:
         // one pending request (沛沛) + two resolved ones (阿倢).
         // 1.17：用獎勵目錄的順序（同星數再比建立時間），核准的那筆每次都是同一個獎勵。
-        let rewardCatalog = (family.rewards ?? []).sortedInCatalogOrder()
-        if let cheap = rewardCatalog.first {
+        let picks = demoRedemptionRewards(from: family.rewards ?? [])
+        if let cheap = picks.pending {
             let pending = RewardRedemption(reward: cheap, redeemedBy: pei)
             pending.requestedAt = Calendar.current.date(byAdding: .hour, value: -2, to: Date()) ?? Date()
             context.insert(pending)
         }
-        if rewardCatalog.count > 2 {
-            let approved = RewardRedemption(reward: rewardCatalog[2], redeemedBy: jie)
+        if let approvedReward = picks.approved {
+            let approved = RewardRedemption(reward: approvedReward, redeemedBy: jie)
             approved.status = .approved
             approved.requestedAt = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
             approved.resolvedAt = approved.requestedAt.addingTimeInterval(3600)
             context.insert(approved)
         }
-        if rewardCatalog.count > 3 {
-            let denied = RewardRedemption(reward: rewardCatalog[3], redeemedBy: jie)
+        if let deniedReward = picks.denied {
+            let denied = RewardRedemption(reward: deniedReward, redeemedBy: jie)
             denied.status = .denied
             denied.requestedAt = Calendar.current.date(byAdding: .day, value: -3, to: Date()) ?? Date()
             denied.resolvedAt = denied.requestedAt.addingTimeInterval(3600)
@@ -590,25 +590,7 @@ struct DataSeeder {
 
         // 1.9 約定機制 demo rows（-screenshotAgreement 驗證／行銷截圖用）：
         // 阿倢 1 筆進行中（帶補救任務，今天頁出現 🤝 卡）＋ 1 筆已賺回。
-        let makeup = TaskInstance(
-            makeupFor: jie, title: String(localized: "幫忙擦桌子"), pointValue: 2, date: today
-        )
-        context.insert(makeup)
-        let activePenalty = PenaltyRecord(
-            child: jie, reason: String(localized: "沒收拾玩具"), stars: 2,
-            makeupInstanceId: makeup.id, makeupTitle: makeup.makeupTitle
-        )
-        activePenalty.createdAt = Calendar.current.date(byAdding: .hour, value: -1, to: Date()) ?? Date()
-        context.insert(activePenalty)
-
-        let redeemedPenalty = PenaltyRecord(
-            child: jie, reason: String(localized: "賴皮不睡覺"), stars: 1,
-            makeupInstanceId: UUID(), makeupTitle: String(localized: "自己收玩具")
-        )
-        redeemedPenalty.redeemedStars = 1
-        redeemedPenalty.statusEnum = .redeemed
-        redeemedPenalty.createdAt = Calendar.current.date(byAdding: .day, value: -6, to: Date()) ?? Date()
-        context.insert(redeemedPenalty)
+        seedDemoAgreements(for: jie, now: Date(), in: context)
 
         // 1.11 語音日記 demo（-screenshotDiary 驗證／行銷截圖用）：
         // 阿倢 2 篇 —— 溜滑梯畫恐龍（happy＋照片）＋游泳好累（sleepy）。
@@ -642,6 +624,52 @@ struct DataSeeder {
         seedDemoTrips(familyId: family.id, participants: [jie, pei], in: context)
 
         try? context.save()
+    }
+
+    /// 示範兌換三筆各用哪個獎勵：待審＝目錄第一個、核准＝第三個、拒絕＝第四個。
+    ///
+    /// 目錄順序＝`sortedInCatalogOrder()`（同星數再比建立時間）。`family.rewards` 的順序是資料庫
+    /// 列順序、每次不一定一樣；只照星數排的話，兩個 15 星的預設獎勵誰排第三不固定，核准的那筆
+    /// 會在兩者之間跳（1.17 商店截圖）。
+    static func demoRedemptionRewards(from rewards: [Reward]) -> (pending: Reward?, approved: Reward?, denied: Reward?) {
+        let catalog = rewards.sortedInCatalogOrder()
+        return (
+            catalog.first,
+            catalog.count > 2 ? catalog[2] : nil,
+            catalog.count > 3 ? catalog[3] : nil
+        )
+    }
+
+    /// 1.9 約定機制的示範資料：一筆「今天建立」、進行中的約定（帶今天的補救任務，小孩今天頁
+    /// 出現「和爸媽的約定」卡）＋一筆 6 天前、已賺回的約定。
+    ///
+    /// 1.17：進行中那筆的建立時間原本是「種資料當下減 1 小時」，午夜到凌晨 1 點之間種的會落到
+    /// 昨天；今天頁只列今天建立的約定（`AgreementNoticeTracker.isCreatedToday`），約定卡就不見了
+    /// （商店截圖 iPad 01 在 0 點後重拍時少了這張卡）。改成不早於今天 00:00。
+    static func seedDemoAgreements(
+        for child: UserProfile, now: Date, calendar: Calendar = .current, in context: ModelContext
+    ) {
+        let today = calendar.startOfDay(for: now)
+        let makeup = TaskInstance(
+            makeupFor: child, title: String(localized: "幫忙擦桌子"), pointValue: 2, date: today
+        )
+        context.insert(makeup)
+        let activePenalty = PenaltyRecord(
+            child: child, reason: String(localized: "沒收拾玩具"), stars: 2,
+            makeupInstanceId: makeup.id, makeupTitle: makeup.makeupTitle
+        )
+        let oneHourAgo = calendar.date(byAdding: .hour, value: -1, to: now) ?? now
+        activePenalty.createdAt = max(today, oneHourAgo)
+        context.insert(activePenalty)
+
+        let redeemedPenalty = PenaltyRecord(
+            child: child, reason: String(localized: "賴皮不睡覺"), stars: 1,
+            makeupInstanceId: UUID(), makeupTitle: String(localized: "自己收玩具")
+        )
+        redeemedPenalty.redeemedStars = 1
+        redeemedPenalty.statusEnum = .redeemed
+        redeemedPenalty.createdAt = calendar.date(byAdding: .day, value: -6, to: now) ?? now
+        context.insert(redeemedPenalty)
     }
 
     /// 絕對日期（當地時區 00:00）—— demo 旅行不相對今天，截圖與測試才穩定。
