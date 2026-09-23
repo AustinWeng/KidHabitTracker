@@ -842,6 +842,181 @@ final class CreatorPublishTests: XCTestCase {
                        "兩筆都還沒有結局，都留著（I5）")
     }
 
+    // MARK: - 實測前必修 C 第二輪：扣星與退回的淨額一定是 0（planner 那一側）
+
+    /// **必須修（驗收判定第 1 條）走完整個 planner**：扣星與退回都在舊世代。第 1 輪卡片上只有扣星；家長按［套用］
+    /// （本機決定集合，綁 epoch）；第 2 輪**同一次寫入**裡扣星與退回都進 A、值回到 10，扣星記成 applied、核准被消化，
+    /// 退回沒有上卡片。修正前第 2 輪只套用扣星（6），退回單獨上卡，家長照預設按［略過］就永遠少 4。
+    func testApprovedOldSpendCarriesItsRefundInTheSameWrite() async throws {
+        let redemption = UUID()
+        let oldSpend = award(StarEventSource.rewardSpend(redemptionId: redemption), child: childA, delta: -4, ep: "ep-0")
+        let oldRefund = award(StarEventSource.rewardRefund(redemptionId: redemption), child: childA, delta: 4, ep: "ep-0")
+        let gateway = await seeded(serverStars: [childA: 10])
+        for event in [oldSpend, oldRefund] { try outbox.appendPending(event, code: code, epoch: "ep-0") }
+        try outbox.commit(ids: [oldSpend.id, oldRefund.id], code: code)
+
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let first = try await publish(gateway, record: record,
+                                      content: content(localStars: [childA: 10], outbox: [oldSpend, oldRefund]))
+        XCTAssertEqual(first.plan.result.needsConfirmation.map(\.id), [oldSpend.id], "卡片上只有扣星")
+        XCTAssertEqual(first.values[childA]?.currentStars, 10)
+
+        XCTAssertTrue(store.recordDecision([oldSpend.id], decision: .applied, code: code, epoch: epoch))
+        let fresher = try await gateway.fetchFamilyRecord(name: familyName)
+        var round = content(localStars: [childA: 10], outbox: [oldSpend, oldRefund])
+        round.approvals = store.loadApprovals(code: code, epoch: epoch)
+        let second = try await publish(gateway, record: fresher, content: round)
+
+        XCTAssertEqual(second.values[childA]?.currentStars, 10, "兌換＋拒絕的淨額是 0（修正前是 6）")
+        XCTAssertTrue(second.extras.applied.contains(oldSpend.id))
+        XCTAssertTrue(second.extras.applied.contains(oldRefund.id), "退回和扣星同一次寫入進 A")
+        XCTAssertTrue(second.plan.result.needsConfirmation.isEmpty, "退回沒有單獨上卡")
+        XCTAssertEqual(second.extras.decided.decision(for: oldSpend.id), .applied)
+        XCTAssertEqual(second.plan.consumedApprovals, [oldSpend.id])
+
+        let world = try makeWorld()
+        CreatorPublishCommit.commit(second, children: world.profiles, context: world.context,
+                                    store: store, outbox: outbox, defaults: defaults)
+        XCTAssertTrue(outbox.allEvents(code: code).isEmpty, "兩筆都有了結局，從 outbox 移除")
+        XCTAssertTrue(store.loadApprovals(code: code, epoch: epoch).isEmpty)
+    }
+
+    /// **殘留二（planner 那一側）**：成員記錄帶來 §6.5 捨棄的扣星（`discarded`），建立者這台 outbox 有家長剛按的
+    /// 「拒絕」退回——扣星以略過結案、退回跟著略過，兩筆都在**同一次寫入**以 skipped 記進 extDecidedStarEvents
+    /// （成員看到就從記錄移除；之後同一筆退回再到也找得到結局）。值不變。
+    func testDiscardedSpendFromAMemberRecordIsRecordedAsSkippedWithItsRefund() async throws {
+        let redemption = UUID()
+        let discarded = DatedStarEvent(
+            event: StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: redemption), child: childA,
+                                     dCur: -4, dTot: 0, ep: "ep-0", by: member, at: at(-300), now: at(-300))
+                .markedDiscarded(),
+            serverSeenAt: at(-200))
+        let refund = award(StarEventSource.rewardRefund(redemptionId: redemption), child: childA, delta: 4)
+        try outbox.appendPending(refund, code: code, epoch: epoch)
+        try outbox.commit(ids: [refund.id], code: code)
+        let gateway = await seeded(serverStars: [childA: 10])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+
+        let outcome = try await publish(gateway, record: record,
+                                        content: content(localStars: [childA: 14], outbox: [refund],
+                                                         memberEvents: [discarded]))
+
+        XCTAssertEqual(outcome.values[childA]?.currentStars, 10, "修正前：扣星被丟掉，退回照常退 → 14")
+        XCTAssertEqual(outcome.plan.result.skippedDiscardedByMember.map(\.id), [discarded.event.id])
+        XCTAssertEqual(outcome.plan.result.skippedWithPairedDebit.map(\.id), [refund.id])
+        XCTAssertEqual(outcome.extras.decided.decision(for: discarded.event.id), .skipped)
+        XCTAssertEqual(outcome.extras.decided.decision(for: refund.id), .skipped)
+        XCTAssertTrue(outcome.plan.result.needsConfirmation.isEmpty, "捨棄的扣星不上卡")
+        let saved = FamilyRecordExtras.decode(from: try await gateway.fetchFamilyRecord(name: familyName)).extras
+        XCTAssertEqual(saved.decided.decision(for: discarded.event.id), .skipped, "真的寫上伺服器")
+    }
+
+    /// **殘留一（planner 那一側）**：退回早就在 A，扣星（舊世代）這一輪才到，而家長剛好在卡片上對它按了［略過］
+    /// ——扣星照樣跟著退回套用（淨額 0），而且**不**另記一筆略過（A 裡有它就是套用過了），核准被消化、卡片收掉。
+    func testSkipPressedOnASpendWhoseRefundIsAlreadyAppliedDoesNotStick() async throws {
+        let redemption = UUID()
+        let refundId = StarEventLedger.eventId(src: StarEventSource.rewardRefund(redemptionId: redemption))
+        let lateSpend = award(StarEventSource.rewardSpend(redemptionId: redemption), child: childA, delta: -4, ep: "ep-0")
+        var applied = AppliedStarEventSet()
+        applied.insert(refundId, firstSeenDay: ExtDay.day(for: at(-3_600)))
+        let gateway = await seeded(serverStars: [childA: 14], applied: applied)
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        XCTAssertTrue(store.recordDecision([lateSpend.id], decision: .skipped, code: code, epoch: epoch))
+
+        var round = content(localStars: [childA: 14], outbox: [lateSpend])
+        round.approvals = store.loadApprovals(code: code, epoch: epoch)
+        let outcome = try await publish(gateway, record: record, content: round)
+
+        XCTAssertEqual(outcome.values[childA]?.currentStars, 10, "修正前：扣星上卡被略過 → 淨多 4")
+        XCTAssertTrue(outcome.extras.applied.contains(lateSpend.id))
+        XCTAssertNil(outcome.extras.decided.decision(for: lateSpend.id), "不記一筆和事實對不上的略過")
+        XCTAssertEqual(outcome.plan.consumedApprovals, [lateSpend.id])
+        XCTAssertTrue(outcome.plan.result.needsConfirmation.isEmpty)
+    }
+
+    /// 第三輪（性質測試種子 1464、1559 抓到的）：退回早就在 A，扣星（舊世代）還在卡上時家長按了［略過］，但發布
+    /// 這一輪小孩正在刪除中（park，不在快照裡）→ 扣星先保留、**不**記略過；家長［保留］、小孩回到快照的下一輪，
+    /// 扣星照樣跟著退回套用（淨額 0）。修正前這一輪就把略過記進已決定清單，扣星從此被擋住——淨多 4。
+    func testSkipPressedOnASpendHeldForAParkedChildDoesNotStickAndItFollowsItsRefundLater() async throws {
+        let redemption = UUID()
+        let refundId = StarEventLedger.eventId(src: StarEventSource.rewardRefund(redemptionId: redemption))
+        let lateSpend = award(StarEventSource.rewardSpend(redemptionId: redemption), child: childA, delta: -4, ep: "ep-0")
+        var applied = AppliedStarEventSet()
+        applied.insert(refundId, firstSeenDay: ExtDay.day(for: at(-3_600)))
+        let gateway = await seeded(serverStars: [childA: 14, childB: 5], applied: applied)
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        XCTAssertTrue(store.recordDecision([lateSpend.id], decision: .skipped, code: code, epoch: epoch))
+
+        var parked = content(localStars: [childB: 5], outbox: [lateSpend])   // childA 等家長決定刪除
+        parked.parkedChildIds = [childA]
+        parked.approvals = store.loadApprovals(code: code, epoch: epoch)
+        let first = try await publish(gateway, record: record, content: parked)
+
+        XCTAssertEqual(first.plan.result.heldForMissingChild.map(\.id), [lateSpend.id])
+        XCTAssertNil(first.extras.decided.decision(for: lateSpend.id), "修正前：略過被記下，扣星永遠被擋住（淨多 4）")
+        XCTAssertFalse(first.extras.applied.contains(lateSpend.id))
+        XCTAssertEqual(first.plan.consumedApprovals, [lateSpend.id], "家長的決定照樣消化，卡片收掉")
+
+        // 家長［保留］：childA 回到快照，扣星跟著早就套用的退回。
+        let second = try await publish(gateway, record: try await gateway.fetchFamilyRecord(name: familyName),
+                                       content: content(localStars: [childA: 14, childB: 5], outbox: [lateSpend]))
+        XCTAssertTrue(second.extras.applied.contains(lateSpend.id))
+        XCTAssertEqual(second.values[childA]?.currentStars, 10, "兌換＋拒絕的淨額是 0")
+    }
+
+    /// 第三輪（性質測試排查種子 8095、8174、8831、11354 抓到的）：扣星已經被家長在一台核准、套用（已決定清單記著
+    /// applied），另一台還掛著舊卡片、家長在那一台按了［略過］——**不可以**把略過記進去（A 裡有它就是套用過了）。
+    /// 修正前 applied 被蓋成 skipped：之後才到的建立者舊世代退回找不到「扣星被核准過」，照 F25 上卡，預設略過就
+    /// 淨少 4。
+    func testSkipOnAStaleCardDoesNotOverwriteTheApprovalOfAnAlreadyAppliedSpend() async throws {
+        let redemption = UUID()
+        let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption))
+        var applied = AppliedStarEventSet()
+        applied.insert(spendId, firstSeenDay: ExtDay.day(for: at(-3_600)))
+        var approvedOnTheOtherDevice = FamilyRecordExtras()
+        approvedOnTheOtherDevice.decided.record(spendId, .applied, day: ExtDay.day(for: at(-3_600)))
+        let gateway = await seeded(serverStars: [childA: 6], applied: applied, extras: approvedOnTheOtherDevice)
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        XCTAssertTrue(store.recordDecision([spendId], decision: .skipped, code: code, epoch: epoch))
+
+        var staleCard = content(localStars: [childA: 6])
+        staleCard.approvals = store.loadApprovals(code: code, epoch: epoch)
+        let first = try await publish(gateway, record: record, content: staleCard)
+        XCTAssertEqual(first.extras.decided.decision(for: spendId), .applied, "修正前：家長的核准被蓋成略過")
+        XCTAssertEqual(first.plan.consumedApprovals, [spendId], "舊卡片上的決定照樣消化")
+
+        // 建立者另一台（換世代之後還沒同步過）記的退回之後才到：扣星被核准過 → 跟著套用，不上卡。
+        let lateRefund = award(StarEventSource.rewardRefund(redemptionId: redemption), child: childA, delta: 4, ep: "ep-0")
+        let second = try await publish(gateway, record: try await gateway.fetchFamilyRecord(name: familyName),
+                                       content: content(localStars: [childA: 6], outbox: [lateRefund]))
+        XCTAssertTrue(second.plan.result.needsConfirmation.isEmpty, "修正前：照 F25 上卡，預設略過淨少 4")
+        XCTAssertEqual(second.values[childA]?.currentStars, 10, "兌換＋拒絕的淨額是 0")
+    }
+
+    /// 同一個事件 id 有兩份（兩台都核准了同一天同一個指派）：舊世代那一份在卡上被家長按了［略過］，同一輪另一份
+    /// （目前世代）照常套用——略過不記（A 裡有它就是套用過了；已決定清單不可以和事實對不上）。
+    /// 第三輪：扣星跟著退回改由 `followingPair` 擋住之後，這是 `newlyApplied` 那個條件還單獨擋著的情況
+    /// （負向對照 f：拿掉它，這一支和性質測試的 (D) 會紅）。
+    func testSkipOnAnOldCopyDoesNotStickWhenAnotherCopyIsAppliedInTheSameRound() async throws {
+        let src = StarEventSource.taskAward(assignmentId: UUID(), day: "20260921")
+        let oldCopy = award(src, child: childA, delta: 3, ep: "ep-0")
+        let freshCopy = award(src, child: childA, delta: 3)
+        XCTAssertEqual(oldCopy.id, freshCopy.id, "同一個 src ⇒ 同一個 id")
+        let gateway = await seeded(serverStars: [childA: 5])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        XCTAssertTrue(store.recordDecision([oldCopy.id], decision: .skipped, code: code, epoch: epoch))
+
+        var round = content(localStars: [childA: 5], outbox: [oldCopy],
+                            memberEvents: [DatedStarEvent(event: freshCopy, serverSeenAt: at(-60))])
+        round.approvals = store.loadApprovals(code: code, epoch: epoch)
+        let outcome = try await publish(gateway, record: record, content: round)
+
+        XCTAssertTrue(outcome.extras.applied.contains(freshCopy.id))
+        XCTAssertEqual(outcome.values[childA]?.currentStars, 8)
+        XCTAssertNil(outcome.extras.decided.decision(for: oldCopy.id), "A 裡有它就是套用過了")
+        XCTAssertEqual(outcome.plan.consumedApprovals, [oldCopy.id])
+    }
+
     // MARK: - 步驟 2：版本探測（語意照 1.16 的版本閘門）
 
     /// 記錄由比這台新的 App 寫出（`version` 比 `FamilySnapshotData.currentVersion` 大）→ **整輪不發布**：

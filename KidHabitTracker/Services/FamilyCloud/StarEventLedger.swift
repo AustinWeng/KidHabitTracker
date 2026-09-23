@@ -43,6 +43,13 @@ struct StarEvent: Codable, Sendable, Equatable, Identifiable {
     var dTot: Int = 0
     // 全勤暫存器事件
     var amount: Int?
+    /// 實測前必修 C 第二輪（殘留二）：成員在 §6.5（或 §6／§6.4）檢視時**捨棄**的扣星事件
+    /// （`rdm:<id>:spend`、`pen:<id>:apply`）。成員不再把它丟掉，而是加上這個標記、留在成員記錄裡：
+    /// 建立者的 ledger 把它當成「家長決定略過」記進 extDecidedStarEvents（配對退款跟著略過，淨額 0），
+    /// 除非它的配對退款已經套用過（那就跟著套用，淨額同樣是 0）。見 `StarEventLedger.apply` 的第一趟。
+    /// 線上格式只在為真時寫 `"discarded": true`；舊版 1.17 讀不懂這個欄位，會把它當一般舊世代事件
+    /// （等家長確認、預設略過），方向一樣安全。
+    var discarded: Bool = false
 
     var kind: Kind { amount == nil ? .general : .bonusSet }
 
@@ -50,7 +57,7 @@ struct StarEvent: Codable, Sendable, Equatable, Identifiable {
     static let creatorAuthor = "creator"
 
     init(id: UUID, src: String, child: UUID, at: Date, ep: String, by: String,
-         dCur: Int = 0, dTot: Int = 0, amount: Int? = nil) {
+         dCur: Int = 0, dTot: Int = 0, amount: Int? = nil, discarded: Bool = false) {
         self.id = id
         self.src = src
         self.child = child
@@ -60,7 +67,20 @@ struct StarEvent: Codable, Sendable, Equatable, Identifiable {
         self.dCur = dCur
         self.dTot = dTot
         self.amount = amount
+        self.discarded = discarded
     }
+
+    /// 同一筆事件、加上捨棄標記（id、δ、ep 全部原樣）。
+    func markedDiscarded() -> StarEvent {
+        var copy = self
+        copy.discarded = true
+        return copy
+    }
+
+    /// 這筆事件是不是成員記的（`by` 不是 `creatorAuthor`）。成員的事件**只可能經過 ledger 進家庭資料**
+    /// ——成員寫不進 family-<code>（`_icloud`＝Create），開關關閉期間也不會照 1.16 上傳；建立者的事件
+    /// 則可能在開關關閉的那一輪照 1.16 上傳過（見 `StarEventLedger.apply` 第二趟的說明）。
+    var isMemberAuthored: Bool { by != StarEvent.creatorAuthor }
 
     // MARK: 工廠（記錄端）
 
@@ -87,7 +107,7 @@ struct StarEvent: Codable, Sendable, Equatable, Identifiable {
 
     // MARK: 線上格式（§4.1）
 
-    enum CodingKeys: String, CodingKey { case id, src, child, dCur, dTot, at, ep, by, amount }
+    enum CodingKeys: String, CodingKey { case id, src, child, dCur, dTot, at, ep, by, amount, discarded }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -100,9 +120,11 @@ struct StarEvent: Codable, Sendable, Equatable, Identifiable {
         amount = try c.decodeIfPresent(Int.self, forKey: .amount)
         dCur = try c.decodeIfPresent(Int.self, forKey: .dCur) ?? 0
         dTot = try c.decodeIfPresent(Int.self, forKey: .dTot) ?? 0
+        discarded = try c.decodeIfPresent(Bool.self, forKey: .discarded) ?? false
     }
 
     /// 一般事件只寫 `dCur`／`dTot`，bonusset 只寫 `amount`（§4.1 的兩個範例）。
+    /// `discarded` 只在為真時寫（§4.1 第三個範例；沒有這個標記的事件線上格式和以前逐字相同）。
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
@@ -117,6 +139,7 @@ struct StarEvent: Codable, Sendable, Equatable, Identifiable {
             try c.encode(dCur, forKey: .dCur)
             try c.encode(dTot, forKey: .dTot)
         }
+        if discarded { try c.encode(true, forKey: .discarded) }
     }
 
     // MARK: 整包編解碼（成員記錄的 starEventsJSON／outbox）
@@ -209,7 +232,8 @@ enum StarEventSource {
     ///
     /// 退回是「把那一筆扣掉的星星還回去」：扣星從來沒有進家庭資料（被家長略過、還在等確認）時，
     /// 退回照單全收就是淨多星（兌換被略過再拒絕、約定被略過再撤銷／補救）。配對規則在
-    /// `StarEventLedger.apply` 的第二趟。
+    /// `StarEventLedger.apply` 的兩趟（第一趟：扣星跟著退回之前的結局；第二趟：退回跟著扣星這一輪的結局），
+    /// 不變式是「兩筆的淨額一定是 0」（規格 §4.9）。
     ///
     /// **只做字串上的對應，id 段原樣保留、不正規化大小寫**：事件 id 由 src 逐位元組決定
     /// （§4.2），正規化會讓算出來的 id 和扣星那一筆對不上。id 段不是 UUID 的一律回 nil
@@ -224,6 +248,23 @@ enum StarEventSource {
             return "pen:\(parts[1]):apply"
         default:
             return nil
+        }
+    }
+
+    /// `pairedDebit(of:)` 的反方向（實測前必修 C 第二輪）：扣星事件 src 對應的退回類 src——
+    /// `rdm:<id>:spend` → `[rdm:<id>:refund]`；`pen:<id>:apply` → `[pen:<id>:revoke, pen:<id>:makeup]`。
+    /// 其他事件回空陣列。規則同 `pairedDebit(of:)`：id 段原樣保留、不是 UUID 一律回空（兩個方向逐字對稱，
+    /// `testPairedCreditsIsTheExactInverseOfPairedDebit` 釘住）。
+    static func pairedCredits(of src: String) -> [String] {
+        let parts = src.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, UUID(uuidString: String(parts[1])) != nil else { return [] }
+        switch (String(parts[0]), String(parts[2])) {
+        case ("rdm", "spend"):
+            return ["rdm:\(parts[1]):refund"]
+        case ("pen", "apply"):
+            return ["pen:\(parts[1]):revoke", "pen:\(parts[1]):makeup"]
+        default:
+            return []
         }
     }
 
@@ -475,15 +516,32 @@ struct StarApplyResult: Sendable, Equatable {
     /// 但 δ 可能不同。§4.2：以第一個被套用的 δ 為準，後面的直接丟掉。
     /// 少了這一道，同一輪同時讀到兩台的事件就會加兩次（F1）。
     var skippedDuplicateInBatch: [StarEvent] = []
-    /// 實測前必修 C：退回類事件（`StarEventSource.pairedDebit(of:)`），對應的扣星**已被家長略過**
-    /// （`extDecidedStarEvents` 是 skipped、而且不在 A）——扣星從來沒有進家庭資料，退回也不能進。
-    /// 結局＝和扣星一樣是略過：呼叫端（建立者 planner）要在同一次寫入裡把這些 id 以 skipped 寫進
-    /// `extDecidedStarEvents`，成員看到就從 outbox 移除（§4.4 I5 的「家長決定略過，有紀錄」）。
+    /// 實測前必修 C：退回類事件（`StarEventSource.pairedDebit(of:)`），對應的扣星**已被略過**
+    /// （`extDecidedStarEvents` 是 skipped、而且不在 A；或這一輪才跟著略過，見下面兩個桶子）——扣星從來
+    /// 沒有進家庭資料，退回也不能進。結局＝和扣星一樣是略過：呼叫端（建立者 planner）要在同一次寫入裡
+    /// 把這些 id 以 skipped 寫進 `extDecidedStarEvents`，成員看到就從 outbox 移除（§4.4 I5）。
     var skippedWithPairedDebit: [StarEvent] = []
     /// 實測前必修 C：對應的扣星**還在這一批裡、這一輪沒有被套用**（等家長確認、小孩刪除中、過期、
     /// A 滿了……）：退回跟著等——不套用、不進 A、不記決定，也不上舊世代卡（卡片只讓家長決定扣星那一筆），
     /// 扣星有了結局之後的那一輪再判斷。事件留在 outbox 與成員記錄裡（I5）。
     var waitingForPairedDebit: [StarEvent] = []
+    /// 實測前必修 C 第二輪：扣星事件，它的配對退回**已經被家長略過**（在舊世代卡上單獨按了［略過］，
+    /// 當時找不到扣星）——扣星跟著略過，淨額 0。同 `skippedWithPairedDebit`，呼叫端以 skipped 記進已決定清單。
+    var skippedWithPairedCredit: [StarEvent] = []
+    /// 實測前必修 C 第二輪（殘留二）：成員在 §6.5 檢視時捨棄的扣星（`StarEvent.discarded`）。結局＝略過
+    /// （呼叫端記進已決定清單），配對退回跟著略過。它的配對退回已經套用過時不會落在這裡——那一筆扣星照樣套用。
+    var skippedDiscardedByMember: [StarEvent] = []
+
+    /// 這一輪由配對規則衍生、要以 skipped 寫進 `extDecidedStarEvents` 的事件（三個桶子合起來）。
+    var pairSkipped: [StarEvent] { skippedWithPairedDebit + skippedWithPairedCredit + skippedDiscardedByMember }
+
+    /// 實測前必修 C 第三輪：這一輪**因為配對的另一筆已經有結局而不過世代檢查**的事件 id（`admit(_:followingPair: true)`：
+    /// 扣星跟著已套用的退回、退回跟著同一輪收下或核准的扣星、成員記的退回）——不論這一輪被收下（`newlyApplied`），
+    /// 還是因為小孩刪除中、過期、A 滿了而先落在別的桶子。它們的結局由配對的另一筆決定：呼叫端**不可以**把家長在
+    /// 舊世代卡上對它按的［略過］記進已決定清單（卡片是更早那一輪出的）——記了就永遠擋住它，兌換＋拒絕（或約定＋
+    /// 撤銷／補救）的淨額不再是 0，小孩復原後才看得到（性質測試種子 1464、1559）。
+    /// 不是桶子、只是標記：每一筆仍然落在上面某一個桶子裡。
+    var followingPair: Set<UUID> = []
 }
 
 // MARK: - StarEventLedger
@@ -577,15 +635,23 @@ enum StarEventLedger {
         // 1. 過濾（順序固定，讓結果可重現）
         var survivors: [DatedStarEvent] = []
         var acceptedIds: Set<UUID> = []
+        /// 這一輪由配對規則略過的 id（`pairSkipped` 三個桶子）：批內重複與第二趟的配對判斷都要看得到。
+        var pairSkippedIds: Set<UUID> = []
         var projectedAppliedCount = input.applied.count
         let bonusCutoff = bonusCutoffDayKey(now: input.now, calendar: input.calendar)
         let ordered = input.candidates.sorted(by: isOrderedBefore)
 
         /// A／批內重複／已決定三道之後的其餘六道（世代、年齡、小孩、全勤格式、全勤過期、A 上限）；
         /// 全部通過就收進 survivors。
-        func admit(_ dated: DatedStarEvent) {
+        ///
+        /// - Parameter followingPair: 實測前必修 C 第二輪——這一筆的結局已經由配對的另一筆決定
+        ///   （退回跟著已套用的扣星、扣星跟著已套用的退回），**不再單獨經過世代檢查**：它不會上舊世代卡，
+        ///   家長沒有機會單獨對它按［略過］而讓兌換＋拒絕（或約定＋撤銷／補救）的淨額不是 0。
+        ///   其餘五道（年齡、小孩、全勤格式、全勤過期、A 上限）照走——那幾道是全體事件共用的規則。
+        func admit(_ dated: DatedStarEvent, followingPair: Bool = false) {
             let event = dated.event
-            if event.ep != input.epoch, !input.approvedOldGenerationIds.contains(event.id) {
+            if followingPair { result.followingPair.insert(event.id) }
+            if !followingPair, event.ep != input.epoch, !input.approvedOldGenerationIds.contains(event.id) {
                 result.needsConfirmation.append(event); return
             }
             if !isWithinAcceptanceWindow(serverSeenAt: dated.serverSeenAt, now: input.now,
@@ -609,37 +675,83 @@ enum StarEventLedger {
             survivors.append(dated)
         }
 
-        // 第一趟：照舊。退回類事件（有配對扣星的，`StarEventSource.pairedDebit(of:)`）只先過
-        // A／批內重複／已決定三道——它自己的結局要看配對扣星在**這一批**的結局，而扣星可能排在它後面。
+        // 第一趟：退回類事件（有配對扣星的，`StarEventSource.pairedDebit(of:)`）只先過 A／批內重複／
+        // 已決定三道——它自己的結局要看配對扣星在**這一批**的結局，而扣星可能排在它後面。
+        //
+        // 扣星事件（有配對退回的，`StarEventSource.pairedCredits(of:)`）在這一趟就看配對退回**之前**的結局
+        // （實測前必修 C 第二輪；退回在這一批的結局反過來跟著扣星，所以只看 A 與已決定清單）：
+        //   退回已套用（在 A，或家長按過［套用］）→ 扣星跟著套用、不上舊世代卡（殘留一：退回比扣星先到，
+        //                                        例如家長在建立者手機拒絕兌換時成員的扣星還沒到）
+        //   退回已被略過                         → 扣星跟著略過
+        //   成員在 §6.5 捨棄了這筆扣星（`discarded`）→ 略過（殘留二），除非家長在舊世代卡上按過［套用］
+        //   其餘                                 → 照一般規則（舊世代的等家長確認）
         var credits: [(dated: DatedStarEvent, debitId: UUID)] = []
         for dated in ordered {
             let event = dated.event
             if input.applied.contains(event.id) { result.skippedAlreadyApplied.append(event); continue }
-            if acceptedIds.contains(event.id) { result.skippedDuplicateInBatch.append(event); continue }
+            if acceptedIds.contains(event.id) || pairSkippedIds.contains(event.id) {
+                result.skippedDuplicateInBatch.append(event); continue
+            }
             if input.decided.decision(for: event.id) != nil { result.skippedAlreadyDecided.append(event); continue }
             if let debitId = pairedDebitId(of: event) {
                 credits.append((dated: dated, debitId: debitId)); continue
+            }
+            if event.kind == .general, !StarEventSource.pairedCredits(of: event.src).isEmpty {
+                switch pairedCreditsStatus(ofDebit: event, input: input) {
+                case .applied:
+                    admit(dated, followingPair: true); continue
+                case .skipped:
+                    result.skippedWithPairedCredit.append(event)
+                    pairSkippedIds.insert(event.id); continue
+                case .undecided:
+                    if event.discarded, !input.approvedOldGenerationIds.contains(event.id) {
+                        result.skippedDiscardedByMember.append(event)
+                        pairSkippedIds.insert(event.id); continue
+                    }
+                }
             }
             admit(dated)
         }
 
         // 第二趟（實測前必修 C）：退回類事件跟著配對扣星走，和先後順序無關——
-        //   扣星略過了      → 退回也略過（呼叫端記進已決定清單）
-        //   扣星還在這一批等 → 退回跟著等（不套用、不上舊世代卡）
-        //   扣星扣過了／哪裡都找不到（開關關閉時代的舊兌換，扣星已照 1.16 直接進家庭資料）→ 照常
-        // 放在世代檢查之前：扣星被略過時，舊世代的退回也不該上卡片讓家長單獨套用（淨多星）。
+        //   扣星略過了（含這一輪才跟著略過的）→ 退回也略過（呼叫端記進已決定清單）
+        //   扣星還在這一批等                 → 退回跟著等（不套用、不上舊世代卡）
+        //   扣星扣過了                       → 退回照常；以下三種**不再單獨過世代檢查**（第二輪必須修）：
+        //       · 扣星是這一輪一起收下的（家長剛在卡片上按了［套用］，或扣星是目前世代）
+        //       · 家長對扣星按過［套用］（已決定清單記成 applied）
+        //       · 退回是成員記的
+        //     建立者自己記的舊世代退回、扣星又是更早就照一般規則扣過的，仍然上卡片讓家長決定：它可能是開關
+        //     關閉那一輪還沒發布、已經照 1.16 上傳過的（§7.3「開啟變成關閉」），自動套用就是重複加星。
+        //   哪裡都找不到（開關關閉時代的舊兌換：扣星已照 1.16 直接進家庭資料）→ 照常退；成員記的退回同樣
+        //     不過世代檢查（它不可能照 1.16 上傳過），建立者的舊世代退回照舊上卡片。
         let candidateIds = Set(ordered.map(\.event.id))
+        // 同一筆退回可能同時有成員與建立者各記一份（兩邊都按了拒絕：同一個 src ⇒ 同一個 id）。只要有一份是
+        // 成員記的，就照成員的規則——兩份各走各的規則會讓同一個 id 一份上卡片、一份被套用。
+        let memberCreditIds = Set(credits.filter { $0.dated.event.isMemberAuthored }.map(\.dated.event.id))
         for credit in credits {
             let event = credit.dated.event
-            if acceptedIds.contains(event.id) { result.skippedDuplicateInBatch.append(event); continue }
-            switch pairedDebitStatus(credit.debitId, input: input,
-                                     acceptedIds: acceptedIds, candidateIds: candidateIds) {
+            if acceptedIds.contains(event.id) || pairSkippedIds.contains(event.id) {
+                result.skippedDuplicateInBatch.append(event); continue
+            }
+            let memberAuthored = memberCreditIds.contains(event.id)
+            switch pairedDebitStatus(credit.debitId, input: input, acceptedIds: acceptedIds,
+                                     pairSkippedIds: pairSkippedIds, candidateIds: candidateIds) {
             case .skipped:
                 result.skippedWithPairedDebit.append(event)
+                pairSkippedIds.insert(event.id)
             case .pending:
                 result.waitingForPairedDebit.append(event)
-            case .applied, .notFound:
-                admit(credit.dated)
+            case .applied(let settledTogether):
+                admit(credit.dated, followingPair: settledTogether || memberAuthored)
+            case .notFound:
+                // 扣星還沒到，但同一筆約定的另一筆退回（撤銷與補救配同一筆扣星）已經被略過：扣星之後到時會跟著
+                // 略過（第一趟），這一筆也跟著略過——否則兩筆退回一略過、一套用，扣星怎麼判都不是淨額 0。
+                if pairedCreditsStatus(creditIds: siblingCreditIds(of: event), input: input) == .skipped {
+                    result.skippedWithPairedDebit.append(event)
+                    pairSkippedIds.insert(event.id)
+                } else {
+                    admit(credit.dated, followingPair: memberAuthored)
+                }
             }
         }
         // 第二趟收進來的退回排回決定性的順序（`appliedOrder`、log 與沒有配對規則時一致）。
@@ -722,23 +834,68 @@ enum StarEventLedger {
         return eventId(src: debit)
     }
 
-    private enum PairedDebitStatus { case applied, skipped, pending, notFound }
+    /// 扣星事件的配對退回 id（`StarEventSource.pairedCredits(of:)` 的 UUIDv5）。不是扣星回空陣列。
+    static func pairedCreditIds(of event: StarEvent) -> [UUID] {
+        guard event.kind == .general else { return [] }
+        return StarEventSource.pairedCredits(of: event.src).map { eventId(src: $0) }
+    }
+
+    private enum PairedDebitStatus: Equatable {
+        /// 扣星扣過了。`settledTogether`：扣星是**這一輪一起收下的**，或家長對它按過［套用］
+        /// （已決定清單是 applied）——退回跟著它，不再單獨過世代檢查（實測前必修 C 第二輪）。
+        case applied(settledTogether: Bool)
+        case skipped
+        case pending
+        case notFound
+    }
 
     /// 配對扣星這一輪的結局。**先看 A**：扣星進過 A 就是扣過了，就算已決定清單另外記了略過也一樣
     /// （家長對已套用的舊世代事件按［略過］不會把星星退回去，退回照常才對得上帳）。
     private static func pairedDebitStatus(_ debitId: UUID, input: StarApplyInput,
-                                          acceptedIds: Set<UUID>, candidateIds: Set<UUID>) -> PairedDebitStatus {
-        if input.applied.contains(debitId) || acceptedIds.contains(debitId) { return .applied }
-        switch input.decided.decision(for: debitId) {
-        case .applied?: return .applied
+                                          acceptedIds: Set<UUID>, pairSkippedIds: Set<UUID>,
+                                          candidateIds: Set<UUID>) -> PairedDebitStatus {
+        if acceptedIds.contains(debitId) { return .applied(settledTogether: true) }
+        let decision = input.decided.decision(for: debitId)
+        if input.applied.contains(debitId) { return .applied(settledTogether: decision == .applied) }
+        switch decision {
+        case .applied?: return .applied(settledTogether: true)
         case .skipped?: return .skipped
         case nil: break
         }
+        // 扣星這一輪才跟著配對規則略過（退回先被略過、成員在 §6.5 捨棄）。
+        if pairSkippedIds.contains(debitId) { return .skipped }
         // 扣星在這一批、這一輪卻沒有被套用（等家長確認、小孩刪除中、過期、A 滿了……）。
         if candidateIds.contains(debitId) { return .pending }
         // 哪裡都找不到：開關關閉時代的舊兌換／約定（沒有扣星事件，扣星已照 1.16 進了家庭資料），
-        // 或扣星在 A 裡已經超過保留期被修剪（很久以前扣過的）。兩種都是「扣過了」。
+        // 或扣星在 A 裡已經超過保留期被修剪（很久以前扣過的），或扣星還在別台裝置的 outbox（之後到的時候
+        // 由第一趟的「退回已套用 → 扣星跟著套用」接住，淨額一樣是 0）。
         return .notFound
+    }
+
+    private enum PairedCreditsStatus: Equatable { case applied, skipped, undecided }
+
+    /// 扣星事件的配對退回**在這一輪之前**的結局（第一趟用；退回在這一批的結局反過來跟著扣星）。
+    private static func pairedCreditsStatus(ofDebit debit: StarEvent, input: StarApplyInput) -> PairedCreditsStatus {
+        pairedCreditsStatus(creditIds: pairedCreditIds(of: debit), input: input)
+    }
+
+    /// 任何一筆退回已套用（在 A，或已決定清單是 applied）→ `.applied`，優先於略過；
+    /// 否則任何一筆退回已被略過（已決定清單是 skipped、不在 A）→ `.skipped`。
+    private static func pairedCreditsStatus(creditIds: [UUID], input: StarApplyInput) -> PairedCreditsStatus {
+        guard !creditIds.isEmpty else { return .undecided }
+        if creditIds.contains(where: { input.applied.contains($0) || input.decided.decision(for: $0) == .applied }) {
+            return .applied
+        }
+        if creditIds.contains(where: { input.decided.decision(for: $0) == .skipped }) {
+            return .skipped
+        }
+        return .undecided
+    }
+
+    /// 同一筆扣星的全部退回 id（含這一筆自己；由退回自己的 src 反推，不必拿到扣星事件本身）。
+    private static func siblingCreditIds(of credit: StarEvent) -> [UUID] {
+        guard let debitSrc = StarEventSource.pairedDebit(of: credit.src) else { return [] }
+        return StarEventSource.pairedCredits(of: debitSrc).map { eventId(src: $0) }
     }
 
     // MARK: - 內部

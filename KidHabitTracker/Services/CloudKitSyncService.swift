@@ -163,9 +163,21 @@ final class CloudKitSyncService {
     /// （閘門函式不多任何 await）。只有存過覆寫值的裝置才會去讀（`startDebugOverrideResolution`）；
     /// 其他裝置這裡永遠是初始值。同步實驗室的診斷列也讀它。
     private(set) var debugOverrideContext = DebugOverrideContext()
-    /// 實測前必修 A：最後一輪讀到的 family-<code> 開關狀態（同步實驗室的診斷列）。
-    /// 記錄上沒有 extSyncState 也沒有 extEpoch（開關從沒開過的家庭）時永遠是 nil、一次都不寫。
-    private(set) var lastReadFamilySwitch: FamilyRecordSwitchSnapshot?
+    /// 實測前必修第二輪（建議三）：**這次開 App** 最後一次讀到的 family-<code>（同步實驗室的「ext 那一行」）。
+    /// nil＝這次開 App 還沒讀到；其餘分清「雲端沒有記錄」「記錄上沒有擴充欄位」「讀到的開關與 epoch」，
+    /// 都帶讀到的時間。覆寫還沒就緒而整輪不做的那一輪也會更新（記錄已經讀回來了）。
+    /// 只在記憶體、只有同步實驗室讀它；不影響同步行為（呼叫序列、寫出的欄位）。
+    private(set) var lastFamilySwitchReading: FamilySwitchReading?
+    /// 實測前必修 A 的舊介面：讀到的開關與 epoch（記錄上沒有擴充欄位、或還沒讀到時是 nil）。
+    var lastReadFamilySwitch: FamilyRecordSwitchSnapshot? { lastFamilySwitchReading?.snapshot }
+    /// 實測前必修第二輪（建議二）：這台存了同步實驗室的開關覆寫，這一輪卻讀不到 App 的安裝環境或這台的
+    /// Apple ID——閘門判斷不了開關，**整輪沒有同步**。設定頁的同步卡顯示原因與［清除開關覆寫］。
+    /// 只有存過覆寫值的裝置才可能是非 nil（App Store 使用者永遠是 nil、一次都不寫）。
+    private(set) var debugOverrideStall: DebugOverrideStall?
+    /// 實測前必修第二輪（建議一）：這一輪有人要把開關由關轉開（覆寫＝開，或新鮮可信的 AppConfig＝1），
+    /// 但家庭記錄在關閉之後還沒換過世代，所以維持關閉（`AppConfigSwitch.reopenNeedsNewGeneration`）。
+    /// 同步實驗室顯示「重新開啟之前要先把 generation 加 1」。開關從沒開過的家庭永遠是 false。
+    private(set) var switchReopenBlocked = false
 
     // MARK: - Private
 
@@ -579,7 +591,16 @@ final class CloudKitSyncService {
             // （暫時狀態，同 `.waitingForIdentity`）。照「沒有覆寫」走的話，Austin 試跑中的家庭會被這一輪
             // 照 AppConfig＝0 寫成 off、記錄器被停（這一輪加的星沒有事件）；只停手不上傳也不行——
             // 記錄器開著時本機星星含還沒發布的事件，照 1.16 上傳後下一輪建立者路線會再套一次（F1）。
-            if gate.overrideNotReady { return false }
+            // 實測前必修第二輪（建議二）：整輪不做的原因記下來，設定頁同步卡才講得出「這台為什麼停了」
+            // （AppTransaction 一直失敗時這台會完全停止家庭同步；那時同步實驗室也打不開，同步卡提供
+            // ［清除開關覆寫］當出口）。閘門判斷得了的那一輪就收掉。兩個寫入都只在值真的變了時發生，
+            // 沒存過覆寫值的裝置（App Store 使用者一定是）永遠是 nil、一次都不寫。
+            if gate.overrideNotReady {
+                let stall = debugOverrideContext.stall()
+                if debugOverrideStall != stall { debugOverrideStall = stall }
+                return false
+            }
+            if debugOverrideStall != nil { debugOverrideStall = nil }
             if gate.effectiveOn {
                 gate = await resolveMemberRoute(gate, serverRecord: serverRecord, code: code)
             } else if gate.creatorStateWrite != nil {
@@ -770,34 +791,50 @@ final class CloudKitSyncService {
     /// 讀不到環境或身分（`.notReady`）時回 `overrideNotReady`，`performSync` 整輪不做。
     private func noteFamilySyncGate(serverRecord: FamilyRecordDTO?, code: String) -> FamilySyncGateState {
         let override = debugOverrideReading()
+        let decoded = serverRecord.map { FamilyRecordExtras.decode(from: $0) }
+        // 同步實驗室的「ext 那一行」（實測前必修第二輪建議三）：這次開 App 最後讀到的記錄與時間。
+        // 覆寫還沒就緒、整輪不做的那一輪也更新——記錄已經讀回來了，這一行正是那時候要看的。
+        // 只在記憶體；不影響這一輪的任何判斷與寫入。
+        lastFamilySwitchReading = FamilySwitchReading(extras: decoded?.extras, readAt: Date())
         guard override != .notReady else { return FamilySyncGateState(overrideNotReady: true) }
-        guard let serverRecord else { return FamilySyncGateState() }
-        let (extras, decodeIssues) = FamilyRecordExtras.decode(from: serverRecord)
-        // 同步實驗室的診斷列（值真的變了才寫；開關從沒開過的家庭永遠是 nil、一次都不寫）。
-        let switchSnapshot = FamilyRecordSwitchSnapshot(extras: extras)
-        if lastReadFamilySwitch != switchSnapshot { lastReadFamilySwitch = switchSnapshot }
+        guard let decoded else { return FamilySyncGateState() }
+        let (extras, decodeIssues) = decoded
         let cache = AppConfigCache.load()
+        // 實測前必修第二輪（建議一）：覆寫＝開、記錄上是關、而且關閉之後還沒換過世代 → 這一台也當成關閉。
+        // 否則覆寫會讓這台照樣走建立者路線，用沒換過的 epoch 把 outbox 裡的舊事件再套一次。
+        let overrideBlocked = AppConfigSwitch.overrideReopenBlocked(
+            debugOverride: override.overrideValue,
+            current: extras.syncState,
+            currentEpoch: extras.epoch,
+            verifiedConfig: cache?.verifiedConfig,
+            lastKnownGeneration: cache?.lastKnownGeneration
+        )
         let effectiveOn = AppConfigSwitch.effectiveOn(
             extSyncState: extras.syncState,
             verifiedConfig: cache?.verifiedConfig,
             isFresh: cache?.isFresh() ?? false,
             lastKnownMinBuild: cache?.lastKnownMinBuild,
             thisBuild: AppConfigSwitch.currentBuild,
-            debugOverride: override.overrideValue
+            debugOverride: overrideBlocked ? false : override.overrideValue
         )
         // 1.17 第 6a 個 PR（設計 §7.1 B）：建立者這一輪要不要把 AppConfig 寫進 extSyncState。
         // 純函式、同一份快取、不多一段重入窗口。「記錄上沒有 extSyncState 而 AppConfig 是關閉」→ nil，
         // 所以開關從沒開過的家庭在這裡拿到的仍然是 route＝.legacy、什麼都不寫。
         // 實測前必修 A：有覆寫時開關與 generation 由覆寫決定（覆寫＝關、記錄上沒有 extSyncState → 仍是 nil）；
         // generation 一律不小於記錄上的。
-        let creatorStateWrite = AppConfigSwitch.creatorStateWrite(
+        // 實測前必修第二輪（建議一）：由關轉開時，關閉之後沒換過世代就不寫（`reopenBlocked`，開關維持關閉）。
+        let stateDecision = AppConfigSwitch.creatorStateDecision(
             verifiedConfig: cache?.verifiedConfig,
             isFresh: cache?.isFresh() ?? false,
             current: extras.syncState,
             thisBuild: AppConfigSwitch.currentBuild,
             debugOverride: override.overrideValue,
-            lastKnownGeneration: cache?.lastKnownGeneration
+            lastKnownGeneration: cache?.lastKnownGeneration,
+            currentEpoch: extras.epoch
         )
+        let reopenBlocked = stateDecision.reopenBlocked || overrideBlocked
+        if switchReopenBlocked != reopenBlocked { switchReopenBlocked = reopenBlocked }
+        let creatorStateWrite = stateDecision.write
         var state = FamilySyncGateState(route: .legacy, extras: extras, effectiveOn: effectiveOn, me: nil,
                                         creatorStateWrite: creatorStateWrite)
         guard effectiveOn || creatorStateWrite != nil || !decodeIssues.isEmpty else { return state }
@@ -1655,8 +1692,8 @@ final class CloudKitSyncService {
             "skipped=\(fetch?.skipped.count ?? 0)",
             "applied=\(result.appliedOrder.count)",
             "confirm=\(result.needsConfirmation.count)",
-            // 實測前必修 C：退回類事件跟著配對扣星——略過幾筆／等幾筆（等扣星的決定）。
-            "paired=\(result.skippedWithPairedDebit.count)/\(result.waitingForPairedDebit.count)",
+            // 實測前必修 C：配對規則——跟著略過幾筆（含第二輪的扣星跟著退回、§6.5 捨棄的扣星）／退回等扣星幾筆。
+            "paired=\(result.pairSkipped.count)/\(result.waitingForPairedDebit.count)",
             "held=\(result.heldForMissingChild.count)",
             "unexplained=\(report.unexplained.count)",
             "deletions=\(deletions.detected)",
@@ -2474,7 +2511,9 @@ final class CloudKitSyncService {
         creatorClampAlerts = []
         creatorRebuiltNoticeEpoch = nil
         creatorEpoch = nil
-        if lastReadFamilySwitch != nil { lastReadFamilySwitch = nil }
+        if lastFamilySwitchReading != nil { lastFamilySwitchReading = nil }
+        if debugOverrideStall != nil { debugOverrideStall = nil }
+        if switchReopenBlocked { switchReopenBlocked = false }
         if hadPreviousFamily {
             pendingRosterDecisions = []
             pendingDiscoveryTrigger = nil
@@ -2524,6 +2563,17 @@ final class CloudKitSyncService {
     /// §7.3 隱藏選單的［立刻重讀開關］：不看新鮮度的 force 重讀。
     func refreshAppConfigNow() async {
         await appConfigReader.refresh()
+    }
+
+    /// 實測前必修第二輪（建議二）：設定頁同步卡的［清除開關覆寫］（家長 PIN 之後才呼叫）。
+    ///
+    /// 讀不到環境或身分時，同步實驗室的入口（`syncLabAvailable`）也過不了，同步卡是唯一的出口。
+    /// 效果＝同步實驗室選回「跟隨遠端開關」：移除這台存的覆寫值，下一輪照 AppConfig 與家庭記錄上的開關走
+    /// （AppConfig 新鮮可信而且是 0 → kill switch，建立者把記錄寫成關；快取過期 → 照家庭記錄上的開關）。
+    /// 不碰雲端、不動任何資料；呼叫端接著自己 `sync(...)`。
+    func clearDebugOverride() {
+        DebugSwitchOverride.setStored(nil)
+        if debugOverrideStall != nil { debugOverrideStall = nil }
     }
 
     /// 單筆操作的錯誤有時包在 partialFailure 裡。

@@ -323,6 +323,31 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
         XCTAssertTrue(header.contains(".accessibilityHidden(true)"), "標頭不先念 SF Symbol 名稱")
     }
 
+    // MARK: - 實測前必修第二輪（建議二、三）：覆寫卡住的提示、ext 那一行
+
+    /// 同步卡：存了覆寫、閘門判斷不了開關時顯示原因與［清除開關覆寫］（家長 PIN 之後才清）；
+    /// 同步實驗室：舊的 `record:` 那一行換成 ext 那一行（含讀取時間），重開被擋下時有說明。
+    /// 新服務（一輪都沒跑）三個狀態都是初始值——開關從沒開過、也沒存覆寫的裝置，同步卡一格都不多。
+    func testOverrideStallAndExtLineAreWired() throws {
+        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        let card = try body(of: "private var syncStatusCard: some View {", in: settings, until: "\n    }\n")
+        XCTAssertTrue(card.contains("if let stall = syncService.debugOverrideStall {"))
+        XCTAssertTrue(card.contains("showClearOverridePIN = true"))
+        XCTAssertTrue(settings.contains("syncService.clearDebugOverride()"))
+        XCTAssertTrue(settings.contains("subtitle: String(localized: \"清除開關覆寫需要家長同意，請輸入家長 PIN。\")"))
+        let lab = try source("KidHabitTracker/Views/Parent/SyncLabView.swift")
+        XCTAssertTrue(lab.contains("diagnosticRow(Self.extLine(syncService.lastFamilySwitchReading))"))
+        XCTAssertTrue(lab.contains("if syncService.switchReopenBlocked {"))
+        XCTAssertFalse(lab.contains("diagnosticRow(\"record: "), "舊格式 `record:` 已換成 ext 那一行")
+        let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
+        XCTAssertTrue(sync.contains("let stall = debugOverrideContext.stall()"))
+
+        let fresh = CloudKitSyncService(gateway: FakeFamilyCloudGateway())
+        XCTAssertNil(fresh.debugOverrideStall)
+        XCTAssertFalse(fresh.switchReopenBlocked)
+        XCTAssertNil(fresh.lastFamilySwitchReading)
+    }
+
     // MARK: - 新文案三語
 
     func testNewStringsAreLocalizedInEnglishAndJapanese() throws {
@@ -360,6 +385,16 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
             "例如：爸爸的 iPad",
             "在建立家庭的 Apple ID 上的每台裝置，到「設定 → 家長帳號共享 → 這台裝置的名稱」取個名字，之後的刪除紀錄就會寫明完整資料存在哪一台。",
             "刪除紀錄會包含你替存有完整資料的那台裝置取的名字（「這台裝置的名稱」，沒取就不寫），方便你找到那台裝置；不會寫入裝置本身的名稱或 Apple ID 名稱。",
+            // 實測前必修第二輪：覆寫卡住的提示（同步卡）、重開被擋下與 ext 那一行（同步實驗室）。
+            "清除開關覆寫",
+            "清除開關覆寫需要家長同意，請輸入家長 PIN。",
+            "這台設定了同步實驗室的開關覆寫，但讀不到 App 的安裝資訊（TestFlight 或 Xcode），無法判斷開關，這台的家庭同步已暫停。請確認網路正常後重新開啟 App；一直這樣的話，按「清除開關覆寫」恢復一般同步。",
+            "這台設定了同步實驗室的開關覆寫，但讀不到這台的 Apple ID，無法判斷開關，這台的家庭同步已暫停。請確認已登入 iCloud、網路正常後重新開啟 App；一直這樣的話，按「清除開關覆寫」恢復一般同步。",
+            "家庭記錄在開關關閉之後還沒換過世代，開關不會重新打開。要重新打開，先在 CloudKit Console 把 appconfig-v1 的 generation 加 1，再按「立刻重讀開關」。",
+            "ext：這次開 App 還沒讀到家庭記錄",
+            "ext：雲端沒有這個家庭的記錄",
+            "ext：記錄上沒有擴充欄位（開關從沒開過）",
+            "讀取時間：%@",
         ]
         for lproj in ["en", "ja"] {
             let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)

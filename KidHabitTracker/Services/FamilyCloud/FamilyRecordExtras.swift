@@ -252,11 +252,30 @@ struct ExtSyncState: Codable, Sendable, Equatable {
     var on: Bool
     var generation: Int64
     var decidedAt: Date
+    /// 實測前必修第二輪（建議一）：開關**由開轉關那一刻**記錄上的 extEpoch。只在 `on == false` 時有值；
+    /// 關閉期間只改 generation 的寫入原樣沿用（那一次寫入本身會換世代，但「關閉那一刻的世代」沒變）。
+    ///
+    /// 用途：由關轉開時要確認「關閉之後換過世代」（`AppConfigSwitch.reopenNeedsNewGeneration`）。關閉那一輪
+    /// 建立者照 1.16 上傳的星星已經含 outbox 裡還沒發布的事件；沒換世代就重新打開，那些事件還是目前世代，
+    /// 會被再套用一次（重複加星）。
+    ///
+    /// optional、沒有值就不寫出：舊版 1.17 解碼時忽略不認得的 key（synthesized Codable），1.16 根本不讀
+    /// 這個欄位。舊資料沒有這個值＝不知道關閉時的世代，重開時保守地要求 generation 加 1。
+    var offEpoch: String?
 
-    init(on: Bool, generation: Int64, decidedAt: Date) {
+    init(on: Bool, generation: Int64, decidedAt: Date, offEpoch: String? = nil) {
         self.on = on
         self.generation = generation
         self.decidedAt = decidedAt
+        self.offEpoch = offEpoch
+    }
+
+    /// 真的要寫進**這一筆**記錄時的值：`offEpoch` 以這一筆記錄上的開關與 epoch 重算
+    /// （`AppConfigSwitch.offEpochToWrite`）。衝突重試換成較新的記錄時，關閉那一刻的 epoch 要跟著換。
+    func resolvingOffEpoch(against recorded: ExtSyncState?, recordEpoch: String?) -> ExtSyncState {
+        var copy = self
+        copy.offEpoch = AppConfigSwitch.offEpochToWrite(current: recorded, desiredOn: on, currentEpoch: recordEpoch)
+        return copy
     }
 }
 
@@ -266,19 +285,56 @@ struct FamilyRecordSwitchSnapshot: Sendable, Equatable {
     var on: Bool?
     var generation: Int64?
     var epoch: String?
+    /// 實測前必修第二輪：開關關閉那一刻的 epoch（`ExtSyncState.offEpoch`），只在關閉時有值。
+    var offEpoch: String?
 
-    /// 記錄上**開關與 epoch 都沒有**（開關從沒開過的家庭）→ nil：呼叫端什麼都不寫。
+    /// 記錄上**開關與 epoch 都沒有**（開關從沒開過的家庭）→ nil（`FamilySwitchReading.noExtFields`）。
     init?(extras: FamilyRecordExtras) {
         let epoch = extras.epoch.flatMap { $0.isEmpty ? nil : $0 }
         guard extras.syncState != nil || epoch != nil else { return nil }
         self.on = extras.syncState?.on
         self.generation = extras.syncState?.generation
         self.epoch = epoch
+        self.offEpoch = extras.syncState?.offEpoch.flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// `on=… gen=… epoch=…`（實測腳本的「ext 那一行」只看這三個值）；關閉中再多帶 `offEpoch=…`。
     var summary: String {
-        "on=\(on.map { $0 ? "true" : "false" } ?? "-") gen=\(generation.map(String.init) ?? "-") "
+        var text = "on=\(on.map { $0 ? "true" : "false" } ?? "-") gen=\(generation.map(String.init) ?? "-") "
             + "epoch=\(epoch.map { String($0.prefix(8)) } ?? "-")"
+        if let offEpoch { text += " offEpoch=\(offEpoch.prefix(8))" }
+        return text
+    }
+}
+
+/// 同步實驗室「ext 那一行」的來源（實測前必修第二輪建議三）：**這次開 App** 最後一次讀到的 family-<code>。
+/// 呼叫端用 `nil` 表示「這次開 App 還沒讀到」，三個 case 分清楚讀到了什麼，並帶讀到的時間。
+enum FamilySwitchReading: Sendable, Equatable {
+    /// 雲端沒有這個家庭的記錄（新代碼第一次上傳之前，或記錄被刪掉了）。
+    case recordMissing(readAt: Date)
+    /// 讀到了記錄，但上面沒有 extSyncState 也沒有 extEpoch（開關從沒開過的家庭）。
+    case noExtFields(readAt: Date)
+    /// 讀到了開關與（或）epoch。
+    case ext(FamilyRecordSwitchSnapshot, readAt: Date)
+
+    init(extras: FamilyRecordExtras?, readAt: Date) {
+        guard let extras else { self = .recordMissing(readAt: readAt); return }
+        if let snapshot = FamilyRecordSwitchSnapshot(extras: extras) {
+            self = .ext(snapshot, readAt: readAt)
+        } else {
+            self = .noExtFields(readAt: readAt)
+        }
+    }
+
+    var readAt: Date {
+        switch self {
+        case .recordMissing(let at), .noExtFields(let at), .ext(_, let at): return at
+        }
+    }
+
+    var snapshot: FamilyRecordSwitchSnapshot? {
+        if case .ext(let snapshot, _) = self { return snapshot }
+        return nil
     }
 }
 

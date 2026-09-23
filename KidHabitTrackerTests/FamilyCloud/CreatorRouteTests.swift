@@ -1148,7 +1148,8 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertFalse(perform.contains("refreshIfStale"))
         let gate = try section(from: "private func noteFamilySyncGate(", in: sync)
         XCTAssertFalse(gate.contains("await"))
-        XCTAssertTrue(gate.contains("AppConfigSwitch.creatorStateWrite("))
+        // 實測前必修第二輪（建議一）：改走 `creatorStateDecision`（同一套規則，多回報「重開被擋下」）。
+        XCTAssertTrue(gate.contains("AppConfigSwitch.creatorStateDecision("))
         // App 的兩個讀取時機（§7.3 表格第 1 列）。
         let app = try source("KidHabitTracker/App/KidHabitTrackerApp.swift")
         XCTAssertEqual(app.components(separatedBy: "CloudKitSyncService.shared.refreshAppConfigIfStale()").count - 1, 2,
@@ -1469,7 +1470,9 @@ final class CreatorRouteTests: XCTestCase {
             XCTAssertEqual(after[key], seeded[key], "\(key) 原封不動")
         }
 
-        // 下一輪：A 選「強制開啟」→ 建立者路線讀到剛才那一筆。
+        // 下一輪：Austin 先在 Console 把 generation 加 1（實測腳本 10-5；實測前必修第二輪建議一——
+        // 關閉之後沒換過世代就不能重開），A 選「強制開啟」→ 建立者路線讀到剛才那一筆。
+        saveTrustedConfig(on: false, generation: 2)
         DebugSwitchOverride.setStored(true)
         let reopened = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
 
@@ -1553,6 +1556,194 @@ final class CreatorRouteTests: XCTestCase {
         let write = try XCTUnwrap(writes.last)
         XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"])
         XCTAssertTrue(StarEventRecorder.shared.isRecording, "暫時狀態不停記錄器（既有行為）")
+    }
+
+    // MARK: - 14. 實測前必修第二輪：覆寫重開、覆寫卡住的提示、同步實驗室的 ext 那一行
+
+    /// **建議一**：覆寫從「強制關閉」改回「強制開啟」、中間沒把 generation 加 1。
+    /// 前置：開關開著（記錄 on／1、epoch ep-1），建立者在這台加了 3 顆星（事件在 outbox、還沒發布，本機已經是 3）。
+    /// 1. 強制關閉 → 這一輪把開關寫成關（`offEpoch`＝ep-1），照 1.16 把本機（含那 3 顆）上傳：canonical 3。
+    /// 2. 強制開啟、AppConfig 的 generation 仍是 1 → **不重開**（記錄仍是關、不走建立者路線、同步實驗室顯示
+    ///    要先加 generation），canonical 仍是 3。修正前：用沒換過的 epoch 重開，outbox 那一筆再套一次 → 6。
+    /// 3. Austin 把 generation 加 1 → 重開並換世代，那一筆變成舊世代、等家長確認，canonical 仍是 3。
+    ///
+    /// 負向對照：`AppConfigSwitch.reopenNeedsNewGeneration` 一律回 false → 第 2 步重開、canonical 變 6，這一支必紅。
+    func testOverrideOffThenOnWithoutAGenerationBumpNeverReappliesTheOutbox() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await seedCreatorFamily(gateway, world: world, generation: 1, on: true, creator: austin)
+        saveTrustedConfig(on: false, generation: 1)
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: StarEvent.creatorAuthor),
+                                          generation: 1, role: FamilySyncRoute.creator.diagnosticName)
+        let recorded = StarEventRecorder.shared.record(writing: kid) { session in
+            StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 3, dTot: 3,
+                              ep: session.epoch, by: session.by)
+        }
+        XCTAssertEqual(recorded, .recorded)
+        kid.currentStars += 3
+        kid.totalStarsEarned += 3
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+        StarEventRecorder.shared.commit()
+        let service = makeService(gateway, environment: .sandbox)
+
+        // 1. 強制關閉。
+        DebugSwitchOverride.setStored(false)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        var state = try await serverSyncState(gateway)
+        XCTAssertFalse(state.on)
+        XCTAssertEqual(state.offEpoch, epoch, "記下關閉那一刻的 epoch")
+        var canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 3, "關閉那一輪照 1.16 上傳（含還沒發布的那 3 顆）")
+        XCTAssertEqual(outbox.committedEvents(code: code).count, 1, "事件留在 outbox（§7.3 不刪任何東西）")
+
+        // 2. 強制開啟、generation 沒加。
+        DebugSwitchOverride.setStored(true)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        state = try await serverSyncState(gateway)
+        XCTAssertFalse(state.on, "關閉之後沒換過世代：開關維持關閉")
+        XCTAssertTrue(service.switchReopenBlocked, "同步實驗室顯示要先把 generation 加 1")
+        XCTAssertNotEqual(service.twoWaySyncRoute, .creator)
+        canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 3, "修正前：用沒換過的 epoch 重開，那一筆再套一次 → 6")
+
+        // 3. Austin 在 Console 把 generation 加 1（AppConfig 仍是 0）。
+        saveTrustedConfig(on: false, generation: 2)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        state = try await serverSyncState(gateway)
+        XCTAssertTrue(state.on)
+        XCTAssertEqual(state.generation, 2)
+        XCTAssertNil(state.offEpoch)
+        XCTAssertFalse(service.switchReopenBlocked)
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        let fields = await gateway.fields(of: familyName)
+        XCTAssertNotEqual(fields[FamilyRecordExtras.Key.epoch]?.stringValue, epoch, "重開的同一次寫入換世代")
+        canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 3, "舊世代：等家長確認（預設略過），不自動再套一次")
+        XCTAssertEqual(service.creatorPendingConfirmations.count, 1)
+    }
+
+    /// 實測腳本 10-1／10-5／10-6 的順序照樣走得通：A 跟隨 AppConfig＝0 把開關寫成關（`offEpoch`＝E1）；
+    /// Austin 在關閉期間把 generation 加 1 → A 重讀，關閉中換成 E2；A 選「強制開啟」→ 重開，**不再換**世代。
+    func testScriptOrderBumpWhileOffThenReopenKeepsTheSecondEpoch() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await seedCreatorFamily(gateway, world: world, generation: 0, on: true, creator: austin)
+        let service = makeService(gateway, environment: .sandbox)
+
+        // 10-1：AppConfig＝0（新鮮可信）→ A 寫出關。
+        saveTrustedConfig(on: false, generation: 0)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        var state = try await serverSyncState(gateway)
+        XCTAssertFalse(state.on)
+        XCTAssertEqual(state.offEpoch, epoch)
+
+        // 10-5：generation 0 → 1（memberSyncEnabled 維持 0）→ 關閉中換世代。
+        saveTrustedConfig(on: false, generation: 1)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        state = try await serverSyncState(gateway)
+        XCTAssertFalse(state.on)
+        XCTAssertEqual(state.generation, 1)
+        XCTAssertEqual(state.offEpoch, epoch, "關閉那一刻的世代沒變")
+        let rotatedFields = await gateway.fields(of: familyName)
+        let e2 = try XCTUnwrap(rotatedFields[FamilyRecordExtras.Key.epoch]?.stringValue)
+        XCTAssertNotEqual(e2, epoch, "E2 在 10-5 出現")
+
+        // 10-6：強制開啟 → 重開，epoch 維持 E2。
+        DebugSwitchOverride.setStored(true)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        state = try await serverSyncState(gateway)
+        XCTAssertTrue(state.on)
+        XCTAssertEqual(state.generation, 1)
+        XCTAssertFalse(service.switchReopenBlocked)
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        let after = await gateway.fields(of: familyName)[FamilyRecordExtras.Key.epoch]?.stringValue
+        XCTAssertEqual(after, e2, "10-6：世代在 10-5 已經換過，這一步不再換")
+    }
+
+    /// **建議二**：存了覆寫、AppTransaction 讀不到 → 這一輪整輪不做（既有行為），而且**設定頁同步卡講得出原因**
+    /// （`debugOverrideStall`）；身分讀不到是另一個原因。按［清除開關覆寫］之後，下一輪照 AppConfig 與家庭記錄走。
+    ///
+    /// 負向對照：`performSync` 不設 `debugOverrideStall` → 這一支必紅（修正前：安靜跳過，同步卡什麼都不說）。
+    func testUnreadyOverrideShowsAStallReasonAndClearingItResumesSync() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await seedCreatorFamily(gateway, world: world, generation: 1, creator: austin)
+        saveTrustedConfig(on: true, generation: 1)
+        DebugSwitchOverride.setStored(true)
+        let service = makeService(gateway, environment: nil)
+        XCTAssertNil(service.debugOverrideStall)
+
+        let first = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(first, "整輪不做")
+        XCTAssertEqual(service.debugOverrideStall, .environmentUnavailable)
+        XCTAssertFalse(SettingsView.debugOverrideStallText(.environmentUnavailable).isEmpty)
+        XCTAssertNotNil(service.lastFamilySwitchReading, "整輪不做的那一輪，ext 那一行照樣更新")
+
+        service.clearDebugOverride()
+        XCTAssertNil(service.debugOverrideStall)
+        XCTAssertFalse(DebugSwitchOverride.hasStoredValue(), "＝同步實驗室選回「跟隨遠端開關」")
+        let second = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(second, "照 AppConfig（開）與家庭記錄走")
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        XCTAssertNil(service.debugOverrideStall)
+
+        // 身分讀不到（環境是 TestFlight）：原因不同，下一輪讀到了就自己收掉。
+        let gateway2 = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway2)
+        await seedCreatorFamily(gateway2, world: world, generation: 1, creator: austin)
+        DebugSwitchOverride.setStored(true)
+        await gateway2.setIdentityFailures(1)
+        let service2 = makeService(gateway2, environment: .sandbox)
+        _ = await service2.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(service2.debugOverrideStall, .identityUnavailable)
+        _ = await service2.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertNil(service2.debugOverrideStall, "讀到了就收掉")
+    }
+
+    /// **建議三**：同步實驗室「ext 那一行」分清「這次開 App 還沒讀到」「記錄上沒有擴充欄位」「讀到的開關」，都帶讀到的
+    /// 時間；讀到開關時格式和實測腳本一致（`ext on=… gen=… epoch=…`，關閉中多帶 `offEpoch=…`）。
+    ///
+    /// 負向對照：記錄上沒有擴充欄位時不寫（修正前的「開關從沒開過一次都不寫」）→ 第二段必紅。
+    func testSyncLabExtLineDistinguishesNotReadNoExtFieldsAndTheSwitch() async throws {
+        XCTAssertNil(makeService(FakeFamilyCloudGateway()).lastFamilySwitchReading)
+        XCTAssertEqual(SyncLabView.extLine(nil), String(localized: "ext：這次開 App 還沒讀到家庭記錄"))
+
+        let world = try makeWorld()
+        let plain = FakeFamilyCloudGateway()
+        await plain.setMe(me)
+        await plain.seedFamilyRecord(name: familyName, fields: try snapshotFields(of: world), creator: me)
+        let service = makeService(plain)
+        let before = Date()
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        guard case .noExtFields(let readAt)? = service.lastFamilySwitchReading else {
+            return XCTFail("開關從沒開過的家庭：記錄上沒有擴充欄位，實際 \(String(describing: service.lastFamilySwitchReading))")
+        }
+        XCTAssertGreaterThanOrEqual(readAt, before)
+        XCTAssertEqual(SyncLabView.extLine(service.lastFamilySwitchReading),
+                       String(localized: "ext：記錄上沒有擴充欄位（開關從沒開過）"))
+        XCTAssertEqual(SyncLabView.extLine(.recordMissing(readAt: before)), String(localized: "ext：雲端沒有這個家庭的記錄"))
+
+        let withExt = FakeFamilyCloudGateway()
+        await withExt.setMe(me)
+        await seedCreatorFamily(withExt, world: world, generation: 1)
+        saveTrustedConfig(on: true, generation: 1)
+        let service2 = makeService(withExt)
+        _ = await service2.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(SyncLabView.extLine(service2.lastFamilySwitchReading), "ext on=true gen=1 epoch=\(epoch)")
+
+        let closed = FamilySwitchReading(extras: {
+            var extras = FamilyRecordExtras()
+            extras.epoch = "1A2B3C4D-XXXX"
+            extras.syncState = ExtSyncState(on: false, generation: 1, decidedAt: before, offEpoch: "9F8E7D6C-YYYY")
+            return extras
+        }(), readAt: before)
+        XCTAssertEqual(SyncLabView.extLine(closed), "ext on=false gen=1 epoch=1A2B3C4D offEpoch=9F8E7D6C")
     }
 
     // MARK: 必修 A／E 的測試輔助

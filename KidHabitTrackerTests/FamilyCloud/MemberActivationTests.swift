@@ -223,6 +223,44 @@ final class MemberActivationTests: XCTestCase {
         XCTAssertEqual(sharedOutcome, .recorded, "其他小孩照常記")
     }
 
+    /// 實測前必修 C 第二輪的補充：§6.3 只在這台的小孩不同步（啟用之後記錄器也不替他記事件），所以啟用時寫進
+    /// 成員記錄的事件裡**沒有**指到他的——不論目前世代或舊世代、扣星或其他。送出去的話建立者那邊沒有這個小孩，
+    /// 事件只會以 heldForMissingChild 一直留在記錄上；舊世代的扣星還會被記成一筆沒有意義的略過。
+    /// 畫面上的 N 照樣算進它們（它們確實不會補送）。
+    ///
+    /// 負向對照：`activationEvents` 拿掉 `excludedChildIds` 那一道 → 記錄上多出小寶的兩筆；
+    /// `discardedEventCount` 拿掉 `excludedChildIds` 那一道 → N 從 2 變 1。兩種都讓這一支翻紅。
+    func testLocalOnlyChildsEventsAreNotCarriedOntoTheRecord() async throws {
+        let world = try makeWorld()
+        let localKid = UserProfile(family: world.family, name: "小寶", role: .child, avatarName: "figure.child")
+        world.context.insert(localKid)
+        localKid.updatedAt = newer
+        try world.context.save()
+        let localKidId = localKid.id
+
+        let gateway = FakeFamilyCloudGateway()
+        await seedFamily(gateway, canonical: try canonicalWithoutLocalReward(world, excludingChild: localKidId))
+        await seedMyRecord(gateway, activation: nil)
+        let localNow = memberEvent("adj:local-now", localKidId, 2, ep: epoch)
+        let localOldSpend = memberEvent(StarEventSource.rewardSpend(redemptionId: UUID()), localKidId, -3,
+                                        ep: "epoch-0")
+        let sharedNow = memberEvent("adj:shared-now", world.child.id, 1, ep: epoch)
+        try putInOutbox([localNow, localOldSpend, sharedNow], ep: epoch)
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.report.localOnlyChildren.map(\.title), ["小寶"])
+        XCTAssertEqual(coordinator.pendingStarEventCount, 2,
+                       "小寶的兩筆不會送出，算進 N；另一個小孩目前世代的那一筆照常送出，不算")
+        coordinator.unlock()
+        await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.phase, .activated)
+
+        let saves = await gateway.memberSaves
+        let events = StarEvent.decodeList(try XCTUnwrap(saves.last).starEventsJSON).events
+        XCTAssertEqual(events.map(\.id), [sharedNow.id], "只在這台的小孩的事件一筆都不送")
+    }
+
     // MARK: - 6. §6.4 同一個 Apple ID 的第二台
 
     func testSecondDeviceSkipsWhatTheFirstOneAlreadyDiscarded() async throws {
@@ -332,6 +370,101 @@ final class MemberActivationTests: XCTestCase {
         await second.prepare(family: world.family, profiles: world.profiles, context: world.context)
         XCTAssertEqual(second.pendingStarEventCount, 0)
         XCTAssertEqual(second.phase, .activated, "全部都有結局、內容沒差異：不出畫面、不要 PIN")
+    }
+
+    // MARK: - 7b. 實測前必修 C 第二輪（殘留二）：§6.5 捨棄時留下配對資訊
+
+    /// §6.5 換世代啟用：舊世代的**扣星**不再丟掉，帶著捨棄標記（`discarded`）寫進成員記錄——建立者以略過結案，
+    /// 家長之後按「拒絕」記的退回跟著略過（兌換內容已經合併進家庭資料，也不會淨多星）；舊世代的**退回**原樣留著
+    /// （跟著扣星走）；其他舊世代事件照舊不送（畫面上的 N 只算真的被捨棄的）。outbox 照舊清空。
+    ///
+    /// 後半段把寫出去的記錄直接餵給建立者的帳本：捨棄的扣星以略過結案；建立者之後才記的退回（家長在建立者手機
+    /// 按「拒絕」）也被略過——淨額 0。修正前（`events: []`）記錄上沒有扣星，退回找不到配對就照常退，淨多 4。
+    ///
+    /// 負向對照：`MemberActivationPlanner.activationEvents` 改成回空陣列（＝修正前）→ 這一支必紅。
+    func testGenerationChangeKeepsOldDebitsMarkedDiscardedAndOldCreditsInTheRecord() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await seedFamily(gateway, canonical: try exportLocal(world), generation: 2)
+        await seedMyRecord(gateway, activation: MemberActivation(activatedAt: older, generation: 1,
+                                                                 reviewedByDevice: [deviceTag]))
+        let redemption = UUID()
+        let otherRedemption = UUID()
+        let oldSpend = memberEvent(StarEventSource.rewardSpend(redemptionId: redemption), world.child.id, -4, ep: "epoch-0")
+        let oldRefund = memberEvent(StarEventSource.rewardRefund(redemptionId: otherRedemption), world.child.id, 3,
+                                    ep: "epoch-0")
+        let oldAward = memberEvent("adj:old-award", world.child.id, 2, ep: "epoch-0")
+        try putInOutbox([oldSpend, oldRefund, oldAward], ep: "epoch-0")
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.mode, .generationChanged)
+        XCTAssertEqual(coordinator.pendingStarEventCount, 2,
+                       "真的會被捨棄的：扣星（以略過結案）與其他事件；退回會照常送出、跟著它的扣星走")
+        coordinator.unlock()
+        await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.phase, .activated)
+
+        let saves = await gateway.memberSaves
+        let saved = try XCTUnwrap(saves.last)
+        let events = StarEvent.decodeList(saved.starEventsJSON).events
+        XCTAssertEqual(Set(events.map(\.id)), [oldSpend.id, oldRefund.id], "扣星與退回留下，其他舊世代事件不送")
+        XCTAssertEqual(events.first { $0.id == oldSpend.id }?.discarded, true, "扣星帶著捨棄標記")
+        XCTAssertEqual(events.first { $0.id == oldRefund.id }?.discarded, false, "退回原樣")
+        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "outbox 照舊清空（留下的兩筆由記錄帶著走）")
+        XCTAssertEqual(saved.state, MemberRecordState.active, "有事件就不是 idle，建立者才會讀到它們")
+
+        // 建立者那一側：家長之後在建立者手機按「拒絕」這筆兌換（退回是建立者記的、目前世代）。
+        let creatorRefund = StarEvent.general(src: StarEventSource.rewardRefund(redemptionId: redemption),
+                                              child: world.child.id, dCur: 4, dTot: 0, ep: epoch,
+                                              by: StarEvent.creatorAuthor, at: now, now: now)
+        var baseRecord = FamilyRecordDTO(recordName: familyName)
+        baseRecord.dataJSON = try JSONEncoder.snapshotEncoder.encode(try exportLocal(world))
+        let base = try XCTUnwrap(ServerBaseline(serverRecord: baseRecord))
+        let before = base.values[world.child.id]?.currentStars ?? -1
+        let result = StarEventLedger.apply(StarApplyInput(
+            base: base,
+            candidates: events.map { DatedStarEvent(event: $0, serverSeenAt: now) }
+                + [DatedStarEvent(event: creatorRefund, serverSeenAt: now)],
+            epoch: epoch, now: now, knownChildIds: [world.child.id]))
+        XCTAssertEqual(result.skippedDiscardedByMember.map(\.id), [oldSpend.id])
+        XCTAssertEqual(result.skippedWithPairedDebit.map(\.id), [creatorRefund.id], "退回跟著捨棄的扣星略過")
+        XCTAssertEqual(result.values[world.child.id]?.currentStars, before + 3,
+                       "兌換＋拒絕淨額 0；另一筆舊兌換的退回（扣星早就直接進了家庭資料）照常退 3")
+    }
+
+    /// §6.4 同一個 Apple ID 的第二台（換世代之後第一台已經啟用、寫了目前世代的事件）：這台的檢視寫記錄時，
+    /// 記錄上第一台已經送出的事件**留著**（修正前 `events: []` 會一起清掉——它們在第一台的 outbox 還在、
+    /// 下一輪會補回，但第一台 §6.5 留下的捨棄扣星只在記錄上，清掉就回到殘留二）；這台自己的舊世代扣星加上標記。
+    func testSecondDeviceReviewKeepsTheFirstDevicesEventsOnTheRecord() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await seedFamily(gateway, canonical: try exportLocal(world), generation: 2)
+        let firstDevicesCurrent = memberEvent("adj:first-device", world.child.id, 1, ep: epoch)
+        let firstDevicesDiscard = memberEvent(StarEventSource.penaltyApply(penaltyId: UUID()), world.child.id, -2,
+                                              ep: "epoch-0").markedDiscarded()
+        await seedMyRecord(gateway,
+                           activation: MemberActivation(activatedAt: older, generation: 2,
+                                                        reviewedByDevice: [otherDeviceTag]),
+                           events: [firstDevicesCurrent, firstDevicesDiscard])
+        let mySpend = memberEvent(StarEventSource.rewardSpend(redemptionId: UUID()), world.child.id, -5, ep: "epoch-0")
+        try putInOutbox([mySpend], ep: "epoch-0")
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.mode, .secondDevice)
+        if coordinator.phase == .locked {
+            coordinator.unlock()
+            await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+        }
+        XCTAssertEqual(coordinator.phase, .activated)
+
+        let saves = await gateway.memberSaves
+        let events = StarEvent.decodeList(try XCTUnwrap(saves.last).starEventsJSON).events
+        XCTAssertEqual(Set(events.map(\.id)), [firstDevicesCurrent.id, firstDevicesDiscard.id, mySpend.id])
+        XCTAssertEqual(events.first { $0.id == firstDevicesCurrent.id }?.discarded, false, "目前世代的事件原樣")
+        XCTAssertEqual(events.first { $0.id == firstDevicesDiscard.id }?.discarded, true)
+        XCTAssertEqual(events.first { $0.id == mySpend.id }?.discarded, true)
     }
 
     // MARK: - 8. 還不能啟用的兩種情況
@@ -513,7 +646,8 @@ final class MemberActivationTests: XCTestCase {
 
     private func seedMyRecord(_ gateway: FakeFamilyCloudGateway,
                               activation: MemberActivation?,
-                              discarded: DiscardList = DiscardList()) async {
+                              discarded: DiscardList = DiscardList(),
+                              events: [StarEvent] = []) async {
         var record = MemberRecordDTO(recordName: memberName)
         record.creatorUserRecordName = me
         record.memberId = me
@@ -522,7 +656,18 @@ final class MemberActivationTests: XCTestCase {
         record.epoch = epoch
         record.activation = activation?.encoded()
         record.discardedJSON = discarded.isEmpty ? nil : discarded.encoded()
+        record.starEventsJSON = events.isEmpty ? nil : StarEvent.encodeList(events, encoder: MemberRecordCoder.encoder)
         record.modificationDate = older
         await gateway.setMemberRecord(record)
+    }
+
+    private func memberEvent(_ src: String, _ child: UUID, _ delta: Int, ep: String) -> StarEvent {
+        StarEvent.general(src: src, child: child, dCur: delta, dTot: max(delta, 0), ep: ep, by: me,
+                          at: older, now: now)
+    }
+
+    private func putInOutbox(_ events: [StarEvent], ep: String) throws {
+        for event in events { _ = try outbox.appendPending(event, code: code, epoch: ep) }
+        try outbox.commit(ids: Set(events.map(\.id)), code: code)
     }
 }

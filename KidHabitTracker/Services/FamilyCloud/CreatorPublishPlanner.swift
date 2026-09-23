@@ -627,37 +627,13 @@ enum CreatorPublishPlanner {
         extras.dailyBonus = result.register
         extras.epoch = state.epoch
 
-        // 家長按［套用］而且這一輪真的套用成功的：現在才和 A 一起寫進 extDecidedStarEvents。
-        // 不寫的話，下一輪 id 已經在 A、卡片卻還在 → 家長會重複按（§4.6）。
-        let today = ExtDay.day(for: context.now)
-        var consumed: Set<UUID> = []
-        if let approvals {
-            for id in result.appliedOrder where approvals.applied.contains(id) {
-                extras.decided.record(id, .applied, day: today)
-                consumed.insert(id)
-            }
-            // 已經在 A（上一輪套用成功但本機決定集合沒清到、或別台先套用了）或已經被決定過的
-            // 批准 id 也要消化掉：否則它每一輪都落在 skippedAlreadyApplied／skippedAlreadyDecided、
-            // 永遠不被 consume，PR7 的確認卡就一直在。已在 A 的照樣記成 `.applied`（事實如此）。
-            for id in approvals.applied where !consumed.contains(id) {
-                if state.extras.decided.decision(for: id) != nil {
-                    consumed.insert(id)
-                } else if state.extras.applied.contains(id) {
-                    extras.decided.record(id, .applied, day: today)
-                    consumed.insert(id)
-                }
-            }
-            for id in approvals.skipped {
-                extras.decided.record(id, .skipped, day: today)
-                consumed.insert(id)
-            }
-        }
-        // 實測前必修 C：配對扣星已被略過的退回（退回兌換、撤銷約定、補救）——結局跟著扣星，
-        // 以略過寫進 extDecidedStarEvents，和 A 同一次寫入。不寫的話它每一輪都卡在成員記錄與 outbox，
-        // 成員也看不到「家長略過了 N 筆」；寫了之後成員看到就移除（§4.4 I5）。
-        for event in result.skippedWithPairedDebit {
-            extras.decided.record(event.id, .skipped, day: today)
-        }
+        // 家長的決定與配對規則衍生的略過寫進 extDecidedStarEvents，和 A 同一次寫入（`recordDecisions`；
+        // 性質測試直接呼叫同一個函式，不另抄一份）。
+        let consumed = recordDecisions(result: result, approvals: approvals,
+                                       appliedBefore: state.extras.applied,
+                                       decidedBefore: state.extras.decided,
+                                       into: &extras.decided,
+                                       today: ExtDay.day(for: context.now))
 
         // 名單：以這一次的伺服器記錄為底，套上這一輪的變動。**合併流程永遠不改 status。**
         var roster = FamilyRoster(extras.roster)
@@ -701,7 +677,11 @@ enum CreatorPublishPlanner {
         extras.deletionLog = DeletionLogEntry.pruned(mergedLog.entries, now: context.now,
                                                      retentionDays: budget.deletionLogRetentionDays)
         if let held = content.heldTombstones { extras.heldTombstones = held }
-        if let syncState = context.syncStateToWrite { extras.syncState = syncState }
+        if let syncState = context.syncStateToWrite {
+            // 實測前必修第二輪（建議一）：關閉那一刻的 epoch 以這一次要寫的記錄重算（衝突重試時是較新的那一筆）。
+            extras.syncState = syncState.resolvingOffEpoch(against: state.extras.syncState,
+                                                           recordEpoch: state.extras.epoch)
+        }
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
         // parked 小孩的基準暫存跟著每一次寫入走（設計 §5.5）；B 已含上一輪留下的暫存，所以會一直帶到
         // 家長決定為止：［保留］→ 他回到快照、由 `starsWritten(of:)` 那一半接手；［刪除］→ 不在
@@ -776,7 +756,11 @@ enum CreatorStateOnlyPublish {
                        context: CreatorPublishContext) -> [String: FamilyFieldValue] {
         var extras = state.extras
         extras.epoch = state.epoch
-        if let syncState = context.syncStateToWrite { extras.syncState = syncState }
+        if let syncState = context.syncStateToWrite {
+            // 實測前必修第二輪（建議一）：由開轉關時記下這一筆記錄上的 epoch（`offEpoch`），衝突重試時跟著換。
+            extras.syncState = syncState.resolvingOffEpoch(against: state.extras.syncState,
+                                                           recordEpoch: state.extras.epoch)
+        }
         // §7.3 最後一列：只要記錄上有 extEpoch，每次寫 dataJSON 都維護 extDataHash 與 extStarsWritten，
         // 暫時關閉的 1.17 才不會被下一輪誤判成「舊版覆寫了星星」（§4.7）。
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
@@ -812,5 +796,69 @@ enum CreatorStateOnlyPublish {
                          parkedChildIds: parkedChildIds, context: context)
         let keys: Set<String> = [FamilyRecordExtras.Key.dataHash, FamilyRecordExtras.Key.starsWritten]
         return all.filter { keys.contains($0.key) }
+    }
+}
+
+// MARK: - 步驟 6：已決定清單
+
+extension CreatorPublishPlanner {
+
+    /// 步驟 6「把這一輪的決定寫進 extDecidedStarEvents」那一段，回傳這一輪消化掉的批准 id。
+    /// 抽成獨立函式是為了讓性質測試（`StarSimulator`）直接呼叫**同一份**規則——以前模擬器抄了一份，
+    /// planner 這一側改壞了性質測試照樣全綠（實測前必修 C 第三輪的負向對照 d）。
+    ///
+    /// - Parameters:
+    ///   - approvals: 家長在這台的決定（epoch 已經比對過；nil＝沒有）。
+    ///   - appliedBefore／decidedBefore: 這一次要寫入的那筆記錄上、套用前的 A 與已決定清單。
+    ///   - decided: 要寫出去的已決定清單（進來時等於 `decidedBefore`）。
+    static func recordDecisions(result: StarApplyResult,
+                                approvals: OldGenerationDecisions?,
+                                appliedBefore: AppliedStarEventSet,
+                                decidedBefore: DecidedStarEventSet,
+                                into decided: inout DecidedStarEventSet,
+                                today: UInt32) -> Set<UUID> {
+        // 家長按［套用］而且這一輪真的套用成功的：現在才和 A 一起寫進 extDecidedStarEvents。
+        // 不寫的話，下一輪 id 已經在 A、卡片卻還在 → 家長會重複按（§4.6）。
+        var consumed: Set<UUID> = []
+        // 實測前必修 C（含第二輪）：配對規則衍生的略過——扣星已被略過的退回、退回已被略過的扣星、成員在
+        // §6.5 捨棄的扣星——以略過寫進 extDecidedStarEvents，和 A 同一次寫入。不寫的話它每一輪都卡在成員
+        // 記錄與 outbox；寫了之後成員看到就移除（§4.4 I5），配對的另一筆之後到也找得到這個結局（淨額 0）。
+        let pairSkipped = Set(result.pairSkipped.map(\.id))
+        for id in pairSkipped {
+            decided.record(id, .skipped, day: today)
+        }
+        guard let approvals else { return consumed }
+        for id in result.appliedOrder where approvals.applied.contains(id) {
+            decided.record(id, .applied, day: today)
+            consumed.insert(id)
+        }
+        // 已經在 A（上一輪套用成功但本機決定集合沒清到、或別台先套用了）或已經被決定過的
+        // 批准 id 也要消化掉：否則它每一輪都落在 skippedAlreadyApplied／skippedAlreadyDecided、
+        // 永遠不被 consume，PR7 的確認卡就一直在。已在 A 的照樣記成 `.applied`（事實如此）。
+        // 這一輪被配對規則略過的也算有了結局（例如家長按了［套用］的扣星，它的退回早就被略過）。
+        for id in approvals.applied where !consumed.contains(id) {
+            if decidedBefore.decision(for: id) != nil || pairSkipped.contains(id) {
+                consumed.insert(id)
+            } else if appliedBefore.contains(id) {
+                decided.record(id, .applied, day: today)
+                consumed.insert(id)
+            }
+        }
+        // 家長按［略過］：這一輪已經被配對規則套用的（扣星跟著已套用的退回）不再記略過——
+        // A 裡有它就是套用過了，另記一筆略過只會讓已決定清單和事實對不上。
+        // 第三輪：
+        //   · 配對的另一筆已經有結局、這一輪只是因為小孩刪除中（或過期、A 滿了）先保留的也不記
+        //     （`followingPair`）——它之後一定跟著套用，記了略過就永遠擋住它（淨額不是 0）。
+        //   · **更早就已經在 A** 的也不記（另一台還掛著舊卡片、家長在那一台按了［略過］）：記了會把家長在這一台
+        //     按過的 `.applied` 蓋成 `.skipped`，之後才到的建立者舊世代退回就找不到「扣星被核准過」，照 F25 上卡，
+        //     預設略過就淨少星（性質測試排查種子 8095、8174、8831、11354）。
+        for id in approvals.skipped {
+            if !result.newlyApplied.keys.contains(id) && !result.followingPair.contains(id)
+                && !appliedBefore.contains(id) {
+                decided.record(id, .skipped, day: today)
+            }
+            consumed.insert(id)
+        }
+        return consumed
     }
 }

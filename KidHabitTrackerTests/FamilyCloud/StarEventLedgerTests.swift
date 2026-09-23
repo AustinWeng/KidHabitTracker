@@ -95,6 +95,26 @@ final class StarEventLedgerTests: XCTestCase {
                           ep: ep ?? epoch, by: by, at: now, now: now)
     }
 
+    /// 實測前必修 C 第二輪：可以指定世代與作者的兌換扣星（`rdm:<id>:spend`，−cost／0）。
+    private func spend(child: UUID, redemption: UUID, cost: Int, ep: String, by: String) -> StarEvent {
+        StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: redemption),
+                          child: child, dCur: -cost, dTot: 0, ep: ep, by: by, at: now, now: now)
+    }
+
+    /// 已套用集合（A）：這幾個 id 在更早的輪次就套用過了。
+    private func appliedSet(_ ids: UUID...) -> AppliedStarEventSet {
+        var set = AppliedStarEventSet()
+        for id in ids { set.insert(id, firstSeenDay: ExtDay.day(for: now)) }
+        return set
+    }
+
+    /// 已決定清單：`(id, 決定)`。
+    private func decidedSet(_ entries: (UUID, DecidedStarEventSet.Decision)...) -> DecidedStarEventSet {
+        var set = DecidedStarEventSet()
+        for (id, decision) in entries { set.record(id, decision, day: ExtDay.day(for: now)) }
+        return set
+    }
+
     private func bonus(child: UUID, day: String? = nil, amount: Int, at: Date,
                        opId: UUID = UUID(), ep: String? = nil) -> StarEvent {
         StarEvent.bonusSet(child: child, dayKey: day ?? today, amount: amount,
@@ -597,6 +617,11 @@ final class StarEventLedgerTests: XCTestCase {
                                              child: childA, dCur: -3, dTot: 0, ep: "EPOCH-0",
                                              by: StarEvent.creatorAuthor, at: now, now: now)
         let refundOfPending = refund(child: childA, redemption: pendingRedemption, cost: 3)
+        // 實測前必修 C 第二輪的兩個新桶子：退回已被略過的扣星、成員在 §6.5 捨棄的扣星。
+        let creditSkippedRedemption = UUID()
+        let spendOfSkippedRefund = spend(child: childA, redemption: creditSkippedRedemption, cost: 2)
+        let discardedSpend = spend(child: childA, redemption: UUID(), cost: 5, ep: "EPOCH-0", by: "m1")
+            .markedDiscarded()
 
         var applied = AppliedStarEventSet()
         applied.insert(alreadyApplied.id, firstSeenDay: ExtDay.day(for: now))
@@ -604,9 +629,11 @@ final class StarEventLedgerTests: XCTestCase {
         decided.record(alreadyDecided.id, .skipped, day: ExtDay.day(for: now))
         decided.record(StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: skippedRedemption)),
                        .skipped, day: ExtDay.day(for: now))
+        decided.record(StarEventLedger.eventId(src: StarEventSource.rewardRefund(redemptionId: creditSkippedRedemption)),
+                       .skipped, day: ExtDay.day(for: now))
 
         let candidates = dated([alreadyDecided, oldEpoch, missingChild, staleBonus, malformed, fine,
-                                refundOfSkipped, pendingSpend, refundOfPending])
+                                refundOfSkipped, pendingSpend, refundOfPending, spendOfSkippedRefund, discardedSpend])
             + [DatedStarEvent(event: alreadyApplied, serverSeenAt: now),
                DatedStarEvent(event: duplicate, serverSeenAt: now),
                DatedStarEvent(event: tooOld, serverSeenAt: t(-100 * 86_400))]
@@ -621,12 +648,15 @@ final class StarEventLedgerTests: XCTestCase {
             + result.expired.count + result.heldForMissingChild.count
             + result.malformed.count + result.staleBonus.count + result.refusedAtCapacity.count
             + result.skippedWithPairedDebit.count + result.waitingForPairedDebit.count
+            + result.skippedWithPairedCredit.count + result.skippedDiscardedByMember.count
         XCTAssertEqual(buckets, candidates.count, "有事件既沒被套用也沒被歸類＝靜默消失")
         XCTAssertEqual(result.expired.map(\.id), [tooOld.id])
         XCTAssertEqual(result.malformed.map(\.id), [malformed.id])
         XCTAssertEqual(result.staleBonus.map(\.id), [staleBonus.id])
         XCTAssertEqual(result.skippedWithPairedDebit.map(\.id), [refundOfSkipped.id])
         XCTAssertEqual(result.waitingForPairedDebit.map(\.id), [refundOfPending.id])
+        XCTAssertEqual(result.skippedWithPairedCredit.map(\.id), [spendOfSkippedRefund.id])
+        XCTAssertEqual(result.skippedDiscardedByMember.map(\.id), [discardedSpend.id])
         XCTAssertEqual(result.values[childA]?.currentStars, 11, "只有那一筆正常事件生效")
     }
 
@@ -791,9 +821,9 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertEqual(together.appliedOrder.count, 3)
     }
 
-    /// 扣星被略過時，舊世代的退回**不上卡片**（家長單獨按［套用］＝淨多星），直接跟著略過；
-    /// 扣星在等時，舊世代的退回也跟著等、不上卡片。
-    func testOldGenerationRefundIsNeverOfferedAloneOnTheCard() {
+    /// 扣星被略過時，舊世代的退回**不上卡片**（家長單獨按［套用］＝淨多星），直接跟著略過。
+    /// （扣星在等、扣星被核准套用的兩種情況見下面第二輪的測試；名稱照實寫，不再宣稱「任何情況都不上卡」。）
+    func testOldGenerationRefundOfASkippedSpendIsNotOfferedOnTheCard() {
         let skippedRedemption = UUID()
         let skippedSpend = spend(child: childA, redemption: skippedRedemption, cost: 4)
         let oldRefund = refund(child: childA, redemption: skippedRedemption, cost: 4, ep: "EPOCH-0")
@@ -817,6 +847,285 @@ final class StarEventLedgerTests: XCTestCase {
             base: baseline([(childA, 10, 40)], clock: t(-600)),
             candidates: dated([oldSpend, refund(child: childA, redemption: redemption, cost: 4, by: "member-1")])))
         XCTAssertEqual(values[childA]?.currentStars, 10)
+    }
+
+    // MARK: - 6c. 實測前必修 C 第二輪：扣星與退回的淨額一定是 0
+
+    /// **必須修（驗收判定第 1 條）**：成員在 E1 兌換又拒絕，兩筆都還沒合併就換成 E2。
+    /// 第 1 輪卡片上只有扣星、退回等著；家長對扣星按［套用］；第 2 輪扣星套用，**退回在同一輪跟著套用**
+    /// ——不再單獨上卡、等家長按預設［略過］（修正前第 2 輪退回上卡，照預設略過就停在 6）。第 3 輪什麼都不變。
+    /// 建立者自己記的兩筆（`by: creator`）同一條規則：扣星是這一輪被核准收下的，退回跟著它。
+    ///
+    /// 負向對照：第二趟的 `followingPair` 改回 `false`（退回照舊過世代檢查）→ 第 2 輪退回上卡、值是 6，這一支必紅。
+    func testOldGenerationRefundFollowsTheSpendTheParentApprovesInTheSameRound() {
+        for author in ["member-1", StarEvent.creatorAuthor] {
+            let redemption = UUID()
+            let oldSpend = spend(child: childA, redemption: redemption, cost: 4, ep: "EPOCH-0", by: author)
+            let oldRefund = refund(child: childA, redemption: redemption, cost: 4, ep: "EPOCH-0", by: author)
+            let base = baseline([(childA, 10, 40)])
+
+            let round1 = StarEventLedger.apply(input(base: base, candidates: dated([oldRefund, oldSpend])))
+            XCTAssertEqual(round1.values[childA]?.currentStars, 10, author)
+            XCTAssertEqual(round1.needsConfirmation.map(\.id), [oldSpend.id], "\(author)：卡片上只有扣星")
+            XCTAssertEqual(round1.waitingForPairedDebit.map(\.id), [oldRefund.id], author)
+
+            // 家長對扣星按［套用］。
+            let round2 = StarEventLedger.apply(input(base: base, candidates: dated([oldRefund, oldSpend]),
+                                                     approvedOldGenerationIds: [oldSpend.id]))
+            XCTAssertEqual(round2.values[childA]?.currentStars, 10, "\(author)：兌換＋拒絕的淨額是 0（修正前是 6）")
+            XCTAssertEqual(Set(round2.appliedOrder), [oldSpend.id, oldRefund.id], "\(author)：退回和扣星同一輪套用")
+            XCTAssertTrue(round2.needsConfirmation.isEmpty, "\(author)：退回沒有單獨上卡")
+
+            // 第 3 輪（兩筆都已經在 A）：什麼都不變，也沒有卡片。
+            let round3 = StarEventLedger.apply(input(
+                base: baseline([(childA, round2.values[childA]?.currentStars ?? -1, 40)]),
+                candidates: dated([oldRefund, oldSpend]),
+                applied: appliedSet(oldSpend.id, oldRefund.id),
+                decided: decidedSet((oldSpend.id, .applied))))
+            XCTAssertEqual(round3.values[childA]?.currentStars, 10, author)
+            XCTAssertTrue(round3.needsConfirmation.isEmpty, author)
+        }
+    }
+
+    /// 驗收判定裡約定那一條：扣星＋撤銷都在舊世代，家長按［套用］扣星 → 撤銷跟著，最後是 10（修正前是 5）。
+    /// 退回比扣星晚一輪才到（家長核准扣星的那一輪退回還沒到）：已決定清單記著扣星是 applied，退回照樣跟著。
+    func testPenaltyRevokeFollowsTheApprovedApplyInTheSameRoundOrLater() {
+        let record = UUID()
+        let oldApply = penalty(StarEventSource.penaltyApply(penaltyId: record), child: childA, delta: -5,
+                               ep: "EPOCH-0", by: StarEvent.creatorAuthor)
+        let oldRevoke = penalty(StarEventSource.penaltyRevoke(penaltyId: record), child: childA, delta: 5,
+                                ep: "EPOCH-0", by: StarEvent.creatorAuthor)
+        let together = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                   candidates: dated([oldRevoke, oldApply]),
+                                                   approvedOldGenerationIds: [oldApply.id]))
+        XCTAssertEqual(together.values[childA]?.currentStars, 10, "約定＋撤銷的淨額是 0（修正前是 5）")
+        XCTAssertTrue(together.needsConfirmation.isEmpty)
+
+        // 扣星上一輪就被核准並套用（A ＋ 已決定 applied），撤銷這一輪才到：一樣不上卡。
+        let later = StarEventLedger.apply(input(base: baseline([(childA, 5, 40)]),
+                                                candidates: dated([oldRevoke]),
+                                                applied: appliedSet(oldApply.id),
+                                                decided: decidedSet((oldApply.id, .applied))))
+        XCTAssertEqual(later.values[childA]?.currentStars, 10)
+        XCTAssertTrue(later.needsConfirmation.isEmpty)
+    }
+
+    /// **殘留一（驗收判定建議、性質測試 170 個序列）**：退回比扣星先套用（家長在建立者手機拒絕兌換時，成員的扣星
+    /// 事件還沒到，配對找不到就照常退）→ 之後扣星以舊世代的身分到了：**跟著套用、不上卡**，淨額回到 0。
+    /// 退回是家長在卡片上核准過的（已決定清單 applied、這一輪還沒進 A）也一樣；成員在 §6.5 捨棄過的扣星也一樣。
+    ///
+    /// 負向對照：第一趟的「退回已套用 → 扣星跟著套用」拿掉 → 扣星上卡、家長照預設略過就淨多 4，這一支必紅。
+    func testSpendArrivingAfterItsRefundWasAppliedIsAppliedWithoutACard() {
+        let redemption = UUID()
+        let refundId = refund(child: childA, redemption: redemption, cost: 4).id
+        let lateSpend = spend(child: childA, redemption: redemption, cost: 4, ep: "EPOCH-0", by: "member-1")
+        // 退回先進了 A：伺服器上已經是 10＋4＝14。
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 14, 40)]),
+                                                 candidates: dated([lateSpend]),
+                                                 applied: appliedSet(refundId)))
+        XCTAssertEqual(result.values[childA]?.currentStars, 10, "兌換＋拒絕的淨額是 0（修正前扣星上卡，預設略過就停在 14）")
+        XCTAssertEqual(result.appliedOrder, [lateSpend.id])
+        XCTAssertTrue(result.needsConfirmation.isEmpty, "扣星不給家長單獨略過")
+
+        let approvedRefund = StarEventLedger.apply(input(base: baseline([(childA, 14, 40)]),
+                                                         candidates: dated([lateSpend]),
+                                                         decided: decidedSet((refundId, .applied))))
+        XCTAssertEqual(approvedRefund.values[childA]?.currentStars, 10)
+
+        let discardedButRefunded = StarEventLedger.apply(input(base: baseline([(childA, 14, 40)]),
+                                                               candidates: dated([lateSpend.markedDiscarded()]),
+                                                               applied: appliedSet(refundId)))
+        XCTAssertEqual(discardedButRefunded.values[childA]?.currentStars, 10, "捨棄標記蓋不過已套用的退回")
+        XCTAssertTrue(discardedButRefunded.skippedDiscardedByMember.isEmpty)
+    }
+
+    /// 第三輪（性質測試種子 1464、1559 抓到的）：扣星跟著已套用的退回，但這一輪小孩正在刪除中（不在 knownChildIds）
+    /// → 扣星先保留（heldForMissingChild），而且標在 `followingPair`——呼叫端據此**不**把家長在舊世代卡上按的［略過］
+    /// 記進已決定清單（記了就永遠擋住它，小孩復原後淨多 cost）。同一個標記也涵蓋「退回跟著核准過的扣星」；
+    /// F25（建立者的舊世代退回、扣星更早就照一般規則扣過）照舊上卡、不標——家長在卡上的決定要算數。
+    func testPairFollowersAreMarkedEvenWhenHeldForAChildBeingDeleted() {
+        let redemption = UUID()
+        let refundId = refund(child: childA, redemption: redemption, cost: 4).id
+        let lateSpend = spend(child: childA, redemption: redemption, cost: 4, ep: "EPOCH-0", by: StarEvent.creatorAuthor)
+        let held = StarEventLedger.apply(input(base: baseline([(childA, 14, 40)]),
+                                               candidates: dated([lateSpend]),
+                                               applied: appliedSet(refundId),
+                                               children: [childB]))
+        XCTAssertEqual(held.heldForMissingChild.map(\.id), [lateSpend.id], "小孩刪除中：先保留")
+        XCTAssertTrue(held.needsConfirmation.isEmpty, "不上卡")
+        XCTAssertEqual(held.followingPair, [lateSpend.id], "跟著已套用的退回——家長的［略過］不可以記")
+
+        // 退回跟著家長核准過的扣星（已決定清單是 applied），這一輪小孩一樣在刪除中：一樣標記。
+        let approvedRedemption = UUID()
+        let debit = spend(child: childA, redemption: approvedRedemption, cost: 3)
+        let credit = refund(child: childA, redemption: approvedRedemption, cost: 3, ep: "EPOCH-0")
+        let follower = StarEventLedger.apply(input(base: baseline([(childA, 7, 40)]),
+                                                   candidates: dated([credit]),
+                                                   applied: appliedSet(debit.id),
+                                                   decided: decidedSet((debit.id, .applied)),
+                                                   children: [childB]))
+        XCTAssertEqual(follower.heldForMissingChild.map(\.id), [credit.id])
+        XCTAssertEqual(follower.followingPair, [credit.id])
+
+        // F25：同一筆退回、扣星更早就照一般規則扣過（沒被核准）→ 照舊上卡，不標記。
+        let f25 = StarEventLedger.apply(input(base: baseline([(childA, 7, 40)]),
+                                              candidates: dated([credit]),
+                                              applied: appliedSet(debit.id)))
+        XCTAssertEqual(f25.needsConfirmation.map(\.id), [credit.id])
+        XCTAssertTrue(f25.followingPair.isEmpty)
+    }
+
+    /// 退回在舊世代卡上被家長**單獨**略過（當時找不到扣星）→ 扣星之後到時跟著略過（淨額 0，不是淨少 cost）；
+    /// 約定的另一筆退回（補救）之後才到、扣星也還沒到：跟著被略過的那一筆略過。
+    func testSpendWhoseRefundWasSkippedAloneIsSkippedToo() {
+        let redemption = UUID()
+        let refundId = refund(child: childA, redemption: redemption, cost: 4).id
+        let lateSpend = spend(child: childA, redemption: redemption, cost: 4, ep: epoch, by: "member-1")
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: dated([lateSpend]),
+                                                 decided: decidedSet((refundId, .skipped))))
+        XCTAssertEqual(result.values[childA]?.currentStars, 10)
+        XCTAssertEqual(result.skippedWithPairedCredit.map(\.id), [lateSpend.id])
+        XCTAssertEqual(result.pairSkipped.map(\.id), [lateSpend.id], "呼叫端要把它記成略過")
+
+        let record = UUID()
+        let revokeId = penalty(StarEventSource.penaltyRevoke(penaltyId: record), child: childA, delta: 3).id
+        let makeup = penalty(StarEventSource.penaltyMakeup(penaltyId: record), child: childA, delta: 2)
+        let sibling = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                  candidates: dated([makeup]),
+                                                  decided: decidedSet((revokeId, .skipped))))
+        XCTAssertEqual(sibling.values[childA]?.currentStars, 10, "同一筆約定的撤銷被略過：補救也跟著略過")
+        XCTAssertEqual(sibling.skippedWithPairedDebit.map(\.id), [makeup.id])
+    }
+
+    /// **殘留二（ledger 那一側）**：成員在 §6.5 捨棄的扣星（`discarded`）→ 以略過結案（呼叫端記進已決定清單），
+    /// 同一批、或之後才到的退回跟著略過——兌換內容已經合併進家庭資料、家長之後按「拒絕」也不會淨多星。
+    /// 家長先前在卡片上對這筆扣星按過［套用］的，照核准套用（退回跟著，淨額一樣是 0）。
+    ///
+    /// 負向對照：第一趟不看 `discarded` → 扣星上卡、退回等著；成員記錄上的扣星若因此消失（修正前的 `events: []`），
+    /// 退回找不到配對就照常退 → 淨多 4（`MemberActivationTests` 那一支釘住成員那一側）。
+    func testSpendDiscardedByTheMemberIsSkippedAndItsRefundFollows() {
+        let redemption = UUID()
+        let discarded = spend(child: childA, redemption: redemption, cost: 4, ep: "EPOCH-0", by: "member-1")
+            .markedDiscarded()
+        let laterRefund = refund(child: childA, redemption: redemption, cost: 4)
+
+        let sameBatch = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                    candidates: dated([laterRefund, discarded])))
+        XCTAssertEqual(sameBatch.values[childA]?.currentStars, 10)
+        XCTAssertEqual(sameBatch.skippedDiscardedByMember.map(\.id), [discarded.id])
+        XCTAssertEqual(sameBatch.skippedWithPairedDebit.map(\.id), [laterRefund.id])
+        XCTAssertTrue(sameBatch.needsConfirmation.isEmpty, "捨棄的扣星不上卡")
+        XCTAssertEqual(Set(sameBatch.pairSkipped.map(\.id)), [discarded.id, laterRefund.id])
+
+        // 扣星的略過記下之後（已決定清單），退回才到。
+        let later = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                candidates: dated([laterRefund]),
+                                                decided: decidedSet((discarded.id, .skipped))))
+        XCTAssertEqual(later.values[childA]?.currentStars, 10, "修正前：找不到配對扣星就照常退 → 14")
+
+        let approved = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                   candidates: dated([laterRefund, discarded]),
+                                                   approvedOldGenerationIds: [discarded.id]))
+        XCTAssertEqual(approved.values[childA]?.currentStars, 10, "家長核准過：扣星＋退回一起套用")
+        XCTAssertEqual(approved.appliedOrder.count, 2)
+    }
+
+    /// 成員記的舊世代退回跟著扣星走、不看自己的世代（成員寫不進家庭記錄，它不可能照 1.16 上傳過）：
+    /// 扣星早就照一般規則扣過 → 照常退；哪裡都找不到扣星（開關關閉時代的舊兌換）→ 照常退，不變成星星遺失。
+    func testMemberOldGenerationRefundFollowsItsSpendAcrossGenerations() {
+        let redemption = UUID()
+        let spendId = spend(child: childA, redemption: redemption, cost: 4).id
+        let memberRefund = refund(child: childA, redemption: redemption, cost: 4, ep: "EPOCH-0", by: "member-1")
+        let settled = StarEventLedger.apply(input(base: baseline([(childA, 6, 40)]),
+                                                  candidates: dated([memberRefund]),
+                                                  applied: appliedSet(spendId)))
+        XCTAssertEqual(settled.values[childA]?.currentStars, 10)
+        XCTAssertTrue(settled.needsConfirmation.isEmpty)
+
+        let offEra = StarEventLedger.apply(input(base: baseline([(childA, 6, 40)]),
+                                                 candidates: dated([refund(child: childA, redemption: UUID(), cost: 4,
+                                                                           ep: "EPOCH-0", by: "member-1")])))
+        XCTAssertEqual(offEra.values[childA]?.currentStars, 10, "開關關閉時代的舊兌換：扣星已直接進家庭資料，退回照常")
+    }
+
+    /// 規格 §4.9 的已知例外（建立者的舊世代退回）：扣星早就照一般規則扣過、沒被家長核准過 → 退回**照舊上卡**讓家長
+    /// 決定。它可能是開關關閉那一輪還沒發布、已經照 1.16 上傳過的退回（建議一的情境），自動套用＝重複加星。
+    /// 扣星被核准過、或和退回同一輪收下（扣星是目前世代，退回只是記的那一台還沒同步到新世代）→ 退回跟著扣星。
+    func testCreatorOldGenerationRefundOfASpendSettledEarlierStillGoesToTheCard() {
+        let redemption = UUID()
+        let creatorSpend = spend(child: childA, redemption: redemption, cost: 4)
+        let creatorRefund = refund(child: childA, redemption: redemption, cost: 4, ep: "EPOCH-0")
+
+        let card = StarEventLedger.apply(input(base: baseline([(childA, 6, 40)]),
+                                               candidates: dated([creatorRefund]),
+                                               applied: appliedSet(creatorSpend.id)))
+        XCTAssertEqual(card.values[childA]?.currentStars, 6)
+        XCTAssertEqual(card.needsConfirmation.map(\.id), [creatorRefund.id])
+
+        let approved = StarEventLedger.apply(input(base: baseline([(childA, 6, 40)]),
+                                                   candidates: dated([creatorRefund]),
+                                                   applied: appliedSet(creatorSpend.id),
+                                                   decided: decidedSet((creatorSpend.id, .applied))))
+        XCTAssertEqual(approved.values[childA]?.currentStars, 10)
+
+        let sameRound = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                    candidates: dated([creatorRefund, creatorSpend])))
+        XCTAssertEqual(sameRound.values[childA]?.currentStars, 10, "扣星是目前世代、同一輪收下：退回跟著")
+        XCTAssertEqual(sameRound.appliedOrder.count, 2)
+    }
+
+    /// 同一筆退回同時有成員與建立者各記一份（兩邊都按了拒絕）：只要有一份是成員的，就照成員的規則——
+    /// 兩份各走各的規則會讓同一個 id 一份上卡片、一份被套用。
+    func testRefundRecordedByBothAMemberAndTheCreatorFollowsTheMemberRule() {
+        let redemption = UUID()
+        let spendId = spend(child: childA, redemption: redemption, cost: 4).id
+        let creatorCopy = refund(child: childA, redemption: redemption, cost: 4, ep: "EPOCH-0")
+        let memberCopy = refund(child: childA, redemption: redemption, cost: 4, ep: "EPOCH-0", by: "member-1")
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 6, 40)]),
+                                                 candidates: [DatedStarEvent(event: creatorCopy, serverSeenAt: t(-10)),
+                                                              DatedStarEvent(event: memberCopy, serverSeenAt: now)],
+                                                 applied: appliedSet(spendId)))
+        XCTAssertEqual(result.values[childA]?.currentStars, 10)
+        XCTAssertEqual(result.appliedOrder, [creatorCopy.id])
+        XCTAssertTrue(result.needsConfirmation.isEmpty, "同一個 id 不會一份上卡、一份套用")
+        XCTAssertEqual(result.skippedDuplicateInBatch.count, 1)
+    }
+
+    /// 兩個方向的對應表逐字對稱：每一個退回 src 的配對扣星，它的配對退回裡一定有這個 src，反之亦然。
+    func testPairedCreditsIsTheExactInverseOfPairedDebit() {
+        let redemption = UUID()
+        let record = UUID()
+        XCTAssertEqual(StarEventSource.pairedCredits(of: StarEventSource.rewardSpend(redemptionId: redemption)),
+                       [StarEventSource.rewardRefund(redemptionId: redemption)])
+        XCTAssertEqual(Set(StarEventSource.pairedCredits(of: StarEventSource.penaltyApply(penaltyId: record))),
+                       [StarEventSource.penaltyRevoke(penaltyId: record), StarEventSource.penaltyMakeup(penaltyId: record)])
+        for credit in [StarEventSource.rewardRefund(redemptionId: redemption),
+                       StarEventSource.penaltyRevoke(penaltyId: record),
+                       StarEventSource.penaltyMakeup(penaltyId: record)] {
+            let debit = try? XCTUnwrap(StarEventSource.pairedDebit(of: credit))
+            XCTAssertTrue(StarEventSource.pairedCredits(of: debit ?? "").contains(credit), credit)
+        }
+        for src in [StarEventSource.rewardRefund(redemptionId: redemption), StarEventSource.taskAward(assignmentId: UUID(), day: today),
+                    "rdm:不是UUID:spend", "pen::apply", "rdm:\(redemption.uuidString):spend:extra", ""] {
+            XCTAssertTrue(StarEventSource.pairedCredits(of: src).isEmpty, src)
+        }
+    }
+
+    /// `discarded` 只在為真時寫進線上格式；舊資料（沒有這個 key）解出來是 false，一來一回不掉。
+    func testDiscardedMarkerIsOnlyWrittenWhenSet() throws {
+        let plain = spend(child: childA, redemption: UUID(), cost: 3)
+        let plainKeys = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder.snapshotEncoder.encode(plain)) as? [String: Any]).keys
+        XCTAssertFalse(plainKeys.contains("discarded"), "沒有標記的事件線上格式和以前逐字相同")
+        let marked = plain.markedDiscarded()
+        let data = try JSONEncoder.snapshotEncoder.encode(marked)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["discarded"] as? Bool, true)
+        let decoded = try JSONDecoder.snapshotDecoder.decode(StarEvent.self, from: data)
+        XCTAssertEqual(decoded, marked)
+        XCTAssertEqual(decoded.id, plain.id, "id 由 src 決定，標記不改 id")
+        XCTAssertFalse(try JSONDecoder.snapshotDecoder.decode(StarEvent.self,
+                                                              from: JSONEncoder.snapshotEncoder.encode(plain)).discarded)
     }
 
     // MARK: - 7. §4.4 I3 年齡、窗口與修剪

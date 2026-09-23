@@ -651,6 +651,103 @@ final class AppConfigSwitchTests: XCTestCase {
             current: nil, thisBuild: 10)?.on, true)
     }
 
+    // MARK: - 6. 實測前必修第二輪（建議一）：由關轉開一定要換過世代
+
+    /// 關閉那一輪建立者照 1.16 上傳的星星已經含 outbox 裡還沒發布的事件；沒換世代就重開，那些事件仍是目前世代、
+    /// 會被再套一次。所以「由關轉開」要求關閉之後 extEpoch 換過（`offEpoch` ≠ 現在的 epoch），或這一次就把
+    /// generation 加大。覆寫與 AppConfig 兩條路同一條規則。
+    ///
+    /// 負向對照：`reopenNeedsNewGeneration` 一律回 false → 前兩個斷言必紅（沒換世代也照樣重開）。
+    func testReopeningWithoutANewGenerationIsBlockedOnBothPaths() {
+        let closedAtE1 = ExtSyncState(on: false, generation: 1, decidedAt: .now, offEpoch: "E1")
+
+        let viaOverride = AppConfigSwitch.creatorStateDecision(
+            verifiedConfig: config(enabled: false, generation: 1), isFresh: true,
+            current: closedAtE1, thisBuild: 10, debugOverride: true, currentEpoch: "E1")
+        XCTAssertNil(viaOverride.write, "覆寫由關轉開、關閉之後沒換過世代：不寫（開關維持關閉）")
+        XCTAssertTrue(viaOverride.reopenBlocked)
+
+        let viaAppConfig = AppConfigSwitch.creatorStateDecision(
+            verifiedConfig: config(enabled: true, generation: 1), isFresh: true,
+            current: closedAtE1, thisBuild: 10, currentEpoch: "E1")
+        XCTAssertNil(viaAppConfig.write, "AppConfig 改回 1 卻沒把 generation 加 1：同一條規則")
+        XCTAssertTrue(viaAppConfig.reopenBlocked)
+        XCTAssertTrue(AppConfigSwitch.overrideReopenBlocked(debugOverride: true, current: closedAtE1,
+                                                            currentEpoch: "E1",
+                                                            verifiedConfig: config(enabled: false, generation: 1),
+                                                            lastKnownGeneration: 1),
+                      "覆寫＝開被擋下時，這台的 effectiveOn 也要當成關閉")
+
+        // 這一次就把 generation 加大 → 同一次寫入換世代，可以開。
+        let bumped = AppConfigSwitch.creatorStateDecision(
+            verifiedConfig: config(enabled: true, generation: 2), isFresh: true,
+            current: closedAtE1, thisBuild: 10, currentEpoch: "E1")
+        XCTAssertEqual(bumped.write?.on, true)
+        XCTAssertEqual(bumped.write?.generation, 2)
+        XCTAssertNil(bumped.write?.offEpoch, "開著的狀態不帶 offEpoch")
+
+        // 實測腳本 10-5／10-6：關閉期間先把 generation 加 1（記錄上 epoch 已經換成 E2）→ 10-6 重開不必再加。
+        let closedThenRotated = ExtSyncState(on: false, generation: 2, decidedAt: .now, offEpoch: "E1")
+        let reopenAfterRotation = AppConfigSwitch.creatorStateDecision(
+            verifiedConfig: config(enabled: false, generation: 2), isFresh: true,
+            current: closedThenRotated, thisBuild: 10, debugOverride: true, currentEpoch: "E2")
+        XCTAssertEqual(reopenAfterRotation.write?.on, true)
+        XCTAssertEqual(reopenAfterRotation.write?.generation, 2, "世代在 10-5 已經換過，這一次不再換")
+        XCTAssertFalse(reopenAfterRotation.reopenBlocked)
+        XCTAssertFalse(AppConfigSwitch.overrideReopenBlocked(debugOverride: true, current: closedThenRotated,
+                                                             currentEpoch: "E2", verifiedConfig: nil,
+                                                             lastKnownGeneration: 2))
+
+        // 舊資料（關閉狀態沒有 offEpoch）：不知道關閉之後換過沒有 → 保守地擋下，除非這一次就加大 generation。
+        let legacyClosed = ExtSyncState(on: false, generation: 1, decidedAt: .now)
+        XCTAssertTrue(AppConfigSwitch.creatorStateDecision(
+            verifiedConfig: nil, isFresh: false, current: legacyClosed, thisBuild: 10,
+            debugOverride: true, currentEpoch: "E1").reopenBlocked)
+        // 記錄上本來沒有開關（第一次打開）或沒有 epoch（這一次會建新的）：不擋。
+        XCTAssertEqual(AppConfigSwitch.creatorStateDecision(
+            verifiedConfig: config(enabled: true, generation: 1), isFresh: true,
+            current: nil, thisBuild: 10, currentEpoch: nil).write?.on, true)
+        XCTAssertFalse(AppConfigSwitch.reopenNeedsNewGeneration(current: legacyClosed, currentEpoch: nil,
+                                                                desiredGeneration: 1))
+    }
+
+    /// 由開轉關時記下這一刻的 epoch（`offEpoch`）；關閉期間只改 generation 的寫入沿用它（那一次寫入會換世代，
+    /// 但「關閉那一刻的世代」沒變）；寫進哪一筆記錄就以那一筆重算（衝突重試）。
+    func testClosingRecordsTheEpochItClosedAt() {
+        // 整秒：線上格式是 ISO8601，只到秒（下面最後一段要一來一回比對）。
+        let t = Date(timeIntervalSince1970: 1_790_000_000)
+        let open = ExtSyncState(on: true, generation: 1, decidedAt: t)
+        let closing = AppConfigSwitch.creatorStateDecision(
+            verifiedConfig: config(enabled: false, generation: 1), isFresh: true,
+            current: open, thisBuild: 10, currentEpoch: "E1").write
+        XCTAssertEqual(closing?.on, false)
+        XCTAssertEqual(closing?.offEpoch, "E1")
+
+        let closedAtE1 = ExtSyncState(on: false, generation: 1, decidedAt: t, offEpoch: "E1")
+        let bumpWhileClosed = AppConfigSwitch.creatorStateDecision(
+            verifiedConfig: config(enabled: false, generation: 2), isFresh: true,
+            current: closedAtE1, thisBuild: 10, currentEpoch: "E1").write
+        XCTAssertEqual(bumpWhileClosed?.generation, 2)
+        XCTAssertEqual(bumpWhileClosed?.offEpoch, "E1", "關閉期間的寫入沿用關閉那一刻的 epoch")
+
+        // 衝突重試：較新的記錄已經被另一台關掉（offEpoch＝E0）→ 以那一筆為準。
+        let resolved = ExtSyncState(on: false, generation: 1, decidedAt: .now)
+            .resolvingOffEpoch(against: ExtSyncState(on: false, generation: 1, decidedAt: .now, offEpoch: "E0"),
+                               recordEpoch: "E9")
+        XCTAssertEqual(resolved.offEpoch, "E0")
+        XCTAssertNil(ExtSyncState(on: true, generation: 1, decidedAt: .now)
+            .resolvingOffEpoch(against: closedAtE1, recordEpoch: "E1").offEpoch)
+
+        // 線上格式：沒有 offEpoch 就不寫這個 key（舊版 1.17 解碼一樣過）。
+        let data = try? JSONEncoder.snapshotEncoder.encode(open)
+        let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        XCTAssertFalse(text.contains("offEpoch"))
+        let withOff = (try? JSONEncoder.snapshotEncoder.encode(closedAtE1)).flatMap {
+            try? JSONDecoder.snapshotDecoder.decode(ExtSyncState.self, from: $0)
+        }
+        XCTAssertEqual(withOff, closedAtE1, "一來一回不掉")
+    }
+
     /// 同步閘門的覆寫讀法（必修 A (a)）：讀不到環境或身分是 `.notReady`，**不是** `.none`——
     /// `.none` 會讓試跑中的家庭照 AppConfig＝0 被寫成 off。沒存值的裝置不論環境與身分一律 `.none`。
     func testOverrideReadingIsNotReadyUntilEnvironmentAndIdentityAreKnown() {

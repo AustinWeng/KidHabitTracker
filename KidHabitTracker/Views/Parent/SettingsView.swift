@@ -93,6 +93,8 @@ struct SettingsView: View {
     @State private var syncLabTapCount = 0
     @State private var showSyncLabPIN = false
     @State private var showSyncLab = false
+    /// 實測前必修第二輪（建議二）：同步卡上［清除開關覆寫］的家長 PIN。
+    @State private var showClearOverridePIN = false
     /// 1.17 PR7（§3.5）：「已被移出（保留離線副本）」列重新打開全螢幕頁。
     @State private var showRemovedPage = false
     /// 1.17 PR7 驗收必修 4（§6.2 第 1 步）：「資料管理 → 雙向同步前的備份」的推頁與清單
@@ -863,6 +865,18 @@ struct SettingsView: View {
         .sheet(isPresented: $showSyncLab) {
             SyncLabView()
         }
+        .sheet(isPresented: $showClearOverridePIN) {
+            // 實測前必修第二輪（建議二）：覆寫讀不到環境或 Apple ID、同步實驗室也打不開時，同步卡上的出口。
+            if let family {
+                ParentPINGateSheet(
+                    family: family,
+                    subtitle: String(localized: "清除開關覆寫需要家長同意，請輸入家長 PIN。")
+                ) {
+                    syncService.clearDebugOverride()
+                    syncService.sync(family: family, profiles: family.profiles ?? allProfiles, context: modelContext)
+                }
+            }
+        }
         }
     }
 
@@ -1294,7 +1308,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             DoodleSettingsRow(
                 icon: syncService.isSyncing ? "icloud.fill" : (showsMemberUploadNote ? "icloud.and.arrow.down" : "checkmark.icloud"),
-                iconFill: syncService.syncError != nil
+                iconFill: syncService.syncError != nil || syncService.debugOverrideStall != nil
                     ? theme.red.opacity(0.7)
                     : (showsMemberUploadNote ? theme.blue.opacity(0.55) : theme.green.opacity(0.6)),
                 title: syncService.isSyncing ? String(localized: "同步中…") : String(localized: "雲端共享")
@@ -1306,6 +1320,21 @@ struct SettingsView: View {
                         .parentFont(.doodleBody(13))
                         .parentInkSoft()
                 }
+            }
+
+            // 實測前必修第二輪（建議二）：這台存了同步實驗室的開關覆寫，這一輪卻讀不到安裝環境或 Apple ID——
+            // 整輪沒有同步。只有存過覆寫值的裝置才可能出現（App Store 使用者永遠是 nil，這一格不存在）。
+            if let stall = syncService.debugOverrideStall {
+                Text(Self.debugOverrideStallText(stall))
+                    .parentFont(.doodleBody(12))
+                    .foregroundStyle(Color.appDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    showClearOverridePIN = true
+                } label: {
+                    Text("清除開關覆寫")
+                }
+                .buttonStyle(.doodle(.ghost))
             }
 
             if let err = syncService.syncError {
@@ -1387,6 +1416,17 @@ struct SettingsView: View {
 
     static func timeText(_ date: Date) -> String {
         date.formatted(date: .omitted, time: .shortened)
+    }
+
+    /// 實測前必修第二輪（建議二）：存了開關覆寫、閘門卻判斷不了開關時，同步卡上的說明（講清楚是哪一樣讀不到、
+    /// 這台現在的狀態、怎麼恢復）。
+    static func debugOverrideStallText(_ stall: DebugOverrideStall) -> String {
+        switch stall {
+        case .environmentUnavailable:
+            return String(localized: "這台設定了同步實驗室的開關覆寫，但讀不到 App 的安裝資訊（TestFlight 或 Xcode），無法判斷開關，這台的家庭同步已暫停。請確認網路正常後重新開啟 App；一直這樣的話，按「清除開關覆寫」恢復一般同步。")
+        case .identityUnavailable:
+            return String(localized: "這台設定了同步實驗室的開關覆寫，但讀不到這台的 Apple ID，無法判斷開關，這台的家庭同步已暫停。請確認已登入 iCloud、網路正常後重新開啟 App；一直這樣的話，按「清除開關覆寫」恢復一般同步。")
+        }
     }
 
     /// Parents list (editable).

@@ -193,6 +193,16 @@ enum AppConfigSwitch {
     /// **generation 只往上走（必修 A (c)）**：不論有沒有覆寫，寫出去的 generation 一律不小於記錄上的。
     /// 寫出較小的值，之後 AppConfig 再加回原來的數字時會被判成「又換了一次世代」而多換一個 epoch；
     /// 反過來把大的值留著，換世代的判定（`decideEpoch` 的「大於記錄上的」）仍然只看真的變大的那一次。
+    ///
+    /// **由關轉開一定要換過世代（實測前必修第二輪建議一）**：記錄上是關、這一次要寫開時，如果關閉之後記錄上的
+    /// extEpoch 沒換過（`ExtSyncState.offEpoch` 等於現在的 epoch）、這一次也沒有把 generation 加大，就**不寫**
+    /// （開關維持關閉，`reopenNeedsNewGeneration`）。關閉那一輪建立者照 1.16 上傳的星星已經含 outbox 裡還沒
+    /// 發布的事件；沒換世代就重開，那些事件仍是目前世代、會再被套用一次（重複加星）。覆寫與 AppConfig 兩條路
+    /// 同一條規則：Austin 要在 Console 把 generation 加 1（規格 §7.3、§7.4 本來就要求），加了之後這一次寫入
+    /// 就換世代。也順帶擋住另一種重開：建立者 Apple ID 的另一台裝置手上的 AppConfig 快取還在一小時內、內容卻是
+    /// Austin 改成 0 之前的「開」，它會把剛被 kill switch 關掉的開關寫回開（generation 沒變，這一條不讓它寫）。
+    ///
+    /// - Parameter currentEpoch: 記錄上現在的 extEpoch（由開轉關時記進 `offEpoch`；由關轉開時比對）。
     static func creatorStateWrite(
         verifiedConfig: AppConfigDTO?,
         isFresh: Bool,
@@ -200,30 +210,100 @@ enum AppConfigSwitch {
         thisBuild: Int64,
         debugOverride: Bool? = nil,
         lastKnownGeneration: Int64? = nil,
+        currentEpoch: String? = nil,
         now: Date = .now
     ) -> ExtSyncState? {
+        creatorStateDecision(verifiedConfig: verifiedConfig, isFresh: isFresh, current: current,
+                             thisBuild: thisBuild, debugOverride: debugOverride,
+                             lastKnownGeneration: lastKnownGeneration, currentEpoch: currentEpoch,
+                             now: now).write
+    }
+
+    /// `creatorStateWrite` 的完整結果：要寫的值，以及「想由關轉開、但關閉之後還沒換過世代，所以這一次不開」。
+    struct CreatorStateDecision: Sendable, Equatable {
+        /// nil ＝ 不必改（或被擋下）。
+        var write: ExtSyncState?
+        /// 想由關轉開卻被擋下（同步實驗室與設定頁的診斷；覆寫＝開時 `effectiveOn` 也要跟著當成關閉）。
+        var reopenBlocked = false
+    }
+
+    static func creatorStateDecision(
+        verifiedConfig: AppConfigDTO?,
+        isFresh: Bool,
+        current: ExtSyncState?,
+        thisBuild: Int64,
+        debugOverride: Bool? = nil,
+        lastKnownGeneration: Int64? = nil,
+        currentEpoch: String? = nil,
+        now: Date = .now
+    ) -> CreatorStateDecision {
+        let desired: ExtSyncState
         if let debugOverride {
-            guard current != nil || debugOverride else { return nil }
+            guard current != nil || debugOverride else { return CreatorStateDecision() }
             let target = verifiedConfig?.generation ?? lastKnownGeneration ?? current?.generation ?? 0
-            let desired = ExtSyncState(on: debugOverride,
-                                       generation: max(target, current?.generation ?? 0),
-                                       decidedAt: now)
-            guard let current else { return desired }
-            guard current.on != desired.on || current.generation != desired.generation else { return nil }
-            return desired
-        }
-        guard isFresh, let config = verifiedConfig else { return nil }
-        guard thisBuild >= config.minBuild else { return nil }
-        guard let current else {
-            return config.memberSyncEnabled
-                ? ExtSyncState(on: true, generation: config.generation, decidedAt: now)
-                : nil
-        }
-        let desired = ExtSyncState(on: config.memberSyncEnabled,
-                                   generation: max(config.generation, current.generation),
+            desired = ExtSyncState(on: debugOverride,
+                                   generation: max(target, current?.generation ?? 0),
                                    decidedAt: now)
-        guard current.on != desired.on || current.generation != desired.generation else { return nil }
-        return desired
+        } else {
+            guard isFresh, let config = verifiedConfig else { return CreatorStateDecision() }
+            guard thisBuild >= config.minBuild else { return CreatorStateDecision() }
+            guard current != nil else {
+                return CreatorStateDecision(write: config.memberSyncEnabled
+                                            ? ExtSyncState(on: true, generation: config.generation, decidedAt: now)
+                                            : nil)
+            }
+            desired = ExtSyncState(on: config.memberSyncEnabled,
+                                   generation: max(config.generation, current?.generation ?? 0),
+                                   decidedAt: now)
+        }
+        guard let current else { return CreatorStateDecision(write: desired) }
+        guard current.on != desired.on || current.generation != desired.generation else {
+            return CreatorStateDecision()
+        }
+        if desired.on, reopenNeedsNewGeneration(current: current, currentEpoch: currentEpoch,
+                                                desiredGeneration: desired.generation) {
+            return CreatorStateDecision(write: nil, reopenBlocked: true)
+        }
+        var write = desired
+        write.offEpoch = offEpochToWrite(current: current, desiredOn: desired.on, currentEpoch: currentEpoch)
+        return CreatorStateDecision(write: write)
+    }
+
+    /// 由關轉開之前的檢查（實測前必修第二輪建議一）：回 true ＝ 這一次不能開，要先把 generation 加 1。
+    ///
+    /// 不擋的情況：記錄上沒有開關（第一次打開，會建立 epoch）、記錄上本來就是開、這一次寫入就把 generation
+    /// 加大（同一次寫入換世代）、記錄上沒有 epoch（這一次寫入會建新的 epoch），以及關閉之後已經換過世代
+    /// （`offEpoch` 和現在的 epoch 不同，例如實測腳本 10-5 先在關閉期間把 generation 加 1、10-6 才重開）。
+    /// 記錄上的關閉狀態沒有 `offEpoch`（舊資料）→ 不知道關閉之後換過沒有，保守地擋下。
+    static func reopenNeedsNewGeneration(current: ExtSyncState?,
+                                         currentEpoch: String?,
+                                         desiredGeneration: Int64) -> Bool {
+        guard let current, !current.on else { return false }
+        if desiredGeneration > current.generation { return false }
+        guard let currentEpoch, !currentEpoch.isEmpty else { return false }
+        guard let offEpoch = current.offEpoch else { return true }
+        return offEpoch == currentEpoch
+    }
+
+    /// 要寫出去的 `offEpoch`：由開轉關記下這一刻的 epoch；關閉期間的寫入沿用；開啟時不帶。
+    static func offEpochToWrite(current: ExtSyncState?, desiredOn: Bool, currentEpoch: String?) -> String? {
+        guard !desiredOn else { return nil }
+        guard let current else { return currentEpoch }
+        return current.on ? currentEpoch : current.offEpoch
+    }
+
+    /// 覆寫＝開、而記錄上的開關還不能重新打開（關閉之後沒換過世代）：這一台的 `effectiveOn` 要跟著當成關閉。
+    /// 不然覆寫會讓這台照樣走建立者路線，用沒換過的 epoch 把 outbox 裡的舊事件再套一次——建議一的情境。
+    /// 成員裝置同一條規則：家庭記錄還是關，就不因為自己的覆寫而先開始寫成員記錄（§7.3「開啟要一致」）。
+    static func overrideReopenBlocked(debugOverride: Bool?,
+                                      current: ExtSyncState?,
+                                      currentEpoch: String?,
+                                      verifiedConfig: AppConfigDTO?,
+                                      lastKnownGeneration: Int64?) -> Bool {
+        guard debugOverride == true, let current, !current.on else { return false }
+        let target = verifiedConfig?.generation ?? lastKnownGeneration ?? current.generation
+        return reopenNeedsNewGeneration(current: current, currentEpoch: currentEpoch,
+                                        desiredGeneration: max(target, current.generation))
     }
 }
 
@@ -506,4 +586,21 @@ struct DebugOverrideContext: Sendable, Equatable {
                                                      in: defaults) else { return .none }
         return .value(value)
     }
+
+    /// `.notReady` 的原因（實測前必修第二輪建議二：設定頁同步卡要講得出是哪一樣讀不到）。
+    /// 讀法不是 `.notReady` 時回 nil。
+    func stall(in defaults: UserDefaults = .standard) -> DebugOverrideStall? {
+        guard reading(in: defaults) == .notReady else { return nil }
+        return environment == nil ? .environmentUnavailable : .identityUnavailable
+    }
+}
+
+/// 實測前必修第二輪（建議二）：存了本機開關覆寫、同步閘門卻判斷不了開關的原因——這一輪整輪沒有同步。
+/// 設定頁同步卡用它講清楚「為什麼這台停了」，並提供［清除開關覆寫］（覆寫讀不到環境或身分時，
+/// 同步實驗室本身也打不開，那是唯一的出口）。
+enum DebugOverrideStall: Sendable, Equatable {
+    /// `AppTransaction.shared` 讀不到或驗證不過（沒有安裝紀錄、離線、回傳 unverified…）。
+    case environmentUnavailable
+    /// 環境讀到了（TestFlight／Xcode），這台的 Apple ID（userRecordName）還沒讀到（沒登入 iCloud、離線…）。
+    case identityUnavailable
 }

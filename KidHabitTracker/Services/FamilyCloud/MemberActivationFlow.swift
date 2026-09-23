@@ -183,10 +183,88 @@ enum MemberActivationPlanner {
         existing.merged(with: LegacyChangeScanner.discardList(from: report))
     }
 
+    /// ④ 要一起寫進成員記錄的星星事件（實測前必修 C 第二輪，殘留二）。
+    ///
+    /// 以前這一步把舊世代事件**全部丟掉**（`events: []`）。兌換的扣星被丟掉、兌換內容卻已經合併進家庭
+    /// 資料時，之後按「拒絕」記的退回在建立者那邊找不到配對扣星，就照「開關關閉時代的舊兌換」照常退——
+    /// 淨多星。所以捨棄時把配對資訊留下來：
+    ///
+    /// | 事件（記錄上的 ∪ 這台 outbox 的，扣掉已在 A／已決定的） | 寫進記錄 |
+    /// |---|---|
+    /// | `ep` ＝ 目前世代（同一個 Apple ID 另一台已經送出的） | 原樣（不是這一次要捨棄的東西） |
+    /// | 舊世代的扣星（`rdm:<id>:spend`、`pen:<id>:apply`） | 加上 `discarded` 標記：建立者以「略過」記進已決定清單，配對退回跟著略過 |
+    /// | 舊世代的退回（`rdm:<id>:refund`、`pen:<id>:revoke／makeup`） | 原樣：成員的退回跟著扣星走（扣星扣過或找不到→照常退；扣星被略過→略過） |
+    /// | 其他舊世代事件 | 照舊丟掉（§6.5「預設捨棄」；家長在畫面上看得到筆數） |
+    ///
+    /// 其他舊世代事件不留：任務核准的 id 由（指派, 日期）決定，對齊之後家長可能重新核准同一個實例，
+    /// 留下一筆「略過」會把新的那一次也擋掉。扣星的 id 綁著那一筆兌換／約定，不會重做，所以留得住。
+    /// 退回留原樣而不是也標記：成員的退回不可能照 1.16 上傳過（成員寫不進 family-<code>），跟著扣星
+    /// 走就是淨額 0；標記成略過的話，扣星已經扣過的那一種會變成淨少星。
+    ///
+    /// - Parameter excludedChildIds: §6.3 只在這台的小孩（捨棄清單裡 `kind = profile` 的）：他不同步，
+    ///   指到他的事件一筆都不送（送出去建立者那邊沒有這個小孩，只會一直保留在記錄上）。
+    static func activationEvents(recorded: [StarEvent],
+                                 outbox: [StarEvent],
+                                 applied: AppliedStarEventSet,
+                                 decided: DecidedStarEventSet,
+                                 epoch: String,
+                                 excludedChildIds: Set<UUID> = []) -> [StarEvent] {
+        var seen: Set<UUID> = []
+        var kept: [StarEvent] = []
+        for event in recorded + outbox {
+            guard seen.insert(event.id).inserted else { continue }
+            guard !applied.contains(event.id), decided.decision(for: event.id) == nil else { continue }
+            guard !excludedChildIds.contains(event.child) else { continue }
+            if event.ep == epoch || StarEventLedger.pairedDebitId(of: event) != nil {
+                kept.append(event)
+            } else if !StarEventLedger.pairedCreditIds(of: event).isEmpty {
+                kept.append(event.markedDiscarded())
+            }
+        }
+        return kept.sorted { $0.id.uuidString < $1.id.uuidString }
+    }
+
+    /// §6.5 畫面上「這台有 N 筆星星變動還沒傳回去，這些也不會補送」的 N：這台 outbox 裡**真的會被捨棄**
+    /// 的筆數（實測前必修 D 的「還沒有結局」再扣掉會照常送出的）。
+    ///
+    /// 會照常送出、不算進 N 的：目前世代的事件；配對扣星已經扣過（在 A 或家長按過［套用］）的退回；
+    /// 配對退回已經套用過的扣星（建立者會讓扣星跟著套用，淨額 0）。配對扣星不在這台、也還沒有結局的
+    /// 退回同樣會送出（建立者那邊找得到扣星就跟著它、找不到就照常退），不算進 N。
+    /// §6.3 只在這台的小孩的事件一筆都不送（`excludedChildIds`），還沒有結局的都算進 N。
+    static func discardedEventCount(outbox: [StarEvent],
+                                    recorded: [StarEvent],
+                                    applied: AppliedStarEventSet,
+                                    decided: DecidedStarEventSet,
+                                    epoch: String,
+                                    excludedChildIds: Set<UUID> = []) -> Int {
+        let unresolved = MemberOutboxResolution.unresolved(outbox, applied: applied, decided: decided)
+        let kept = activationEvents(recorded: recorded, outbox: outbox, applied: applied,
+                                    decided: decided, epoch: epoch, excludedChildIds: excludedChildIds)
+        let discardedDebits = Set(kept.filter(\.discarded).map(\.id))
+        func creditSettled(_ id: UUID) -> Bool {
+            applied.contains(id) || decided.decision(for: id) == .applied
+        }
+        return unresolved.filter { event in
+            if excludedChildIds.contains(event.child) { return true }
+            if event.ep == epoch { return false }
+            if let debitId = StarEventLedger.pairedDebitId(of: event) {
+                // 退回：只有配對扣星也在這一次被捨棄（或早就被略過）時才會跟著被略過。
+                return discardedDebits.contains(debitId) || decided.decision(for: debitId) == .skipped
+            }
+            let creditIds = StarEventLedger.pairedCreditIds(of: event)
+            if !creditIds.isEmpty { return !creditIds.contains(where: creditSettled) }
+            return true
+        }.count
+    }
+
     /// ④ 的寫入內容。內容欄位一律**不帶**（`snapshot: nil`）：
     /// 第 3 步之後本機已經等於 canonical，這一次寫入只是把 activation／捨棄清單／epoch
     /// 放上去；下一輪 `performSync` 才決定要不要帶內容。`snapshot == nil` 時
     /// `MemberRecordPlanner` 會把伺服器上的 `dataJSON`／`contentHash` 真的清掉（F14）。
+    ///
+    /// - Parameter events: `activationEvents(…)` 的結果（實測前必修 C 第二輪）：舊世代的扣星帶著捨棄標記、
+    ///   舊世代的退回與同一個 Apple ID 另一台已送出的目前世代事件原樣留著；其餘舊世代事件照舊不送
+    ///   （§6.2 第 3 步、F17）。
     static func writeInputs(recordName: String,
                             code: String,
                             me: String,
@@ -195,6 +273,7 @@ enum MemberActivationPlanner {
                             discarded: DiscardList,
                             activation: MemberActivation,
                             epoch: String,
+                            events: [StarEvent] = [],
                             baseCanonicalAt: Date?,
                             label: String?,
                             appVersion: String?,
@@ -202,8 +281,7 @@ enum MemberActivationPlanner {
         MemberWriteInputs(
             recordName: recordName, code: code, me: me, existing: existing,
             rosterStatus: rosterStatus, snapshot: nil,
-            // 星星事件：第 3 步已經把本機星星退回 canonical，舊事件一律不送（§6.2 第 3 步、F17）。
-            events: [],
+            events: events,
             discarded: discarded, activation: activation, epoch: epoch,
             baseCanonicalAt: baseCanonicalAt, label: label, appVersion: appVersion,
             hasLocalOnlyContent: false, differsFromCanonical: false,
@@ -241,9 +319,10 @@ final class MemberActivationCoordinator {
     private(set) var phase: Phase = .idle
     private(set) var report = LegacyChangeReport()
     private(set) var mode: MemberActivationMode = .firstTime
-    /// §6.5：舊世代 outbox 裡還沒套用的事件筆數（「這台有 N 筆星星變動還沒傳回去」）。
+    /// §6.5：舊世代 outbox 裡還沒套用的事件筆數（「這台有 N 筆星星變動還沒傳回去，這些也不會補送」）。
     /// 實測前必修 D：只算**真的還沒有結局**的——已經在 A（建立者套用了）或已決定清單裡的不算
     /// （`MemberOutboxResolution.unresolved`，和離開前盤點、開關關閉時的「暫停傳回」同一個判定）。
+    /// 實測前必修 C 第二輪：再扣掉會照常送出的配對事件（`MemberActivationPlanner.discardedEventCount`）。
     private(set) var pendingStarEventCount = 0
     /// ① 寫出去的備份檔（畫面上要能分享）。
     private(set) var backupURL: URL?
@@ -318,9 +397,14 @@ final class MemberActivationCoordinator {
             )
             // §6.4：第二台先用記錄上的捨棄清單過濾，第一台已經捨棄過的不再問一次。
             report = LegacyChangeScanner.filtered(scanned, with: existingDiscarded)
-            pendingStarEventCount = MemberOutboxResolution.unresolved(outbox.committedEvents(code: code),
-                                                                      applied: resolvedApplied,
-                                                                      decided: resolvedDecided).count
+            // 實測前必修 D ＋ C 第二輪：只算真的會被捨棄的（還沒有結局、而且不是會照常送出的配對事件）。
+            // §6.3 只在這台的小孩（這一次檢視之後的捨棄清單）的事件不送，照樣算進去。
+            pendingStarEventCount = MemberActivationPlanner.discardedEventCount(
+                outbox: outbox.committedEvents(code: code),
+                recorded: StarEvent.decodeList(existingRecord?.starEventsJSON).events,
+                applied: resolvedApplied, decided: resolvedDecided, epoch: epoch ?? "",
+                excludedChildIds: MemberActivationPlanner.discardList(existing: existingDiscarded,
+                                                                      report: report).profileIds)
             if report.isEmpty && !(mode == .generationChanged && pendingStarEventCount > 0) {
                 await activate(family: family, profiles: profiles, context: context)
             } else {
@@ -378,10 +462,21 @@ final class MemberActivationCoordinator {
                 existing: MemberActivation.decode(existingRecord?.activation),
                 mode: mode, deviceTag: deviceTag, generation: generation, now: now
             )
+            // 實測前必修 C 第二輪（殘留二）：舊世代的扣星不再丟掉，帶著捨棄標記留在記錄上（建立者記成略過，
+            // 配對退回跟著略過）；舊世代的退回原樣留著（跟著扣星走）。記錄上同一個 Apple ID 另一台已經送出的
+            // 事件也要留著——以前的 `events: []` 會把它們一起清掉。
+            let applied = resolvedApplied
+            let decided = resolvedDecided
+            let ownEvents = outbox.committedEvents(code: code)
+            let localOnlyChildren = discarded.profileIds
+            let events = MemberActivationPlanner.activationEvents(
+                recorded: StarEvent.decodeList(existingRecord?.starEventsJSON).events,
+                outbox: ownEvents, applied: applied, decided: decided, epoch: epoch,
+                excludedChildIds: localOnlyChildren)
             let inputs = MemberActivationPlanner.writeInputs(
                 recordName: recordName, code: code, me: me, existing: existingRecord,
                 rosterStatus: rosterStatus, discarded: discarded, activation: activation,
-                epoch: epoch, baseCanonicalAt: baseCanonicalAt,
+                epoch: epoch, events: events, baseCanonicalAt: baseCanonicalAt,
                 label: MemberRecordLabel.stored(code: code, in: defaults),
                 appVersion: appVersion, now: now
             )
@@ -393,6 +488,11 @@ final class MemberActivationCoordinator {
                     next.existing = fresher
                     next.recordName = fresher?.recordName ?? recordName
                     next.discarded = DiscardList.decode(fresher?.discardedJSON).merged(with: discarded)
+                    // 衝突重試：和較新的那一版記錄上的事件重算（同一個 Apple ID 的另一台可能剛寫過）。
+                    next.events = MemberActivationPlanner.activationEvents(
+                        recorded: StarEvent.decodeList(fresher?.starEventsJSON).events,
+                        outbox: ownEvents, applied: applied, decided: decided, epoch: epoch,
+                        excludedChildIds: localOnlyChildren)
                     return MemberRecordPlanner.plan(next)
                 }
                 if let saved { existingRecord = saved }
@@ -400,7 +500,8 @@ final class MemberActivationCoordinator {
                 throw MemberActivationError.recordWriteFailed(MemberRecordStore.diagnostic(error))
             }
 
-            // ⑤ 成功之後才動記錄器：清空 outbox（舊世代／被捨棄的事件一律不送，F17），
+            // ⑤ 成功之後才動記錄器：清空 outbox（舊世代事件不再從這台送；要留的扣星／退回已經在 ④ 寫進
+            //    成員記錄，之後每一輪由記錄帶著走，直到建立者給了結局——I5），
             //    並把 §6.3 只在這台的小孩排除在事件之外（他不同步，事件送出去沒有意義）。
             //
             //    outbox 清兩次是刻意的：正式路徑上這兩個 `StarEventOutbox` 指向同一個檔案

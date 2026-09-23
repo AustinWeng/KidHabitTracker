@@ -136,9 +136,20 @@ struct SyncLabView: View {
 
     private var diagnosticsSection: some View {
         Section {
-            // 實測前必修 A：最後一輪讀到的 family-<code> 開關（extSyncState 的 on／generation、extEpoch 前 8 碼），
-            // 以及同步閘門這一輪讀到的覆寫（none／on／off／not-ready：not-ready＝環境或身分還沒讀到，那一輪整輪不做）。
-            diagnosticRow("record: \(syncService.lastReadFamilySwitch?.summary ?? "-")")
+            // 實測前必修第二輪（建議三）：「ext 那一行」＝這次開 App 最後讀到的 family-<code>，格式和實測腳本一致
+            // （`ext on=… gen=… epoch=…`，epoch 只留前 8 碼；關閉中多帶 `offEpoch=…`）。分清「這次開 App 還沒讀到」、
+            // 「雲端沒有記錄」與「記錄上沒有擴充欄位」，下一行是讀到的時間（覆寫還沒就緒、整輪不做的那一輪也會更新）。
+            diagnosticRow(Self.extLine(syncService.lastFamilySwitchReading))
+            if let reading = syncService.lastFamilySwitchReading {
+                diagnosticRow(String(localized: "讀取時間：\(reading.readAt.formatted(date: .omitted, time: .standard))"))
+            }
+            // 實測前必修第二輪（建議一）：由關轉開被擋下（關閉之後家庭記錄還沒換過世代）。
+            if syncService.switchReopenBlocked {
+                Text("家庭記錄在開關關閉之後還沒換過世代，開關不會重新打開。要重新打開，先在 CloudKit Console 把 appconfig-v1 的 generation 加 1，再按「立刻重讀開關」。")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+            // 同步閘門這一輪讀到的覆寫（none／on／off／not-ready：not-ready＝環境或身分還沒讀到，那一輪整輪不做）。
             diagnosticRow("override: \(syncService.debugOverrideReading().diagnosticName)")
             diagnosticRow("state: \(Self.memberStateSummary(code: familyCode))")
             diagnosticRow("upload: \(String(describing: syncService.memberUploadState))")
@@ -178,6 +189,21 @@ struct SyncLabView: View {
         parts.append("minBuild=\(cache.lastKnownMinBuild.map(String.init) ?? "-")")
         parts.append("heldHours=\(cache.lastKnownHeldHours.map(String.init) ?? "-")")
         return parts.joined(separator: " ")
+    }
+
+    /// 「ext 那一行」（實測前必修第二輪建議三）。讀到開關或 epoch 時是診斷 token（`ext on=… gen=… epoch=…`，
+    /// 不翻譯，實測腳本逐字比對）；另外三種情況是給人看的一句話（三語）。
+    static func extLine(_ reading: FamilySwitchReading?) -> String {
+        switch reading {
+        case nil:
+            return String(localized: "ext：這次開 App 還沒讀到家庭記錄")
+        case .recordMissing?:
+            return String(localized: "ext：雲端沒有這個家庭的記錄")
+        case .noExtFields?:
+            return String(localized: "ext：記錄上沒有擴充欄位（開關從沒開過）")
+        case .ext(let snapshot, _)?:
+            return "ext \(snapshot.summary)"
+        }
     }
 
     /// `MemberSyncState.<code>`（UserDefaults，App 重啟也在）：上一輪的 route 與啟用狀態。

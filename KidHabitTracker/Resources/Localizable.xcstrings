@@ -33066,6 +33066,198 @@
           }
         }
       }
+    },
+    "清除開關覆寫": {
+      "comment": "1.17 實測前必修第二輪（建議二）：設定頁同步卡的按鈕——移除這台存的本機開關覆寫（＝同步實驗室選回「跟隨遠端開關」）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Switch Override"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スイッチの上書きを解除"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除開關覆寫"
+          }
+        }
+      }
+    },
+    "清除開關覆寫需要家長同意，請輸入家長 PIN。": {
+      "comment": "1.17 實測前必修第二輪（建議二）：［清除開關覆寫］前的家長 PIN 副標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clearing the switch override requires parent approval. Please enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スイッチの上書きを解除するには保護者の確認が必要です。保護者用 PIN を入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除開關覆寫需要家長同意，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "這台設定了同步實驗室的開關覆寫，但讀不到 App 的安裝資訊（TestFlight 或 Xcode），無法判斷開關，這台的家庭同步已暫停。請確認網路正常後重新開啟 App；一直這樣的話，按「清除開關覆寫」恢復一般同步。": {
+      "comment": "1.17 實測前必修第二輪（建議二）：存了本機開關覆寫、但 AppTransaction 讀不到——這一輪整輪沒有同步（同步卡紅字）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device has a Sync Lab switch override, but the app's install information (TestFlight or Xcode) can't be read, so the switch can't be determined and family sync on this device is paused. Check your network connection and reopen the app. If this keeps happening, tap “Clear Switch Override” to return to normal sync."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には同期ラボのスイッチ上書きが設定されていますが、アプリのインストール情報（TestFlight または Xcode）を読み取れないため、スイッチを判断できず、この端末の家族同期は一時停止しています。ネットワークを確認してからアプリを開き直してください。解決しない場合は「スイッチの上書きを解除」をタップすると通常の同期に戻ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台設定了同步實驗室的開關覆寫，但讀不到 App 的安裝資訊（TestFlight 或 Xcode），無法判斷開關，這台的家庭同步已暫停。請確認網路正常後重新開啟 App；一直這樣的話，按「清除開關覆寫」恢復一般同步。"
+          }
+        }
+      }
+    },
+    "這台設定了同步實驗室的開關覆寫，但讀不到這台的 Apple ID，無法判斷開關，這台的家庭同步已暫停。請確認已登入 iCloud、網路正常後重新開啟 App；一直這樣的話，按「清除開關覆寫」恢復一般同步。": {
+      "comment": "1.17 實測前必修第二輪（建議二）：存了本機開關覆寫、環境讀到了但這台的 Apple ID（userRecordName）讀不到——這一輪整輪沒有同步（同步卡紅字）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device has a Sync Lab switch override, but this device's Apple ID can't be read, so the switch can't be determined and family sync on this device is paused. Make sure you're signed in to iCloud and connected to the network, then reopen the app. If this keeps happening, tap “Clear Switch Override” to return to normal sync."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には同期ラボのスイッチ上書きが設定されていますが、この端末の Apple ID を読み取れないため、スイッチを判断できず、この端末の家族同期は一時停止しています。iCloud にサインインしてネットワークに接続していることを確認し、アプリを開き直してください。解決しない場合は「スイッチの上書きを解除」をタップすると通常の同期に戻ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台設定了同步實驗室的開關覆寫，但讀不到這台的 Apple ID，無法判斷開關，這台的家庭同步已暫停。請確認已登入 iCloud、網路正常後重新開啟 App；一直這樣的話，按「清除開關覆寫」恢復一般同步。"
+          }
+        }
+      }
+    },
+    "家庭記錄在開關關閉之後還沒換過世代，開關不會重新打開。要重新打開，先在 CloudKit Console 把 appconfig-v1 的 generation 加 1，再按「立刻重讀開關」。": {
+      "comment": "1.17 實測前必修第二輪（建議一）：同步實驗室——由關轉開被擋下（關閉之後 extEpoch 沒換過；重開前要把 generation 加 1）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The family record hasn't moved to a new generation since the switch was turned off, so the switch won't turn back on. To turn it back on, first increase the generation of appconfig-v1 by 1 in the CloudKit Console, then tap “Re-read Switch Now”."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スイッチをオフにしてから家族レコードの世代が変わっていないため、スイッチは再びオンになりません。オンに戻すには、まず CloudKit Console で appconfig-v1 の generation を 1 増やしてから、「スイッチを今すぐ再読込」をタップしてください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家庭記錄在開關關閉之後還沒換過世代，開關不會重新打開。要重新打開，先在 CloudKit Console 把 appconfig-v1 的 generation 加 1，再按「立刻重讀開關」。"
+          }
+        }
+      }
+    },
+    "ext：這次開 App 還沒讀到家庭記錄": {
+      "comment": "1.17 實測前必修第二輪（建議三）：同步實驗室「ext 那一行」——這次開 App 還沒讀到 family-<code>",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ext: family record not read yet since the app was opened"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ext：アプリを開いてからまだ家族レコードを読み込んでいません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ext：這次開 App 還沒讀到家庭記錄"
+          }
+        }
+      }
+    },
+    "ext：雲端沒有這個家庭的記錄": {
+      "comment": "1.17 實測前必修第二輪（建議三）：同步實驗室「ext 那一行」——雲端沒有 family-<code>",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ext: there is no record for this family in the cloud"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ext：クラウドにこの家族のレコードがありません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ext：雲端沒有這個家庭的記錄"
+          }
+        }
+      }
+    },
+    "ext：記錄上沒有擴充欄位（開關從沒開過）": {
+      "comment": "1.17 實測前必修第二輪（建議三）：同步實驗室「ext 那一行」——讀到了記錄，但沒有 extSyncState 也沒有 extEpoch",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ext: the record has no extension fields (the switch has never been on)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ext：レコードに拡張フィールドがありません（スイッチは一度もオンになっていません）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ext：記錄上沒有擴充欄位（開關從沒開過）"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

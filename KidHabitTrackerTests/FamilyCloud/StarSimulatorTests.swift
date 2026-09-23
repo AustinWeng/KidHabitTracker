@@ -5,10 +5,13 @@ import XCTest
 ///
 /// **預設跑幾個：2,000 個**（種子 1...2000），也就是規格 §12 第 4 列的驗收標準本身，
 /// 不藏在環境變數後面。每個序列 50 到 200 步，其中約 30% 是「乾淨序列」（§11.2 (e) 零容忍）。
-/// 實測 **10.4 秒**（iPhone 17 Pro 模擬器），設計 §5.4 的門檻是 60 秒，所以不需要分批。
+/// 實測約 **24.5 秒**（iPhone 17 Pro 模擬器；實測前必修 C 第三輪加了配對專用排程與 §6.5 檢視，之前 15 秒），
+/// 設計 §5.4 的門檻是 60 秒，所以不需要分批。**每個種子都跑完才計數**（第二輪以前第三個失敗就停，負向對照的
+/// 紅燈數被截在 3）；完整重播資料只印前三個，每個紅燈序列另印一行第一個失敗。
 ///
-/// 本機想快一點迭代時 `TEST_RUNNER_STAR_PROPERTY_QUICK=1` 改跑前 250 個（約 1.3 秒）；
-/// 那是完整 2,000 個的前綴，不是另一批種子。
+/// 本機想快一點迭代時 `TEST_RUNNER_STAR_PROPERTY_QUICK=1` 改跑前 250 個（約 3 秒）；
+/// 那是完整 2,000 個的前綴，不是另一批種子。驗收範圍以外的種子用
+/// `TEST_RUNNER_STAR_PROPERTY_RANGE=2001-22000`（`testStarProperty_exploreRange`，沒設就略過）。
 ///
 /// **失敗怎麼重播：** 失敗的完整動作序列走 `print`（XCTFail 的訊息會被截斷），
 /// 在 xcodebuild 的 log 裡找 `===== 性質測試失敗 =====`。單獨重跑一個種子：
@@ -79,6 +82,20 @@ final class StarSimulatorTests: XCTestCase {
         }
     }
 
+    /// 驗收範圍以外的種子（排查用，預設不跑）：`TEST_RUNNER_STAR_PROPERTY_RANGE=2001-12000`。
+    /// 和驗收用的 2,000 個序列走同一個 `runSequences`（同樣全部跑完才計數、印前三個完整重播）。
+    func testStarProperty_exploreRange() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let raw = env["STAR_PROPERTY_RANGE"] ?? env["TEST_RUNNER_STAR_PROPERTY_RANGE"] else {
+            throw XCTSkip("沒有設 STAR_PROPERTY_RANGE（排查用，驗收只看 1…2000）")
+        }
+        let parts = raw.split(separator: "-").compactMap { UInt64($0) }
+        guard parts.count == 2, parts[0] <= parts[1] else {
+            return XCTFail("STAR_PROPERTY_RANGE 要寫成「起-迄」，例如 2001-12000")
+        }
+        runSequences(seeds: parts[0] ... parts[1], label: "排查用的種子 \(parts[0])…\(parts[1])")
+    }
+
     // MARK: - 手寫情境：標準答案用手算，不靠隨機序列碰運氣
 
     /// §4.2「同一個 id、兩台 δ 不同」：以**第一個被套用的** δ 為準，第二筆什麼都不做。
@@ -132,24 +149,39 @@ final class StarSimulatorTests: XCTestCase {
 
     private func runSequences(seeds: ClosedRange<UInt64>, label: String) {
         var failures: [String] = []
+        /// 紅燈的種子（**全部跑完才計數**）。以前第三個失敗就 `break`，負向對照的「只有 3 個失敗」
+        /// 其實是這個上限——驗收讀成「對 C 項不敏感」。現在每個種子都跑，完整重播資料仍然只印前三個。
+        var failedSeeds: [UInt64] = []
+        /// 每一條不變式各紅了幾個序列（取每個序列第一個失敗訊息的標籤，例如 "(P2)"、"(a)"）。
+        var failedByInvariant: [String: Int] = [:]
+        /// 每個紅燈序列的第一個失敗（一行、截短），負向對照與排查用。
+        var failureLines: [String] = []
         var total = SimStats()
         var cleanCount = 0
-        var residualSeeds = 0
         let started = Date()
         for seed in seeds {
             let simulator = StarSimulator(seed: seed)
             let result = simulator.run()
             total.add(result.stats)
             if result.config.clean { cleanCount += 1 }
-            if result.stats.creditsAppliedBeforeDebitSkip > 0 { residualSeeds += 1 }
             if !result.passed {
-                // XCTFail 的訊息會被截斷，完整重播序列走 print（進 xcodebuild 的 log）。
-                print("\n===== 性質測試失敗 =====\n" + result.report() + "\n===== 失敗結束 =====\n")
-                failures.append("種子 \(seed)：\(result.failures.first ?? "")")
-                if failures.count >= 3 { break }   // 印三個就夠讀了
+                failedSeeds.append(seed)
+                let first = result.failures.first ?? ""
+                failedByInvariant[Self.invariantTag(of: first), default: 0] += 1
+                if failureLines.count < 40 { failureLines.append("    種子 \(seed)：\(first.prefix(360))") }
+                if failures.count < 3 {
+                    // XCTFail 的訊息會被截斷，完整重播序列走 print（進 xcodebuild 的 log）。
+                    print("\n===== 性質測試失敗 =====\n" + result.report() + "\n===== 失敗結束 =====\n")
+                    failures.append("種子 \(seed)：\(first)")
+                }
             }
         }
         let elapsed = Date().timeIntervalSince(started)
+        let byInvariant = failedByInvariant.sorted { $0.key < $1.key }.map { "\($0.key)×\($0.value)" }.joined(separator: " ")
+        print("""
+        [§11.2 紅燈] \(label)：\(failedSeeds.count) / \(seeds.count) 個序列失敗（\(byInvariant.isEmpty ? "無" : byInvariant)）
+          失敗種子（前 80 個）：\(failedSeeds.prefix(80).map(String.init).joined(separator: " "))
+        """ + (failureLines.isEmpty ? "" : "\n" + failureLines.joined(separator: "\n")))
         print("""
         [§11.2 性質測試] \(label)：\(seeds.count) 個序列、\(String(format: "%.1f", elapsed)) 秒
           乾淨序列 \(cleanCount) 個（\(seeds.count == 0 ? 0 : cleanCount * 100 / seeds.count)%）
@@ -159,10 +191,30 @@ final class StarSimulatorTests: XCTestCase {
           §4.8 無法解釋差異 \(total.unexplainedDiffs)（收斂後仍留著的純顯示落差 \(total.staleClockDiffs)）
           小孩被刪而保留的事件 \(total.heldEvents)
           延遲刪除掛號 \(total.heldChildDeletes)、vault 復原 \(total.vaultRestores)
-          退回跟著扣星略過 \(total.pairedSkips)、退回等扣星 \(total.pairedWaits) 次
-          退回早於扣星略過（已知殘留）\(total.creditsAppliedBeforeDebitSkip) 筆、出現在 \(residualSeeds) 個序列
+          配對群組 \(total.pairGroups) 個（有退回的 \(total.pairGroupsWithCredits)）：全部套用 \(total.groupsAll)、全部不套用 \(total.groupsNothing)
+          配對規則衍生的略過 \(total.pairedSkips)、退回等扣星 \(total.pairedWaits) 次
+          三條修法走到的次數：(a) 退回跟著同一輪收下／核准的扣星跨世代套用 \(total.creditsFollowingDebitAcrossGenerations)、(b) 扣星跟著先生效的退回套用 \(total.debitsFollowingAppliedCredit)、(c) 成員 §6.5 捨棄的扣星以略過結案 \(total.discardedDebitsSkipped)
+          §6.5／§6.4 檢視 \(total.memberReviews) 次（捨棄扣星 \(total.reviewDiscardedDebits) 筆）
+          F25（§4.9 已知例外：建立者的舊世代退回、扣星更早就扣過，家長略過；待 Austin 決定）放行 \(total.lwwProtectedCredits) 筆
+          配對排程：兌換後立刻拒絕 \(total.scheduleRedeemDeny)、扣星延遲上傳 \(total.scheduleDelayedDebit)、約定補救與撤銷 \(total.schedulePenaltyPair)、家長交錯按 \(total.scheduleParentAlternate)、§6.5 換世代檢視 \(total.scheduleReview)
         """)
-        XCTAssertTrue(failures.isEmpty, "\(label)有 \(failures.count) 個失敗：\n\n" + failures.joined(separator: "\n\n"))
+        XCTAssertTrue(failedSeeds.isEmpty,
+                      "\(label)有 \(failedSeeds.count) 個序列失敗（\(byInvariant)），前三個：\n\n"
+                      + failures.joined(separator: "\n\n"))
+        // 三條修法都真的被走到（不是因為序列從來不製造那種順序才通過）。
+        if seeds.count >= Self.acceptanceSequenceCount {
+            XCTAssertGreaterThan(total.creditsFollowingDebitAcrossGenerations, 0, "隨機序列沒有走到「退回跟著同一輪收下／核准的扣星跨世代套用」")
+            XCTAssertGreaterThan(total.debitsFollowingAppliedCredit, 0, "隨機序列沒有走到「扣星跟著先生效的退回套用」")
+            XCTAssertGreaterThan(total.discardedDebitsSkipped, 0, "隨機序列沒有走到「成員 §6.5 捨棄的扣星以略過結案」")
+        }
+    }
+
+    /// 失敗訊息開頭的不變式標籤（"(a)"、"(P2)"…）；沒有括號標籤的歸成「其他」。
+    static func invariantTag(of failure: String) -> String {
+        guard let open = failure.firstIndex(of: "("),
+              let close = failure[open...].firstIndex(of: ")"),
+              failure.distance(from: failure.startIndex, to: open) < 12 else { return "其他" }
+        return String(failure[open ... close])
     }
 
     private func baseline(child: UUID, current: Int, total: Int) -> ServerBaseline {

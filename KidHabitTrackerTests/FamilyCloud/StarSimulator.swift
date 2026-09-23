@@ -11,11 +11,14 @@ import Foundation
 //      δ 一律用 1.16 的公式（`PointsService` 的 streakBonus／max(1, base/2)／min(stars, currentStars)）
 //      在**那台裝置當下的本機值**上算出來。
 //   2. **星星怎麼變是正式程式碼算的**：`StarEventLedger.apply`／`displayValues`／
-//      `isUnexplained`／`SnapshotMergeService.merge` 都直接呼叫，模擬器不重寫任何公式。
+//      `isUnexplained`／`SnapshotMergeService.merge`／`MemberActivationPlanner.activationEvents`／
+//      `CreatorPublishPlanner.recordDecisions`（家長的決定與配對規則衍生的略過怎麼寫進已決定清單）
+//      都直接呼叫，模擬器不重寫任何規則。
 //   3. **例外要事先講清楚**：每一筆標準答案在「動作發生的當下」就決定它算不算數
 //      （`SimExpectation`），不是事後看程式跑出什麼再回填。唯二的事後調整是
 //      `clampAdjust`（夾到 0，由 ledger 自己回報 `ClampedStars`）與
 //      `legacyAdjust`（1.16 最後寫入者勝，由模擬器自己執行的寫入算出來），兩者都有明確出處。
+//      兌換／約定的扣星與退回不用逐筆的標準答案，改用配對群組（下面的 (P)），同樣只看使用者動作。
 //
 // 世界模型（設計 §5.1）：
 //
@@ -33,37 +36,66 @@ import Foundation
 //
 // 收斂後檢查的不變式：
 //   (a)  canonical ＝ 初始值 ＋ Σ生效的使用者動作 ＋ 全勤最終金額 ＋ 夾到 0 的補償 ＋ 1.16 覆寫
-//        （每一次伺服器變動之後都檢查一次，失敗會停在出事的那一步）
-//   (b)  每個使用者動作都有結局：生效／被家長決定／小孩被刪而保留／1.16 本機限定
-//   (b') 被套用的事件一定對得上一筆「算數」的標準答案（模型自檢，見 `commit`）
-//   (b'') 實測前必修 C：ledger 因為「配對扣星已略過」而跟著略過的退回（拒絕兌換的退回、撤銷約定、
-//        補救），標準答案一定不算數（`pairedDebitSkipped`：退回記下時扣星已被略過，或扣星被略過時
-//        退回還沒套用）。配對關係由動作本身記（拒絕的是哪一筆兌換），不用受測的對應表。
-//   (b''') 同上：套用的退回，它配的扣星若就在同一批候選裡卻沒被套用，退回應該跟著等（不准先套用）。
+//        （每一次伺服器變動之後都檢查一次，失敗會停在出事的那一步）。配對群組的成員以「真的被套用的
+//        那幾筆」計入——該不該套用由 (P1)–(P3) 管。
+//   (b)  每個使用者動作都有結局：生效／被家長決定／§6.5 捨棄／小孩被刪而保留／1.16 本機限定
+//   (b') 被套用的事件（配對群組以外）一定對得上一筆「算數」的標準答案（模型自檢，見 `commit`）
+//   (P)  實測前必修 C 的不變式（第三輪改寫）：被拒絕的兌換、被撤銷或補救的約定，扣星與退回的淨額
+//        一定是 0——一個**配對群組**（一筆兌換或約定的扣星事件＋它全部的退回類事件）只能「全部套用」或
+//        「全部不套用」，不論送達順序、在哪一輪套用、有沒有換世代、家長按［套用］或［略過］。
+//        群組**由動作本身建立**（兌換開群組、拒絕掛上去：拒絕的是哪一筆兌換），不呼叫受測的
+//        `StarEventSource.pairedDebit/pairedCredits`、`StarEventLedger.pairedDebitId/pairedCreditIds`。
+//        (P1) 群組的第一個結局要有使用者動作撐腰。第一筆被套用的：目前世代的事件、家長在那台按過［套用］的、
+//             或成員記的退回（§4.9：成員寫不進家庭記錄，效果只可能經過帳本）；第一筆被略過的：家長按過
+//             ［略過］（含收斂時的預設略過）、或成員在 §6.5 檢視時捨棄的扣星。
+//        (P2) 有了結局就不准翻盤（每一次寫入都檢查——已決定清單裡的略過會永遠留著）：「全部套用」的群組
+//             不准有一筆被記成略過（退回先生效、扣星之後被略過＝淨多星，第一輪的殘留以前只計數、現在是失敗；
+//             扣星生效、退回被略過＝淨少星），「全部不套用」的群組不准有一筆被套用。
+//             唯一放行的是規格 §9 F25（`isF25Exempt`，條件收得很窄、每一筆計數）：建立者裝置記的舊世代
+//             退回、扣星更早就照一般規則扣過（不是家長核准的、也不是和這筆退回同一輪收下的），家長略過。
+//             真實世界裡它多半在開關關閉那一輪照 1.16 上傳過；模擬器的「關閉再打開」是瞬間的、沒有那一次
+//             上傳，所以這裡看起來是淨少星。要不要接受這個例外等 Austin 決定。
+//        (P3) 收斂後每個群組都完整：「全部套用」的每一筆都在 A（少一筆＝淨額不是 0），(P3') 「全部不套用」的
+//             每一筆都有略過的決定紀錄（§6.5 捨棄的扣星也要有——少了它，之後才按的拒絕找不到扣星就會照常退），
+//             (P3⁰) 沒有一個群組一個結局都沒有（事件不見了或一直卡著，I5）。
+//   (D)  已決定清單不可以把已經套用的事件記成略過（planner 自己的規則「A 裡有它就是套用過了」；每一次寫入都檢查）。
+//        它是 (P) 的前哨：家長在一台核准過的扣星被另一台舊卡片上的［略過］蓋掉，之後才到的建立者舊世代退回
+//        就會照 F25 上卡、預設略過淨少星（第三輪排查種子 8095 抓到）。
 //   (c)  同一個事件 id 不會被套用兩次
 //   (d)  收斂後每台已啟用的 1.17 顯示值 ＝ canonical，否則一定是「沒有任何待送出事件」
 //        的純顯示落差，而且一定會出 §4.8 的確認卡（不會靜默遺失）
-//   (e)  乾淨序列零容忍：不准有任何例外、任何夾到 0、任何 1.16 覆寫
+//   (e)  乾淨序列零容忍：不准有任何例外、任何夾到 0、任何 1.16 覆寫；每個配對群組都必須「全部套用」
 //   (f)  曆法不可以改變事件身分：同一時區、不同行事曆設定（公曆／民國曆／和曆／佛曆）的兩台，
 //        同一個使用者動作必須算出同一個 `yyyyMMdd`（M1；見 `checkDayKeyIgnoresCalendar`）
 //
 // 隨機的維度：步數、小孩數、成員 Apple ID 數與裝置數、有沒有 1.16、每台裝置的**曆法與時區**、
 // 動作種類與順序、送達順序、條件寫入衝突、家長決定。
 //
-// 實測前必修 C 的可見性：拒絕兌換、撤銷約定、核准補救只能按在**看得到**的兌換／約定上（`canSee`）——
-// 做的那一台馬上看得到，同一個 Apple ID 的其他裝置等那一台同步過（私有庫鏡射），其他 Apple ID 等建立者
-// 讀到它的扣星事件、發布進家庭資料。
+// 實測前必修 C 第三輪的**配對專用排程**（一次做一串有目的的步驟，中間的裝置、要不要同步、要不要換世代、
+// 家長怎麼按仍然隨機；每一步都是一般的使用者動作或同步）：兌換後立刻拒絕、成員扣星延遲上傳、換世代夾在
+// 扣星與退回之間、家長對舊世代卡交錯按［套用］／［略過］、§6.5 換世代檢視、約定的補救與撤銷。
 //
-// 已知殘留（`SimStats.creditsAppliedBeforeDebitSkip`，算進標準答案、不算失敗）：退回在配對扣星**到建立者
-// 這一台之前**就被套用，之後扣星（舊世代）被家長略過——典型是建立者的另一台裝置在換世代後、自己第一次
-// 同步前記了扣星（只在它自己的 outbox、另一台建立者裝置讀不到），另一台先把退回套用了。產品碼在扣星
-// 被略過的那一刻分不出它的效果有沒有經 1.16 最後寫入者勝進過家庭資料，所以沒有自動補救，寫在交接說明。
+// 可見性（拒絕、撤銷、補救只能按在**看得到**的兌換／約定上，`canSee`）：做的那一台馬上看得到；同一個 Apple ID
+// 的其他裝置等私有庫鏡射（那一台同步過，或「扣星延遲上傳」排程裡鏡射先到）；其他 Apple ID 等它進家庭資料——
+// 建立者讀到它的扣星事件，或同一個 Apple ID 的兄弟裝置已經把含它的內容寫進成員記錄（扣星事件還在做的那一台的
+// outbox）。§6.5 檢視時還沒進家庭資料的會被 canonicalWins 硬刪，從此沒有人看得到。
+//
+// 家長的決定（§2.3 舊世代事件卡）：卡片是**每台建立者裝置各自的**（那台最近一次發布的 needsConfirmation），
+// 決定記在那台（`CreatorSyncStore`，綁 epoch）、下一次那台發布時才寫進已決定清單；家長按完那台就接著同步
+// （`recordOldGenerationDecision` 的呼叫端）。收斂時家長把每台卡上剩下的照預設全部略過。
+//
+// 成員的 §6.5／§6.4 檢視：generation 變大後，每台成員裝置的下一次同步先做檢視（確認「開始雙向同步」）——
+// 寫進記錄的是正式的 `MemberActivationPlanner.activationEvents` 的結果，outbox 清空，本機對齊 canonical。
+// 標準答案那一半由模擬器自己判斷：這個 Apple ID 的記錄與這台 outbox 裡、還沒有結局的舊世代事件被捨棄
+// （兌換／約定的扣星記成「成員捨棄」，退回原樣跟著扣星走）。
 //
 // 沒有模擬的東西（有各自的測試，列在 PR 說明）：
 //   - `StarEventRecorder` 的兩階段提交與 outbox 寫入失敗 → `StarEventRecorderTests`。
 //   - outbox 的 fsync 與檔案損毀 → `StarEventRecorderTests`／`StarEventOutbox`。
 //   - 事件年齡過期（90 天）與 A 的容量上限 → `StarEventLedgerTests`（序列只有幾小時）。
 //   - 冷啟動到第一輪同步之間的 priming 空窗（設計 §3.2）→ `StarEventRecorderTests`。
+//   - 「開關關閉時代的舊兌換」（扣星照 1.16 直接進家庭資料、沒有扣星事件）→ `StarEventLedgerTests`
+//     （模擬器的兌換一律由 1.17 記扣星事件；開關關閉那一輪的 1.16 上傳也沒有模擬，所以 F25 只能計數放行）。
 
 // MARK: - 可重現亂數
 
@@ -161,13 +193,15 @@ enum SimExpectation: String {
     case legacyLocalOnly
     /// 事件指到的小孩已被刪除：事件保留、不套用（I5）。小孩復原後會被改回 `shouldApply`。
     case childDeleted
-    /// 實測前必修 C：退回類事件（拒絕兌換的退回、撤銷約定、補救），對應的扣星被家長略過——
-    /// 那一筆扣星從來沒有進家庭資料，退回也不算數（兌換＋拒絕、扣星＋撤銷的淨額是 0）。
-    /// 在「退回記下的當下扣星已經被略過」與「扣星被略過的當下、退回還沒套用」兩個時間點決定，
-    /// 都是使用者動作（家長的決定）本身，不看 ledger 算出什麼。
-    case pairedDebitSkipped
+    /// §6.5／§6.4：成員在換世代（或第二台）的檢視裡確認「開始雙向同步」，舊世代裡還沒有結局的星星變動
+    /// 捨棄（§6.5「其他舊世代事件：照舊不送」）。結局＝不算數，不需要決定紀錄。兌換／約定的扣星與退回
+    /// 不走這一條（它們是配對群組的成員）。
+    case discardedAtReview
+    /// 實測前必修 C：兌換／約定的扣星與退回——配對群組的成員。這一筆算不算數不由它自己決定，
+    /// 整個群組一起「全部套用」或「全部不套用」，見檔頭的 (P1)–(P3)。
+    case pairMember
 
-    /// 只有這兩種會進 canonical。
+    /// 只有這兩種會進 canonical（配對群組的成員另外算，見 `expectedCanonical`）。
     var counts: Bool { self == .shouldApply || self == .crossTimezone }
 }
 
@@ -184,6 +218,9 @@ struct SimTruthEntry {
     let bonusAmount: Int?
     var expectation: SimExpectation
     let describe: String
+    /// 記下這一筆的裝置當時的 epoch（1.17 事件才有）。§6.5 捨棄了「算數的那一份」之後，另一個 Apple ID 的
+    /// 同一個 id 要接手時，看它自己的世代決定分類（`promoteDuplicateAfterReview`）。
+    var ep: String? = nil
 
     var counts: Bool { expectation.counts }
 }
@@ -205,26 +242,49 @@ private struct SimAssignment {
     let partial: Bool
 }
 
+/// 實測前必修 C：一筆兌換／約定是在哪一台裝置做的。
+private struct SimOrigin {
+    let device: Int
+    let appleID: Int
+    /// 做的那一台同步過：私有庫鏡射和同步是同一個上線時機（每次改動都會觸發同步），同一個 Apple ID 的
+    /// 其他裝置從此看得到。
+    var synced = false
+    /// 私有庫鏡射**先**到了同一個 Apple ID 的兄弟裝置，做的那一台的家庭同步卻還沒跑（「成員扣星延遲上傳」
+    /// 排程：扣星事件還在它的 outbox）。
+    var mirrored = false
+}
+
+/// 誰看得到這筆兌換／約定，或它的狀態改變（拒絕、補救）（`StarSimulator.canSee`）。
+private struct SimVisibility {
+    var origin: SimOrigin
+    /// 建立者讀到這個事件＝內容（和事件在同一筆成員記錄／同一台建立者裝置）一起進家庭資料：
+    /// 兌換→扣星事件、拒絕→退回事件、補救→補救事件、約定→扣星事件。
+    var eventId: UUID?
+    /// 在家庭資料裡，全家看得到：建立者讀到它的扣星事件（內容和事件在同一筆成員記錄／同一台建立者裝置），
+    /// 或建立者合併了已經帶著它的內容（兄弟裝置寫進成員記錄的，或建立者自己本機就有的）。
+    var published = false
+    /// 同一個 Apple ID 的某一台（做的那一台或鏡射到的兄弟）已經把含它的內容寫進成員記錄：建立者下一次發布
+    /// 就把它合併進家庭資料——扣星事件可能還在做的那一台的 outbox。
+    var contentUploaded = false
+    /// §6.5 檢視時它還沒進家庭資料 → canonicalWins 硬刪（§6.2 第 3 步），從此沒有人看得到、也不能再拒絕。
+    /// 它的扣星事件仍然帶著捨棄標記留在成員記錄上，由建立者以略過結案。
+    var wipedAtReview = false
+
+    init(origin: SimOrigin) { self.origin = origin }
+}
+
 private struct SimRedemption {
     let id: UUID
     let child: UUID
     let cost: Int
-    /// 實測前必修 C 的可見性（`StarSimulator.canSee`）：兌換的那一台裝置與它的 Apple ID。
-    var origin: SimOrigin
-    /// 建立者已經讀到這筆兌換的扣星事件（和兌換內容在同一筆成員記錄／同一台建立者裝置），
-    /// 兌換從此在家庭資料裡、其他 Apple ID 也看得到（見 `commit`）。
-    var published = false
-}
-
-/// 實測前必修 C：一筆兌換／約定是在哪一台裝置做的，那一台同步過了沒。
-///
-/// 現實裡「看得到」的時機：做的那一台馬上看得到；同一個 Apple ID 的另一台要等私有庫鏡射——
-/// 和那一台自己的同步是同一個上線時機（每次改動都會觸發同步），所以模型成「那一台同步過之後」；
-/// 其他 Apple ID 要等建立者讀到它、發布進家庭資料（`published`）。
-private struct SimOrigin {
-    let device: Int
-    let appleID: Int
-    var synced = false
+    var visibility: SimVisibility
+    /// 扣星事件的 id（記下扣星的那一刻由事件本身給）。拒絕時拿它掛進配對群組——**拒絕的是哪一筆兌換
+    /// 由動作本身記**，不經過受測的對應表。
+    var spendId: UUID?
+    /// 拒絕＝狀態改成 `.denied`（`RewardManagementView.handleRedemption`），每一台按拒絕的各一份可見性。
+    /// 看得到任何一份的裝置不能再拒絕（`status == .requested` 守門）；還沒看到的另一個 Apple ID 可以同時
+    /// 拒絕（同一個退回 id，帳本只套一次）。
+    var denials: [SimVisibility] = []
 }
 
 private struct SimPenalty {
@@ -235,10 +295,17 @@ private struct SimPenalty {
     let makeupValue: Int
     var giveBack: Int?
     var revoked = false
-    /// 同 `SimRedemption.origin`。
-    var origin: SimOrigin
-    /// 同 `SimRedemption.published`。
-    var published = false
+    var visibility: SimVisibility
+    /// 記約定那一筆扣星事件的 id（同 `SimRedemption.spendId`）。
+    var applyId: UUID?
+    /// 補救＝狀態改成 `.redeemed`（`PointsService.redeemPenalty` 的 `status == .active` 守門），同 `denials`。
+    var makeups: [SimVisibility] = []
+}
+
+/// 一筆兌換或約定用在排程裡的把手。
+private enum SimPairTarget {
+    case redemption(Int)
+    case penalty(UUID)
 }
 
 private enum SimDeviceKind {
@@ -247,6 +314,14 @@ private enum SimDeviceKind {
     case legacy116
 
     var isEnabled117: Bool { self != .legacy116 }
+}
+
+/// 家長在某一台建立者裝置的舊世代卡上按下的決定（`CreatorSyncStore.recordDecision`，綁 epoch）。
+/// 下一次**這一台**發布時才生效（planner 步驟 5／6）。
+private struct SimApprovals {
+    var epoch = ""
+    var applied: Set<UUID> = []
+    var skipped: Set<UUID> = []
 }
 
 private final class SimDevice {
@@ -269,8 +344,15 @@ private final class SimDevice {
     /// 鏡像裡的 `extStarsWritten`（設計 §5.5）：被刪／park 的小孩不在 dataJSON 裡之後，只剩它記得
     /// 他的 canonical 星星；舊版重建把 ext 洗掉時從這裡還原。
     var starsWrittenMirror: [UUID: StarsValue] = [:]
-    /// 讀不到 AppConfig 的那幾步：保守起見整輪同步什麼都不做（事件留在 outbox）。
+    /// 這幾步整輪同步什麼都不做（事件留在 outbox）：讀不到 AppConfig，或「扣星延遲上傳」排程。
     var blockedUntilStep = -1
+    var blockedReason = "讀不到 AppConfig"
+    /// §2.3 舊世代事件卡（`creatorPendingConfirmations`）：這台最近一次發布成功時的 needsConfirmation，
+    /// 扣掉已決定的。只有建立者裝置有；家長只能對這台卡上的事件按［套用］／［略過］。
+    var cards: [UUID: StarEvent] = [:]
+    /// 卡片是哪一個 epoch 出的（`creatorEpoch`；家長的決定綁它）。
+    var cardsEpoch = ""
+    var approvals = SimApprovals()
 
     init(index: Int, appleID: Int, kind: SimDeviceKind, label: String, calendar: Calendar) {
         self.index = index
@@ -303,6 +385,9 @@ private final class SimAppleID {
     var devices: [Int] = []
     /// §4.8 的無法解釋差異。
     var unexplained: [UUID: UnexplainedStarDiff] = [:]
+    /// 成員記錄的 activation（§6.4／§6.5）：它的 generation，以及在這個 generation 檢視過的裝置。
+    var activationGeneration: Int64 = 1
+    var reviewedDevices: Set<Int> = []
 
     init(index: Int, isCreator: Bool, author: String, now: Date) {
         self.index = index
@@ -336,6 +421,36 @@ private struct SimServer {
 private struct SimAdjust {
     var cur = 0
     var tot = 0
+}
+
+/// 實測前必修 C：一筆兌換或約定＝一個配對群組（扣星事件＋它的退回類事件）。**由動作本身建立**：
+/// 兌換／記約定時開群組，拒絕／補救／撤銷時掛上去。見檔頭的 (P1)–(P3)。
+private struct SimPairGroup {
+    enum Kind: String {
+        case redemption = "兌換"
+        case penalty = "約定"
+    }
+    enum Outcome: Equatable {
+        case open
+        case all
+        case nothing
+    }
+    let debitId: UUID
+    let kind: Kind
+    let child: UUID
+    /// 兌換／約定 id 的前 8 碼（重播用）。
+    let label: String
+    /// 退回類事件（拒絕、補救、撤銷），依記下的順序；同一個 id 只記一次（兩個 Apple ID 都按拒絕＝同一個 id）。
+    var creditIds: [UUID] = []
+    var outcome: Outcome = .open
+    /// 第一個結局出現在第幾次寫入（`commitSerial`）、第幾步、為什麼（使用者動作）。
+    var decidedAtCommit = 0
+    var decidedAtStep = 0
+    var reason = ""
+    /// 使用者動作：成員在 §6.5／§6.4 檢視時捨棄了這筆扣星（當時還沒有結局的舊世代扣星）。
+    var discardedAtReview = false
+
+    var members: [UUID] { [debitId] + creditIds }
 }
 
 // MARK: - 結果
@@ -382,13 +497,33 @@ struct SimStats {
     var heldChildDeletes = 0
     /// §5.3 的 vault 復原（`actRestoreFromVault`）成功次數。
     var vaultRestores = 0
-    /// 實測前必修 C：ledger 因為配對扣星已略過而跟著略過的退回筆數（`skippedWithPairedDebit`）。
+    /// 實測前必修 C：ledger 因為配對規則而略過的事件筆數（`pairSkipped` 三個桶子）。
     var pairedSkips = 0
     /// 實測前必修 C：退回等配對扣星結局的次數（`waitingForPairedDebit`，同一筆可能等好幾輪）。
     var pairedWaits = 0
-    /// 實測前必修 C 的已知殘留：退回在配對扣星**到建立者之前**就被套用（同一個 Apple ID 的另一台裝置
-    /// 在扣星那台還沒同步前按了拒絕／撤銷），之後扣星換世代、被略過——這一筆退回照樣算數（淨多星）。
-    var creditsAppliedBeforeDebitSkip = 0
+    /// 配對群組（每一筆兌換或約定一個）、有退回的、收斂時「全部套用」／「全部不套用」的各幾個。
+    var pairGroups = 0
+    var pairGroupsWithCredits = 0
+    var groupsAll = 0
+    var groupsNothing = 0
+    /// (b) 那條修法真的被走到：舊世代、沒被核准的扣星跟著先生效的退回套用（不上卡、家長的［略過］蓋不掉）。
+    var debitsFollowingAppliedCredit = 0
+    /// (a) 那條修法真的被走到：建立者的舊世代退回跟著同一輪收下或被家長核准的扣星套用（不單獨過世代檢查）。
+    var creditsFollowingDebitAcrossGenerations = 0
+    /// (c) 那條修法真的被走到：成員 §6.5 捨棄（帶標記留在記錄上）的扣星被建立者以略過結案。
+    var discardedDebitsSkipped = 0
+    /// §6.5／§6.4 檢視的次數、檢視時被捨棄的扣星筆數。
+    var memberReviews = 0
+    var reviewDiscardedDebits = 0
+    /// 規格 §9 F25（§4.9 已知例外，待 Austin 決定）：建立者的舊世代退回、扣星更早就照一般規則扣過，
+    /// 家長略過——(P2) 放行的筆數。
+    var lwwProtectedCredits = 0
+    /// 配對專用排程各跑了幾次。
+    var scheduleRedeemDeny = 0
+    var scheduleDelayedDebit = 0
+    var schedulePenaltyPair = 0
+    var scheduleParentAlternate = 0
+    var scheduleReview = 0
 
     mutating func add(_ other: SimStats) {
         starActions += other.starActions
@@ -407,7 +542,21 @@ struct SimStats {
         vaultRestores += other.vaultRestores
         pairedSkips += other.pairedSkips
         pairedWaits += other.pairedWaits
-        creditsAppliedBeforeDebitSkip += other.creditsAppliedBeforeDebitSkip
+        pairGroups += other.pairGroups
+        pairGroupsWithCredits += other.pairGroupsWithCredits
+        groupsAll += other.groupsAll
+        groupsNothing += other.groupsNothing
+        debitsFollowingAppliedCredit += other.debitsFollowingAppliedCredit
+        creditsFollowingDebitAcrossGenerations += other.creditsFollowingDebitAcrossGenerations
+        discardedDebitsSkipped += other.discardedDebitsSkipped
+        memberReviews += other.memberReviews
+        reviewDiscardedDebits += other.reviewDiscardedDebits
+        lwwProtectedCredits += other.lwwProtectedCredits
+        scheduleRedeemDeny += other.scheduleRedeemDeny
+        scheduleDelayedDebit += other.scheduleDelayedDebit
+        schedulePenaltyPair += other.schedulePenaltyPair
+        scheduleParentAlternate += other.scheduleParentAlternate
+        scheduleReview += other.scheduleReview
     }
 }
 
@@ -494,7 +643,7 @@ final class StarSimulator {
     private var assignments: [SimAssignment] = []
     private var redemptions: [SimRedemption] = []
     private var penalties: [UUID: SimPenalty] = [:]
-    /// 實測前必修 C 的可見性：扣星事件 id → 它的兌換（`redemptions` 的索引）／約定 id。
+    /// 可見性：扣星事件 id → 它的兌換（`redemptions` 的索引）／約定 id（建立者讀到扣星＝內容一起進家庭資料）。
     private var redemptionIndexBySpend: [UUID: Int] = [:]
     private var penaltyByApply: [UUID: UUID] = [:]
     /// 每個 Apple ID 對每個小孩看到的連續天數（決定 streakBonus）。
@@ -514,21 +663,27 @@ final class StarSimulator {
     private var truthByChild: [UUID: [Int]] = [:]
     /// 事件 id → 第一次被套用的步數。(c) 不變式：不准出現第二次。
     private var appliedLog: [UUID: Int] = [:]
-    /// 曾經被家長決定過的 id。`server.decided` 會被舊版重建洗掉（§4.6），
-    /// 但「這筆事件有過結局」是歷史事實，(b) 要用這個判斷。
+    /// 曾經被家長決定過（或配對規則衍生的略過）的 id。`server.decided` 會被舊版重建洗掉（§4.6），
+    /// 但「這筆事件有過結局」是歷史事實，(b)／(P3) 要用這個判斷。
     private var decidedLog: Set<UUID> = []
-    /// 實測前必修 C：家長略過、而且當時沒被套用過的扣星事件 id（歷史事實，同 `decidedLog`）。
-    private var skippedDebitLog: Set<UUID> = []
-    /// 實測前必修 C：扣星事件 id → 配它的退回事件 id（拒絕兌換的退回、撤銷約定、補救）。
-    /// 由動作本身記（`recordStarChange` 的 `pairedDebitSrc`），不經過受測的對應表。
-    private var creditsByDebit: [UUID: Set<UUID>] = [:]
-    /// 反方向：退回事件 id → 它配的扣星事件 id（(b''') 用）。
-    private var debitByCredit: [UUID: UUID] = [:]
-    /// §4.6 家長在舊版重建之後明確按［套用］、而這筆本來就已經套用過的 id。
-    private var allowedReapply: Set<UUID> = []
-    private var approvedOldGeneration: Set<UUID> = []
-    /// 等家長確認的事件（`ep` 不等於目前 epoch）。
-    private var pendingConfirmation: [UUID: StarEvent] = [:]
+
+    // 實測前必修 C：配對群組（見檔頭 (P)）。
+    /// 扣星事件 id → 群組。
+    private var pairGroups: [UUID: SimPairGroup] = [:]
+    /// 事件 id（扣星或退回）→ 它的群組（扣星事件 id）。**由動作本身記**。
+    private var groupOfEvent: [UUID: UUID] = [:]
+    /// 有成員裝置記過的事件 id（同一個 id 只要有一份是成員記的，就照成員的規則：§4.9）。
+    private var memberAuthoredEvents: Set<UUID> = []
+    /// 退回：它的扣星在它也在候選裡的那一次寫入被收下（規格 §4.9「這一輪一起收下」→ 應該跟著套用）。
+    /// F25 的放行不算它們。
+    private var settledTogetherEligible: Set<UUID> = []
+    /// (P2) 放行的 F25 退回（`isF25Exempt`）。
+    private var f25Exempt: Set<UUID> = []
+    /// 家長在舊世代卡上按［套用］、而且真的生效了的事件 id（歷史事實，同 `decidedLog`）。
+    private var approvedAppliedLog: Set<UUID> = []
+    /// 建立者成功寫入的序號（(P) 判斷「同一次寫入」「更早的寫入」用；`step` 在一步裡可能寫好幾次）。
+    private var commitSerial = 0
+
     /// 被重放的舊成員記錄，下一輪建立者同步時一起當候選。
     private var replayQueue: [DatedStarEvent] = []
 
@@ -624,7 +779,16 @@ final class StarSimulator {
             }
         }
 
-        for device in devices { device.sessionEpoch = server.epoch }
+        for device in devices {
+            device.sessionEpoch = server.epoch
+            device.cardsEpoch = server.epoch
+            device.approvals = SimApprovals(epoch: server.epoch)
+        }
+        // 成員在目前世代都已經檢視過（§6.2 第一次啟用不在性質測試的範圍）。
+        for apple in appleIDs where !apple.isCreator {
+            apple.activationGeneration = server.generation
+            apple.reviewedDevices = Set(apple.devices.filter { devices[$0].kind == .member117 })
+        }
         log("世界建立：小孩 \(childIds.count)、裝置 "
             + devices.map { "\($0.label)〔\(calendarLabel($0.calendar))〕" }.joined(separator: "／")
             + "、epoch \(server.epoch)")
@@ -664,6 +828,10 @@ final class StarSimulator {
             (4, { self.actConflictingWrite() }),
             (3, { self.actKillAfterWriteBeforeLocal() }),
             (3, { self.actReplayOldMemberRecord() }),
+            // 實測前必修 C 第三輪：配對專用排程（檔頭說明）。乾淨序列也跑（不換世代、不封鎖、不略過）。
+            (6, { self.scheduleRedeemThenDeny() }),
+            (4, { self.scheduleDelayedDebit() }),
+            (4, { self.schedulePenaltyMakeupRevoke() }),
         ]
         if !config.clean {
             weights.append(contentsOf: [
@@ -680,6 +848,8 @@ final class StarSimulator {
                 (5, { self.actDuplicateApprove(divergent: false) }),
                 (1, { self.actDuplicateApprove(divergent: true) }),
                 (1, { self.actCrossTimezoneApprove() }),
+                (4, { self.scheduleParentAlternates() }),
+                (3, { self.scheduleReviewAfterFlip() }),
             ] as [(Int, () -> Void)])
         }
         let total = weights.reduce(0) { $0 + $1.0 }
@@ -712,18 +882,61 @@ final class StarSimulator {
         return pool[rng.int(0 ... (pool.count - 1))]
     }
 
-    /// 實測前必修 C：這台裝置看不看得到這筆兌換／約定（見 `SimOrigin`）。
-    private func canSee(origin: SimOrigin, published: Bool, from device: SimDevice) -> Bool {
-        published || device.index == origin.device || (device.appleID == origin.appleID && origin.synced)
+    private func pickDevice(_ pool: [SimDevice]) -> SimDevice? {
+        guard !pool.isEmpty else { return nil }
+        return pool[rng.int(0 ... (pool.count - 1))]
     }
 
-    /// 那一台同步了：它做的兌換／約定從此經私有庫鏡射，同一個 Apple ID 的其他裝置看得到。
-    private func noteOriginSynced(_ device: SimDevice) {
-        for index in redemptions.indices where redemptions[index].origin.device == device.index {
-            redemptions[index].origin.synced = true
+    /// 實測前必修 C：這台裝置看不看得到這筆兌換／約定（見 `SimVisibility`）。
+    private func canSee(_ visibility: SimVisibility, from device: SimDevice) -> Bool {
+        guard !visibility.wipedAtReview else { return false }
+        return visibility.published || canSeeLocally(visibility, from: device)
+    }
+
+    /// 本機看得到：做的那一台，或同一個 Apple ID 的兄弟裝置在鏡射到了之後。
+    private func canSeeLocally(_ visibility: SimVisibility, from device: SimDevice) -> Bool {
+        device.index == visibility.origin.device
+            || (device.appleID == visibility.origin.appleID && (visibility.origin.synced || visibility.origin.mirrored))
+    }
+
+    /// 每一份可見性（兌換、拒絕、約定、補救）。決定性順序：兌換照記下的順序、約定照 id 位元組。
+    private func updateVisibilities(_ body: (inout SimVisibility) -> Void) {
+        for index in redemptions.indices {
+            body(&redemptions[index].visibility)
+            for d in redemptions[index].denials.indices { body(&redemptions[index].denials[d]) }
         }
-        for id in penalties.keys where penalties[id]?.origin.device == device.index {
-            penalties[id]?.origin.synced = true
+        for id in penalties.keys.sorted(by: ExtBinary.less) {
+            guard var penalty = penalties[id] else { continue }
+            body(&penalty.visibility)
+            for m in penalty.makeups.indices { body(&penalty.makeups[m]) }
+            penalties[id] = penalty
+        }
+    }
+
+    /// 那一台同步了：它做的兌換／約定（和狀態改變）從此經私有庫鏡射，同一個 Apple ID 的其他裝置看得到。
+    private func noteOriginSynced(_ device: SimDevice) {
+        updateVisibilities { if $0.origin.device == device.index { $0.origin.synced = true } }
+    }
+
+    /// 成員裝置把內容寫進成員記錄：這台本機看得到的兌換／約定與狀態改變（做的那一台或鏡射到的兄弟）從此在
+    /// 記錄上，建立者下一次發布就合併進家庭資料（扣星事件可能還在做的那一台的 outbox）。
+    private func markContentUploaded(by device: SimDevice) {
+        updateVisibilities { visibility in
+            guard visibility.origin.appleID == device.appleID, !visibility.wipedAtReview,
+                  canSeeLocally(visibility, from: device) else { return }
+            visibility.contentUploaded = true
+        }
+    }
+
+    /// 建立者這一次寫入之後，哪些兌換／約定與狀態改變進了家庭資料（見 `SimVisibility.published`）。
+    private func publishVisible(readEvents: Set<UUID>, by device: SimDevice) {
+        updateVisibilities { visibility in
+            guard !visibility.published, !visibility.wipedAtReview else { return }
+            let readEvent = visibility.eventId.map { readEvents.contains($0) } ?? false
+            if readEvent || visibility.contentUploaded
+                || (device.appleID == visibility.origin.appleID && canSeeLocally(visibility, from: device)) {
+                visibility.published = true
+            }
         }
     }
 
@@ -775,17 +988,24 @@ final class StarSimulator {
 
     private func bonusKey(_ child: UUID, _ day: String) -> String { "\(child.uuidString)|\(day)" }
 
-    /// 乾淨序列的扣星預算守門：只在「全家帳面（＝標準答案的跑分）」夠扣的時候才扣，
-    /// 這樣 canonical 永遠不會走到負數，(e) 才能對「夾到 0」零容忍。
+    /// 乾淨序列的扣星預算守門：只在「全家帳面」夠扣的時候才扣，這樣 canonical 永遠不會走到負數，
+    /// (e) 才能對「夾到 0」零容忍。**保守**：加星的動作只算已經套用的（配對群組的退回可能比扣星晚很多才生效，
+    /// 也可能還在別台裝置），扣星的一律先扣——任何一輪的 canonical 都不會低於這個值。
     private func budget(for child: UUID) -> Int {
         var value = initialStars[child]?.currentStars ?? 0
         var bonusWinner: [String: (seq: Int, amount: Int)] = [:]
+        var pairSeen: Set<UUID> = []
         for index in truthByChild[child] ?? [] {
             let entry = truth[index]
+            if entry.expectation == .pairMember {
+                guard let id = entry.eventId, pairSeen.insert(id).inserted else { continue }
+                if entry.dCur < 0 || appliedLog[id] != nil { value += entry.dCur }
+                continue
+            }
             guard entry.counts else { continue }
             if let day = entry.bonusDay, let amount = entry.bonusAmount {
                 if (bonusWinner[day]?.seq ?? Int.min) < entry.seq { bonusWinner[day] = (entry.seq, amount) }
-            } else {
+            } else if entry.dCur < 0 || (entry.eventId.map { appliedLog[$0] != nil } ?? false) {
                 value += entry.dCur
             }
         }
@@ -905,7 +1125,8 @@ final class StarSimulator {
     /// 就是同一組壞掉的字串，動作不會因為「查不到 src」而被安靜跳過、把失敗蓋掉。
     private func candidateDayKeys() -> [String] {
         if let cached = candidateDayKeyCache { return cached }
-        let span = TimeInterval(config.steps + 120) * 60
+        // 排程動作一步裡會同步好幾次（每次 1 秒），多留幾小時的餘裕。
+        let span = TimeInterval(config.steps + 120) * 60 + 4 * 3600
         let anchors = [Self.baseDate.addingTimeInterval(-86_400),
                        Self.baseDate,
                        Self.baseDate.addingTimeInterval(span)]
@@ -925,108 +1146,189 @@ final class StarSimulator {
         devices.first(where: { $0.label == label }).map { appleIDs[$0.appleID].author } ?? ""
     }
 
+    private func appleIDIndex(forDeviceLabel label: String) -> Int? {
+        devices.first(where: { $0.label == label })?.appleID
+    }
+
     // MARK: 兌換與拒絕退回
 
     private func actRedeem() {
-        guard let device = randomRecordingDevice(), let child = randomLiveChild() else { return }
+        guard let device = randomRecordingDevice() else { return }
+        redeem(on: device)
+    }
+
+    /// 兌換：記扣星事件、開一個配對群組。回傳 `redemptions` 的索引（做不了回 nil）。
+    @discardableResult
+    private func redeem(on device: SimDevice) -> Int? {
+        guard let child = randomLiveChild() else { return nil }
         let apple = appleIDs[device.appleID]
         let cost = rng.int(1 ... 12)
         // 1.16：`guard child.currentStars >= reward.cost`。
-        guard (apple.localStars[child]?.currentStars ?? 0) >= cost else { return }
-        guard allowsSpending(cost, on: child) else { return }
-        let redemption = SimRedemption(id: rng.uuid(), child: child, cost: cost,
-                                       origin: SimOrigin(device: device.index, appleID: device.appleID))
-        redemptionIndexBySpend[StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption.id))]
-            = redemptions.count
-        redemptions.append(redemption)
-        recordStarChange(device: device, child: child, dCur: -cost, dTot: 0,
-                         src: StarEventSource.rewardSpend(redemptionId: redemption.id),
-                         describe: "\(device.label) 兌換獎勵 \(short(redemption.id)) δ=-\(cost)")
+        guard (apple.localStars[child]?.currentStars ?? 0) >= cost else { return nil }
+        guard allowsSpending(cost, on: child) else { return nil }
+        let redemptionId = rng.uuid()
+        let origin = SimOrigin(device: device.index, appleID: device.appleID)
+        let index = redemptions.count
+        redemptions.append(SimRedemption(id: redemptionId, child: child, cost: cost,
+                                         visibility: SimVisibility(origin: origin)))
+        let spendId = recordStarChange(device: device, child: child, dCur: -cost, dTot: 0,
+                                       src: StarEventSource.rewardSpend(redemptionId: redemptionId),
+                                       pair: .debit(.redemption, label: short(redemptionId)),
+                                       describe: "\(device.label) 兌換獎勵 \(short(redemptionId)) δ=-\(cost)")
+        redemptions[index].spendId = spendId
+        redemptions[index].visibility.eventId = spendId
+        if let spendId { redemptionIndexBySpend[spendId] = index }
+        return index
     }
 
     private func actDenyRedemption() {
         guard let device = randomRecordingDevice() else { return }
-        let apple = appleIDs[device.appleID]
-        // 實測前必修 C 的可見性：拒絕只能按在**看得到**的兌換上（`canSee`）。以前任何裝置都能拒絕
-        // 任何一筆，造出「退回比扣星先到建立者」這種現實裡幾乎不會有的順序。
-        let open = redemptions.filter {
-            !apple.deniedRedemptions.contains($0.id) && !deletedChildIds.contains($0.child)
-                && canSee(origin: $0.origin, published: $0.published, from: device)
-        }
+        // 拒絕只能按在**看得到**、而且還沒看到被拒絕的兌換上（`mayDeny`）。
+        let open = redemptions.indices.filter { mayDeny($0, on: device) }
         guard !open.isEmpty else { return }
-        let redemption = open[rng.int(0 ... (open.count - 1))]
-        guard mayIssue(StarEventSource.rewardRefund(redemptionId: redemption.id)) else { return }
-        apple.deniedRedemptions.insert(redemption.id)
-        recordStarChange(device: device, child: redemption.child, dCur: redemption.cost, dTot: 0,
-                         src: StarEventSource.rewardRefund(redemptionId: redemption.id),
-                         pairedDebitSrc: StarEventSource.rewardSpend(redemptionId: redemption.id),
-                         describe: "\(device.label) 拒絕兌換 \(short(redemption.id))，退回 δ=+\(redemption.cost)")
+        deny(open[rng.int(0 ... (open.count - 1))], on: device)
+    }
+
+    /// 這台現在按得到「拒絕」：看得到這筆兌換、這個 Apple ID 沒拒絕過，而且還沒看到任何一份拒絕
+    /// （`handleRedemption` 的 `status == .requested` 守門）。
+    private func mayDeny(_ index: Int, on device: SimDevice) -> Bool {
+        let redemption = redemptions[index]
+        return redemption.spendId != nil
+            && !appleIDs[device.appleID].deniedRedemptions.contains(redemption.id)
+            && !deletedChildIds.contains(redemption.child)
+            && canSee(redemption.visibility, from: device)
+            && !redemption.denials.contains(where: { canSee($0, from: device) })
+    }
+
+    /// 拒絕兌換：記退回事件、掛進**那一筆兌換**的配對群組（由動作本身給）。
+    @discardableResult
+    private func deny(_ index: Int, on device: SimDevice) -> Bool {
+        guard mayDeny(index, on: device), let spendId = redemptions[index].spendId else { return false }
+        let redemption = redemptions[index]
+        let src = StarEventSource.rewardRefund(redemptionId: redemption.id)
+        guard mayIssue(src) else { return false }
+        appleIDs[device.appleID].deniedRedemptions.insert(redemption.id)
+        let refundId = recordStarChange(device: device, child: redemption.child, dCur: redemption.cost, dTot: 0,
+                                        src: src, pair: .credit(debitId: spendId),
+                                        describe: "\(device.label) 拒絕兌換 \(short(redemption.id))，退回 δ=+\(redemption.cost)")
+        var denial = SimVisibility(origin: SimOrigin(device: device.index, appleID: device.appleID))
+        denial.eventId = refundId
+        redemptions[index].denials.append(denial)
+        return true
     }
 
     // MARK: 約定扣星、補救、撤銷
 
     private func actApplyPenalty() {
-        guard let device = randomRecordingDevice(), let child = randomLiveChild() else { return }
+        guard let device = randomRecordingDevice() else { return }
+        applyPenalty(on: device)
+    }
+
+    /// 記約定扣星：開一個配對群組。回傳約定 id（做不了回 nil）。
+    @discardableResult
+    private func applyPenalty(on device: SimDevice) -> UUID? {
+        guard let child = randomLiveChild() else { return nil }
         let apple = appleIDs[device.appleID]
         let requested = rng.int(1 ... 10)
         // 1.16：`actual = min(stars, max(0, child.currentStars))`，δ 一律記實際值。
         let actual = min(requested, max(0, apple.localStars[child]?.currentStars ?? 0))
-        guard actual > 0 else { return }
-        guard allowsSpending(actual, on: child) else { return }
-        let record = SimPenalty(id: rng.uuid(), child: child, stars: actual, makeupValue: rng.int(1 ... 8),
-                                origin: SimOrigin(device: device.index, appleID: device.appleID))
-        penalties[record.id] = record
-        penaltyByApply[StarEventLedger.eventId(src: StarEventSource.penaltyApply(penaltyId: record.id))] = record.id
-        recordStarChange(device: device, child: child, dCur: -actual, dTot: 0,
-                         src: StarEventSource.penaltyApply(penaltyId: record.id),
-                         describe: "\(device.label) 記約定扣星 \(short(record.id)) 要求=\(requested) 實際 δ=-\(actual)")
+        guard actual > 0 else { return nil }
+        guard allowsSpending(actual, on: child) else { return nil }
+        let penaltyId = rng.uuid()
+        penalties[penaltyId] = SimPenalty(id: penaltyId, child: child, stars: actual, makeupValue: rng.int(1 ... 8),
+                                          visibility: SimVisibility(origin: SimOrigin(device: device.index,
+                                                                                      appleID: device.appleID)))
+        let applyId = recordStarChange(device: device, child: child, dCur: -actual, dTot: 0,
+                                       src: StarEventSource.penaltyApply(penaltyId: penaltyId),
+                                       pair: .debit(.penalty, label: short(penaltyId)),
+                                       describe: "\(device.label) 記約定扣星 \(short(penaltyId)) 要求=\(requested) 實際 δ=-\(actual)")
+        penalties[penaltyId]?.applyId = applyId
+        penalties[penaltyId]?.visibility.eventId = applyId
+        if let applyId { penaltyByApply[applyId] = penaltyId }
+        return penaltyId
     }
 
     private func actApproveMakeup() {
         guard let device = randomRecordingDevice() else { return }
-        let apple = appleIDs[device.appleID]
-        // 可見性同 `actDenyRedemption`（`canSee`）。
-        let open = penalties.values.filter {
-            !$0.revoked && !apple.makeupDone.contains($0.id) && !deletedChildIds.contains($0.child)
-                && canSee(origin: $0.origin, published: $0.published, from: device)
-        }
+        // 可見性同 `actDenyRedemption`（`mayMakeup`）。
+        let open = penalties.values.filter { mayMakeup($0.id, on: device) }
         guard !open.isEmpty else { return }
         let record = open.sorted { ExtBinary.less($0.id, $1.id) }[rng.int(0 ... (open.count - 1))]
-        guard mayIssue(StarEventSource.penaltyMakeup(penaltyId: record.id)) else { return }
+        makeup(record.id, on: device)
+    }
+
+    /// 這台現在按得到「核准補救」：看得到這個約定、沒撤銷、這個 Apple ID 沒核准過，而且還沒看到任何一份
+    /// 補救（`redeemPenalty` 的 `status == .active` 守門）。
+    private func mayMakeup(_ penaltyId: UUID, on device: SimDevice) -> Bool {
+        guard let record = penalties[penaltyId], record.applyId != nil else { return false }
+        return !record.revoked && !appleIDs[device.appleID].makeupDone.contains(record.id)
+            && !deletedChildIds.contains(record.child)
+            && canSee(record.visibility, from: device)
+            && !record.makeups.contains(where: { canSee($0, from: device) })
+    }
+
+    /// 核准補救任務：記退回事件、掛進**那一個約定**的配對群組。
+    @discardableResult
+    private func makeup(_ penaltyId: UUID, on device: SimDevice) -> Bool {
+        guard mayMakeup(penaltyId, on: device), let record = penalties[penaltyId],
+              let applyId = record.applyId else { return false }
+        let apple = appleIDs[device.appleID]
+        let src = StarEventSource.penaltyMakeup(penaltyId: record.id)
+        guard mayIssue(src) else { return false }
         apple.makeupDone.insert(record.id)
         // 1.16：`giveBack = min(record.remainingStars, max(0, makeupPointValue))`。
         // 兩個 Apple ID 都核准同一筆補救任務時算出來的值一樣（stars 與 makeupValue 都是記錄上的欄位），
         // 所以同一個 id 的兩筆 δ 相同，標準答案沒有歧義。
         let giveBack = min(record.stars, record.makeupValue)
-        guard giveBack > 0 else { return }
-        let first = penalties[record.id]?.giveBack == nil
+        guard giveBack > 0 else { return false }
+        let first = record.giveBack == nil
         if first { penalties[record.id]?.giveBack = giveBack }
-        recordStarChange(device: device, child: record.child, dCur: giveBack, dTot: 0,
-                         src: StarEventSource.penaltyMakeup(penaltyId: record.id),
-                         pairedDebitSrc: StarEventSource.penaltyApply(penaltyId: record.id),
-                         describe: "\(device.label) 核准補救任務 \(short(record.id)) δ=+\(giveBack)"
-                             + (first ? "" : "（第二個 Apple ID，同一個事件 id）"))
+        let makeupId = recordStarChange(device: device, child: record.child, dCur: giveBack, dTot: 0, src: src,
+                                        pair: .credit(debitId: applyId),
+                                        describe: "\(device.label) 核准補救任務 \(short(record.id)) δ=+\(giveBack)"
+                                            + (first ? "" : "（第二個 Apple ID，同一個事件 id）"))
+        var status = SimVisibility(origin: SimOrigin(device: device.index, appleID: device.appleID))
+        status.eventId = makeupId
+        penalties[record.id]?.makeups.append(status)
+        return true
     }
 
     private func actRevokePenalty() {
         guard let device = randomRecordingDevice() else { return }
-        let apple = appleIDs[device.appleID]
-        // 可見性同 `actDenyRedemption`。
-        let open = penalties.values.filter {
-            !$0.revoked && !apple.revokeDone.contains($0.id) && !deletedChildIds.contains($0.child)
-                && canSee(origin: $0.origin, published: $0.published, from: device)
-        }
+        // 可見性同 `actDenyRedemption`（`mayRevoke`）。
+        let open = penalties.values.filter { mayRevoke($0.id, on: device) }
         guard !open.isEmpty else { return }
         let record = open.sorted { ExtBinary.less($0.id, $1.id) }[rng.int(0 ... (open.count - 1))]
-        guard mayIssue(StarEventSource.penaltyRevoke(penaltyId: record.id)) else { return }
+        revoke(record.id, on: device)
+    }
+
+    /// 這台現在按得到「撤銷」：看得到這個約定、沒撤銷過，而且**看得到每一份補救**——退回的 δ 是這台看到的
+    /// `remainingStars`（扣掉補救），模擬器用的是全家那一份 `giveBack`；還沒看到別台的補救就撤銷，真實的 δ 會
+    /// 是整筆（補救＋撤銷同時發生在兩個 Apple ID 的領域競態），不在這個性質測試的範圍，這裡不製造。
+    private func mayRevoke(_ penaltyId: UUID, on device: SimDevice) -> Bool {
+        guard let record = penalties[penaltyId], record.applyId != nil else { return false }
+        return !record.revoked && !appleIDs[device.appleID].revokeDone.contains(record.id)
+            && !deletedChildIds.contains(record.child)
+            && canSee(record.visibility, from: device)
+            && record.makeups.allSatisfy({ canSee($0, from: device) })
+    }
+
+    /// 撤銷約定：記退回事件、掛進**那一個約定**的配對群組。
+    @discardableResult
+    private func revoke(_ penaltyId: UUID, on device: SimDevice) -> Bool {
+        guard mayRevoke(penaltyId, on: device), let record = penalties[penaltyId],
+              let applyId = record.applyId else { return false }
+        let apple = appleIDs[device.appleID]
+        let src = StarEventSource.penaltyRevoke(penaltyId: record.id)
+        guard mayIssue(src) else { return false }
         apple.revokeDone.insert(record.id)
         let refund = record.stars - (record.giveBack ?? 0)
-        guard refund > 0 else { return }
+        guard refund > 0 else { return false }
         penalties[record.id]?.revoked = true
-        recordStarChange(device: device, child: record.child, dCur: refund, dTot: 0,
-                         src: StarEventSource.penaltyRevoke(penaltyId: record.id),
-                         pairedDebitSrc: StarEventSource.penaltyApply(penaltyId: record.id),
+        recordStarChange(device: device, child: record.child, dCur: refund, dTot: 0, src: src,
+                         pair: .credit(debitId: applyId),
                          describe: "\(device.label) 撤銷約定 \(short(record.id)) 退回 δ=+\(refund)")
+        return true
     }
 
     // MARK: 全勤獎勵（暫存器）
@@ -1075,13 +1377,20 @@ final class StarSimulator {
 
     // MARK: 記錄一筆星星變動
 
-    /// - Parameter pairedDebitSrc: 實測前必修 C——這一筆是「退回」（拒絕兌換、撤銷約定、補救）時，
-    ///   它退的是哪一筆扣星的 src。**由動作本身給**（拒絕的是哪一筆兌換、撤銷的是哪一個約定），
-    ///   不呼叫受測的 `StarEventSource.pairedDebit(of:)`——標準答案不能和產品碼共用同一個對應表，
-    ///   否則對應表寫錯時兩邊一起錯、對帳照樣過。
+    /// 實測前必修 C：這一筆在配對群組裡的角色。**由動作本身給**（兌換的是哪一筆、拒絕的是哪一筆兌換），
+    /// 不呼叫受測的配對函式——標準答案不能和產品碼共用同一個對應表，否則對應表寫錯時兩邊一起錯、對帳照樣過。
+    private enum SimPairRole {
+        /// 兌換或記約定：開一個群組（群組 id ＝ 這一筆扣星事件的 id）。
+        case debit(SimPairGroup.Kind, label: String)
+        /// 拒絕、補救、撤銷：掛到那一筆扣星的群組。
+        case credit(debitId: UUID)
+    }
+
+    /// 記一筆使用者動作。回傳事件 id（1.16 裝置沒有事件，回 nil）。
+    @discardableResult
     private func recordStarChange(device: SimDevice, child: UUID, dCur: Int, dTot: Int, src: String,
-                                  pairedDebitSrc: String? = nil,
-                                  expectationOverride: SimExpectation? = nil, describe: String) {
+                                  pair: SimPairRole? = nil,
+                                  expectationOverride: SimExpectation? = nil, describe: String) -> UUID? {
         stats.starActions += 1
         let apple = appleIDs[device.appleID]
         if !src.isEmpty { issuedSources.insert(src) }
@@ -1095,13 +1404,23 @@ final class StarSimulator {
             eventId = event.id
             stats.events += 1
         }
-        // 實測前必修 C：記下「這一筆退回配的是哪一筆扣星」，扣星之後被家長略過時要跟著改分類。
-        var pairedDebitId: UUID?
-        if let pairedDebitSrc, let id = eventId {
-            let debitId = StarEventLedger.eventId(src: pairedDebitSrc)
-            pairedDebitId = debitId
-            creditsByDebit[debitId, default: []].insert(id)
-            debitByCredit[id] = debitId
+        if let id = eventId, !apple.isCreator { memberAuthoredEvents.insert(id) }
+        // 實測前必修 C：配對群組由動作本身建立與掛上。
+        if let id = eventId, let pair {
+            switch pair {
+            case .debit(let kind, let label):
+                if pairGroups[id] == nil {
+                    pairGroups[id] = SimPairGroup(debitId: id, kind: kind, child: child, label: label)
+                    stats.pairGroups += 1
+                }
+                groupOfEvent[id] = id
+            case .credit(let debitId):
+                if var group = pairGroups[debitId] {
+                    if !group.creditIds.contains(id) { group.creditIds.append(id) }
+                    pairGroups[debitId] = group
+                    groupOfEvent[id] = debitId
+                }
+            }
         }
 
         // 2. 再改本機（1.16 的行為照舊，畫面即時更新）。
@@ -1112,21 +1431,18 @@ final class StarSimulator {
         apple.localStars[child] = value
 
         // 3. 決定標準答案。順序有意義，不要換：
-        //    已決定 > 配對扣星已略過 > 小孩被刪 > 舊世代 > 重複來源 > 生效。
+        //    配對群組 > 已決定 > 小孩被刪 > 舊世代 > 重複來源 > 生效。
         //    例如「原本那筆被家長略過了」，後來同一個 src 再做一次也一樣進不去（decided 擋在 ep 之前），
         //    所以新的那筆也是 parentSkipped，不是 duplicateSource。
-        //    實測前必修 C：退回的那一筆扣星已經被家長略過（扣星從沒進家庭資料）→ 退回不算數，
-        //    而且不論它自己是不是舊世代、小孩在不在（ledger 的配對判斷在世代與小孩兩道之前）。
+        //    兌換／約定的扣星與退回一律是 `.pairMember`：算不算數整個群組一起決定（(P1)–(P3)）。
         var expectation: SimExpectation = .shouldApply
         if device.kind == .legacy116 {
             expectation = .legacyLocalOnly
         } else if let id = eventId {
-            if server.decided.decision(for: id) != nil {
+            if groupOfEvent[id] != nil {
+                expectation = .pairMember
+            } else if server.decided.decision(for: id) != nil {
                 expectation = .parentSkipped
-            } else if let debitId = pairedDebitId, debitWasSkipped(debitId), appliedLog[id] == nil {
-                // 同一個退回 id 已經被套用過（另一個 Apple ID 先按、ledger 當時還看不到扣星）的話，
-                // 這一筆和 ledger 一樣先被「已在 A」擋下＝重複來源，交給下面的分支。
-                expectation = .pairedDebitSkipped
             } else if deletedChildIds.contains(child) {
                 expectation = .childDeleted
             } else if device.sessionEpoch != server.epoch {
@@ -1142,8 +1458,13 @@ final class StarSimulator {
         }
         appendTruth(SimTruthEntry(seq: step, child: child, deviceLabel: device.label, eventId: eventId,
                                   dCur: dCur, dTot: dTot, bonusDay: nil, bonusAmount: nil,
-                                  expectation: expectation, describe: describe))
-        log("\(describe)｜標準答案＝\(expectation.rawValue)")
+                                  expectation: expectation, describe: describe,
+                                  ep: eventId == nil ? nil : device.sessionEpoch))
+        log("\(describe)｜標準答案＝\(expectation.rawValue)"
+            + (eventId.map { "｜事件 \(short($0))" } ?? "")
+            + (eventId.flatMap { groupOfEvent[$0] }.map { "｜群組 \(short($0))" } ?? "")
+            + (device.kind.isEnabled117 && device.sessionEpoch != server.epoch ? "｜舊世代 ep" : ""))
+        return eventId
     }
 
     private func recordBonusChange(device: SimDevice, child: UUID, day: String, amount: Int,
@@ -1178,32 +1499,9 @@ final class StarSimulator {
         }
         appendTruth(SimTruthEntry(seq: step, child: child, deviceLabel: device.label, eventId: eventId,
                                   dCur: localDelta, dTot: localDelta, bonusDay: day, bonusAmount: amount,
-                                  expectation: expectation, describe: describe))
+                                  expectation: expectation, describe: describe,
+                                  ep: eventId == nil ? nil : device.sessionEpoch))
         log("\(describe)｜標準答案＝當天最終金額 \(amount)（\(expectation.rawValue)）")
-    }
-
-    /// 實測前必修 C：家長對這一筆扣星按過［略過］（或收斂時照預設略過），而且它從來沒被套用過
-    /// ——扣星從沒進家庭資料。看的是**歷史紀錄**（`skippedDebitLog`），不是伺服器上的已決定清單：
-    /// 舊版重建會把清單洗掉再由鏡像還原，那段空窗裡家長的決定仍然是事實。
-    private func debitWasSkipped(_ debitId: UUID) -> Bool {
-        skippedDebitLog.contains(debitId) && appliedLog[debitId] == nil
-    }
-
-    /// 實測前必修 C：一筆扣星被家長略過（而且沒被套用過）的那一刻，配它的退回改成不算數——
-    /// 已經被套用的除外（那是 ledger 在扣星到達之前就收下的退回，見 `stats.creditsAppliedBeforeDebitSkip`）。
-    private func notePairedCredits(ofSkippedDebit debitId: UUID) {
-        guard appliedLog[debitId] == nil else { return }
-        skippedDebitLog.insert(debitId)
-        for credit in (creditsByDebit[debitId] ?? []).sorted(by: ExtBinary.less) {
-            if appliedLog[credit] != nil {
-                stats.creditsAppliedBeforeDebitSkip += 1
-                log("★ 退回 \(short(credit)) 在扣星 \(short(debitId)) 被略過之前就已經套用（扣星當時還沒到建立者）")
-                continue
-            }
-            reclassify(eventId: credit, to: .pairedDebitSkipped,
-                       from: [.shouldApply, .crossTimezone, .oldGeneration, .childDeleted,
-                              .duplicateSource, .sameIdDifferentDelta])
-        }
     }
 
     /// 已經有一筆「算數」的標準答案用同一個事件 id：新的這筆就是重複來源。
@@ -1247,6 +1545,200 @@ final class StarSimulator {
         return live[rng.int(0 ... (live.count - 1))]
     }
 
+    // MARK: - 配對專用排程（實測前必修 C 第三輪：提高觸發率）
+    //
+    // 隨機動作要剛好排成「兌換→換世代→拒絕→家長按套用／略過→成員檢視」這種順序的機率很低。
+    // 這幾個排程一次做一串有目的的步驟；中間的裝置、要不要同步、要不要換世代、家長怎麼按仍然隨機，
+    // 每一步都是一般的使用者動作或同步，標準答案照舊只由使用者動作決定。
+
+    private func syncRandomCreator(excluding excluded: SimDevice? = nil) {
+        let pool = creatorDevices.filter { $0.index != excluded?.index }
+        guard let device = pickDevice(pool) else { return }
+        sync(device)
+    }
+
+    private func pairKey(of target: SimPairTarget) -> UUID? {
+        switch target {
+        case .redemption(let index): return redemptions[index].spendId
+        case .penalty(let id): return penalties[id]?.applyId
+        }
+    }
+
+    private func canSeeTarget(_ target: SimPairTarget, from device: SimDevice) -> Bool {
+        switch target {
+        case .redemption(let index): return canSee(redemptions[index].visibility, from: device)
+        case .penalty(let id): return penalties[id].map { canSee($0.visibility, from: device) } ?? false
+        }
+    }
+
+    /// 退回：拒絕兌換，或約定的補救／撤銷（隨機一種）。
+    @discardableResult
+    private func creditTarget(_ target: SimPairTarget, on device: SimDevice) -> Bool {
+        switch target {
+        case .redemption(let index): return deny(index, on: device)
+        case .penalty(let id): return rng.chance(50) ? makeup(id, on: device) : revoke(id, on: device)
+        }
+    }
+
+    private func setMirrored(_ target: SimPairTarget) {
+        switch target {
+        case .redemption(let index): redemptions[index].visibility.origin.mirrored = true
+        case .penalty(let id): penalties[id]?.visibility.origin.mirrored = true
+        }
+    }
+
+    /// 家長對某個配對群組在卡上的成員（可能分在兩台建立者裝置上）**交錯**按［套用］／［略過］，
+    /// 每按一次那台就接著同步（`recordOldGenerationDecision` 的呼叫端就是這樣做的）。
+    private func decideGroupCards(_ key: UUID, startWithApply: Bool) {
+        guard !server.epoch.isEmpty else { return }
+        var apply = startWithApply
+        for device in creatorDevices {
+            for id in device.cards.keys.filter({ groupOfEvent[$0] == key }).sorted(by: ExtBinary.less) {
+                guard let event = device.cards[id] else { continue }   // 前一次同步可能已經換掉卡片
+                parentDecide(device, id: id, event: event, apply: apply)
+                sync(device)
+                apply.toggle()
+            }
+        }
+    }
+
+    /// 兌換後立刻拒絕：同一台接著按拒絕（兩筆都還在這台 outbox），或先同步、再由另一台拒絕。
+    /// 非乾淨序列有一部分在兩者之間換世代（扣星與退回跨世代，做的那一台可能還沒看到新世代），
+    /// 之後家長可能對卡上的扣星按［套用］或［略過］。
+    private func scheduleRedeemThenDeny() {
+        guard let device = randomRecordingDevice(), let index = redeem(on: device) else { return }
+        stats.scheduleRedeemDeny += 1
+        let flip = !config.clean && rng.chance(35)
+        log("▶ 排程：兌換後立刻拒絕（\(device.label)\(flip ? "，中間換世代" : "")）")
+        if rng.chance(50) {
+            if flip { actFlipSwitch() }
+            deny(index, on: device)
+            if rng.chance(60) { sync(device) }
+        } else {
+            sync(device)
+            if flip { actFlipSwitch() }
+            if rng.chance(50) { syncRandomCreator() }
+            if let denier = pickDevice(recordingDevices.filter { canSee(redemptions[index].visibility, from: $0) }) {
+                deny(index, on: denier)
+                if rng.chance(60) { sync(denier) }
+            }
+        }
+        if !config.clean, rng.chance(40), let key = redemptions[index].spendId {
+            syncRandomCreator()
+            decideGroupCards(key, startWithApply: rng.chance(50))
+        }
+    }
+
+    /// 成員（或建立者另一台）的扣星延遲上傳：兌換已經經私有庫鏡射到同一個 Apple ID 的兄弟裝置、由它寫進
+    /// 成員記錄（或由建立者的兄弟裝置直接發布）進了家庭資料，做的那一台的家庭同步卻遲遲沒跑（扣星事件還在它的
+    /// outbox）。這段期間有人拒絕 → 退回先生效（找不到扣星照常退）；非乾淨序列多半接著換世代，扣星之後才到、
+    /// 而且是舊世代（做的那一台是成員的話還要先做 §6.5 檢視，扣星帶著捨棄標記）。
+    private func scheduleDelayedDebit() {
+        let pool = appleIDs.filter { apple in apple.devices.filter { devices[$0].kind.isEnabled117 }.count >= 2 }
+        guard !pool.isEmpty else { return }
+        let apple = pool[rng.int(0 ... (pool.count - 1))]
+        let enabled = apple.devices.map { devices[$0] }.filter { $0.kind.isEnabled117 }
+        let origin = enabled[rng.int(0 ... (enabled.count - 1))]
+        let siblings = enabled.filter { $0.index != origin.index }
+        let sibling = siblings[rng.int(0 ... (siblings.count - 1))]
+        var target: SimPairTarget?
+        if rng.chance(35) {
+            if let id = applyPenalty(on: origin) { target = .penalty(id) }
+        } else if let index = redeem(on: origin) {
+            target = .redemption(index)
+        }
+        guard let target else { return }
+        stats.scheduleDelayedDebit += 1
+        setMirrored(target)
+        if !config.clean {
+            origin.blockedUntilStep = step + rng.int(4 ... 20)
+            origin.blockedReason = "扣星延遲上傳"
+        }
+        log("▶ 排程：\(origin.label) 的扣星延遲上傳（鏡射先到 \(sibling.label)"
+            + (config.clean ? "）" : "，到第 \(origin.blockedUntilStep) 步才同步）"))
+        sync(sibling)
+        if !apple.isCreator { syncRandomCreator() }
+        guard let denier = pickDevice(recordingDevices.filter { $0.index != origin.index && canSeeTarget(target, from: $0) })
+        else { return }
+        creditTarget(target, on: denier)
+        sync(denier)
+        if !appleIDs[denier.appleID].isCreator { syncRandomCreator(excluding: origin) }
+        if !config.clean && rng.chance(60) { actFlipSwitch() }
+    }
+
+    /// 約定的補救與撤銷：記約定，（非乾淨序列）中間可能換世代，然後在隨機的裝置上補救、撤銷——同一筆扣星配
+    /// 兩筆退回；最後家長可能對卡上的成員交錯按［套用］／［略過］。
+    private func schedulePenaltyMakeupRevoke() {
+        guard let device = randomRecordingDevice(), let penaltyId = applyPenalty(on: device) else { return }
+        stats.schedulePenaltyPair += 1
+        log("▶ 排程：約定扣星後補救與撤銷（\(device.label)）")
+        if rng.chance(50) { sync(device) }
+        if !config.clean && rng.chance(30) { actFlipSwitch() }
+        if rng.chance(75), let visibility = penalties[penaltyId]?.visibility,
+           let helper = pickDevice(recordingDevices.filter { canSee(visibility, from: $0) }) {
+            makeup(penaltyId, on: helper)
+            if rng.chance(50) { sync(helper) }
+        }
+        if !config.clean && rng.chance(25) { actFlipSwitch() }
+        if rng.chance(70), let visibility = penalties[penaltyId]?.visibility,
+           let revoker = pickDevice(recordingDevices.filter { canSee(visibility, from: $0) }) {
+            revoke(penaltyId, on: revoker)
+            if rng.chance(50) { sync(revoker) }
+        }
+        if !config.clean, rng.chance(35), let key = penalties[penaltyId]?.applyId {
+            syncRandomCreator()
+            decideGroupCards(key, startWithApply: rng.chance(50))
+        }
+    }
+
+    /// 家長對舊世代卡交錯按［套用］／［略過］：先讓一台建立者同步（卡片是新的），再挑一個卡上有成員的配對群組。
+    private func scheduleParentAlternates() {
+        guard !server.epoch.isEmpty else { return }
+        syncRandomCreator()
+        var keys: [UUID] = []
+        for device in creatorDevices {
+            for id in device.cards.keys.sorted(by: ExtBinary.less) {
+                if let key = groupOfEvent[id], !keys.contains(key) { keys.append(key) }
+            }
+        }
+        guard !keys.isEmpty else { return }
+        stats.scheduleParentAlternate += 1
+        let key = keys[rng.int(0 ... (keys.count - 1))]
+        log("▶ 排程：家長對舊世代卡交錯按［套用］／［略過］（\(pairGroups[key]?.kind.rawValue ?? "")"
+            + " \(pairGroups[key]?.label ?? short(key))）")
+        decideGroupCards(key, startWithApply: rng.chance(50))
+    }
+
+    /// §6.5 換世代檢視：成員兌換（或記約定），事件寫進成員記錄，然後換世代——建立者可能先讀到舊世代的扣星
+    /// （上卡、兌換內容進家庭資料），成員再做 §6.5 檢視（扣星帶捨棄標記留在記錄上），之後有人拒絕／補救／撤銷。
+    private func scheduleReviewAfterFlip() {
+        guard let device = pickDevice(memberDevices) else { return }
+        var target: SimPairTarget?
+        if rng.chance(35) {
+            if let id = applyPenalty(on: device) { target = .penalty(id) }
+        } else if let index = redeem(on: device) {
+            target = .redemption(index)
+        }
+        guard let target else { return }
+        stats.scheduleReview += 1
+        log("▶ 排程：\(device.label) 的扣星還沒有結局就換世代，之後 §6.5 檢視")
+        if rng.chance(80) { sync(device) }
+        if rng.chance(30) { syncRandomCreator() }
+        if rng.chance(35) { creditTarget(target, on: device) }
+        actFlipSwitch()
+        if rng.chance(70) { syncRandomCreator() }
+        sync(device)
+        if rng.chance(60) { syncRandomCreator() }
+        if let denier = pickDevice(recordingDevices.filter { canSeeTarget(target, from: $0) }) {
+            creditTarget(target, on: denier)
+            if rng.chance(70) { sync(denier) }
+        }
+        if rng.chance(40), let key = pairKey(of: target) {
+            syncRandomCreator()
+            decideGroupCards(key, startWithApply: rng.chance(50))
+        }
+    }
+
     // MARK: - 同步
 
     private func actSyncRandomDevice() {
@@ -1256,9 +1748,9 @@ final class StarSimulator {
     }
 
     private func sync(_ device: SimDevice, skipLocalWriteBack: Bool = false) {
-        guard device.kind.isEnabled117 else { return }
+        guard device.kind.isEnabled117, failures.isEmpty else { return }
         guard step > device.blockedUntilStep else {
-            log("\(device.label) 讀不到 AppConfig，這一輪整個跳過（事件留在 outbox）")
+            log("\(device.label) \(device.blockedReason)，這一輪整個跳過（事件留在 outbox）")
             return
         }
         switch device.kind {
@@ -1279,10 +1771,10 @@ final class StarSimulator {
             recoverExtrasIfNeeded(device)
             device.sessionEpoch = server.epoch
 
-            let (result, candidateById) = computeCreatorApply(device)
+            let (result, copies) = computeCreatorApply(device)
             if server.changeTag == readTag {
-                commit(result: result, candidates: candidateById, by: device)
-                if !skipLocalWriteBack {
+                commit(result: result, copies: copies, by: device)
+                if !skipLocalWriteBack && failures.isEmpty {
                     pruneOutbox(device)
                     recomputeLocal(device: device)
                 }
@@ -1294,22 +1786,25 @@ final class StarSimulator {
         failures.append("第 \(step) 步：\(device.label) 連續 4 次條件寫入都失敗，模擬器設計有問題")
     }
 
-    private func computeCreatorApply(_ device: SimDevice) -> (StarApplyResult, [UUID: StarEvent]) {
+    /// 這一輪的候選（這台 outbox ∪ 每一份成員記錄 ∪ 重放的舊記錄）與每個 id 的全部副本。
+    private func computeCreatorApply(_ device: SimDevice) -> (StarApplyResult, [UUID: [StarEvent]]) {
+        // 家長的決定綁 epoch（`CreatorSyncStore.loadApprovals`）：世代換了就整份作廢。
+        if device.approvals.epoch != server.epoch { device.approvals = SimApprovals(epoch: server.epoch) }
         var candidates: [DatedStarEvent] = []
-        var byId: [UUID: StarEvent] = [:]
+        var copies: [UUID: [StarEvent]] = [:]
         for event in device.outbox {
             candidates.append(DatedStarEvent(event: event, serverSeenAt: now))
-            byId[event.id] = event
+            copies[event.id, default: []].append(event)
         }
         for apple in appleIDs where !apple.isCreator {
             for event in apple.memberEvents {
                 candidates.append(DatedStarEvent(event: event, serverSeenAt: apple.memberModified))
-                byId[event.id] = event
+                copies[event.id, default: []].append(event)
             }
         }
         for dated in replayQueue {
             candidates.append(dated)
-            byId[dated.event.id] = dated.event
+            copies[dated.event.id, default: []].append(dated.event)
         }
         replayQueue.removeAll()
 
@@ -1320,7 +1815,7 @@ final class StarSimulator {
             decided: server.decided,
             register: server.register,
             epoch: server.epoch,
-            approvedOldGenerationIds: approvedOldGeneration,
+            approvedOldGenerationIds: device.approvals.applied,
             now: now,
             knownChildIds: knownChildIds,
             clockPolicy: .advanceWhenChanged,
@@ -1329,84 +1824,273 @@ final class StarSimulator {
             // 暫存器 cutoff 的字串比大小會把成員的全勤事件判成過期（F2，星星遺失）。
             calendar: device.calendar
         )
-        return (StarEventLedger.apply(input), byId)
+        return (StarEventLedger.apply(input), copies)
     }
 
-    private func commit(result: StarApplyResult, candidates: [UUID: StarEvent], by device: SimDevice) {
-        stats.applies += 1
+    private func role(of id: UUID, in group: SimPairGroup) -> String { id == group.debitId ? "扣星" : "退回" }
 
-        // (c)：同一筆事件不准被套用兩次。
+    private func describeMembers(_ ids: [UUID], in group: SimPairGroup) -> String {
+        ids.map { "\(role(of: $0, in: group)) \(short($0))" }.joined(separator: "、")
+    }
+
+    /// 失敗訊息用：群組每一筆成員的現況與動作。
+    private func groupDump(_ group: SimPairGroup) -> String {
+        let parts = group.members.map { id -> String in
+            let state: String
+            if let at = appliedLog[id] {
+                state = "已套用@\(at)"
+            } else if let decision = server.decided.decision(for: id) {
+                state = "已決定=\(decision)"
+            } else if existingEventIds().contains(id) {
+                state = "還在 outbox／成員記錄"
+            } else {
+                state = "哪裡都沒有"
+            }
+            let actions = truth.filter { $0.eventId == id }.map { "第 \($0.seq) 步 \($0.describe)" }.joined(separator: "／")
+            return "\(role(of: id, in: group)) \(short(id))〔\(state)〕\(actions)"
+        }
+        return "〔\(group.kind.rawValue) \(group.label)" + (group.discardedAtReview ? "，成員 §6.5 捨棄過扣星" : "") + "〕"
+            + parts.joined(separator: "；")
+    }
+
+    /// 規格 §9 F25（§4.9 已知例外，待 Austin 決定）——(P2) 唯一放行的「全部套用之後又略過一筆」。條件全部要成立：
+    ///   · 略過的是退回（扣星永遠不放行：退回生效、扣星略過＝淨多星，沒有任何例外），而且是家長（或收斂時的
+    ///     預設）按的［略過］；
+    ///   · 這一次寫入的候選裡，它的副本全是建立者裝置記的舊世代事件（成員那一份也在這一批的話，ledger 照成員的
+    ///     規則讓它跟著扣星、根本不會被略過；成員那一份之後才到的話，家長的略過已經在已決定清單裡——同一個退回 id，
+    ///     真實世界裡它的效果一樣可能已經照 1.16 上傳過，是同一個取捨）；
+    ///   · 扣星**不是**家長核准的（核准過 → 退回跟著套用，第二輪必須修那一條）；
+    ///   · 扣星**不是**在這筆退回也在候選裡的那一次寫入被收下的（同一輪收下 → 退回跟著套用）。
+    /// 剩下的就是「扣星更早就照一般規則扣過」——產品碼刻意讓家長決定（它可能在開關關閉那一輪照 1.16 上傳過），
+    /// 模擬器沒有那一次上傳，所以計數放行、交給 Austin 決定。
+    private func isF25Exempt(_ id: UUID, group: SimPairGroup, byParent: Bool, batch: [StarEvent],
+                             decided: DecidedStarEventSet) -> Bool {
+        guard id != group.debitId, byParent else { return false }
+        guard !batch.isEmpty, batch.allSatisfy({ !$0.isMemberAuthored && $0.ep != server.epoch }) else { return false }
+        guard !settledTogetherEligible.contains(id) else { return false }
+        guard !approvedAppliedLog.contains(group.debitId), decided.decision(for: group.debitId) != .applied,
+              server.decided.decision(for: group.debitId) != .applied else { return false }
+        return true
+    }
+
+    private func commit(result: StarApplyResult, copies: [UUID: [StarEvent]], by device: SimDevice) {
+        stats.applies += 1
+        commitSerial += 1
+        let approvals = device.approvals
+        let appliedBefore = server.applied
+        let decidedBefore = server.decided
+        let appliedNow = Set(result.appliedOrder)
+        let today = ExtDay.day(for: now)
+
+        // 1. 家長在**這台**按［套用］、這一輪會生效的（配對群組以外的）事件：標準答案現在改成算數。
+        //    只看輸入（事件在這一批、不在 A、沒有決定、小孩在），和 ledger 算出什麼無關：家長核准的舊世代
+        //    一般事件，ledger 一定照單全收（§4.6）；對不上的話下面的 (b') 會攔下來。
+        for id in approvals.applied.sorted(by: ExtBinary.less) where groupOfEvent[id] == nil {
+            guard let event = copies[id]?.first, event.kind == .general,
+                  !appliedBefore.contains(id), decidedBefore.decision(for: id) == nil,
+                  appliedLog[id] == nil, knownChildIds.contains(event.child) else { continue }
+            reclassify(eventId: id, to: .shouldApply,
+                       from: [.oldGeneration, .parentSkipped, .childDeleted, .discardedAtReview, .duplicateSource])
+        }
+
+        // 2. (c)：同一筆事件不准被套用兩次。唯一的例外是規格 §4.6：舊版重建把 A 洗掉、鏡像也沒收錄，
+        //    家長在這台的確認卡上對已套用過的事件明確按［套用］＝刻意再加一次（標準答案另記一筆）。
         for id in result.appliedOrder {
-            if let previous = appliedLog[id], !allowedReapply.contains(id) {
+            if let previous = appliedLog[id] {
+                if approvals.applied.contains(id), !appliedBefore.contains(id), let event = copies[id]?.first {
+                    appendTruth(SimTruthEntry(seq: step, child: event.child, deviceLabel: "家長確認卡", eventId: id,
+                                              dCur: event.dCur, dTot: event.dTot, bonusDay: nil, bonusAmount: nil,
+                                              expectation: .shouldApply,
+                                              describe: "家長在 \(device.label) 的確認卡上對已套用過的事件 \(short(id)) 按［套用］，刻意再加一次 δ=\(event.dCur)"))
+                    log("家長對舊版重建後不在 A 的事件 \(short(id)) 按過［套用］：再加一次（第 \(previous) 步套用過）")
+                    continue
+                }
                 let describe = truth.first(where: { $0.eventId == id })?.describe ?? "（找不到動作）"
                 failures.append("(c) 事件 \(short(id)) 被套用兩次：第 \(previous) 步與第 \(step) 步。動作＝\(describe)")
                 return
             }
-            if appliedLog[id] == nil { appliedLog[id] = step }
-            allowedReapply.remove(id)
+            appliedLog[id] = step
         }
 
-        // (b') 模型自檢：被套用的事件，一定要有一筆「算數」的標準答案對得上。
-        // 沒有的話不是程式重複套用，就是模擬器把結局分類錯了——兩種都要當場停下來，
-        // 不要拖到最後變成一句看不懂的「差了 N 顆」。
-        for id in result.appliedOrder where !truth.contains(where: { $0.eventId == id && $0.counts }) {
+        // 3. (b') 模型自檢（配對群組以外）：被套用的事件，一定要有一筆「算數」的標準答案對得上。
+        //    沒有的話不是程式重複套用，就是模擬器把結局分類錯了——兩種都要當場停下來，
+        //    不要拖到最後變成一句看不懂的「差了 N 顆」。
+        for id in result.appliedOrder where groupOfEvent[id] == nil
+            && !truth.contains(where: { $0.eventId == id && $0.counts }) {
             let entries = truth.filter { $0.eventId == id }
                 .map { "第 \($0.seq) 步 \($0.expectation.rawValue)：\($0.describe)" }
             failures.append("(b') 第 \(step) 步 \(device.label) 套用了事件 \(short(id))，"
-                            + "但它的標準答案沒有任何一筆算數（ep＝\(candidates[id]?.ep ?? "?")、目前 epoch＝\(server.epoch)）："
+                            + "但它的標準答案沒有任何一筆算數（ep＝\(copies[id]?.first?.ep ?? "?")、目前 epoch＝\(server.epoch)）："
                             + entries.joined(separator: "；"))
             return
         }
 
-        // (b'') 實測前必修 C 的模型自檢：ledger 因為「配對扣星已略過」而跟著略過的退回，
-        // 標準答案一定不能算數（家長略過扣星的那一刻、或退回記下的那一刻就已經改成 pairedDebitSkipped）。
-        // 算數的話不是 ledger 把退回錯判成略過（星星遺失），就是模擬器漏改分類。
-        for event in result.skippedWithPairedDebit where truth.contains(where: { $0.eventId == event.id && $0.counts }) {
-            let entries = truth.filter { $0.eventId == event.id }
-                .map { "第 \($0.seq) 步 \($0.expectation.rawValue)：\($0.describe)" }
-            failures.append("(b'') 第 \(step) 步 \(device.label) 把退回 \(short(event.id)) 判成「配對扣星已略過」，"
-                            + "但它的標準答案算數：" + entries.joined(separator: "；"))
+        // 4. 已決定清單：**直接呼叫** planner 步驟 6 的 `CreatorPublishPlanner.recordDecisions`（配對規則衍生的略過、
+        //    這台的［套用］／［略過］、消化掉的批准）——模擬器不另抄一份，planner 那一側改壞了這裡一樣會紅。
+        //    模型只看結果：這一次寫入**新記成略過**的是哪些（不論哪一條規則記的），再拿使用者動作去核對（(P1)／(P2)）。
+        var decided = decidedBefore
+        let consumed = CreatorPublishPlanner.recordDecisions(
+            result: result,
+            approvals: OldGenerationDecisions(epoch: server.epoch, applied: approvals.applied, skipped: approvals.skipped),
+            appliedBefore: appliedBefore, decidedBefore: decidedBefore, into: &decided, today: today)
+        let newlySkipped = decided.entries.keys
+            .filter { decided.decision(for: $0) == .skipped && decidedBefore.decision(for: $0) != .skipped }
+            .sorted(by: ExtBinary.less)
+        let newlyApproved = decided.entries.keys
+            .filter { decided.decision(for: $0) == .applied && decidedBefore.decision(for: $0) != .applied }
+        /// 家長在這台按了［略過］、而且這一次真的記進去的。
+        let parentSkipSet = Set(newlySkipped.filter { approvals.skipped.contains($0) })
+        // (D) 已決定清單不可以把**已經套用**的事件記成略過（planner 自己的規則：「A 裡有它就是套用過了，另記一筆
+        // 略過只會讓已決定清單和事實對不上」）。這一條是配對淨額的前哨：扣星被核准過的 applied 被舊卡片上的［略過］
+        // 蓋掉之後，之後才到的建立者舊世代退回就會照 F25 上卡、預設略過淨少星（第三輪的排查種子 8095 等）。
+        if let wrong = newlySkipped.first(where: { appliedBefore.contains($0) || appliedNow.contains($0) }) {
+            let describe = truth.first(where: { $0.eventId == wrong })?.describe ?? "（找不到動作）"
+            failures.append("(D) 第 \(step) 步 \(device.label) 把已經套用的事件 \(short(wrong)) 記成略過"
+                            + "（\(appliedNow.contains(wrong) ? "這一輪才套用" : "更早就在 A")、"
+                            + "之前的決定＝\(decidedBefore.decision(for: wrong).map { "\($0)" } ?? "無")）。動作＝\(describe)")
             return
         }
 
-        // (b''') 實測前必修 C：套用的退回，它配的扣星如果**就在這一批候選裡**、卻沒有被套用（等家長確認、
-        // 小孩刪除中……），退回應該跟著等——先套用的話，扣星之後被略過就是淨多星。扣星不在這一批（只在
-        // 別台裝置的 outbox，這一台讀不到）才是已知殘留（`creditsAppliedBeforeDebitSkip`），ledger 不可能等。
-        let appliedNow = Set(result.appliedOrder)
-        for credit in result.appliedOrder {
-            guard let debitId = debitByCredit[credit], candidates[debitId] != nil else { continue }
-            let debitSettled = appliedNow.contains(debitId) || server.applied.contains(debitId)
-                || server.decided.decision(for: debitId) == .applied
-            guard debitSettled else {
-                let describe = truth.first(where: { $0.eventId == credit })?.describe ?? "（找不到動作）"
-                failures.append("(b''') 第 \(step) 步 \(device.label) 套用了退回 \(short(credit))，但它配的扣星 "
-                                + "\(short(debitId)) 就在這一批、還沒被套用——退回應該跟著等。動作＝\(describe)")
-                return
+        // 5. (P1)／(P2) 配對群組：這一次寫入讓哪些成員被套用、哪些**真的**被略過（第一次記成略過、而且不在 A）。
+        var touched: [UUID: (applied: [UUID], skipped: [UUID])] = [:]
+        for id in result.appliedOrder {
+            guard let key = groupOfEvent[id] else { continue }
+            touched[key, default: ([], [])].applied.append(id)
+        }
+        for id in newlySkipped {
+            guard let key = groupOfEvent[id], !appliedBefore.contains(id), !appliedNow.contains(id) else { continue }
+            touched[key, default: ([], [])].skipped.append(id)
+        }
+        for key in touched.keys.sorted(by: ExtBinary.less) {
+            guard var group = pairGroups[key], let change = touched[key] else { continue }
+            if !change.applied.isEmpty {
+                switch group.outcome {
+                case .nothing:
+                    failures.append("(P2) 第 \(step) 步 \(device.label) 套用了 \(describeMembers(change.applied, in: group))，"
+                                    + "但這筆\(group.kind.rawValue)在第 \(group.decidedAtStep) 步已經「全部不套用」（\(group.reason)）"
+                                    + "——淨額不是 0。\(groupDump(group))")
+                    return
+                case .open:
+                    var justification: String?
+                    for id in change.applied {
+                        let own = copies[id] ?? []
+                        if own.contains(where: { $0.ep == server.epoch }) {
+                            justification = "\(role(of: id, in: group)) \(short(id)) 是目前世代"
+                        } else if approvals.applied.contains(id) {
+                            justification = "家長在 \(device.label) 對\(role(of: id, in: group)) \(short(id)) 按過［套用］"
+                        } else if id != group.debitId, own.contains(where: \.isMemberAuthored) {
+                            justification = "成員記的退回 \(short(id))（§4.9：只可能經過帳本）"
+                        }
+                        if justification != nil { break }
+                    }
+                    guard let justification else {
+                        failures.append("(P1) 第 \(step) 步 \(device.label) 套用了 \(describeMembers(change.applied, in: group))，"
+                                        + "但沒有任何使用者動作支持這筆\(group.kind.rawValue)「全部套用」：都不是目前世代、"
+                                        + "家長沒在這台按過［套用］、也不是成員記的退回。\(groupDump(group))")
+                        return
+                    }
+                    group.outcome = .all
+                    group.decidedAtCommit = commitSerial
+                    group.decidedAtStep = step
+                    group.reason = justification
+                    log("配對：\(group.kind.rawValue) \(group.label) 全部套用（\(justification)）")
+                case .all:
+                    break
+                }
+            }
+            if !change.skipped.isEmpty {
+                switch group.outcome {
+                case .all:
+                    for id in change.skipped {
+                        if isF25Exempt(id, group: group, byParent: parentSkipSet.contains(id), batch: copies[id] ?? [],
+                                       decided: decided) {
+                            f25Exempt.insert(id)
+                            stats.lwwProtectedCredits += 1
+                            log("★ F25：建立者的舊世代退回 \(short(id)) 被家長略過，扣星 \(short(group.debitId)) 更早就照一般規則扣過"
+                                + "（§4.9 已知例外：真實世界裡它多半已經照 1.16 上傳過，模擬器沒有那一次上傳；待 Austin 決定）")
+                            continue
+                        }
+                        failures.append("(P2) 第 \(step) 步 \(device.label) 把\(role(of: id, in: group)) \(short(id)) 記成略過"
+                                        + "（\(parentSkipSet.contains(id) ? "家長按的［略過］" : "配對規則衍生")），"
+                                        + "但這筆\(group.kind.rawValue)在第 \(group.decidedAtStep) 步已經「全部套用」（\(group.reason)）——"
+                                        + (id == group.debitId ? "退回生效、扣星略過＝淨多星" : "扣星生效、退回略過＝淨少星")
+                                        + "。\(groupDump(group))")
+                        return
+                    }
+                case .open:
+                    var justification: String?
+                    for id in change.skipped {
+                        if parentSkipSet.contains(id) {
+                            justification = "家長在 \(device.label) 對\(role(of: id, in: group)) \(short(id)) 按［略過］"
+                        } else if id == group.debitId, group.discardedAtReview {
+                            justification = "成員在 §6.5 檢視時捨棄了扣星 \(short(id))"
+                        }
+                        if justification != nil { break }
+                    }
+                    guard let justification else {
+                        failures.append("(P1) 第 \(step) 步 \(device.label) 略過了 \(describeMembers(change.skipped, in: group))，"
+                                        + "但沒有任何使用者動作支持這筆\(group.kind.rawValue)「全部不套用」：家長沒按過［略過］、"
+                                        + "成員也沒在 §6.5 捨棄扣星。\(groupDump(group))")
+                        return
+                    }
+                    group.outcome = .nothing
+                    group.decidedAtCommit = commitSerial
+                    group.decidedAtStep = step
+                    group.reason = justification
+                    log("配對：\(group.kind.rawValue) \(group.label) 全部不套用（\(justification)）")
+                case .nothing:
+                    break
+                }
+            }
+            pairGroups[key] = group
+        }
+
+        // 6. 三條修法真的被走到的次數（驗收要求 2,000 序列裡都 > 0），以及 F25 放行要排除的「同一輪收下」。
+        for id in result.appliedOrder {
+            guard let key = groupOfEvent[id], let group = pairGroups[key] else { continue }
+            let own = copies[id] ?? []
+            guard !own.isEmpty, own.allSatisfy({ $0.ep != server.epoch }), !approvals.applied.contains(id) else { continue }
+            if id == group.debitId {
+                stats.debitsFollowingAppliedCredit += 1
+            } else if own.allSatisfy({ !$0.isMemberAuthored }),
+                      appliedNow.contains(group.debitId) || decided.decision(for: group.debitId) == .applied {
+                stats.creditsFollowingDebitAcrossGenerations += 1
+            }
+        }
+        stats.discardedDebitsSkipped += result.skippedDiscardedByMember.count
+        for id in result.appliedOrder where groupOfEvent[id] == id {
+            for credit in pairGroups[id]?.creditIds ?? [] where copies[credit] != nil {
+                settledTogetherEligible.insert(credit)
             }
         }
 
+        // 7. 寫出去：V、A、已決定清單（和 A 同一次條件寫入，§4.4 I2）。
         server.stars = result.values
         for (id, day) in result.newlyApplied { server.applied.insert(id, firstSeenDay: day) }
-        // 家長按過［套用］而且這一輪真的套用成功的，現在才和 A 一起寫進 extDecidedStarEvents，
-        // 下一輪才不會再問一次（§4.6）。
-        for id in result.appliedOrder where approvedOldGeneration.contains(id) {
-            server.decided.record(id, .applied, day: ExtDay.day(for: now))
-            decidedLog.insert(id)
-            approvedOldGeneration.remove(id)
+        server.decided = decided
+        // 家長核准過（已決定清單記成 applied）的事件：之後才到的退回跟著它（F25 的放行不算）。
+        for id in newlyApproved { approvedAppliedLog.insert(id) }
+        for id in decided.entries.keys { decidedLog.insert(id) }
+        // 這一次真的記成略過的（配對群組以外的事件只可能是家長按的）：標準答案改成不算數（同一個 id 的每一份副本
+        // 都會被已決定清單擋掉）。
+        for id in newlySkipped where groupOfEvent[id] == nil && appliedLog[id] == nil {
+            for index in truth.indices where truth[index].eventId == id {
+                switch truth[index].expectation {
+                case .duplicateSource, .sameIdDifferentDelta, .legacyLocalOnly, .discardedAtReview, .pairMember:
+                    continue
+                default:
+                    truth[index].expectation = .parentSkipped
+                }
+            }
         }
-        // 實測前必修 C：和產品碼的 planner 一樣，跟著扣星略過的退回以 skipped 寫進已決定清單。
-        for event in result.skippedWithPairedDebit {
-            server.decided.record(event.id, .skipped, day: ExtDay.day(for: now))
-            decidedLog.insert(event.id)
-        }
-        stats.pairedSkips += result.skippedWithPairedDebit.count
+        device.approvals.applied.subtract(consumed)
+        device.approvals.skipped.subtract(consumed)
+        stats.pairedSkips += result.pairSkipped.count
         stats.pairedWaits += result.waitingForPairedDebit.count
-        // 實測前必修 C 的可見性：這一輪讀到的扣星事件（不論套用、等確認或保留），它們的兌換／約定內容
-        // 和事件在同一筆成員記錄（或同一台建立者裝置）裡，這一次寫入之後就在家庭資料裡、全家看得到。
-        for id in candidates.keys {
-            if let index = redemptionIndexBySpend[id] { redemptions[index].published = true }
-            if let penaltyId = penaltyByApply[id] { penalties[penaltyId]?.published = true }
-        }
+
+        // 8. 可見性：這一次寫入之後哪些兌換／約定進了家庭資料（`SimVisibility.published`）。
+        publishVisible(readEvents: Set(copies.keys), by: device)
+
         server.register = result.register
         server.changeTag += 1
         server.modified = now
@@ -1421,8 +2105,11 @@ final class StarSimulator {
             clampAdjust[clamp.child, default: SimAdjust()].tot += clamp.lostTotal
             log("★ 夾到 0：小孩 \(short(clamp.child)) 少算 currentStars \(clamp.lostCurrent)／total \(clamp.lostTotal)（有紀錄、會出卡片）")
         }
-        for event in result.needsConfirmation where pendingConfirmation[event.id] == nil {
-            pendingConfirmation[event.id] = event
+        // 9. 這台的舊世代事件卡（`creatorPendingConfirmations`）：這一輪的 needsConfirmation 扣掉已決定的。
+        device.cards = [:]
+        device.cardsEpoch = server.epoch
+        for event in result.needsConfirmation where decided.decision(for: event.id) == nil {
+            device.cards[event.id] = event
         }
         stats.heldEvents += result.heldForMissingChild.count
 
@@ -1432,12 +2119,14 @@ final class StarSimulator {
         device.starsWrittenMirror = server.stars
 
         log("   暫存器：\(registerDump())")
-        if !result.appliedOrder.isEmpty || !result.needsConfirmation.isEmpty {
+        if !result.appliedOrder.isEmpty || !result.needsConfirmation.isEmpty || !result.pairSkipped.isEmpty {
             log("↳ \(device.label) 套用 \(result.appliedOrder.count) 筆"
                 + "（等確認 \(result.needsConfirmation.count)、小孩已刪保留 \(result.heldForMissingChild.count)"
                 + "、已在 A \(result.skippedAlreadyApplied.count)、已決定 \(result.skippedAlreadyDecided.count)"
-                + "、暫存器過時 \(result.supersededBonus.count)）："
-                + result.appliedOrder.map { short($0) }.joined(separator: " "))
+                + "、配對略過 \(result.pairSkipped.count)、退回等扣星 \(result.waitingForPairedDebit.count)"
+                + "、家長略過記入 \(parentSkipSet.count)、暫存器過時 \(result.supersededBonus.count)）："
+                + result.appliedOrder.map { short($0) }.joined(separator: " ")
+                + (result.pairSkipped.isEmpty ? "" : "｜配對略過 " + result.pairSkipped.map { short($0.id) }.joined(separator: " ")))
         }
 
         checkRunningTotals(after: "第 \(step) 步 \(device.label) 套用 \(result.appliedOrder.count) 筆事件")
@@ -1447,11 +2136,27 @@ final class StarSimulator {
         device.outbox.removeAll { server.applied.contains($0.id) || server.decided.decision(for: $0.id) != nil }
     }
 
+    /// 走一次正式的線上格式，確保欄位（含捨棄標記）不會在編解碼時掉（§4.1）。
+    private func roundTrip(_ events: [StarEvent]) -> [StarEvent]? {
+        guard let data = StarEvent.encodeList(events) else { return events }
+        let decoded = StarEvent.decodeList(data).events
+        if decoded.count != events.count || decoded.filter(\.discarded).count != events.filter(\.discarded).count {
+            failures.append("第 \(step) 步：成員記錄 starEventsJSON 編解碼掉了事件或捨棄標記（\(events.count) → \(decoded.count)）")
+            return nil
+        }
+        return decoded
+    }
+
     /// §3.1／§3.3：成員把 outbox 併進自己的記錄，再依 canonical 重算本機值。
+    /// 這個 Apple ID 的 activation 是舊世代、或這台在目前世代還沒檢視過 → 這一輪先做 §6.5／§6.4 檢視。
     private func syncMember(_ device: SimDevice) {
         tick += 1
-        device.sessionEpoch = server.epoch
         let apple = appleIDs[device.appleID]
+        if apple.activationGeneration != server.generation || !apple.reviewedDevices.contains(device.index) {
+            reviewBeforeTwoWaySync(device)
+            return
+        }
+        device.sessionEpoch = server.epoch
         apple.memberHistory.append((events: apple.memberEvents, modified: apple.memberModified))
         if apple.memberHistory.count > 6 { apple.memberHistory.removeFirst() }
 
@@ -1460,19 +2165,102 @@ final class StarSimulator {
         for event in device.outbox where !existing.contains(event.id) { union.append(event) }
         // 看到 id 進 A 或已決定才移除（I5）。
         union.removeAll { server.applied.contains($0.id) || server.decided.decision(for: $0.id) != nil }
-        // 走一次正式的線上格式，確保欄位不會在編解碼時掉（§4.1）。
-        if let data = StarEvent.encodeList(union) {
-            let decoded = StarEvent.decodeList(data)
-            if decoded.events.count != union.count {
-                failures.append("第 \(step) 步：成員記錄 starEventsJSON 編解碼掉了事件（\(union.count) → \(decoded.events.count)）")
-                return
-            }
-            union = decoded.events
-        }
-        apple.memberEvents = union
+        guard let written = roundTrip(union) else { return }
+        apple.memberEvents = written
         apple.memberModified = now
+        // 這一次寫入也帶著這台的內容快照：這台本機看得到的兌換／約定從此在成員記錄上。
+        markContentUploaded(by: device)
         pruneOutbox(device)
         recomputeLocal(device: device)
+    }
+
+    /// §6.5（換世代）／§6.4（同一個 Apple ID 的第二台）的檢視：成員（家長）在這台確認「開始雙向同步」。
+    ///
+    /// **兩半分開做**：
+    ///   · 標準答案（使用者層級）：這一次捨棄了哪些動作——模型用自己的紀錄判斷：這個 Apple ID 的記錄與這台
+    ///     outbox 裡、還沒進 A／沒有決定的舊世代事件。兌換／約定的扣星記成「成員捨棄」（配對群組的意圖），
+    ///     退回原樣跟著扣星走，其他的改成 `discardedAtReview`。不呼叫受測的 `activationEvents`／配對函式。
+    ///   · 機制：寫進成員記錄的是正式的 `MemberActivationPlanner.activationEvents` 的結果；outbox 清空；
+    ///     canonicalWins 讓本機星星＝canonical，還沒進家庭資料的兌換／約定被硬刪。
+    private func reviewBeforeTwoWaySync(_ device: SimDevice) {
+        let apple = appleIDs[device.appleID]
+        let generationChanged = apple.activationGeneration != server.generation
+        apple.memberHistory.append((events: apple.memberEvents, modified: apple.memberModified))
+        if apple.memberHistory.count > 6 { apple.memberHistory.removeFirst() }
+
+        // 標準答案：這一次捨棄了什麼。
+        var unresolved: [UUID: StarEvent] = [:]
+        for event in apple.memberEvents + device.outbox where unresolved[event.id] == nil {
+            guard !server.applied.contains(event.id), server.decided.decision(for: event.id) == nil else { continue }
+            unresolved[event.id] = event
+        }
+        var discardedDebits: [UUID] = []
+        var discardedOthers = 0
+        for id in unresolved.keys.sorted(by: ExtBinary.less) {
+            guard let event = unresolved[id], event.ep != server.epoch else { continue }
+            if let key = groupOfEvent[id] {
+                if key == id, var group = pairGroups[key], !group.discardedAtReview {
+                    group.discardedAtReview = true
+                    pairGroups[key] = group
+                    discardedDebits.append(id)
+                }
+                // 退回：原樣留著，跟著扣星走（不是這一次的捨棄）。
+            } else {
+                discardedOthers += 1
+                for index in truth.indices where truth[index].eventId == id
+                    && appleIDIndex(forDeviceLabel: truth[index].deviceLabel) == apple.index
+                    && truth[index].expectation != .legacyLocalOnly && appliedLog[id] == nil {
+                    truth[index].expectation = .discardedAtReview
+                }
+                promoteDuplicateAfterReview(id, reviewedAppleID: apple.index)
+            }
+        }
+
+        // 機制：正式的 activationEvents 決定記錄上留什麼。
+        let kept = MemberActivationPlanner.activationEvents(recorded: apple.memberEvents, outbox: device.outbox,
+                                                             applied: server.applied, decided: server.decided,
+                                                             epoch: server.epoch)
+        guard let written = roundTrip(kept) else { return }
+        apple.memberEvents = written
+        apple.memberModified = now
+        device.outbox.removeAll()
+        device.sessionEpoch = server.epoch
+        for child in childIds where !deletedChildIds.contains(child) {
+            apple.localStars[child] = server.stars[child] ?? .zero
+        }
+        apple.unexplained.removeAll()
+        // canonicalWins：這個 Apple ID 還沒進家庭資料的兌換／約定與狀態改變（拒絕、補救）被硬刪或退回 canonical。
+        updateVisibilities { visibility in
+            if visibility.origin.appleID == apple.index && !visibility.published { visibility.wipedAtReview = true }
+        }
+        if generationChanged {
+            apple.activationGeneration = server.generation
+            apple.reviewedDevices = [device.index]
+        } else {
+            apple.reviewedDevices.insert(device.index)
+        }
+        stats.memberReviews += 1
+        stats.reviewDiscardedDebits += discardedDebits.count
+        log("\(device.label) \(generationChanged ? "§6.5 換世代" : "§6.4 第二台")檢視：捨棄扣星 \(discardedDebits.count) 筆"
+            + (discardedDebits.isEmpty ? "" : "（" + discardedDebits.map { short($0) }.joined(separator: " ") + "）")
+            + "、其他舊世代 \(discardedOthers) 筆；記錄上留 \(kept.count) 筆（帶捨棄標記 \(kept.filter(\.discarded).count)）")
+    }
+
+    /// §6.5 捨棄的是「算數的那一份」，而另一個 Apple ID 也做了同一件事（同一天同一個指派兩邊都核准＝同一個事件
+    /// id，那一份記成 `duplicateSource`）：另一份不受這一次檢視影響，照它自己的世代接手——目前世代＝會生效，
+    /// 舊世代＝等家長確認，小孩刪除中＝保留。沒有這一步，另一份被套用時 (b') 會找不到算數的標準答案
+    /// （排查種子 15675 抓到的模型漏洞）。
+    private func promoteDuplicateAfterReview(_ id: UUID, reviewedAppleID: Int) {
+        guard !truth.contains(where: { $0.eventId == id && $0.counts }),
+              let index = truth.indices.first(where: {
+                  truth[$0].eventId == id && truth[$0].expectation == .duplicateSource
+                      && appleIDIndex(forDeviceLabel: truth[$0].deviceLabel) != reviewedAppleID
+              }) else { return }
+        let entry = truth[index]
+        let next: SimExpectation = deletedChildIds.contains(entry.child)
+            ? .childDeleted : (entry.ep == server.epoch ? .shouldApply : .oldGeneration)
+        truth[index].expectation = next
+        log("§6.5 捨棄了事件 \(short(id)) 算數的那一份：\(entry.deviceLabel) 的同一個 id 接手（\(next.rawValue)）")
     }
 
     /// §4.3 第二段＋§4.8：本機 store／畫面＝ canonical ＋ **自己的**待套用事件
@@ -1501,7 +2289,9 @@ final class StarSimulator {
             decided: server.decided,
             register: server.register,
             epoch: server.epoch,
-            approvedOldGenerationIds: approvedOldGeneration,
+            // 建立者 planner 的 `ownExpected` 帶這台的批准；成員的 `recalculateLocalStars` 不帶。
+            approvedOldGenerationIds: device.kind == .creator117 && device.approvals.epoch == server.epoch
+                ? device.approvals.applied : [],
             now: now,
             knownChildIds: knownChildIds,
             clockPolicy: .keepCanonical,
@@ -1548,9 +2338,9 @@ final class StarSimulator {
         recoverExtrasIfNeeded(first)
         first.sessionEpoch = server.epoch
         second.sessionEpoch = server.epoch
-        let (resultA, candidatesA) = computeCreatorApply(first)
+        let (resultA, copiesA) = computeCreatorApply(first)
         let (resultB, _) = computeCreatorApply(second)   // 兩台基於同一個 changeTag
-        commit(result: resultA, candidates: candidatesA, by: first)
+        commit(result: resultA, copies: copiesA, by: first)
         guard failures.isEmpty else { return }
         pruneOutbox(first)
         recomputeLocal(device: first)
@@ -1624,7 +2414,7 @@ final class StarSimulator {
         // 規格 §4.6 只寫了還原 A 與 extDecidedStarEvents，沒有定義暫存器該怎麼辦，
         // 也沒有定義鏡像落後時的預期值，所以模擬器把場景收斂到「重建當下全家鏡像一致」，
         // 落後鏡像那一條留在 PR 說明裡當待解問題（種子 30 是可重現的例子）。
-        for creator in creatorDevices { syncCreator(creator) }
+        for creator in creatorDevices where failures.isEmpty { syncCreator(creator) }
         guard failures.isEmpty else { return }
         for creator in creatorDevices {
             creator.appliedMirror = server.applied
@@ -1732,16 +2522,19 @@ final class StarSimulator {
         server.modified = now
         stats.generationFlips += 1
         markInFlightEventsAsOldGeneration()
-        log("開關關閉再打開：generation → \(server.generation)，epoch → \(to)；還沒套用的事件全部變成舊世代")
+        log("開關關閉再打開：generation → \(server.generation)，epoch → \(to)；還沒套用的事件全部變成舊世代"
+            + "（成員下一次同步先做 §6.5 檢視）")
     }
 
-    /// 還沒進 A 的事件在換世代／舊版重建之後一律不自動套用（I4）。
+    /// 還沒進 A 的事件在換世代／舊版重建之後一律不自動套用（I4）。配對群組的成員不在這裡改——
+    /// 它們算不算數整個群組一起決定（(P1)–(P3)）。
     private func markInFlightEventsAsOldGeneration() {
-        // 家長是對「上一個世代的那一批」按的［套用］。世代再換一次，同意就作廢，
-        // 事件退回等確認——否則那個 id 會在新世代被自動放行，家長從來沒同意過這一次。
-        // （PR6a 的 `approvedOldGenerationIds` 要跟著 epoch 存，不要當成永久白名單。）
-        approvedOldGeneration.removeAll()
-        pendingConfirmation.removeAll()
+        // 家長是對「上一個世代的那一批」按的決定。世代再換一次就作廢（`CreatorSyncStore` 綁 epoch），
+        // 卡片也在下一次發布時重出。
+        for device in creatorDevices {
+            device.cards = [:]
+            device.approvals = SimApprovals(epoch: server.epoch)
+        }
         for index in truth.indices {
             guard let id = truth[index].eventId else { continue }
             guard truth[index].expectation == .shouldApply || truth[index].expectation == .crossTimezone else { continue }
@@ -1755,6 +2548,7 @@ final class StarSimulator {
         guard !pool.isEmpty else { return }
         let device = pool[rng.int(0 ... (pool.count - 1))]
         device.blockedUntilStep = step + rng.int(3 ... 15)
+        device.blockedReason = "讀不到 AppConfig"
         log("\(device.label) 讀不到 AppConfig，到第 \(device.blockedUntilStep) 步為止不同步")
     }
 
@@ -1842,63 +2636,41 @@ final class StarSimulator {
             + "B 從暫存補回，保留的事件照常套用（\(ids.count) 個事件 id）")
     }
 
+    /// 家長在某一台建立者裝置的舊世代卡上按［套用］（40%，只對一般事件）或［略過］，那台接著同步。
     private func actParentDecision() {
-        guard !pendingConfirmation.isEmpty else { return }
-        let ids = pendingConfirmation.keys.sorted { ExtBinary.less($0, $1) }
+        // 舊版重建把 ext 洗掉、還沒還原（epoch 是空的）：卡片還是上一個 epoch 出的，決定會在還原那一輪作廢。
+        guard !server.epoch.isEmpty else { return }
+        guard let device = pickDevice(creatorDevices.filter { !$0.cards.isEmpty }) else { return }
+        let ids = device.cards.keys.sorted { ExtBinary.less($0, $1) }
         let id = ids[rng.int(0 ... (ids.count - 1))]
-        guard let event = pendingConfirmation.removeValue(forKey: id) else { return }
-        stats.parentDecisions += 1
+        guard let event = device.cards[id] else { return }
         // 全勤暫存器的舊世代事件一律［略過］：規格 §4.6 的預設就是略過，
         // 而「套用一筆舊世代的 bonusset」的預期金額規格沒有定義。
         let apply = event.kind == .general && rng.chance(40)
+        parentDecide(device, id: id, event: event, apply: apply)
+        sync(device)
+    }
+
+    /// 家長按下（`CreatorSyncStore.recordDecision`）：記在這台、綁卡片的 epoch，［套用］與［略過］互斥；
+    /// 卡片立即收掉這一筆。**這一刻不寫已決定清單**——下一次這台發布時才由 planner 寫（見 `commit` 第 4 段）。
+    ///
+    /// ［套用］的順序有意義：只放進 `approvedOldGenerationIds`，這一輪還不能寫 extDecidedStarEvents——
+    /// `StarEventLedger.apply` 的過濾順序是 A → 批內重複 → decided → ep，先寫 decided(.applied) 的話，
+    /// 這筆事件會被當成「已經決定過」直接略過，家長按了［套用］卻永遠加不到星星（F2）。
+    private func parentDecide(_ device: SimDevice, id: UUID, event: StarEvent, apply: Bool) {
+        stats.parentDecisions += 1
+        if device.approvals.epoch != device.cardsEpoch { device.approvals = SimApprovals(epoch: device.cardsEpoch) }
         if apply {
-            // **順序有意義**：只放進 `approvedOldGenerationIds`，**這一輪還不能寫 extDecidedStarEvents**。
-            // `StarEventLedger.apply` 的過濾順序是 A → 批內重複 → decided → ep，
-            // decided 排在 ep 檢查**之前**：先寫 decided(.applied) 的話，這筆事件會被
-            // 當成「已經決定過」直接略過，家長按了［套用］卻永遠加不到星星（F2）。
-            // 正確作法是套用成功、和 A 一起寫出去（見 `commit`）。
-            approvedOldGeneration.insert(id)
-            if server.applied.contains(id) {
-                // A 已經收錄這筆，ledger 會在 ep 檢查之前就擋掉：家長按了也不會再加一次。
-                // 這是正確行為，不產生新的標準答案。
-                log("家長按［套用］但事件 \(short(id)) 已經在 A 裡，ledger 會略過（不會重複加）")
-            } else if appliedLog[id] != nil,
-                      creatorDevices.contains(where: { $0.appliedMirror.contains(id) }) {
-                // 舊版重建剛把伺服器上的 A 洗掉，但**建立者的 AppliedMirror 還留著這筆**：
-                // 下一次建立者同步會先 `recoverExtrasIfNeeded` 把 A 還原回去，這筆又變成
-                // 「已在 A」，ledger 照樣略過。家長按了也不會再加一次，和上面那一支同理。
-                // （`actLegacyRecreateRecord` 在重建當下把所有建立者的鏡像設成同一份，
-                //   所以只要有一台留著，先同步的那一台就會把它還原回去。）
-                log("家長按［套用］但事件 \(short(id)) 還在建立者的 AppliedMirror 裡，"
-                    + "還原 A 之後 ledger 會略過（不會重複加）")
-            } else if appliedLog[id] != nil {
-                // 舊版重建把 A 洗掉、鏡像也沒收錄：家長按［套用］就是明確要再加一次。
-                allowedReapply.insert(id)
-                appendTruth(SimTruthEntry(seq: step, child: event.child, deviceLabel: "家長確認卡",
-                                          eventId: id, dCur: event.dCur, dTot: event.dTot,
-                                          bonusDay: nil, bonusAmount: nil, expectation: .shouldApply,
-                                          describe: "家長在確認卡上對已套用過的事件 \(short(id)) 按［套用］，刻意再加一次 δ=\(event.dCur)"))
-            } else {
-                // 小孩還在刪除狀態時，家長按［套用］也只會讓事件繼續保留（I5），不會生效。
-                let target: SimExpectation = deletedChildIds.contains(event.child) ? .childDeleted : .shouldApply
-                reclassify(eventId: id, to: target, from: [.oldGeneration, .parentSkipped, .childDeleted])
-            }
-            log("家長在確認卡上按［套用］：事件 \(short(id))")
+            device.approvals.applied.insert(id)
+            device.approvals.skipped.remove(id)
         } else {
-            server.decided.record(id, .skipped, day: ExtDay.day(for: now))
-            decidedLog.insert(id)
-            if appliedLog[id] == nil {
-                for index in truth.indices where truth[index].eventId == id
-                    && truth[index].expectation != .duplicateSource && truth[index].expectation != .sameIdDifferentDelta {
-                    truth[index].expectation = .parentSkipped
-                }
-                // 實測前必修 C：略過的若是扣星，配它的退回（還沒套用的）跟著不算數。
-                notePairedCredits(ofSkippedDebit: id)
-            }
-            log("家長在確認卡上按［略過］：事件 \(short(id))")
+            device.approvals.skipped.insert(id)
+            device.approvals.applied.remove(id)
         }
-        server.changeTag += 1
-        server.modified = now
+        device.cards[id] = nil
+        let group = groupOfEvent[id].flatMap { pairGroups[$0] }
+        log("家長在 \(device.label) 的舊世代卡上按［\(apply ? "套用" : "略過")］：事件 \(short(id))"
+            + (group.map { "（\($0.kind.rawValue) \($0.label) 的\(role(of: id, in: $0))）" } ?? ""))
     }
 
     // MARK: - 收斂到靜止
@@ -1909,19 +2681,22 @@ final class StarSimulator {
         for device in devices { device.blockedUntilStep = -1 }
         // 延遲刪除的到期最遲在掛號後 30 步，+90 之後全部到期（收斂是「所有延遲都走完」的世界）。
         expireHeldDeletions()
-        log("—— 收斂：解除所有 AppConfig 封鎖，時間前進到 \(shortTime(now)) ——")
+        log("—— 收斂：解除所有封鎖，時間前進到 \(shortTime(now)) ——")
 
         for round in 0 ..< 14 {
             let before = worldFingerprint()
-            // 家長把剩下的確認卡全部按［略過］（規格 §4.6 的預設）。
-            while let id = pendingConfirmation.keys.sorted(by: { ExtBinary.less($0, $1) }).first {
-                pendingConfirmation.removeValue(forKey: id)
-                server.decided.record(id, .skipped, day: ExtDay.day(for: now))
-                decidedLog.insert(id)
-                guard appliedLog[id] == nil else { continue }
-                reclassify(eventId: id, to: .parentSkipped,
-                           from: [.oldGeneration, .shouldApply, .crossTimezone, .childDeleted])
-                notePairedCredits(ofSkippedDebit: id)
+            // 家長把每台卡上剩下的全部按［略過］（規格 §4.6 的預設），記在那台、下一次那台發布時寫入。
+            // 舊版重建把 ext 洗掉、建立者還沒用鏡像還原之前（epoch 是空的），卡片是上一個 epoch 的，
+            // 決定會在還原那一輪作廢：這一輪先不按，等建立者還原、重出卡片之後。
+            if !server.epoch.isEmpty {
+                for device in creatorDevices where !device.cards.isEmpty {
+                    let count = device.cards.count
+                    for id in device.cards.keys.sorted(by: ExtBinary.less) {
+                        guard let event = device.cards[id] else { continue }
+                        parentDecide(device, id: id, event: event, apply: false)
+                    }
+                    log("收斂：\(device.label) 卡上 \(count) 筆照預設略過")
+                }
             }
             for device in memberDevices { syncMember(device) }
             guard failures.isEmpty else { return }
@@ -1930,7 +2705,8 @@ final class StarSimulator {
             for device in memberDevices { syncMember(device) }
             guard failures.isEmpty else { return }
             step += 1
-            if worldFingerprint() == before && pendingConfirmation.isEmpty {
+            let settled = creatorDevices.allSatisfy { $0.cards.isEmpty && $0.approvals.skipped.isEmpty }
+            if worldFingerprint() == before && settled {
                 log("—— 第 \(round + 1) 輪收斂完成 ——")
                 settleUnexplainedGrace()
                 return
@@ -1963,7 +2739,7 @@ final class StarSimulator {
         }
         parts.append("A=\(server.applied.count)")
         parts.append("D=\(server.decided.count)")
-        for device in devices { parts.append("\(device.label)=\(device.outbox.count)") }
+        for device in devices { parts.append("\(device.label)=\(device.outbox.count)/\(device.cards.count)") }
         for apple in appleIDs where !apple.isCreator { parts.append("\(apple.author)=\(apple.memberEvents.count)") }
         return parts.joined(separator: ",")
     }
@@ -1996,8 +2772,9 @@ final class StarSimulator {
             let entry = truth[index]
             let applied = entry.eventId.map { appliedLog[$0] != nil ? "已套用@\(appliedLog[$0]!)" : "未套用" } ?? "無事件"
             let value = entry.bonusAmount.map { "全勤=\($0)" } ?? "δ=\(entry.dCur)/\(entry.dTot)"
+            let counted = entry.expectation == .pairMember ? "配對" : (entry.counts ? "算" : "不算")
             return "        [\(String(format: "%3d", entry.seq))] \(entry.expectation.rawValue)"
-                + "｜\(entry.counts ? "算" : "不算")｜\(value)｜\(applied)"
+                + "｜\(counted)｜\(value)｜\(applied)"
                 + "｜\(entry.eventId.map { short($0) } ?? "—")｜\(entry.describe)"
         }.joined(separator: "\n")
     }
@@ -2008,13 +2785,23 @@ final class StarSimulator {
     /// 全勤不加 δ 而是取「家長最後一次設定的金額」，因為規格 §4.2／§4.5 對全勤的承諾就是
     /// 「當天的最終金額」；模擬器的時鐘嚴格遞增，所以「`at` 最大的一筆」＝「動作序號最大的一筆」，
     /// 這仍然是一句使用者層級的話，不是把暫存器的公式抄一遍。
+    ///
+    /// 配對群組的成員按「真的被套用的那幾筆」計入（每個 id 一次）：它們該不該套用由 (P1)–(P3) 管——
+    /// 收斂時每個群組都全部套用或全部不套用，被拒絕的兌換與撤銷的約定兩種結局的淨額都是 0。
     private func expectedCanonical(_ child: UUID) -> (cur: Int, tot: Int) {
         var cur = initialStars[child]?.currentStars ?? 0
         var tot = initialStars[child]?.totalStarsEarned ?? 0
         var bonusWinner: [String: (seq: Int, amount: Int)] = [:]
+        var pairSeen: Set<UUID> = []
 
         for index in truthByChild[child] ?? [] {
             let entry = truth[index]
+            if entry.expectation == .pairMember {
+                guard let id = entry.eventId, appliedLog[id] != nil, pairSeen.insert(id).inserted else { continue }
+                cur += entry.dCur
+                tot += entry.dTot
+                continue
+            }
             guard entry.counts, let id = entry.eventId, appliedLog[id] != nil else { continue }
             if let day = entry.bonusDay, let amount = entry.bonusAmount {
                 if (bonusWinner[day]?.seq ?? Int.min) < entry.seq { bonusWinner[day] = (entry.seq, amount) }
@@ -2038,7 +2825,7 @@ final class StarSimulator {
         checkRunningTotals(after: "收斂後的最終對帳")
         guard failures.isEmpty else { return }
 
-        // (b)：每個動作都要有結局。
+        // (b)：每個動作都要有結局（配對群組的成員由 (P3) 管）。
         for entry in truth {
             guard let id = entry.eventId else {
                 if entry.expectation != .legacyLocalOnly {
@@ -2072,16 +2859,48 @@ final class StarSimulator {
                 if !stillHeld && !inApplied && !everDecided {
                     failures.append("(b) 第 \(entry.seq) 步「\(entry.describe)」的小孩被刪除，事件 \(short(id)) 應該保留著，卻不見了（I5 違反）")
                 }
-            case .pairedDebitSkipped:
-                // 實測前必修 C：扣星被略過，退回要跟著有「略過」的決定紀錄（成員看到才會移除，I5）。
-                // 被套用過＝多退了星星，(b') 在套用當下就會攔下來，這裡只要求有結局。
-                if !everDecided && !(stillHeld && deletedChildIds.contains(entry.child)) {
-                    failures.append("(b) 第 \(entry.seq) 步「\(entry.describe)」的扣星被略過，退回 \(short(id)) 應該跟著被決定成略過，"
-                                    + "卻沒有決定紀錄（已套用＝\(inApplied)、還在 outbox＝\(stillHeld)）")
-                }
-            case .legacyLocalOnly:
+            case .discardedAtReview, .pairMember, .legacyLocalOnly:
                 break
             }
+        }
+        guard failures.isEmpty else { return }
+
+        // (P3) 收斂後每個配對群組都完整。先找淨額不是 0 的（全部套用、卻有一筆沒套用），再找少了略過紀錄的，
+        // 最後才是一個結局都沒有的——失敗訊息先講最嚴重的，標籤分開（(P3)／(P3')／(P3⁰)）方便負向對照分類。
+        let extrasWereLost = stats.extrasLosses > 0
+        let groups = pairGroups.keys.sorted(by: ExtBinary.less).compactMap { pairGroups[$0] }
+        for group in groups {
+            if !group.creditIds.isEmpty { stats.pairGroupsWithCredits += 1 }
+            switch group.outcome {
+            case .all: stats.groupsAll += 1
+            case .nothing: stats.groupsNothing += 1
+            case .open: break
+            }
+        }
+        // 小孩被刪、事件保留中（I5，復原後照常）：不要求結局。
+        let live = groups.filter { !deletedChildIds.contains($0.child) }
+        for group in live where group.outcome == .all {
+            for id in group.members where appliedLog[id] == nil && !f25Exempt.contains(id) {
+                failures.append("(P3) \(group.kind.rawValue) \(group.label) 在第 \(group.decidedAtStep) 步「全部套用」"
+                                + "（\(group.reason)），但\(role(of: id, in: group)) \(short(id)) 收斂後沒有套用——"
+                                + "淨額不是 0。\(groupDump(group))")
+                return
+            }
+        }
+        for group in live where group.outcome == .nothing {
+            for id in group.members {
+                let skipped = server.decided.decision(for: id) == .skipped || (extrasWereLost && decidedLog.contains(id))
+                guard !skipped else { continue }
+                failures.append("(P3') \(group.kind.rawValue) \(group.label) 在第 \(group.decidedAtStep) 步「全部不套用」"
+                                + "（\(group.reason)），但\(role(of: id, in: group)) \(short(id)) 收斂後沒有略過的決定紀錄"
+                                + "——之後才到的另一筆找不到它的結局。\(groupDump(group))")
+                return
+            }
+        }
+        for group in live where group.outcome == .open {
+            failures.append("(P3⁰) \(group.kind.rawValue) \(group.label) 收斂後一個結局都沒有（沒有一筆被套用、也沒有一筆被略過，"
+                            + "事件不見了或一直卡著；I5）。" + groupDump(group))
+            return
         }
         guard failures.isEmpty else { return }
 
@@ -2133,8 +2952,13 @@ final class StarSimulator {
                     failures.append("(e) 乾淨序列不該有 1.16 覆寫：小孩 \(short(child))")
                 }
             }
-            for entry in truth where entry.expectation != .shouldApply && entry.expectation != .duplicateSource {
+            for entry in truth where ![.shouldApply, .duplicateSource, .pairMember].contains(entry.expectation) {
                 failures.append("(e) 乾淨序列不該出現例外：第 \(entry.seq) 步「\(entry.describe)」＝\(entry.expectation.rawValue)")
+            }
+            for key in pairGroups.keys.sorted(by: ExtBinary.less) where pairGroups[key]?.outcome != .all {
+                if let group = pairGroups[key] {
+                    failures.append("(e) 乾淨序列的配對群組一定要全部套用：\(group.kind.rawValue) \(group.label)。\(groupDump(group))")
+                }
             }
             // 乾淨序列裡唯一允許殘留的 §4.8 差異，是上面 (d) 已經確認過的「純顯示落差」
             // （沒有任何待套用事件、而且會出確認卡）。其餘一律失敗。
