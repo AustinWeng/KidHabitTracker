@@ -501,7 +501,8 @@ enum CreatorPublishPlanner {
 
     /// `extDeletionLogJSON`（§5.3）的合成（設計 §4.3、P8）：記錄上既有的為底，journal（含這一輪的
     /// starsClamped）以**整秒鍵**去重——同鍵時既有的那一筆留著，只有 journal 的 `decision`／`vaultRef`
-    /// 非 nil 才覆蓋（家長的決定、vault 參照要能跟著更新）；新的一筆 `publishedAt` 缺就填 `now`。
+    /// 非 nil 才覆蓋（家長的決定、vault 參照要能跟著更新；參照換了，`vaultDeviceName` 跟著換）；
+    /// 新的一筆 `publishedAt` 缺就填 `now`。
     /// 同一輪 journal 裡重複的鍵也只留第一筆。順序：既有照舊、新的照 journal 的順序接在後面。
     static func mergedDeletionLog(existing: [DeletionLogEntry],
                                   journal: [DeletionLogEntry],
@@ -535,7 +536,12 @@ enum CreatorPublishPlanner {
                     : nil)
             if let position = target {
                 if let decision = entry.decision { merged[position].decision = decision }
-                if let vaultRef = entry.vaultRef { merged[position].vaultRef = vaultRef }
+                // 實測前必修 B：名字跟著參照走——參照換成另一台的 vault，就換成那一台的名字（沒取名＝nil），
+                // 否則會變成「完整資料存在『上一台』」；參照沒變就不動名字（舊資料的名字照常顯示）。
+                if let vaultRef = entry.vaultRef, vaultRef != merged[position].vaultRef {
+                    merged[position].vaultRef = vaultRef
+                    merged[position].vaultDeviceName = entry.vaultDeviceName
+                }
                 if merged[position].title == nil { merged[position].title = entry.title }
                 absorbed[entry.key] = merged[position].key
                 continue
@@ -645,6 +651,12 @@ enum CreatorPublishPlanner {
                 extras.decided.record(id, .skipped, day: today)
                 consumed.insert(id)
             }
+        }
+        // 實測前必修 C：配對扣星已被略過的退回（退回兌換、撤銷約定、補救）——結局跟著扣星，
+        // 以略過寫進 extDecidedStarEvents，和 A 同一次寫入。不寫的話它每一輪都卡在成員記錄與 outbox，
+        // 成員也看不到「家長略過了 N 筆」；寫了之後成員看到就移除（§4.4 I5）。
+        for event in result.skippedWithPairedDebit {
+            extras.decided.record(event.id, .skipped, day: today)
         }
 
         // 名單：以這一次的伺服器記錄為底，套上這一輪的變動。**合併流程永遠不改 status。**
@@ -777,5 +789,28 @@ enum CreatorStateOnlyPublish {
             from: state.baseline).entries
         extras.writer = context.writer
         return extras.encodedFields()
+    }
+
+    /// §7.3 最後一條、§4.7（實測前必修 E）：**這一輪沒有要寫的開關狀態**、記錄上卻已經有 extEpoch 時，
+    /// 1.16 那一段寫入要多帶的欄位——只有 `extDataHash` 與 `extStarsWritten` 兩個。
+    ///
+    /// 不維護的後果：開關關閉的 1.17 寫了 dataJSON、雜湊還是上一次建立者路線寫的，下一輪建立者路線
+    /// 讀到 `SHA256(dataJSON) != extDataHash` 就判成「舊版裝置寫過」，出假的舊版覆寫卡與 30 天的
+    /// 「舊版裝置」警示（`LegacyOverwriteStore`）。
+    ///
+    /// 兩個值和 state-only 發布（`fields(state:…)`）用同一段算法算出來再挑出來，不會漂移：雜湊是這一次
+    /// 真的寫出去的 dataJSON；星星群組含 parked 小孩的基準暫存與續帶（設計 §5.5）——只寫快照裡的小孩
+    /// 會把暫存洗掉，開關重新打開後家長按［保留］就從 0 起算。其他 ext 欄位（A、已決定、名單、刪除紀錄…）
+    /// **一個都不寫**：gateway 只覆寫傳進去的 key，伺服器上的原值原封不動（連解不開的欄位也不會被
+    /// 「重新編碼成空的」蓋掉）。`context.syncStateToWrite` 必須是 nil（epoch 決策只會是 keep）。
+    static func integrityFields(state: CreatorServerState,
+                                dataJSON: Data,
+                                snapshot: FamilySnapshotData,
+                                parkedChildIds: Set<UUID> = [],
+                                context: CreatorPublishContext) -> [String: FamilyFieldValue] {
+        let all = fields(state: state, dataJSON: dataJSON, snapshot: snapshot,
+                         parkedChildIds: parkedChildIds, context: context)
+        let keys: Set<String> = [FamilyRecordExtras.Key.dataHash, FamilyRecordExtras.Key.starsWritten]
+        return all.filter { keys.contains($0.key) }
     }
 }

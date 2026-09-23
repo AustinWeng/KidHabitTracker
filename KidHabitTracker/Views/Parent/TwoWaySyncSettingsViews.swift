@@ -6,6 +6,7 @@ import SwiftUI
 // 設定頁要用的幾塊畫面，SettingsView 只負責「在哪裡、什麼條件下」把它們放上去：
 //
 //   * `MemberNicknameRow`：成員自己取暱稱（§2.4）——核准卡、「由 X 發起」、刪除橫幅都靠它。
+//   * `CreatorDeviceNameRow`：建立者替這台取名（實測前必修 B）——「最近刪除」的「完整資料存在『X』」靠它。
 //   * `TwoWaySyncNoticesView`：成員端過期／被略過提示、成員記錄寫入錯誤的說明（§3.1、§4.4、§4.6），
 //     建立者端「成員版本比這台新」與容量診斷（§3.2 (b)、§2.3）。
 //   * `LegacyWritersCard`：最近 30 天寫過這個家庭的舊版裝置（§4.7 最後一條）。
@@ -77,6 +78,71 @@ struct MemberNicknameRow: View {
         MemberRecordLabel.set(draft, code: code)
         stored = MemberRecordLabel.stored(code: code)
         if stored != before { onSaved() }
+    }
+}
+
+// MARK: - 實測前必修 B：這台裝置的名稱（建立者路線）
+
+/// 建立者替這台取名的共用文案（設定頁列與「最近刪除」頁尾的路徑用同一組字串）。
+enum CreatorDeviceNameText {
+    static var title: String { String(localized: "這台裝置的名稱") }
+    /// 照實寫：寫進之後的刪除紀錄、存放在雲端；不自動帶入裝置名稱或 Apple ID 名稱。
+    static var explanation: String {
+        String(localized: "同一個 Apple ID 的其他裝置會在「最近刪除」用這個名字，告訴你完整資料存在哪一台。名字會寫進之後的刪除紀錄、存放在雲端；不會自動帶入裝置名稱或 Apple ID 名稱。")
+    }
+    static var placeholder: String { String(localized: "例如：爸爸的 iPad") }
+    /// 「最近刪除」頁尾：到哪裡取名（路徑＝設定頁實際的區塊與列，同一組字串）。
+    static var recentDeletionsHint: String {
+        String(localized: "在建立家庭的 Apple ID 上的每台裝置，到「設定 → 家長帳號共享 → 這台裝置的名稱」取個名字，之後的刪除紀錄就會寫明完整資料存在哪一台。")
+    }
+}
+
+/// 設定頁「家長帳號共享」區、**建立者路線才出現**的「這台裝置的名稱」列（實測前必修 B）。
+///
+/// 這台偵測到成員的刪除、存 vault 時，把這個名字寫進刪除摘要（`vaultDeviceName`），同一個 Apple ID 的
+/// 其他裝置在「最近刪除」才講得出「完整資料存在『X』」。比照成員暱稱（`MemberNicknameRow`）：點下去是
+/// 一個輸入框，預設是目前存的名字，**沒有就空白**——不拿裝置名稱或 Apple ID 名稱來填；上限 40 字。
+/// 名字只在之後偵測到的刪除寫進摘要，所以存好不需要同步；也不是家庭資料，不另外要 PIN。
+struct CreatorDeviceNameRow: View {
+    let code: String
+
+    @Environment(\.doodleTheme) private var theme
+    @State private var stored: String?
+    @State private var draft = ""
+    @State private var isEditing = false
+
+    var body: some View {
+        Button {
+            draft = stored ?? ""
+            isEditing = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "tag.fill",
+                iconFill: theme.blue.opacity(0.55),
+                title: CreatorDeviceNameText.title,
+                subtitle: stored ?? String(localized: "未設定")
+            ) {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .parentInkSoft(0.7)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onAppear { stored = CreatorDeviceLabel.stored(code: code) }
+        .alert(CreatorDeviceNameText.title, isPresented: $isEditing) {
+            TextField(CreatorDeviceNameText.placeholder, text: $draft)
+            Button("取消", role: .cancel) {}
+            Button("儲存") { save() }
+        } message: {
+            Text(CreatorDeviceNameText.explanation)
+        }
+    }
+
+    private func save() {
+        CreatorDeviceLabel.set(draft, code: code)
+        stored = CreatorDeviceLabel.stored(code: code)
     }
 }
 

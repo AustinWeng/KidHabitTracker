@@ -18,6 +18,8 @@ import XCTest
 /// | 兩台建立者裝置各記了同一筆 → 記錄上只有一筆（鍵去重，P8） | `testTheSameDeletionJournaledOnTwoCreatorDevicesEndsUpAsOneLogEntry` |
 /// | ［保留］後不重複提示（DecidedDeletions，含 5 分鐘容許窗） | `testKeptChildIsNotRecordedAgainWhenTheMemberResendsTheTombstone` |
 /// | ［刪除］的決定跟著下一輪發布 | `testConfirmDeleteRecordsTheDecisionAndTheNextRoundPublishesIt` |
+/// | 實測前必修 B：摘要與 vault 檔的 `vaultDeviceName` 只寫建立者自己取的名字（沒取＝不寫），不寫真實裝置名 | `testVaultDeviceNameIsOnlyTheNameThisDeviceWasGiven` |
+/// | 實測前必修 B：［刪除］掛鉤新建的 vault／摘要帶這台現在的名字；重寫沿用原本的名字 | `testConfirmDeleteVaultCarriesThisDevicesChosenName` |
 @MainActor
 final class CreatorDeletionRouteTests: XCTestCase {
 
@@ -51,7 +53,9 @@ final class CreatorDeletionRouteTests: XCTestCase {
          SkippedStarEventsNotice.key(code: code),
          SeenExpiredStarEvents.key(code: code),
          MemberDiscoveryThrottle.key(code: code),
-         MemberRecordLabel.key(for: code)]
+         MemberRecordLabel.key(for: code),
+         // 實測前必修 B：這台裝置的名稱（寫進 vaultDeviceName）。
+         CreatorDeviceLabel.key(for: code)]
     }
 
     override func setUp() async throws {
@@ -436,6 +440,116 @@ final class CreatorDeletionRouteTests: XCTestCase {
         let published = try await serverSnapshot(gateway)
         XCTAssertFalse(published.children.contains { $0.id == kid.id })
         XCTAssertTrue(published.tombstones?.contains { $0.id == kid.id } ?? false)
+    }
+
+    // MARK: - 實測前必修 B：vault 那台的名字
+
+    /// 刪除摘要（`_world` 可讀）與 vault 檔的 `vaultDeviceName` 只寫建立者在「這台裝置的名稱」自己取的名字：
+    /// 沒取＝不寫（nil，讀的那台顯示「另一台家長裝置」）——**不再寫 `UIDevice.name`**（iOS 16 起沒有 entitlement
+    /// 只回「iPhone」）。取了之後，之後偵測到的刪除帶這個名字（前後空白修掉）；之前那一筆不變（名字在偵測那一刻
+    /// 寫進摘要，設定頁的說明照實寫「之後的刪除紀錄」）。
+    func testVaultDeviceNameIsOnlyTheNameThisDeviceWasGiven() async throws {
+        let world = try makeWorld()
+        let template = addTemplate(to: world, title: "刷牙")
+        let reward = addReward(to: world, title: "看卡通")
+        try world.context.save()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member)])
+        let vault = DeletionVault.sibling(of: directory)
+        let service = makeService(gateway)
+
+        // 第一輪：這台沒取名，成員刪了任務。
+        XCTAssertNil(CreatorDeviceLabel.stored(code: code))
+        let deletesTemplate = try memberWorldSnapshot(cloning: world) { family2, _ in
+            let clone = try XCTUnwrap(family2.taskTemplates?.first { $0.id == template.id })
+            clone.isActive = false
+            clone.updatedAt = Date()
+            family2.appendTombstone(id: clone.id, kind: .template)
+        }
+        await gateway.setMemberRecord(memberRecord(snapshot: deletesTemplate, tag: "tag-1"))
+        let round1 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(round1)
+        let log1 = try await serverDeletionLog(gateway)
+        let first = try XCTUnwrap(log1.first { $0.entityId == template.id.uuidString })
+        XCTAssertNotNil(first.vaultRef, "vault 照樣存在這台")
+        XCTAssertNil(first.vaultDeviceName, "沒取名＝不寫任何名字（不寫真實裝置名）")
+        let firstFile = try XCTUnwrap(vault.latestEntry(kind: "template", entityId: template.id.uuidString, code: code))
+        let firstVault = try XCTUnwrap(vault.load(fileName: firstFile.fileName, code: code))
+        XCTAssertNil(firstVault.vaultDeviceName, "vault 檔也不寫")
+
+        // 取名之後，成員又刪了獎勵：新的那一筆帶名字（修掉空白），之前那一筆不變。
+        CreatorDeviceLabel.set("  爸爸的 iPad  ", code: code)
+        let deletesReward = try memberWorldSnapshot(cloning: world) { family2, _ in
+            let clone = try XCTUnwrap(family2.rewards?.first { $0.id == reward.id })
+            clone.isActive = false
+            clone.updatedAt = Date()
+            family2.appendTombstone(id: clone.id, kind: .reward)
+        }
+        await gateway.setMemberRecord(memberRecord(snapshot: deletesReward, tag: "tag-2"))
+        let round2 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(round2)
+        let log2 = try await serverDeletionLog(gateway)
+        XCTAssertEqual(log2.count, 2)
+        let second = try XCTUnwrap(log2.first { $0.entityId == reward.id.uuidString })
+        XCTAssertNotNil(second.vaultRef)
+        XCTAssertEqual(second.vaultDeviceName, "爸爸的 iPad", "之後偵測到的刪除帶這台取的名字")
+        let secondFile = try XCTUnwrap(vault.latestEntry(kind: "reward", entityId: reward.id.uuidString, code: code))
+        XCTAssertEqual(vault.load(fileName: secondFile.fileName, code: code)?.vaultDeviceName, "爸爸的 iPad")
+        XCTAssertNil(log2.first { $0.entityId == template.id.uuidString }?.vaultDeviceName,
+                     "之前那一筆不變（名字在偵測那一刻寫進摘要）")
+
+        // 別台（同 Apple ID）看到的：有名字講名字、沒名字講「另一台家長裝置」，一律不顯示識別碼。
+        let rows = RecentDeletionRows.build(RecentDeletionRows.Input(published: log2, device: "ANOTHER-DEVICE",
+                                                                     now: Date()))
+        XCTAssertEqual(rows.first { $0.entry.entityId == reward.id.uuidString }?.state,
+                       .onAnotherDevice(name: "爸爸的 iPad"))
+        XCTAssertEqual(rows.first { $0.entry.entityId == template.id.uuidString }?.state,
+                       .onAnotherDevice(name: nil))
+    }
+
+    /// 兩段式卡片的［刪除］掛鉤替這台**新建** vault 檔（park 來自別台、這台沒偵測過）：檔案與補的那一筆摘要都帶
+    /// 這台現在的名字；之後改名再按（重寫同一個檔）沿用檔案原本的名字（和記錄上那一筆摘要一致）；沒取名的新建檔
+    /// 與摘要都不帶名字。三種情況都不寫真實裝置名。
+    func testConfirmDeleteVaultCarriesThisDevicesChosenName() throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let sibling = UserProfile(family: world.family, name: "沛沛", role: .child, avatarName: "figure.child")
+        world.context.insert(sibling)
+        try world.context.save()
+        let vault = DeletionVault.sibling(of: directory)
+        XCTAssertTrue(deletionStore.record([], code: code), "建立者路線跑過（檔案存在）才會動")
+        let tombstoneAt = Date().addingTimeInterval(-600)
+
+        CreatorDeviceLabel.set("爸爸的 iPad", code: code)
+        CreatorDeletionHooks.vaultChildBeforeConfirmedDelete(kid, family: world.family, tombstoneAt: tombstoneAt,
+                                                            store: deletionStore)
+        let file = try XCTUnwrap(vault.latestEntry(kind: "profile", entityId: kid.id.uuidString, code: code))
+        XCTAssertEqual(vault.load(fileName: file.fileName, code: code)?.vaultDeviceName, "爸爸的 iPad")
+        let journal = try XCTUnwrap(deletionStore.entries(code: code).first { $0.entityId == kid.id.uuidString })
+        XCTAssertEqual(journal.vaultRef, DeletionVault.ref(device: CloudKitSyncService.localDeviceIdentifier,
+                                                           fileName: file.fileName))
+        XCTAssertEqual(journal.vaultDeviceName, "爸爸的 iPad", "補的那一筆摘要也帶名字")
+
+        // 改名之後再按一次（重寫同一個檔）：沿用檔案原本的名字，不多補摘要。
+        CreatorDeviceLabel.set("客廳的 iPad", code: code)
+        CreatorDeletionHooks.vaultChildBeforeConfirmedDelete(kid, family: world.family, tombstoneAt: tombstoneAt,
+                                                            store: deletionStore)
+        XCTAssertEqual(vault.entries(code: code).filter { $0.entityId == kid.id.uuidString }.map(\.fileName),
+                       [file.fileName], "同一個檔（vaultRef 不變）")
+        XCTAssertEqual(vault.load(fileName: file.fileName, code: code)?.vaultDeviceName, "爸爸的 iPad",
+                       "重寫沿用原本的名字（和記錄上那一筆一致）")
+        XCTAssertEqual(deletionStore.entries(code: code).filter { $0.entityId == kid.id.uuidString }.count, 1)
+
+        // 沒取名：新建的檔與摘要都不帶名字。
+        CreatorDeviceLabel.set(nil, code: code)
+        CreatorDeletionHooks.vaultChildBeforeConfirmedDelete(sibling, family: world.family, tombstoneAt: tombstoneAt,
+                                                            store: deletionStore)
+        let unnamed = try XCTUnwrap(vault.latestEntry(kind: "profile", entityId: sibling.id.uuidString, code: code))
+        XCTAssertNil(vault.load(fileName: unnamed.fileName, code: code)?.vaultDeviceName)
+        let unnamedJournal = try XCTUnwrap(deletionStore.entries(code: code).first { $0.entityId == sibling.id.uuidString })
+        XCTAssertNotNil(unnamedJournal.vaultRef)
+        XCTAssertNil(unnamedJournal.vaultDeviceName, "沒取名＝不寫（不寫真實裝置名）")
     }
 
     // MARK: - 測試世界

@@ -24,8 +24,9 @@ struct FamilySyncPrivacyView: View {
                     String(localized: "成員送出的修改在合併前，以未加密的家庭資料格式存放；知道家庭代碼、且登入 iCloud 的人可以讀取。"),
                     String(localized: "合併完成後，成員記錄會縮成極小的狀態記錄。"),
                     String(localized: "成員的暱稱由成員自己填寫，會和修改一起存放在雲端。"),
-                    // §1.4-1：vaultDeviceName 進 _world 可讀的刪除紀錄，照實寫。
-                    String(localized: "刪除紀錄會包含執行偵測的裝置名稱，方便你找到存有完整資料的那台裝置。"),
+                    // §1.4-1：vaultDeviceName 進 _world 可讀的刪除紀錄，照實寫。實測前必修 B：寫的是家長在
+                    // 「這台裝置的名稱」自己取的名字，沒取就不寫；不寫真實裝置名。
+                    String(localized: "刪除紀錄會包含你替存有完整資料的那台裝置取的名字（「這台裝置的名稱」，沒取就不寫），方便你找到那台裝置；不會寫入裝置本身的名稱或 Apple ID 名稱。"),
                 ])
                 section(title: String(localized: "刪除與保留"), lines: [
                     // §3.5 照實寫（PR7 驗收必修 2）：重試在 App 冷啟動與每次回前景（不需要還在家庭裡），

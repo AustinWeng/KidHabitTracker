@@ -1082,6 +1082,12 @@ struct SettingsView: View {
             if syncService.creatorRoster != nil {
                 familyMembersRow
             }
+            // 實測前必修 B：建立者替這台取名——「最近刪除」的「完整資料存在『X』」靠它（不再寫真實裝置名）。
+            // 只有建立者路線才有（`twoWaySyncRoute` 開關關閉時永遠 nil → 這一列一行都不長）。
+            if syncService.twoWaySyncRoute == .creator {
+                CreatorDeviceNameRow(code: familyCode)
+                    .settingsCardRow(background: theme.paper)
+            }
             // 1.17 PR7 驗收必修 3（§2.4）：成員自己取暱稱——建立者的核准卡、「由 X 發起」與刪除
             // 橫幅都靠它認人。只有成員路線才有（`twoWaySyncRoute` 開關關閉時永遠 nil）；被移出後不給。
             if syncService.twoWaySyncRoute == .member, !syncService.memberRemovedFromFamily {

@@ -8,6 +8,7 @@ import XCTest
 /// |---|---|
 /// | B5-1 vault 在別台只顯示**顯示名**、永不顯示識別碼；舊資料退回「另一台家長裝置」 | `testAnotherDeviceRowShowsTheDisplayNameNeverTheIdentifier`、`testVaultOnlyRowCarriesTheDeviceDisplayName` |
 /// | B5-1 欄位向後相容：舊 JSON 解出來是 nil | `testDeletionLogEntryVaultDeviceNameSurvivesTheRoundTrip` |
+/// | 實測前必修 B：「這台裝置的名稱」存法比照成員暱稱（不自動帶入、修剪、40 字、空白清掉、依代碼） | `testCreatorDeviceLabelIsTrimmedCappedAndNeverAutoFilled` |
 /// | B5-3 held 而這台已自刪 → 「這台已刪除」、不給［撤銷］；不知道就不判定 | `testHeldRowBecomesLocallyDeletedOnlyWhenTheChildIsKnownGone` |
 /// | B5-4 vault 檔 familyName 空字串 → 復原不改家庭名（釘住 shell 帶原名＋合併規則） | `testVaultRestoreKeepsTheLocalFamilyNameWhenThePayloadNameIsEmpty` |
 /// | §5.2 PendingChildDeletionCard 的「由 X 發起」查最近一筆 | `testInitiatorLabelPicksTheLatestProfileEntry` |
@@ -100,6 +101,32 @@ final class RecentDeletionsPolishTests: XCTestCase {
         """.utf8)
         let old = try JSONDecoder().decode([DeletionLogEntry].self, from: legacy)
         XCTAssertNil(old.first?.vaultDeviceName, "舊資料解出來是 nil（UI 退回一般形）")
+    }
+
+    /// 實測前必修 B：「這台裝置的名稱」的存法比照成員暱稱——沒取＝nil（不自動帶入裝置名稱或 Apple ID 名稱）、
+    /// 修剪空白、上限 40 字、空白＝清掉、依家庭代碼區分，而且和成員暱稱是不同的 key。
+    func testCreatorDeviceLabelIsTrimmedCappedAndNeverAutoFilled() throws {
+        let suite = "RecentDeletionsPolishTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertNil(CreatorDeviceLabel.stored(code: code, in: defaults), "沒取＝nil：不拿裝置名稱或 Apple ID 名稱來填")
+        CreatorDeviceLabel.set("  爸爸的 iPad \n", code: code, in: defaults)
+        XCTAssertEqual(CreatorDeviceLabel.stored(code: code, in: defaults), "爸爸的 iPad")
+        XCTAssertNil(CreatorDeviceLabel.stored(code: "OTHERCODE9", in: defaults), "依家庭代碼區分")
+        XCTAssertNil(MemberRecordLabel.stored(code: code, in: defaults), "和成員暱稱分開存")
+        XCTAssertNotEqual(CreatorDeviceLabel.key(for: code), MemberRecordLabel.key(for: code))
+
+        CreatorDeviceLabel.set(String(repeating: "長", count: 60), code: code, in: defaults)
+        XCTAssertEqual(CreatorDeviceLabel.stored(code: code, in: defaults)?.count, CreatorDeviceLabel.maxLength)
+        XCTAssertEqual(CreatorDeviceLabel.maxLength, 40)
+        CreatorDeviceLabel.set("   ", code: code, in: defaults)
+        XCTAssertNil(CreatorDeviceLabel.stored(code: code, in: defaults), "空白＝清掉")
+        CreatorDeviceLabel.set("客廳的 iPad", code: code, in: defaults)
+        CreatorDeviceLabel.set(nil, code: code, in: defaults)
+        XCTAssertNil(CreatorDeviceLabel.stored(code: code, in: defaults), "nil＝清掉")
+        CreatorDeviceLabel.set("x", code: "", in: defaults)
+        XCTAssertNil(CreatorDeviceLabel.stored(code: "", in: defaults), "沒有家庭代碼不存")
     }
 
     // MARK: - B5-3 held 而這台已自刪

@@ -10,6 +10,7 @@ import XCTest
 /// | 判定項 | 這裡的測試 |
 /// |---|---|
 /// | 必修 3 暱稱：設定頁列＋§6 畫面都呼叫 `MemberRecordLabel.set` | `testNicknameHasTwoScreenCallSites` |
+/// | 實測前必修 B：這台裝置的名稱（建立者路線的列、兩個寫入點讀同一個 key、不寫真實裝置名、路徑三語一致） | `testCreatorDeviceNameRowIsWiredAndTheSystemNameIsNeverWritten` |
 /// | 必修 4 備份：`PreActivationBackup.files` 有畫面呼叫點、§6 寫的路徑＝設定頁實際的列 | `testPreActivationBackupsAreReachableAtThePathTheReviewScreenNames` |
 /// | 必修 5 §6 自動跳出（ParentTabView）、設定頁共用同一個呈現者、過時註解更新 | `testActivationReviewIsPresentedByParentTabViewNotTheAppBranchTree` |
 /// | 必修 6 表格每一列都有畫面 | `testEveryNoticeInTheVerdictTableIsRenderedBySettings` |
@@ -44,6 +45,69 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
         // 規格 §2.4 的服務層：寫記錄時讀的就是這一個 key。
         let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
         XCTAssertTrue(sync.contains("label: MemberRecordLabel.stored(code: code)"))
+    }
+
+    // MARK: - 實測前必修 B：這台裝置的名稱（建立者路線）
+
+    /// 「完整資料存在『X』」的 X 只來自建立者自己取的名字：設定頁那一列（建立者路線才有）存、兩個寫
+    /// `vaultDeviceName` 的地方（偵測那一輪、［刪除］掛鉤）讀同一個 key；真實裝置名一行都不寫。
+    /// 「最近刪除」頁尾與隱私頁講的路徑＝設定頁實際的區塊與列（三語都成立）。
+    func testCreatorDeviceNameRowIsWiredAndTheSystemNameIsNeverWritten() throws {
+        let views = try source("KidHabitTracker/Views/Parent/TwoWaySyncSettingsViews.swift")
+        let row = try body(of: "struct CreatorDeviceNameRow: View {", in: views, until: "\n}\n")
+        XCTAssertTrue(row.contains("CreatorDeviceLabel.set(draft, code: code)"), "設定頁那一列存名字")
+        XCTAssertTrue(row.contains("draft = stored ?? \"\""), "預設空白：不自動帶入裝置名稱或 Apple ID 名稱")
+        XCTAssertTrue(row.contains("title: CreatorDeviceNameText.title,"))
+        XCTAssertFalse(row.contains("UIDevice"), "不拿裝置名稱來填")
+
+        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        XCTAssertTrue(settings.contains("if syncService.twoWaySyncRoute == .creator {\n                CreatorDeviceNameRow(code: familyCode)"),
+                      "建立者路線才有（開關關閉時 twoWaySyncRoute 永遠 nil → 一行都不長）")
+        XCTAssertEqual(settings.components(separatedBy: "CreatorDeviceNameRow(").count - 1, 1, "只有一個入口")
+        let parent = try body(of: "private var parentSection: some View {", in: settings, until: "\n    }\n")
+        XCTAssertTrue(parent.contains("CreatorDeviceNameRow(code: familyCode)"), "在「家長帳號共享」區")
+        XCTAssertTrue(parent.contains("DoodleSectionHeader(text: String(localized: \"家長帳號共享\"))"))
+
+        // 服務層：兩個寫 vaultDeviceName 的地方都讀這一個 key；非註解的程式碼裡沒有 `UIDevice.current.name`。
+        let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
+        XCTAssertTrue(sync.contains("let vaultDeviceName = CreatorDeviceLabel.stored(code: code)"))
+        XCTAssertTrue(sync.contains("vaultDeviceName: vaultDeviceName, now: now)"))
+        let hooks = try source("KidHabitTracker/Services/PendingChildDeletion.swift")
+        XCTAssertTrue(hooks.contains("CreatorDeviceLabel.stored(code: code, in: defaults)"))
+        for (name, text) in [("CloudKitSyncService", sync), ("PendingChildDeletion", hooks),
+                             ("DeletionVault", try source("KidHabitTracker/Services/FamilyCloud/DeletionVault.swift"))] {
+            let codeLines = text.components(separatedBy: "\n")
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            XCTAssertFalse(codeLines.contains { $0.contains("UIDevice.current.name") }, "\(name)：不寫真實裝置名")
+        }
+
+        // 「最近刪除」頁尾接上提示；隱私頁換成新的說法、舊的那句拿掉。
+        let recent = try source("KidHabitTracker/Views/Parent/RecentDeletionsView.swift")
+        XCTAssertTrue(recent.contains("Text(CreatorDeviceNameText.recentDeletionsHint)"))
+        let privacy = try source("KidHabitTracker/Views/Parent/FamilySyncPrivacyView.swift")
+        XCTAssertFalse(privacy.contains("執行偵測的裝置名稱"), "舊說法（寫的是偵測那台的裝置名稱）拿掉")
+        XCTAssertTrue(privacy.contains("「這台裝置的名稱」"))
+
+        // 路徑一致：提示與隱私頁提到的名稱＝設定頁實際的區塊與列（zh-Hant 原文與 en／ja 翻譯都成立）。
+        let hintKey = "在建立家庭的 Apple ID 上的每台裝置，到「設定 → 家長帳號共享 → 這台裝置的名稱」取個名字，之後的刪除紀錄就會寫明完整資料存在哪一台。"
+        let privacyKey = "刪除紀錄會包含你替存有完整資料的那台裝置取的名字（「這台裝置的名稱」，沒取就不寫），方便你找到那台裝置；不會寫入裝置本身的名稱或 Apple ID 名稱。"
+        XCTAssertEqual(CreatorDeviceNameText.recentDeletionsHint, String(localized: String.LocalizationValue(hintKey)))
+        for lproj in ["en", "ja"] {
+            let bundle = try XCTUnwrap(Bundle(path: try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"))))
+            func text(_ key: String) -> String { bundle.localizedString(forKey: key, value: "MISSING", table: nil) }
+            let title = text("這台裝置的名稱")
+            XCTAssertNotEqual(title, "MISSING", lproj)
+            for part in [text("設定"), text("家長帳號共享"), title] {
+                XCTAssertTrue(text(hintKey).contains(part), "\(lproj) 頁尾路徑缺「\(part)」：\(text(hintKey))")
+            }
+            XCTAssertTrue(text(privacyKey).contains(title), "\(lproj) 隱私頁的名稱和列標題一致")
+            XCTAssertEqual(text("刪除紀錄會包含執行偵測的裝置名稱，方便你找到存有完整資料的那台裝置。"), "MISSING",
+                           "\(lproj)：舊的隱私句已沒有呼叫點，catalog 也拿掉（不留孤兒 key）")
+        }
+        for part in ["設定", "家長帳號共享", "這台裝置的名稱"] {
+            XCTAssertTrue(hintKey.contains(part), part)
+        }
+        XCTAssertTrue(privacyKey.contains("這台裝置的名稱"))
     }
 
     // MARK: - 必修 4：§6 的備份檔
@@ -290,6 +354,12 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
             "有 %lld 筆星星變動超過 90 天沒能傳回，已不再嘗試。",
             "家長略過了 %lld 筆星星變動，這些星星不會加進家庭資料。",
             "最後寫入：%@",
+            // 實測前必修 B：這台裝置的名稱（設定頁列、輸入框、「最近刪除」頁尾、隱私頁）。
+            "這台裝置的名稱",
+            "同一個 Apple ID 的其他裝置會在「最近刪除」用這個名字，告訴你完整資料存在哪一台。名字會寫進之後的刪除紀錄、存放在雲端；不會自動帶入裝置名稱或 Apple ID 名稱。",
+            "例如：爸爸的 iPad",
+            "在建立家庭的 Apple ID 上的每台裝置，到「設定 → 家長帳號共享 → 這台裝置的名稱」取個名字，之後的刪除紀錄就會寫明完整資料存在哪一台。",
+            "刪除紀錄會包含你替存有完整資料的那台裝置取的名字（「這台裝置的名稱」，沒取就不寫），方便你找到那台裝置；不會寫入裝置本身的名稱或 Apple ID 名稱。",
         ]
         for lproj in ["en", "ja"] {
             let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)

@@ -164,6 +164,9 @@ struct RecentDeletionsView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("完整資料只存在偵測到刪除的那台裝置，30 天後自動清除。")
+            // 實測前必修 B：「完整資料存在『X』」的 X 是各台自己取的名字（不再寫真實裝置名）；沒取就是
+            // 「另一台家長裝置」——告訴家長到哪裡取名（路徑＝設定頁實際的區塊與列）。
+            Text(CreatorDeviceNameText.recentDeletionsHint)
             Text("延遲發布中的小孩會在期限到了之後才從全家刪除；期限內可以撤銷。")
             // PR7 §5：F23 照實寫——星星三數字暫留雲端（決定前＋刪除後最多 30 天）。
             Text("等待決定與剛刪除的小孩，星星數字會暫留在雲端記錄上（最多 30 天），復原時才不會從 0 顆開始。")
@@ -259,7 +262,8 @@ struct RecentDeletionsView: View {
                 .parentFont(.doodleBody(12))
                 .parentInkSoft()
         case .onAnotherDevice(let name):
-            // PR7 B5-1：顯示名（`vaultDeviceName`）；舊資料沒記錄 → 一般形，不顯示識別碼。
+            // PR7 B5-1：顯示名（`vaultDeviceName`＝那台自己取的「這台裝置的名稱」，實測前必修 B）；
+            // 那台沒取名或舊資料沒記錄 → 一般形，不顯示識別碼。舊資料已寫的名字照常顯示。
             if let name {
                 Text("完整資料存在「\(name)」，請在那台裝置復原。")
                     .parentFont(.doodleBody(12))

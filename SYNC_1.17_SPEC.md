@@ -291,6 +291,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | `DecidedDeletions.<code>` | Application Support，只在建立者裝置 | 已經處理過的 (id, kind, deletedAt)，包括已保留、已復原、已撤銷，不再重複提示（§5.3） |
 | `UnexplainedStars.<code>` | UserDefaults | 無法解釋的本機星星差異與第一次發現的時間（§4.8） |
 | `DeletionVault/<code>/` | Application Support，只在建立者裝置 | 每筆成員刪除一個檔案，存被刪實體與相依資料，保留 30 天（§5.3） |
+| `creatorDeviceLabel.<code>` | UserDefaults，只在建立者裝置 | 建立者替這台取的名字（設定頁「這台裝置的名稱」）；偵測到刪除時寫進摘要的 `vaultDeviceName`，沒取就不寫（§5.3，實測前必修 B） |
 | `PreActivationBackup/` | Application Support，只在成員裝置 | §6 捨棄前的完整備份 |
 | `PendingMemberRecordCleanup` | UserDefaults，跨家庭保留 | 還沒刪掉的自己的成員記錄 recordName 清單 |
 | `AppConfigCache` | UserDefaults | 開關值、generation、讀取時間、驗證結果 |
@@ -698,6 +699,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 **資料：**
 - `DeletionVault/<code>/<ISO 時間>-<kind>-<entityId>.json`：每筆成員刪除一個檔案，只存被刪的實體與它的相依資料（小孩則是完整 ChildSnap：指派、成長紀錄、30 天任務實例、90 天兌換，以及當時的星星群組）。只存在建立者裝置本機，不鏡射、不上傳，保留 30 天。
 - `extDeletionLogJSON`：摘要，放在 family-<code> 上，讓建立者 Apple ID 的每台 1.17 裝置都看得到清單。每筆的 `vaultRef` 記錄存放完整資料的裝置名稱與檔名；`decision` 記錄已保留、已復原、已撤銷。
+  - 裝置名稱（實測前必修 B，2026-09-23）：`vaultRef` 的裝置部分是 per-install 識別碼（比對鍵）；給人看的名字另存 `vaultDeviceName`，值是建立者在那台設定頁「這台裝置的名稱」自己取的（本機 `creatorDeviceLabel.<code>`，比照成員暱稱：上限 40 字、不自動帶入裝置名稱或 Apple ID 名稱），**沒取就不寫**，讀的那台顯示「另一台家長裝置」。不寫 `UIDevice.name`（iOS 16 起沒有 entitlement 只回「iPhone」，而且這一欄 `_world` 可讀）。名字在偵測那一刻寫進摘要，之後改名只影響之後的紀錄；journal 把 `vaultRef` 換成另一台時名字跟著換。舊資料已寫的名字照常顯示。
 - 隱私取捨：被刪資料的完整內容不放上公開庫，因為那會讓刪掉的資料在 `_world` 可讀的記錄上多留 30 天。摘要只有種類、標題、時間和暱稱。
 - 例外（F23，Austin 2026-09-22 接受）：等家長決定的小孩，星星三個數字會留在 `extStarsWritten` 直到決定為止，這是 §4.3 基準暫存的必要條件（PR6a 8810ce3、a557d0e）。
 - 範圍延長（Austin 2026-09-23 確認 PR6b 設計 §11 第 1 件）：按［刪除］後暫存再留 30 天（與 vault 同壽命），換來 30 天內復原時基準不從 0 起算。同時確認：§6.4 到期時重蓋標記時間戳（活動不靜默撤銷，只有家長按［撤銷］才算）、§6.1 `heldChildDeletionHours` 缺席＝24（Console 建 appconfig-v1 時明確填 24）、§8 的最小清單與橫幅在 6b 先出、打磨留 PR7。

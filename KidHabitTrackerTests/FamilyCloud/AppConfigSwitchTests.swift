@@ -550,4 +550,135 @@ final class AppConfigSwitchTests: XCTestCase {
         XCTAssertEqual(SyncLabView.verdictText("impostor"), String(localized: "不可信"))
         XCTAssertEqual(SyncLabView.verdictText("unverifiable"), String(localized: "無法驗證"))
     }
+
+    // MARK: - 5. 實測前必修 A：覆寫決定建立者寫出的開關與 generation（純函式）
+
+    private func off(_ generation: Int64 = 1) -> ExtSyncState {
+        ExtSyncState(on: false, generation: generation, decidedAt: .now)
+    }
+
+    /// 覆寫＝開：AppConfig 是新鮮可信的 0 也照樣寫 `on = true`（Austin 的家庭第一次打開就靠這一條）；
+    /// generation 依序取驗證過的 AppConfig → 最後一次驗證過的值 → 記錄上的值 → 0。不看新鮮度與 minBuild。
+    func testOverrideOnWritesTheSwitchOnWithTheBestKnownGeneration() {
+        let first = AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: false, generation: 0), isFresh: true,
+            current: nil, thisBuild: 10, debugOverride: true)
+        XCTAssertEqual(first?.on, true, "記錄上還沒有開關：覆寫＝開要寫出 on")
+        XCTAssertEqual(first?.generation, 0)
+
+        let stale = AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: false, minBuild: 999, generation: 2), isFresh: false,
+            current: off(1), thisBuild: 10, debugOverride: true)
+        XCTAssertEqual(stale?.on, true, "覆寫蓋過新鮮度與 minBuild")
+        XCTAssertEqual(stale?.generation, 2, "驗證過的 AppConfig generation（過期也算）")
+
+        let lastKnown = AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: nil, isFresh: false, current: off(1), thisBuild: 10,
+            debugOverride: true, lastKnownGeneration: 3)
+        XCTAssertEqual(lastKnown?.generation, 3, "沒有可信的 AppConfig → 最後一次驗證過的值")
+
+        let fromRecord = AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: nil, isFresh: false, current: off(4), thisBuild: 10, debugOverride: true)
+        XCTAssertEqual(fromRecord?.generation, 4, "再沒有 → 沿用記錄上的值")
+        XCTAssertEqual(fromRecord?.on, true)
+
+        XCTAssertNil(AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: false, generation: 1), isFresh: true,
+            current: on(1), thisBuild: 10, debugOverride: true), "記錄上已經是一樣的值：不必寫")
+    }
+
+    /// 覆寫＝關：記錄上有開關才寫 `on = false`；**記錄上本來沒有 extSyncState 就不寫**（必修 A (b)）。
+    func testOverrideOffWritesOffOnlyWhenTheRecordAlreadyHasASwitch() {
+        XCTAssertNil(AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: true, generation: 1), isFresh: true,
+            current: nil, thisBuild: 10, debugOverride: false),
+                     "開關從沒開過的家庭，覆寫＝關也一個位元都不多（AppConfig 說開也一樣）")
+        XCTAssertNil(AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: nil, isFresh: false, current: nil, thisBuild: 10, debugOverride: false))
+
+        let closing = AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: true, generation: 1), isFresh: true,
+            current: on(1), thisBuild: 10, debugOverride: false)
+        XCTAssertEqual(closing?.on, false, "記錄上是開：覆寫＝關要把 off 寫出去（成員才會照 extSyncState 停）")
+        XCTAssertEqual(closing?.generation, 1, "關閉不換世代")
+
+        XCTAssertNil(AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: true, generation: 1), isFresh: true,
+            current: off(1), thisBuild: 10, debugOverride: false), "已經是 off：不必寫")
+    }
+
+    /// 必修 A (c)：寫出去的 generation 一律不小於記錄上的——有覆寫、沒有覆寫都一樣。
+    /// 修正前（AppConfigSwitch.swift:197）「只要不同就寫」，AppConfig 比記錄小時會把 generation 往回寫。
+    func testTheWrittenGenerationNeverGoesBelowTheRecord() {
+        let killSwitch = AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: false, generation: 1), isFresh: true,
+            current: on(2), thisBuild: 10)
+        XCTAssertEqual(killSwitch?.on, false)
+        XCTAssertEqual(killSwitch?.generation, 2, "AppConfig 是 1、記錄上是 2：關閉時沿用 2，不倒退")
+
+        XCTAssertNil(AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: true, generation: 1), isFresh: true,
+            current: on(2), thisBuild: 10), "開關相同、AppConfig 的 generation 比較小：什麼都不寫")
+
+        XCTAssertNil(AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: false, generation: 1), isFresh: true,
+            current: on(3), thisBuild: 10, debugOverride: true), "覆寫＝開也不把 3 寫回 1")
+
+        let overrideOff = AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: true, generation: 1), isFresh: true,
+            current: on(3), thisBuild: 10, debugOverride: false)
+        XCTAssertEqual(overrideOff?.generation, 3, "覆寫＝關也沿用記錄上較大的 generation")
+
+        let bump = AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: true, generation: 3), isFresh: true,
+            current: on(2), thisBuild: 10)
+        XCTAssertEqual(bump?.generation, 3, "真的變大才換世代")
+    }
+
+    /// 沒有覆寫時照舊（6a 的四條）：開關從沒開過的家庭、AppConfig 是「關」→ 不寫。
+    func testWithoutOverrideANeverOpenedFamilyStillWritesNothing() {
+        XCTAssertNil(AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: false, generation: 0), isFresh: true,
+            current: nil, thisBuild: 10))
+        XCTAssertNil(AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: true, generation: 1), isFresh: false,
+            current: nil, thisBuild: 10), "過期的 AppConfig 不算數")
+        XCTAssertNil(AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: true, minBuild: 11, generation: 1), isFresh: true,
+            current: nil, thisBuild: 10), "被 minBuild 擋掉的 build 不替全家開")
+        XCTAssertEqual(AppConfigSwitch.creatorStateWrite(
+            verifiedConfig: config(enabled: true, generation: 1), isFresh: true,
+            current: nil, thisBuild: 10)?.on, true)
+    }
+
+    /// 同步閘門的覆寫讀法（必修 A (a)）：讀不到環境或身分是 `.notReady`，**不是** `.none`——
+    /// `.none` 會讓試跑中的家庭照 AppConfig＝0 被寫成 off。沒存值的裝置不論環境與身分一律 `.none`。
+    func testOverrideReadingIsNotReadyUntilEnvironmentAndIdentityAreKnown() {
+        let defaults = UserDefaults(suiteName: "AppConfigSwitchTests.overrideReading")!
+        defaults.removePersistentDomain(forName: "AppConfigSwitchTests.overrideReading")
+        defer { defaults.removePersistentDomain(forName: "AppConfigSwitchTests.overrideReading") }
+
+        var context = DebugOverrideContext()
+        XCTAssertEqual(context.reading(in: defaults), .none, "沒存值：環境與身分都不必讀")
+        context.environment = .sandbox
+        context.userRecordName = austin
+        XCTAssertEqual(context.reading(in: defaults), .none)
+
+        DebugSwitchOverride.setStored(true, in: defaults)
+        XCTAssertEqual(DebugOverrideContext().reading(in: defaults), .notReady, "冷啟動：環境還沒讀到")
+        XCTAssertEqual(DebugOverrideContext(environment: .sandbox, userRecordName: nil).reading(in: defaults),
+                       .notReady, "環境讀到了、身分還沒")
+        XCTAssertEqual(DebugOverrideContext(environment: .production, userRecordName: nil).reading(in: defaults),
+                       .none, "App Store 環境：存下的值不算數（連身分都不必問）")
+        XCTAssertEqual(DebugOverrideContext(environment: .sandbox, userRecordName: "_nobody").reading(in: defaults),
+                       .none, "不在允許名單")
+        XCTAssertEqual(context.reading(in: defaults), .value(true))
+        XCTAssertEqual(DebugOverrideContext(environment: .xcode, userRecordName: stranger).reading(in: defaults),
+                       .value(true))
+        DebugSwitchOverride.setStored(false, in: defaults)
+        XCTAssertEqual(context.reading(in: defaults), .value(false))
+        XCTAssertEqual(context.reading(in: defaults).overrideValue, false)
+        XCTAssertNil(DebugOverrideReading.notReady.overrideValue)
+        XCTAssertNil(DebugOverrideReading.none.overrideValue)
+    }
 }

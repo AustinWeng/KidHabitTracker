@@ -740,8 +740,9 @@ final class FamilyMembershipTests: XCTestCase {
         XCTAssertTrue(app.contains("RemoteDeletionReaction.decide("))
         XCTAssertTrue(sync.contains("if await performRemoteDeletionCheck(code: code).status.isDeleted {\n            throw SyncError.familyDeleted"),
                       "加入家庭")
-        // 1.17 第 5 個 PR：這兩行之間插了 §3.6 的「先刪掉自己的成員記錄」（`cleanUpMemberRecordAfterFamilyDeletion`），
-        // 所以不再相鄰。斷言拆成兩條，語意不變：同步閘門用的仍然是 verified status，而且判定為已刪除就 return false。
+        // 1.17 第 5 個 PR：這兩行之間插了 §3.6 的「先刪掉自己的成員記錄」（實測前必修 F 起：清理在
+        // `remoteDeletionCheck` 判定出已刪除時開始，這裡等它做完），所以不再相鄰。斷言拆成兩條，語意不變：
+        // 同步閘門用的仍然是 verified status，而且判定為已刪除就 return false。
         XCTAssertTrue(sync.contains("let deletionStatus = await remoteDeletionStatus(code: code)"), "同步閘門")
         XCTAssertTrue(sync.contains("if deletionStatus.isDeleted { return false }"), "同步閘門：已刪除就不上傳")
         XCTAssertEqual(sync.components(separatedBy: "remoteDeletionStatus(code: code)").count - 1, 1,

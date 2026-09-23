@@ -155,6 +155,49 @@ final class ConfirmationCardsTests: XCTestCase {
         XCTAssertEqual(groups[1].netCurrentDelta, 6)
     }
 
+    /// 實測前必修 C：兌換的「拒絕」只在**這筆兌換的扣星**還在舊世代卡上時反灰；
+    /// 沒有卡片（開關關閉、或從沒換過世代）時和 1.16 一樣可以拒絕。
+    func testRedemptionDenyIsBlockedOnlyWhileItsSpendIsOnTheOldGenerationCard() {
+        let redemption = UUID()
+        let child = UUID()
+        let spend = StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: redemption), child: child,
+                                      dCur: -3, dTot: 0, ep: oldEpoch, by: member)
+        let otherSpend = StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: UUID()), child: child,
+                                           dCur: -2, dTot: 0, ep: oldEpoch, by: member)
+        let refund = StarEvent.general(src: StarEventSource.rewardRefund(redemptionId: redemption), child: child,
+                                       dCur: 3, dTot: 0, ep: oldEpoch, by: member)
+        XCTAssertFalse(RedemptionDenyGate.isBlocked(redemptionId: redemption, pendingConfirmations: []))
+        XCTAssertTrue(RedemptionDenyGate.isBlocked(redemptionId: redemption, pendingConfirmations: [otherSpend, spend]))
+        XCTAssertFalse(RedemptionDenyGate.isBlocked(redemptionId: redemption, pendingConfirmations: [otherSpend, refund]),
+                       "只看這筆兌換的扣星")
+    }
+
+    /// 實測前必修 C：畫面真的接到 `RedemptionDenyGate`——按鈕反灰、說明文字三語齊全，
+    /// `handleRedemption` 在按鈕之外再擋一次。
+    func testRedemptionRowGreysOutDenyThroughTheGate() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let view = try String(contentsOf: root.appendingPathComponent("KidHabitTracker/Views/Parent/RewardManagementView.swift"),
+                              encoding: .utf8)
+        XCTAssertTrue(view.contains("RedemptionDenyGate.isBlocked(redemptionId: redemption.id"))
+        XCTAssertTrue(view.contains("denyBlocked: denyBlocked(redemption)"))
+        XCTAssertTrue(view.contains(".disabled(denyBlocked)"))
+        XCTAssertTrue(view.contains("if !approved, denyBlocked(redemption) { return }"))
+        let key = "這筆兌換的扣星還在總覽的卡片上等你決定，決定之後才能拒絕。"
+        XCTAssertTrue(view.contains("Text(\"\(key)\")"))
+        let catalog = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: root.appendingPathComponent("KidHabitTracker/Resources/Localizable.xcstrings")))
+            as? [String: Any]
+        let strings = catalog?["strings"] as? [String: Any]
+        let entry = strings?[key] as? [String: Any]
+        let localizations = entry?["localizations"] as? [String: Any]
+        for language in ["en", "ja", "zh-Hant"] {
+            let unit = (localizations?[language] as? [String: Any])?["stringUnit"] as? [String: Any]
+            XCTAssertEqual(unit?["state"] as? String, "translated", language)
+            XCTAssertFalse((unit?["value"] as? String ?? "").isEmpty, language)
+        }
+    }
+
     /// §2.4：只出還沒看過、保留期內的 starsClamped 紀錄。
     func testStarsClampedAlertFiltersSeenAndOld() {
         let now = Date()

@@ -134,12 +134,14 @@ final class StarSimulatorTests: XCTestCase {
         var failures: [String] = []
         var total = SimStats()
         var cleanCount = 0
+        var residualSeeds = 0
         let started = Date()
         for seed in seeds {
             let simulator = StarSimulator(seed: seed)
             let result = simulator.run()
             total.add(result.stats)
             if result.config.clean { cleanCount += 1 }
+            if result.stats.creditsAppliedBeforeDebitSkip > 0 { residualSeeds += 1 }
             if !result.passed {
                 // XCTFail 的訊息會被截斷，完整重播序列走 print（進 xcodebuild 的 log）。
                 print("\n===== 性質測試失敗 =====\n" + result.report() + "\n===== 失敗結束 =====\n")
@@ -157,6 +159,8 @@ final class StarSimulatorTests: XCTestCase {
           §4.8 無法解釋差異 \(total.unexplainedDiffs)（收斂後仍留著的純顯示落差 \(total.staleClockDiffs)）
           小孩被刪而保留的事件 \(total.heldEvents)
           延遲刪除掛號 \(total.heldChildDeletes)、vault 復原 \(total.vaultRestores)
+          退回跟著扣星略過 \(total.pairedSkips)、退回等扣星 \(total.pairedWaits) 次
+          退回早於扣星略過（已知殘留）\(total.creditsAppliedBeforeDebitSkip) 筆、出現在 \(residualSeeds) 個序列
         """)
         XCTAssertTrue(failures.isEmpty, "\(label)有 \(failures.count) 個失敗：\n\n" + failures.joined(separator: "\n\n"))
     }

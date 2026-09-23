@@ -3,6 +3,7 @@ import SwiftData
 import UIKit
 import Observation
 import Security
+import StoreKit
 
 /// Minimal decode used to detect snapshots from newer app versions before
 /// attempting (and mis-attributing) a full decode failure.
@@ -158,6 +159,13 @@ final class CloudKitSyncService {
     /// 上面的 1.17 狀態屬於哪個家庭代碼：換代碼（離開、清除、加入另一個家庭）時一起重設，
     /// 不讓上一個家庭的說明與時間留在設定頁。
     private var familyStatusCode: String?
+    /// 實測前必修 A（§7.3 最後一列）：同步閘門讀本機除錯覆寫要的環境與身分，**事先讀好放在記憶體**
+    /// （閘門函式不多任何 await）。只有存過覆寫值的裝置才會去讀（`startDebugOverrideResolution`）；
+    /// 其他裝置這裡永遠是初始值。同步實驗室的診斷列也讀它。
+    private(set) var debugOverrideContext = DebugOverrideContext()
+    /// 實測前必修 A：最後一輪讀到的 family-<code> 開關狀態（同步實驗室的診斷列）。
+    /// 記錄上沒有 extSyncState 也沒有 extEpoch（開關從沒開過的家庭）時永遠是 nil、一次都不寫。
+    private(set) var lastReadFamilySwitch: FamilyRecordSwitchSnapshot?
 
     // MARK: - Private
 
@@ -170,7 +178,8 @@ final class CloudKitSyncService {
     private let gateway: FamilyCloudGateway
     /// 1.17 第 6a 個 PR：建立者路線的本機檔案（outbox 與 `<code>.creator.json` 同一個目錄）。
     /// 正式路徑用 `.default()`（Application Support/SyncOutbox），測試注入暫存目錄。
-    /// **開關關閉時沒有任何一行會碰它們**（唯一的呼叫點在 `performCreatorSync`）。
+    /// **開關從沒開過的家庭沒有任何一行會碰它們**（寫入只在 `performCreatorSync`）。開過又關掉的家庭
+    /// （記錄上已有 extEpoch），1.16 那一段寫入只**讀**鏡像（`legacyPathIntegrityFields`，實測前必修 E）。
     @ObservationIgnored
     private let starOutbox: StarEventOutbox
     @ObservationIgnored
@@ -183,7 +192,8 @@ final class CloudKitSyncService {
     @ObservationIgnored
     private let deletionStore: CreatorDeletionStore
     /// `DeletionVault/<code>/`：被刪實體的完整資料，只在這台（§5.3；6b）。永遠在 outbox 目錄底下
-    /// （`DeletionVault.sibling(of:)`），和其他三個本機檔同一棵樹。**開關關閉時沒有任何一行會碰它**。
+    /// （`DeletionVault.sibling(of:)`），和其他三個本機檔同一棵樹。**開關從沒開過的家庭沒有任何一行會碰它**；
+    /// 開過又關掉的家庭，1.16 那一段寫入只**讀**它的小孩清單（parked 暫存續帶，實測前必修 E）。
     @ObservationIgnored
     private let vault: DeletionVault
     /// §7.3 讀取時機（設計 §7.1 A）：AppConfig 只在 App 冷啟動與回前景讀，同步路徑不碰。
@@ -195,6 +205,20 @@ final class CloudKitSyncService {
     /// §3.5 重試佇列同一時間只跑一趟（`retryPendingMemberRecordCleanup`）。
     @ObservationIgnored
     private var memberRecordCleanupInFlight = false
+    /// §3.6（實測前必修 F）：家庭被刪除之後的成員記錄清理，進行中的那一趟（同一時間只跑一趟）。
+    /// 由判定出「已刪除」的那一刻（`remoteDeletionCheck`）開始，不擋呼叫端；`performSync` 會等它做完。
+    @ObservationIgnored
+    private(set) var familyDeletionCleanupTask: Task<Void, Never>?
+    /// 實測前必修 A：`AppTransaction.shared` 的環境（正式＝`DebugSwitchOverride.currentEnvironment`；
+    /// 測試注入固定值，模擬器的 AppTransaction 不可靠）。
+    @ObservationIgnored
+    private let environmentResolver: @Sendable () async -> AppStore.Environment?
+    /// 進行中的那一次環境／身分讀取（冷啟動、回前景、同步那一輪可能同時要它，共用同一個 Task）。
+    @ObservationIgnored
+    private var debugOverrideResolution: Task<Void, Never>?
+    /// `CKAccountChanged` 的次數：身分讀取的 await 期間換了 Apple ID，讀回來的舊身分就不能存。
+    @ObservationIgnored
+    private var accountChanges = 0
 
     /// Serialises sync passes. A sync() arriving while one is in flight sets
     /// `followUpRequested` instead of racing; the in-flight pass reruns once
@@ -217,23 +241,28 @@ final class CloudKitSyncService {
         self.deletionDetector = CreatorDeletionDetector()
         self.deletionStore = .default()
         self.vault = .default()
+        self.environmentResolver = { await DebugSwitchOverride.currentEnvironment() }
         // 換 Apple ID 時把身分與記錄快取丟掉：釘住的建立者比對、刪除權限預檢與
         // mayCreateFamilyRecord 都以 userRecordName 為準，不能用上一個帳號的答案。
+        // 實測前必修 A：覆寫的允許名單也要用新帳號重判（身分清掉，下一輪同步前重讀）。
         accountChangeObserver = NotificationCenter.default.addObserver(
             forName: .CKAccountChanged, object: nil, queue: nil
-        ) { _ in
+        ) { [weak self] _ in
             Task { await gateway.invalidateIdentityCache() }
+            Task { @MainActor [weak self] in self?.noteAccountChanged() }
         }
     }
 
     /// 測試注入（`@testable` 可見）。刻意**不**訂閱 `CKAccountChanged`：
     /// 單元測試不要有背景副作用。`outbox`／`creatorStore` 不傳就用正式位置
     /// （建立者路線的測試一律傳暫存目錄，別把測試事件留給其他測試）。
+    /// `environmentResolver`：覆寫閘門的環境（必修 A）；只有存過覆寫值的測試才會用到它。
     init(gateway: FamilyCloudGateway,
          outbox: StarEventOutbox = .default(),
          creatorStore: CreatorSyncStore? = nil,
          deletionDetector: any CreatorDeletionDetecting = CreatorDeletionDetector(),
-         deletionStore: CreatorDeletionStore? = nil) {
+         deletionStore: CreatorDeletionStore? = nil,
+         environmentResolver: @escaping @Sendable () async -> AppStore.Environment? = { nil }) {
         self.gateway = gateway
         self.starOutbox = outbox
         self.creatorStore = creatorStore ?? CreatorSyncStore(directory: outbox.directory)
@@ -242,13 +271,75 @@ final class CloudKitSyncService {
         self.deletionStore = store
         // vault 跟著 deletions.json 的目錄走（注入被檔案佔住的目錄時，vault 也一起寫不進去）。
         self.vault = DeletionVault.sibling(of: store.directory)
+        self.environmentResolver = environmentResolver
     }
 
     /// 1.17 §7.3 讀取時機（設計 §7.1 A）：App 冷啟動與回前景呼叫；快取 ≤ 1 小時就不讀。
     /// **不在同步路徑上**：`performSync` 只從本機快取（`AppConfigCache`）讀開關值，
     /// 開關關閉時一輪同步的 CloudKit 呼叫序列和 1.16 一模一樣。
+    ///
+    /// 實測前必修 A：同一個時機也開始讀本機除錯覆寫要的環境與身分（`startDebugOverrideResolution`，
+    /// 同步呼叫、只建 Task）。**只有存過覆寫值的裝置才會真的去讀**；其他裝置那一行只是一次
+    /// UserDefaults 讀取。放在 AppConfig 讀取之前：冷啟動／回前景接著排的那一輪同步開始時，
+    /// 這個讀取已經在進行中，`performSync` 等它讀完再進閘門。
     func refreshAppConfigIfStale() async {
+        startDebugOverrideResolution()
         await appConfigReader.refreshIfStale()
+    }
+
+    // MARK: - 本機除錯覆寫的環境與身分（§7.3 最後一列；實測前必修 A）
+
+    /// 同步閘門這一輪的覆寫讀法：一次 UserDefaults 讀取＋記憶體裡事先讀好的環境與身分，**不 await**。
+    func debugOverrideReading() -> DebugOverrideReading {
+        debugOverrideContext.reading()
+    }
+
+    /// 開始讀覆寫閘門要的環境與身分。**只在這台存過覆寫值、而且還沒讀齊時才讀**（其他裝置回 nil，
+    /// 不碰 `AppTransaction`、不問身分）。進行中就回同一個 Task。同步呼叫、只建 Task：
+    /// 呼叫端（冷啟動、回前景）接著排的那一輪 `performSync` 找得到它、會等它讀完。
+    @discardableResult
+    func startDebugOverrideResolution() -> Task<Void, Never>? {
+        if let running = debugOverrideResolution { return running }
+        guard debugOverrideReading() == .notReady else { return nil }
+        let task = Task { @MainActor [weak self] in
+            await self?.resolveDebugOverrideContext()
+            self?.debugOverrideResolution = nil
+        }
+        debugOverrideResolution = task
+        return task
+    }
+
+    /// 環境讀成功一次就固定（同一個執行檔的環境不會變）；讀失敗留 nil，下一次再讀。
+    /// 身分只在環境是 sandbox／Xcode 時才問（同 `syncLabAvailable`：App Store 版連 Apple ID 都不必問）。
+    private func resolveDebugOverrideContext() async {
+        if debugOverrideContext.environment == nil, let environment = await environmentResolver() {
+            debugOverrideContext.environment = environment
+        }
+        guard debugOverrideContext.userRecordName == nil,
+              let environment = debugOverrideContext.environment,
+              DebugSwitchOverride.isEligibleEnvironment(environment) else { return }
+        let changes = accountChanges
+        let name = await currentUserRecordName()
+        // await 期間換了 Apple ID：讀回來的可能是舊帳號，不存（下一次再讀）。
+        guard changes == accountChanges, debugOverrideContext.userRecordName == nil,
+              let name, !name.isEmpty else { return }
+        debugOverrideContext.userRecordName = name
+    }
+
+    /// 同步實驗室入口剛讀到的環境與身分，一併給同步閘門用（同一個 Apple ID、同一個執行檔）。
+    private func noteDebugOverrideContext(environment: AppStore.Environment?, userRecordName: String?,
+                                          accountChangesAtStart: Int) {
+        if debugOverrideContext.environment == nil, let environment {
+            debugOverrideContext.environment = environment
+        }
+        guard accountChangesAtStart == accountChanges, debugOverrideContext.userRecordName == nil,
+              let userRecordName, !userRecordName.isEmpty else { return }
+        debugOverrideContext.userRecordName = userRecordName
+    }
+
+    private func noteAccountChanged() {
+        accountChanges += 1
+        if debugOverrideContext.userRecordName != nil { debugOverrideContext.userRecordName = nil }
     }
 
     /// Stable per-install device identifier, persisted in the Keychain with
@@ -261,12 +352,6 @@ final class CloudKitSyncService {
     /// v4 note: no longer used as an apply-gate (read-merge-write is
     /// idempotent against our own uploads) — written for diagnostics only.
     private var deviceIdentifier: String { Self.localDeviceIdentifier }
-
-    /// PR7 B5-1：寫進刪除摘要（`vaultDeviceName`）與 vault 檔的裝置**顯示名**——
-    /// 「完整資料存在『…』」要給人看的名字，不是 Keychain 裡的比對鍵（那個還是
-    /// `deviceIdentifier`，`vaultRef` 格式不動）。沒有 user-assigned-device-name
-    /// entitlement 時 iOS 16+ 回型號名（「iPhone」），仍比 UUID 可讀。
-    private var deviceDisplayName: String { UIDevice.current.name }
 
     /// 同一個值的靜態入口（`@MainActor`，和整個類別一樣）：兩段式卡片的［刪除］掛鉤替 vault 檔補
     /// `vaultRef` 時用（`CreatorDeletionHooks`，不經 `shared`）。
@@ -445,12 +530,24 @@ final class CloudKitSyncService {
             let deletionStatus = await remoteDeletionStatus(code: code)
             // 1.17 §3.6：整個家庭被刪掉了——先刪掉自己留在公開庫的成員記錄（建立者刪不掉
             // 別人建的記錄），再照 1.16 顯示「已被刪除」頁。本機一樣不自動清（WP1）。
-            await cleanUpMemberRecordAfterFamilyDeletion(code: code, status: deletionStatus)
+            // 實測前必修 F：清理由 `remoteDeletionCheck` 在判定出「已刪除」的那一刻開始（冷啟動那一條
+            // 存了頁面之後就再也走不到這裡），這裡只等它做完。沒在清的時候（沒刪除、1.16 行為）是 nil。
+            await familyDeletionCleanupTask?.value
             if deletionStatus.isDeleted { return false }
         }
         // 1.17 §3.5：離線時離開家庭留下、還沒刪掉的自己的成員記錄。佇列是空的時候
         // 整段只有一次 UserDefaults 讀取——1.16 行為下永遠是空的。
         await drainMemberRecordCleanupQueue()
+
+        // 實測前必修 A (a)：這台存過本機除錯覆寫、但環境或身分還沒讀到（冷啟動第一輪、剛換 Apple ID）
+        // → 先等這一次讀完再進閘門（await 在閘門函式之外）。沒存過覆寫值的裝置（App Store 使用者一定是）
+        // 這一段只是一次 UserDefaults 讀取，呼叫序列和 1.16 相同。讀完仍然不確定的那一輪在閘門之後整輪不做。
+        if debugOverrideReading() == .notReady, let resolution = startDebugOverrideResolution() {
+            await resolution.value
+            // await 期間家庭可能已經被離開／清除／刪除，或同步被關掉（同 1.16 的 race guard）。
+            guard UserDefaults.standard.string(forKey: "familyCode") == code,
+                  FamilySyncGate.allows(code: code) else { return false }
+        }
 
         do {
             // ---- 1. Fetch ------------------------------------------------
@@ -477,6 +574,12 @@ final class CloudKitSyncService {
             // 再往下走 1.16 的 read-merge-write（第 6a 個 PR 唯一的例外是 state-only 發布：只有
             // 釘住的建立者手上有新鮮且驗證過的 AppConfig 要寫時，才多問一次身分、多帶開關欄位）。
             var gate = noteFamilySyncGate(serverRecord: serverRecord, code: code)
+            // 實測前必修 A (a)：這台存過覆寫、環境或身分卻還是沒讀到（讀取失敗）→ 這一輪不能判斷開關，
+            // **整輪不做**：不寫開關、不停用記錄器、不合併、不上傳，只屬於雙向路線的畫面狀態也不動
+            // （暫時狀態，同 `.waitingForIdentity`）。照「沒有覆寫」走的話，Austin 試跑中的家庭會被這一輪
+            // 照 AppConfig＝0 寫成 off、記錄器被停（這一輪加的星沒有事件）；只停手不上傳也不行——
+            // 記錄器開著時本機星星含還沒發布的事件，照 1.16 上傳後下一輪建立者路線會再套一次（F1）。
+            if gate.overrideNotReady { return false }
             if gate.effectiveOn {
                 gate = await resolveMemberRoute(gate, serverRecord: serverRecord, code: code)
             } else if gate.creatorStateWrite != nil {
@@ -598,6 +701,14 @@ final class CloudKitSyncService {
                                                                code: code) {
                         fields[key] = value
                     }
+                } else if let record = serverRecord {
+                    // 實測前必修 E（規格 §7.3 最後一條、§4.7）：記錄上已經有 extEpoch 時，這一段 1.16 寫入
+                    // （開關關閉、或開關沒有要改）也維護 extDataHash 與 extStarsWritten，否則下一輪建立者路線
+                    // 會把這次寫入誤判成舊版裝置寫的。記錄上從沒有 extEpoch 的家庭回空字典——仍然只有四個 key。
+                    for (key, value) in legacyPathIntegrityFields(record: record, dataJSON: jsonData,
+                                                                  snapshot: mergedSnapshot, code: code) {
+                        fields[key] = value
+                    }
                 }
 
                 do {
@@ -653,9 +764,18 @@ final class CloudKitSyncService {
     ///    而且**一個新的 await 都沒有**（每多一個就多一段 `@MainActor` 重入窗口，F15）；
     /// 2. 身分解析留給 `resolveMemberRoute`，只有 `effectiveOn` 為真才會被呼叫；
     /// 3. 開關關閉而且 ext* 沒有異常時，連 log 都不印。
+    ///
+    /// 實測前必修 A：本機除錯覆寫（§7.3 最後一列）也在這裡讀——`debugOverrideReading()` 只讀 UserDefaults
+    /// 與事先讀好的環境／身分，仍然不多任何 await。覆寫同時決定 `effectiveOn` 與建立者要寫的開關／generation。
+    /// 讀不到環境或身分（`.notReady`）時回 `overrideNotReady`，`performSync` 整輪不做。
     private func noteFamilySyncGate(serverRecord: FamilyRecordDTO?, code: String) -> FamilySyncGateState {
+        let override = debugOverrideReading()
+        guard override != .notReady else { return FamilySyncGateState(overrideNotReady: true) }
         guard let serverRecord else { return FamilySyncGateState() }
         let (extras, decodeIssues) = FamilyRecordExtras.decode(from: serverRecord)
+        // 同步實驗室的診斷列（值真的變了才寫；開關從沒開過的家庭永遠是 nil、一次都不寫）。
+        let switchSnapshot = FamilyRecordSwitchSnapshot(extras: extras)
+        if lastReadFamilySwitch != switchSnapshot { lastReadFamilySwitch = switchSnapshot }
         let cache = AppConfigCache.load()
         let effectiveOn = AppConfigSwitch.effectiveOn(
             extSyncState: extras.syncState,
@@ -663,16 +783,20 @@ final class CloudKitSyncService {
             isFresh: cache?.isFresh() ?? false,
             lastKnownMinBuild: cache?.lastKnownMinBuild,
             thisBuild: AppConfigSwitch.currentBuild,
-            debugOverride: nil
+            debugOverride: override.overrideValue
         )
         // 1.17 第 6a 個 PR（設計 §7.1 B）：建立者這一輪要不要把 AppConfig 寫進 extSyncState。
         // 純函式、同一份快取、不多一段重入窗口。「記錄上沒有 extSyncState 而 AppConfig 是關閉」→ nil，
         // 所以開關從沒開過的家庭在這裡拿到的仍然是 route＝.legacy、什麼都不寫。
+        // 實測前必修 A：有覆寫時開關與 generation 由覆寫決定（覆寫＝關、記錄上沒有 extSyncState → 仍是 nil）；
+        // generation 一律不小於記錄上的。
         let creatorStateWrite = AppConfigSwitch.creatorStateWrite(
             verifiedConfig: cache?.verifiedConfig,
             isFresh: cache?.isFresh() ?? false,
             current: extras.syncState,
-            thisBuild: AppConfigSwitch.currentBuild
+            thisBuild: AppConfigSwitch.currentBuild,
+            debugOverride: override.overrideValue,
+            lastKnownGeneration: cache?.lastKnownGeneration
         )
         var state = FamilySyncGateState(route: .legacy, extras: extras, effectiveOn: effectiveOn, me: nil,
                                         creatorStateWrite: creatorStateWrite)
@@ -778,6 +902,8 @@ final class CloudKitSyncService {
         /// 釘住的建立者＝自己而且記錄的建立者＝自己（`resolveMemberRoute` 填）。
         /// 和 `route == .creator` 的差別：後者還要求 `effectiveOn`；state-only 發布（§7.1 C）看這個。
         var isVerifiedCreator = false
+        /// 實測前必修 A (a)：這台存過本機除錯覆寫，環境或身分卻還沒讀到——這一輪不能判斷開關，整輪不做。
+        var overrideNotReady = false
     }
 
     private var memberStore: MemberRecordStore { MemberRecordStore(gateway: gateway) }
@@ -1334,11 +1460,15 @@ final class CloudKitSyncService {
                                                                       localActivity: localDiary, now: now)
                     let label: (String) -> String? = { roster.member(memberId: $0)?.label }
                     let split = HeldDeletionPolicy.split(detected, hours: heldHours, now: now, byLabel: label)
+                    // 實測前必修 B：vault 那台的名字＝建立者在「這台裝置的名稱」自己取的；沒取＝nil
+                    // （讀的那台顯示中性字樣）。不寫真實裝置名（`UIDevice.name` 進 `_world` 可讀的摘要，
+                    // iOS 16 起沒有 entitlement 也只回「iPhone」）。`vaultRef` 的比對鍵仍是識別碼。
+                    let vaultDeviceName = CreatorDeviceLabel.stored(code: code)
                     let vaultRefs = self.vault.save(detected, from: preRound, canonicalStars: state.baseline.values,
                                                     byLabel: label, code: code, device: self.deviceIdentifier,
-                                                    deviceDisplayName: self.deviceDisplayName, now: now)
+                                                    vaultDeviceName: vaultDeviceName, now: now)
                     let newEntries = detected.map { $0.logEntry(byLabel: label($0.byMemberId), vaultRef: vaultRefs[$0.key],
-                                                                vaultDeviceName: vaultRefs[$0.key] == nil ? nil : self.deviceDisplayName) }
+                                                                vaultDeviceName: vaultRefs[$0.key] == nil ? nil : vaultDeviceName) }
                     guard self.deletionStore.record(newEntries, held: split.held, replacingHeld: heldState.remaining,
                                                     decisions: heldState.newDecisions, code: code) else {
                         self.creatorRoundDiagnostic = "deletion-journal-write-failed"
@@ -1525,6 +1655,8 @@ final class CloudKitSyncService {
             "skipped=\(fetch?.skipped.count ?? 0)",
             "applied=\(result.appliedOrder.count)",
             "confirm=\(result.needsConfirmation.count)",
+            // 實測前必修 C：退回類事件跟著配對扣星——略過幾筆／等幾筆（等扣星的決定）。
+            "paired=\(result.skippedWithPairedDebit.count)/\(result.waitingForPairedDebit.count)",
             "held=\(result.heldForMissingChild.count)",
             "unexplained=\(report.unexplained.count)",
             "deletions=\(deletions.detected)",
@@ -1558,6 +1690,32 @@ final class CloudKitSyncService {
                                               parkedChildIds: PendingChildDeletions.ids()
                                                   .union(vault.childIds(code: code, now: publishContext.now)),
                                               context: publishContext)
+    }
+
+    /// 實測前必修 E（規格 §7.3 最後一條、§4.7）：state-only 以外的 1.16 寫入要疊上去的
+    /// `extDataHash` 與 `extStarsWritten`（算法和 state-only 同一段，見 `CreatorStateOnlyPublish.integrityFields`）。
+    ///
+    /// 回空字典（＝照舊只寫 1.16 的四個 key）的兩種情況：
+    /// * **記錄上從來沒有 extEpoch**：開關從沒開過的家庭，寫入逐行等於 1.16（第一個 guard，只是一次字典查詢）。
+    /// * **這台的記錄器還在記這個家庭的事件**：開關開著、只是這一輪拿不到身分或還沒釘住（`.waitingForIdentity`／
+    ///   `.waitingForPin`，1.16 那一段仍會上傳）。這時本機星星可能含 outbox 裡還沒發布的事件，這次上傳之後
+    ///   下一輪建立者路線會把它們再套一次——這不是「暫時關閉的 1.17」（規格要排除誤判的對象），不替它更新
+    ///   雜湊，留給 §4.7 在下一輪標出來、不讓它無聲通過。開關關閉那一輪記錄器已經在 `.legacy` 分支先停了，
+    ///   不受這一條影響。
+    ///
+    /// 建不出 `CreatorServerState`（dataJSON 缺或解不開，1.16 那一段在前面已經先擋掉）也回空字典。
+    private func legacyPathIntegrityFields(record: FamilyRecordDTO, dataJSON: Data,
+                                           snapshot: FamilySnapshotData, code: String) -> [String: FamilyFieldValue] {
+        guard let epoch = record.ext[FamilyRecordExtras.Key.epoch]?.stringValue, !epoch.isEmpty else { return [:] }
+        guard StarEventRecorder.shared.session?.code != code else { return [:] }
+        let publishContext = CreatorPublishContext(
+            code: code, deviceIdentifier: deviceIdentifier, writer: creatorWriter, now: Date(),
+            syncStateToWrite: nil, mirror: creatorStore.loadMirror(code: code))
+        guard let state = try? CreatorServerState(record: record, context: publishContext) else { return [:] }
+        return CreatorStateOnlyPublish.integrityFields(state: state, dataJSON: dataJSON, snapshot: snapshot,
+                                                       parkedChildIds: PendingChildDeletions.ids()
+                                                           .union(vault.childIds(code: code, now: publishContext.now)),
+                                                       context: publishContext)
     }
 
     /// 兩條路線的回合開頭各呼叫一次：把 outbox 裡超過 90 天的事件移進 `expired`（§4.4 I5：過期要
@@ -2094,7 +2252,30 @@ final class CloudKitSyncService {
     /// 為了清除這台而關的（第四輪審查），家庭同步照常，刪除檢查也照常。
     func remoteDeletionCheck(code: String) async -> RemoteDeletionCheck {
         guard FamilySyncGate.publicSyncConsented() else { return .notChecked }
-        return await performRemoteDeletionCheck(code: code)
+        let check = await performRemoteDeletionCheck(code: code)
+        // 實測前必修 F（§3.6、F14）：判定出「已刪除」的**每一個**地方都要清自己的成員記錄——冷啟動
+        // （`KidHabitTrackerApp` 先查刪除、存下「已被刪除」頁、就不再同步）、回前景的檢查、同步閘門。
+        // 以前只有同步閘門那一條會清，冷啟動那一條存了頁面之後 `FamilySyncGate` 就把之後每一輪同步
+        // 擋在清理之前，這台的成員記錄（帶明文家庭資料）永遠留在公開庫。
+        // 在背景跑、不擋回傳：「已被刪除」頁出現的時機和以前一樣。
+        startMemberRecordCleanupAfterFamilyDeletion(code: code, status: check.status)
+        return check
+    }
+
+    /// 實測前必修 F：開始（或沿用進行中的那一趟）家庭刪除後的成員記錄清理。
+    ///
+    /// 不是 1.17 成員（`MemberSyncState.<code>` 不在、或角色是建立者）時只有一次 UserDefaults 讀取，
+    /// 不開 Task、不打任何網路呼叫——開關從沒開過的家庭，刪除檢查和 1.16 逐字相同。
+    /// 清理本身（`cleanUpMemberRecordAfterFamilyDeletion`）是冪等的：記錄已經不在就只是一次查找；
+    /// 刪不掉（離線）時內容先清空、名字進 `PendingMemberRecordCleanup`，下一次查到已刪除或回前景再試。
+    private func startMemberRecordCleanupAfterFamilyDeletion(code: String, status: RemoteDeletionStatus) {
+        guard status.isDeleted, familyDeletionCleanupTask == nil,
+              let state = MemberSyncState.load(code: code),
+              state.role != FamilySyncRoute.creator.diagnosticName else { return }
+        familyDeletionCleanupTask = Task { @MainActor [weak self] in
+            await self?.cleanUpMemberRecordAfterFamilyDeletion(code: code, status: status)
+            self?.familyDeletionCleanupTask = nil
+        }
     }
 
     /// 加入家庭（使用者明確要求）也走這裡，所以本身不看同步開關。
@@ -2293,6 +2474,7 @@ final class CloudKitSyncService {
         creatorClampAlerts = []
         creatorRebuiltNoticeEpoch = nil
         creatorEpoch = nil
+        if lastReadFamilySwitch != nil { lastReadFamilySwitch = nil }
         if hadPreviousFamily {
             pendingRosterDecisions = []
             pendingDiscoveryTrigger = nil
@@ -2322,12 +2504,20 @@ final class CloudKitSyncService {
     /// **只在版本列連點之後呼叫**，絕不在同步路徑上（`AppTransaction.shared` 可能丟錯
     /// 或跳登入框）。App Store 環境在 `DebugSwitchOverride.isAvailable` 的第一道就斷
     /// （fail-closed），連點只是點了版本號、什麼都不發生。
+    ///
+    /// 實測前必修 A：讀到的環境與身分也存進 `debugOverrideContext`——家長接著在實驗室裡選的覆寫，
+    /// 下一輪同步的閘門就讀得到，不必再等一次讀取。
     func syncLabAvailable() async -> Bool {
-        let environment = await DebugSwitchOverride.currentEnvironment()
+        let changes = accountChanges
+        let environment = await environmentResolver()
         // PR7 驗收建議 10：先判環境再問身分——App Store（production）版連點版本號時，
         // 連 Apple ID 都不必去問（`isAvailable` 第一道就會斷）。
-        guard DebugSwitchOverride.isEligibleEnvironment(environment) else { return false }
+        guard DebugSwitchOverride.isEligibleEnvironment(environment) else {
+            noteDebugOverrideContext(environment: environment, userRecordName: nil, accountChangesAtStart: changes)
+            return false
+        }
         let me = await currentUserRecordName()
+        noteDebugOverrideContext(environment: environment, userRecordName: me, accountChangesAtStart: changes)
         return DebugSwitchOverride.isAvailable(environment: environment, userRecordName: me)
     }
 

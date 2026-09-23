@@ -35,7 +35,8 @@ struct RewardManagementView: View {
                 if !pendingRedemptions.isEmpty {
                     Section {
                         ForEach(pendingRedemptions, id: \.id) { redemption in
-                            RedemptionRequestRow(redemption: redemption) { approved in
+                            RedemptionRequestRow(redemption: redemption,
+                                                 denyBlocked: denyBlocked(redemption)) { approved in
                                 handleRedemption(redemption, approved: approved)
                             }
                             .padding(14)
@@ -151,11 +152,20 @@ struct RewardManagementView: View {
         }
     }
 
+    /// 實測前必修 C：這筆兌換的扣星還在總覽的舊世代卡上等家長決定——「拒絕」先反灰。
+    /// 開關關閉時卡片來源永遠是空的，這裡恆為 false（畫面與行為逐行等於 1.16）。
+    private func denyBlocked(_ redemption: RewardRedemption) -> Bool {
+        RedemptionDenyGate.isBlocked(redemptionId: redemption.id,
+                                     pendingConfirmations: CloudKitSyncService.shared.creatorPendingConfirmations)
+    }
+
     private func handleRedemption(_ redemption: RewardRedemption, approved: Bool) {
         // Mirror the ApprovalQueueView guards: a rapid double-tap (or a
         // second parent racing) must not resolve the same request twice,
         // which would refund the stars twice on deny.
         guard redemption.status == .requested else { return }
+        // 實測前必修 C：按鈕反灰之外再擋一次（卡片可能在畫面還沒重畫前出現）。
+        if !approved, denyBlocked(redemption) { return }
         if approved {
             redemption.status = .approved
             // 1.12.2：「第一次兌換」等徽章需要在這裡判定。
@@ -252,6 +262,9 @@ struct RewardManagementView: View {
 
 struct RedemptionRequestRow: View {
     let redemption: RewardRedemption
+    /// 實測前必修 C：扣星還在總覽的舊世代卡上等決定時，「拒絕」反灰並說明原因
+    /// （`RedemptionDenyGate`）。預設 false：版面和 1.16 完全相同。
+    var denyBlocked = false
     let onDecision: (Bool) -> Void
     /// Subscribes this row to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
@@ -287,6 +300,8 @@ struct RedemptionRequestRow: View {
                     DoodleActionLabel(text: String(localized: "拒絕"), fill: theme.red)
                 }
                 .buttonStyle(.borderless)
+                .disabled(denyBlocked)
+                .opacity(denyBlocked ? 0.4 : 1)
 
                 Button {
                     onDecision(true)
@@ -294,6 +309,14 @@ struct RedemptionRequestRow: View {
                     DoodleActionLabel(text: String(localized: "同意"), fill: theme.green)
                 }
                 .buttonStyle(.borderless)
+            }
+
+            if denyBlocked {
+                Text("這筆兌換的扣星還在總覽的卡片上等你決定，決定之後才能拒絕。")
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

@@ -71,6 +71,23 @@ struct OldGenerationGroup: Identifiable, Sendable, Equatable {
     }
 }
 
+// MARK: - 實測前必修 C：扣星還在舊世代卡上時，兌換的「拒絕」反灰
+
+/// 兌換的扣星事件（`rdm:<id>:spend`）還在總覽的舊世代卡上（`creatorPendingConfirmations`）等家長決定時，
+/// 「待處理兌換請求」那一列的「拒絕」反灰。
+///
+/// 帳本那一側已經保證不會多退（`StarEventLedger.apply` 讓退回等扣星的結局：扣星略過 → 退回也略過），
+/// 這一道是讓家長看得懂：先在卡片上決定這筆扣星（套用或略過），再回來拒絕。
+/// 只看得到建立者裝置上的卡片（成員裝置沒有舊世代卡，靠帳本那一側）。
+/// 開關關閉時卡片來源永遠是空的，恆為 false。
+enum RedemptionDenyGate {
+    static func isBlocked(redemptionId: UUID, pendingConfirmations: [StarEvent]) -> Bool {
+        guard !pendingConfirmations.isEmpty else { return false }
+        let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemptionId))
+        return pendingConfirmations.contains { $0.id == spendId }
+    }
+}
+
 // MARK: - §2.4 星星夾到 0 的一次性橫幅
 
 /// `extDeletionLogJSON` 裡 `kind == starsClamped` 的紀錄（§4.3；PR6b 已寫入，

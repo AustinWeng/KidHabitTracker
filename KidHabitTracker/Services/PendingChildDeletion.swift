@@ -190,18 +190,23 @@ enum CreatorDeletionHooks {
         guard let payload = VaultPayloadBuilder.slice(live, kind: .profile, entityId: child.id,
                                                       canonicalStars: canonical?.starsValue) else { return }
         let device = CloudKitSyncService.localDeviceIdentifier
+        // 實測前必修 B：名字跟著檔案的裝置走——重寫既有的檔沿用它原本的名字（和記錄上那一筆摘要一致，
+        // 舊資料的名字照常沿用）；新建的帶這台現在的「這台裝置的名稱」（沒取＝nil）。不寫真實裝置名。
+        let deviceName = previous != nil ? previous?.vaultDeviceName : CreatorDeviceLabel.stored(code: code, in: defaults)
         let file = VaultFile(kind: Tombstone.Kind.profile.rawValue, entityId: child.id.uuidString,
                              deletedAt: existing?.deletedAt ?? tombstoneAt ?? now,
                              title: child.name,
                              byMemberId: previous?.byMemberId, byLabel: previous?.byLabel,
                              savedAt: now, device: previous?.device ?? device,
+                             vaultDeviceName: deviceName,
                              canonicalStars: canonical, payload: payload)
         guard let name = vault.save(file, code: code) else { return }
         guard existing == nil else { return }
         // 新建的：補一筆摘要，決定由存檔成功後的 `noteChildDecision` 蓋上。
         store.record([DeletionLogEntry(kind: Tombstone.Kind.profile.rawValue, entityId: child.id.uuidString,
                                        deletedAt: file.deletedAt, title: child.name,
-                                       vaultRef: DeletionVault.ref(device: device, fileName: name))],
+                                       vaultRef: DeletionVault.ref(device: device, fileName: name),
+                                       vaultDeviceName: deviceName)],
                      code: code)
     }
 }

@@ -8,10 +8,10 @@ import SwiftUI
 /// 家長 PIN → 這張 sheet。只有允許名單上的帳號在 sandbox／Xcode 環境看得到；
 /// 不是產品畫面，用原生 Form（不走 candy／storybook 分支）。
 ///
-/// 覆寫值只進 `AppConfigSwitch.effectiveOn` 第 1 條：影響**這台**的判定與
-/// 「建立者寫 extSyncState 時採用的值」，不影響其他使用者。讀取端
-/// （`DebugSwitchOverride.stored`）自帶同一道雙閘——就算這張 sheet 之外有人設了
-/// UserDefaults，App Store 版也讀不到（雙保險）。
+/// 覆寫值進 `AppConfigSwitch.effectiveOn` 第 1 條與 `AppConfigSwitch.creatorStateWrite`（實測前必修 A）：
+/// 影響**這台**的判定；這台是釘住的建立者時，也決定寫給全家的 extSyncState（開關與 generation）。
+/// 不影響其他家庭。讀取端（`DebugOverrideContext.reading` → `DebugSwitchOverride.stored`）自帶同一道
+/// 雙閘——就算這張 sheet 之外有人設了 UserDefaults，App Store 版也讀不到（雙保險）。
 struct SyncLabView: View {
 
     @Environment(\.dismiss) private var dismiss
@@ -88,8 +88,8 @@ struct SyncLabView: View {
         } header: {
             Text("本機開關覆寫")
         } footer: {
-            // 照實寫：限允許名單的家庭在 TestFlight 試跑，效果只在這台。
-            Text("只影響這台裝置的判定，用於 TestFlight 試跑；不影響其他使用者。")
+            // 照實寫（實測前必修 A）：這台是建立家庭的裝置時，覆寫也決定寫給全家的開關與世代。
+            Text("影響這台裝置的判定；這台是建立家庭的裝置時，也決定寫給全家的開關與世代。只用於 TestFlight 試跑，不影響其他家庭。")
         }
     }
 
@@ -136,6 +136,10 @@ struct SyncLabView: View {
 
     private var diagnosticsSection: some View {
         Section {
+            // 實測前必修 A：最後一輪讀到的 family-<code> 開關（extSyncState 的 on／generation、extEpoch 前 8 碼），
+            // 以及同步閘門這一輪讀到的覆寫（none／on／off／not-ready：not-ready＝環境或身分還沒讀到，那一輪整輪不做）。
+            diagnosticRow("record: \(syncService.lastReadFamilySwitch?.summary ?? "-")")
+            diagnosticRow("override: \(syncService.debugOverrideReading().diagnosticName)")
             diagnosticRow("state: \(Self.memberStateSummary(code: familyCode))")
             diagnosticRow("upload: \(String(describing: syncService.memberUploadState))")
             diagnosticRow("creatorRound: \(syncService.creatorRoundDiagnostic ?? "-")")

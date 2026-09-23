@@ -242,6 +242,8 @@ final class MemberActivationCoordinator {
     private(set) var report = LegacyChangeReport()
     private(set) var mode: MemberActivationMode = .firstTime
     /// §6.5：舊世代 outbox 裡還沒套用的事件筆數（「這台有 N 筆星星變動還沒傳回去」）。
+    /// 實測前必修 D：只算**真的還沒有結局**的——已經在 A（建立者套用了）或已決定清單裡的不算
+    /// （`MemberOutboxResolution.unresolved`，和離開前盤點、開關關閉時的「暫停傳回」同一個判定）。
     private(set) var pendingStarEventCount = 0
     /// ① 寫出去的備份檔（畫面上要能分享）。
     private(set) var backupURL: URL?
@@ -267,6 +269,9 @@ final class MemberActivationCoordinator {
     private var recordName: String?
     private var rosterStatus: String?
     private var baseCanonicalAt: Date?
+    /// 掃描時讀到的 A 與已決定清單（實測前必修 D：「還沒傳回」的筆數扣掉已經有結局的）。
+    private var resolvedApplied = AppliedStarEventSet()
+    private var resolvedDecided = DecidedStarEventSet()
 
     init(code: String,
          gateway: FamilyCloudGateway,
@@ -313,7 +318,9 @@ final class MemberActivationCoordinator {
             )
             // §6.4：第二台先用記錄上的捨棄清單過濾，第一台已經捨棄過的不再問一次。
             report = LegacyChangeScanner.filtered(scanned, with: existingDiscarded)
-            pendingStarEventCount = outbox.committedEvents(code: code).count
+            pendingStarEventCount = MemberOutboxResolution.unresolved(outbox.committedEvents(code: code),
+                                                                      applied: resolvedApplied,
+                                                                      decided: resolvedDecided).count
             if report.isEmpty && !(mode == .generationChanged && pendingStarEventCount > 0) {
                 await activate(family: family, profiles: profiles, context: context)
             } else {
@@ -455,6 +462,8 @@ final class MemberActivationCoordinator {
             throw MemberActivationError.notReady(MemberRecordStore.diagnostic(error))
         }
         let (extras, _) = FamilyRecordExtras.decode(from: record)
+        resolvedApplied = extras.applied
+        resolvedDecided = extras.decided
         guard let epoch = extras.epoch, !epoch.isEmpty, let roster = extras.roster else {
             // 建立者還不是 1.17：不寫記錄、不記事件（§3.1 步驟 2）。
             throw MemberActivationError.notReady("creator-not-117")

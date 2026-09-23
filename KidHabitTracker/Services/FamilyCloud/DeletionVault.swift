@@ -39,8 +39,9 @@ struct VaultFile: Codable, Sendable {
     var savedAt: Date
     /// 寫這個檔的裝置（`vaultRef` 的前半）。
     var device: String
-    /// PR7 B5-1：寫這個檔的裝置**顯示名**（`UIDevice.name`；`device` 仍是比對鍵）。
-    /// optional：舊檔解出來是 nil。
+    /// PR7 B5-1：寫這個檔的裝置**顯示名**（`device` 仍是比對鍵）。實測前必修 B 起是建立者自己取的
+    /// 「這台裝置的名稱」（`CreatorDeviceLabel`），沒取就是 nil——不再寫 `UIDevice.name`。
+    /// optional：舊檔解出來是 nil；舊檔已寫的名字照常沿用。
     var vaultDeviceName: String?
     /// 小孩：偵測那一輪的 B[X]（伺服器值）；按［刪除］重寫時換成鏡像的 `starsWritten[X]`。
     /// 非小孩實體、或拿不到時 nil。
@@ -67,6 +68,41 @@ struct VaultFile: Codable, Sendable {
 
     var key: DeletionKey { DeletionKey(entityId: entityId, kind: kind, deletedAt: deletedAt) }
     var fileName: String { DeletionVault.fileName(kind: kind, entityId: entityId, deletedAt: deletedAt) }
+}
+
+// MARK: - 這台裝置的名稱（實測前必修 B）
+
+/// 建立者在本機替這台裝置取的名字（設定頁「這台裝置的名稱」，建立者路線才有那一列）。這台偵測到成員的
+/// 刪除、存 vault 時，寫進刪除摘要與 vault 檔的 `vaultDeviceName`，同一個 Apple ID 的其他裝置在
+/// 「最近刪除」才講得出「完整資料存在『…』」。
+///
+/// * **不寫真實裝置名**：以前寫 `UIDevice.current.name`——iOS 16 起沒有 entitlement 只回「iPhone」，
+///   而且這一欄進 `_world` 可讀的 `extDeletionLogJSON`。現在只寫家長自己取的名字；**沒取就不寫**
+///   （nil），讀的那一台顯示中性的「另一台家長裝置」。舊資料已寫的名字照常顯示。
+/// * 存法比照成員暱稱（`MemberRecordLabel`）：UserDefaults、依家庭代碼區分、修剪空白、上限 40 字、
+///   空白＝清掉；**不自動帶入裝置名稱或 Apple ID 名稱**。
+/// * 名字在偵測那一刻寫進摘要：之後改名只影響之後的刪除紀錄（設定頁的說明照實寫）。
+enum CreatorDeviceLabel {
+    static func key(for code: String) -> String { "creatorDeviceLabel.\(code)" }
+
+    /// 和成員暱稱同一個上限：會進公開庫的刪除摘要，夠認出是哪一台就好，太長截掉。
+    static let maxLength = 40
+
+    static func stored(code: String, in defaults: UserDefaults = .standard) -> String? {
+        guard !code.isEmpty else { return nil }
+        let value = defaults.string(forKey: key(for: code))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (value?.isEmpty ?? true) ? nil : value
+    }
+
+    static func set(_ label: String?, code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty {
+            defaults.set(String(trimmed.prefix(maxLength)), forKey: key(for: code))
+        } else {
+            defaults.removeObject(forKey: key(for: code))
+        }
+    }
 }
 
 // MARK: - 目錄
@@ -202,13 +238,14 @@ struct DeletionVault: Sendable {
 
     /// §3.3：偵測那一輪，每筆新刪除從 `preRound` 切一份存起來。回傳每一筆的 `vaultRef`（寫成功的才有）。
     /// - Parameter canonicalStars: 這一輪的 B（`state.baseline.values`）；小孩的星星三欄改寫成它。
+    /// - Parameter vaultDeviceName: 這台的名字（`CreatorDeviceLabel.stored`；沒取＝nil）。
     func save(_ deletions: [DetectedDeletion],
               from preRound: FamilySnapshotData,
               canonicalStars: [UUID: StarsValue],
               byLabel: (String) -> String?,
               code: String,
               device: String,
-              deviceDisplayName: String? = nil,
+              vaultDeviceName: String? = nil,
               now: Date) -> [DeletionKey: String] {
         var refs: [DeletionKey: String] = [:]
         for deletion in deletions {
@@ -219,7 +256,7 @@ struct DeletionVault: Sendable {
             let file = VaultFile(kind: deletion.kind, entityId: deletion.id.uuidString,
                                  deletedAt: deletion.candidate.deletedAt, title: deletion.title,
                                  byMemberId: deletion.byMemberId, byLabel: byLabel(deletion.byMemberId),
-                                 savedAt: now, device: device, vaultDeviceName: deviceDisplayName,
+                                 savedAt: now, device: device, vaultDeviceName: vaultDeviceName,
                                  canonicalStars: stars.map { StarsWrittenEntry($0) }, payload: payload)
             guard let name = save(file, code: code) else { continue }
             refs[deletion.key] = Self.ref(device: device, fileName: name)

@@ -260,6 +260,28 @@ struct ExtSyncState: Codable, Sendable, Equatable {
     }
 }
 
+/// 同步實驗室的「最後一輪讀到的家庭記錄 ext on／gen／epoch」（實測前必修 A）。
+/// 不含家庭代碼、不含 Apple ID；epoch 只留前 8 碼（對得上 Console 的 E1／E2 就夠）。
+struct FamilyRecordSwitchSnapshot: Sendable, Equatable {
+    var on: Bool?
+    var generation: Int64?
+    var epoch: String?
+
+    /// 記錄上**開關與 epoch 都沒有**（開關從沒開過的家庭）→ nil：呼叫端什麼都不寫。
+    init?(extras: FamilyRecordExtras) {
+        let epoch = extras.epoch.flatMap { $0.isEmpty ? nil : $0 }
+        guard extras.syncState != nil || epoch != nil else { return nil }
+        self.on = extras.syncState?.on
+        self.generation = extras.syncState?.generation
+        self.epoch = epoch
+    }
+
+    var summary: String {
+        "on=\(on.map { $0 ? "true" : "false" } ?? "-") gen=\(generation.map(String.init) ?? "-") "
+            + "epoch=\(epoch.map { String($0.prefix(8)) } ?? "-")"
+    }
+}
+
 // MARK: - 天數（§2.3：自 2026-01-01 起算）
 
 enum ExtDay {
@@ -595,9 +617,13 @@ struct DeletionLogEntry: Codable, Sendable, Equatable {
     var vaultRef: String?
     /// 已保留 / 已復原 / 已撤銷（nil＝還沒決定）
     var decision: String?
-    /// PR7 B5-1：存有完整資料那台裝置的**顯示名**（`UIDevice.name`）。`vaultRef` 的前半仍是
-    /// per-install 識別碼（比對鍵，格式不動）——這一欄只給「完整資料存在『…』」的文案用。
-    /// optional：舊 build 解到不認識的欄位會丟掉、舊資料解出來是 nil（UI 退回「另一台家長裝置」）。
+    /// PR7 B5-1：存有完整資料那台裝置的**顯示名**。`vaultRef` 的前半仍是 per-install 識別碼
+    /// （比對鍵，格式不動）——這一欄只給「完整資料存在『…』」的文案用。
+    /// 實測前必修 B：值是建立者在那台自己取的「這台裝置的名稱」（`CreatorDeviceLabel`），沒取就是 nil；
+    /// **不寫真實裝置名**（這一欄 `_world` 可讀）。和 `vaultRef` 綁在一起：參照換成另一台時名字跟著換
+    /// （`CreatorPublishPlanner.mergeDeletionLog`）。
+    /// optional：舊 build 解到不認識的欄位會丟掉、舊資料解出來是 nil（UI 退回「另一台家長裝置」）；
+    /// 舊資料已寫的名字照常顯示。
     var vaultDeviceName: String?
 
     init(kind: String, entityId: String, deletedAt: Date, title: String? = nil,

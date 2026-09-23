@@ -181,19 +181,47 @@ enum AppConfigSwitch {
     ///
     /// 「換世代」在型別上綁在這個值上：`CreatorPublishContext.configGeneration` 只能從
     /// `syncStateToWrite?.generation` 推出，所以 rotate 一定伴隨新 generation 落地（F17）。
+    ///
+    /// **本機除錯覆寫（§7.3 最後一列；實測前必修 A）**：`debugOverride` 有值時，要寫的開關由覆寫決定，
+    /// 不看快取新不新鮮、也不看 minBuild（覆寫本來就蓋過它們，同 `effectiveOn` 第 1 條）：
+    /// * 開：`{on: true, generation}`；generation 依序取驗證過的 AppConfig → 最後一次驗證過的值 →
+    ///   記錄上的值 → 0（實測腳本 §0.1 第 1 項第 2 點）。記錄上還沒有 extSyncState 也要寫——
+    ///   Austin 的家庭第一次打開就靠這一條。
+    /// * 關：`{on: false, generation}`；**記錄上本來沒有 extSyncState 就不寫**（必修 A (b)：開關從沒開過的
+    ///   家庭，覆寫＝關也一個位元都不多）。
+    ///
+    /// **generation 只往上走（必修 A (c)）**：不論有沒有覆寫，寫出去的 generation 一律不小於記錄上的。
+    /// 寫出較小的值，之後 AppConfig 再加回原來的數字時會被判成「又換了一次世代」而多換一個 epoch；
+    /// 反過來把大的值留著，換世代的判定（`decideEpoch` 的「大於記錄上的」）仍然只看真的變大的那一次。
     static func creatorStateWrite(
         verifiedConfig: AppConfigDTO?,
         isFresh: Bool,
         current: ExtSyncState?,
         thisBuild: Int64,
+        debugOverride: Bool? = nil,
+        lastKnownGeneration: Int64? = nil,
         now: Date = .now
     ) -> ExtSyncState? {
+        if let debugOverride {
+            guard current != nil || debugOverride else { return nil }
+            let target = verifiedConfig?.generation ?? lastKnownGeneration ?? current?.generation ?? 0
+            let desired = ExtSyncState(on: debugOverride,
+                                       generation: max(target, current?.generation ?? 0),
+                                       decidedAt: now)
+            guard let current else { return desired }
+            guard current.on != desired.on || current.generation != desired.generation else { return nil }
+            return desired
+        }
         guard isFresh, let config = verifiedConfig else { return nil }
         guard thisBuild >= config.minBuild else { return nil }
-        let desired = ExtSyncState(on: config.memberSyncEnabled, generation: config.generation, decidedAt: now)
         guard let current else {
-            return desired.on ? desired : nil
+            return config.memberSyncEnabled
+                ? ExtSyncState(on: true, generation: config.generation, decidedAt: now)
+                : nil
         }
+        let desired = ExtSyncState(on: config.memberSyncEnabled,
+                                   generation: max(config.generation, current.generation),
+                                   decidedAt: now)
         guard current.on != desired.on || current.generation != desired.generation else { return nil }
         return desired
     }
@@ -376,9 +404,11 @@ enum DebugSwitchOverride {
 
     /// `AppTransaction.shared` 的 environment。
     ///
-    /// **只在使用者要打開設定頁隱藏選單的那一刻才呼叫**，絕對不在同步路徑上：
-    /// 沒有 App Store 交易紀錄的裝置會丟錯，Xcode 直接跑又沒設 StoreKit configuration
-    /// 時也可能丟錯或跳登入框。失敗 → nil → 選單不顯示 → 沒有覆寫 → 走遠端開關。
+    /// 呼叫點（實測前必修 A 之後）：設定頁隱藏選單打開的那一刻（`syncLabAvailable`），以及
+    /// **這台存過覆寫值時**讀 `DebugOverrideContext`（冷啟動、回前景、同步那一輪發現還沒讀到時）。
+    /// 沒存過覆寫值的裝置（App Store 使用者一定是）永遠不會呼叫它。沒有 App Store 交易紀錄的裝置會丟錯，
+    /// Xcode 直接跑又沒設 StoreKit configuration 時也可能丟錯或跳登入框。失敗 → nil → 選單不顯示；
+    /// 同步閘門那一側把 nil 當成「還沒讀到」（`DebugOverrideReading.notReady`），不是「沒有覆寫」。
     static func currentEnvironment() async -> AppStore.Environment? {
         do {
             let result = try await AppTransaction.shared
@@ -411,5 +441,69 @@ enum DebugSwitchOverride {
         } else {
             defaults.removeObject(forKey: defaultsKey)
         }
+    }
+
+    /// 這台有沒有存過覆寫值（**不過閘**，只看 UserDefaults 有沒有這個 key）。
+    /// 沒存過的裝置——App Store 使用者一定是，同步實驗室只在 sandbox／Xcode＋允許名單打得開——
+    /// 同步閘門對它們只多這一次 UserDefaults 讀取，不問環境、不問身分。
+    static func hasStoredValue(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: defaultsKey) is Bool
+    }
+}
+
+// MARK: - 同步閘門讀覆寫用的快取（§7.3 最後一列；實測前必修 A）
+
+/// 同步閘門（`CloudKitSyncService.noteFamilySyncGate`）讀到的覆寫。
+enum DebugOverrideReading: Sendable, Equatable {
+    /// 沒有覆寫：沒存值（絕大多數裝置），或存了值但雙閘不過（App Store 環境、帳號不在允許名單）。
+    case none
+    /// 雙閘通過的覆寫值。
+    case value(Bool)
+    /// 存了值，但環境或身分還沒讀到（冷啟動第一輪、讀取失敗、剛換 Apple ID）：**這一輪不能判斷開關**。
+    /// 呼叫端整輪不做（不合併、不寫、不動開關、不停用記錄器，必修 A (a)）——當成「沒有覆寫」的話，
+    /// Austin 試跑中的家庭會被這一輪照 AppConfig＝0 寫成 off、記錄器被停，這一輪加的星沒有事件。
+    case notReady
+
+    var overrideValue: Bool? {
+        if case .value(let value) = self { return value }
+        return nil
+    }
+
+    /// 同步實驗室的診斷 token（不含 Apple ID）。
+    var diagnosticName: String {
+        switch self {
+        case .none: return "none"
+        case .value(let on): return on ? "on" : "off"
+        case .notReady: return "not-ready"
+        }
+    }
+}
+
+/// 覆寫要過的「環境＋允許名單」雙閘（`DebugSwitchOverride.stored`）兩個輸入都只能 async 取得
+/// （`AppTransaction.shared`、CloudKit 的 userRecordName），而同步閘門刻意是同步函式（不多任何 await，F15）。
+/// 所以兩者事先讀好放在這裡：**只在記憶體**，不持久化——同一台從 TestFlight 換成 App Store 版時
+/// UserDefaults 裡的覆寫值會留著，只有每次啟動重讀環境才擋得住（App Store 環境 fail-closed）。
+///
+/// 讀取時機（`CloudKitSyncService.startDebugOverrideResolution`）：冷啟動、回前景、打開同步實驗室，以及
+/// 同步那一輪開始前發現還沒讀到（await 在閘門函式之外）。**只在這台存過覆寫值時才讀**。
+struct DebugOverrideContext: Sendable, Equatable {
+    /// `AppTransaction.shared` 的環境。nil＝還沒讀成功。讀成功一次就固定：同一個執行檔的環境不會變。
+    var environment: AppStore.Environment?
+    /// 這台的 userRecordName（只在環境是 sandbox／Xcode 時才去問，同 `syncLabAvailable`）。
+    /// nil＝還沒讀到；換 Apple ID（`CKAccountChanged`）時清掉重讀——允許名單要用新帳號重判。
+    var userRecordName: String?
+
+    /// 純函式：存下的值（不過閘）＋這份快取 → 閘門這一輪的讀法。
+    ///
+    /// 讀不到環境或身分是 `.notReady`，**不是** `.none`：`.none` 會讓 Austin 試跑中的家庭照 AppConfig＝0
+    /// 走 kill switch（寫 off、停記錄器）。App Store 環境（production）與不在名單的帳號才是 `.none`。
+    func reading(in defaults: UserDefaults = .standard) -> DebugOverrideReading {
+        guard DebugSwitchOverride.hasStoredValue(in: defaults) else { return .none }
+        guard let environment else { return .notReady }
+        guard DebugSwitchOverride.isEligibleEnvironment(environment) else { return .none }
+        guard let userRecordName else { return .notReady }
+        guard let value = DebugSwitchOverride.stored(environment: environment, userRecordName: userRecordName,
+                                                     in: defaults) else { return .none }
+        return .value(value)
     }
 }

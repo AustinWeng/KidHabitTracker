@@ -79,8 +79,9 @@ enum RecentDeletionState: Sendable, Equatable {
     case awaiting
     case restorable
     case decided(DeletionDecision, Date)
-    /// PR7 B5-1：vault 在另一台家長裝置。`name` 是那台的**顯示名**（`vaultDeviceName`）；
-    /// 舊資料沒記錄時 nil，UI 退回「另一台家長裝置」——一律不顯示裝置識別碼。
+    /// PR7 B5-1：vault 在另一台家長裝置。`name` 是那台的**顯示名**（`vaultDeviceName`＝建立者在那台
+    /// 自己取的「這台裝置的名稱」，實測前必修 B）；那台沒取名、或舊資料沒記錄時 nil，UI 退回
+    /// 「另一台家長裝置」——一律不顯示裝置識別碼。
     case onAnotherDevice(name: String?)
     /// 這筆沒有 vault（寫檔失敗）或這台的檔已修剪：資料已不在。
     case unavailable
@@ -374,7 +375,7 @@ enum RecentDeletionError: LocalizedError, Equatable {
     /// 這一列不是可復原的狀態（反灰、延遲中、等你決定、已決定）。
     case notRestorable
     /// vault 在另一台家長裝置。`device` 是那台的**顯示名**（PR7 B5-1；不是識別碼；
-    /// 舊資料沒記錄時 nil → 「另一台家長裝置」）。
+    /// 那台沒取名、或舊資料沒記錄時 nil → 「另一台家長裝置」）。
     case vaultOnAnotherDevice(device: String?)
     /// vault 已不在（沒有 vaultRef、本機檔已修剪或已過期）。
     case vaultUnavailable

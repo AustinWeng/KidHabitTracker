@@ -286,6 +286,54 @@ final class MemberActivationTests: XCTestCase {
         XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "F17：舊世代事件一律不自動套用")
     }
 
+    /// 實測前必修 D：「這台有 N 筆星星變動還沒傳回去」只算**真的還沒有結局**的——建立者已經套用
+    /// （在 A）或家長已經決定過（已決定清單）的，在這一頁不算「沒傳回」。全部都有結局、內容也沒差異時，
+    /// 連畫面都不用出現（不必為了一行不存在的提示要 PIN）。
+    ///
+    /// 負向對照（驗收時手動跑）：把 `prepare` 的筆數改回 `outbox.committedEvents(code:).count` →
+    /// 這一支必翻紅（N＝3、停在 PIN）。
+    func testGenerationChangeCountsOnlyEventsWithoutAnOutcome() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        let applied = StarEvent.general(src: "adj:applied", child: world.child.id, dCur: 3, dTot: 3,
+                                        ep: "epoch-0", by: me)
+        let decided = StarEvent.general(src: "adj:decided", child: world.child.id, dCur: 2, dTot: 2,
+                                        ep: "epoch-0", by: me)
+        let unresolved = StarEvent.general(src: "adj:unresolved", child: world.child.id, dCur: 1, dTot: 1,
+                                           ep: "epoch-0", by: me)
+        var extras = FamilyRecordExtras()
+        extras.syncState = ExtSyncState(on: true, generation: 2, decidedAt: now)
+        extras.epoch = epoch
+        extras.roster = FamilyRosterPayload(members: [
+            FamilyRosterPayload.Member(memberId: me, recordName: memberName,
+                                       status: MemberRosterStatus.active, firstSeenAt: older)
+        ])
+        extras.applied.insert(applied.id, firstSeenDay: ExtDay.day(for: now))
+        extras.decided.record(decided.id, .skipped, day: ExtDay.day(for: now))
+        await seedFamily(gateway, canonical: try exportLocal(world), extras: extras)
+        await seedMyRecord(gateway, activation: MemberActivation(activatedAt: older, generation: 1,
+                                                                 reviewedByDevice: [deviceTag]))
+        let outbox = self.outbox!
+        for event in [applied, decided, unresolved] {
+            _ = try outbox.appendPending(event, code: code, epoch: "epoch-0")
+        }
+        try outbox.commit(ids: [applied.id, decided.id, unresolved.id], code: code)
+
+        let coordinator = makeCoordinator(gateway, outbox: outbox)
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.mode, .generationChanged)
+        XCTAssertEqual(coordinator.pendingStarEventCount, 1, "套用過、決定過的不算「還沒傳回」")
+        XCTAssertEqual(coordinator.phase, .locked, "還有 1 筆真的沒傳回：照樣告知家長")
+
+        // 那一筆也有了結局：沒有東西要告知，直接啟用。
+        extras.decided.record(unresolved.id, .skipped, day: ExtDay.day(for: now))
+        await seedFamily(gateway, canonical: try exportLocal(world), extras: extras)
+        let second = makeCoordinator(gateway, outbox: outbox)
+        await second.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(second.pendingStarEventCount, 0)
+        XCTAssertEqual(second.phase, .activated, "全部都有結局、內容沒差異：不出畫面、不要 PIN")
+    }
+
     // MARK: - 8. 還不能啟用的兩種情況
 
     func testCreatorNotOn117YetCannotActivate() async throws {

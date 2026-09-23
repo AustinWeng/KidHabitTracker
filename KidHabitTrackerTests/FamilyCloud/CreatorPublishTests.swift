@@ -234,6 +234,45 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertEqual(outcome.plan.publishedJournalEntries.count, 1, "同鍵已在記錄上 → 這一筆算已發布、step 7 清掉")
     }
 
+    /// 實測前必修 B：`vaultDeviceName` 和 `vaultRef` 綁在一起。journal 把參照換成另一台的 vault（P8 兩台建立者
+    /// 裝置都偵測到、或另一台按［刪除］新建了 vault）→ 名字跟著換成那一台的（那台沒取名＝nil），不會留下
+    /// 「完整資料存在『上一台』」；參照沒變、或只帶決定的更新 → 名字不動（舊 build 寫過的名字照常顯示）。
+    func testVaultDeviceNameFollowsTheVaultRef() {
+        let id = UUID().uuidString
+        let refA = DeletionVault.ref(device: "DEVICE-A", fileName: "a.json")
+        let refB = DeletionVault.ref(device: "DEVICE-B", fileName: "b.json")
+        let published = DeletionLogEntry(kind: "template", entityId: id, deletedAt: at(-60), title: "刷牙",
+                                         byMemberId: member, publishedAt: at(-50), vaultRef: refA,
+                                         vaultDeviceName: "Austin 的 iPhone")
+        func merged(_ journal: DeletionLogEntry, onto existing: DeletionLogEntry) -> DeletionLogEntry? {
+            let entries = CreatorPublishPlanner.mergedDeletionLog(existing: [existing], journal: [journal], now: t0)
+            XCTAssertEqual(entries.count, 1, "同鍵只有一筆")
+            return entries.first
+        }
+
+        let named = DeletionLogEntry(kind: "template", entityId: id, deletedAt: at(-60), vaultRef: refB,
+                                     vaultDeviceName: "爸爸的 iPad")
+        XCTAssertEqual(merged(named, onto: published)?.vaultRef, refB, "journal 的參照照舊覆蓋")
+        XCTAssertEqual(merged(named, onto: published)?.vaultDeviceName, "爸爸的 iPad", "名字跟著參照換成那一台的")
+
+        let unnamed = DeletionLogEntry(kind: "template", entityId: id, deletedAt: at(-60), vaultRef: refB)
+        XCTAssertEqual(merged(unnamed, onto: published)?.vaultRef, refB)
+        XCTAssertNil(merged(unnamed, onto: published)?.vaultDeviceName,
+                     "那一台沒取名 → nil（讀的那台顯示「另一台家長裝置」），不是上一台的名字")
+
+        let sameRef = DeletionLogEntry(kind: "template", entityId: id, deletedAt: at(-60), vaultRef: refA)
+        XCTAssertEqual(merged(sameRef, onto: published)?.vaultDeviceName, "Austin 的 iPhone", "參照沒變：名字不動")
+
+        var legacy = published
+        legacy.vaultDeviceName = "iPhone"   // 舊 build 寫過的 `UIDevice.name`
+        let decisionOnly = DeletionLogEntry(kind: "template", entityId: id, deletedAt: at(-60),
+                                            decision: DeletionDecision.kept.rawValue)
+        let kept = merged(decisionOnly, onto: legacy)
+        XCTAssertEqual(kept?.decision, "kept")
+        XCTAssertEqual(kept?.vaultRef, refA)
+        XCTAssertEqual(kept?.vaultDeviceName, "iPhone", "只帶決定：舊資料已寫的名字照常顯示")
+    }
+
     /// 全勤獎勵走暫存器（§4.2）：`amount` 是「這次操作之後當天的金額」，不是差額；
     /// 套用時算的是「目標值 − 暫存器目前值」，而且暫存器要跟著寫出去，
     /// 否則同一天後續的操作會拿 0 當基準再加一次（F1）。
@@ -741,6 +780,66 @@ final class CreatorPublishTests: XCTestCase {
         CreatorPublishCommit.commit(outcome, children: world.profiles, context: world.context,
                                     store: store, outbox: outbox, defaults: defaults)
         XCTAssertTrue(store.loadApprovals(code: code, epoch: epoch).isEmpty, "卡片可以收掉了")
+    }
+
+    // MARK: - 實測前必修 C：退回跟著配對扣星，衍生的略過和 A 同一次寫入
+
+    /// 扣星被家長略過之後才按「拒絕」：退回不套用，而且**在同一次條件寫入裡**以 skipped 記進
+    /// extDecidedStarEvents——成員（或這台的 outbox）看到才會移除（§4.4 I5）；不記的話它每一輪都卡著。
+    func testRefundOfASkippedSpendIsRecordedAsSkippedInTheSameWrite() async throws {
+        let redemption = UUID()
+        let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption))
+        var seed = FamilyRecordExtras()
+        seed.decided.record(spendId, .skipped, day: ExtDay.day(for: at(-3_600)))
+        let gateway = await seeded(serverStars: [childA: 10], extras: seed)
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let refund = award(StarEventSource.rewardRefund(redemptionId: redemption), child: childA, delta: 4)
+        try outbox.appendPending(refund, code: code, epoch: epoch)
+        try outbox.commit(ids: [refund.id], code: code)
+
+        let outcome = try await publish(gateway, record: record,
+                                        content: content(localStars: [childA: 14], outbox: [refund]))
+
+        XCTAssertEqual(outcome.values[childA]?.currentStars, 10, "扣星沒扣過，退回也不能退")
+        XCTAssertEqual(outcome.plan.result.skippedWithPairedDebit.map(\.id), [refund.id])
+        XCTAssertEqual(outcome.extras.decided.decision(for: refund.id), .skipped)
+        XCTAssertFalse(outcome.extras.applied.contains(refund.id))
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 1, "衍生的決定和 V、A 同一次寫入")
+        let saved = FamilyRecordExtras.decode(from: try await gateway.fetchFamilyRecord(name: familyName)).extras
+        XCTAssertEqual(saved.decided.decision(for: refund.id), .skipped, "真的寫上伺服器")
+        XCTAssertEqual(saved.decided.decision(for: spendId), .skipped, "扣星原本的決定不動")
+
+        let world = try makeWorld()
+        CreatorPublishCommit.commit(outcome, children: world.profiles, context: world.context,
+                                    store: store, outbox: outbox, defaults: defaults)
+        XCTAssertTrue(outbox.allEvents(code: code).isEmpty, "有了結局（略過）就從 outbox 移除")
+    }
+
+    /// 扣星還在舊世代卡上等確認：退回跟著等——不進 A、不記決定、留在 outbox，也不上卡片。
+    func testRefundWaitingForItsSpendStaysOutOfTheRecordAndInTheOutbox() async throws {
+        let redemption = UUID()
+        let oldSpend = award(StarEventSource.rewardSpend(redemptionId: redemption), child: childA, delta: -4, ep: "ep-0")
+        let refund = award(StarEventSource.rewardRefund(redemptionId: redemption), child: childA, delta: 4)
+        let gateway = await seeded(serverStars: [childA: 10])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        for event in [oldSpend, refund] { try outbox.appendPending(event, code: code, epoch: epoch) }
+        try outbox.commit(ids: [oldSpend.id, refund.id], code: code)
+
+        let outcome = try await publish(gateway, record: record,
+                                        content: content(localStars: [childA: 10], outbox: [oldSpend, refund]))
+
+        XCTAssertEqual(outcome.values[childA]?.currentStars, 10)
+        XCTAssertEqual(outcome.plan.result.needsConfirmation.map(\.id), [oldSpend.id], "卡片上只有扣星")
+        XCTAssertEqual(outcome.plan.result.waitingForPairedDebit.map(\.id), [refund.id])
+        XCTAssertNil(outcome.extras.decided.decision(for: refund.id))
+        XCTAssertFalse(outcome.extras.applied.contains(refund.id))
+
+        let world = try makeWorld()
+        CreatorPublishCommit.commit(outcome, children: world.profiles, context: world.context,
+                                    store: store, outbox: outbox, defaults: defaults)
+        XCTAssertEqual(Set(outbox.allEvents(code: code).map(\.event.id)), [oldSpend.id, refund.id],
+                       "兩筆都還沒有結局，都留著（I5）")
     }
 
     // MARK: - 步驟 2：版本探測（語意照 1.16 的版本閘門）

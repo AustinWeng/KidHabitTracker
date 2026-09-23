@@ -1,4 +1,5 @@
 import CloudKit
+import StoreKit
 import SwiftData
 import XCTest
 @testable import KidHabitTracker
@@ -58,7 +59,9 @@ final class CreatorRouteTests: XCTestCase {
          SkippedStarEventsNotice.key(code: code),
          SeenExpiredStarEvents.key(code: code),
          MemberDiscoveryThrottle.key(code: code),
-         MemberRecordLabel.key(for: code)]
+         MemberRecordLabel.key(for: code),
+         // 實測前必修 E：舊版覆寫的持久層（建立者路線偵測到才寫）。
+         LegacyOverwriteStore.key(code: code)]
     }
 
     override func setUp() async throws {
@@ -734,6 +737,45 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertEqual(service.creatorRoundDiagnostic?.contains("confirm=1"), true, service.creatorRoundDiagnostic ?? "nil")
     }
 
+    /// 實測前必修 C（端到端）：成員在扣星被略過之後按了「拒絕」——建立者這一輪不退星，
+    /// 把退回以略過寫進 extDecidedStarEvents（和 V、A 同一次寫入），同步實驗室的
+    /// creatorRound 看得到 `paired=1/0`。
+    ///
+    /// 負向對照（驗收時手動跑）：把 `StarEventLedger.apply` 第一趟的
+    /// `if let debitId = pairedDebitId(of: event) { … }` 拿掉 → 這一支必翻紅（退回照單全收，多 4 顆）。
+    func testMembersRefundOfASkippedSpendIsNotAppliedAndIsRecordedAsSkipped() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 10
+        kid.totalStarsEarned = 20
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+        let redemption = UUID()
+        let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption))
+        var decided = DecidedStarEventSet()
+        decided.record(spendId, .skipped, day: ExtDay.day(for: Date()))
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)],
+                                decided: decided)
+        let refund = StarEvent.general(src: StarEventSource.rewardRefund(redemptionId: redemption), child: kid.id,
+                                       dCur: 4, dTot: 0, ep: epoch, by: member)
+        await gateway.setMemberRecord(memberRecord(events: [refund]))
+
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let published = try await serverSnapshot(gateway)
+        XCTAssertEqual(published.children.first { $0.id == kid.id }?.currentStars, 10, "扣星沒扣過，退回也不退")
+        XCTAssertEqual(kid.currentStars, 10)
+        let extras = FamilyRecordExtras.decode(from: try await gateway.fetchFamilyRecord(name: familyName)).extras
+        XCTAssertEqual(extras.decided.decision(for: refund.id), .skipped, "衍生的決定：和扣星一樣是略過")
+        XCTAssertEqual(extras.decided.decision(for: spendId), .skipped)
+        XCTAssertFalse(extras.applied.contains(refund.id))
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("paired=1/0"), true, service.creatorRoundDiagnostic ?? "nil")
+    }
+
     // MARK: - 4. 建立者自己的 outbox（§3.2 ⑤⑦、§4.4 I5）
 
     func testCreatorOutboxEventIsPublishedThenRemoved() async throws {
@@ -1113,6 +1155,433 @@ final class CreatorRouteTests: XCTestCase {
                        "冷啟動（init）與回前景（scenePhase）各一次")
     }
 
+    // MARK: - 12. 實測前必修 A：本機除錯覆寫接進同步閘門（§7.3 最後一列）
+
+    /// 覆寫＝開 → 閘門開：AppConfig 是新鮮可信的 0（kill switch）、記錄上還沒有 extSyncState 的 1.16 家庭，
+    /// Austin 的建立者裝置選「強制開啟」→ 走建立者路線，寫出 `extSyncState.on = true`（generation 取
+    /// AppConfig 的 0）與 extEpoch，記錄器以 creator 啟用（實測腳本 2-2「A 開」）。同步實驗室的診斷列
+    /// 下一輪讀到的就是剛寫出去的開關。
+    ///
+    /// 負向對照：閘門的 `debugOverride:` 改回寫死 nil → 照 AppConfig＝0 走 1.16、只寫四個 key，這一支必紅。
+    func testOverrideOnOpensTheGateAndWritesTheSwitchOnDespiteAnOffAppConfig() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await gateway.seedFamilyRecord(name: familyName, fields: try snapshotFields(of: world), creator: austin)
+        saveTrustedConfig(on: false, generation: 0)
+        DebugSwitchOverride.setStored(true)
+        let service = makeService(gateway, environment: .sandbox)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        XCTAssertEqual(service.debugOverrideReading(), .value(true))
+        XCTAssertEqual(service.twoWaySyncRoute, .creator, "覆寫＝開蓋過 kill switch：走建立者路線")
+        let state = try await serverSyncState(gateway)
+        XCTAssertTrue(state.on, "建立者把覆寫的開關寫給全家")
+        XCTAssertEqual(state.generation, 0, "generation 取驗證過的 AppConfig（0）")
+        let fields = await gateway.fields(of: familyName)
+        let newEpoch = try XCTUnwrap(fields[FamilyRecordExtras.Key.epoch]?.stringValue)
+        XCTAssertFalse(newEpoch.isEmpty, "第一次打開：建立 extEpoch")
+        XCTAssertTrue(StarEventRecorder.shared.isRecording)
+        XCTAssertEqual(StarEventRecorder.shared.session?.epoch, newEpoch)
+        XCTAssertEqual(MemberSyncState.load(code: code)?.role, FamilySyncRoute.creator.diagnosticName)
+        XCTAssertNil(service.lastReadFamilySwitch, "這一輪讀到的記錄還沒有開關與 epoch")
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(service.lastReadFamilySwitch?.on, true)
+        XCTAssertEqual(service.lastReadFamilySwitch?.generation, 0)
+        XCTAssertEqual(service.lastReadFamilySwitch?.summary, "on=true gen=0 epoch=\(newEpoch.prefix(8))")
+    }
+
+    /// 成員那一側（實測腳本的 B）：允許名單上的成員選「強制開啟」，AppConfig 是新鮮可信的 0（kill switch）——
+    /// 照覆寫走成員路線（寫自己的成員記錄、記錄器以 member 啟用），仍然不碰 family-<code>、回 false（F12）。
+    ///
+    /// 負向對照：閘門不讀覆寫 → kill switch 讓 B 回到 1.16（照 1.16 寫回 family-<code>），這一支必紅。
+    func testOverrideOnPutsAnAllowListedMemberOnTheMemberRouteDespiteTheKillSwitch() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        // 釘住的建立者＝記錄的建立者＝`me`（setUp 釘的），這台是允許名單上的第二個帳號。
+        await gateway.setMe(allowListedMember)
+        await seedCreatorFamily(gateway, world: world,
+                                roster: [rosterMember(allowListedMember, status: MemberRosterStatus.active)])
+        saveTrustedConfig(on: false, generation: 1)
+        DebugSwitchOverride.setStored(true)
+        let service = makeService(gateway, environment: .sandbox)
+        var mine = MemberRecordDTO(recordName: "family-\(code)-m-\(allowListedMember)")
+        mine.creatorUserRecordName = allowListedMember
+        mine.memberId = allowListedMember
+        mine.familyCode = code
+        mine.state = MemberRecordState.active
+        mine.epoch = epoch
+        mine.activation = MemberActivation(activatedAt: Date(timeIntervalSince1970: 1), generation: 1,
+                                           reviewedByDevice: [service.memberDeviceTag]).encoded()
+        mine.modificationDate = Date()
+        await gateway.setMemberRecord(mine)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(uploaded, "F12：成員路線一律回 false")
+        XCTAssertEqual(service.twoWaySyncRoute, .member, "覆寫＝開蓋過 kill switch：走成員路線")
+        let familyWrites = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(familyWrites, 0, "成員絕不寫 family-<code>")
+        let memberWrites = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(memberWrites, 1, "寫自己的成員記錄")
+        XCTAssertTrue(StarEventRecorder.shared.isRecording)
+        XCTAssertEqual(MemberSyncState.load(code: code)?.role, FamilySyncRoute.member.diagnosticName)
+    }
+
+    /// 覆寫＝關、記錄上是開：建立者把 `on = false` 寫出去（state-only，不換 epoch、不讀成員），記錄器停。
+    /// AppConfig 是新鮮可信的「開」——關閉的原因只有覆寫。
+    ///
+    /// 負向對照：閘門不讀覆寫 → 照 AppConfig 走建立者路線、開關還是開，這一支必紅。
+    func testOverrideOffWritesTheSwitchOffAndStopsTheRecorder() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await seedCreatorFamily(gateway, world: world, generation: 1, creator: austin)
+        saveTrustedConfig(on: true, generation: 1)
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: StarEvent.creatorAuthor),
+                                          generation: 1, role: FamilySyncRoute.creator.diagnosticName)
+        DebugSwitchOverride.setStored(false)
+        let service = makeService(gateway, environment: .sandbox)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let state = try await serverSyncState(gateway)
+        XCTAssertFalse(state.on, "覆寫＝關：建立者把 off 寫給全家，成員才會照 extSyncState 停")
+        XCTAssertEqual(state.generation, 1, "關閉不換世代")
+        let fields = await gateway.fields(of: familyName)
+        XCTAssertEqual(fields[FamilyRecordExtras.Key.epoch]?.stringValue, epoch, "關閉不換 epoch")
+        let memberFetches = await gateway.callCount("fetchMemberRecords")
+        XCTAssertEqual(memberFetches, 0, "關閉：不讀成員、不套事件")
+        XCTAssertFalse(StarEventRecorder.shared.isRecording)
+        XCTAssertEqual(MemberSyncState.load(code: code)?.activated, false)
+        XCTAssertNil(service.twoWaySyncRoute)
+    }
+
+    /// 必修 A (b)：覆寫＝關、記錄上本來沒有 extSyncState → 不寫。AppConfig 是新鮮可信的「開」也一樣
+    /// （沒有覆寫的話，建立者這一輪就會把 on 寫出去）。環境與身分讀好之後（冷啟動那一次，不在同步路徑上），
+    /// 一輪的呼叫序列與寫入逐字等於 1.16。
+    ///
+    /// 負向對照：拿掉 `creatorStateWrite` 覆寫分支的 (b) guard → 多問身分、寫出 `on = false` 與 extEpoch，這一支必紅。
+    func testOverrideOffOnANeverOpenedFamilyWritesExactlyThe116Keys() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await gateway.seedFamilyRecord(name: familyName, fields: try snapshotFields(of: world), creator: austin)
+        saveTrustedConfig(on: true, generation: 1)
+        DebugSwitchOverride.setStored(false)
+        let service = makeService(gateway, environment: .sandbox)
+        _ = await service.startDebugOverrideResolution()?.value
+        XCTAssertEqual(service.debugOverrideReading(), .value(false))
+        await gateway.reset()
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let calls = await gateway.calls
+        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "saveFamilyRecord"],
+                       "1.16 的序列：刪除標記 → 家庭記錄 → 條件寫入")
+        let writes = await gateway.savedFields
+        let write = try XCTUnwrap(writes.last)
+        XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"])
+        XCTAssertNil(MemberSyncState.load(code: code))
+        XCTAssertNil(service.lastReadFamilySwitch, "記錄上沒有開關與 epoch：診斷列一次都不寫")
+    }
+
+    /// 必修 A (a)：冷啟動時環境還沒讀到（這裡用「讀不到」模擬：AppTransaction 失敗）——這一輪**不寫開關、
+    /// 不停用記錄器**，整輪不做。記錄上是開、AppConfig 是新鮮可信的 0：照「沒有覆寫」走的話，這一輪會被
+    /// kill switch 寫成 off、記錄器被停——正是 Austin 試跑中的家庭會出事的那一輪。
+    ///
+    /// 負向對照：`DebugOverrideContext.reading` 把讀不到當成「沒有覆寫」（`.none`）→ 這一支必紅。
+    func testUnreadyOverrideContextNeitherWritesTheSwitchNorStopsTheRecorder() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await seedCreatorFamily(gateway, world: world, generation: 1, creator: austin)
+        saveTrustedConfig(on: false, generation: 1)
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: StarEvent.creatorAuthor),
+                                          generation: 1, role: FamilySyncRoute.creator.diagnosticName)
+        DebugSwitchOverride.setStored(true)
+        let service = makeService(gateway, environment: nil)
+        let before = await gateway.fields(of: familyName)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(uploaded, "這一輪整輪不做")
+        XCTAssertEqual(service.debugOverrideReading(), .notReady)
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 0, "不寫開關，也不照 1.16 上傳")
+        let after = await gateway.fields(of: familyName)
+        XCTAssertEqual(after, before, "家庭記錄一個位元都沒動（extSyncState 還是開）")
+        XCTAssertTrue(StarEventRecorder.shared.isRecording, "記錄器沒被停：這一輪加的星照樣有事件")
+        XCTAssertEqual(MemberSyncState.load(code: code)?.activated, true)
+        XCTAssertNil(service.syncError)
+    }
+
+    /// 同一條規則的另一半：環境讀到了（TestFlight）、身分還沒讀到（CloudKit 一時問不到）→ 同樣整輪不做；
+    /// 身分讀到之後的下一輪照覆寫走建立者路線，kill switch 沒有把試跑中的家庭關掉（也不會就此卡住）。
+    func testUnknownIdentitySkipsTheRoundThenTheNextRoundFollowsTheOverride() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await seedCreatorFamily(gateway, world: world, generation: 1, creator: austin)
+        saveTrustedConfig(on: false, generation: 1)
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: StarEvent.creatorAuthor),
+                                          generation: 1, role: FamilySyncRoute.creator.diagnosticName)
+        DebugSwitchOverride.setStored(true)
+        await gateway.setIdentityFailures(1)
+        let service = makeService(gateway, environment: .sandbox)
+
+        let first = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(first)
+        XCTAssertEqual(service.debugOverrideReading(), .notReady)
+        let firstSaves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(firstSaves, 0)
+        XCTAssertTrue(StarEventRecorder.shared.isRecording)
+
+        let second = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(second, "身分讀到了：照覆寫走建立者路線")
+        XCTAssertEqual(service.debugOverrideReading(), .value(true))
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        let state = try await serverSyncState(gateway)
+        XCTAssertTrue(state.on, "kill switch 沒有把試跑中的家庭關掉")
+        XCTAssertEqual(state.generation, 1)
+        XCTAssertTrue(StarEventRecorder.shared.isRecording)
+    }
+
+    /// App Store 環境（production）：存下的覆寫值不算數（fail-closed），連身分都不為它問——TestFlight 換成
+    /// App Store 版時 UserDefaults 會留著，就是這個情境。開關從沒開過的家庭仍然逐字等於 1.16。
+    func testAppStoreEnvironmentIgnoresAStoredOverrideAndStaysExactly116() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await gateway.seedFamilyRecord(name: familyName, fields: try snapshotFields(of: world), creator: austin)
+        saveTrustedConfig(on: false, generation: 0)
+        DebugSwitchOverride.setStored(true)
+        let service = makeService(gateway, environment: .production)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        XCTAssertEqual(service.debugOverrideReading(), .none)
+        let calls = await gateway.calls
+        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "saveFamilyRecord"], "連身分都不問")
+        let writes = await gateway.savedFields
+        let write = try XCTUnwrap(writes.last)
+        XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"])
+        XCTAssertFalse(StarEventRecorder.shared.isRecording)
+        XCTAssertNil(MemberSyncState.load(code: code))
+    }
+
+    /// 必修 A (c)：AppConfig（新鮮可信）說「關、generation 1」，記錄上是「開、generation 2」
+    /// → 寫出 `off／2`，不把 generation 往回寫（修正前 AppConfigSwitch.swift:197「只要不同就寫」會寫 1）；
+    /// 關閉不換 epoch。
+    ///
+    /// 負向對照：沒有覆寫那一支的 generation 改回直接用 AppConfig 的值 → 這一支必紅。
+    func testSwitchOffNeverWritesASmallerGenerationThanTheRecord() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, generation: 2)
+        saveTrustedConfig(on: false, generation: 1)
+        let service = makeService(gateway)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let state = try await serverSyncState(gateway)
+        XCTAssertFalse(state.on)
+        XCTAssertEqual(state.generation, 2, "generation 只往上走")
+        let fields = await gateway.fields(of: familyName)
+        XCTAssertEqual(fields[FamilyRecordExtras.Key.epoch]?.stringValue, epoch)
+    }
+
+    /// 實測腳本 10-5／10-6：開關先被關掉（記錄上 `off／0`），Austin 把 AppConfig 的 generation 改成 1
+    /// （memberSyncEnabled 維持 0），A 選「強制開啟」→ 寫出 `on／1` 並換新的 extEpoch（舊世代事件從此要家長
+    /// 確認）。腳本：「第 10 步的換世代完全靠這一條」。
+    func testOverrideOnWithABumpedGenerationRotatesTheEpoch() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await seedCreatorFamily(gateway, world: world, generation: 0, on: false, creator: austin)
+        saveTrustedConfig(on: false, generation: 1)
+        DebugSwitchOverride.setStored(true)
+        let service = makeService(gateway, environment: .sandbox)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let state = try await serverSyncState(gateway)
+        XCTAssertTrue(state.on)
+        XCTAssertEqual(state.generation, 1, "generation 取驗證過的 AppConfig（1）")
+        let fields = await gateway.fields(of: familyName)
+        let rotated = try XCTUnwrap(fields[FamilyRecordExtras.Key.epoch]?.stringValue)
+        XCTAssertNotEqual(rotated, epoch, "generation 變大 → 換 epoch")
+        XCTAssertEqual(StarEventRecorder.shared.session?.epoch, rotated)
+    }
+
+    // MARK: - 13. 實測前必修 E：開關關閉時的 1.16 寫入也維護 extDataHash／extStarsWritten（§7.3 最後一條）
+
+    /// 實測腳本第 10 步的形狀：A 的開關已經關了（記錄上 `off／1`、有 extEpoch），這一輪照 1.16 寫回
+    /// （關閉期間加過星）→ 同一次寫入帶上新的 extDataHash 與 extStarsWritten，其他 ext 欄位一個都不寫。
+    /// 下一輪 A 選「強制開啟」走建立者路線，讀到的是自己剛寫的記錄——**不能**被判成舊版裝置寫過
+    /// （沒有舊版覆寫卡、沒有 30 天的「舊版裝置」警示），關閉期間加的星星原樣保留。
+    ///
+    /// 負向對照：1.16 那一段不疊這兩個欄位（`legacyPathIntegrityFields` 回空字典）→ 這一支必紅。
+    func testSwitchOffWriteKeepsTheHashSoTheNextCreatorRoundSeesNoLegacyWriter() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await seedCreatorFamily(gateway, world: world, generation: 1, on: false, creator: austin)
+        saveTrustedConfig(on: false, generation: 1)
+        let seeded = await gateway.fields(of: familyName)
+        // 開關關閉期間照 1.16 加星（沒有事件）。
+        kid.currentStars = 7
+        kid.totalStarsEarned = 7
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+        let service = makeService(gateway, environment: .sandbox)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        XCTAssertNil(service.twoWaySyncRoute, "開關關閉：1.16 路線")
+        let writes = await gateway.savedFields
+        let write = try XCTUnwrap(writes.last)
+        XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName",
+                                                FamilyRecordExtras.Key.dataHash, FamilyRecordExtras.Key.starsWritten],
+                       "只多這兩個欄位；開關、epoch、A、名單都不重寫")
+        let after = await gateway.fields(of: familyName)
+        let dataJSON = try XCTUnwrap(after["dataJSON"]?.dataValue)
+        XCTAssertEqual(after[FamilyRecordExtras.Key.dataHash]?.stringValue, FamilyRecordExtras.hash(ofDataJSON: dataJSON),
+                       "雜湊＝這一次真的寫出去的 dataJSON")
+        let written = try await serverStarsWritten(gateway)
+        XCTAssertEqual(written[kid.id]?.currentStars, 7)
+        for key in [FamilyRecordExtras.Key.syncState, FamilyRecordExtras.Key.epoch,
+                    FamilyRecordExtras.Key.appliedStarEvents, FamilyRecordExtras.Key.roster] {
+            XCTAssertEqual(after[key], seeded[key], "\(key) 原封不動")
+        }
+
+        // 下一輪：A 選「強制開啟」→ 建立者路線讀到剛才那一筆。
+        DebugSwitchOverride.setStored(true)
+        let reopened = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(reopened)
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        XCTAssertNil(service.creatorLegacyOverwrite, "開關關閉時的 1.17 寫入不是舊版裝置寫的")
+        XCTAssertFalse(LegacyOverwriteStore.hasRecentDetection(code: code), "沒有 30 天的舊版裝置警示")
+        XCTAssertTrue(LegacyOverwriteStore.load(code: code).children.isEmpty, "沒有舊版覆寫卡")
+        XCTAssertEqual(kid.currentStars, 7, "關閉期間加的星星原樣保留")
+        XCTAssertEqual(kid.totalStarsEarned, 7)
+    }
+
+    /// 基準暫存（設計 §5.5）：等家長決定刪除的小孩 X 不在 dataJSON 裡，他在 B 裡的星星只剩 extStarsWritten
+    /// 記得。開關關閉那幾輪的 1.16 寫入要把暫存續帶——只寫快照裡的小孩的話暫存被洗掉，重新打開後家長按
+    /// ［保留］就從 0 起算（F2 第二層）。
+    ///
+    /// 負向對照：`integrityFields` 的星星改成只寫 `starsWritten(of: snapshot)` → 這一支必紅。
+    func testSwitchOffWriteCarriesTheParkedChildsBaselineStash() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 20
+        kid.totalStarsEarned = 30
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+        PendingChildDeletions.replace(with: [kid.id])
+        // 記錄：park 那一輪之後 dataJSON 已經沒有 X，extStarsWritten 還記著他的 20／30。
+        let withoutKid = FamilySnapshotData(from: world.family, profiles: world.profiles, hiddenChildIds: [kid.id])
+        let data = try JSONEncoder.snapshotEncoder.encode(withoutKid)
+        var fields: [String: FamilyFieldValue] = [
+            "familyCode": .string(code),
+            "dataJSON": .data(data),
+            "updatedAt": .date(canonicalClock),
+            "deviceName": .string("_seeded_device")
+        ]
+        var extras = FamilyRecordExtras()
+        extras.syncState = ExtSyncState(on: false, generation: 1, decidedAt: canonicalClock)
+        extras.epoch = epoch
+        extras.roster = FamilyRosterPayload(members: [])
+        extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: data)
+        extras.starsWritten = [kid.id: StarsWrittenEntry(currentStars: 20, totalStarsEarned: 30,
+                                                         starsUpdatedAt: canonicalClock)]
+        for (key, value) in extras.encodedFields() { fields[key] = value }
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await gateway.seedFamilyRecord(name: familyName, fields: fields, creator: me)
+        saveTrustedConfig(on: false, generation: 1)
+        let service = makeService(gateway)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let published = try await serverSnapshot(gateway)
+        XCTAssertFalse(published.children.contains { $0.id == kid.id }, "等家長決定的小孩照 1.16 不上傳")
+        let carried = try await serverStarsWritten(gateway)
+        XCTAssertEqual(carried[kid.id]?.currentStars, 20, "暫存續帶，不被洗掉")
+        XCTAssertEqual(carried[kid.id]?.totalStarsEarned, 30)
+        let after = await gateway.fields(of: familyName)
+        XCTAssertEqual(after[FamilyRecordExtras.Key.dataHash]?.stringValue,
+                       FamilyRecordExtras.hash(ofDataJSON: try XCTUnwrap(after["dataJSON"]?.dataValue)))
+    }
+
+    /// 保守的那一側：開關開著、這一輪只是拿不到身分（`.waitingForIdentity`，1.16 那一段照樣上傳）而記錄器
+    /// 還在記——本機星星可能含還沒發布的事件，這次上傳之後下一輪建立者路線會再套一次。這種寫入**不**替它
+    /// 更新雜湊（仍然只寫 1.16 的四個 key），留給 §4.7 在下一輪標出來、不讓它無聲通過。
+    ///
+    /// 負向對照：拿掉 `legacyPathIntegrityFields` 的記錄器 guard → 多寫兩個欄位，這一支必紅。
+    func testWaitingRoundWithAnActiveRecorderDoesNotRefreshTheHash() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world)
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: StarEvent.creatorAuthor),
+                                          generation: 1, role: FamilySyncRoute.creator.diagnosticName)
+        await gateway.setIdentityFailures(1)
+        let service = makeService(gateway)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded, "拿不到身分的那一輪照 1.16 上傳（既有行為）")
+        let writes = await gateway.savedFields
+        let write = try XCTUnwrap(writes.last)
+        XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"])
+        XCTAssertTrue(StarEventRecorder.shared.isRecording, "暫時狀態不停記錄器（既有行為）")
+    }
+
+    // MARK: 必修 A／E 的測試輔助
+
+    /// 允許名單上的帳號（覆寫只對允許名單生效）。
+    private var austin: String { AppConfigSwitch.trustedOwnerRecordName }
+    /// 允許名單上的第二個帳號（實測腳本的 B）。
+    private let allowListedMember = "_0544601fc739392b1e7796165fef0e3f"
+
+    /// 覆寫測試的前提：這台＝允許名單上的 Austin＝釘住的建立者（記錄的建立者由各測試 seed 成 `austin`）。
+    private func becomeAllowListedCreator(_ gateway: FakeFamilyCloudGateway) async {
+        UserDefaults.standard.removeObject(forKey: FamilyCreatorPin.key(for: code))
+        _ = FamilyCreatorPin.pinIfAbsent(austin, code: code)
+        await gateway.setMe(austin)
+    }
+
+    /// 覆寫閘門的環境由測試注入（模擬器的 `AppTransaction` 不可靠）；nil＝讀不到。
+    private func makeService(_ gateway: FakeFamilyCloudGateway,
+                             environment: AppStore.Environment?) -> CloudKitSyncService {
+        CloudKitSyncService(gateway: gateway, outbox: outbox, creatorStore: store,
+                            environmentResolver: { environment })
+    }
+
+    private func serverSyncState(_ gateway: FakeFamilyCloudGateway) async throws -> ExtSyncState {
+        let fields = await gateway.fields(of: familyName)
+        let data = try XCTUnwrap(fields[FamilyRecordExtras.Key.syncState]?.dataValue)
+        return try JSONDecoder.snapshotDecoder.decode(ExtSyncState.self, from: data)
+    }
+
     // MARK: - 測試世界
 
     private struct World {
@@ -1226,21 +1695,27 @@ final class CreatorRouteTests: XCTestCase {
 
     /// 建立者路線的完整前提：開關開（extSyncState.on）、有 extEpoch、名單、記錄的建立者是這台
     /// （釘住的建立者也是這台）。`extDataHash`／`extStarsWritten` 和 dataJSON 對得起來（§4.7 不誤報）。
+    /// `on`／`creator`（實測前必修 A／E 的測試用）：記錄上的開關可以是關（開過又關掉的家庭）；
+    /// 記錄的建立者可以換成允許名單上的帳號（覆寫只對允許名單生效）。
     private func seedCreatorFamily(_ gateway: FakeFamilyCloudGateway,
                                    world: World,
                                    roster members: [FamilyRosterPayload.Member] = [],
-                                   generation: Int64 = 1) async {
+                                   generation: Int64 = 1,
+                                   on: Bool = true,
+                                   creator: String? = nil,
+                                   decided: DecidedStarEventSet = DecidedStarEventSet()) async {
         var fields = (try? snapshotFields(of: world)) ?? [:]
         let data = fields["dataJSON"]?.dataValue ?? Data()
         let exported = FamilySnapshotData(from: world.family, profiles: world.profiles, hiddenChildIds: [])
         var extras = FamilyRecordExtras()
-        extras.syncState = ExtSyncState(on: true, generation: generation, decidedAt: canonicalClock)
+        extras.decided = decided
+        extras.syncState = ExtSyncState(on: on, generation: generation, decidedAt: canonicalClock)
         extras.epoch = epoch
         extras.roster = FamilyRosterPayload(members: members)
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: data)
         extras.starsWritten = CreatorPublishPlanner.starsWritten(of: exported)
         for (key, value) in extras.encodedFields() { fields[key] = value }
-        await gateway.seedFamilyRecord(name: familyName, fields: fields, creator: me)
+        await gateway.seedFamilyRecord(name: familyName, fields: fields, creator: creator ?? me)
     }
 
     private func rosterMember(_ memberId: String, status: String) -> FamilyRosterPayload.Member {

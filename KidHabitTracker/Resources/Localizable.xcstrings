@@ -31613,26 +31613,26 @@
         }
       }
     },
-    "只影響這台裝置的判定，用於 TestFlight 試跑；不影響其他使用者。": {
-      "comment": "1.17 §7.3 覆寫說明（PR7 §4）",
+    "影響這台裝置的判定；這台是建立家庭的裝置時，也決定寫給全家的開關與世代。只用於 TestFlight 試跑，不影響其他家庭。": {
+      "comment": "1.17 §7.3 覆寫說明（PR7 §4；實測前必修 A：建立者的覆寫也決定寫給全家的開關與世代）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Affects only this device’s decision, for TestFlight trials. Other users are not affected."
+            "value": "Affects this device’s decision. On the device that created the family, it also sets the switch and generation written for the whole family. For TestFlight trials only; other families are not affected."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この端末の判定にのみ影響します（TestFlightでの試験用）。他のユーザーには影響しません。"
+            "value": "この端末の判定に影響します。家族を作成した端末では、家族全体に書き込むスイッチと世代も決まります。TestFlightでの試験専用で、他の家族には影響しません。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "只影響這台裝置的判定，用於 TestFlight 試跑；不影響其他使用者。"
+            "value": "影響這台裝置的判定；這台是建立家庭的裝置時，也決定寫給全家的開關與世代。只用於 TestFlight 試跑，不影響其他家庭。"
           }
         }
       }
@@ -31973,26 +31973,26 @@
         }
       }
     },
-    "刪除紀錄會包含執行偵測的裝置名稱，方便你找到存有完整資料的那台裝置。": {
-      "comment": "1.17 隱私頁 vaultDeviceName（PR7 §5）",
+    "刪除紀錄會包含你替存有完整資料的那台裝置取的名字（「這台裝置的名稱」，沒取就不寫），方便你找到那台裝置；不會寫入裝置本身的名稱或 Apple ID 名稱。": {
+      "comment": "1.17 隱私頁（PR7 §5；實測前必修 B：寫的是家長自己取的名字，沒取就不寫，不寫真實裝置名）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deletion records include the detecting device’s name, so you can find the device that holds the full data."
+            "value": "Deletion records include the name you gave the device that holds the full data (This Device's Name; nothing is written if you haven't set one), so you can find that device. The device's own name and your Apple ID name are never written."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "削除記録には検出した端末の名前が含まれ、完全なデータを保持している端末を見つけやすくなります。"
+            "value": "削除記録には、完全なデータを保持している端末にあなたが付けた名前（「この端末の名前」。未設定なら書き込みません）が含まれ、その端末を見つけやすくなります。端末本体の名前や Apple ID の名前が書き込まれることはありません。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "刪除紀錄會包含執行偵測的裝置名稱，方便你找到存有完整資料的那台裝置。"
+            "value": "刪除紀錄會包含你替存有完整資料的那台裝置取的名字（「這台裝置的名稱」，沒取就不寫），方便你找到那台裝置；不會寫入裝置本身的名稱或 Apple ID 名稱。"
           }
         }
       }
@@ -32943,6 +32943,126 @@
           "stringUnit": {
             "state": "translated",
             "value": "其他家長手機上的點點任務下次開啟時，會刪除他們留在雲端的同步資料。"
+          }
+        }
+      }
+    },
+    "這筆兌換的扣星還在總覽的卡片上等你決定，決定之後才能拒絕。": {
+      "comment": "1.17 實測前必修 C：兌換「拒絕」反灰時的說明（這筆兌換的扣星還在舊世代卡上等決定）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This redemption’s star deduction is still waiting for your decision on the card in the overview. You can decline it after you decide."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この交換のほしの差し引きは、まだホームのカードで判断待ちです。判断したあとで却下できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這筆兌換的扣星還在總覽的卡片上等你決定，決定之後才能拒絕。"
+          }
+        }
+      }
+    },
+    "這台裝置的名稱": {
+      "comment": "1.17 實測前必修 B：建立者替這台取名（設定頁列標題、輸入框標題；也出現在「最近刪除」頁尾與隱私頁的路徑）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Device's Name"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末の名前"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置的名稱"
+          }
+        }
+      }
+    },
+    "同一個 Apple ID 的其他裝置會在「最近刪除」用這個名字，告訴你完整資料存在哪一台。名字會寫進之後的刪除紀錄、存放在雲端；不會自動帶入裝置名稱或 Apple ID 名稱。": {
+      "comment": "1.17 實測前必修 B：「這台裝置的名稱」輸入框說明（照實寫：寫進之後的刪除紀錄、存放在雲端；不自動帶入）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your other devices on this Apple ID use this name in Recently Deleted to show which device holds the full data. The name is saved in the cloud with future deletion records. The device name and Apple ID name are never filled in automatically."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じ Apple ID のほかの端末では、「最近削除した項目」でこの名前を使って、完全なデータがどの端末にあるかを表示します。名前はこれ以降の削除記録に書き込まれ、クラウドに保存されます。端末名や Apple ID の名前が自動で入ることはありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一個 Apple ID 的其他裝置會在「最近刪除」用這個名字，告訴你完整資料存在哪一台。名字會寫進之後的刪除紀錄、存放在雲端；不會自動帶入裝置名稱或 Apple ID 名稱。"
+          }
+        }
+      }
+    },
+    "例如：爸爸的 iPad": {
+      "comment": "1.17 實測前必修 B：「這台裝置的名稱」輸入框提示",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e.g. Dad's iPad"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例：パパの iPad"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如：爸爸的 iPad"
+          }
+        }
+      }
+    },
+    "在建立家庭的 Apple ID 上的每台裝置，到「設定 → 家長帳號共享 → 這台裝置的名稱」取個名字，之後的刪除紀錄就會寫明完整資料存在哪一台。": {
+      "comment": "1.17 實測前必修 B：「最近刪除」頁尾——到哪裡取名（只有建立家庭的 Apple ID 上的裝置有這一列；路徑和設定頁實際的區塊「家長帳號共享」、列「這台裝置的名稱」一致）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On each device signed in to the Apple ID that created the family, set a name under Settings → Family Sharing → This Device's Name, and future deletion records will show which device holds the full data."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーを作成した Apple ID の各端末で「設定 → 保護者アカウント共有 → この端末の名前」から名前を付けると、これ以降の削除記録に完全なデータがどの端末にあるかが表示されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在建立家庭的 Apple ID 上的每台裝置，到「設定 → 家長帳號共享 → 這台裝置的名稱」取個名字，之後的刪除紀錄就會寫明完整資料存在哪一台。"
           }
         }
       }

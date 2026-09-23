@@ -36,7 +36,9 @@ final class MemberRouteTests: XCTestCase {
          StarSiblingWriters.key(code: code),
          // PR7 驗收 UI 接線：成員狀態卡的兩個一次性提示（被略過、過期）。
          SkippedStarEventsNotice.key(code: code),
-         SeenExpiredStarEvents.key(code: code)]
+         SeenExpiredStarEvents.key(code: code),
+         // 實測前必修 F：「這個家庭已被刪除」頁。
+         FamilyDeletedNotice.key]
     }
 
     override func setUp() async throws {
@@ -935,6 +937,101 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertFalse(TwoWaySyncNoticesView.hasAny(service))
     }
 
+    /// 實測前必修 C（成員這一側）：扣星（舊世代，家長在建立者手機上略過了）之後，家長在這台按「拒絕」——
+    /// 1. 退回照樣記事件、送去成員記錄（結局由建立者決定）；
+    /// 2. 這台的星星**不把它算進去**（§4.3 顯示值和建立者同一套配對規則），不會出現可以拿去兌換的虛的星星；
+    /// 3. 建立者跟著把退回記成略過之後，這台從 outbox 移除它，提示「家長略過了 1 筆」（§4.4 I5）。
+    func testRefundAfterASkippedSpendIsNeverShownAndIsDroppedOnceTheCreatorFollows() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 10
+        kid.totalStarsEarned = 20
+        kid.starsUpdatedAt = Date(timeIntervalSince1970: 1_000)
+        try world.context.save()
+        let redemption = UUID()
+        let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption))
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world, decided: [spendId])
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(kid.currentStars, 10, "前置：和家庭資料一致")
+
+        // 家長在這台按「拒絕」：和 RewardManagementView 同一個順序（記事件 → 改星星 → 存檔 → commit）。
+        var refundId: UUID?
+        XCTAssertEqual(StarEventRecorder.shared.record(writing: kid, { session in
+            let event = StarEvent.general(src: StarEventSource.rewardRefund(redemptionId: redemption), child: kid.id,
+                                          dCur: 4, dTot: 0, ep: session.epoch, by: session.by)
+            refundId = event.id
+            return event
+        }), .recorded)
+        kid.currentStars += 4
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+        StarEventRecorder.shared.commit()
+        let refund = try XCTUnwrap(refundId)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(kid.currentStars, 10, "扣星被略過：退回不算進這台的星星")
+        XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty, "是自己寫的，不出 §4.8 卡片")
+        var records = await gateway.memberRecords
+        XCTAssertEqual(StarEvent.decodeList(records[memberName]?.starEventsJSON).events.map(\.id), [refund],
+                       "退回照樣送出，結局由建立者決定")
+
+        // 建立者跟著略過（衍生的決定寫進已決定清單）。
+        await seedFamilyForMemberRoute(gateway, world: world, decided: [spendId, refund])
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "有了結局就從 outbox 移除")
+        XCTAssertEqual(service.memberSkippedStarEvents, 1, "「家長略過了 1 筆星星變動」")
+        XCTAssertEqual(kid.currentStars, 10)
+        records = await gateway.memberRecords
+        XCTAssertTrue(StarEvent.decodeList(records[memberName]?.starEventsJSON).events.isEmpty, "不再送出（不重送）")
+    }
+
+    /// 實測前必修 D：移除已經套用的事件**不會遺失、不會重送**——重算的基準是 canonical，而 canonical 早就含了
+    /// 那一筆（§4.4 I2：V 與 A 同一次寫入）。移除之後本機星星＝canonical（一顆不少、不多加一次），
+    /// 成員記錄不再帶它（建立者不會再讀到），之後每一輪都穩定。
+    ///
+    /// 負向對照（驗收時手動跑）：拿掉 `performMemberSync` 開頭的 `pruneResolvedMemberOutbox` →
+    /// 這一支的 outbox 斷言翻紅（套用過的那一筆一直留著）。
+    func testPruningAnAppliedEventNeitherLosesNorResendsIt() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 5
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = Date(timeIntervalSince1970: 1_000)
+        try world.context.save()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        // 這台加 3 顆：事件送去成員記錄，本機 8。
+        let eventId = try ownStarChange(kid, dCur: 3, dTot: 3, world: world)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(kid.currentStars, 8)
+        var records = await gateway.memberRecords
+        XCTAssertEqual(StarEvent.decodeList(records[memberName]?.starEventsJSON).events.map(\.id), [eventId])
+
+        // 建立者套用了：canonical 8／13、A 有它（同一次寫入）。
+        await seedCreatorRound(gateway, canonical: try snapshotFields(of: world), applied: [eventId])
+        for _ in 0 ..< 2 {
+            _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+            XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "看到 A 就從 outbox 移除")
+            XCTAssertEqual(kid.currentStars, 8, "canonical 已含這一筆：不少一顆")
+            XCTAssertEqual(kid.totalStarsEarned, 13, "也不多加一次")
+            records = await gateway.memberRecords
+            XCTAssertTrue(StarEvent.decodeList(records[memberName]?.starEventsJSON).events.isEmpty,
+                          "成員記錄不再帶它：不重送")
+        }
+        XCTAssertEqual(service.memberSkippedStarEvents, 0, "套用過的不算「被略過」")
+        XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
+    }
+
     /// §4.4 I3／I5：已經套用過的事件放到 90 天，也不會變成「沒能傳回」（先移除、再過期）；
     /// 真的沒有結局的過期事件提示一次，按［知道了］之後不再出現。
     func testOnlyUnresolvedStaleEventsBecomeTheExpiredNotice() async throws {
@@ -1125,6 +1222,132 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertNil(MemberRecordLabel.stored(code: code), "空白＝清掉")
     }
 
+    // MARK: - 5g. 實測前必修 F：家庭被刪之後，成員記錄一定清得掉（§3.6、F14）
+
+    /// **重現 F 的那一條路**：冷啟動先查到家庭已被建立者刪除 → 存下「已被刪除」頁 → 之後每一輪同步都被
+    /// `FamilySyncGate` 擋在門外。清理以前只在 `performSync` 閘門之後，這條路永遠走不到——這台的成員記錄
+    /// （可能帶著 200–300 KB 明文家庭資料）就一直留在公開庫。
+    ///
+    /// 修好之後：判定「已刪除」的那一刻（`remoteDeletionCheck`）就開始清，不必等同步；「已被刪除」頁照舊存下、
+    /// 照舊擋同步（頁面的既有行為一格都不變）。
+    ///
+    /// 負向對照（驗收時手動跑）：拿掉 `remoteDeletionCheck` 裡的 `startMemberRecordCleanupAfterFamilyDeletion` →
+    /// 這一支必翻紅（記錄留著）。
+    func testMemberRecordIsCleanedUpEvenWhenTheDeletedPageBlocksEverySync() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        try await seedFamilyDeletedByTheCreator(gateway, service: service)
+
+        // 冷啟動（KidHabitTrackerApp）：先查刪除 → handleRemoteDeletion 存下「已被刪除」頁、不同步。
+        let check = await service.remoteDeletionCheck(code: code)
+        XCTAssertEqual(check.status, .deletedByCreator)
+        XCTAssertEqual(RemoteDeletionReaction.decide(status: check.status,
+                                                     currentUserIsPinnedCreator: check.currentUserIsPinnedCreator),
+                       .showDeletedPage, "頁面的既有行為：顯示「已被刪除」頁")
+        guard case .show(let source) = FamilyDeletedPageUpdate.after(check) else {
+            return XCTFail("應該存下「已被刪除」頁")
+        }
+        XCTAssertEqual(source, .creator)
+        FamilyDeletedNotice(code: code, source: source).save()
+
+        // 之後的每一輪同步（回前景、手動）都被頁面擋掉。
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertFalse(uploaded)
+        XCTAssertTrue(FamilyDeletedNotice.isBlocking(code: code), "頁面照舊擋著")
+
+        try await waitUntilMemberRecordIsGone(gateway)
+        let records = await gateway.memberRecords
+        XCTAssertNil(records[memberName], "F14：家庭被刪之後，這台自己的成員記錄一定要清掉")
+        let deleted = await gateway.deletedNames
+        XCTAssertEqual(deleted, [memberName], "只刪自己的那一筆")
+        XCTAssertTrue(PendingMemberRecordCleanup.entries().isEmpty, "刪成功就不留在重試佇列")
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 0, "不碰 family-<code>（不讓家庭復活）")
+        XCTAssertTrue(FamilyDeletedNotice.isBlocking(code: code), "清理不拿掉頁面、不清本機（WP1）")
+        XCTAssertFalse(world.family.isDeleted)
+    }
+
+    /// 回前景那一條（`checkForRemoteDeletion`）也一樣：頁面已經在了，每次查到「已刪除」就再試一次清理。
+    /// 第一次刪不掉（離線）時內容先清空（F14）、名字進重試佇列；下一次回前景補刪、佇列清掉。
+    func testDeletionCheckRetriesTheCleanupWhileThePageIsUp() async throws {
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        try await seedFamilyDeletedByTheCreator(gateway, service: service)
+        FamilyDeletedNotice(code: code, source: .creator).save()
+        await gateway.setErrorOnce("deleteRecord", FamilyCloudError(code: .networkUnavailable, message: "offline"))
+
+        _ = await service.remoteDeletionCheck(code: code)
+        for _ in 0 ..< 200 {
+            if await gateway.callCount("deleteRecord") > 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        var records = await gateway.memberRecords
+        let left = try XCTUnwrap(records[memberName], "前置：這一次刪不掉")
+        XCTAssertEqual(left.state, MemberRecordState.left, "刪不掉也先把內容清空（F14）")
+        XCTAssertNil(left.dataJSON)
+        XCTAssertEqual(PendingMemberRecordCleanup.entries().map(\.recordName), [memberName], "名字進重試佇列")
+
+        _ = await service.remoteDeletionCheck(code: code)
+        try await waitUntilMemberRecordIsGone(gateway)
+        records = await gateway.memberRecords
+        XCTAssertNil(records[memberName], "下一次查到已刪除就補上")
+        XCTAssertTrue(PendingMemberRecordCleanup.entries().isEmpty)
+    }
+
+    /// 回前景那一輪由同步閘門先查到「已刪除」（頁面還沒存）：`syncAndWait` 回來的時候記錄已經清掉——
+    /// 同步那一條等清理做完才回 false（1.17 第 5 個 PR 的語意），不會回來了還在清。
+    func testSyncThatDiscoversTheDeletionWaitsForTheCleanup() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        try await seedFamilyDeletedByTheCreator(gateway, service: service)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(uploaded)
+        let records = await gateway.memberRecords
+        XCTAssertNil(records[memberName], "syncAndWait 回來時已經清掉")
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 0, "已刪除的家庭不上傳（不讓它復活）")
+    }
+
+    /// 開關從沒開過的家庭（沒有 `MemberSyncState`）：刪除檢查和 1.16 逐字相同，一個網路呼叫都不多打。
+    func testDeletionCheckOnANeverOpenedFamilyMakesNoExtraCalls() async throws {
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        try await seedFamilyDeletedByTheCreator(gateway, service: service, memberState: false)
+
+        let check = await service.remoteDeletionCheck(code: code)
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(check.status, .deletedByCreator)
+        let calls = await gateway.calls
+        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "currentUserRecordName"],
+                       "標記、資料記錄、這台的帳號——和 1.16 相同")
+        let records = await gateway.memberRecords
+        XCTAssertNotNil(records[memberName], "不是 1.17 成員：不碰任何成員記錄")
+    }
+
+    /// 刪除檢查的結果沒有被清理改變（「已被刪除」頁的既有行為）：家庭還在時什麼都不清。
+    func testDeletionCheckDoesNothingWhenTheFamilyIsStillThere() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        try await seedFamilyDeletedByTheCreator(gateway, service: service)
+        await seedFamilyForMemberRoute(gateway, world: world)   // 資料記錄還在 → 刪除進行中，忽略
+
+        let check = await service.remoteDeletionCheck(code: code)
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(check.status, .creatorDeletionPending)
+        let records = await gateway.memberRecords
+        XCTAssertNotNil(records[memberName])
+        let deleted = await gateway.deletedNames
+        XCTAssertTrue(deleted.isEmpty)
+    }
+
     // MARK: - 6. 結構保證（原始碼比對）
 
     /// 擋得住「以後有人在成員分支裡加一條 happy path 回 true」或「順手寫一次 family-<code>」。
@@ -1256,6 +1479,41 @@ final class MemberRouteTests: XCTestCase {
         MemberActivation(activatedAt: Date(timeIntervalSince1970: 1),
                          generation: generation,
                          reviewedByDevice: [service.memberDeviceTag])
+    }
+
+    /// 實測前必修 F 的世界：建立者寫了刪除標記、資料記錄已經不在（＝ deletedByCreator），這台是啟用過的
+    /// 1.17 成員（`memberState: false`＝開關從沒開過的 1.16 行為裝置），公開庫上還有這台自己的成員記錄。
+    private func seedFamilyDeletedByTheCreator(_ gateway: FakeFamilyCloudGateway,
+                                               service: CloudKitSyncService,
+                                               memberState: Bool = true) async throws {
+        await gateway.seedFamilyRecord(
+            name: tombstoneName,
+            fields: ["dataJSON": .data(FamilyDeletionMarker(issuer: .creator, deviceId: "_creator_device").encoded())],
+            creator: creator)
+        var record = MemberRecordDTO(recordName: memberName)
+        record.creatorUserRecordName = me
+        record.memberId = me
+        record.familyCode = code
+        record.state = MemberRecordState.active
+        record.epoch = epoch
+        record.activation = reviewedActivation(service).encoded()
+        // 公開庫上那筆記錄帶著明文家庭資料——F14 要清掉的就是它。
+        record.dataJSON = Data(#"{"familyName":"測試家庭"}"#.utf8)
+        record.contentHash = "hash-1"
+        record.modificationDate = Date()
+        await gateway.setMemberRecord(record)
+        if memberState {
+            MemberSyncState(epoch: epoch, generation: 1, by: me,
+                            role: FamilySyncRoute.member.diagnosticName, activated: true).save(code: code)
+        }
+    }
+
+    /// 清理在背景跑（不擋「已被刪除」頁出現的時機）：等到記錄不見，最多 2 秒。
+    private func waitUntilMemberRecordIsGone(_ gateway: FakeFamilyCloudGateway) async throws {
+        for _ in 0 ..< 200 {
+            if await gateway.memberRecords[memberName] == nil { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     /// 記錄器與服務共用的暫存 outbox（正式路徑兩邊都是 `.default()`）。tearDown 會把記錄器
