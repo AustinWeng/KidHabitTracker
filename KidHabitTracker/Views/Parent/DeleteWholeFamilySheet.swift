@@ -14,7 +14,14 @@ struct DeleteWholeFamilySheet: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.dismiss) private var dismiss
+    /// 1.17 第 5 批：B／C 的警告框與家庭代碼框改 §1 danger 色組與輸入框樣式，
+    /// 拿掉墨框（§3、§5.2）；經典簡約兩條路（1.8 原生、1.16 手繪 A）不動。
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @State private var typedCode = ""
+
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
 
     private var codeMatches: Bool {
         FamilyDeletionPolicy.confirmationCodeMatches(typed: typedCode, familyCode: familyCode)
@@ -28,8 +35,9 @@ struct DeleteWholeFamilySheet: View {
                         Spacer()
                         DoodleIconBadge(
                             systemName: "trash.fill",
-                            tint: theme.ink,
-                            fill: theme.red.opacity(0.65),
+                            // B／C：§1 danger 按鈕色組（淡粉底＋深紅圖示）。
+                            tint: isStyled ? tokens.dangerText : theme.ink,
+                            fill: isStyled ? tokens.dangerFill : theme.red.opacity(0.65),
                             size: 70
                         )
                         Spacer()
@@ -79,8 +87,7 @@ struct DeleteWholeFamilySheet: View {
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(theme.red.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(theme.ink, lineWidth: 2))
+                        .modifier(DeleteWarningBoxStyle(isStyled: isStyled))
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
@@ -94,8 +101,7 @@ struct DeleteWholeFamilySheet: View {
                             .textSelection(.enabled)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(theme.cream, in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.ink.opacity(0.4), lineWidth: 1))
+                            .modifier(FamilyCodeBoxStyle(isStyled: isStyled))
                             .accessibilityLabel(Text(familyCode.map(String.init).joined(separator: " ")))
                         TextField("家庭代碼", text: $typedCode)
                             .font(.system(.body, design: .monospaced))
@@ -104,6 +110,9 @@ struct DeleteWholeFamilySheet: View {
                             .doodleFieldBox(fill: theme.paper)
                             .accessibilityIdentifier("deleteWholeFamilyCodeField")
                     }
+                    // B 的輸入框是天空藍底，直接放在天空藍頁面上會看不見：B／C 把這一段
+                    // 收進白卡（同 DoodleFormCard）。經典簡約兩條路不包。
+                    .modifier(DeleteCodeSectionStyle(isStyled: isStyled))
 
                     Button(role: .destructive) {
                         onConfirm()
@@ -126,6 +135,69 @@ struct DeleteWholeFamilySheet: View {
                     DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                 }
             }
+        }
+    }
+}
+
+/// 「只給建立家庭的裝置使用」強烈提醒框。B／C：§1 danger 色組的卡（B `#FFE0EC`＋白邊＋柔影、
+/// C `#FFEDF1`＋1.5pt `#FFD0DA`），字仍是墨色；經典簡約兩條路是 1.16 的紅底＋墨框。
+private struct DeleteWarningBoxStyle: ViewModifier {
+    let isStyled: Bool
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    func body(content: Content) -> some View {
+        if isStyled {
+            content.doodleCardStyle(
+                background: tokens.dangerFill,
+                cornerRadius: tokens.tileRadius,
+                border: visualStyle == .candy ? nil : tokens.dangerBorder
+            )
+        } else {
+            content
+                .background(theme.red.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(theme.ink, lineWidth: 2))
+        }
+    }
+}
+
+/// B／C：家庭代碼那一段放進白卡（B 白卡＋白邊＋藍柔影、C 白卡＋1.5pt 邊）。
+private struct DeleteCodeSectionStyle: ViewModifier {
+    let isStyled: Bool
+
+    func body(content: Content) -> some View {
+        if isStyled {
+            content
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .doodleCardStyle()
+        } else {
+            content
+        }
+    }
+}
+
+/// 家庭代碼的顯示框：B／C 用輸入框同一組底色（B 天空藍無框、C 暖灰＋1.5pt 邊，§3 doodleFieldBox），
+/// 讓「照著打」的對應一眼看得出來；經典簡約兩條路是 1.16 的奶油底＋淡墨框。
+private struct FamilyCodeBoxStyle: ViewModifier {
+    let isStyled: Bool
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    func body(content: Content) -> some View {
+        if isStyled {
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            content
+                .background(shape.fill(visualStyle == .candy ? tokens.bg : tokens.warmGray))
+                .overlay(shape.strokeBorder(visualStyle == .candy ? Color.clear : tokens.cardBorder, lineWidth: 1.5))
+        } else {
+            content
+                .background(theme.cream, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.ink.opacity(0.4), lineWidth: 1))
         }
     }
 }

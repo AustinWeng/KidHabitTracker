@@ -64,11 +64,14 @@ private struct DoodleListRowModifier: ViewModifier {
     var horizontal: CGFloat
 
     @Environment(\.parentUIStyle) private var style
+    /// 1.17：B／C 的卡片改柔影（畫在底圖上、不佔版面），硬陰影的右／下補位
+    /// padding 只會變成多出來的空白，所以只在 1.16 手繪 A 保留（§3 doodleListRow）。
+    @Environment(\.visualStyle) private var visualStyle
 
     func body(content: Content) -> some View {
         if style == .classic {
             content
-        } else {
+        } else if visualStyle == .classic {
             content
                 .padding(.trailing, DoodleTokens.shadowOffset.width)
                 .padding(.bottom, DoodleTokens.shadowOffset.height)
@@ -78,6 +81,19 @@ private struct DoodleListRowModifier: ViewModifier {
                     top: vertical, leading: horizontal,
                     bottom: vertical, trailing: horizontal
                 ))
+        } else {
+            // B／C：拿掉硬陰影的不對稱補位（右 3、下 5）。List 的每一列會把超出列高的
+            // 柔影切成一條直線（實測），所以下方間距改放在列「裡面」讓影子有地方畫
+            // （列距 2v＋2，預設 10pt＝設計稿任務列的間距），並請卡片改用貼身的小柔影。
+            content
+                .padding(.bottom, vertical + 2)
+                .environment(\.doodleCardCompactShadow, true)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(
+                    top: vertical, leading: horizontal,
+                    bottom: 0, trailing: horizontal
+                ))
         }
     }
 }
@@ -85,20 +101,31 @@ private struct DoodleListRowModifier: ViewModifier {
 /// Hand-written section header for doodle Lists — replaces the system
 /// uppercase gray caption. Classic: a bare Text so the List renders its
 /// stock section-header treatment.
+///
+/// 1.17（§3「DoodleSectionHeader」）：B 17／900 墨色、C 16／900 墨色；
+/// 呼叫端傳的手寫字級只影響 1.16 手繪 A。
 struct DoodleSectionHeader: View {
     let text: String
-    var font: Font = .doodleHandwrite(17)
+    /// nil＝1.16 的 `.doodleHandwrite(17)`。只有手繪 A 會用到，B／C 固定 §3 字級。
+    var font: ParentFontSpec? = nil
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if style == .classic {
             Text(text)
+        } else if visualStyle == .classic {
+            Text(text)
+                .font(font?.doodleFont ?? .doodleHandwrite(17))
+                .foregroundStyle(theme.ink)
+                .textCase(nil)
         } else {
             Text(text)
-                .font(font)
-                .foregroundStyle(theme.ink)
+                .font(.styleTitle(visualStyle == .candy ? 17 : 16))
+                .foregroundStyle(tokens.ink)
                 .textCase(nil)
         }
     }
@@ -120,6 +147,8 @@ struct DoodleToolbarTextButton: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if style == .classic {
@@ -128,6 +157,8 @@ struct DoodleToolbarTextButton: View {
                     .fontWeight(fill == nil ? .regular : .semibold)
             }
             .tint(theme.primary)
+        } else if visualStyle != .classic {
+            styledButton
         } else {
             Button(action: action) {
                 Text(text)
@@ -154,6 +185,65 @@ struct DoodleToolbarTextButton: View {
             .buttonStyle(.plain)
         }
     }
+
+    // MARK: 1.17 B／C
+
+    private enum Variant { case plain, emphasis, danger }
+
+    /// nil＝一般（取消）；`theme.red`＝破壞性（確定退回）；其他顏色＝強調（儲存／建立）。
+    private var variant: Variant {
+        guard let fill else { return .plain }
+        return fill == theme.red ? .danger : .emphasis
+    }
+
+    /// §3「DoodleToolbarTextButton」：
+    /// - B：一般＝白膠囊＋柔影、墨字；強調＝`#1F2A44` 膠囊＋白字
+    /// - C：一般＝無底文字鈕（主題 `text` 色）；強調＝`#2B2438` 膠囊＋白字
+    /// - 破壞性兩種風格都用 §1 的 danger 色組（B 無邊、C 1.5pt 淡邊）
+    /// 停用時換成實色的淡底＋次要字，不用半透明（§5.2）。
+    private var styledButton: some View {
+        let candy = visualStyle == .candy
+        let face: (fill: Color, text: Color, border: Color, shadow: Color) = {
+            switch (variant, isEnabled) {
+            case (.plain, true):
+                return (candy ? tokens.surface : .clear, candy ? tokens.ink : tokens.text, .clear,
+                        candy ? tokens.cardShadowColor : .clear)
+            case (.plain, false):
+                return (candy ? tokens.surface : .clear, tokens.inkSoft, .clear, .clear)
+            case (.emphasis, true):
+                return (tokens.inkButtonFill, tokens.inkButtonText, .clear,
+                        tokens.inkButtonFill.opacity(0.22))
+            case (.danger, true):
+                return (tokens.dangerFill, tokens.dangerText, candy ? .clear : tokens.dangerBorder, .clear)
+            case (.emphasis, false), (.danger, false):
+                return (candy ? tokens.divider : tokens.warmGray, tokens.inkSoft,
+                        candy ? .clear : tokens.cardBorder, .clear)
+            }
+        }()
+        let hasCapsule = candy || variant != .plain
+
+        return Button(action: action) {
+            Text(text)
+                .font(.styleTitle(15))
+                // 1.12.2：iOS 26 工具列的緊湊槽位會把「取消」壓成「取」——
+                // 單行＋不可壓縮寬度。
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(face.text)
+                .padding(.horizontal, hasCapsule ? 14 : 6)
+                .padding(.vertical, 7)
+                .background(
+                    Capsule()
+                        .fill(face.fill)
+                        .shadow(color: face.shadow, radius: 5, x: 0, y: 3)
+                )
+                .overlay(Capsule().strokeBorder(face.border, lineWidth: 1.5))
+                .contentShape(Capsule())
+        }
+        // 縮放、不改透明度：`.plain` 在停用時會被系統整顆淡化約 50%（iOS 26.5 實測），
+        // 上面的實色停用樣式就變回半透明了（§5.2）。
+        .buttonStyle(StylePressScaleButtonStyle())
+    }
 }
 
 // MARK: - Action label (for .borderless buttons inside List rows)
@@ -171,6 +261,8 @@ struct DoodleActionLabel: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if style == .classic {
@@ -186,6 +278,8 @@ struct DoodleActionLabel: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(fill)
                 )
+        } else if visualStyle != .classic {
+            styledBody
         } else {
             Text(text)
                 .font(.doodleHandwrite(16))
@@ -207,6 +301,41 @@ struct DoodleActionLabel: View {
                 )
         }
     }
+
+    // MARK: 1.17 B／C
+
+    /// 呼叫端傳的是舊色票的語意色（`theme.green`＝通過、`theme.red`＝退回、
+    /// `theme.orange`＝部分），這裡換成 §3 的按鈕色組；呼叫端一行不用改。
+    /// 比對的是同一個環境 `doodleTheme`，所以約定 sheet 換成小孩色票時也對得上。
+    private var face: (fill: Color, text: Color, border: Color) {
+        if fill == theme.green || fill == theme.lime { return tokens.positiveFace }
+        if fill == theme.red { return tokens.negativeFace }
+        if fill == theme.orange { return tokens.cautionFace }
+        return (fill, tokens.ink, visualStyle == .candy ? .white : tokens.cardBorder)
+    }
+
+    /// §3「DoodleActionLabel」：B＝色塊＋3pt 白邊＋同色系柔影（設計稿 B-parent
+    /// 的保留／刪除鈕）；C＝淡色底＋同色淡邊、無影（C-parent）。高度至少 44
+    /// （§5.2 可點範圍），不再有墨框與硬陰影。
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        let face = face
+        let shape = RoundedRectangle(cornerRadius: tokens.tileRadius, style: .continuous)
+        let shadow: Color = candy ? (face.fill.candyShadowTint() ?? tokens.shadowTint).opacity(0.24) : .clear
+
+        return Text(text)
+            .font(.styleTitle(candy ? 16 : 15))
+            .foregroundStyle(face.text)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(
+                shape
+                    .fill(face.fill)
+                    .shadow(color: shadow, radius: 6, x: 0, y: 5)
+            )
+            .overlay(shape.strokeBorder(face.border, lineWidth: candy ? 3 : 1.5))
+    }
 }
 
 // MARK: - Icon badge
@@ -216,15 +345,16 @@ struct DoodleActionLabel: View {
 /// stroke.
 struct DoodleIconBadge: View {
     let systemName: String
-    /// Icon color; nil = theme.primary.
+    /// Icon color; nil = theme.primary（1.17 B／C：nil＝B 墨色、C 主題 `text` 色）。
     var tint: Color? = nil
-    /// Circle fill; nil = white.
+    /// Circle fill; nil = white（1.17 B／C：nil＝B 白、C 主題 `tint` 淡底）。
     var fill: Color? = nil
     var size: CGFloat = 34
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
     @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     /// A stored icon name can outrun the OS symbol catalog (e.g. the seeded
     /// "ferriswheel" reward is missing from some simulator runtimes) — an
@@ -244,20 +374,33 @@ struct DoodleIconBadge: View {
                 .foregroundStyle(tint ?? theme.primary)
                 .frame(width: size, height: size)
                 .background(Circle().fill(fill ?? ParentClassicColors.fieldFill))
-        } else {
+        } else if visualStyle == .classic {
+            // 1.16 手繪 A 原樣（2pt 墨框）。
             Image(systemName: resolvedName)
                 .font(.system(size: size * 0.42, weight: .bold))
                 .foregroundStyle(tint ?? theme.primary)
                 .frame(width: size, height: size)
                 .background(Circle().fill(fill ?? Color.white))
-                // 1.17 §3：B／C 的圖示圓**無框**（白圓／類別淡色圓）；只有
-                // 1.16 手繪 A 才畫 2pt 墨框。
-                .overlay {
-                    if visualStyle == .classic {
-                        Circle().stroke(theme.ink, lineWidth: 2)
-                    }
-                }
+                .overlay(Circle().stroke(theme.ink, lineWidth: 2))
+        } else {
+            styledBody
         }
+    }
+
+    /// 1.17 §3「DoodleIconBadge」：B＝白圓（或類別淡色）、無框、墨色圖示；
+    /// C＝主題／類別 `tint` 圓、無框、`text` 色圖示。圖示色在底色上不到 3:1 時
+    /// 退回墨色／`text`（`StyleTokens.legibleIcon`）——舊呼叫端有把 `theme.primary`
+    /// 當圖示色的（例如獎勵管理的列），1.17 起那是淡色填色。
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        let background = fill ?? (candy ? tokens.surface : tokens.tint)
+        let icon = tokens.legibleIcon(tint ?? (candy ? tokens.ink : tokens.text), on: background)
+
+        return Image(systemName: resolvedName)
+            .font(.system(size: size * 0.42, weight: .bold))
+            .foregroundStyle(icon)
+            .frame(width: size, height: size)
+            .background(Circle().fill(background))
     }
 }
 
@@ -269,10 +412,17 @@ struct DoodleIconBadge: View {
 struct DoodleDashedLine: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if style == .classic {
             Divider()
+        } else if visualStyle != .classic {
+            // 1.17 §3「DoodleDashedLine」：1pt 實線（B #D6E6F5、C #ECE6DC）。
+            Rectangle()
+                .fill(tokens.divider)
+                .frame(height: 1)
         } else {
             LinePath()
                 .stroke(
@@ -306,6 +456,8 @@ struct DoodleFormCard<Content: View>: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if style == .classic {
@@ -323,6 +475,20 @@ struct DoodleFormCard<Content: View>: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(ParentClassicColors.surface)
             )
+        } else if visualStyle != .classic {
+            // 1.17 §3「DoodleFormCard」：B 白卡＋4pt 白邊＋藍柔影、C 白卡＋1.5pt 邊
+            // （卡片本身交給 doodleCardStyle 的 B／C 分支）；小標改 §2.5 次要說明字。
+            VStack(alignment: .leading, spacing: 12) {
+                if let title {
+                    Text(title)
+                        .font(.styleCaption(visualStyle == .candy ? 14 : 13))
+                        .foregroundStyle(tokens.inkSoft)
+                }
+                content()
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .doodleCardStyle(background: background ?? theme.cream)
         } else {
             VStack(alignment: .leading, spacing: 12) {
                 if let title {
@@ -345,17 +511,27 @@ extension View {
     /// Ink-bordered input box — the shared TextField look inside doodle form
     /// cards (mirrors GrowthRecordFormSheet's measurement fields).
     /// Classic: a borderless system field fill.
-    func doodleFieldBox(fill: Color? = nil, cornerRadius: CGFloat = 12) -> some View {
-        modifier(DoodleFieldBoxModifier(fill: fill, cornerRadius: cornerRadius))
+    ///
+    /// 1.17：`fill` 只影響 1.16 手繪 A（呼叫端傳的 `theme.paper`／`theme.cream`
+    /// 是配手繪 A 的奶油卡；B／C 兩者都是白色）。B／C 的輸入框固定 §3 的底色。
+    ///
+    /// `onPage`（1.17 第 5 批）：輸入框直接放在頁面背景上、沒有外層白卡時傳 true——
+    /// B 的天空藍輸入框放在天空藍頁面上會整個看不見，改成白底＋小柔影；C 不受影響
+    /// （暖灰＋細邊放在白頁面上本來就清楚）。經典簡約兩條路忽略。
+    func doodleFieldBox(fill: Color? = nil, cornerRadius: CGFloat = 12, onPage: Bool = false) -> some View {
+        modifier(DoodleFieldBoxModifier(fill: fill, cornerRadius: cornerRadius, onPage: onPage))
     }
 }
 
 private struct DoodleFieldBoxModifier: ViewModifier {
     var fill: Color?
     var cornerRadius: CGFloat
+    var onPage: Bool = false
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     func body(content: Content) -> some View {
         if style == .classic {
@@ -366,6 +542,21 @@ private struct DoodleFieldBoxModifier: ViewModifier {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(ParentClassicColors.fieldFill)
                 )
+        } else if visualStyle != .classic {
+            // §3「doodleFieldBox」：B＝天空藍 #EAF6FF 底、無框；
+            // C＝暖灰 #F6F3EE 底＋1.5pt #ECE6DC。
+            let candy = visualStyle == .candy
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            let candyOnPage = candy && onPage
+            content
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    shape
+                        .fill(candyOnPage ? tokens.surface : (candy ? tokens.bg : tokens.warmGray))
+                        .shadow(color: candyOnPage ? tokens.cardShadowColor : .clear, radius: 5, x: 0, y: 3)
+                )
+                .overlay(shape.strokeBorder(candy ? Color.clear : tokens.cardBorder, lineWidth: 1.5))
         } else {
             content
                 .padding(.horizontal, 12)
@@ -392,11 +583,18 @@ struct DoodleMenuPickerRow<PickerContent: View>: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         HStack {
             if style == .classic {
                 Text(label)
+            } else if visualStyle != .classic {
+                // 1.17：§2.5 內文字（B 15、C 14／700），不再用 Gaegu。
+                Text(label)
+                    .font(.styleBody(visualStyle == .candy ? 15 : 14))
+                    .foregroundStyle(tokens.ink)
             } else {
                 Text(label)
                     .font(.doodleHandwrite(16))
@@ -421,10 +619,18 @@ struct DoodleSectionFooter: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if style == .classic {
             Text(text)
+        } else if visualStyle != .classic {
+            // 1.17 §3「DoodleSectionFooter」：B 13／700、C 12.5／700，`inkSoft`。
+            Text(text)
+                .font(.styleCaption(visualStyle == .candy ? 13 : 12.5))
+                .foregroundStyle(tokens.inkSoft)
+                .textCase(nil)
         } else {
             Text(text)
                 .font(.doodleBody(13))
@@ -456,13 +662,26 @@ struct DoodleSettingsRow<Trailing: View>: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+    /// 1.17 B／C：列所在的開關／按鈕停用時（例如 iCloud 關閉時的旅行共享開關），
+    /// 圖示章換實色淡底（B 分隔線藍、C 暖灰）＋次要色圖示、標題換次要色——取代
+    /// 1.16 呼叫端整張卡 55% 半透明的做法（§5.2）。經典簡約兩條路不讀這個值。
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// 只有 B／C 才畫停用樣式；經典簡約兩條路的參數逐值不變。
+    private var styledDisabled: Bool {
+        !isEnabled && style != .classic && visualStyle != .classic
+    }
 
     var body: some View {
         HStack(spacing: 12) {
             DoodleIconBadge(
                 systemName: icon,
-                tint: style == .classic && isDestructive ? Color.appDanger : (iconTint ?? theme.ink),
-                fill: iconFill,
+                tint: styledDisabled
+                    ? tokens.inkSoft
+                    : (style == .classic && isDestructive ? Color.appDanger : (iconTint ?? theme.ink)),
+                fill: styledDisabled ? (visualStyle == .candy ? tokens.divider : tokens.warmGray) : iconFill,
                 size: 34
             )
             VStack(alignment: .leading, spacing: 2) {
@@ -474,6 +693,20 @@ struct DoodleSettingsRow<Trailing: View>: View {
                         Text(subtitle)
                             .font(.footnote)
                             .foregroundStyle(Color.secondary)
+                    }
+                } else if visualStyle != .classic {
+                    // 1.17 §3：B／C 列標題 SF Rounded heavy、副標次要說明字；
+                    // 破壞性列的底色仍由呼叫端的卡片決定（和手繪 A 相同）。那張卡是
+                    // `appDangerFill`（B #FFB3C7、C #FFC2CE），inkSoft 放上去只有
+                    // 4.38／3.82:1，所以破壞性列的副標改墨色（§1 一般文字 4.5）。
+                    let candy = visualStyle == .candy
+                    Text(title)
+                        .font(.styleTitle(candy ? 16 : 15))
+                        .foregroundStyle(isEnabled ? tokens.ink : tokens.inkSoft)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.styleCaption(candy ? 13 : 12.5))
+                            .foregroundStyle(isDestructive ? tokens.ink : tokens.inkSoft)
                     }
                 } else {
                     Text(title)
@@ -505,6 +738,8 @@ struct DoodleIconPickerCell: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     private var iconFont: Font {
         size >= 44 ? .title3.weight(.bold) : .body.weight(.bold)
@@ -522,6 +757,8 @@ struct DoodleIconPickerCell: View {
                 .overlay(
                     Circle().stroke(theme.primary, lineWidth: isSelected ? 2 : 0)
                 )
+        } else if visualStyle != .classic {
+            styledBody
         } else {
             Image(systemName: systemName)
                 .font(iconFont)
@@ -533,6 +770,60 @@ struct DoodleIconPickerCell: View {
                 .overlay(
                     Circle().stroke(theme.ink, lineWidth: isSelected ? 2 : 0)
                 )
+        }
+    }
+
+    /// 1.17 §3：B＝白圓＋柔影，選中＝`candy` 底＋4pt 墨色框（36pt 小格 3pt）；C＝白圓＋1.5pt 邊，
+    /// 選中＝`tint` 底＋2.5pt `button` 框。未選中的圖示是實色 `inkSoft`
+    /// （手繪 A 是 60% 半透明，§5.2 不再用半透明灰化）。
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        let fill: Color = isSelected ? (candy ? tokens.candy : tokens.tint) : tokens.surface
+        let border: Color = isSelected ? (candy ? tokens.ink : tokens.button) : (candy ? .clear : tokens.cardBorder)
+        // B 的 4pt 墨框是給 44pt 以上的格子；36pt 的小格用 3pt（和主題顏色圓點的
+        // 3pt 外環同粗），不然圖示會被框擠得太小。
+        let borderWidth: CGFloat = isSelected ? (candy ? (size >= 44 ? 4 : 3) : 2.5) : 1.5
+        let icon: Color = isSelected ? (candy ? tokens.ink : tokens.text) : tokens.inkSoft
+
+        return Image(systemName: systemName)
+            .font(iconFont)
+            .foregroundStyle(icon)
+            .frame(width: size, height: size)
+            .background(
+                Circle()
+                    .fill(fill)
+                    .shadow(color: candy && !isSelected ? tokens.cardShadowColor : .clear, radius: 4, x: 0, y: 3)
+            )
+            .overlay(Circle().strokeBorder(border, lineWidth: borderWidth))
+            // §5.2 可點元件 ≥ 44×44：36pt 小格視覺不變，命中區往外撐到 44（每邊 4pt）。
+            // 格子要夠寬才不會和隔壁重疊——見 `DoodleIconPickerGrid` 的 B／C 6 欄。
+            .styleHitArea(max(0, (44 - size) / 2))
+    }
+}
+
+/// 任務範本／獎勵表單的「圖示」格（`DoodleIconPickerCell` 36pt 小格）。
+/// - 經典簡約兩條路：照 1.16 的 7 欄。
+/// - B／C：6 欄。小格的命中區撐到 44pt 以後，欄距（格寬＋間距）也要 ≥ 44 才不會和
+///   隔壁重疊；7 欄在 375–402pt 寬的 iPhone 只有約 40–43.7pt（iPhone 17 Pro 實測 43.7），
+///   6 欄是 46.5–51pt。列距 12 → 每列 48pt，上下也不重疊（§5.2）。
+struct DoodleIconPickerGrid: View {
+    let icons: [String]
+    @Binding var selection: String
+
+    @Environment(\.parentUIStyle) private var style
+    @Environment(\.visualStyle) private var visualStyle
+
+    var body: some View {
+        let styled = style != .classic && visualStyle != .classic
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: styled ? 6 : 7), spacing: 12) {
+            ForEach(icons, id: \.self) { icon in
+                Button {
+                    selection = icon
+                } label: {
+                    DoodleIconPickerCell(systemName: icon, isSelected: selection == icon)
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 }
@@ -550,6 +841,8 @@ struct DoodlePINPadKey: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if style == .classic {
@@ -566,6 +859,8 @@ struct DoodlePINPadKey: View {
                     )
             }
             .buttonStyle(.plain)
+        } else if visualStyle != .classic {
+            styledButton
         } else {
             Button(action: action) {
                 Text(label)
@@ -582,5 +877,42 @@ struct DoodlePINPadKey: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    /// 1.17 §3：B＝72pt 白圓＋藍柔影（頂列圓鈕同一組影子）；C＝白圓＋1.5pt 邊＋
+    /// 中性柔影。數字用 Fredoka。停用時換成實色淡底＋次要字、拿掉影子，不用半透明。
+    private var styledButton: some View {
+        let candy = visualStyle == .candy
+        // 停用的淡底：B 用分隔線藍（頁面底色是天空藍，用 bg 會整顆消失）、C 用暖灰。
+        let fill: Color = isEnabled ? tokens.surface : (candy ? tokens.divider : tokens.warmGray)
+        let shadow: Color = !isEnabled ? .clear : (candy
+            ? Color(red: 40 / 255, green: 120 / 255, blue: 200 / 255).opacity(0.16)
+            : tokens.cardShadowColor)
+
+        return Button(action: action) {
+            Text(label)
+                .font(.styleNumber(28))
+                .foregroundStyle(isEnabled ? tokens.ink : tokens.inkSoft)
+                .frame(width: 72, height: 72)
+                .background(
+                    Circle()
+                        .fill(fill)
+                        .shadow(color: shadow, radius: candy ? 7 : 5, x: 0, y: candy ? 6 : 4)
+                )
+                .overlay(Circle().strokeBorder(candy ? Color.clear : tokens.cardBorder, lineWidth: 1.5))
+                .contentShape(Circle())
+        }
+        .buttonStyle(StylePressScaleButtonStyle())
+    }
+}
+
+/// B／C 的按壓回饋：縮放（和 DoodleButtonStyle 的 B／C 分支一致），不改透明度。
+struct StylePressScaleButtonStyle: ButtonStyle {
+    var scale: CGFloat = 0.94
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }

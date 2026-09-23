@@ -14,7 +14,58 @@ struct RedemptionHistoryView: View {
         return allRedemptions.filter { $0.redeemedBy?.id == childFilter.id }
     }
 
+    /// 1.17 第 5 批：B／C 的清單與空狀態（同週／月總覽）；經典簡約兩條路維持系統清單。
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
     var body: some View {
+        if parentStyle != .classic && visualStyle != .classic {
+            styledBody
+        } else {
+            legacyBody
+        }
+    }
+
+    private var styledBody: some View {
+        Group {
+            if redemptions.isEmpty {
+                VStack(spacing: 14) {
+                    DoodleIconBadge(systemName: "gift", size: 72)
+                    Text("還沒有兌換紀錄")
+                        .font(.styleTitle(visualStyle == .candy ? 18 : 17))
+                        .foregroundStyle(tokens.ink)
+                    Text("兌換獎勵後會出現在這裡")
+                        .font(.styleBody(visualStyle == .candy ? 15 : 14))
+                        .foregroundStyle(tokens.inkSoft)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(redemptions, id: \.id) { redemption in
+                        RedemptionHistoryRow(
+                            redemption: redemption,
+                            showChildName: childFilter == nil
+                        )
+                        .summaryCardRow()
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+            }
+        }
+        .background { StyleBackdrop(band: childFilter == nil ? .parent : .hero) }
+        .navigationTitle("兌換紀錄")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                SummaryNavTitle(text: String(localized: "兌換紀錄"))
+            }
+        }
+    }
+
+    /// 1.16 原樣。
+    private var legacyBody: some View {
         Group {
             if redemptions.isEmpty {
                 emptyState
@@ -56,7 +107,81 @@ struct RedemptionHistoryRow: View {
     let redemption: RewardRedemption
     var showChildName: Bool = true
 
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
     var body: some View {
+        if parentStyle != .classic && visualStyle != .classic {
+            styledBody
+        } else {
+            legacyBody
+        }
+    }
+
+    /// 1.17 B／C：狀態用 §1 的語意色組——待處理＝審核中（B 天空藍＋墨字、C 淡黃＋
+    /// `#8A5A00`）、已兌換＝通過色組、已拒絕＝危險色組；§2.5 字型、§1.5 星星。
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        let face = styledFace
+        return HStack(spacing: 12) {
+            Image(systemName: redemption.rewardIcon)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(face.text)
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(face.fill))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(redemption.rewardTitle)
+                    .font(.styleTitle(candy ? 16 : 15))
+                    .foregroundStyle(tokens.ink)
+                HStack(spacing: 6) {
+                    if showChildName {
+                        Text(redemption.childName)
+                        Text(verbatim: "·")
+                    }
+                    Text(dateLabel)
+                }
+                .font(.styleCaption(candy ? 13 : 12.5))
+                .foregroundStyle(tokens.inkSoft)
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 3) {
+                    StyleStar(size: 14)
+                    Text("\(redemption.pointsSpent)")
+                        .font(.styleNumber(16))
+                        .foregroundStyle(tokens.ink)
+                }
+                Text(statusLabel)
+                    .font(.styleCaption(12))
+                    .foregroundStyle(face.text)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(face.fill))
+            }
+        }
+    }
+
+    private var styledFace: (fill: Color, text: Color) {
+        switch redemption.status {
+        case .requested:
+            return visualStyle == .candy
+                ? (tokens.reviewFill, tokens.ink)
+                : (Color(hex: "FFF4D6"), tokens.reviewText)
+        case .approved:
+            let face = tokens.positiveFace
+            return (face.fill, face.text)
+        case .denied:
+            let face = tokens.negativeFace
+            return (face.fill, face.text)
+        }
+    }
+
+    /// 1.16 原樣（系統清單列）。
+    private var legacyBody: some View {
         HStack(spacing: 12) {
             Image(systemName: redemption.rewardIcon)
                 .font(.title3)

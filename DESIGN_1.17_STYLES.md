@@ -191,7 +191,9 @@ C 的已完成狀態跟主題色走（主題 `tint` 底＋`tintBorder` 邊＋`bu
 | 星星數膠囊高度 | 44 | 40 |
 | 進度環 | 今天頁 76（viewBox 84，r31，線寬 9）；家長卡 64 | 今天頁 80（r33，線寬 11）；家長卡 64 |
 | 分頁列 | 高 72，浮動，左右 16、底 24 | 高 86（含 22 安全區），貼底 |
-| 最小點擊範圍 | 44×44（全部元件都已滿足） | 44×44 |
+| 最小點擊範圍 | 44×44（圖示選擇格、約定原因貼紙在第 2、5 批驗收後補齊，見 §3.1 末的驗收修正註） | 44×44 |
+
+> 頂列圓鈕的實作註（第 2 批，2026-09-23 實測 iOS 26.5）：`DoodleNavCircleButton` 放在**內容區**（呼叫端傳 `hitSize`）時照上表 B 48、C 44。放在**導覽列**時兩種風格都是 44：iOS 26 起系統替每個導覽列按鈕墊一顆 44pt 的 Liquid Glass 圓，元件只畫墨色圖示、讓那顆玻璃圓當圓鈕本體——自己再畫白圓會變成「玻璃圓裡再一顆白圓」，畫到 44pt 以上玻璃又會被撐成橫向膠囊。iOS 17–25 沒有玻璃，元件自己畫 44pt 白圓（C 加 1.5pt 邊）。導覽列按鈕的容器會把柔影切成方角，所以導覽列版不加柔影。B 設計稿的 48pt 是自訂頂列（不是系統導覽列）的尺寸。
 
 ### 2.5 字型與字級
 
@@ -247,6 +249,8 @@ C 的已完成狀態跟主題色走（主題 `tint` 底＋`tintBorder` 邊＋`bu
 | `DoodleTabBarStyler`（`Views/Child/ChildTabView.swift:60-100`）、`ParentTabBarStyler`（`Utilities/ParentUIStyle.swift:249-278`） | UIKit 外觀：`paper` 底＋墨色頂線 | UIKit 可先做到：白底、無頂線、選中 `candy` 圓角底（`selectionIndicatorImage`）、墨色字；完整浮動分頁列要自訂 TabBar（見第 5 節第 4 批） | 白底、`#ECE6DC` 頂線、選中 `tint` 底＋`button` 圖示＋`text` 字；家長端選中 `warmGray`＋墨色 |
 | `CelebrationView`（`Views/Child/TodayView.swift:755-803`） | 夜空遮罩＋`paper` 卡＋墨框＋旋轉 −2.5° | 夜空遮罩保留；卡片改白底＋4px 白邊＋黃柔影、不旋轉；按鈕 `.primary` | 卡片白底＋1.5px 邊；按鈕 `.darkInk` |
 | `WigglyText`（`WigglyText.swift`）、`ScatteredStars`（`DoodleDecor.swift:35`）、`DoodleCloud`／`DoodleRainbow`／`DoodleSun`（`DoodleDecor.swift:144-250`） | 手繪裝飾 | 保留 `WigglyText`（慶祝用）；雲／彩虹／太陽不用 | 不用 |
+
+> 分頁列的實作註（第 2 批，2026-09-23 實測 iOS 26.5）：上表 B／C 的外觀（含選中圓角底的 `selectionIndicatorImage`／`selectionIndicatorTintColor`）都已寫進兩個 Styler，切換風格時沿用 `restyleExistingTabBars` 即時換、不跳頁。但 iOS 26 起系統分頁列是 Liquid Glass：選中底固定是系統的玻璃鏡片，`selectionIndicatorImage`（外觀代理與直接設在 `UITabBar` 上都試過）、背景色、頂線與**未選中**圖示色都不生效；生效的只有選中項的圖示色與字色、兩種狀態的字型與未讀徽章色。iOS 17–25 全部生效。iOS 26 上要做到設計稿的選中色塊，只能走第 6 批的自訂分頁列。
 
 ### 3.1 需要個別改的手寫樣式（未經共用元件，逐一列出）
 
@@ -318,6 +322,21 @@ C 的已完成狀態跟主題色走（主題 `tint` 底＋`tintBorder` 邊＋`bu
 **家長端其他手寫墨框熱點**（`stroke(theme.ink` 出現次數）：`GrowthTrackingView.swift` 6、`SettingsView.swift` 4、`AgreementSheetView.swift` 2、`DeleteWholeFamilySheet.swift` 2、`ApprovalQueueView.swift` 1、`Travel/*` 5 個檔各 1、`TravelShare/*` 2。小孩端：`DiaryDetailView.swift` 5、`DiaryComposeView.swift` 5、`DiaryListView.swift` 3、`DiaryRecordView.swift` 1、`Shared/WeekdayPickerView.swift` 1。另有 `Color(.systemBackground)` 手寫白卡：`Shared/MonthlySummaryView.swift` 2、`Shared/WeeklySummaryView.swift` 1、`Launch/PINEntryView.swift` 1、`Parent/Travel/TravelPickPlaceSheet.swift` 1。
 
 > 注意：`Views/Parent/SettingsView.swift` 目前在 `claude/1.17` 工作樹有未提交修改（FamilyUploadStatus 相關），改外觀區（約 706-711 行）時要先和那批變更合併，行號可能位移。
+
+> 長尾畫面的實作註（第 5 批，2026-09-23）：
+> - 反覆出現的手寫樣式收進 `Views/Doodle/StyleComponents.swift`（圓形圖示鈕、可選取格、小膠囊文字鈕、照片框、虛線新增格、PIN 圓點），各頁呼叫；經典簡約兩條路（1.8 原生、1.16 手繪 A）照原程式畫。
+> - B 的輸入框是天空藍 `#EAF6FF`，直接放在天空藍頁面上會看不見：`doodleFieldBox(onPage: true)` 改白底＋小柔影（旅行地點卡的一句話回憶、手動選地點的搜尋框）；刪除整個家庭的代碼區改收進白卡。
+> - 停用的 `DoodleButtonStyle` 在 B／C 改實色淡底（B 分隔線藍、C 暖灰）＋次要字，不再整顆 45% 半透明，和第 2 批的工具列鈕、PIN 鍵一致。
+> - 日記：拍立得在 B／C 不貼膠帶、不歪（膠帶與歪斜是手繪 A 的剪貼簿語彙）；錄音頁保留深色底（同慶祝頁的夜空遮罩），字幕卡改一般白卡。
+> - 旅行迷你地圖快照的圖釘另有 B／C 畫法（不旋轉、白貼紙邊＋柔影）；快取 key 的畫法代號 B `b`、C `s`，經典簡約兩條路仍是 `c`／`d`，1.16 的快照照用。
+> - PIN 圓點：未輸入是同色 2pt 圓圈、已輸入實心（淡色實心點放在 B 天空藍底上只有 1.1:1）。
+> - 控制項的 `.tint(theme.primary)`（開關、日期選擇）在 B／C 是淡色填色，日曆選中日與開關幾乎看不出來；本批在約定、成長、旅行、任務四處改讀 `theme.primaryText`（經典簡約的 `primaryText` 就是 `primary`，逐值不變）。設定頁還有 8 處，因為 `claude/1.17` 工作樹正在改設定頁，留到合併後再改。
+
+> 第 2、5 批的驗收修正（2026-09-23）：
+> - 成長曲線右緣的 P 值標籤（SF Rounded bold 10，「P97」約 19pt）在 B／C 右側留 22pt，不再被 B 卡片的 4pt 白邊切成「P9」；經典簡約兩條路仍是 6pt。
+> - 點擊範圍（§5.2 ≥ 44×44）：`DoodleIconPickerCell` 36pt 小格視覺不變、用 `styleHitArea` 撐到 44；任務範本與獎勵的圖示格（`DoodleIconPickerGrid`）在 B／C 改 6 欄——7 欄的欄距在 375–402pt 寬的 iPhone 只有約 40–43.7pt（iPhone 17 Pro 實測 43.7），44pt 命中區會和隔壁重疊，6 欄是 46.5–51pt；列距 12（每列 48pt）上下不重疊。經典簡約兩條路仍是 7 欄；約定原因貼紙（約 26pt 高）與「＋ 自己寫」用 `styleHitFrame` 把排版框撐到 44，`WrapChipsLayout` 列距改 0（上下兩列的命中區相接、不重疊，看起來的列間距約 18pt），整塊上下各收回 8pt，和標題、卡片底緣的距離不變。
+> - 停用一律實色：`.buttonStyle(.plain)` 的按鈕停用時，系統會把整顆淡化約 50%（iOS 26.5 實測），B／C 自己畫停用樣式的按鈕因此改用 `StylePressScaleButtonStyle`（導覽列圓鈕、工具列文字鈕、日記編輯頁的播放膠囊）。呼叫端「整塊停用就半透明」的寫法改成 `classicDisabledOpacity`，只在經典簡約兩條路生效（導覽列「+」0.4、iCloud 關閉時的旅行共享卡 0.55、已指派的任務範本 0.45）。B／C 的停用樣式都是淡底（B 分隔線藍、C 暖灰）＋次要色字與圖示；設定列 `DoodleSettingsRow` 停用時圖示章換淡底、標題換次要色。系統開關（Toggle）停用時維持 iOS 原生外觀（由系統淡化，不另畫）。
+> - 回憶章：B／C 的地名／日期欄收進內圈虛線——小章約取內圈的內接方形寬（56pt 章欄寬 32，四個字的地名斷成兩行；44pt 章欄寬 24），大章留 16（日期必要時縮小）。
 
 ---
 

@@ -20,6 +20,11 @@ struct ParentPINGateSheet: View {
     /// 1.17「最近刪除」：復原／撤銷要帶著憑證呼叫模型（`ParentPINProof` 只在這裡鑄造）。
     var onVerifiedProof: ((ParentPINProof) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+    /// 1.17 第 5 批：小孩端（我的頁的生日／相片）與家長端 B／C 用兩種風格的 PIN 閘門
+    /// （§3 DoodlePINPadKey）；經典簡約的家長與 1.16 手繪 A 維持系統樣式原樣。
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     @State private var pin = ""
     @State private var showError = false
@@ -45,7 +50,87 @@ struct ParentPINGateSheet: View {
         lockedUntil != nil
     }
 
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
     var body: some View {
+        if isStyled {
+            styledBody
+        } else {
+            legacyBody
+        }
+    }
+
+    // MARK: 1.17 B／C
+
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        return NavigationStack {
+            VStack(spacing: 22) {
+                Spacer()
+
+                DoodleIconBadge(
+                    systemName: isInputDisabled ? "lock.slash.fill" : "lock.shield.fill",
+                    tint: isInputDisabled ? tokens.dangerText : nil,
+                    fill: isInputDisabled ? tokens.dangerFill : (candy ? tokens.candy : tokens.tint),
+                    size: 84
+                )
+
+                VStack(spacing: 8) {
+                    Text("請家長幫忙")
+                        .font(.styleDisplay(candy ? 24 : 26))
+                        .foregroundStyle(tokens.ink)
+                    Text(subtitle)
+                        .font(.styleBody(candy ? 15 : 14))
+                        .foregroundStyle(tokens.inkSoft)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
+
+                StylePINDots(filledCount: pin.count)
+                    .padding(.vertical, 8)
+
+                styledStatusMessage
+
+                StylePINPad(isDisabled: isInputDisabled, onDigit: appendDigit, onDelete: deleteDigit)
+
+                Spacer()
+            }
+            .padding()
+            .background { StyleBackdrop(band: .warmGray) }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
+                }
+            }
+            .onAppear(perform: migrateLegacyLock)
+            .onReceive(cooldownTimer) { _ in tickCooldown() }
+        }
+    }
+
+    @ViewBuilder
+    private var styledStatusMessage: some View {
+        if let unlockAt = lockedUntil {
+            VStack(spacing: 4) {
+                Text("輸入錯誤次數過多")
+                    .font(.styleTitle(15))
+                Text("請等待 \(cooldownSecondsLeft) 秒後重試")
+                    .font(.styleBody(14))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(tokens.dangerText)
+            .onAppear { cooldownSecondsLeft = max(0, Int(unlockAt.timeIntervalSinceNow)) }
+        } else if showError {
+            Text("PIN 碼錯誤，請重試（剩餘嘗試：\(PINLockoutPolicy.remainingAttemptsBeforeCooldown(lockoutState))）")
+                .font(.styleBody(14))
+                .foregroundStyle(tokens.dangerText)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    // MARK: 1.16 原樣
+
+    private var legacyBody: some View {
         NavigationStack {
             VStack(spacing: 24) {
                 Spacer()
@@ -100,23 +185,29 @@ struct ParentPINGateSheet: View {
                     Button("取消") { dismiss() }
                 }
             }
-            .onAppear {
-                if isLegacyPermanentlyLocked {
-                    isLegacyPermanentlyLocked = false
-                    applyLockout(PINLockoutPolicy.migratingLegacyPermanentLock(lockoutState, legacyLocked: true))
-                }
-            }
-            .onReceive(cooldownTimer) { _ in
-                guard lockedUntilEpoch > 0 else { return }
-                let remaining = Int(lockedUntilEpoch - Date().timeIntervalSince1970)
-                if remaining <= 0 {
-                    lockedUntilEpoch = 0
-                    cooldownSecondsLeft = 0
-                    showError = false
-                } else {
-                    cooldownSecondsLeft = remaining
-                }
-            }
+            .onAppear(perform: migrateLegacyLock)
+            .onReceive(cooldownTimer) { _ in tickCooldown() }
+        }
+    }
+
+    /// 1.12.1 以前的永久鎖旗標：出現時遷移成一次冷卻（與 PINEntryView 相同）。
+    private func migrateLegacyLock() {
+        if isLegacyPermanentlyLocked {
+            isLegacyPermanentlyLocked = false
+            applyLockout(PINLockoutPolicy.migratingLegacyPermanentLock(lockoutState, legacyLocked: true))
+        }
+    }
+
+    /// 每秒更新冷卻倒數；到點就解除。
+    private func tickCooldown() {
+        guard lockedUntilEpoch > 0 else { return }
+        let remaining = Int(lockedUntilEpoch - Date().timeIntervalSince1970)
+        if remaining <= 0 {
+            lockedUntilEpoch = 0
+            cooldownSecondsLeft = 0
+            showError = false
+        } else {
+            cooldownSecondsLeft = remaining
         }
     }
 

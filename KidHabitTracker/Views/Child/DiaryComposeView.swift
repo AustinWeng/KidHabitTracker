@@ -22,6 +22,10 @@ struct DiaryComposeView: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
+    /// 1.17 第 5 批：B／C 拿掉格線紙、墨框、旋轉與半透明（§3、§5.2）；
+    /// `.classic` 是 1.16 手繪 A 原樣（小孩實際上只會是 B／C）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     @State private var text: String = ""
     @State private var selectedMood: DiaryMood?
@@ -40,32 +44,39 @@ struct DiaryComposeView: View {
 
     var body: some View {
         ZStack {
-            // 淺底格線紙（同日記 tab 的紙感）
-            theme.bgBase.ignoresSafeArea()
-            RuledPaperBackground(spacing: 26)
-                .ignoresSafeArea()
+            if isStyled {
+                // B 天空藍＋星點、C 白底＋主題色帶（和日記 tab 同一個背景）。
+                StyleBackdrop(band: .hero)
+            } else {
+                // 淺底格線紙（同日記 tab 的紙感）
+                theme.bgBase.ignoresSafeArea()
+                RuledPaperBackground(spacing: 26)
+                    .ignoresSafeArea()
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    // 標題＋蠟筆底線
-                    Text("今天的日記")
-                        .font(.doodleDisplay(24))
-                        .foregroundStyle(theme.ink)
-                        .scribbleUnderline()
-                        .padding(.top, 18)
+                    // 標題＋蠟筆底線（B／C：§2.5 h1＋黃塗痕／螢光筆塊）
+                    if isStyled {
+                        Text("今天的日記")
+                            .font(.styleDisplay(visualStyle == .candy ? 24 : 26))
+                            .foregroundStyle(tokens.ink)
+                            .highlighterMark()
+                            .padding(.top, 18)
+                    } else {
+                        Text("今天的日記")
+                            .font(.doodleDisplay(24))
+                            .foregroundStyle(theme.ink)
+                            .scribbleUnderline()
+                            .padding(.top, 18)
+                    }
 
                     textCard
 
-                    Text("貼上照片")
-                        .font(.doodleHandwrite(17))
-                        .foregroundStyle(theme.ink)
-                        .padding(.top, 2)
+                    sectionLabel("貼上照片")
                     photoRow
 
-                    Text("今天的心情")
-                        .font(.doodleHandwrite(17))
-                        .foregroundStyle(theme.ink)
-                        .padding(.top, 2)
+                    sectionLabel("今天的心情")
                     moodRow
 
                     saveButton
@@ -107,6 +118,16 @@ struct DiaryComposeView: View {
         }
     }
 
+    private var isStyled: Bool { visualStyle != .classic }
+
+    /// 小節標題：B 17／900、C 16／900 墨色（同 DoodleSectionHeader）；1.16 手寫 17。
+    private func sectionLabel(_ key: LocalizedStringKey) -> some View {
+        Text(key)
+            .font(isStyled ? .styleTitle(visualStyle == .candy ? 17 : 16) : .doodleHandwrite(17))
+            .foregroundStyle(isStyled ? tokens.ink : theme.ink)
+            .padding(.top, 2)
+    }
+
     // MARK: 文字卡（可捲讀、可編輯）＋播放／再說一次
 
     private var textCard: some View {
@@ -117,15 +138,16 @@ struct DiaryComposeView: View {
                     EmptyView()
                 }
                 TextEditor(text: $text)
-                    .font(.doodleBody(16))
-                    .foregroundStyle(theme.ink)
+                    .font(isStyled ? .styleBody(visualStyle == .candy ? 16 : 15) : .doodleBody(16))
+                    .foregroundStyle(isStyled ? tokens.ink : theme.ink)
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 96, maxHeight: 170)
                     .overlay(alignment: .topLeading) {
                         if text.isEmpty {
                             Text("沒有字也沒關係，聲音都幫你留著")
-                                .font(.doodleBody(15))
-                                .foregroundStyle(theme.inkSoft.opacity(0.7))
+                                .font(isStyled ? .styleBody(visualStyle == .candy ? 15 : 14) : .doodleBody(15))
+                                // B／C 的提示字用實色次要字（§5.2 不用半透明）。
+                                .foregroundStyle(isStyled ? tokens.inkSoft : theme.inkSoft.opacity(0.7))
                                 .padding(.top, 8)
                                 .padding(.leading, 5)
                                 .allowsHitTesting(false)
@@ -141,13 +163,18 @@ struct DiaryComposeView: View {
                     Button {
                         confirmRetake = true
                     } label: {
-                        Text("再說一次")
-                            .font(.doodleHandwrite(14))
-                            .foregroundStyle(theme.ink)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(theme.secondary.opacity(0.45)))
-                            .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
+                        if isStyled {
+                            StyleChipFace("再說一次", icon: "arrow.counterclockwise")
+                                .styleHitArea()
+                        } else {
+                            Text("再說一次")
+                                .font(.doodleHandwrite(14))
+                                .foregroundStyle(theme.ink)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(theme.secondary.opacity(0.45)))
+                                .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
+                        }
                     }
                     .buttonStyle(.plain)
                     Spacer()
@@ -168,12 +195,18 @@ struct DiaryComposeView: View {
                             Button {
                                 photoDatas.remove(at: index)
                             } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 10, weight: .heavy))
-                                    .foregroundStyle(theme.ink)
-                                    .frame(width: 22, height: 22)
-                                    .background(Circle().fill(theme.paper))
-                                    .overlay(Circle().stroke(theme.ink, lineWidth: 2))
+                                if isStyled {
+                                    // B 白圓＋小柔影、C 白圓＋細邊；命中區撐到 44（§5.2）。
+                                    StyleCircleFace(systemName: "xmark", diameter: 24, iconSize: 10)
+                                        .styleHitArea(10)
+                                } else {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 10, weight: .heavy))
+                                        .foregroundStyle(theme.ink)
+                                        .frame(width: 22, height: 22)
+                                        .background(Circle().fill(theme.paper))
+                                        .overlay(Circle().stroke(theme.ink, lineWidth: 2))
+                                }
                             }
                             .buttonStyle(.plain)
                             .offset(x: 8, y: -8)
@@ -182,7 +215,9 @@ struct DiaryComposeView: View {
                 }
             }
 
-            if isProcessingPhotos {
+            if isStyled {
+                styledPhotoSlot
+            } else if isProcessingPhotos {
                 // 1.13：背景縮圖中——同尺寸的處理中格，取代「＋」
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(theme.inkSoft.opacity(0.6), style: StrokeStyle(lineWidth: 2.5, dash: [7, 6]))
@@ -216,6 +251,29 @@ struct DiaryComposeView: View {
             Spacer()
         }
         .padding(.top, 6)
+    }
+
+    /// 1.17 B／C 的「整理中」格與「＋」格：實色次要色虛線（1.16 是 60% 透明的虛線）。
+    @ViewBuilder
+    private var styledPhotoSlot: some View {
+        if isProcessingPhotos {
+            StyleAddTile(systemName: nil)
+                .frame(width: 68, height: 68)
+                .accessibilityLabel("星寶在整理照片…")
+        } else if photoDatas.count < 3 {
+            // iOS 27 SDK：PhotosPicker 的 label closure 是 Sendable，不能在裡面讀
+            // MainActor 的 @Environment——StyleAddTile 自己讀環境、只存 Sendable 值。
+            PhotosPicker(
+                selection: $pickerItems,
+                maxSelectionCount: 3 - photoDatas.count,
+                matching: .images,
+                photoLibrary: .shared()
+            ) {
+                StyleAddTile()
+                    .frame(width: 68, height: 68)
+            }
+            .accessibilityLabel("貼上照片")
+        }
     }
 
     /// 1.13：解碼＋縮圖＋JPEG 編碼全部在背景（DiaryPhotoCompressor 走
@@ -256,18 +314,18 @@ struct DiaryComposeView: View {
                     // 再點一下取消（可跳過的心情本來就允許不選）
                     selectedMood = selected ? nil : mood
                 } label: {
-                    MascotView(mood: mood.mascotMood, size: selected ? 44 : 40, breathing: false)
-                        .padding(4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(selected ? theme.cream : .clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(selected ? theme.ink : .clear, lineWidth: 3)
-                        )
-                        .rotationEffect(.degrees(selected ? -2 : 0))
-                        .opacity(selected || selectedMood == nil ? 1 : 0.4)
+                    if isStyled {
+                        // 1.17 B／C：可選取格（同圖示格）——選中 B 糖果色＋墨框、C 淡底＋按鈕色框；
+                        // 不旋轉、未選的不再 40% 半透明（§5.2）。
+                        MascotView(mood: mood.mascotMood, size: 40, breathing: false)
+                            .padding(5)
+                            .styleSelectable(
+                                RoundedRectangle(cornerRadius: tokens.tileRadius, style: .continuous),
+                                isSelected: selected
+                            )
+                    } else {
+                        legacyMoodCell(mood: mood, selected: selected)
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(mood.displayName)
@@ -276,6 +334,22 @@ struct DiaryComposeView: View {
             Spacer()
         }
         .padding(.top, 4)
+    }
+
+    /// 1.16 原樣。
+    private func legacyMoodCell(mood: DiaryMood, selected: Bool) -> some View {
+        MascotView(mood: mood.mascotMood, size: selected ? 44 : 40, breathing: false)
+            .padding(4)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(selected ? theme.cream : .clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(selected ? theme.ink : .clear, lineWidth: 3)
+            )
+            .rotationEffect(.degrees(selected ? -2 : 0))
+            .opacity(selected || selectedMood == nil ? 1 : 0.4)
     }
 
     // MARK: 收進日記本
@@ -288,10 +362,11 @@ struct DiaryComposeView: View {
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.doodle(.darkInk, fullWidth: true))
-        .rotationEffect(.degrees(0.6))
+        .rotationEffect(.degrees(isStyled ? 0 : 0.6))
         // 照片還在背景整理時先不收——否則這篇會少掉正在處理的照片。
         .disabled(savedBurst || isProcessingPhotos)
-        .opacity(isProcessingPhotos ? 0.6 : 1)
+        // B／C 的停用外觀交給 DoodleButtonStyle，不再疊一層半透明（§5.2）。
+        .opacity(isProcessingPhotos && !isStyled ? 0.6 : 1)
     }
 
     private func save() {
@@ -410,12 +485,42 @@ struct DiaryPlaybackPill: View {
     var label: String? = nil
 
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
     @State private var player = DiaryAudioPlayer()
 
     var body: some View {
-        Button {
-            if let audioData { player.togglePlay(data: audioData) }
-        } label: {
+        playButton
+            .disabled(audioData == nil)
+            .onDisappear { player.stop() }
+            // 1.11 修復批：播放失敗不再靜默——溫和錯誤卡（三入口一致）。
+            .diaryPlaybackErrorPresenter(player)
+            .accessibilityLabel(player.isPlaying ? String(localized: "暫停") : String(localized: "播放我的聲音"))
+    }
+
+    /// 1.17 B／C：按壓回饋用 `StylePressScaleButtonStyle`（縮放、不改透明度）——`.plain`
+    /// 在停用（沒有錄音）時會被系統整顆淡化，改由 `DiaryPlayPillFace` 畫實色停用樣式（§5.2）。
+    /// 1.16 手繪 A 照舊 `.plain`。
+    @ViewBuilder
+    private var playButton: some View {
+        if visualStyle != .classic {
+            Button(action: togglePlay) {
+                DiaryPlayPillFace(isPlaying: player.isPlaying, duration: duration.diaryClockString, label: label)
+            }
+            .buttonStyle(StylePressScaleButtonStyle())
+        } else {
+            Button(action: togglePlay) {
+                legacyFace
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func togglePlay() {
+        if let audioData { player.togglePlay(data: audioData) }
+    }
+
+    /// 1.16 原樣。
+    private var legacyFace: some View {
             HStack(spacing: 5) {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 10, weight: .bold))
@@ -430,13 +535,50 @@ struct DiaryPlaybackPill: View {
             .padding(.vertical, 5)
             .background(Capsule().fill(player.isPlaying ? theme.primary.opacity(0.45) : theme.cream))
             .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
+    }
+}
+
+/// 1.17 B／C 的播放膠囊外觀（列表卡、編輯頁、詳情頁共用）：DoodlePill 的語彙，
+/// 沒有墨框——B 主題淡色（播放中換糖果色）、墨字；C 暖灰（播放中換主題淡底＋`text` 字）。
+/// 停用（編輯頁沒有錄音可播）：B 分隔線藍、C 暖灰＋1.5pt 淡邊的實色底，字與圖示換次要色
+/// （和停用的 DoodleButtonStyle、圓形圖示鈕同一套，不用半透明）。
+/// 視覺約 30pt 高，命中區撐到 44pt（§5.2）。
+struct DiaryPlayPillFace: View {
+    let isPlaying: Bool
+    let duration: String
+    var label: String? = nil
+
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let candy = visualStyle == .candy
+        let fill: Color = !isEnabled
+            ? (candy ? tokens.divider : tokens.warmGray)
+            : isPlaying
+                ? (candy ? tokens.candy : tokens.tint)
+                : (candy ? tokens.ringTrack : tokens.warmGray)
+        let ink: Color = !isEnabled
+            ? tokens.inkSoft
+            : (candy ? tokens.ink : (isPlaying ? tokens.text : tokens.softInk(on: fill)))
+        let border: Color = !isEnabled && !candy ? tokens.cardBorder : .clear
+        return HStack(spacing: 5) {
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: candy ? 11 : 10, weight: .heavy))
+            Text(verbatim: duration)
+                .font(.styleNumber(candy ? 14 : 13))
+            if let label {
+                Text(label)
+                    .font(.styleCaption(candy ? 14 : 13))
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(audioData == nil)
-        .onDisappear { player.stop() }
-        // 1.11 修復批：播放失敗不再靜默——溫和錯誤卡（三入口一致）。
-        .diaryPlaybackErrorPresenter(player)
-        .accessibilityLabel(player.isPlaying ? String(localized: "暫停") : String(localized: "播放我的聲音"))
+        .foregroundStyle(ink)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Capsule().fill(fill))
+        .overlay(Capsule().strokeBorder(border, lineWidth: 1.5))
+        .styleHitArea()
     }
 }
 
@@ -446,6 +588,7 @@ struct DiaryPlaybackPill: View {
 /// 一次性、0.8 秒內結束 —— 刻意不用全螢幕煙火）。
 struct DiarySaveBurst: View {
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
     @State private var animate = false
 
     private static let directions: [(dx: CGFloat, dy: CGFloat, size: CGFloat)] = [
@@ -457,16 +600,23 @@ struct DiarySaveBurst: View {
         ZStack {
             ForEach(0..<Self.directions.count, id: \.self) { i in
                 let d = Self.directions[i]
-                StarShape(points: 5, innerRatio: 0.45)
-                    .fill(theme.starIcon)
-                    .overlay(
+                Group {
+                    if visualStyle == .classic {
                         StarShape(points: 5, innerRatio: 0.45)
-                            .stroke(theme.ink, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
-                    )
-                    .frame(width: d.size, height: d.size)
-                    .offset(x: animate ? d.dx : 0, y: animate ? d.dy : 0)
-                    .scaleEffect(animate ? 1 : 0.3)
-                    .opacity(animate ? 0 : 1)
+                            .fill(theme.starIcon)
+                            .overlay(
+                                StarShape(points: 5, innerRatio: 0.45)
+                                    .stroke(theme.ink, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                            )
+                            .frame(width: d.size, height: d.size)
+                    } else {
+                        // B 黃星＋墨色細框、C 同色圓角星（§1.5「星星」）。
+                        StyleStar(size: d.size)
+                    }
+                }
+                .offset(x: animate ? d.dx : 0, y: animate ? d.dy : 0)
+                .scaleEffect(animate ? 1 : 0.3)
+                .opacity(animate ? 0 : 1)
             }
         }
         .onAppear {

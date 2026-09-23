@@ -169,6 +169,9 @@ struct TravelPickPlaceSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 的圖釘、縮圖框與卡片補位（§3、§5.2）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     @State private var search = TravelPlaceSearchModel()
     @State private var query: String
@@ -281,7 +284,8 @@ struct TravelPickPlaceSheet: View {
                 .accessibilityLabel(String(localized: "清除搜尋"))
             }
         }
-        .doodleFieldBox(fill: theme.cream)
+        // 直接放在頁面背景上（沒有外層卡）：B 改白底輸入框（見 doodleFieldBox）。
+        .doodleFieldBox(fill: theme.cream, onPage: true)
     }
 
     // MARK: 結果列
@@ -325,8 +329,7 @@ struct TravelPickPlaceSheet: View {
                 ProgressView().tint(theme.ink)
             }
         }
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     private func noteCard(_ text: String) -> some View {
@@ -337,8 +340,7 @@ struct TravelPickPlaceSheet: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .doodleCardStyle(background: theme.paper)
-            .padding(.trailing, DoodleTokens.shadowOffset.width)
-            .padding(.bottom, DoodleTokens.shadowOffset.height)
+            .doodleShadowOffsetPadding()
     }
 
     // MARK: 在地圖上選
@@ -370,8 +372,7 @@ struct TravelPickPlaceSheet: View {
         }
         .buttonStyle(.plain)
         .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
         .accessibilityAddTraits(.isButton)
     }
 
@@ -380,6 +381,14 @@ struct TravelPickPlaceSheet: View {
         let ink = theme.ink
         let pin = pinCoordinate
         let classic = parentStyle == .classic
+        // 1.17 第 5 批：B／C 的圖釘（白貼紙邊＋柔影、不旋轉）；nil＝1.16 手繪 A。
+        let styledPin: TravelPickPinView.Styled? = (classic || visualStyle == .classic)
+            ? nil
+            : TravelPickPinView.Styled(
+                face: visualStyle == .candy ? tokens.yellow : tokens.tint,
+                icon: visualStyle == .candy ? tokens.ink : tokens.text,
+                borderWidth: visualStyle == .candy ? 3 : 2.5
+            )
         return MapReader { proxy in
             Map(position: $cameraPosition, interactionModes: [.pan, .zoom]) {
                 if let pin {
@@ -387,7 +396,7 @@ struct TravelPickPlaceSheet: View {
                         Marker(String(localized: "選的位置"), coordinate: pin)
                     } else {
                         Annotation("", coordinate: pin, anchor: .bottom) {
-                            TravelPickPinView(ink: ink)
+                            TravelPickPinView(ink: ink, styled: styledPin)
                         }
                     }
                 }
@@ -413,8 +422,7 @@ struct TravelPickPlaceSheet: View {
             .allowsHitTesting(false)
         }
         .doodleCardStyle(background: theme.paper)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
         .accessibilityLabel(String(localized: "地圖，點一下放上圖釘"))
     }
 
@@ -457,11 +465,11 @@ struct TravelPickPlaceSheet: View {
                         .resizable()
                         .scaledToFill()
                         .frame(width: 56, height: 56)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(parentStyle == .classic ? Color.clear : theme.ink, lineWidth: 2)
-                        )
+                        .modifier(DoodlePhotoFrame(
+                            shape: RoundedRectangle(cornerRadius: 10, style: .continuous),
+                            legacyLineWidth: 2,
+                            classicStroke: .clearColor
+                        ))
                 }
                 if contextThumbnails.count > 5 {
                     Text("+\(contextThumbnails.count - 5)")
@@ -475,8 +483,7 @@ struct TravelPickPlaceSheet: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.paper)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     // MARK: 動作
@@ -541,8 +548,41 @@ struct TravelPickPlaceSheet: View {
 /// 讓 Map Annotation 的 Sendable closure 可以直接建。）
 private struct TravelPickPinView: View {
     let ink: Color
+    /// 1.17 第 5 批：B／C 的畫法（同 TravelPhotoPin 的 B／C）；nil＝1.16 手繪 A 原樣。
+    var styled: Styled? = nil
+
+    struct Styled: Sendable {
+        let face: Color
+        let icon: Color
+        let borderWidth: CGFloat
+    }
 
     var body: some View {
+        if let styled {
+            styledBody(styled)
+        } else {
+            legacyBody
+        }
+    }
+
+    private func styledBody(_ styled: Styled) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return VStack(spacing: -2) {
+            Image(systemName: "sun.max")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(styled.icon)
+                .frame(width: 44, height: 44)
+                .background(shape.fill(styled.face))
+                .overlay(shape.strokeBorder(Color.white, lineWidth: styled.borderWidth))
+            Triangle()
+                .fill(Color.white)
+                .frame(width: 14, height: 10)
+        }
+        .compositingGroup()
+        .shadow(color: Color.black.opacity(0.22), radius: 4, x: 0, y: 3)
+    }
+
+    private var legacyBody: some View {
         VStack(spacing: -2) {
             Image(systemName: "sun.max")
                 .font(.system(size: 20, weight: .bold))

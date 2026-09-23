@@ -275,12 +275,16 @@ private struct ParentToolbarBackgroundModifier: ViewModifier {
 /// (shared with the child side), classic restores the stock translucent
 /// system bar. Mirrors DoodleTabBarStyler's live-restyle trick so switching
 /// styles inside Settings updates the on-screen bar immediately.
+///
+/// 1.17：`.doodle` 涵蓋糖果貼紙、清爽繪本與 1.16 手繪 A（實際畫法看目前這個人的
+/// 風格，`ActiveDoodleTheme.style`）；家長端清爽繪本的選中項是暖灰＋墨色（C-parent），
+/// 所以帶 `.parent`。`.classic`（經典簡約）維持系統分頁列，一行不改。
 enum ParentTabBarStyler {
     @MainActor
     static func apply(_ style: ParentUIStyle) {
         switch style {
         case .doodle:
-            DoodleTabBarStyler.apply()
+            DoodleTabBarStyler.apply(area: .parent)
         case .classic:
             let appearance = UITabBarAppearance()
             appearance.configureWithDefaultBackground()

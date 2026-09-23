@@ -76,6 +76,7 @@
 		4DB21D85849854AE7B168D5B /* PendingChildDeletion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE0FDFA482AC9B1DBF10E01 /* PendingChildDeletion.swift */; };
 		4E41BB5ABB7B7D200296A790 /* TravelCoverResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B32347BB69FD157F4187173 /* TravelCoverResolverTests.swift */; };
 		4FE3353CDACCCEE6D1923E6D /* RemovedFromFamilyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 508EF12A7273B4E2D07AEBA6 /* RemovedFromFamilyView.swift */; };
+		5168A712B30FE1AAE11B5A8F /* StyleComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C4CEFE0DAA6183CD6B4B625 /* StyleComponents.swift */; };
 		51D29CABC1306C84F3E5DA56 /* StreakExpiryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F22D61846ED90A2823FE5029 /* StreakExpiryTests.swift */; };
 		52D3A26E17ABFD11A4043898 /* PenaltyRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 925A745917AC502E8C487D73 /* PenaltyRecord.swift */; };
 		54AF8011A31C9D2F0F316F12 /* TravelThumbnailLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 471D1497568A628317937330 /* TravelThumbnailLoader.swift */; };
@@ -146,6 +147,7 @@
 		93C09479CA3634217E2EA18F /* TravelShareEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02DACB022B76C37CAD3FBF9B /* TravelShareEngineTests.swift */; };
 		9424F2278C3865B00757D918 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BECA333DB87A45C56B78C20 /* AppState.swift */; };
 		94591B5D312550FAE09EB14D /* ParentUIStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFAECB48D07CE62C97FC1F49 /* ParentUIStyle.swift */; };
+		97E9EF1CECDF06CD4E79D829 /* DoodleComponentGallery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D65728AF15E64B25D17DCE47 /* DoodleComponentGallery.swift */; };
 		987A56EDD97D895489878D08 /* DiaryPlaybackErrorCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AF473702AF0C23DC5052E4A /* DiaryPlaybackErrorCard.swift */; };
 		98BB815304DAE9A0CB00E0F9 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4158BF10B921A029959066D /* TodayView.swift */; };
 		990468254B7EA65A84FEAC80 /* PINEntryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AA0A96AFC326909AF7EDC26 /* PINEntryView.swift */; };
@@ -352,6 +354,7 @@
 		3994948EDEA6D573F080FDE9 /* TravelTimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelTimelineView.swift; sourceTree = "<group>"; };
 		3A1E1CB10B68C0914D0DDB06 /* FamilyCloudTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyCloudTypes.swift; sourceTree = "<group>"; };
 		3BDBB16D65BBDD1D1632B4BC /* Fredoka-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Fredoka-Bold.ttf"; sourceTree = "<group>"; };
+		3C4CEFE0DAA6183CD6B4B625 /* StyleComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StyleComponents.swift; sourceTree = "<group>"; };
 		3D38EE27548E60F8A8FB8E6E /* TravelShareDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelShareDetailView.swift; sourceTree = "<group>"; };
 		3D82F88A678169CC38DC1BE5 /* GrowthTrackingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GrowthTrackingView.swift; sourceTree = "<group>"; };
 		3F0BFFE34A8DF17152F48DB3 /* ZenMaruGothic-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ZenMaruGothic-Medium.ttf"; sourceTree = "<group>"; };
@@ -505,6 +508,7 @@
 		D34009B05FE51B4EA6F4440A /* TravelShareModelActor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelShareModelActor.swift; sourceTree = "<group>"; };
 		D385DC13E5552DCB5DE72A8C /* PartialCompletionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PartialCompletionTests.swift; sourceTree = "<group>"; };
 		D4E28BB3A95100304FF58D8B /* ParentPINGateSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParentPINGateSheet.swift; sourceTree = "<group>"; };
+		D65728AF15E64B25D17DCE47 /* DoodleComponentGallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoodleComponentGallery.swift; sourceTree = "<group>"; };
 		D65B31DC8496FFDF594E1D5F /* DiaryExportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryExportService.swift; sourceTree = "<group>"; };
 		D700331C4CE3E50260318BF7 /* CreatorPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatorPublisher.swift; sourceTree = "<group>"; };
 		D89F86945B3849DB417CDB7D /* TravelShareGatewayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelShareGatewayTests.swift; sourceTree = "<group>"; };
@@ -940,6 +944,7 @@
 				32C55914B26A32582884FC8F /* DoodleBackground.swift */,
 				350FF9F289D3B2CE1FFA9151 /* DoodleButton.swift */,
 				3F52AA8E580D662A3571452F /* DoodleCard.swift */,
+				D65728AF15E64B25D17DCE47 /* DoodleComponentGallery.swift */,
 				41CB8E5B56E658B50C478E5A /* DoodleDecor.swift */,
 				E5A5633A979F0EAE43C2EAF8 /* DoodlePaletteSwitcher.swift */,
 				2BA8B3A36FA7AB5CC9D6C210 /* DoodleProgressRing.swift */,
@@ -948,6 +953,7 @@
 				C3D9EBC08817C55B7847EE80 /* ParentDoodleComponents.swift */,
 				F012ED77065EC1185DCA8D4C /* ScribbleUnderline.swift */,
 				90407475CD167AAF2BD4C963 /* StarBadge.swift */,
+				3C4CEFE0DAA6183CD6B4B625 /* StyleComponents.swift */,
 				C1B329FE1D00547626FB793B /* WigglyText.swift */,
 			);
 			path = Doodle;
@@ -1161,6 +1167,7 @@
 				3E0DACD31375C6C9EB897396 /* DoodleBackground.swift in Sources */,
 				37EA339DCF3A292667213D2C /* DoodleButton.swift in Sources */,
 				AEA1A9B597E2B841BD8DCB4F /* DoodleCard.swift in Sources */,
+				97E9EF1CECDF06CD4E79D829 /* DoodleComponentGallery.swift in Sources */,
 				DEB707B151ABA0ABF947119F /* DoodleDecor.swift in Sources */,
 				8BF135E888F3AFB09762F572 /* DoodlePaletteSwitcher.swift in Sources */,
 				DB0D02B3A666AF4C0C01EB5F /* DoodleProgressRing.swift in Sources */,
@@ -1231,6 +1238,7 @@
 				E305B9D0FEAD5DBF18F680C6 /* StarEventOutbox.swift in Sources */,
 				3E5871DA537E26FBF48226C6 /* StarEventRecorder.swift in Sources */,
 				8D976F5368559505AFBF1A5F /* StreakRecord.swift in Sources */,
+				5168A712B30FE1AAE11B5A8F /* StyleComponents.swift in Sources */,
 				D042C85BA74854790FAFA94E /* SyncConfirmationCardsView.swift in Sources */,
 				57BD3DE1BBF02C00A18DC39F /* SyncLabView.swift in Sources */,
 				0A15359FDF9E539E08A7AAAE /* TaskAssignment.swift in Sources */,

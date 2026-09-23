@@ -15,6 +15,8 @@ struct TravelTripDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 的卡片列拿掉硬陰影補位（見 doodleSection）。
+    @Environment(\.visualStyle) private var visualStyle
     @Environment(\.dismiss) private var dismiss
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]
@@ -145,6 +147,13 @@ struct TravelTripDetailView: View {
     private func doodleSection<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         if parentStyle == .classic {
             Section { content() }
+        } else if visualStyle != .classic {
+            // 1.17 B／C：柔影不佔版面，不再補右 3／下 5；List 會把超出列高的柔影切成
+            // 直線，交給 doodleListRow（同成長頁）。
+            Section {
+                content()
+                    .doodleListRow(vertical: 4, horizontal: 20)
+            }
         } else {
             Section {
                 content()
@@ -419,8 +428,7 @@ private struct TravelPlaceRow: View {
                         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
                         TravelPhotoThumbnail(photoID: photo.id, updatedAt: photo.updatedAt, imageFetchedAt: photo.imageFetchedAt)
                             .frame(width: 56, height: 56)
-                            .clipShape(shape)
-                            .overlay(shape.stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
+                            .modifier(DoodlePhotoFrame(shape: shape, legacyLineWidth: 2))
                             .contentShape(shape)
                             .contextMenu {
                                 Button(role: .destructive) {

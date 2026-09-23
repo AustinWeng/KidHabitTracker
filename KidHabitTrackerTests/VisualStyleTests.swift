@@ -440,6 +440,71 @@ final class VisualStyleTests: XCTestCase {
         XCTAssertEqual(rgba(StyleTokens.resolve(style: .storybook, palette: .purple).button), rgba(Color(hex: "7A4FE0")))
     }
 
+    // MARK: - 7. 第 2 批共用元件的對比保底
+
+    /// App 端的 `Color.contrastRatio` 與測試端的 WCAG 公式一致（規格表的幾個已知值）。
+    func testAppContrastRatioMatchesWCAG() {
+        XCTAssertEqual(Color.black.contrastRatio(with: .white), 21, accuracy: 0.01)
+        XCTAssertEqual(Color(hex: "6B6275").contrastRatio(with: .white), 5.79, accuracy: 0.02)
+        XCTAssertEqual(Color(hex: "4A5578").contrastRatio(with: Color(hex: "FF9EC4")), 3.82, accuracy: 0.02)
+        let pastel = Color(hex: "FFC2CE")
+        XCTAssertEqual(pastel.contrastRatio(with: Color(hex: "6B6275")), contrast(pastel, Color(hex: "6B6275")), accuracy: 0.001)
+        // 半透明色先疊在白底上：50% 黑 ≈ #808080。
+        XCTAssertEqual(Color.black.opacity(0.5).contrastRatio(with: .white), contrast(Color(hex: "808080"), .white), accuracy: 0.1)
+    }
+
+    /// 膠囊的次要字：淡色底上 inkSoft 不到 4.5 就改墨色；預設底（B 白、C 暖灰）維持 inkSoft。
+    func testSoftInkKeepsAAOnEveryLegacyHueFill() {
+        for style in [VisualStyle.candy, .storybook] {
+            for palette in DoodlePalette.allCases {
+                let t = StyleTokens.resolve(style: style, palette: palette)
+                let theme = DoodleTheme.resolve(style: style, palette: palette)
+                let fills = [theme.red, theme.orange, theme.yellow, theme.lime, theme.green, theme.blue,
+                             theme.purple, theme.pink, theme.gold, theme.creamDeep, theme.paper,
+                             theme.primary, theme.secondary]
+                for fill in fills {
+                    assertAA(t.softInk(on: fill), on: fill, "\(style) softInk", palette)
+                }
+                XCTAssertEqual(rgba(t.softInk(on: style == .candy ? t.surface : t.warmGray)), rgba(t.inkSoft),
+                               "\(style) 預設膠囊底應維持次要字（\(palette)）")
+            }
+        }
+    }
+
+    /// 圖示章的圖示色：呼叫端把 1.17 起變成淡色的 `theme.primary` 當圖示色時退回墨色／text，
+    /// 放在白底與類別淡底上都 ≥ 3:1（§1 非文字圖形）。
+    func testLegibleIconFallsBackFromPastelTint() {
+        for style in [VisualStyle.candy, .storybook] {
+            for palette in DoodlePalette.allCases {
+                let t = StyleTokens.resolve(style: style, palette: palette)
+                let theme = DoodleTheme.resolve(style: style, palette: palette)
+                for fill in [Color.white, t.tint, theme.creamDeep, theme.blue] {
+                    let icon = t.legibleIcon(theme.primary, on: fill)
+                    XCTAssertGreaterThanOrEqual(contrast(icon, fill), 3, "\(style) 圖示（\(palette)）")
+                }
+                // 本來就夠深的圖示色原樣保留。
+                XCTAssertEqual(rgba(t.legibleIcon(t.ink, on: theme.red)), rgba(t.ink))
+            }
+        }
+    }
+
+    /// DoodleActionLabel 的三種按鈕色組（通過／退回／部分）字色 ≥ 4.5:1。
+    func testActionLabelFacesMeetAA() {
+        for style in [VisualStyle.candy, .storybook] {
+            for palette in DoodlePalette.allCases {
+                let t = StyleTokens.resolve(style: style, palette: palette)
+                for (name, face) in [("positive", t.positiveFace), ("negative", t.negativeFace), ("caution", t.cautionFace)] {
+                    assertAA(face.text, on: face.fill, "\(style) \(name)", palette)
+                }
+            }
+        }
+        // C 的通過鈕是規格值 #E2F7F1／#0E7C66（不隨主題色變）。
+        let c = StyleTokens.resolve(style: .storybook, palette: .purple)
+        XCTAssertEqual(hex(c.positiveFace.fill), "E2F7F1")
+        XCTAssertEqual(hex(c.positiveFace.text), "0E7C66")
+        XCTAssertEqual(hex(StyleTokens.resolve(style: .candy, palette: .blue).negativeFace.text), "A3173F")
+    }
+
     // MARK: - Helpers
 
     private func hex(_ color: Color) -> String? {

@@ -15,6 +15,8 @@ struct TravelShareStatusBar: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 的「打開設定」是小膠囊文字鈕（沒有墨框）。
+    @Environment(\.visualStyle) private var visualStyle
     @State private var counter = TravelShareProgressCounter()
 
     /// Observation 只追蹤 body 裡讀到的欄位；把要看的三個值收成 Equatable
@@ -79,16 +81,23 @@ struct TravelShareStatusBar: View {
                     .accessibilityElement(children: .combine)
                     Spacer(minLength: 0)
                     Button(action: onOpenSettings) {
-                        Text("打開設定")
-                            .parentFont(.doodleHandwrite(14))
-                            .parentInk()
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(parentStyle == .classic ? ParentClassicColors.fieldFill : theme.paper))
-                            .overlay(Capsule().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
-                            // 視覺膠囊留在 Text；命中區撐到 HIG 44pt。
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                        if parentStyle != .classic && visualStyle != .classic {
+                            StyleChipFace("打開設定")
+                                // 視覺膠囊不變；命中區撐到 HIG 44pt。
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        } else {
+                            Text("打開設定")
+                                .parentFont(.doodleHandwrite(14))
+                                .parentInk()
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(parentStyle == .classic ? ParentClassicColors.fieldFill : theme.paper))
+                                .overlay(Capsule().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
+                                // 視覺膠囊留在 Text；命中區撐到 HIG 44pt。
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text("打開旅行共享設定"))

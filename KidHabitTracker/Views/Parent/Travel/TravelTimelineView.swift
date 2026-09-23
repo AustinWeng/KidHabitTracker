@@ -45,6 +45,8 @@ private struct TravelTripCard: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 的封面拿掉墨框（§3 照片框）、卡片不再補硬陰影空白。
+    @Environment(\.visualStyle) private var visualStyle
     @Environment(\.modelContext) private var modelContext
 
     /// 封面照片（id＋updatedAt＋imageFetchedAt 當縮圖 key）；在 task 裡算，不在 body。
@@ -89,8 +91,7 @@ private struct TravelTripCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .doodleCardStyle(background: background)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
         .accessibilityElement(children: .combine)
         .task(id: coverKey) {
             // coverPhotoId 優先、沒有就退回第一個地點的第一張；見 TravelCoverResolver
@@ -109,8 +110,7 @@ private struct TravelTripCard: View {
         )
         .frame(height: 100)
         .frame(maxWidth: .infinity)
-        .clipShape(shape)
-        .overlay(shape.stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2.5))
+        .modifier(DoodlePhotoFrame(shape: shape, legacyLineWidth: 2.5))
         .accessibilityHidden(true)
     }
 

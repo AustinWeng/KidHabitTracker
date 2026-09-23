@@ -994,8 +994,8 @@ struct SettingsView: View {
                 HStack(spacing: 12) {
                     childAvatarThumb(child)
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(parentStyle == .classic ? ParentClassicColors.fieldFill : .white))
-                        .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
+                        // 1.17 第 5 批：B／C 淡底圓、沒有墨框（兩條經典路原樣，見 StyleComponents）。
+                        .doodleAvatarRing()
                     VStack(alignment: .leading, spacing: 2) {
                         Text(child.name)
                             .parentFont(.doodleHandwrite(16))
@@ -1903,10 +1903,8 @@ struct SettingsView: View {
                         .parentInk()
                     Spacer()
                     HStack(spacing: 6) {
-                        Circle()
-                            .fill(iCloudAvailable ? theme.green : theme.orange)
-                            .frame(width: 10, height: 10)
-                            .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 1.5))
+                        // 1.17 第 5 批：B／C 用字色版綠／橘、沒有墨框（見 StyleComponents）。
+                        DoodleStatusDot(isOK: iCloudAvailable)
                         Text(iCloudAvailable ? String(localized: "已登入") : String(localized: "未登入"))
                             .parentFont(.doodleBody(14))
                             .parentInkSoft()
@@ -2151,7 +2149,9 @@ struct SettingsView: View {
                 .parentInkSoft(0.8)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .opacity(iCloudSyncEnabled ? 1 : 0.55)
+        // 1.17：iCloud 關閉時整張卡 55% 半透明只留給經典簡約；B／C 由停用的列
+        // （DoodleSettingsRow）自己換實色淡底＋次要字（§5.2）。
+        .classicDisabledOpacity(!iCloudSyncEnabled, 0.55)
         .settingsCardRow(background: theme.paper)
     }
 
@@ -3389,17 +3389,8 @@ struct ChangePINView: View {
                         .padding(.horizontal, 32)
                 }
 
-                // PIN dots
-                HStack(spacing: 16) {
-                    ForEach(0..<4, id: \.self) { index in
-                        Circle()
-                            .fill(index < currentInput.count
-                                  ? theme.primary
-                                  : (parentStyle == .classic ? ParentClassicColors.fieldFill : theme.paper))
-                            .frame(width: 16, height: 16)
-                            .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
-                    }
-                }
+                // PIN dots（1.17 第 5 批：B／C 換 StylePINDots，兩條經典路原樣）
+                DoodlePINDotsRow(filledCount: currentInput.count, legacyFill: theme.primary)
 
                 if showError {
                     Text(errorMessage)
@@ -4123,8 +4114,7 @@ struct TermsOfUseView: View {
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .doodleCardStyle(background: theme.paper)
-                    .padding(.trailing, DoodleTokens.shadowOffset.width)
-                    .padding(.bottom, DoodleTokens.shadowOffset.height)
+                    .doodleShadowOffsetPadding()
                 }
                 .padding(20)
             }
@@ -4208,17 +4198,9 @@ struct VerifyDeletePINView: View {
                         .padding(.horizontal, 32)
                 }
 
-                HStack(spacing: 16) {
-                    ForEach(0..<4, id: \.self) { index in
-                        Circle()
-                            .fill(index < pin.count
-                                  ? Color.appDanger
-                                  : (parentStyle == .classic ? ParentClassicColors.fieldFill : theme.paper))
-                            .frame(width: 16, height: 16)
-                            .overlay(Circle().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
-                    }
-                }
-                .padding(.vertical, 8)
+                // 1.17 第 5 批：B／C 換 StylePINDots（危險色），兩條經典路原樣。
+                DoodlePINDotsRow(filledCount: pin.count, legacyFill: Color.appDanger, danger: true)
+                    .padding(.vertical, 8)
 
                 if isPermanentlyLocked {
                     VStack(spacing: 4) {

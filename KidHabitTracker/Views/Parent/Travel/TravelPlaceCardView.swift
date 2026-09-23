@@ -16,6 +16,9 @@ struct TravelPlaceCardView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 的照片格、「×」、「＋」格與虛線膠囊拿掉墨框、半透明（§3、§5.2）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @Environment(\.dismiss) private var dismiss
     @Query private var allProfiles: [UserProfile]
 
@@ -319,8 +322,10 @@ struct TravelPlaceCardView: View {
                 .frame(minHeight: 34)
                 .background(
                     Capsule().stroke(
-                        parentStyle == .classic ? Color.secondary.opacity(0.5) : theme.ink,
-                        style: StrokeStyle(lineWidth: 2, dash: [5, 4])
+                        parentStyle == .classic
+                            ? Color.secondary.opacity(0.5)
+                            : (visualStyle == .classic ? theme.ink : tokens.inkSoft),
+                        style: StrokeStyle(lineWidth: visualStyle == .classic || parentStyle == .classic ? 2 : 1.5, dash: [5, 4])
                     )
                 )
                 // 視覺維持 34pt 與旁邊的 pill 對齊，命中區擴到 44pt（設計稿 .pill--dashed min-height:44）。
@@ -339,7 +344,6 @@ struct TravelPlaceCardView: View {
         let inkSoft = theme.inkSoft
         let ink = theme.ink
         let paper = theme.paper
-        let isClassic = parentStyle == .classic
         let photoCount = photos.count
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
             ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
@@ -349,8 +353,7 @@ struct TravelPlaceCardView: View {
                     } label: {
                         TravelPhotoThumbnail(photoID: photo.id, updatedAt: photo.updatedAt, imageFetchedAt: photo.imageFetchedAt)
                             .aspectRatio(1, contentMode: .fit)
-                            .clipShape(shape)
-                            .overlay(shape.stroke(ink, lineWidth: isClassic ? 0 : 2.5))
+                            .modifier(DoodlePhotoFrame(shape: shape, legacyLineWidth: 2.5))
                     }
                     .buttonStyle(.plain)
                     // 不小心加進來的照片可以拿掉：右上「×」／長按／VoiceOver 動作
@@ -376,6 +379,19 @@ struct TravelPlaceCardView: View {
             if isAtPhotoCap {
                 // 軟上限：不放「＋」格（正向口吻在下方 caption）。
                 EmptyView()
+            } else if isStyled {
+                // 1.17 B／C：實色次要色虛線格（1.16 是墨框／60% 透明虛線）。
+                if isAddingPhoto {
+                    StyleAddTile(cornerRadius: 12, systemName: nil)
+                        .aspectRatio(1, contentMode: .fit)
+                        .accessibilityLabel("星寶在整理照片…")
+                } else {
+                    PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
+                        StyleAddTile(cornerRadius: 12, iconSize: 24)
+                            .aspectRatio(1, contentMode: .fit)
+                    }
+                    .accessibilityLabel("加照片")
+                }
             } else if isAddingPhoto {
                 shape
                     .fill(paper)
@@ -406,7 +422,29 @@ struct TravelPlaceCardView: View {
     /// 角落內縮 4pt，命中 44pt 往格子內延伸、全部落在格子裡（不壓到相鄰格、也不
     /// 靠 LazyVGrid 外的區域能不能被點）。VoiceOver 不另列這顆鈕——照片格已有
     /// 「移除這張照片」自訂動作，免得每張照片要滑兩個元素。
+    @ViewBuilder
     private func removePhotoBadge(_ photo: TravelPhoto) -> some View {
+        if isStyled {
+            // 1.17 B／C：白圓「×」（B 小柔影、C 細邊），停用時換實色停用樣式（不半透明）。
+            Button {
+                pendingPhotoRemoval = photo
+            } label: {
+                StyleCircleFace(systemName: "xmark", diameter: 24, iconSize: 11)
+                    .frame(width: 44, height: 44, alignment: .topTrailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(4)
+            .disabled(isAddingPhoto)
+            .accessibilityHidden(true)
+        } else {
+            legacyRemovePhotoBadge(photo)
+        }
+    }
+
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
+    private func legacyRemovePhotoBadge(_ photo: TravelPhoto) -> some View {
         let isClassic = parentStyle == .classic
         return Button {
             pendingPhotoRemoval = photo
@@ -433,7 +471,8 @@ struct TravelPlaceCardView: View {
         TextField("寫一句那天的回憶…", text: $quote)
             .parentFont(.doodleHandwrite(16))
             .parentInk()
-            .doodleFieldBox()
+            // 直接放在頁面背景上（沒有外層卡）：B 改白底輸入框（見 doodleFieldBox）。
+            .doodleFieldBox(onPage: true)
             .submitLabel(.done)
             .onSubmit { saveIfNeeded() }
     }
@@ -460,10 +499,12 @@ struct TravelPlaceCardView: View {
         .buttonStyle(.doodle(.danger, fullWidth: true))
         // 加照片進行中停用：addPhoto 的 Task 回來會對這個 place 建關係、寫欄位。
         .disabled(isAddingPhoto)
-        .opacity(isAddingPhoto ? 0.5 : 1)
+        // B／C 的停用外觀交給 DoodleButtonStyle，不再疊一層半透明（§5.2）。
+        .opacity(isAddingPhoto && !isStyled ? 0.5 : 1)
         // 與上方「一句話回憶」輸入框拉開（鍵盤彈出時這顆正好在拇指區），降低誤觸。
         .padding(.top, 24)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
+        // 硬陰影的右側補位只留給經典簡約兩條路（B／C 是柔影）。
+        .padding(.trailing, isStyled ? 0 : DoodleTokens.shadowOffset.width)
     }
 
     // MARK: Actions

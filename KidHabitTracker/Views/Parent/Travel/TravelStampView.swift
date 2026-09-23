@@ -14,6 +14,10 @@ struct TravelStampView: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批（§2.3、§5.2）：B／C 不旋轉、沒有墨框——B＝白色 3pt 貼紙邊＋柔影、
+    /// 內圈主題色虛線；C＝1.5pt 細邊、內圈主題淡描邊虛線。金章 B 黃底、C 淡黃底。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     init(name: String, dateText: String?, size: CGFloat = 88, gold: Bool = false) {
         self.name = name
@@ -24,16 +28,32 @@ struct TravelStampView: View {
 
     private var isLarge: Bool { size >= 80 }
 
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
+    /// 地名／日期欄的左右留白。經典簡約兩條路照 1.16（大章 10、小章 6）。
+    /// 1.17 B／C：SF Rounded 比手寫字寬，照舊留白時小章的「台南安平」排成一行、字壓到
+    /// 內圈虛線，大章的日期也碰線。改成讓文字欄收進內圈虛線裡：小章約取內圈的內接方形寬
+    /// （56pt 章 → 欄寬 32，四個字自然斷成兩行；44pt 章 → 欄寬 24），大章留 16（欄寬 56，
+    /// 日期必要時照 minimumScaleFactor 縮小）。
+    private var textInset: CGFloat {
+        guard isStyled else { return isLarge ? 10 : 6 }
+        return isLarge ? 16 : (size * 0.22).rounded()
+    }
+
     var body: some View {
         ZStack {
-            Circle()
-                .fill(gold ? theme.yellow : theme.paper)
-            Circle()
-                .strokeBorder(theme.ink, lineWidth: parentStyle == .classic ? 2 : 3)
-            Circle()
-                .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
-                .foregroundStyle(theme.ink.opacity(0.55))
-                .padding(6)
+            if isStyled {
+                styledRings
+            } else {
+                Circle()
+                    .fill(gold ? theme.yellow : theme.paper)
+                Circle()
+                    .strokeBorder(theme.ink, lineWidth: parentStyle == .classic ? 2 : 3)
+                Circle()
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                    .foregroundStyle(theme.ink.opacity(0.55))
+                    .padding(6)
+            }
             VStack(spacing: 3) {
                 Text(name)
                     .parentFont(.doodleHandwrite(isLarge ? 13 : 11))
@@ -46,15 +66,32 @@ struct TravelStampView: View {
                     dateLabel(dateText)
                 }
             }
-            .padding(.horizontal, isLarge ? 10 : 6)
+            .padding(.horizontal, textInset)
         }
         .frame(width: size, height: size)
-        .rotationEffect(.degrees(parentStyle == .classic ? 0 : -6))
+        .rotationEffect(.degrees(parentStyle == .classic || isStyled ? 0 : -6))
         // 圖像型元件：圓框是固定 56／88pt，Dynamic Type 封頂在 xxxLarge，
         // AX 字級不再把地名／日期撐出圓框（文字內容由旁邊列表照常放大朗讀）。
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
+    }
+
+    /// 1.17 B／C 的章面：外圈白貼紙邊（B）／細邊（C），內圈一圈實色虛線（不用半透明）。
+    @ViewBuilder
+    private var styledRings: some View {
+        let candy = visualStyle == .candy
+        let fill: Color = gold ? (candy ? tokens.yellow : Color(hex: "FFF4D6")) : tokens.surface
+        let outer: Color = candy ? .white : (gold ? Color(hex: "FBE2A6") : tokens.cardBorder)
+        let inner: Color = gold ? (candy ? tokens.ink : Color(hex: "F2C766")) : (candy ? tokens.ringStrong : tokens.tintBorder)
+        Circle()
+            .fill(fill)
+            .shadow(color: candy ? tokens.cardShadowColor : .clear, radius: 4, x: 0, y: 3)
+        Circle()
+            .strokeBorder(outer, lineWidth: candy ? 3 : 1.5)
+        Circle()
+            .strokeBorder(inner, style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+            .padding(size >= 80 ? 7 : 5)
     }
 
     @ViewBuilder

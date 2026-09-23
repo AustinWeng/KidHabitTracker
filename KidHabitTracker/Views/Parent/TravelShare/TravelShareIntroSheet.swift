@@ -16,12 +16,14 @@ struct TravelShareIntroSheet: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B 星寶 −6°、C 不轉（§2.3）；卡片不再補硬陰影空白。
+    @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
                 MascotView(mood: .happy, size: 72)
-                    .rotationEffect(.degrees(6))
+                    .rotationEffect(.degrees(introMascotTilt))
                     .padding(.top, 8)
 
                 Text("旅行回憶全家共享")
@@ -52,8 +54,7 @@ struct TravelShareIntroSheet: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .doodleCardStyle(background: theme.paper)
-                .padding(.trailing, DoodleTokens.shadowOffset.width)
-                .padding(.bottom, DoodleTokens.shadowOffset.height)
+                .doodleShadowOffsetPadding()
 
                 VStack(spacing: 10) {
                     Button(action: onStart) {
@@ -79,6 +80,15 @@ struct TravelShareIntroSheet: View {
         .presentationDetents([.fraction(0.78), .large])
         .presentationDragIndicator(.hidden)
         .interactiveDismissDisabled()
+    }
+
+    private var introMascotTilt: Double {
+        guard parentStyle != .classic else { return 6 }
+        switch visualStyle {
+        case .candy:     return -6
+        case .storybook: return 0
+        case .classic:   return 6
+        }
     }
 
     private func introRow(icon: String, fill: Color, text: String) -> some View {

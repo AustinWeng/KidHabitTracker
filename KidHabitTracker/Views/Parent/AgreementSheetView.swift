@@ -17,8 +17,20 @@ struct AgreementSheetView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 的「＋ 自己寫」、步進鈕與扣星數字（§3、§5.2）；經典簡約兩條路不動。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]
+
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
+    /// 扣星數字：B 墨色（糖果貼紙一律墨字）、C 約定色組的暖紅 `#A0421A`（§1.3）；
+    /// 經典簡約兩條路維持 1.16 的暖橘。
+    private var deductionInk: Color {
+        guard isStyled else { return Self.deductionWarm }
+        return visualStyle == .candy ? tokens.ink : Color(hex: "A0421A")
+    }
 
     // MARK: Form state
 
@@ -187,12 +199,18 @@ struct AgreementSheetView: View {
             Text("為什麼呢？（必選）")
                 .parentFont(.doodleHandwrite(15))
                 .parentInk()
-            WrapChipsLayout(spacing: 8) {
+            // 1.17 B／C：每顆貼紙（約 26pt 高）的排版框撐到 44pt、整塊可點（§5.2），列距
+            // 改 0——上下兩列的 44pt 命中區剛好相接、不重疊（看起來的列間距約 18pt）。
+            // 整塊上下各收回 8pt，貼紙和標題、卡片底緣的距離維持原樣；第一列與最後一列
+            // 多出來的命中區伸進標題下方與卡片內距的空白，那裡沒有可點的東西。
+            // 經典簡約兩條路照舊（列距 8、不收回）。
+            WrapChipsLayout(spacing: 8, lineSpacing: isStyled ? 0 : nil) {
                 ForEach(Self.reasonTemplates, id: \.self) { reason in
                     reasonChip(reason)
                 }
                 customReasonChip
             }
+            .padding(.vertical, isStyled ? -8 : 0)
             if useCustomReason {
                 TextField("寫下這次的約定原因…", text: $customReason)
                     .focused($customReasonFocused)
@@ -204,8 +222,7 @@ struct AgreementSheetView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     private func reasonChip(_ reason: String) -> some View {
@@ -215,7 +232,7 @@ struct AgreementSheetView: View {
             useCustomReason = false
             customReasonFocused = false
         } label: {
-            DoodleStickerChip(
+            let chip = DoodleStickerChip(
                 text: reason,
                 fill: selected ? theme.primary : theme.paper,
                 // 1.17：選中時交給 DoodleStickerChip 依風格決定字色——經典簡約
@@ -225,6 +242,11 @@ struct AgreementSheetView: View {
                 tilt: selected ? -1.5 : 0,
                 font: .doodleHandwrite(14)
             )
+            if isStyled {
+                chip.styleHitFrame()
+            } else {
+                chip
+            }
         }
         .buttonStyle(.plain)
     }
@@ -245,6 +267,28 @@ struct AgreementSheetView: View {
                     .background(
                         Capsule().fill(useCustomReason ? theme.primary : ParentClassicColors.fieldFill)
                     )
+            } else if isStyled {
+                // 1.17 B／C：選中時和其他原因貼紙同一個樣子；未選是虛線膠囊（實色次要字，
+                // 不旋轉、不半透明）。排版框和其他貼紙一樣撐到 44pt、整塊可點（§5.2）。
+                Group {
+                    if useCustomReason {
+                        DoodleStickerChip(text: String(localized: "＋ 自己寫"), fill: theme.primary)
+                    } else {
+                        Text("＋ 自己寫")
+                            .font(.styleCaption(visualStyle == .candy ? 14 : 13))
+                            .foregroundStyle(tokens.inkSoft)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(tokens.surface))
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    tokens.inkSoft,
+                                    style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                                )
+                            )
+                    }
+                }
+                .styleHitFrame()
             } else {
                 Text("＋ 自己寫")
                     .font(.doodleHandwrite(14))
@@ -281,11 +325,15 @@ struct AgreementSheetView: View {
                 .disabled(starsToDeduct <= (capLocked ? 0 : 1))
                 HStack(spacing: 6) {
                     Text("−\(starsToDeduct)")
-                        .font(parentStyle == .classic ? .title.bold() : .doodleDisplay(28))
-                        .foregroundStyle(Self.deductionWarm)
-                    Image(systemName: "star.fill")
-                        .font(.title3)
-                        .foregroundStyle(theme.starIcon)
+                        .font(parentStyle == .classic ? .title.bold() : (isStyled ? .styleNumber(30) : .doodleDisplay(28)))
+                        .foregroundStyle(deductionInk)
+                    if isStyled {
+                        StyleStar(size: 22)
+                    } else {
+                        Image(systemName: "star.fill")
+                            .font(.title3)
+                            .foregroundStyle(theme.starIcon)
+                    }
                 }
                 .frame(minWidth: 74)
                 AgreementStepButton(systemName: "plus") {
@@ -309,8 +357,7 @@ struct AgreementSheetView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.paper)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     private var makeupCard: some View {
@@ -320,7 +367,9 @@ struct AgreementSheetView: View {
                     .parentFont(.doodleHandwrite(16))
                     .parentInk()
             }
-            .tint(theme.primary)
+            // 1.17：B／C 的 `primary` 是淡色填色，開關打開時幾乎看不出來；改用它的字色版
+            // （經典簡約的 `primaryText` 就是 `primary`，逐值不變）。
+            .tint(theme.primaryText)
             if makeupEnabled {
                 TextField("補救任務名稱", text: $makeupTitle)
                     .parentFont(.doodleHandwrite(16))
@@ -337,11 +386,15 @@ struct AgreementSheetView: View {
                     .disabled(makeupPoints <= 1)
                     HStack(spacing: 4) {
                         Text("+\(makeupPoints)")
-                            .font(parentStyle == .classic ? .title3.bold() : .doodleDisplay(20))
+                            .font(parentStyle == .classic ? .title3.bold() : (isStyled ? .styleNumber(22) : .doodleDisplay(20)))
                             .parentInk()
-                        Image(systemName: "star.fill")
-                            .font(.footnote)
-                            .foregroundStyle(theme.starIcon)
+                        if isStyled {
+                            StyleStar(size: 15)
+                        } else {
+                            Image(systemName: "star.fill")
+                                .font(.footnote)
+                                .foregroundStyle(theme.starIcon)
+                        }
                     }
                     .frame(minWidth: 52)
                     AgreementStepButton(systemName: "plus", size: 28) {
@@ -373,8 +426,7 @@ struct AgreementSheetView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.lime, tilt: 0.4, classicBackground: theme.lime.opacity(0.45))
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     /// Earn-back follows the deduction amount until customized by hand.
@@ -489,16 +541,14 @@ struct AgreementHistoryView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
                 .doodleCardStyle(background: theme.cream)
-                .padding(.trailing, DoodleTokens.shadowOffset.width)
-                .padding(.bottom, DoodleTokens.shadowOffset.height)
+                .doodleShadowOffsetPadding()
             } else {
                 Text("長按記錄可撤銷（星星會退回）")
                     .parentFont(.doodleBody(12))
                     .parentInkSoft()
                 ForEach(records, id: \.id) { record in
                     AgreementRecordCard(record: record, style: .parent)
-                        .padding(.trailing, DoodleTokens.shadowOffset.width)
-                        .padding(.bottom, DoodleTokens.shadowOffset.height)
+                        .doodleShadowOffsetPadding()
                         .contextMenu {
                             Button(role: .destructive) {
                                 pendingRevokeId = record.id
@@ -802,8 +852,24 @@ struct AgreementStepButton: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
+        if parentStyle != .classic && visualStyle != .classic {
+            // 1.17 B／C：頂列圓鈕的白圓（B 藍柔影、C 細邊）；停用換實色淡底＋次要色、
+            // 不再整顆 35% 半透明（§5.2）。視覺維持 34／28pt，命中區撐到 44 以上。
+            Button(action: action) {
+                StyleCircleFace(systemName: systemName, diameter: size + 2, iconSize: size * 0.42)
+                    .styleHitArea(max(5, (46 - size) / 2))
+            }
+            .buttonStyle(StylePressScaleButtonStyle())
+        } else {
+            legacyBody
+        }
+    }
+
+    /// 1.8 經典簡約與 1.16 手繪 A，原樣。
+    private var legacyBody: some View {
         Button(action: action) {
             if parentStyle == .classic {
                 Image(systemName: systemName)
@@ -842,6 +908,11 @@ struct AgreementStepButton: View {
 /// chip would overflow the proposed width.
 struct WrapChipsLayout: Layout {
     var spacing: CGFloat = 8
+    /// 列與列的距離；nil＝同 `spacing`（1.16 的行為）。1.17 B／C 的貼紙排版框已撐到
+    /// 44pt，列距傳 0。
+    var lineSpacing: CGFloat? = nil
+
+    private var rowSpacing: CGFloat { lineSpacing ?? spacing }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
@@ -853,7 +924,7 @@ struct WrapChipsLayout: Layout {
             let size = subview.sizeThatFits(.unspecified)
             if x > 0, x + size.width > maxWidth {
                 x = 0
-                y += rowHeight + spacing
+                y += rowHeight + rowSpacing
                 rowHeight = 0
             }
             x += size.width + spacing
@@ -872,7 +943,7 @@ struct WrapChipsLayout: Layout {
             let size = subview.sizeThatFits(.unspecified)
             if x > bounds.minX, x + size.width > bounds.maxX {
                 x = bounds.minX
-                y += rowHeight + spacing
+                y += rowHeight + rowSpacing
                 rowHeight = 0
             }
             subview.place(at: CGPoint(x: x, y: y), proposal: .unspecified)

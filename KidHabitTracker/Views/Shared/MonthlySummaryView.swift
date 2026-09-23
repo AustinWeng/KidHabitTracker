@@ -19,6 +19,14 @@ struct MonthlySummaryView: View {
     @State private var anchor: Date = Calendar.current.startOfMonth(for: Date())
     @State private var showPicker = false
 
+    /// 1.17 第 5 批：B／C 把系統清單＋系統白卡換成兩種風格（同週總覽）；
+    /// 經典簡約的家長（1.8 原生）與 1.16 手繪 A 維持系統清單原樣。
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
     private var monthRange: (start: Date, end: Date) {
         ActivitySummary.monthRange(containing: anchor)
     }
@@ -36,6 +44,127 @@ struct MonthlySummaryView: View {
     }
 
     var body: some View {
+        if isStyled {
+            styledBody
+        } else {
+            legacyBody
+        }
+    }
+
+    // MARK: 1.17 B／C
+
+    private var styledBody: some View {
+        List {
+            Section {
+                styledMonthNavigator
+                    .doodleListRow(vertical: 4)
+
+                HStack(spacing: 12) {
+                    SummaryStatTile(
+                        label: String(localized: "完成任務"),
+                        value: approvedTasks.count,
+                        icon: "checkmark.circle.fill",
+                        kind: .tasks
+                    )
+                    SummaryStatTile(
+                        label: String(localized: "兌換獎勵"),
+                        value: redemptions.count,
+                        icon: "gift.fill",
+                        kind: .rewards
+                    )
+                }
+                .doodleListRow()
+            }
+
+            if !approvedTasks.isEmpty {
+                Section {
+                    ForEach(approvedTasks, id: \.id) { task in
+                        CompletedTaskRow(task: task, showChildName: childFilter == nil)
+                            .summaryCardRow()
+                    }
+                } header: {
+                    DoodleSectionHeader(text: String(localized: "完成的任務"))
+                }
+            }
+
+            if !redemptions.isEmpty {
+                Section {
+                    ForEach(redemptions, id: \.id) { redemption in
+                        RedemptionHistoryRow(
+                            redemption: redemption,
+                            showChildName: childFilter == nil
+                        )
+                        .summaryCardRow()
+                    }
+                } header: {
+                    DoodleSectionHeader(text: String(localized: "兌換過的獎勵"))
+                }
+            }
+
+            if approvedTasks.isEmpty && redemptions.isEmpty {
+                Section {
+                    SummaryEmptyNote(text: String(localized: "這個月還沒有活動紀錄"))
+                        .doodleListRow()
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background { StyleBackdrop(band: childFilter == nil ? .parent : .hero) }
+        .navigationTitle("月曆紀錄")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                SummaryNavTitle(text: String(localized: "月曆紀錄"))
+            }
+        }
+        .sheet(isPresented: $showPicker) {
+            MonthYearPickerSheet(anchor: $anchor)
+                .presentationDetents([.medium])
+        }
+    }
+
+    /// 左右是頂列圓鈕（B 白圓＋藍柔影、C 白圓＋細邊；到本月時換實色停用樣式，
+    /// 不再 30% 半透明），中間的月份膠囊是一般卡片（§3）。
+    private var styledMonthNavigator: some View {
+        HStack(spacing: 12) {
+            Button {
+                shiftMonth(-1)
+            } label: {
+                StyleCircleFace(systemName: "chevron.left", diameter: 44, iconSize: 16)
+            }
+            .buttonStyle(StylePressScaleButtonStyle())
+            .accessibilityLabel(Text("上個月"))
+
+            Button {
+                showPicker = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 16, weight: .bold))
+                    Text(monthTitle)
+                        .font(.styleTitle(visualStyle == .candy ? 17 : 16))
+                }
+                .foregroundStyle(tokens.ink)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .doodleCardStyle(cornerRadius: 22)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                shiftMonth(1)
+            } label: {
+                StyleCircleFace(systemName: "chevron.right", diameter: 44, iconSize: 16)
+            }
+            .buttonStyle(StylePressScaleButtonStyle())
+            .disabled(isAtOrBeyondCurrentMonth)
+            .accessibilityLabel(Text("下個月"))
+        }
+    }
+
+    // MARK: 1.16 原樣
+
+    private var legacyBody: some View {
         List {
             Section {
                 monthNavigator
@@ -192,6 +321,12 @@ struct MonthlySummaryView: View {
 struct MonthYearPickerSheet: View {
     @Binding var anchor: Date
     @Environment(\.dismiss) private var dismiss
+    /// 1.17 第 5 批：B／C 換背景與工具列按鈕（滾輪本身維持系統控制項）。
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.doodleTheme) private var theme
+
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
 
     @State private var selectedYear: Int = Calendar.current.component(.year, from: Date())
     @State private var selectedMonth: Int = Calendar.current.component(.month, from: Date())
@@ -224,16 +359,33 @@ struct MonthYearPickerSheet: View {
             }
             .navigationTitle("選擇月份")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+            .background {
+                if isStyled {
+                    StyleBackdrop(band: .parent)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("確定") {
-                        commit()
-                        dismiss()
+            }
+            .toolbar {
+                if isStyled {
+                    ToolbarItem(placement: .cancellationAction) {
+                        DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
                     }
-                    .fontWeight(.semibold)
+                    ToolbarItem(placement: .confirmationAction) {
+                        DoodleToolbarTextButton(text: String(localized: "確定"), fill: theme.primary) {
+                            commit()
+                            dismiss()
+                        }
+                    }
+                } else {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("確定") {
+                            commit()
+                            dismiss()
+                        }
+                        .fontWeight(.semibold)
+                    }
                 }
             }
             .onAppear {

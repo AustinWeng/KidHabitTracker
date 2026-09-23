@@ -480,7 +480,7 @@ struct TaskCreationView: View {
                                displayedComponents: .date)
                         .parentFont(.doodleHandwrite(16))
                         .parentInk()
-                        .tint(theme.primary)
+                        .tint(theme.primaryText)
                 }
 
                 // 1.13：同一範本重複指派給同一小孩會出現兩張相同任務卡、
@@ -672,7 +672,7 @@ struct EditAssignmentView: View {
                                        displayedComponents: .date)
                                 .parentFont(.doodleHandwrite(16))
                                 .parentInk()
-                                .tint(theme.primary)
+                                .tint(theme.primaryText)
                         }
                     }
                     .doodleListRow()
@@ -768,26 +768,43 @@ struct TemplateSelectorRow: View {
     /// Subscribes this row to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    /// 1.17 B／C：已指派（不可選）的列改實色停用樣式——圖示章換淡底（B 分隔線藍、
+    /// C 暖灰）＋次要色圖示、標題換次要色，不再 45% 半透明（§5.2）。經典簡約兩條路照舊。
+    private var styledAssigned: Bool {
+        assignedTo != nil && parentStyle != .classic && visualStyle != .classic
+    }
 
     var body: some View {
         HStack(spacing: 12) {
             DoodleIconBadge(
                 systemName: template.iconName,
-                tint: theme.ink,
-                fill: Color.forCategory(template.category).opacity(0.6),
+                tint: styledAssigned ? tokens.inkSoft : theme.ink,
+                fill: styledAssigned
+                    ? (visualStyle == .candy ? tokens.divider : tokens.warmGray)
+                    : Color.forCategory(template.category).opacity(0.6),
                 size: 32
             )
             VStack(alignment: .leading, spacing: 2) {
-                Text(template.title)
-                    .parentFont(.doodleHandwrite(16))
-                    .parentInk()
+                if styledAssigned {
+                    Text(template.title)
+                        .parentFont(.doodleHandwrite(16))
+                        .parentInkSoft()
+                } else {
+                    Text(template.title)
+                        .parentFont(.doodleHandwrite(16))
+                        .parentInk()
+                }
                 if let assignedTo {
                     Text("已指派給 \(assignedTo)")
                         .parentFont(.doodleBody(12))
                         .parentInkSoft()
                 }
             }
-            .opacity(assignedTo == nil ? 1 : 0.45)
+            .classicDisabledOpacity(assignedTo != nil, 0.45)
             Spacer()
             if isSelected {
                 Image(systemName: "checkmark")
@@ -890,23 +907,15 @@ struct TaskTemplateEditView: View {
                                 .parentFont(.doodleHandwrite(16))
                                 .parentInk()
                         }
-                        .tint(theme.primary)
+                        .tint(theme.primaryText)
                     }
                     .doodleListRow()
                 }
 
                 Section {
                     DoodleFormCard(title: String(localized: "圖示"), background: theme.paper) {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 12) {
-                            ForEach(iconChoices, id: \.self) { icon in
-                                Button {
-                                    iconName = icon
-                                } label: {
-                                    DoodleIconPickerCell(systemName: icon, isSelected: iconName == icon)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
+                        // 經典簡約 7 欄；B／C 6 欄，36pt 小格的 44pt 命中區才不會和隔壁重疊。
+                        DoodleIconPickerGrid(icons: iconChoices, selection: $iconName)
                     }
                     .doodleListRow()
                 }

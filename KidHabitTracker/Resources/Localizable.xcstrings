@@ -32213,6 +32213,78 @@
         }
       }
     },
+    "上個月": {
+      "comment": "1.17 第 5 批長尾畫面：月曆紀錄的左圓鈕（VoiceOver）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous month"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前の月"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上個月"
+          }
+        }
+      }
+    },
+    "下個月": {
+      "comment": "1.17 第 5 批長尾畫面：月曆紀錄的右圓鈕（VoiceOver）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next month"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次の月"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下個月"
+          }
+        }
+      }
+    },
+    "已輸入 %lld 位": {
+      "comment": "1.17 第 5 批長尾畫面：PIN 圓點（VoiceOver，唸已輸入幾位）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld digits entered"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 桁入力済み"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已輸入 %lld 位"
+          }
+        }
+      }
+    },
     "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。": {
       "comment": "1.17 隱私頁 §3.5 清理與重試（PR7 驗收必修 2：冷啟動＋回前景重試、180 天、需登入 iCloud）",
       "extractionState": "manual",

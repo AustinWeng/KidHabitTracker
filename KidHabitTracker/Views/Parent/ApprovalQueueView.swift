@@ -112,8 +112,7 @@ struct ApprovalQueueView: View {
         .padding(.vertical, 28)
         .padding(.horizontal, 16)
         .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -392,6 +391,9 @@ struct ReviewedTaskRow: View {
     var onApprove: (() -> Void)? = nil
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 第 5 批：B／C 的「改判通過」是通過色組的小膠囊鈕（沒有墨框、手寫字）。
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
         HStack(spacing: 12) {
@@ -432,7 +434,13 @@ struct ReviewedTaskRow: View {
                     textColor: theme.ink,
                     font: .doodleHandwrite(12)
                 )
-                if task.status == .rejected, let onApprove {
+                if task.status == .rejected, let onApprove, parentStyle != .classic && visualStyle != .classic {
+                    Button(action: onApprove) {
+                        StyleChipFace("改判通過", kind: .positive)
+                            .styleHitArea()
+                    }
+                    .buttonStyle(.plain)
+                } else if task.status == .rejected, let onApprove {
                     Button(action: onApprove) {
                         Text("改判通過")
                             .font(.doodleHandwrite(12))

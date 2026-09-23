@@ -423,16 +423,27 @@ private struct BubbleShape: Shape {
 
 // MARK: - Pill badge
 
+/// 1.17（DESIGN_1.17_STYLES.md §3「DoodlePill」）：
+/// - candy（B）：白膠囊（或呼叫端的填色）、無框、墨字 14／700
+/// - storybook（C）：暖灰膠囊（或呼叫端的淡色）、無框、次要字 13／700
+///   （淡色底上 inkSoft 不到 4.5:1 時改墨色，見 `StyleTokens.softInk(on:)`）
+/// - classic：1.8 經典簡約與 1.16 手繪 A 兩條路一行不改
 struct DoodlePill: View {
     let label: String
     var icon: String? = nil
     var fill: Color? = nil
-    var font: Font = .doodleHandwrite(14)
+    /// nil＝依風格：手繪 A 是 1.16 的 `.doodleHandwrite(14)`，B／C 是 §2.5 的
+    /// SF Rounded bold（B 14、C 13）。型別是 `ParentFontSpec`（工廠名和
+    /// `Font.doodleXxx` 一樣），呼叫端照舊寫 `.doodleHandwrite(13)`：手繪 A
+    /// 拿到同一個 Gaegu，B／C 換成新字型（§2.5：兩種新風格不再用 Gaegu）。
+    var font: ParentFontSpec? = nil
 
     @Environment(\.doodleTheme) private var theme
     /// 1.8 家長介面風格: classic parent mode drops the ink outline and the
     /// handwritten face — a flat tinted capsule, like a native tag.
     @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if parentStyle == .classic {
@@ -445,18 +456,41 @@ struct DoodlePill: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
             .background(Capsule().fill(fill ?? ParentClassicColors.fieldFill))
-        } else {
+        } else if visualStyle == .classic {
+            // 1.16 手繪 A 原樣。
             HStack(spacing: 4) {
                 if let icon { Image(systemName: icon).font(.system(size: 12, weight: .bold)) }
                 Text(label)
             }
-            .font(font)
+            .font(font?.doodleFont ?? .doodleHandwrite(14))
             .foregroundStyle(theme.ink)
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
             .background(Capsule().fill(fill ?? theme.paper))
             .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
+        } else {
+            styledBody
         }
+    }
+
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        // C 的「白」膠囊放在白卡／白底上會整個看不見：呼叫端傳白色（舊色票的
+        // `theme.paper`／`cream` 在 C 都是白）時改用 C 的中性膠囊色暖灰（§1.5 膠囊）。
+        let requested = (!candy && fill.map(isWhite) == true) ? nil : fill
+        let background = requested ?? (candy ? tokens.surface : tokens.warmGray)
+        // B 一律墨字（§1.1：糖果色上不放 inkSoft）；C 預設暖灰底用次要字（5.23:1）。
+        let foreground = candy ? tokens.ink : tokens.softInk(on: background)
+
+        return HStack(spacing: 4) {
+            if let icon { Image(systemName: icon).font(.system(size: candy ? 12 : 11, weight: .bold)) }
+            Text(label)
+        }
+        .font(font?.styleFont(visualStyle) ?? .styleCaption(candy ? 14 : 13))
+        .foregroundStyle(foreground)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(background))
     }
 }
 
@@ -478,7 +512,10 @@ struct DoodleStickerChip: View {
     var textColor: Color? = nil
     /// degrees, keep within ±1.5 for the subtle hand-placed look
     var tilt: Double = 0
-    var font: Font = .doodleHandwrite(14)
+    /// nil＝依風格：手繪 A 是 1.16 的 `.doodleHandwrite(14)`，B／C 是 SF Rounded
+    /// bold（B 14、C 13）。和 DoodlePill 一樣用 `ParentFontSpec`，呼叫端的
+    /// `.doodleHandwrite(12)` 在手繪 A 維持 Gaegu、在 B／C 換成新字型（§2.5）。
+    var font: ParentFontSpec? = nil
 
     @Environment(\.doodleTheme) private var theme
     /// 1.8 家長介面風格: classic parent mode flattens the sticker into a
@@ -512,7 +549,7 @@ struct DoodleStickerChip: View {
     /// 1.16 手繪 A，逐像素不變。
     private var legacyBody: some View {
         Text(text)
-            .font(font)
+            .font(font?.doodleFont ?? .doodleHandwrite(14))
             .foregroundStyle(textColor ?? .white)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
@@ -536,7 +573,10 @@ struct DoodleStickerChip: View {
     /// `text` 字。兩者都**沒有**墨框、硬陰影與旋轉（`tilt` 在這裡被忽略）。
     private var styledBody: some View {
         let candy = visualStyle == .candy
-        let background = fill ?? (candy ? tokens.candy : tokens.tint)
+        // C 的白色貼紙（呼叫端傳 `theme.paper`，例如約定原因的未選中、成長頁的「—」）
+        // 在白卡上看不見，改用 C 的中性膠囊色暖灰；B 的白貼紙有白邊＋柔影，維持白色。
+        let whiteOnStorybook = !candy && fill.map(isWhite) == true
+        let background = whiteOnStorybook ? tokens.warmGray : (fill ?? (candy ? tokens.candy : tokens.tint))
         // 呼叫端自己指定填色時（theme.lime／gold／tintBorder…）一律回墨色：
         // C 的 `text` 放在那些淡色上只有 3.80–4.38:1，墨色則是 10.0–13.3:1；
         // 預設填色（`tint`）才用 `text`（4.59–5.43:1，符合 §1.3 的 4.5 門檻）。
@@ -544,7 +584,9 @@ struct DoodleStickerChip: View {
             ?? ((candy || fill != nil) ? tokens.ink : tokens.text)
 
         return Text(text)
-            .font(font)
+            // 1.17 第 2 批：B／C 不再用 Gaegu（第 4 批留下的缺口——數字與英文
+            // 還是手寫字，例如成長卡的「身高 P53」）。
+            .font(font?.styleFont(visualStyle) ?? .styleCaption(candy ? 14 : 13))
             .foregroundStyle(foreground)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
@@ -598,4 +640,13 @@ struct DashedStarRing: View {
             spin = 360
         }
     }
+}
+
+// MARK: - 1.17 共用小工具
+
+/// 是不是（不透明的）白色。B／C 的 `theme.paper`、`theme.cream` 都是白。
+private func isWhite(_ color: Color) -> Bool {
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    guard UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a) else { return false }
+    return r > 0.995 && g > 0.995 && b > 0.995 && a > 0.995
 }

@@ -10,10 +10,12 @@ import SwiftUI
 struct DoodleProgressRing: View {
     var progress: Double     // 0…1
     var size: CGFloat = 140
-    var lineWidth: CGFloat = 14
+    /// nil＝依風格：classic 14（1.16 預設）；B size×0.107、C size×0.1375（§3）。
+    var lineWidth: CGFloat? = nil
     var accent: Color? = nil
-    /// B 的白色圓盤（進度卡放在糖果色卡上時要，白卡上就不用）。
-    var disc: Bool = false
+    /// B 的白色圓盤。nil＝依風格：B 有（§3「白圓盤＋…」；放在白卡上看不出來也無妨）、
+    /// C 與 classic 沒有。呼叫端可明確關掉。
+    var disc: Bool? = nil
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.visualStyle) private var visualStyle
@@ -21,9 +23,20 @@ struct DoodleProgressRing: View {
 
     private var isStyled: Bool { visualStyle != .classic }
 
+    private var lineWidthValue: CGFloat {
+        if let lineWidth { return lineWidth }
+        switch visualStyle {
+        case .candy:     return size * 0.107
+        case .storybook: return size * 0.1375
+        case .classic:   return 14
+        }
+    }
+
     var body: some View {
         let clamped = max(0, min(1, progress))
         let fill = accent ?? (isStyled ? tokens.ringStrong : theme.yellow)
+        let lineWidth = lineWidthValue
+        let disc = disc ?? (visualStyle == .candy)
 
         ZStack {
             if isStyled && disc {

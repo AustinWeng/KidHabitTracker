@@ -502,6 +502,20 @@ struct DoodleThemeHost<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
+        #if DEBUG
+        // 1.17 第 2 批驗收：-screenshotGallery=1|2|3 整個 App 換成元件型錄
+        // （DoodleComponentGallery.swift，只在 DEBUG 存在）。
+        if let gallery = DoodleComponentGallery.requested {
+            gallery
+        } else {
+            hosted
+        }
+        #else
+        hosted
+        #endif
+    }
+
+    private var hosted: some View {
         content()
             .environment(\.visualStyle, manager.style)
             .environment(\.doodleTheme, manager.theme)

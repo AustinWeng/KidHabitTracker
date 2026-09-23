@@ -102,6 +102,18 @@ extension View {
     }
 }
 
+private struct DoodleCardCompactShadowKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// true＝B／C 卡片用貼身小柔影（`doodleListRow` 在 List 列裡注入）。classic 不讀。
+    var doodleCardCompactShadow: Bool {
+        get { self[DoodleCardCompactShadowKey.self] }
+        set { self[DoodleCardCompactShadowKey.self] = newValue }
+    }
+}
+
 extension View {
     /// 1.16 的墨色硬陰影是「實心偏移複製」，畫在卡片外面，所以每個呼叫端都要
     /// 在右／下補 `DoodleTokens.shadowOffset` 的 padding 讓影子不被裁掉。
@@ -209,6 +221,9 @@ struct StyledCardModifier: ViewModifier {
     var flat: Bool
     var borderDash: Bool = false
 
+    /// 1.17 第 2 批：卡片放在 List 列裡（`doodleListRow` 注入）時改用貼身的小柔影。
+    @Environment(\.doodleCardCompactShadow) private var compactShadow
+
     func body(content: Content) -> some View {
         let radius = cornerRadius ?? (shadowLarge ? tokens.cardRadiusLg : tokens.cardRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -234,6 +249,16 @@ struct StyledCardModifier: ViewModifier {
 
     private func shadowSpec(fill: Color) -> (color: Color, radius: CGFloat, y: CGFloat) {
         if flat { return (.clear, 0, 0) }
+        if compactShadow {
+            // List 列會把超出列高的影子切成直線；列裡只留約 6pt，影子收成
+            // radius 4、y 3（顏色與透明度不變）。
+            let full = fullShadowSpec(fill: fill)
+            return (full.color, min(full.radius, 4), min(full.y, 3))
+        }
+        return fullShadowSpec(fill: fill)
+    }
+
+    private func fullShadowSpec(fill: Color) -> (color: Color, radius: CGFloat, y: CGFloat) {
         switch style {
         case .candy:
             // 糖果色卡：色取自填色；白卡：rgba(40,120,200,0.14)。

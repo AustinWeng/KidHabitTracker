@@ -530,16 +530,8 @@ private struct RewardIconGridCard: View {
 
     var body: some View {
         DoodleFormCard(title: String(localized: "圖示"), background: theme.paper) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 12) {
-                ForEach(iconChoices, id: \.self) { icon in
-                    Button {
-                        iconName = icon
-                    } label: {
-                        DoodleIconPickerCell(systemName: icon, isSelected: iconName == icon)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            // 經典簡約 7 欄；B／C 6 欄，36pt 小格的 44pt 命中區才不會和隔壁重疊。
+            DoodleIconPickerGrid(icons: iconChoices, selection: $iconName)
         }
     }
 }

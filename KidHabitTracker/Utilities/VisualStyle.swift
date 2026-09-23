@@ -431,6 +431,70 @@ extension StyleTokens {
     }
 }
 
+// MARK: - 對比保底（第 2 批共用元件）
+
+extension StyleTokens {
+    /// 次要字色：`inkSoft` 放在這個底色上 ≥ 4.5:1 才用，不然改 `ink`。
+    /// 呼叫端常把舊色票的彩色淡底（`theme.red`、`theme.blue`…）傳給膠囊，
+    /// C 的 inkSoft 放在那些淡色上只剩 3.8–4.4:1（§1 一般文字門檻 4.5）。
+    func softInk(on fill: Color) -> Color {
+        inkSoft.contrastRatio(with: fill) >= 4.5 ? inkSoft : ink
+    }
+
+    /// 圖示色保底：呼叫端指定的圖示色放在底色上 < 3:1（§1 非文字圖形門檻）時，
+    /// 退回 B 墨色／C 主題 `text` 色。1.17 把 `theme.primary` 改成淡色填色
+    /// （`DoodleTheme.swift` candyTheme／storybookTheme），舊呼叫端拿它當圖示色
+    /// 在白底上只剩 1.3–2.0:1。
+    func legibleIcon(_ preferred: Color, on fill: Color) -> Color {
+        if preferred.contrastRatio(with: fill) >= 3 { return preferred }
+        return style == .storybook ? text : ink
+    }
+
+    /// 「通過／同意／保留」這類正向小按鈕（§3 DoodleActionLabel）：
+    /// B `#9BE38F`＋墨字＋白邊；C `#E2F7F1`＋`#0E7C66`＋`#BDEBDD` 淡邊。不隨主題色變。
+    var positiveFace: (fill: Color, text: Color, border: Color) {
+        switch style {
+        case .candy:     return (doneFill, ink, .white)
+        case .storybook: return (Color(hex: "E2F7F1"), Color(hex: "0E7C66"), Color(hex: "BDEBDD"))
+        case .classic:   return (doneFill, ink, ink)
+        }
+    }
+
+    /// 「退回／拒絕／刪除」：B `#FFE0EC`＋`#A3173F`＋白邊；C `#FFEDF1`＋`#B0254A`＋`#FFD0DA`。
+    var negativeFace: (fill: Color, text: Color, border: Color) {
+        (dangerFill, dangerText, style == .candy ? .white : dangerBorder)
+    }
+
+    /// 「部分」等提醒色：B 橘 `#FFC98A`＋墨字＋白邊（§1.1 orange）；
+    /// C 用掉格的 `#FFF1E3`＋`#A0421A`＋連續天數的 `#FFD9C4` 淡邊（§1.3 spend／streak）。
+    var cautionFace: (fill: Color, text: Color, border: Color) {
+        switch style {
+        case .candy:     return (orange, ink, .white)
+        case .storybook: return (Color(hex: "FFF1E3"), Color(hex: "A0421A"), Color(hex: "FFD9C4"))
+        case .classic:   return (orange, ink, ink)
+        }
+    }
+}
+
+extension Color {
+    /// WCAG 2.x 相對亮度（與規格 `scratchpad/cr2.py`、VisualStyleTests 同公式）。
+    /// 半透明色先疊在白底上再算——B／C 的卡片與頁面底色都是白或近白。
+    func relativeLuminance() -> Double {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a) else { return 1 }
+        func channel(_ v: CGFloat) -> Double {
+            let over = Double(min(max(v, 0), 1)) * Double(a) + (1 - Double(a))
+            return over <= 0.04045 ? over / 12.92 : pow((over + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+    }
+
+    func contrastRatio(with other: Color) -> Double {
+        let l1 = relativeLuminance(), l2 = other.relativeLuminance()
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+}
+
 // MARK: - Environment keys
 
 private struct VisualStyleKey: EnvironmentKey {

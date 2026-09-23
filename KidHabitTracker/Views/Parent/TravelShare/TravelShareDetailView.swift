@@ -15,6 +15,8 @@ import SwiftUI
 struct TravelShareDetailView: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 的「移除」是危險色組的小膠囊鈕（沒有墨框）。
+    @Environment(\.visualStyle) private var visualStyle
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @AppStorage("familyCode") private var familyCode: String = ""
@@ -248,16 +250,23 @@ struct TravelShareDetailView: View {
                     Button {
                         participantToRemove = participant
                     } label: {
-                        Text("移除")
-                            .parentFont(.doodleHandwrite(13))
-                            .foregroundStyle(parentStyle == .classic ? Color.appDanger : theme.ink)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(parentStyle == .classic ? Color.clear : theme.red))
-                            .overlay(Capsule().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
-                            // 視覺膠囊留在 Text；命中區撐到 HIG 44pt。
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                        if parentStyle != .classic && visualStyle != .classic {
+                            StyleChipFace("移除", kind: .negative)
+                                // 視覺膠囊不變；命中區撐到 HIG 44pt。
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        } else {
+                            Text("移除")
+                                .parentFont(.doodleHandwrite(13))
+                                .foregroundStyle(parentStyle == .classic ? Color.appDanger : theme.ink)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(parentStyle == .classic ? Color.clear : theme.red))
+                                .overlay(Capsule().stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2))
+                                // 視覺膠囊留在 Text；命中區撐到 HIG 44pt。
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text("移除這位參與者"))

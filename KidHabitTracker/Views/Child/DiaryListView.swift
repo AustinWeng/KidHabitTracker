@@ -12,6 +12,10 @@ import ImageIO
 struct DiaryListView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 第 5 批：B／C 拿掉墨框、硬陰影與旋轉（§3、§5.2）；小孩只會是 B／C，
+    /// `.classic` 分支是 1.16 手繪 A 原樣。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
     /// 直查全部日記再按小孩過濾（同 TodayView 查 PenaltyRecord 慣例）；
@@ -93,12 +97,22 @@ struct DiaryListView: View {
 
     // MARK: 標題（蠟筆底線，同今天頁語彙）
 
+    private var isStyled: Bool { visualStyle != .classic }
+
     private var pageTitle: some View {
         HStack {
-            Text("我的日記")
-                .font(.doodleDisplay(26))
-                .foregroundStyle(theme.ink)
-                .scribbleUnderline()
+            if isStyled {
+                // §2.5 頁面大標 h1（同「我的」「獎勵商店」）：B 黃塗痕、C 螢光筆塊。
+                Text("我的日記")
+                    .font(.styleDisplay(26))
+                    .foregroundStyle(tokens.ink)
+                    .highlighterMark()
+            } else {
+                Text("我的日記")
+                    .font(.doodleDisplay(26))
+                    .foregroundStyle(theme.ink)
+                    .scribbleUnderline()
+            }
             Spacer()
         }
         .padding(.top, 4)
@@ -113,15 +127,16 @@ struct DiaryListView: View {
 
             Spacer()
 
+            // §2.3：B 的星寶只留 −6°～−8° 的小角度，C 完全不轉。
             MascotView(mood: .happy, size: 86)
-                .rotationEffect(.degrees(-4))
+                .rotationEffect(.degrees(isStyled ? (visualStyle == .candy ? -8 : 0) : -4))
             Text("今天發生了什麼有趣的事？")
-                .font(.doodleDisplay(19))
-                .foregroundStyle(theme.ink)
+                .font(isStyled ? .styleTitle(visualStyle == .candy ? 19 : 18) : .doodleDisplay(19))
+                .foregroundStyle(isStyled ? tokens.ink : theme.ink)
                 .padding(.top, 14)
             Text("說給星寶聽，星寶幫你記下來")
-                .font(.doodleBody(15))
-                .foregroundStyle(theme.inkSoft)
+                .font(isStyled ? .styleBody(visualStyle == .candy ? 15 : 14) : .doodleBody(15))
+                .foregroundStyle(isStyled ? tokens.inkSoft : theme.inkSoft)
                 .padding(.top, 4)
 
             Spacer()
@@ -136,7 +151,7 @@ struct DiaryListView: View {
                 }
             }
             .buttonStyle(.doodle(.primary))
-            .rotationEffect(.degrees(0.8))
+            .rotationEffect(.degrees(isStyled ? 0 : 0.8))
             .padding(.bottom, 48)
         }
         .frame(maxWidth: .infinity)
@@ -183,19 +198,33 @@ struct DiaryListView: View {
 
     // MARK: FAB
 
+    @ViewBuilder
     private var fabButton: some View {
-        Button {
-            showCaptureFlow = true
-        } label: {
-            DiaryMicIcon(size: 26)
-                .frame(width: 60, height: 60)
-                .background(Circle().fill(theme.primary))
-                .overlay(Circle().stroke(theme.ink, lineWidth: 3))
-                .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
+        if isStyled {
+            // B：主題糖果色圓＋4pt 白邊＋帶色柔影；C：白圓＋2.5pt 按鈕色框（同完成鈕）。
+            Button {
+                showCaptureFlow = true
+            } label: {
+                StyleCircleFace(kind: .prominent, diameter: 60) {
+                    DiaryMicIcon(size: 26)
+                }
+            }
+            .buttonStyle(StylePressScaleButtonStyle())
+            .accessibilityLabel("說今天的日記")
+        } else {
+            Button {
+                showCaptureFlow = true
+            } label: {
+                DiaryMicIcon(size: 26)
+                    .frame(width: 60, height: 60)
+                    .background(Circle().fill(theme.primary))
+                    .overlay(Circle().stroke(theme.ink, lineWidth: 3))
+                    .background(Circle().fill(theme.ink).offset(x: 2, y: 3))
+            }
+            .buttonStyle(.plain)
+            .rotationEffect(.degrees(1.5))
+            .accessibilityLabel("說今天的日記")
         }
-        .buttonStyle(.plain)
-        .rotationEffect(.degrees(1.5))
-        .accessibilityLabel("說今天的日記")
     }
 }
 
@@ -217,8 +246,12 @@ struct DiaryEntryCard: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     /// 拍立得縮圖（快取命中或背景產生後才有）。
     @State private var thumbnail: UIImage?
+
+    private var isStyled: Bool { visualStyle != .classic }
 
     private var thumbnailKey: String {
         DiaryThumbnailCache.key(id: entry.id, updatedAt: entry.updatedAt)
@@ -235,7 +268,7 @@ struct DiaryEntryCard: View {
                     Spacer()
                     if let mood = entry.moodKind {
                         MascotView(mood: mood.mascotMood, size: 34, breathing: false)
-                            .rotationEffect(.degrees(entry.id.uuidString.hashValue.isMultiple(of: 2) ? 6 : -5))
+                            .rotationEffect(.degrees(mascotTilt))
                             .accessibilityLabel(mood.displayName)
                     }
                 }
@@ -245,14 +278,20 @@ struct DiaryEntryCard: View {
                         DiaryPolaroid(image: thumbnail, width: 54, tilt: 2)
                     }
                     if entry.text.isEmpty {
-                        Text("用聽的日記")
-                            .font(.doodleBody(14))
-                            .foregroundStyle(theme.inkSoft)
-                            .italic()
+                        if isStyled {
+                            Text("用聽的日記")
+                                .font(.styleBody(14))
+                                .foregroundStyle(tokens.inkSoft)
+                        } else {
+                            Text("用聽的日記")
+                                .font(.doodleBody(14))
+                                .foregroundStyle(theme.inkSoft)
+                                .italic()
+                        }
                     } else {
                         Text(entry.text)
-                            .font(.doodleBody(14))
-                            .foregroundStyle(theme.ink)
+                            .font(isStyled ? .styleBody(14) : .doodleBody(14))
+                            .foregroundStyle(isStyled ? tokens.ink : theme.ink)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
@@ -261,17 +300,24 @@ struct DiaryEntryCard: View {
 
                 if entry.audioDuration > 0 {
                     Button(action: onTogglePlay) {
-                        HStack(spacing: 5) {
-                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 10, weight: .bold))
-                            Text(entry.audioDuration.diaryClockString)
+                        if isStyled {
+                            DiaryPlayPillFace(
+                                isPlaying: isPlaying,
+                                duration: entry.audioDuration.diaryClockString
+                            )
+                        } else {
+                            HStack(spacing: 5) {
+                                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text(entry.audioDuration.diaryClockString)
+                            }
+                            .font(.doodleHandwrite(14))
+                            .foregroundStyle(theme.ink)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(isPlaying ? theme.primary.opacity(0.45) : theme.cream))
+                            .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
                         }
-                        .font(.doodleHandwrite(14))
-                        .foregroundStyle(theme.ink)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(isPlaying ? theme.primary.opacity(0.45) : theme.cream))
-                        .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(isPlaying ? String(localized: "暫停") : String(localized: "播放我的聲音"))
@@ -284,6 +330,15 @@ struct DiaryEntryCard: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("看這篇日記")
         .task(id: thumbnailKey) { await loadThumbnail() }
+    }
+
+    /// 心情星寶的角度：1.16 依日記 id 左右交錯；B 固定 −6°（§2.3 星寶的小角度），C 不轉。
+    private var mascotTilt: Double {
+        switch visualStyle {
+        case .candy:     return -6
+        case .storybook: return 0
+        case .classic:   return entry.id.uuidString.hashValue.isMultiple(of: 2) ? 6 : -5
+        }
     }
 
     /// 縮圖：記憶體快取 → 磁碟快取 → 背景 context 讀 photo1Data 縮圖並落快取。
@@ -496,8 +551,49 @@ struct DiaryPolaroid: View {
     var showTape: Bool = true
 
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
+        if visualStyle == .classic {
+            legacyBody
+        } else {
+            styledBody
+        }
+    }
+
+    /// 1.17 B／C：白框拍立得、不旋轉、不貼膠帶（膠帶與歪斜是手繪 A 的剪貼簿語彙）。
+    /// B＝藍色柔影（§2.3 白卡）；C＝1.5pt `#ECE6DC` 細邊＋中性柔影。沒有墨框與硬陰影。
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        let shape = RoundedRectangle(cornerRadius: max(4, width * 0.07), style: .continuous)
+        let inner = RoundedRectangle(cornerRadius: max(2, width * 0.035), style: .continuous)
+        return VStack(spacing: 0) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: width - 10, height: (width - 10) * 0.78)
+                .clipShape(inner)
+                .padding(.top, 5)
+                .padding(.horizontal, 5)
+            Color.clear.frame(width: width, height: width * 0.2)
+        }
+        .frame(width: width)
+        .background(
+            shape
+                .fill(tokens.surface)
+                .shadow(
+                    color: tokens.cardShadowColor,
+                    radius: min(candy ? 9 : 8, width * 0.12),
+                    x: 0,
+                    y: min(candy ? 8 : 6, width * 0.1)
+                )
+        )
+        .overlay(shape.strokeBorder(candy ? Color.clear : tokens.cardBorder, lineWidth: 1.5))
+    }
+
+    /// 1.16 原樣。
+    private var legacyBody: some View {
         VStack(spacing: 0) {
             Image(uiImage: image)
                 .resizable()

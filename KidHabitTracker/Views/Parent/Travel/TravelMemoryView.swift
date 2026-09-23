@@ -27,6 +27,9 @@ struct TravelMemoryView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 的空狀態星寶角度、錯誤橫幅與卡片補位（§2.3、§5.2）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @Environment(\.dismiss) private var dismiss
     @Query private var families: [Family]
     /// 新增旅行 sheet 要預設勾選全部小孩（1.16 PR1 起 sheet 不再拿 Family，
@@ -84,18 +87,39 @@ struct TravelMemoryView: View {
             .padding(.horizontal, 20)
 
             if travelStoreUnavailable {
-                Label {
-                    Text("旅行資料暫時無法開啟，這次新增的內容不會保存，請重新開啟 App。")
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
+                if parentStyle != .classic && visualStyle != .classic {
+                    // 1.17 B／C：§1 危險色組的橫幅（B 淡粉＋白邊、C 淡粉＋淡粉邊），墨色字。
+                    Label {
+                        Text("旅行資料暫時無法開啟，這次新增的內容不會保存，請重新開啟 App。")
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(tokens.dangerText)
+                    }
+                    .font(.styleBody(visualStyle == .candy ? 14 : 13))
+                    .foregroundStyle(tokens.ink)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .doodleCardStyle(
+                        background: tokens.dangerFill,
+                        cornerRadius: tokens.bannerRadius,
+                        border: visualStyle == .candy ? nil : tokens.dangerBorder
+                    )
+                    .padding(.horizontal, 20)
+                } else {
+                    Label {
+                        Text("旅行資料暫時無法開啟，這次新增的內容不會保存，請重新開啟 App。")
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.primary)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.appDangerFill.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 20)
                 }
-                .font(.footnote)
-                .foregroundStyle(.primary)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.appDangerFill.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
-                .padding(.horizontal, 20)
             }
 
             if isEmpty {
@@ -135,7 +159,8 @@ struct TravelMemoryView: View {
                     showAddSheet = true
                 }
                 .disabled(families.isEmpty || travelStoreUnavailable)
-                .opacity(families.isEmpty || travelStoreUnavailable ? 0.4 : 1)
+                // 1.17：B／C 由圓鈕自己畫實色停用樣式，40% 半透明只留給經典簡約。
+                .classicDisabledOpacity(families.isEmpty || travelStoreUnavailable, 0.4)
             }
         }
         .sheet(isPresented: $showAddSheet) {
@@ -199,8 +224,9 @@ struct TravelMemoryView: View {
         ScrollView {
             VStack(spacing: 14) {
                 VStack(spacing: 12) {
+                    // §2.3：B 星寶留 −6°～−8° 的小角度，C 不轉。
                     MascotView(mood: .thinking, size: 72)
-                        .rotationEffect(.degrees(-7))
+                        .rotationEffect(.degrees(visualStyle == .storybook && parentStyle != .classic ? 0 : -7))
                     DoodleSpeechBubble {
                         Text("還沒有旅行回憶！")
                             .parentFont(.doodleHandwrite(17))
@@ -225,8 +251,7 @@ struct TravelMemoryView: View {
                 .frame(maxWidth: .infinity)
                 .padding(16)
                 .doodleCardStyle(background: theme.cream)
-                .padding(.trailing, DoodleTokens.shadowOffset.width)
-                .padding(.bottom, DoodleTokens.shadowOffset.height)
+                .doodleShadowOffsetPadding()
 
                 howItWorksCard
             }
@@ -249,8 +274,7 @@ struct TravelMemoryView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.paper)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     private func howRow(icon: String, title: LocalizedStringKey, subtitle: LocalizedStringKey) -> some View {

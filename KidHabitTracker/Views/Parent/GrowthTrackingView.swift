@@ -45,6 +45,8 @@ struct GrowthTrackingView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 的卡片列拿掉硬陰影補位（見 doodleSection）。
+    @Environment(\.visualStyle) private var visualStyle
     @Environment(\.dismiss) private var dismiss
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
@@ -115,7 +117,8 @@ struct GrowthTrackingView: View {
                     showAddSheet = true
                 }
                 .disabled(selectedChild == nil)
-                .opacity(selectedChild == nil ? 0.4 : 1)
+                // 1.17：B／C 由圓鈕自己畫實色停用樣式，40% 半透明只留給經典簡約。
+                .classicDisabledOpacity(selectedChild == nil, 0.4)
             }
         }
         .sheet(isPresented: $showAddSheet) {
@@ -233,6 +236,13 @@ struct GrowthTrackingView: View {
         if parentStyle == .classic {
             Section {
                 content()
+            }
+        } else if visualStyle != .classic {
+            // 1.17 B／C：卡片是柔影、沒有硬陰影，不再補右 3／下 5；List 會把超出列高的
+            // 柔影切成直線，所以交給 doodleListRow（下方間距放在列裡、卡片改貼身柔影）。
+            Section {
+                content()
+                    .doodleListRow(vertical: 4, horizontal: 20)
             }
         } else {
             Section {
@@ -383,6 +393,8 @@ struct DoodleNavCircleButton: View {
     /// 1.17：B／C 改白圓＋柔影、不加墨框與硬陰影（§3 DoodleNavCircleButton）。
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
+    /// 1.17：B／C 的停用樣式由圓鈕自己畫（見 `styledButton`）。
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         if parentStyle == .classic {
@@ -395,29 +407,7 @@ struct DoodleNavCircleButton: View {
             .tint(theme.primary)
             .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
         } else if visualStyle != .classic {
-            // B：白圓＋藍柔影、墨色圖示；C：白圓＋1.5pt 邊＋中性柔影。
-            // 規格是 48／44pt，放在導覽列裡縮成 36pt，命中區由系統或 hitSize 補足。
-            Button(action: action) {
-                Image(systemName: systemName)
-                    .font(.system(size: 15, weight: .heavy))
-                    .foregroundStyle(tokens.ink)
-                    .frame(width: 36, height: 36)
-                    .background(
-                        Circle()
-                            .fill(tokens.surface)
-                            .shadow(color: tokens.cardShadowColor, radius: 5, x: 0, y: 3)
-                    )
-                    .overlay(
-                        Circle().strokeBorder(
-                            visualStyle == .storybook ? tokens.cardBorder : Color.clear,
-                            lineWidth: 1.5
-                        )
-                    )
-                    .frame(width: hitSize, height: hitSize)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
+            styledButton
         } else {
             Button(action: action) {
                 Image(systemName: systemName)
@@ -436,6 +426,63 @@ struct DoodleNavCircleButton: View {
             .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
         }
     }
+
+    /// 1.17 §3／§2.4「頂列圓鈕」：B＝白圓＋藍柔影、墨色圖示；C＝白圓＋1.5pt 邊＋
+    /// 中性柔影。視覺直徑：
+    /// - 內容區（呼叫端傳 `hitSize`，例如旅行地點卡的關閉鈕）照規格 B 48、C 44。
+    /// - 導覽列（`hitSize == nil`）：iOS 26 起系統替每個導覽列按鈕墊一顆 44pt 的
+    ///   玻璃圓，這裡只畫墨色圖示，讓那顆玻璃圓當圓鈕本體——自己再畫白圓會變成
+    ///   「玻璃圓裡再一顆白圓」（第 2 批前的 36pt 版），畫到 44pt 以上玻璃又會被撐成
+    ///   橫向膠囊（實測）。iOS 17–25 沒有玻璃，才自己畫 44pt 白圓。導覽列的按鈕容器
+    ///   會把影子切成方角，所以導覽列一律不加柔影。48 → 44 的原因見 DESIGN_1.17_STYLES.md §2.4 註。
+    ///
+    /// 停用（成長紀錄沒有小孩、旅行資料打不開時的「+」）：圖示換次要色 `inkSoft`；自己畫圓的
+    /// 版本再換實色淡底（B 分隔線藍、C 暖灰）、拿掉影子——和 PIN 鍵、步進鈕同一套。
+    /// 按壓回饋用 `StylePressScaleButtonStyle`（縮放、不改透明度）：`.plain` 在停用時會被
+    /// 系統整顆淡化約 50%，實色停用樣式就白做了（§5.2 不用半透明）。
+    @ViewBuilder
+    private var styledButton: some View {
+        let candy = visualStyle == .candy
+        let iconColor: Color = isEnabled ? tokens.ink : tokens.inkSoft
+        if hitSize == nil, #available(iOS 26, *) {
+            Button(action: action) {
+                Image(systemName: systemName)
+                    .font(.system(size: candy ? 18 : 17, weight: .heavy))
+                    .foregroundStyle(iconColor)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(StylePressScaleButtonStyle())
+            .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
+        } else {
+            let inToolbar = hitSize == nil
+            let diameter: CGFloat = inToolbar ? 44 : (candy ? 48 : 44)
+            let shadow: Color = inToolbar || !isEnabled ? .clear : (candy
+                ? Color(red: 40 / 255, green: 120 / 255, blue: 200 / 255).opacity(0.16)
+                : tokens.cardShadowColor)
+            let fill: Color = isEnabled ? tokens.surface : (candy ? tokens.divider : tokens.warmGray)
+            let hit = hitSize.map { max($0, diameter) }
+
+            Button(action: action) {
+                Image(systemName: systemName)
+                    .font(.system(size: candy ? 18 : 17, weight: .heavy))
+                    .foregroundStyle(iconColor)
+                    .frame(width: diameter, height: diameter)
+                    .background(
+                        Circle()
+                            .fill(fill)
+                            .shadow(color: shadow, radius: candy ? 7 : 5, x: 0, y: candy ? 6 : 4)
+                    )
+                    .overlay(
+                        Circle().strokeBorder(candy ? Color.clear : tokens.cardBorder, lineWidth: 1.5)
+                    )
+                    .frame(width: hit, height: hit)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(StylePressScaleButtonStyle())
+            .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
+        }
+    }
 }
 
 // MARK: - Doodle segmented picker
@@ -450,13 +497,64 @@ struct DoodleSegmentedPicker<Value: Hashable>: View {
     /// 1.8 家長介面風格: classic parent mode renders the stock
     /// UISegmentedControl look (gray track, white floating segment).
     @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if parentStyle == .classic {
             classicBody
+        } else if visualStyle != .classic {
+            styledBody
         } else {
             doodleBody
         }
+    }
+
+    /// 1.17（§5.1 第 2 批；§3 沒有單列，照分頁列與膠囊的語彙）：
+    /// - B：白色圓角軌道＋藍柔影；選中＝`candy` 底、墨字 900（同分頁列選中項）
+    /// - C：暖灰軌道、無影；選中＝白底＋1.5pt 邊＋中性柔影、主題 `text` 色字 900
+    /// 未選中一律 `inkSoft` 700（B 白底 7.34、C 暖灰 5.23:1）。沒有墨框與硬陰影；
+    /// 每一段含上下 4pt 軌道留白，命中區 48pt 高（§5.2 ≥ 44）。
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        let trackRadius = tokens.tileRadius
+        let segmentRadius = trackRadius - 4
+
+        return HStack(spacing: 4) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let picked = option.value == selection
+                Button {
+                    selection = option.value
+                } label: {
+                    Text(option.label)
+                        .font(picked ? .styleTitle(15) : .styleBody(15))
+                        .foregroundStyle(picked ? (candy ? tokens.ink : tokens.text) : tokens.inkSoft)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(
+                            RoundedRectangle(cornerRadius: segmentRadius, style: .continuous)
+                                .fill(picked ? (candy ? tokens.candy : tokens.surface) : .clear)
+                                .shadow(color: picked && !candy ? tokens.cardShadowColor : .clear,
+                                        radius: 4, x: 0, y: 2)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: segmentRadius, style: .continuous)
+                                .strokeBorder(picked && !candy ? tokens.cardBorder : .clear, lineWidth: 1.5)
+                        )
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(picked ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 4)
+        .background(
+            RoundedRectangle(cornerRadius: trackRadius, style: .continuous)
+                .fill(candy ? tokens.surface : tokens.warmGray)
+                .shadow(color: candy ? tokens.cardShadowColor : .clear, radius: 7, x: 0, y: 5)
+        )
     }
 
     private var classicBody: some View {
@@ -533,10 +631,17 @@ struct DoodleSegmentedPicker<Value: Hashable>: View {
 private struct DoodleDashedDivider: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 改 1pt 實線（§3「DoodleDashedLine」，B `#D6E6F5`、C `#ECE6DC`）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
         if parentStyle == .classic {
             Divider()
+        } else if visualStyle != .classic {
+            Rectangle()
+                .fill(tokens.divider)
+                .frame(height: 1)
         } else {
             Line()
                 .stroke(theme.ink.opacity(0.25), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
@@ -562,6 +667,10 @@ private struct GrowthSummaryCard: View {
     let birthDate: Date?
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 第 5 批：B／C 的量測數字用 Fredoka（§2.5 數字）。
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     /// 1.13: the card describes ONE record — the latest — so the header
     /// date, the two badges and the percentile chips never pair a new date
@@ -615,8 +724,13 @@ private struct GrowthSummaryCard: View {
             Image(systemName: icon)
                 .font(.subheadline)
                 .fontWeight(.bold)
-                .foregroundStyle(value == nil ? theme.inkSoft : theme.primary)
-            if let value {
+                // 1.17：B／C 的 `primary` 是淡色填色，圖示改讀字色版（經典簡約逐值不變）。
+                .foregroundStyle(value == nil ? theme.inkSoft : theme.primaryText)
+            if parentStyle != .classic && visualStyle != .classic {
+                Text(value.map { String(format: "%.1f", $0) + " " + unit } ?? "—")
+                    .font(.styleNumber(22))
+                    .foregroundStyle(value == nil ? tokens.inkSoft : tokens.ink)
+            } else if let value {
                 Text(String(format: "%.1f", value) + " " + unit)
                     .parentFont(.doodleDisplay(22))
                     .parentInk()
@@ -823,9 +937,14 @@ private struct GrowthChartCard: View {
     /// axis chrome follows the parent UI style. AxisMarks aren't Views, so
     /// the style-aware helpers can't apply — branch on plain values here.
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 的軸標籤不再用 Gaegu，資料點拿掉墨框（§2.5、§3）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
 
     private var axisLabelFont: Font {
-        parentStyle == .classic ? .caption2 : .doodleHandwrite(11)
+        parentStyle == .classic ? .caption2 : (isStyled ? .styleCaption(11) : .doodleHandwrite(11))
     }
 
     private var axisLabelColor: Color {
@@ -935,7 +1054,10 @@ private struct GrowthChartCard: View {
                 ageChart
                     .frame(height: 260)
                     // Breathing room so the trailing P-value labels never clip.
-                    .padding(.trailing, 6)
+                    // 1.17 B／C：標籤改 SF Rounded bold 10（比 Gaegu 寬，「P97」約 19pt），
+                    // 6pt 會讓標籤伸進卡片內距、被 B 的 4pt 白邊蓋成「P9」；新風格留
+                    // 標籤寬＋2pt 間距，標籤收在卡片內容區裡。經典簡約兩條路照舊 6pt。
+                    .padding(.trailing, isStyled ? 22 : 6)
             } else {
                 dateChart
                     .frame(height: 260)
@@ -1046,7 +1168,7 @@ private struct GrowthChartCard: View {
                     // parentFont bucket is too large for this cramped gutter
                     // and truncates to "…").
                     Text("P\(Int(series.percentile))")
-                        .font(parentStyle == .classic ? .system(size: 9) : .doodleHandwrite(10))
+                        .font(parentStyle == .classic ? .system(size: 9) : (isStyled ? .styleCaption(10) : .doodleHandwrite(10)))
                         .foregroundStyle(axisLabelColor)
                 }
             }
@@ -1075,9 +1197,25 @@ private struct GrowthChartCard: View {
     }
 
     /// Ink-outlined data points; the most recent measurement is a gold star.
+    /// 1.17 B／C：最新一筆是 §1.5 的星星（B 黃＋墨色細框、C 同色圓角星），其他點
+    /// 沒有墨框——B 白邊的主題深色點、C 白底＋主題按鈕色圈（同外框按鈕的語彙）。
     @ViewBuilder
     private func measurementSymbol(isLatest: Bool) -> some View {
-        if isLatest {
+        if isStyled {
+            if isLatest {
+                StyleStar(size: 22)
+            } else if visualStyle == .candy {
+                Circle()
+                    .fill(tokens.ringStrong)
+                    .overlay(Circle().strokeBorder(Color.white, lineWidth: 2))
+                    .frame(width: 12, height: 12)
+            } else {
+                Circle()
+                    .fill(tokens.surface)
+                    .overlay(Circle().strokeBorder(tokens.button, lineWidth: 2.5))
+                    .frame(width: 12, height: 12)
+            }
+        } else if isLatest {
             StarShape()
                 .fill(theme.starIcon)
                 .overlay(
@@ -1332,7 +1470,8 @@ struct GrowthRecordFormSheet: View {
             )
             .parentFont(.doodleHandwrite(16))
             .parentInk()
-            .tint(theme.primary)
+            // 1.17：B／C 的 `primary` 是淡色，日曆選中日看不清楚；改字色版（經典簡約逐值不變）。
+            .tint(theme.primaryText)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
