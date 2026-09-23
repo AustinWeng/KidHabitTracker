@@ -301,7 +301,8 @@ struct RedemptionRequestRow: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(denyBlocked)
-                .opacity(denyBlocked ? 0.4 : 1)
+                // 1.17：40% 半透明只留給經典簡約；B／C 由 DoodleActionLabel 自己畫實色停用樣式（§5.2）。
+                .classicDisabledOpacity(denyBlocked, 0.4)
 
                 Button {
                     onDecision(true)

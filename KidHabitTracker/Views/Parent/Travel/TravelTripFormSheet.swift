@@ -135,10 +135,7 @@ struct TravelTripFormSheet: View {
         let hidden = PendingChildDeletions.ids()
         return profiles
             .filter { $0.role == .child && !hidden.contains($0.id) }
-            .sorted { a, b in
-                if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
-                return a.id.uuidString < b.id.uuidString
-            }
+            .sortedInFamilyOrder()
     }
 
     private var isEditingExisting: Bool { trip != nil }

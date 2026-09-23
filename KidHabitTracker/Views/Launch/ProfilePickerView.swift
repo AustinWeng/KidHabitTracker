@@ -27,12 +27,12 @@ struct ProfilePickerView: View {
     /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
     @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
-    /// 1.17：依建立時間（同時間再比名字）固定順序。profiles 關聯沒有順序，以前每次啟動卡片位置
-    /// 可能不同，孩子要重新找自己的頭像。
+    /// 1.17：依建立時間（同時間再比 id）固定順序。profiles 關聯沒有順序，以前每次啟動卡片位置
+    /// 可能不同，孩子要重新找自己的頭像。和其他列出小孩的畫面同一個排序（`sortedInFamilyOrder`）。
     private var children: [UserProfile] {
         (family.profiles ?? []).filter { $0.role == .child }
             .excludingPendingDeletion(pendingChildDeletionsRaw)
-            .sorted { ($0.createdAt, $0.name) < ($1.createdAt, $1.name) }
+            .sortedInFamilyOrder()
     }
 
     /// 體驗審查 nit：另一台刪除、等家長決定而先隱藏的小孩。小孩找不到自己的頭像時要有一句說明

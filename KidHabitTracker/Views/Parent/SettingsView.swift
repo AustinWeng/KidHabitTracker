@@ -196,8 +196,10 @@ struct SettingsView: View {
         .forRole(effectiveRole, hasFamilyCode: hasFamilyCodeForDeletion)
     }
 
+    /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`；每天提醒的名字也照這個順序）。
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+            .sortedInFamilyOrder()
     }
 
     private var parents: [UserProfile] {

@@ -65,8 +65,10 @@ struct GrowthTrackingView: View {
         _selectedChildId = State(initialValue: initialChild?.id)
     }
 
+    /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`）；沒指定小孩時預設看第一個。
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+            .sortedInFamilyOrder()
     }
 
     private var selectedChild: UserProfile? {
@@ -943,6 +945,9 @@ private struct GrowthChartCard: View {
 
     private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
 
+    /// 1.17 B／C：X 軸標籤與格線量到的數字（見 `GrowthAxisLabelPlan`）。經典簡約不寫入。
+    @State private var axisLabelMetrics = GrowthAxisLabelMetrics()
+
     private var axisLabelFont: Font {
         parentStyle == .classic ? .caption2 : (isStyled ? .styleCaption(11) : .doodleHandwrite(11))
     }
@@ -1058,6 +1063,12 @@ private struct GrowthChartCard: View {
                     // 6pt 會讓標籤伸進卡片內距、被 B 的 4pt 白邊蓋成「P9」；新風格留
                     // 標籤寬＋2pt 間距，標籤收在卡片內容區裡。經典簡約兩條路照舊 6pt。
                     .padding(.trailing, isStyled ? 22 : 6)
+                    // 1.17 B／C：X 軸最後一個標籤最右可以伸到這一層的右緣（見 GrowthAxisLabelPlan）。
+                    // 這一層和圖表同原點（留白只加在右側），寬度就是圖表座標裡的右緣。
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                        guard isStyled else { return }
+                        recordAxisRightEdge(width)
+                    }
             } else {
                 dateChart
                     .frame(height: 260)
@@ -1086,18 +1097,16 @@ private struct GrowthChartCard: View {
         .chartYScale(domain: yDomain)
         .chartXAxis {
             if isStyled {
-                // 1.17 B／C：SF Rounded bold 11 比 Gaegu 寬，繪圖區又讓出右側 22pt 給 P 值標籤；
-                // Charts 只給最後一個標籤「格線到繪圖區右緣」的寬度，「8.2 歲」被截成「8.2…」。
-                // 放不下時整個標籤縮小（最多到 70%），不截字。照自然寬度畫（fixedSize）在英文
-                // 會和隔壁疊字；greedy 會把中文的最後一個標籤整個拿掉——都不採用。
+                // 1.17 B／C：每個刻度都畫格線、都放標籤（量寬度要用），要不要標由
+                // GrowthAxisLabelPlan 依實際量到的寬度決定——放不下就隔一個標一個、最後一個
+                // 一定標；不標的只是看不見。Charts 內建的 greedy 會把中文最後一個標籤整個拿掉，
+                // 不用。
                 AxisMarks { value in
                     AxisGridLine()
                         .foregroundStyle(axisGridColor)
                     AxisValueLabel {
                         if let v = value.as(Double.self) {
-                            ageAxisText(v)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
+                            styledAgeAxisLabel(v, index: value.index, count: value.count)
                         }
                     }
                 }
@@ -1116,12 +1125,97 @@ private struct GrowthChartCard: View {
             }
         }
         .chartYAxis { doodleYAxis }
+        .chartOverlay { proxy in
+            // 1.17 B／C：量 X 軸格線位置（見 GrowthAxisLabelPlan）。經典簡約不量、不畫東西。
+            if isStyled {
+                GeometryReader { geometry in
+                    let tickXs = axisTickXs(proxy: proxy, geometry: geometry)
+                    Color.clear
+                        .onAppear { recordAxisTicks(tickXs) }
+                        .onChange(of: tickXs) { _, new in recordAxisTicks(new) }
+                }
+                .allowsHitTesting(false)
+            }
+        }
     }
 
     private func ageAxisText(_ ageYears: Double) -> some View {
         Text(Self.ageLabel(ageYears, span: xDomain.upperBound - xDomain.lowerBound))
             .font(axisLabelFont)
             .foregroundStyle(axisLabelColor)
+    }
+
+    /// 1.17 B／C 的 X 軸標籤。
+    /// - 回報給 Charts 的是 1pt 寬、看不見的佔位：Charts 給標籤的寬度只到下一條格線，標籤比那寬時
+    ///   會被挪去置中；佔位永遠比那窄，左緣就固定在「格線右邊一點」。看得見的字疊在佔位上，照
+    ///   `GrowthAxisLabelPlan` 給的寬度往右畫（最後一個可以伸進右側留白）。
+    /// - 不標的標籤只是不畫字（VoiceOver 也不念），佔位與量測照舊——每個刻度的寬度都量得到。
+    /// - 還沒量齊之前（第一次排版）照 Charts 預設畫，量到後馬上換成計畫。
+    @ViewBuilder
+    private func styledAgeAxisLabel(_ ageYears: Double, index: Int, count: Int) -> some View {
+        let label = ageAxisText(ageYears)
+            .lineLimit(1)
+            // 最後一道防線：給到的寬度還是放不下才縮，最多縮到 70%。
+            .minimumScaleFactor(0.7)
+        Group {
+            if let plan = GrowthAxisLabelPlan.make(count: count, metrics: axisLabelMetrics) {
+                ageAxisText(ageYears)
+                    .lineLimit(1)
+                    .hidden()
+                    .frame(width: 1, alignment: .leading)
+                    .overlay(alignment: .leading) {
+                        if let width = plan.widths[index] {
+                            label.frame(width: width, alignment: .leading)
+                        }
+                    }
+                    .accessibilityHidden(plan.widths[index] == nil)
+            } else {
+                label
+            }
+        }
+        .background {
+            // 自然寬度：同字型、不受 Charts 給的寬度限制。值一起回報（刻度換了寬度可能沒變）。
+            ageAxisText(ageYears)
+                .fixedSize()
+                .hidden()
+                .onGeometryChange(for: GrowthAxisMeasuredLabel.self) {
+                    GrowthAxisMeasuredLabel(value: ageYears, width: $0.size.width)
+                } action: { measured in
+                    recordAxisLabel(index, measured)
+                }
+        }
+    }
+
+    // 量測只在數字真的變了才寫回（每寫一次整張圖重畫一次）。
+    private func recordAxisLabel(_ index: Int, _ measured: GrowthAxisMeasuredLabel) {
+        if axisLabelMetrics.values[index] != measured.value {
+            axisLabelMetrics.values[index] = measured.value
+        }
+        if abs((axisLabelMetrics.naturalWidths[index] ?? -.infinity) - measured.width) > 0.25 {
+            axisLabelMetrics.naturalWidths[index] = measured.width
+        }
+    }
+
+    /// 1.17 B／C：格線位置用 Charts 的公開 API 換算（標籤 view 回報不出自己在圖表裡的位置）。
+    private func recordAxisTicks(_ tickXs: [Int: CGFloat]) {
+        let changed = tickXs.count != axisLabelMetrics.tickXs.count
+            || tickXs.contains { abs((axisLabelMetrics.tickXs[$0.key] ?? -.infinity) - $0.value) > 0.25 }
+        if changed { axisLabelMetrics.tickXs = tickXs }
+    }
+
+    private func axisTickXs(proxy: ChartProxy, geometry: GeometryProxy) -> [Int: CGFloat] {
+        guard let plotFrame = proxy.plotFrame else { return [:] }
+        let plotMinX = geometry[plotFrame].minX
+        var xs: [Int: CGFloat] = [:]
+        for (index, value) in axisLabelMetrics.values {
+            if let x = proxy.position(forX: value) { xs[index] = plotMinX + x }
+        }
+        return xs
+    }
+
+    private func recordAxisRightEdge(_ edge: CGFloat) {
+        guard abs((axisLabelMetrics.rightEdge ?? -.infinity) - edge) > 0.25 else { return }
+        axisLabelMetrics.rightEdge = edge
     }
 
     private var dateChart: some View {
@@ -1291,6 +1385,92 @@ private struct GrowthChartCard: View {
         span > 3
             ? String(format: String(localized: "%.0f 歲"), value)
             : String(format: String(localized: "%.1f 歲"), value)
+    }
+}
+
+// MARK: - X axis label plan (1.17 B／C)
+
+/// 成長曲線 X 軸標籤量到的數字（pt）。`GrowthChartCard` 在 B／C 用它算 `GrowthAxisLabelPlan`；
+/// 經典簡約兩條路不量也不用。座標系：圖表本身（原點在圖表左上角，右側留白那一層和它同原點）。
+struct GrowthAxisLabelMetrics: Equatable {
+    /// 各刻度（index）的值——標籤自己回報，供 `ChartProxy` 換算格線位置。
+    var values: [Int: Double] = [:]
+    /// 各刻度標籤照自然寬度排的寬度（實際排版量到）。
+    var naturalWidths: [Int: CGFloat] = [:]
+    /// 各刻度格線的 x（`ChartProxy.position(forX:)`＋繪圖區左緣）。
+    var tickXs: [Int: CGFloat] = [:]
+    /// 標籤最右能到哪：圖表加上右側 P 值留白那一層的右緣。
+    var rightEdge: CGFloat?
+}
+
+/// 標籤回報的一筆量測：刻度值＋自然寬度（`onGeometryChange` 用它判斷有沒有變）。
+struct GrowthAxisMeasuredLabel: Equatable, Sendable {
+    let value: Double
+    let width: CGFloat
+}
+
+/// 1.17 B／C 成長曲線 X 軸：標哪幾個刻度、每個標籤給多寬（純值計算，測試見 GrowthAxisLabelPlanTests）。
+///
+/// B／C 的 SF Rounded bold 11 比 Gaegu 寬：英文「7.2 yrs」一個接一個黏在一起，最後一個標籤只分到
+/// 「格線到繪圖區右緣」那一段、被截成「8.2…」。這裡用**實際量到**的標籤寬度決定（不看語言）：
+/// - 全部放得下（每個標籤加最小間距不超過刻度間距）→ 全部標。
+/// - 放不下 → 隔一個刻度標一個（0、2、4…）。最後一個刻度（最接近目前年齡）一定標；倒數第二個標籤
+///   和它相撞就讓位。格線照畫。
+/// - 每個要標的標籤給到下一個要標的標籤前（留最小間距），最後一個給到右緣，可以伸進右側留白；
+///   還是放不下才由 `minimumScaleFactor(0.7)` 縮字（最後一道防線）。
+struct GrowthAxisLabelPlan: Equatable {
+    /// 要標的刻度 index。
+    let visible: Set<Int>
+    /// 要標的標籤各給多寬（pt）。
+    let widths: [Int: CGFloat]
+
+    /// 兩個標籤的文字框之間至少留的空白（pt）。文字框已含字的左右邊距，2pt 時字面之間約 3–5pt；
+    /// 中文 B 的「8.0 歲」框寬 32.7、刻度間距 36.3（iPhone 17 Pro）還放得下，英文「7.2 yrs」36.6 放不下。
+    static let minimumGap: CGFloat = 2
+    /// 最後一個標籤和右緣之間留的邊距（pt）。
+    static let edgeMargin: CGFloat = 2
+    /// Charts 把 X 軸標籤的左緣放在格線右邊約 4–4.3pt（iOS 26.5 實測），這裡抓 4.5。只影響最後一個
+    /// 標籤離右緣還剩多少：估少了頂多多伸進 2pt 邊距，右側還有 P 值留白與卡片內距。
+    static let labelInset: CGFloat = 4.5
+    /// 自然寬度量到的是小數，給寬度時多留一點，免得捨入誤差讓字被縮小。
+    static let slack: CGFloat = 0.5
+
+    /// 量測還不齊（第一次排版前、刻度數或刻度值變了還沒量到）時回 nil：呼叫端照 Charts 預設畫。
+    static func make(count: Int, metrics: GrowthAxisLabelMetrics) -> GrowthAxisLabelPlan? {
+        guard count > 0, let rightEdge = metrics.rightEdge else { return nil }
+        var natural: [CGFloat] = []
+        var tickX: [CGFloat] = []
+        for index in 0..<count {
+            guard let width = metrics.naturalWidths[index], let x = metrics.tickXs[index] else { return nil }
+            natural.append(width)
+            tickX.append(x)
+        }
+        let last = count - 1
+        let lastRoom = rightEdge - edgeMargin - (tickX[last] + labelInset)
+        func gapRoom(_ index: Int, _ next: Int) -> CGFloat { tickX[next] - tickX[index] - minimumGap }
+
+        // 只看相鄰標籤會不會撞。最後一個離右緣太近時隔開也沒用（它能用的寬度只看右緣），
+        // 交給縮字。
+        let allFit = (0..<last).allSatisfy { natural[$0] <= gapRoom($0, $0 + 1) }
+        var shown: [Int]
+        if allFit {
+            shown = Array(0...last)
+        } else {
+            shown = Array(stride(from: 0, to: last, by: 2)) + [last]
+            // 倒數第二個標籤和最後一個相撞就讓位（可能連讓幾個，直到不撞）。
+            while shown.count >= 2 {
+                let previous = shown[shown.count - 2]
+                guard natural[previous] > gapRoom(previous, last) else { break }
+                shown.remove(at: shown.count - 2)
+            }
+        }
+
+        var widths: [Int: CGFloat] = [:]
+        for (position, index) in shown.enumerated() {
+            let room = index == last ? lastRoom : gapRoom(index, shown[position + 1])
+            widths[index] = max(0, min(natural[index] + slack, room))
+        }
+        return GrowthAxisLabelPlan(visible: Set(shown), widths: widths)
     }
 }
 

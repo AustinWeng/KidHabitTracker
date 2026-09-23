@@ -449,8 +449,9 @@ struct ContentView: View {
                     // (never relaunched), onAppear never fires again and
                     // reminders would silently stop — this is the restore
                     // point the NotificationService doc comment promises.
+                    // 1.17：提醒裡的名字照家人順序（`sortedInFamilyOrder`）。
                     let childNames = allProfiles.filter { $0.role == .child }
-                        .excludingPendingDeletion(pendingChildDeletionsRaw).map(\.name)
+                        .excludingPendingDeletion(pendingChildDeletionsRaw).sortedInFamilyOrder().map(\.name)
                     NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
                     // 1.17 遠端開關（§7.3 讀取時機第 1 列、設計 §7.1 A）：回前景時快取超過 1 小時
                     // 就重讀 AppConfig。和同步路徑分開：這一輪 performSync 讀的是當下的快取，
@@ -547,8 +548,9 @@ struct ContentView: View {
             // Settings-toggle request). Here we only re-arm the repeating
             // daily reminder if a one-day suppression consumed it.
             if !isScreenshotMode && !isRunningUnitTests {
+                // 1.17：提醒裡的名字照家人順序（`sortedInFamilyOrder`）。
                 let childNames = allProfiles.filter { $0.role == .child }
-                    .excludingPendingDeletion(pendingChildDeletionsRaw).map(\.name)
+                    .excludingPendingDeletion(pendingChildDeletionsRaw).sortedInFamilyOrder().map(\.name)
                 NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
             }
             #if DEBUG
@@ -576,7 +578,7 @@ struct ContentView: View {
                 // 自動以小孩身分進入（TodayView 端會呈現對應的慶祝動畫）。
                 if args.contains(where: { $0.hasPrefix("-screenshotCelebration=") }),
                    appState.currentProfile == nil {
-                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    let children = (family.profiles ?? []).filter { $0.role == .child }.sortedInFamilyOrder()
                     if let child = children.first(where: { $0.name == DataSeeder.demoElderChildName }) ?? children.first {
                         appState.switchToChild(child)
                     }
@@ -589,7 +591,7 @@ struct ContentView: View {
                 // 讀同一個引數自行呈現，這裡只負責身分＋tab。
                 if args.contains(where: { $0.hasPrefix("-screenshotDiary=") }),
                    appState.currentProfile == nil {
-                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    let children = (family.profiles ?? []).filter { $0.role == .child }.sortedInFamilyOrder()
                     if let child = children.first(where: { $0.name == DataSeeder.demoElderChildName }) ?? children.first {
                         appState.switchToChild(child)
                         appState.selectedChildTab = 2   // 日記 tab
@@ -609,7 +611,7 @@ struct ContentView: View {
                 if let arg = args.first(where: { $0.hasPrefix("-screenshotAgreement=") }),
                    appState.currentProfile == nil {
                     let mode = String(arg.dropFirst("-screenshotAgreement=".count))
-                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    let children = (family.profiles ?? []).filter { $0.role == .child }.sortedInFamilyOrder()
                     if mode == "sheet",
                        let parent = (family.profiles ?? []).first(where: { $0.role == .parent }) {
                         appState.switchToParent(parent)

@@ -38,14 +38,14 @@ struct DashboardView: View {
         PendingChildDeletions.parse(pendingChildDeletionsRaw)
     }
 
-    /// 1.17：依建立時間（同時間再比名字）固定順序，和選人畫面同一套規則
-    ///（`ProfilePickerView.children`，a407232）。`@Query` 本身沒有順序，以前每次
-    /// 重開總覽小孩卡的位置可能不同；第 4 批改成兩欄格狀後更明顯。
+    /// 1.17：依建立時間（同時間再比 id）固定順序，和選人畫面與其他列出小孩的畫面同一個排序
+    ///（`sortedInFamilyOrder`）。`@Query` 本身沒有順序，以前每次重開總覽小孩卡的位置可能不同；
+    /// 第 4 批改成兩欄格狀後更明顯。
     /// 「依家人順序、不排序不比較」——不照完成率排，也不加名次。
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }
             .excludingPendingDeletion(pendingChildDeletionsRaw)
-            .sorted { ($0.createdAt, $0.name) < ($1.createdAt, $1.name) }
+            .sortedInFamilyOrder()
     }
 
     /// WP2：總覽頂端的決定卡——只列 store 裡還在的小孩。
@@ -54,7 +54,7 @@ struct DashboardView: View {
         guard !hidden.isEmpty else { return [] }
         return allProfiles
             .filter { $0.role == .child && hidden.contains($0.id) }
-            .sorted { $0.createdAt < $1.createdAt }
+            .sortedInFamilyOrder()
     }
 
     private var pendingApprovals: [TaskInstance] {

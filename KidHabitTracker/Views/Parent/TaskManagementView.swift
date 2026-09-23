@@ -12,8 +12,10 @@ struct TaskManagementView: View {
     /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
     @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
+    /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`）。
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+            .sortedInFamilyOrder()
     }
     @State private var showCreateSheet = false
     @State private var editingAssignment: TaskAssignment?
@@ -207,8 +209,10 @@ struct TaskCreationView: View {
     /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
     @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
+    /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`）。
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+            .sortedInFamilyOrder()
     }
     @Query private var families: [Family]
 

@@ -403,6 +403,11 @@ struct DataSeeder {
                 demoChildren.append(kid)
             }
         }
+        // 1.17：各畫面依建立時間列小孩（`sortedInFamilyOrder`）。示範小孩的建立時間明確錯開
+        // 1 秒，家人順序固定是阿倢、沛沛、其餘——不靠時鐘解析度，商店截圖每次都一樣。
+        for (offset, child) in demoChildren.enumerated() where offset > 0 {
+            child.createdAt = jie.createdAt.addingTimeInterval(TimeInterval(offset))
+        }
 
         // 1.17 第 4 批：選人畫面與家長總覽的小孩卡各用**該小孩自己的**主題色
         //（§3.1 ProfilePickerView／DashboardView）。demo 資料原本不寫

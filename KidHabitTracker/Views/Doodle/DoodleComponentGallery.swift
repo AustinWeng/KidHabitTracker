@@ -161,6 +161,14 @@ private struct GalleryPage: View {
             }
             Button {} label: { DoodleActionLabel(text: "分享備份檔", fill: theme.green) }
                 .buttonStyle(.borderless)
+            // 停用：同「拒絕」反灰（.borderless）與日記匯出沒選小孩（.plain／B／C 縮放）的寫法。
+            HStack(spacing: 8) {
+                Button {} label: { DoodleActionLabel(text: "拒絕", fill: theme.red) }
+                    .buttonStyle(.borderless)
+                    .disabled(true)
+                    .classicDisabledOpacity(true, 0.4)
+                DiaryExportActionButton(title: "匯出日記", disabled: true) {}
+            }
 
             label("DoodleToolbarTextButton")
             HStack(spacing: 8) {

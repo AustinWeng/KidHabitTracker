@@ -312,8 +312,10 @@ struct ApprovalQueueView: View {
     /// "還沒完成喔" reminder is pointless noise — withdraw it. Children with
     /// no tasks scheduled today don't block the check.
     private func suppressDailyReminderIfEveryoneDone() {
+        // 1.17：提醒裡的名字照家人順序（`sortedInFamilyOrder`），和設定頁排的提醒一致。
         let children = allProfiles.filter { $0.role == .child }
             .excludingPendingDeletion(pendingChildDeletionsRaw)
+            .sortedInFamilyOrder()
         guard !children.isEmpty else { return }
         let everyoneDone = children.allSatisfy { child in
             TaskSchedulerService.todaysTotalCount(for: child) == 0

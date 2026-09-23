@@ -263,6 +263,8 @@ struct DoodleActionLabel: View {
     @Environment(\.parentUIStyle) private var style
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
+    /// 1.17 B／C：停用時自己畫實色停用樣式（經典簡約由呼叫端 `classicDisabledOpacity` 淡化）。
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         if style == .classic {
@@ -308,6 +310,13 @@ struct DoodleActionLabel: View {
     /// `theme.orange`＝部分），這裡換成 §3 的按鈕色組；呼叫端一行不用改。
     /// 比對的是同一個環境 `doodleTheme`，所以約定 sheet 換成小孩色票時也對得上。
     private var face: (fill: Color, text: Color, border: Color) {
+        // 停用（「拒絕」等總覽卡決定、日記匯出還沒選小孩）：實色淡底＋次要字，和
+        // DoodleButtonStyle、導覽列圓鈕同一套——B 分隔線藍＋白邊、C 暖灰＋1.5pt 邊（§5.2 不用半透明）。
+        if !isEnabled {
+            return visualStyle == .candy
+                ? (tokens.divider, tokens.inkSoft, .white)
+                : (tokens.warmGray, tokens.inkSoft, tokens.cardBorder)
+        }
         if fill == theme.green || fill == theme.lime { return tokens.positiveFace }
         if fill == theme.red { return tokens.negativeFace }
         if fill == theme.orange { return tokens.cautionFace }
@@ -321,7 +330,9 @@ struct DoodleActionLabel: View {
         let candy = visualStyle == .candy
         let face = face
         let shape = RoundedRectangle(cornerRadius: tokens.tileRadius, style: .continuous)
-        let shadow: Color = candy ? (face.fill.candyShadowTint() ?? tokens.shadowTint).opacity(0.24) : .clear
+        let shadow: Color = candy && isEnabled
+            ? (face.fill.candyShadowTint() ?? tokens.shadowTint).opacity(0.24)
+            : .clear
 
         return Text(text)
             .font(.styleTitle(candy ? 16 : 15))
