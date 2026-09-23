@@ -333,6 +333,12 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
         let card = try body(of: "private var syncStatusCard: some View {", in: settings, until: "\n    }\n")
         XCTAssertTrue(card.contains("if let stall = syncService.debugOverrideStall {"))
         XCTAssertTrue(card.contains("showClearOverridePIN = true"))
+        // 實測前必修第三輪：清除之前先講後果（建立者裝置會把記錄寫成關、之後要先加 generation 才能再強制開啟）。
+        XCTAssertTrue(card.contains("Text(Self.clearOverrideReopenNote)"))
+        let noteAt = try XCTUnwrap(card.range(of: "Text(Self.clearOverrideReopenNote)")).lowerBound
+        let buttonAt = try XCTUnwrap(card.range(of: "showClearOverridePIN = true")).lowerBound
+        XCTAssertLessThan(noteAt, buttonAt, "說明在［清除開關覆寫］按鈕之前")
+        XCTAssertTrue(SettingsView.clearOverrideReopenNote.contains("generation"))
         XCTAssertTrue(settings.contains("syncService.clearDebugOverride()"))
         XCTAssertTrue(settings.contains("subtitle: String(localized: \"清除開關覆寫需要家長同意，請輸入家長 PIN。\")"))
         let lab = try source("KidHabitTracker/Views/Parent/SyncLabView.swift")
@@ -395,6 +401,8 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
             "ext：雲端沒有這個家庭的記錄",
             "ext：記錄上沒有擴充欄位（開關從沒開過）",
             "讀取時間：%@",
+            // 實測前必修第三輪：［清除開關覆寫］的後果（同步卡）。
+            "清除之後，如果這台是建立家庭的裝置、而遠端開關是關，家庭記錄會被寫成關；之後要再「強制開啟」，必須先在 CloudKit Console 把 appconfig-v1 的 generation 加 1。",
         ]
         for lproj in ["en", "ja"] {
             let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)

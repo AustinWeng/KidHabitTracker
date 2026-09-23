@@ -5,7 +5,7 @@ import XCTest
 ///
 /// **預設跑幾個：2,000 個**（種子 1...2000），也就是規格 §12 第 4 列的驗收標準本身，
 /// 不藏在環境變數後面。每個序列 50 到 200 步，其中約 30% 是「乾淨序列」（§11.2 (e) 零容忍）。
-/// 實測約 **24.5 秒**（iPhone 17 Pro 模擬器；實測前必修 C 第三輪加了配對專用排程與 §6.5 檢視，之前 15 秒），
+/// 實測約 **43 秒**（iPhone 17 Pro 模擬器；實測前必修第三輪加了開關關閉那一輪的 1.16 上傳、出處與 minBuild，之前 25 秒），
 /// 設計 §5.4 的門檻是 60 秒，所以不需要分批。**每個種子都跑完才計數**（第二輪以前第三個失敗就停，負向對照的
 /// 紅燈數被截在 3）；完整重播資料只印前三個，每個紅燈序列另印一行第一個失敗。
 ///
@@ -197,6 +197,14 @@ final class StarSimulatorTests: XCTestCase {
           §6.5／§6.4 檢視 \(total.memberReviews) 次（捨棄扣星 \(total.reviewDiscardedDebits) 筆）
           F25（§4.9 已知例外：建立者的舊世代退回、扣星更早就扣過，家長略過；待 Austin 決定）放行 \(total.lwwProtectedCredits) 筆
           配對排程：兌換後立刻拒絕 \(total.scheduleRedeemDeny)、扣星延遲上傳 \(total.scheduleDelayedDebit)、約定補救與撤銷 \(total.schedulePenaltyPair)、家長交錯按 \(total.scheduleParentAlternate)、§6.5 換世代檢視 \(total.scheduleReview)
+          開關關閉那一輪照 1.16 上傳：關開關 \(total.switchOffs) 次、寫「關」的那一輪 \(total.offRounds)（outbox 還有沒發布的事件 \(total.offRoundsWithPending)）、建立者 1.16 上傳 \(total.legacyUploads) 次
+          結算記進 A \(total.settledEvents) 筆、改寫上傳 \(total.settlementRewrites) 個小孩；效果照 1.16 進了家庭資料、沒結算 \(total.absorbedUnsettled) 筆；結算的數字碰巧對上別的東西 \(total.settlementCoincidences) 次
+          重開防護擋下 \(total.reopenBlocked) 次、重開（換世代）\(total.reopens) 次、關閉中加 generation \(total.generationBumpsWhileOff) 次、成員強制開啟照成員路線同步 \(total.memberForcedOnRounds) 輪
+          低於 minBuild 的建立者 1.16 上傳 \(total.minBuildUploads) 次（整次結算 \(total.minBuildSettledUploads)、留給 §4.7 \(total.minBuildLeftToLegacy)）
+          1.16 最後寫入者勝的落差：上傳值比出處多 \(total.lwwDriftMore)、少 \(total.lwwDriftLess) 個小孩（F27）
+          F27（§9 已知限制）放行：同一組結局不同 淨少 \(total.f27Lose)／淨多 \(total.f27More)；沒結算的舊世代扣退跟著配對再套用一次 扣星（淨少）\(total.f27FollowLose)／退回（淨多）\(total.f27FollowMore)；記錄仍是開、結算碰巧對上而在同一個世代再套用 \(total.f27CoincidenceReapplies)
+          家長刻意再套用 \(total.deliberateReapplies)（同一組跟著再套用 \(total.deliberateGroupReapplies)）；淨額 0 的整組一起再套用 \(total.groupNetZeroReapplies)；同一個 id 兩個 Apple ID 都做過、不記吸收 \(total.ambiguousDuplicates)
+          排程：關開關那一輪 outbox 還有事件 \(total.scheduleOffRound)、minBuild 調高那一輪 outbox 還有事件 \(total.scheduleMinBuild)
         """)
         XCTAssertTrue(failedSeeds.isEmpty,
                       "\(label)有 \(failedSeeds.count) 個序列失敗（\(byInvariant)），前三個：\n\n"
@@ -206,6 +214,14 @@ final class StarSimulatorTests: XCTestCase {
             XCTAssertGreaterThan(total.creditsFollowingDebitAcrossGenerations, 0, "隨機序列沒有走到「退回跟著同一輪收下／核准的扣星跨世代套用」")
             XCTAssertGreaterThan(total.debitsFollowingAppliedCredit, 0, "隨機序列沒有走到「扣星跟著先生效的退回套用」")
             XCTAssertGreaterThan(total.discardedDebitsSkipped, 0, "隨機序列沒有走到「成員 §6.5 捨棄的扣星以略過結案」")
+            // 實測前必修第三輪（驗收建議二）：關閉那一輪照 1.16 上傳、結算、沒結算的效果、重開防護、minBuild 都真的被走到。
+            XCTAssertGreaterThan(total.offRoundsWithPending, 0, "隨機序列沒有走到「寫出關的那一輪 outbox 還有沒發布的事件」")
+            XCTAssertGreaterThan(total.settledEvents, 0, "隨機序列沒有走到「1.16 上傳時結算記進 A」")
+            XCTAssertGreaterThan(total.absorbedUnsettled, 0, "隨機序列沒有走到「效果照 1.16 進了家庭資料、沒結算」（F27）")
+            XCTAssertGreaterThan(total.reopenBlocked, 0, "隨機序列沒有走到「沒加 generation 就重開、被擋下」")
+            XCTAssertGreaterThan(total.reopens, 0, "隨機序列沒有走到「加了 generation 之後重開」")
+            XCTAssertGreaterThan(total.memberForcedOnRounds, 0, "隨機序列沒有走到「成員在記錄是關的時候強制開啟」")
+            XCTAssertGreaterThan(total.minBuildSettledUploads, 0, "隨機序列沒有走到「低於 minBuild 的上傳完全交代得出來、結算」")
         }
     }
 

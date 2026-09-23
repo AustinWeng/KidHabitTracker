@@ -12,13 +12,16 @@ import Foundation
 //      在**那台裝置當下的本機值**上算出來。
 //   2. **星星怎麼變是正式程式碼算的**：`StarEventLedger.apply`／`displayValues`／
 //      `isUnexplained`／`SnapshotMergeService.merge`／`MemberActivationPlanner.activationEvents`／
-//      `CreatorPublishPlanner.recordDecisions`（家長的決定與配對規則衍生的略過怎麼寫進已決定清單）
+//      `CreatorPublishPlanner.recordDecisions`（家長的決定與配對規則衍生的略過怎麼寫進已決定清單）／
+//      `AppConfigSwitch.effectiveOn`／`creatorStateDecision`／`overrideReopenBlocked`（這一輪走哪一條路線、寫不寫開關、
+//      重開防護）／`LegacyUploadSettlement.settle`／`apply(to:)`／`writePlan`（建立者照 1.16 上傳時的結算與寫哪幾個欄位）
 //      都直接呼叫，模擬器不重寫任何規則。
 //   3. **例外要事先講清楚**：每一筆標準答案在「動作發生的當下」就決定它算不算數
-//      （`SimExpectation`），不是事後看程式跑出什麼再回填。唯二的事後調整是
-//      `clampAdjust`（夾到 0，由 ledger 自己回報 `ClampedStars`）與
-//      `legacyAdjust`（1.16 最後寫入者勝，由模擬器自己執行的寫入算出來），兩者都有明確出處。
+//      （`SimExpectation`），不是事後看程式跑出什麼再回填。事後調整只有這幾種，都有明確出處：
+//      `clampAdjust`（夾到 0，由 ledger 自己回報 `ClampedStars`）、`legacyAdjust`（1.16 最後寫入者勝，由模擬器自己
+//      執行的寫入算出來）、`deliberateAdjust`（家長在卡片上刻意再套用）、`f27Adjust`（§9 F27 的已知限制，計數）。
 //      兌換／約定的扣星與退回不用逐筆的標準答案，改用配對群組（下面的 (P)），同樣只看使用者動作。
+//      建立者照 1.16 上傳時哪些動作的效果跟著進了家庭資料，由模擬器自己記的出處（`creatorLocalEffects`）決定，不問結算。
 //
 // 世界模型（設計 §5.1）：
 //
@@ -51,10 +54,11 @@ import Foundation
 //        (P2) 有了結局就不准翻盤（每一次寫入都檢查——已決定清單裡的略過會永遠留著）：「全部套用」的群組
 //             不准有一筆被記成略過（退回先生效、扣星之後被略過＝淨多星，第一輪的殘留以前只計數、現在是失敗；
 //             扣星生效、退回被略過＝淨少星），「全部不套用」的群組不准有一筆被套用。
-//             唯一放行的是規格 §9 F25（`isF25Exempt`，條件收得很窄、每一筆計數）：建立者裝置記的舊世代
-//             退回、扣星更早就照一般規則扣過（不是家長核准的、也不是和這筆退回同一輪收下的），家長略過。
-//             真實世界裡它多半在開關關閉那一輪照 1.16 上傳過；模擬器的「關閉再打開」是瞬間的、沒有那一次
-//             上傳，所以這裡看起來是淨少星。要不要接受這個例外等 Austin 決定。
+//             放行的是規格 §9 F25（`isF25Exempt`，條件收得很窄、每一筆計數）：建立者裝置記的舊世代
+//             退回、扣星更早就照一般規則扣過（不是家長核准的、也不是和這筆退回同一輪收下的），家長略過——效果
+//             沒經過任何一次 1.16 上傳（經過的話它已經「生效」，略過只是正確的預設，不在這裡）；以及 F27
+//             （`f27Allows`）：同一組有成員的效果照 1.16 進了家庭資料、沒結算（那個小孩不純粹），另一筆被略過。
+//             兩種都計數，要不要接受等 Austin 決定。照 1.16 進了家庭資料或由結算記進 A 的成員算「生效」。
 //        (P3) 收斂後每個群組都完整：「全部套用」的每一筆都在 A（少一筆＝淨額不是 0），(P3') 「全部不套用」的
 //             每一筆都有略過的決定紀錄（§6.5 捨棄的扣星也要有——少了它，之後才按的拒絕找不到扣星就會照常退），
 //             (P3⁰) 沒有一個群組一個結局都沒有（事件不見了或一直卡著，I5）。
@@ -67,9 +71,25 @@ import Foundation
 //   (e)  乾淨序列零容忍：不准有任何例外、任何夾到 0、任何 1.16 覆寫；每個配對群組都必須「全部套用」
 //   (f)  曆法不可以改變事件身分：同一時區、不同行事曆設定（公曆／民國曆／和曆／佛曆）的兩台，
 //        同一個使用者動作必須算出同一個 `yyyyMMdd`（M1；見 `checkDayKeyIgnoresCalendar`）
+//   (L1) 實測前必修第三輪（驗收建議二）：效果已經照 1.16 上傳進了家庭資料（或由結算記進 A）的事件，帳本不准再套用
+//        一次（每一次寫入都檢查）。放行的只有：家長在卡片上明確按［套用］（刻意再加一次，連同同一組跟著它的那一筆）、
+//        同一組照 1.16 進了家庭資料的成員淨額 0 地一起再套用、以及 §9 F27 的已知限制（計數）：那個小孩不純粹、受測
+//        程式交代不出來而沒結算的舊世代扣退跟著配對自動套用，或記錄仍是開那一次的結算數字碰巧對上別的東西。
+//        沒換世代就重開（拿掉重開防護）時，沒結算的事件仍是目前世代、被建立者路線再套一次——就紅在這裡。
+//   (S)  建立者照 1.16 上傳、而且更新了雜湊時，**純粹的小孩**（`modelPure`：上傳值＝伺服器基準＋這台自己的全部待結算
+//        事件、全部是這一次的世代、沒有別的東西）一定要照數字把出處裡的每一筆結算進 A、不改寫。拿掉結算就紅在這裡。
 //
 // 隨機的維度：步數、小孩數、成員 Apple ID 數與裝置數、有沒有 1.16、每台裝置的**曆法與時區**、
-// 動作種類與順序、送達順序、條件寫入衝突、家長決定。
+// 動作種類與順序、送達順序、條件寫入衝突、家長決定、開關關閉與重開、成員的強制開啟、minBuild。
+//
+// 實測前必修第三輪（驗收建議二）的**開關關閉與 minBuild**：Austin 關開關（kill switch）或家長在一台建立者裝置選強制
+// 關閉——建立者寫「關」的那一輪 outbox 裡可能還有沒發布的事件（`scheduleOffRoundWithPendingOutbox` 刻意製造），
+// 照產品碼的方式照 1.16 上傳本機星星（效果含在內）、同一次寫入結算；之後各台陸續走 1.16 路線（記錄器停用、成員
+// 還原本機星星，關閉期間的變動沒有事件）；想重開時有時沒加 generation（重開防護擋下，`reopenBlocked`）、有時先加再開
+// （關閉中換世代，或重開那一次換）；成員可以在關閉期間選強制開啟、照成員路線記事件。minBuild：Austin 把 minBuild
+// 調到出廠的 build 之上（記錄仍是開、同一個世代），建立者照 1.16 上傳、完全交代得出來才結算，各台之後陸續升級。
+// 本機 store 的 §4.8 出處（`SelfWrittenStars`）與建立者寫回（比對「B＋這台自己的事件」）照產品碼，本機裡有什麼
+// 才會被上傳。
 //
 // 實測前必修 C 第三輪的**配對專用排程**（一次做一串有目的的步驟，中間的裝置、要不要同步、要不要換世代、
 // 家長怎麼按仍然隨機；每一步都是一般的使用者動作或同步）：兌換後立刻拒絕、成員扣星延遲上傳、換世代夾在
@@ -95,7 +115,8 @@ import Foundation
 //   - 事件年齡過期（90 天）與 A 的容量上限 → `StarEventLedgerTests`（序列只有幾小時）。
 //   - 冷啟動到第一輪同步之間的 priming 空窗（設計 §3.2）→ `StarEventRecorderTests`。
 //   - 「開關關閉時代的舊兌換」（扣星照 1.16 直接進家庭資料、沒有扣星事件）→ `StarEventLedgerTests`
-//     （模擬器的兌換一律由 1.17 記扣星事件；開關關閉那一輪的 1.16 上傳也沒有模擬，所以 F25 只能計數放行）。
+//     （記錄器停用中的裝置只做沒有事件的一般星星變動，不做兌換、約定、拒絕、補救、撤銷、全勤）。
+//   - 舊版重建記錄、條件寫入衝突只在開關開著、沒有關閉或 minBuild 期間製造；舊版重建不洗掉開關（`SimServer.syncOn`）。
 
 // MARK: - 可重現亂數
 
@@ -332,6 +353,17 @@ private final class SimDevice {
     /// 這台裝置「設定 → 一般 → 語言與地區」裡的行事曆與時區，每台各自隨機
     /// （見 `randomDeviceCalendar()`）。曆法識別碼是 M1 的維度，時區是 F19 的維度。
     var calendar: Calendar
+    /// 這台的 `StarEventRecorder` 有沒有替這個家庭記事件（實測前必修第三輪：開關關閉、低於 minBuild 時這台同步走
+    /// 1.16 路線，那一輪就停用；回到雙向路線才再啟用）。停用時的星星變動是 1.16 行為：只改本機、沒有事件。
+    var recording: Bool
+    /// 本機除錯覆寫（規格 §7.3 最後一列）：nil＝跟隨遠端開關、true＝強制開啟、false＝強制關閉。
+    var override: Bool?
+    /// 這台的 build（minBuild 路徑，規格 §7.3、§7.4 第 5 步）。
+    var build: Int64
+    /// `SelfWrittenStars.<code>`（§4.8 出處；**每台自己的** UserDefaults，不鏡射）：這台最後一次寫進本機 store、
+    /// 交代得出來的星星三元組。寫入點 (a)(b) 重算／寫回、(d) 自己記了事件的變動、(e) 合併後等於 canonical；
+    /// 停用記錄器時整份清掉。建立者寫回與成員重算判成「無法解釋」之後，本機＝出處就直接採用重算值。
+    var selfWritten: [UUID: StarsValue] = [:]
     /// 這台自己的 outbox（已 commit 的事件）。
     var outbox: [StarEvent] = []
     /// 產生事件時看到的 extEpoch。換世代之後、這台還沒同步之前會是舊的。
@@ -360,7 +392,26 @@ private final class SimDevice {
         self.kind = kind
         self.label = label
         self.calendar = calendar
+        self.recording = kind.isEnabled117
+        self.build = StarSimulator.shippedBuild
     }
+}
+
+/// 實測前必修第三輪：建立者 Apple ID 本機 store 的**出處**——這一筆星星變動的效果在本機 store 裡、還沒進 canonical。
+///
+/// 模型自己記（使用者動作改了本機就加一筆；本機被 canonical 或寫回覆寫、事件被帳本套用、照 1.16 上傳之後就清掉），
+/// 用來回答「建立者裝置照 1.16 上傳本機星星時，哪些使用者動作的效果跟著進了家庭資料」——標準答案不問受測的結算。
+private struct SimLocalEffect {
+    /// 事件 id；沒有事件的本機變動（記錄器停用時、或 1.16 裝置）是 nil。
+    let eventId: UUID?
+    /// 這個使用者動作在 `truth` 的索引。
+    let truthIndex: Int
+    /// 做的那一台（事件在它的 outbox）。
+    let device: Int
+    /// 真的加到本機的差額（全勤的本機值有 `max(0, …)`，所以不一定等於事件的 δ）。
+    let dCur: Int
+    let dTot: Int
+    let isBonus: Bool
 }
 
 private final class SimAppleID {
@@ -412,10 +463,22 @@ private struct SimServer {
     var register = DailyBonusRegister()
     var epoch = ""
     var generation: Int64 = 1
+    /// extSyncState 的 on 與 offEpoch（generation 用上面那一個）。**舊版重建不洗掉這兩個**：模型的舊版重建只在開關
+    /// 開著、沒有關閉或 minBuild 期間發生（`episodeActive`），重建後由建立者路線還原（既有的簡化）。
+    var syncOn = true
+    var offEpoch: String?
     var changeTag = 0
     var modified: Date
     /// 舊版重建記錄之後仍然有 dataJSON，但 ext* 全空（§4.6 第 1 條）。
     var hasDataJSON = true
+
+    /// 記錄上的 extSyncState（給正式的 `AppConfigSwitch` 判斷用）。
+    var syncState: ExtSyncState {
+        ExtSyncState(on: syncOn, generation: generation, decidedAt: modified, offEpoch: offEpoch)
+    }
+
+    /// 記錄上的 extEpoch（舊版重建洗掉之後是 nil）。
+    var epochOrNil: String? { epoch.isEmpty ? nil : epoch }
 }
 
 private struct SimAdjust {
@@ -524,6 +587,54 @@ struct SimStats {
     var schedulePenaltyPair = 0
     var scheduleParentAlternate = 0
     var scheduleReview = 0
+    // 實測前必修第三輪（驗收建議二）：開關關閉那一輪建立者照 1.16 上傳、重開、成員強制開啟、minBuild。
+    /// 開關被關掉（kill switch 或建立者裝置強制關閉）的次數。
+    var switchOffs = 0
+    /// 建立者裝置寫出「關」的那一輪（state-only），其中 outbox 裡還有這台沒發布的事件的輪數。
+    var offRounds = 0
+    var offRoundsWithPending = 0
+    /// 建立者裝置照 1.16 上傳本機星星的次數（關閉那一輪、關閉期間、重開那一輪、低於 minBuild）。
+    var legacyUploads = 0
+    /// 結算（`LegacyUploadSettlement`）記進 A 的事件、改寫上傳的小孩。
+    var settledEvents = 0
+    var settlementRewrites = 0
+    /// 效果照 1.16 進了家庭資料、沒被結算的事件（那個小孩交代不出來，F27）。
+    var absorbedUnsettled = 0
+    /// 結算的數字碰巧對上了別的東西（不純粹的小孩：改寫拿掉的金額和本機裡被扣住的事件對不上、記進 A 的事件效果不在上傳裡）。
+    var settlementCoincidences = 0
+    /// 效果在上傳裡、但同一個事件 id 另一個 Apple ID 也做過（說不清楚是哪一份），不記吸收的筆數。
+    var ambiguousDuplicates = 0
+    /// 同一組照 1.16 進了家庭資料的扣退，在同一次寫入一起再套用一次（淨額 0 的整組）。
+    var groupNetZeroReapplies = 0
+    /// 沒把 generation 加 1 就想重開、被重開防護擋下的次數；真的重開（換世代）的次數；關閉期間加 generation 的次數。
+    var reopenBlocked = 0
+    var reopens = 0
+    var generationBumpsWhileOff = 0
+    /// 成員在家庭記錄是「關」的時候強制開啟、照成員路線同步的輪數。
+    var memberForcedOnRounds = 0
+    /// 低於 minBuild 的建立者裝置照 1.16 上傳的輪數：整次結算（雜湊跟著更新）、交代不出來而留給 §4.7。
+    var minBuildUploads = 0
+    var minBuildSettledUploads = 0
+    var minBuildLeftToLegacy = 0
+    /// 建立者裝置照 1.16 上傳時，上傳值和出處對不起來的小孩（1.16 最後寫入者勝：本機的舊基準蓋掉較新的 canonical、重複的
+    /// 本機變動等）：上傳值比出處多（淨多）／少（淨少）。
+    var lwwDriftMore = 0
+    var lwwDriftLess = 0
+    /// F27（§9，已知限制）放行的配對成員：同一組一筆生效、一筆被略過——淨少／淨多。
+    var f27Lose = 0
+    var f27More = 0
+    /// F27 放行：效果照 1.16 進了家庭資料、沒結算的舊世代扣退，之後跟著配對的另一筆被自動套用（重複）——扣星（淨少）／退回（淨多）。
+    var f27FollowLose = 0
+    var f27FollowMore = 0
+    /// 家長刻意再套用的那一筆帶著同一組的另一筆一起再套用（整組淨額不變）。
+    var deliberateGroupReapplies = 0
+    /// F27 放行：記錄仍是開的那一次上傳結算數字碰巧對上別的東西，沒結算的事件在同一個世代被自動再套用。
+    var f27CoincidenceReapplies = 0
+    /// 家長在卡片上對效果已經照 1.16 進了家庭資料的事件按［套用］＝刻意再加一次。
+    var deliberateReapplies = 0
+    /// 排程：關開關那一輪 outbox 還有事件、低於 minBuild 那一輪 outbox 還有事件。
+    var scheduleOffRound = 0
+    var scheduleMinBuild = 0
 
     mutating func add(_ other: SimStats) {
         starActions += other.starActions
@@ -557,6 +668,34 @@ struct SimStats {
         schedulePenaltyPair += other.schedulePenaltyPair
         scheduleParentAlternate += other.scheduleParentAlternate
         scheduleReview += other.scheduleReview
+        switchOffs += other.switchOffs
+        offRounds += other.offRounds
+        offRoundsWithPending += other.offRoundsWithPending
+        legacyUploads += other.legacyUploads
+        settledEvents += other.settledEvents
+        settlementRewrites += other.settlementRewrites
+        absorbedUnsettled += other.absorbedUnsettled
+        settlementCoincidences += other.settlementCoincidences
+        ambiguousDuplicates += other.ambiguousDuplicates
+        groupNetZeroReapplies += other.groupNetZeroReapplies
+        reopenBlocked += other.reopenBlocked
+        reopens += other.reopens
+        generationBumpsWhileOff += other.generationBumpsWhileOff
+        memberForcedOnRounds += other.memberForcedOnRounds
+        minBuildUploads += other.minBuildUploads
+        minBuildSettledUploads += other.minBuildSettledUploads
+        minBuildLeftToLegacy += other.minBuildLeftToLegacy
+        lwwDriftMore += other.lwwDriftMore
+        lwwDriftLess += other.lwwDriftLess
+        f27Lose += other.f27Lose
+        f27More += other.f27More
+        f27FollowLose += other.f27FollowLose
+        f27FollowMore += other.f27FollowMore
+        deliberateGroupReapplies += other.deliberateGroupReapplies
+        f27CoincidenceReapplies += other.f27CoincidenceReapplies
+        deliberateReapplies += other.deliberateReapplies
+        scheduleOffRound += other.scheduleOffRound
+        scheduleMinBuild += other.scheduleMinBuild
     }
 }
 
@@ -683,6 +822,34 @@ final class StarSimulator {
     private var approvedAppliedLog: Set<UUID> = []
     /// 建立者成功寫入的序號（(P) 判斷「同一次寫入」「更早的寫入」用；`step` 在一步裡可能寫好幾次）。
     private var commitSerial = 0
+
+    // 實測前必修第三輪（驗收建議二）：開關關閉那一輪建立者照 1.16 上傳、重開、成員強制開啟、minBuild。
+    /// 所有 1.17 裝置出廠的 build。Austin 把 minBuild 調到它之上＝這個 build 被擋掉，升級後才回來。
+    static let shippedBuild: Int64 = 170
+    /// Austin 在 Console 的 AppConfig（驗證通過；每台同步時讀到的都是最新的一份——kill switch 即時生效）。
+    private var appConfig = AppConfigDTO(memberSyncEnabled: true, generation: 1, minBuild: 0)
+    /// 建立者 Apple ID 本機 store 的出處（`SimLocalEffect`）：小孩 → 效果在本機、還沒進 canonical 的變動。
+    private var creatorLocalEffects: [UUID: [SimLocalEffect]] = [:]
+    /// 效果照 1.16 上傳進了家庭資料的事件（建立者裝置的 1.16 上傳、而且那次寫入更新了 extDataHash——受測程式宣稱它
+    /// 交代清楚了；沒更新的留給 §4.7 出卡片，照舊版覆寫的規則記帳）：id → 步數。**標準答案**：這個動作從此算數，
+    /// 之後帳本再套用它一次就是重複（(L1)），唯一例外是家長在卡片上明確按［套用］。
+    private var absorbedLog: [UUID: Int] = [:]
+    /// 結算（`LegacyUploadSettlement`）記進 A 的事件：id → 步數（受測程式宣稱「效果已在上傳裡」，由 (S) 核對）。
+    private var settledLog: [UUID: Int] = [:]
+    /// 那一次上傳時，模型自己判斷那個小孩「純粹」嗎（`modelPure`）——F27 的放行只給不純粹（交代不出來）的。
+    private var absorbedPure: [UUID: Bool] = [:]
+    /// 沒有事件、效果照 1.16 上傳進了家庭資料的使用者動作（`truth` 的索引）：從此算數。
+    private var absorbedTruth: Set<Int> = []
+    /// 家長在卡片上對效果已經在 canonical 的事件按［套用］＝刻意再加一次（同 §4.6 的先例；同一組跟著它的那一筆也算）。
+    private var deliberateAdjust: [UUID: SimAdjust] = [:]
+    /// 規格 §9 F27（已知限制）的重複：效果照 1.16 進了家庭資料、沒結算的舊世代扣退，之後跟著配對的另一筆自動套用。
+    /// 明確的例外項（同 `clampAdjust`／`legacyAdjust`），每一筆計數（`f27FollowLose`／`f27FollowMore`）。
+    private var f27Adjust: [UUID: SimAdjust] = [:]
+    /// (P2)／(P3) 放行的 F27 成員（§9 的已知限制：那個小孩交代不出來、沒結算）。
+    private var f27Exempt: Set<UUID> = []
+    /// 效果照 1.16 進了家庭資料的那一次上傳，那個小孩的結算數字碰巧對上了別的東西（受測程式因此宣稱「完全交代得出來」、
+    /// 更新了雜湊）：記錄仍是開時，這些事件之後會在同一個世代被自動再套用，沒有 §4.7 的卡片（F27 的一種，計數）。
+    private var absorbedViaCoincidence: Set<UUID> = []
 
     /// 被重放的舊成員記錄，下一輪建立者同步時一起當候選。
     private var replayQueue: [DatedStarEvent] = []
@@ -850,7 +1017,21 @@ final class StarSimulator {
                 (1, { self.actCrossTimezoneApprove() }),
                 (4, { self.scheduleParentAlternates() }),
                 (3, { self.scheduleReviewAfterFlip() }),
+                // 實測前必修第三輪（驗收建議二）：開關關閉那一輪建立者照 1.16 上傳、重開、成員強制開啟、minBuild。
+                (3, { self.scheduleOffRoundWithPendingOutbox() }),
+                (1, { self.actSwitchOff() }),
+                (2, { self.scheduleMinBuildRound() }),
+                (1, { self.actMemberOverride() }),
             ] as [(Int, () -> Void)])
+            // 關閉或 minBuild 期間才有的動作（權重高一點，期間才不會拖到序列結束）。
+            if switchEpisodeActive {
+                weights.append((10, { self.actReopenAttempt() }))
+                weights.append((2, { self.actBumpGenerationWhileOff() }))
+            }
+            if minBuildEpisodeActive {
+                weights.append((8, { self.actUpgradeDevice() }))
+                weights.append((2, { self.actLowerMinBuild() }))
+            }
         }
         let total = weights.reduce(0) { $0 + $1.0 }
         var roll = rng.int(1 ... total)
@@ -863,9 +1044,28 @@ final class StarSimulator {
 
     // MARK: - 星星變動點（δ 一律用 1.16 的公式算）
 
-    /// 所有「會記事件」的裝置：1.17 而且沒被 AppConfig 擋住。
+    /// 所有「會記事件」的裝置：1.17 而且記錄器啟用中（開關關閉、低於 minBuild 時同步過一次就停用，
+    /// 那段期間的星星變動是 1.16 行為，由 `actLegacyLocalChange` 製造）。
     private var recordingDevices: [SimDevice] {
+        devices.filter { $0.kind.isEnabled117 && $0.recording }
+    }
+
+    /// 所有 1.17 裝置（同步、讀不到 AppConfig 用；記錄器停用的也要同步）。
+    private var enabledDevices: [SimDevice] {
         devices.filter { $0.kind.isEnabled117 }
+    }
+
+    /// 開關關閉的期間：Austin 把 AppConfig 改成 0、記錄上是關，或有建立者裝置選了強制關閉。
+    private var switchEpisodeActive: Bool {
+        !server.syncOn || !appConfig.memberSyncEnabled || creatorDevices.contains { $0.override == false }
+    }
+
+    /// minBuild 期間：Austin 把 minBuild 調到出廠的 build 之上。
+    private var minBuildEpisodeActive: Bool { appConfig.minBuild > Self.shippedBuild }
+
+    /// 有任何一種期間在進行（建立者裝置的覆寫也算）：舊版重建、條件寫入衝突這幾個只在開關開著的世界裡製造。
+    private var episodeActive: Bool {
+        switchEpisodeActive || minBuildEpisodeActive || creatorDevices.contains { $0.override != nil }
     }
 
     private var legacyDevices: [SimDevice] { devices.filter { $0.kind == .legacy116 } }
@@ -951,6 +1151,9 @@ final class StarSimulator {
     /// 乾淨序列不准重複來源；其他序列一律放行（重複來源正是 F1 要測的東西）。
     private func mayIssue(_ src: String) -> Bool { !config.clean || !issuedSources.contains(src) }
 
+    /// 效果已經照 1.16 上傳進了家庭資料（或結算記進 A）的事件。
+    private func uploadedEvent(_ id: UUID) -> Bool { absorbedLog[id] != nil || settledLog[id] != nil }
+
     private func awardKey(_ assignmentId: UUID, _ day: String) -> String { "\(assignmentId.uuidString)|\(day)" }
 
     /// **(f) 曆法不可以改變事件身分。**（PR4 驗收必修 M1）
@@ -1022,6 +1225,10 @@ final class StarSimulator {
 
     private func actApproveTask() {
         guard let device = randomRecordingDevice() else { return }
+        approveTask(on: device)
+    }
+
+    private func approveTask(on device: SimDevice) {
         let live = assignments.filter { !deletedChildIds.contains($0.child) }
         guard !live.isEmpty else { return }
         let assignment = live[rng.int(0 ... (live.count - 1))]
@@ -1033,6 +1240,9 @@ final class StarSimulator {
         guard !apple.awarded.contains(key) else { return }
         let src = StarEventSource.taskAward(assignmentId: assignment.id, day: day)
         guard mayIssue(src) else { return }
+        // 實測前必修第三輪：這一天這個指派已經被建立者 Apple ID 核准、而且照 1.16 上傳進了家庭資料（實例的「已發星」跟著
+        // dataJSON 上去了）——別的 Apple ID 看到它已經核准過，按不下去。
+        guard !uploadedEvent(StarEventLedger.eventId(src: src)) else { return }
         apple.awarded.insert(key)
 
         let streak = streakByChild[assignment.child] ?? 0
@@ -1048,7 +1258,7 @@ final class StarSimulator {
         let candidates = truth.filter { $0.expectation == .shouldApply && $0.describe.contains("核准任務") }
         guard !candidates.isEmpty else { return }
         let source = candidates[rng.int(0 ... (candidates.count - 1))]
-        guard let eventId = source.eventId else { return }
+        guard let eventId = source.eventId, !uploadedEvent(eventId) else { return }
         if divergent && appliedLog[eventId] == nil { return }
         // 找出這筆事件對應的指派與日期。
         guard let parts = parseAwardSource(source) else { return }
@@ -1160,7 +1370,7 @@ final class StarSimulator {
     /// 兌換：記扣星事件、開一個配對群組。回傳 `redemptions` 的索引（做不了回 nil）。
     @discardableResult
     private func redeem(on device: SimDevice) -> Int? {
-        guard let child = randomLiveChild() else { return nil }
+        guard device.recording, let child = randomLiveChild() else { return nil }
         let apple = appleIDs[device.appleID]
         let cost = rng.int(1 ... 12)
         // 1.16：`guard child.currentStars >= reward.cost`。
@@ -1193,7 +1403,7 @@ final class StarSimulator {
     /// （`handleRedemption` 的 `status == .requested` 守門）。
     private func mayDeny(_ index: Int, on device: SimDevice) -> Bool {
         let redemption = redemptions[index]
-        return redemption.spendId != nil
+        return device.recording && redemption.spendId != nil
             && !appleIDs[device.appleID].deniedRedemptions.contains(redemption.id)
             && !deletedChildIds.contains(redemption.child)
             && canSee(redemption.visibility, from: device)
@@ -1227,7 +1437,7 @@ final class StarSimulator {
     /// 記約定扣星：開一個配對群組。回傳約定 id（做不了回 nil）。
     @discardableResult
     private func applyPenalty(on device: SimDevice) -> UUID? {
-        guard let child = randomLiveChild() else { return nil }
+        guard device.recording, let child = randomLiveChild() else { return nil }
         let apple = appleIDs[device.appleID]
         let requested = rng.int(1 ... 10)
         // 1.16：`actual = min(stars, max(0, child.currentStars))`，δ 一律記實際值。
@@ -1260,7 +1470,7 @@ final class StarSimulator {
     /// 這台現在按得到「核准補救」：看得到這個約定、沒撤銷、這個 Apple ID 沒核准過，而且還沒看到任何一份
     /// 補救（`redeemPenalty` 的 `status == .active` 守門）。
     private func mayMakeup(_ penaltyId: UUID, on device: SimDevice) -> Bool {
-        guard let record = penalties[penaltyId], record.applyId != nil else { return false }
+        guard device.recording, let record = penalties[penaltyId], record.applyId != nil else { return false }
         return !record.revoked && !appleIDs[device.appleID].makeupDone.contains(record.id)
             && !deletedChildIds.contains(record.child)
             && canSee(record.visibility, from: device)
@@ -1306,7 +1516,7 @@ final class StarSimulator {
     /// `remainingStars`（扣掉補救），模擬器用的是全家那一份 `giveBack`；還沒看到別台的補救就撤銷，真實的 δ 會
     /// 是整筆（補救＋撤銷同時發生在兩個 Apple ID 的領域競態），不在這個性質測試的範圍，這裡不製造。
     private func mayRevoke(_ penaltyId: UUID, on device: SimDevice) -> Bool {
-        guard let record = penalties[penaltyId], record.applyId != nil else { return false }
+        guard device.recording, let record = penalties[penaltyId], record.applyId != nil else { return false }
         return !record.revoked && !appleIDs[device.appleID].revokeDone.contains(record.id)
             && !deletedChildIds.contains(record.child)
             && canSee(record.visibility, from: device)
@@ -1334,7 +1544,12 @@ final class StarSimulator {
     // MARK: 全勤獎勵（暫存器）
 
     private func actDailyBonusAward() {
-        guard let device = randomRecordingDevice(), let child = randomLiveChild() else { return }
+        guard let device = randomRecordingDevice() else { return }
+        dailyBonusAward(on: device)
+    }
+
+    private func dailyBonusAward(on device: SimDevice) {
+        guard let child = randomLiveChild() else { return }
         let apple = appleIDs[device.appleID]
         let day = StarEventLedger.dayKey(now, calendar: device.calendar)
         checkDayKeyIgnoresCalendar(device, day: day, action: "發全勤獎勵")
@@ -1395,9 +1610,10 @@ final class StarSimulator {
         let apple = appleIDs[device.appleID]
         if !src.isEmpty { issuedSources.insert(src) }
 
-        // 1. 先記事件（1.17 的順序：先寫 outbox，寫不進去就不改星星）。
+        // 1. 先記事件（1.17 的順序：先寫 outbox，寫不進去就不改星星）。記錄器停用（開關關閉、低於 minBuild 之後同步過）
+        //    ＝1.16 行為：只改本機、沒有事件（`StarEventRecorder.record` 回 `.notRecording`）。
         var eventId: UUID?
-        if device.kind.isEnabled117 {
+        if device.kind.isEnabled117 && device.recording {
             let event = StarEvent.general(src: src, child: child, dCur: dCur, dTot: dTot,
                                           ep: device.sessionEpoch, by: apple.author, at: now, now: now)
             device.outbox.append(event)
@@ -1424,19 +1640,23 @@ final class StarSimulator {
         }
 
         // 2. 再改本機（1.16 的行為照舊，畫面即時更新）。
-        var value = apple.localStars[child] ?? .zero
+        let before = apple.localStars[child] ?? .zero
+        var value = before
         value.currentStars += dCur
         value.totalStarsEarned += dTot
         value.starsUpdatedAt = now
         apple.localStars[child] = value
+        // §4.8 出處寫入點 (d)：這台自己記了事件的一次寫入（沒有事件的 1.16 行為不留出處）。
+        if eventId != nil { accumulateSelfWritten(device, child: child, before: before, after: value) }
 
         // 3. 決定標準答案。順序有意義，不要換：
         //    配對群組 > 已決定 > 小孩被刪 > 舊世代 > 重複來源 > 生效。
         //    例如「原本那筆被家長略過了」，後來同一個 src 再做一次也一樣進不去（decided 擋在 ep 之前），
         //    所以新的那筆也是 parentSkipped，不是 duplicateSource。
         //    兌換／約定的扣星與退回一律是 `.pairMember`：算不算數整個群組一起決定（(P1)–(P3)）。
+        //    沒有事件的變動（1.16 裝置、記錄器停用中的 1.17）：只有被照 1.16 上傳才會進 canonical。
         var expectation: SimExpectation = .shouldApply
-        if device.kind == .legacy116 {
+        if eventId == nil {
             expectation = .legacyLocalOnly
         } else if let id = eventId {
             if groupOfEvent[id] != nil {
@@ -1456,15 +1676,39 @@ final class StarSimulator {
                 expectation = expectationOverride ?? .shouldApply
             }
         }
+        let truthIndex = truth.count
         appendTruth(SimTruthEntry(seq: step, child: child, deviceLabel: device.label, eventId: eventId,
                                   dCur: dCur, dTot: dTot, bonusDay: nil, bonusAmount: nil,
                                   expectation: expectation, describe: describe,
                                   ep: eventId == nil ? nil : device.sessionEpoch))
+        noteLocalEffect(device: device, child: child, eventId: eventId, truthIndex: truthIndex,
+                        before: before, after: value, isBonus: false)
         log("\(describe)｜標準答案＝\(expectation.rawValue)"
             + (eventId.map { "｜事件 \(short($0))" } ?? "")
             + (eventId.flatMap { groupOfEvent[$0] }.map { "｜群組 \(short($0))" } ?? "")
-            + (device.kind.isEnabled117 && device.sessionEpoch != server.epoch ? "｜舊世代 ep" : ""))
+            + (eventId != nil && device.sessionEpoch != server.epoch ? "｜舊世代 ep" : "")
+            + (eventId == nil && device.kind.isEnabled117 ? "｜記錄器停用中（1.16 行為、沒有事件）" : ""))
         return eventId
+    }
+
+    /// §4.8 出處寫入點 (d)（`SelfWrittenStars.accumulate`）：出處加上同一筆差額、時鐘換成寫入後的；沒有出處就不動。
+    private func accumulateSelfWritten(_ device: SimDevice, child: UUID, before: StarsValue, after: StarsValue) {
+        guard var anchor = device.selfWritten[child] else { return }
+        anchor.currentStars += after.currentStars - before.currentStars
+        anchor.totalStarsEarned += after.totalStarsEarned - before.totalStarsEarned
+        anchor.starsUpdatedAt = after.starsUpdatedAt
+        device.selfWritten[child] = anchor
+    }
+
+    /// 出處：建立者 Apple ID 的本機 store 多了一筆還沒進 canonical 的變動（`SimLocalEffect`）。
+    private func noteLocalEffect(device: SimDevice, child: UUID, eventId: UUID?, truthIndex: Int,
+                                 before: StarsValue, after: StarsValue, isBonus: Bool) {
+        guard appleIDs[device.appleID].isCreator else { return }
+        creatorLocalEffects[child, default: []].append(SimLocalEffect(
+            eventId: eventId, truthIndex: truthIndex, device: device.index,
+            dCur: after.currentStars - before.currentStars,
+            dTot: after.totalStarsEarned - before.totalStarsEarned,
+            isBonus: isBonus))
     }
 
     private func recordBonusChange(device: SimDevice, child: UUID, day: String, amount: Int,
@@ -1473,7 +1717,7 @@ final class StarSimulator {
         let apple = appleIDs[device.appleID]
 
         var eventId: UUID?
-        if device.kind.isEnabled117 {
+        if device.kind.isEnabled117 && device.recording {
             let event = StarEvent.bonusSet(child: child, dayKey: day, amount: amount,
                                            ep: device.sessionEpoch, by: apple.author,
                                            opId: rng.uuid(), at: now, now: now)
@@ -1483,24 +1727,29 @@ final class StarSimulator {
         }
 
         // 1.16 的四處 `max(0, …)` clamp 只影響本機顯示，事件送的是當天最終金額。
-        var value = apple.localStars[child] ?? .zero
+        let before = apple.localStars[child] ?? .zero
+        var value = before
         value.currentStars = max(0, value.currentStars + localDelta)
         value.totalStarsEarned = max(0, value.totalStarsEarned + localDelta)
         value.starsUpdatedAt = now
         apple.localStars[child] = value
+        if eventId != nil { accumulateSelfWritten(device, child: child, before: before, after: value) }
 
         var expectation: SimExpectation = .shouldApply
-        if device.kind == .legacy116 {
+        if eventId == nil {
             expectation = .legacyLocalOnly
         } else if device.sessionEpoch != server.epoch {
             expectation = .oldGeneration
         } else if deletedChildIds.contains(child) {
             expectation = .childDeleted
         }
+        let truthIndex = truth.count
         appendTruth(SimTruthEntry(seq: step, child: child, deviceLabel: device.label, eventId: eventId,
                                   dCur: localDelta, dTot: localDelta, bonusDay: day, bonusAmount: amount,
                                   expectation: expectation, describe: describe,
                                   ep: eventId == nil ? nil : device.sessionEpoch))
+        noteLocalEffect(device: device, child: child, eventId: eventId, truthIndex: truthIndex,
+                        before: before, after: value, isBonus: true)
         log("\(describe)｜標準答案＝當天最終金額 \(amount)（\(expectation.rawValue)）")
     }
 
@@ -1634,10 +1883,12 @@ final class StarSimulator {
     /// outbox）。這段期間有人拒絕 → 退回先生效（找不到扣星照常退）；非乾淨序列多半接著換世代，扣星之後才到、
     /// 而且是舊世代（做的那一台是成員的話還要先做 §6.5 檢視，扣星帶著捨棄標記）。
     private func scheduleDelayedDebit() {
-        let pool = appleIDs.filter { apple in apple.devices.filter { devices[$0].kind.isEnabled117 }.count >= 2 }
+        let pool = appleIDs.filter { apple in
+            apple.devices.filter { devices[$0].kind.isEnabled117 && devices[$0].recording }.count >= 2
+        }
         guard !pool.isEmpty else { return }
         let apple = pool[rng.int(0 ... (pool.count - 1))]
-        let enabled = apple.devices.map { devices[$0] }.filter { $0.kind.isEnabled117 }
+        let enabled = apple.devices.map { devices[$0] }.filter { $0.kind.isEnabled117 && $0.recording }
         let origin = enabled[rng.int(0 ... (enabled.count - 1))]
         let siblings = enabled.filter { $0.index != origin.index }
         let sibling = siblings[rng.int(0 ... (siblings.count - 1))]
@@ -1712,7 +1963,7 @@ final class StarSimulator {
     /// §6.5 換世代檢視：成員兌換（或記約定），事件寫進成員記錄，然後換世代——建立者可能先讀到舊世代的扣星
     /// （上卡、兌換內容進家庭資料），成員再做 §6.5 檢視（扣星帶捨棄標記留在記錄上），之後有人拒絕／補救／撤銷。
     private func scheduleReviewAfterFlip() {
-        guard let device = pickDevice(memberDevices) else { return }
+        guard let device = pickDevice(memberDevices.filter(\.recording)) else { return }
         var target: SimPairTarget?
         if rng.chance(35) {
             if let id = applyPenalty(on: device) { target = .penalty(id) }
@@ -1742,7 +1993,7 @@ final class StarSimulator {
     // MARK: - 同步
 
     private func actSyncRandomDevice() {
-        let pool = recordingDevices
+        let pool = enabledDevices
         guard !pool.isEmpty else { return }
         sync(pool[rng.int(0 ... (pool.count - 1))])
     }
@@ -1753,30 +2004,128 @@ final class StarSimulator {
             log("\(device.label) \(device.blockedReason)，這一輪整個跳過（事件留在 outbox）")
             return
         }
+        syncRouted(device, skipLocalWriteBack: skipLocalWriteBack)
+    }
+
+    /// 實測前必修第三輪：同步閘門（`CloudKitSyncService.noteFamilySyncGate`）。判斷全部呼叫正式的 `AppConfigSwitch`：
+    /// `overrideReopenBlocked`（覆寫的重開防護，只擋建立者）、`effectiveOn`、`creatorStateDecision`（建立者要寫的開關，
+    /// 含 AppConfig 那一條的重開防護）。AppConfig 一律是驗證過、新鮮的那一份（kill switch 即時生效）。
+    private struct SimGate {
+        var effectiveOn: Bool
+        /// 建立者這一輪要寫的 extSyncState（nil＝不必改或被擋下）。
+        var stateWrite: ExtSyncState?
+        /// 想由關轉開、關閉之後卻還沒換過世代：重開防護擋下（覆寫或 AppConfig 其中一條）。
+        var reopenBlocked: Bool
+    }
+
+    private func gate(for device: SimDevice) -> SimGate {
+        let current = server.syncState
+        let isCreator = device.kind == .creator117
+        let overrideBlocked = AppConfigSwitch.overrideReopenBlocked(
+            debugOverride: device.override, current: current, currentEpoch: server.epochOrNil,
+            verifiedConfig: appConfig, lastKnownGeneration: appConfig.generation, isCreatorDevice: isCreator)
+        let effectiveOn = AppConfigSwitch.effectiveOn(
+            extSyncState: current, verifiedConfig: appConfig, isFresh: true,
+            lastKnownMinBuild: appConfig.minBuild, thisBuild: device.build,
+            debugOverride: overrideBlocked ? false : device.override)
+        guard isCreator else { return SimGate(effectiveOn: effectiveOn, stateWrite: nil, reopenBlocked: false) }
+        let decision = AppConfigSwitch.creatorStateDecision(
+            verifiedConfig: appConfig, isFresh: true, current: current, thisBuild: device.build,
+            debugOverride: device.override, lastKnownGeneration: appConfig.generation,
+            currentEpoch: server.epochOrNil, now: now)
+        return SimGate(effectiveOn: effectiveOn, stateWrite: decision.write,
+                       reopenBlocked: decision.reopenBlocked || overrideBlocked)
+    }
+
+    /// 依閘門分流：`effectiveOn` → 建立者路線／成員路線（雙向）；否則 1.16 路線（開關關閉、低於 minBuild、覆寫＝關、
+    /// 重開被擋下），建立者那一輪照 1.16 上傳本機星星。
+    private func syncRouted(_ device: SimDevice, skipLocalWriteBack: Bool = false) {
+        guard device.kind.isEnabled117, failures.isEmpty else { return }
+        let gate = gate(for: device)
         switch device.kind {
-        case .creator117: syncCreator(device, skipLocalWriteBack: skipLocalWriteBack)
-        case .member117: syncMember(device)
-        case .legacy116: break
+        case .creator117:
+            if gate.effectiveOn {
+                syncCreator(device, stateWrite: gate.stateWrite, skipLocalWriteBack: skipLocalWriteBack)
+            } else {
+                syncCreatorLegacy(device, gate: gate)
+            }
+        case .member117:
+            if gate.effectiveOn {
+                if !server.syncOn { stats.memberForcedOnRounds += 1 }
+                syncMember(device)
+            } else {
+                syncMemberLegacy(device)
+            }
+        case .legacy116:
+            break
         }
         noteOriginSynced(device)
     }
 
+    /// 這一輪要寫的 extSyncState 會不會換世代（`CreatorServerState` 的 `decideEpoch`；只看 generation）。
+    private func plannedRotation(for write: ExtSyncState) -> String? {
+        guard let epoch = server.epochOrNil else { return nil }
+        let fresh = "EP-\(rng.uuid().uuidString.prefix(8))"
+        guard case .rotate(_, let to, _) = FamilyRecordExtras.decideEpoch(
+            current: epoch, recordHasDataJSON: true, extSyncState: server.syncState,
+            configGeneration: write.generation, newEpoch: { fresh }) else { return nil }
+        return to
+    }
+
+    /// 寫出 extSyncState（和這一次條件寫入的其他欄位同一次）：`offEpoch` 以這一筆記錄重算（`resolvingOffEpoch`），
+    /// 換世代就換 epoch、還沒進 A 的事件一律變成舊世代。
+    private func applySyncStateWrite(_ write: ExtSyncState, rotateTo: String?, by device: SimDevice) {
+        let resolved = write.resolvingOffEpoch(against: server.syncState, recordEpoch: server.epochOrNil)
+        let wasOn = server.syncOn
+        if !resolved.on && wasOn {
+            stats.offRounds += 1
+            let pending = device.outbox.filter {
+                !$0.isMemberAuthored && !server.applied.contains($0.id) && server.decided.decision(for: $0.id) == nil
+            }
+            if !pending.isEmpty { stats.offRoundsWithPending += 1 }
+            log("\(device.label) 寫出「關」（offEpoch＝\(resolved.offEpoch ?? "nil")），這一輪 outbox 還有 \(pending.count) 筆沒發布")
+        }
+        server.syncOn = resolved.on
+        server.offEpoch = resolved.offEpoch
+        server.generation = max(server.generation, resolved.generation)
+        if let to = rotateTo {
+            server.epoch = to
+            stats.generationFlips += 1
+            if !resolved.on { stats.generationBumpsWhileOff += 1 }
+            markInFlightEventsAsOldGeneration()
+        }
+        if resolved.on && !wasOn { stats.reopens += 1 }
+        if resolved.on != wasOn || rotateTo != nil {
+            log("\(device.label) 寫出 extSyncState：on=\(resolved.on) generation=\(server.generation)"
+                + (rotateTo.map { "，換世代 epoch → \($0)（還沒套用的事件全部變成舊世代）" } ?? "，沒有換世代"))
+        }
+    }
+
     /// §3.2：建立者讀取、合併、套用事件、條件寫入，**寫入成功之後才改本機**。
-    private func syncCreator(_ device: SimDevice, skipLocalWriteBack: Bool = false) {
+    /// `stateWrite`：這一輪要一起寫的 extSyncState（覆寫＝開的重開、開著時加 generation）——和 V、A 同一次條件寫入。
+    private func syncCreator(_ device: SimDevice, stateWrite: ExtSyncState? = nil, skipLocalWriteBack: Bool = false) {
         tick += 1
+        // 設計 §7.2：建立者路線一開始就啟用記錄器（記錄上的 epoch）。
+        if !device.recording {
+            device.recording = true
+            log("\(device.label) 回到建立者路線：記錄器啟用")
+        }
         var attempts = 0
         while attempts < 4 {
             attempts += 1
             let readTag = server.changeTag
             recoverExtrasIfNeeded(device)
+            if let stateWrite { applySyncStateWrite(stateWrite, rotateTo: plannedRotation(for: stateWrite), by: device) }
             device.sessionEpoch = server.epoch
+            // ④ canonical 合併進本機（星星群組最後寫入者勝）＋出處寫入點 (e)。
+            mergeCanonicalIntoLocal(device)
 
-            let (result, copies) = computeCreatorApply(device)
+            let round = computeCreatorApply(device)
             if server.changeTag == readTag {
-                commit(result: result, copies: copies, by: device)
+                commit(result: round.result, copies: round.copies, by: device)
                 if !skipLocalWriteBack && failures.isEmpty {
                     pruneOutbox(device)
-                    recomputeLocal(device: device)
+                    creatorWriteBack(device, round: round)
                 }
                 return
             }
@@ -1786,8 +2135,454 @@ final class StarSimulator {
         failures.append("第 \(step) 步：\(device.label) 連續 4 次條件寫入都失敗，模擬器設計有問題")
     }
 
+    /// 建立者一輪的計算結果：帳本結果、每個 id 的副本、B、以及 §4.8 的比對對象（B ＋ 這台自己的事件）。
+    private struct SimCreatorRound {
+        var result: StarApplyResult
+        var copies: [UUID: [StarEvent]]
+        /// B：這一輪的伺服器基準（寫回時的 canonical）。
+        var baseline: [UUID: StarsValue]
+        /// B ＋ 這台自己的事件（`CreatorPublishPlanner.plan` 的 `ownExpected`：套用前的 A／已決定／暫存器、這台的批准）。
+        var ownExpected: [UUID: StarsValue]
+    }
+
+    /// 步驟 7 第 1 項（`CreatorPublishCommit.applyStarsToLocalStore`）：通過 §4.8 比對的小孩寫回 V。比對對象是
+    /// **B ＋ 這台自己的事件**、canonical 時鐘是 B 的——不是 V（V 含成員的 δ，本機不可能先反映它們）。判成無法解釋、
+    /// 但本機＝出處（三元組全等，自己造成的殘留）→ 照樣採用 V（PR7 §4.8「已知殘留」）；沒有旗標的小孩記成出處 (b)。
+    private func creatorWriteBack(_ device: SimDevice, round: SimCreatorRound) {
+        let apple = appleIDs[device.appleID]
+        for child in childIds where !deletedChildIds.contains(child) {
+            guard let expected = round.result.values[child] else { continue }
+            let canonical = round.baseline[child] ?? .zero
+            let own = round.ownExpected[child] ?? canonical
+            let local = apple.localStars[child] ?? .zero
+            if StarEventLedger.isUnexplained(local: local, canonical: canonical, expected: own),
+               !SelfWrittenStars.isSelfWritten(local: local, recorded: device.selfWritten[child]) {
+                noteUnexplained(apple, child: child, local: local, expected: own)
+                continue
+            }
+            apple.unexplained[child] = nil
+            if local == expected {
+                device.selfWritten[child] = local
+                continue
+            }
+            apple.localStars[child] = expected
+            device.selfWritten[child] = expected
+            if apple.isCreator { creatorLocalEffects[child] = [] }
+        }
+    }
+
+    /// §4.8：這一輪不覆蓋、記下（或更新）無法解釋的差異。
+    private func noteUnexplained(_ apple: SimAppleID, child: UUID, local: StarsValue, expected: StarsValue) {
+        if var diff = apple.unexplained[child] {
+            diff.successfulReadsSince += 1
+            diff.localValue = local
+            diff.canonicalPlusPending = expected
+            apple.unexplained[child] = diff
+        } else {
+            apple.unexplained[child] = UnexplainedStarDiff(childId: child, firstSeenAt: now,
+                                                           localValue: local, canonicalPlusPending: expected)
+            stats.unexplainedDiffs += 1
+            log("§4.8 無法解釋的差異：\(apple.author) 的小孩 \(short(child)) 本機 \(local.currentStars) ≠ 預期 \(expected.currentStars)，這一輪不覆蓋")
+        }
+    }
+
+    /// 本機匯出（扣掉被刪／park 的小孩）和 canonical 用正式的 `SnapshotMergeService.merge` 合併之後，本機匯出的那幾個
+    /// 小孩的星星群組（最後寫入者勝，依 `starsUpdatedAt`）。
+    private func mergedLocalStars(_ apple: SimAppleID) -> [UUID: StarsValue] {
+        let resolution = SnapshotMergeService.merge(local: localSnapshot(from: apple.localStars),
+                                                    remote: snapshot(from: server.stars))
+        var merged = snapshotStars(resolution.merged)
+        for child in deletedChildIds { merged[child] = nil }
+        return merged
+    }
+
+    /// ③（成員路線）／④（建立者路線）：canonical 合併進本機，再記出處寫入點 (e)——合併之後本機＝canonical
+    /// （三元組全等）的小孩。
+    private func mergeCanonicalIntoLocal(_ device: SimDevice) {
+        let apple = appleIDs[device.appleID]
+        for (child, value) in mergedLocalStars(apple) {
+            if value != (apple.localStars[child] ?? .zero) {
+                apple.localStars[child] = value
+                if apple.isCreator { creatorLocalEffects[child] = [] }
+            }
+            if !server.absentFromDataJSON.contains(child), value == (server.stars[child] ?? .zero) {
+                device.selfWritten[child] = value
+            }
+        }
+    }
+
+    // MARK: 1.16 路線（實測前必修第三輪，驗收建議二）
+
+    /// 建立者裝置的 **1.16 路線**：開關關閉那一輪（state-only 寫出「關」）、關閉期間的每一輪、重開那一輪（AppConfig＝1
+    /// 的 state-only）、低於 minBuild 的每一輪。照產品碼（`CloudKitSyncService.performSync` 的 1.16 那一段＋
+    /// `legacyUploadExtras`）：停用記錄器（出處清掉、舊世代卡收掉）→ canonical 合併進本機（最後寫入者勝）→ 匯出本機
+    /// （**含 outbox 裡還沒發布的事件的效果**）→ 正式的 `LegacyUploadSettlement.settle` → 條件寫入（結算用正式的
+    /// `LegacyUploadSettlement.apply(to:)` 疊上去）→ 寫入成功之後才照改寫拿掉本機的差額。
+    ///
+    /// 標準答案（`absorbUpload`）：哪些使用者動作的效果跟著這次上傳進了家庭資料，由模型自己的出處決定，不問結算。
+    private func syncCreatorLegacy(_ device: SimDevice, gate: SimGate) {
+        tick += 1
+        let apple = appleIDs[device.appleID]
+        // route .legacy：停用記錄器（設計 §7.2）、出處整份清掉（deactivate）、只屬於雙向路線的畫面狀態收掉
+        // （`clearTwoWayRouteStatus`：舊世代卡片也在內；家長按過的決定綁 epoch 留著）。
+        if device.recording {
+            device.recording = false
+            log("\(device.label) 走 1.16 路線：記錄器停用（outbox \(device.outbox.count) 筆留著）")
+        }
+        device.selfWritten.removeAll()
+        device.cards = [:]
+        if gate.reopenBlocked {
+            stats.reopenBlocked += 1
+            log("\(device.label) 想由關轉開，但關閉之後還沒換過世代（offEpoch＝epoch）：重開防護擋下，開關維持關閉")
+        }
+
+        // 1.16 的讀取與合併：canonical 合併進本機（星星群組最後寫入者勝）。
+        let canonicalBefore = server.stars
+        var remoteWon: Set<UUID> = []
+        for (child, value) in mergedLocalStars(apple) where value != (apple.localStars[child] ?? .zero) {
+            remoteWon.insert(child)
+            apple.localStars[child] = value
+        }
+        let exported = localSnapshot(from: apple.localStars)
+
+        // ext 那一半（`legacyUploadExtras`）：結算用這一次要寫的 epoch（state-only 換世代時是新的）。
+        let recordEpoch = server.epochOrNil
+        let rotateTo = gate.stateWrite.flatMap { plannedRotation(for: $0) }
+        var extras = FamilyRecordExtras()
+        extras.applied = server.applied
+        extras.decided = server.decided
+        extras.dailyBonus = server.register
+        extras.epoch = recordEpoch
+        extras.syncState = server.syncState
+        let settlement = LegacyUploadSettlement.settle(
+            base: serverBaseline(), extras: extras, epoch: rotateTo ?? server.epoch, snapshot: exported,
+            ownEvents: device.outbox, now: now, calendar: device.calendar)
+        // 寫哪幾個欄位：記錄上沒有 extEpoch、這一輪也不寫開關 → 只寫 1.16 的四個 key（`legacyUploadExtras` 的第一個 guard）；
+        // 其餘由正式的 `LegacyUploadSettlement.writePlan` 判斷（這一輪一開始就停了記錄器，recorderActive＝false）。
+        let plan: LegacyUploadSettlement.WritePlan = gate.stateWrite == nil && recordEpoch == nil
+            ? .legacyOnly
+            : LegacyUploadSettlement.writePlan(writesSwitch: gate.stateWrite != nil, recorderActive: false,
+                                               recordStaysOn: server.syncOn, settlement: settlement)
+        let used: LegacyUploadSettlement?
+        let hashUpdated: Bool
+        switch plan {
+        case .legacyOnly: (used, hashUpdated) = (nil, false)
+        case .stateOnly, .integrityWithSettlement: (used, hashUpdated) = (settlement, true)
+        case .integrity: (used, hashUpdated) = (nil, true)
+        }
+        let uploaded = snapshotStars(used?.snapshot ?? exported)
+        let raw = snapshotStars(exported)
+        let recordOnWithoutWrite = server.syncOn && gate.stateWrite == nil
+        if recordOnWithoutWrite {
+            // 記錄是開、這台卻走 1.16 路線又沒有要寫的開關：低於 minBuild（模型裡只有這一種）。
+            stats.minBuildUploads += 1
+            if !hashUpdated { stats.minBuildLeftToLegacy += 1 } else if used != nil { stats.minBuildSettledUploads += 1 }
+        }
+
+        // 標準答案（寫入前算：要看寫入前的 A、出處與預期值）。
+        commitSerial += 1
+        absorbUpload(device: device, uploaded: uploaded, raw: raw, canonicalBefore: canonicalBefore, remoteWon: remoteWon,
+                     settlement: used, hashUpdated: hashUpdated, writeEpoch: rotateTo ?? server.epoch,
+                     recordStaysOn: recordOnWithoutWrite)
+        guard failures.isEmpty else { return }
+
+        // 條件寫入：dataJSON（被刪／park 的小孩不在裡面，基準暫存照帶）＋ ext。
+        var next = server.stars
+        for (child, value) in uploaded { next[child] = value }
+        for child in deletedChildIds { next[child] = canonicalBefore[child] }
+        server.stars = next
+        server.absentFromDataJSON = deletedChildIds
+        if let used {
+            var written = FamilyRecordExtras()
+            written.applied = server.applied
+            written.decided = server.decided
+            written.dailyBonus = server.register
+            used.apply(to: &written, today: ExtDay.day(for: now))
+            server.applied = written.applied
+            server.decided = written.decided
+            server.register = written.dailyBonus
+            for id in written.decided.entries.keys { decidedLog.insert(id) }
+        }
+        if let write = gate.stateWrite { applySyncStateWrite(write, rotateTo: rotateTo, by: device) }
+        server.changeTag += 1
+        server.modified = now
+        server.hasDataJSON = true
+        stats.legacyUploads += 1
+        stats.legacyWrites += 1
+
+        // 寫入成功之後才改本機（`finishLegacyRewrites`）：上傳時改成帳本值的小孩，本機拿掉同一筆差額。
+        for (child, rewrite) in used?.rewrites ?? [:] where !deletedChildIds.contains(child) {
+            var local = apple.localStars[child] ?? .zero
+            if local == rewrite.uploaded {
+                local = rewrite.corrected
+            } else {
+                local.currentStars = max(0, local.currentStars - rewrite.removedCurrent)
+                local.totalStarsEarned = max(0, local.totalStarsEarned - rewrite.removedTotal)
+            }
+            apple.localStars[child] = local
+        }
+        // 上傳之後本機＝canonical（改寫過的也是）：出處清空。
+        for child in uploaded.keys { creatorLocalEffects[child] = [] }
+        // 這台本機看得到的兌換／約定內容跟著 dataJSON 進了家庭資料（1.16 路線不讀成員記錄：成員寫上去、建立者還沒合併的不算）。
+        updateVisibilities { visibility in
+            guard !visibility.published, !visibility.wipedAtReview else { return }
+            if device.appleID == visibility.origin.appleID && canSeeLocally(visibility, from: device) { visibility.published = true }
+        }
+        log("↳ \(device.label) 照 1.16 上傳本機星星（\(hashUpdated ? "更新雜湊" : "不更新雜湊、留給 §4.7")"
+            + (used.map { "，結算記進 A \($0.applied.count) 筆、略過 \($0.skipped.count) 筆、改寫 \($0.rewrites.count) 個小孩、"
+                + "交代不出來 \($0.unexplained.count) 個小孩" } ?? "，沒有結算") + "）")
+        checkRunningTotals(after: "第 \(step) 步 \(device.label) 照 1.16 上傳")
+    }
+
+    /// 成員裝置的 1.16 路線（開關關閉、低於 minBuild）：第一次看到關閉的那一輪先把本機星星還原成 canonical（＋出處判定的
+    /// 別台變動，`restoreMemberStarsAfterSwitchOff`），再停用記錄器；之後照 1.16 合併 canonical。成員寫不進 family-<code>
+    /// （上傳被拒），這段期間的本機變動到不了 canonical（重開時 §6.5 捨棄）；outbox 原樣留著。
+    private func syncMemberLegacy(_ device: SimDevice) {
+        tick += 1
+        let apple = appleIDs[device.appleID]
+        if device.recording {
+            restoreMemberStars(device)
+            device.recording = false
+            log("\(device.label) 走 1.16 路線：本機星星還原成 canonical、記錄器停用（outbox \(device.outbox.count) 筆留著）")
+        }
+        device.selfWritten.removeAll()
+        for (child, value) in mergedLocalStars(apple) { apple.localStars[child] = value }
+    }
+
+    /// `CloudKitSyncService.restoreMemberStarsAfterSwitchOff`：canonical ＋ 出處交代不出來的那一段（別台鏡射來的）。
+    private func restoreMemberStars(_ device: SimDevice) {
+        let apple = appleIDs[device.appleID]
+        for child in childIds where !deletedChildIds.contains(child) && !server.absentFromDataJSON.contains(child) {
+            guard let canonical = server.stars[child] else { continue }
+            let local = apple.localStars[child] ?? .zero
+            var target = canonical
+            if let foreign = SelfWrittenStars.unaccounted(local: local, recorded: device.selfWritten[child]),
+               foreign.cur != 0 || foreign.tot != 0 {
+                target.currentStars = max(0, canonical.currentStars + foreign.cur)
+                target.totalStarsEarned = max(0, canonical.totalStarsEarned + foreign.tot)
+                target.starsUpdatedAt = local.starsUpdatedAt
+            }
+            if target != local { apple.localStars[child] = target }
+        }
+        apple.unexplained.removeAll()
+    }
+
+    /// 實測前必修第三輪（驗收建議二）的標準答案：建立者裝置照 1.16 上傳本機星星時，哪些使用者動作的效果跟著進了家庭資料。
+    ///
+    /// **只看模型自己記的出處**（`creatorLocalEffects`）：本機贏了合併的小孩，出處裡的每一筆變動都在上傳值裡——改寫拿掉的
+    /// （本機含帳本扣住的扣退效果）除外。結算（受測程式）說「效果已在上傳裡」的事件只拿來核對，不拿來當答案。
+    ///
+    ///   這次寫入更新了 extDataHash（受測程式宣稱交代清楚了）→ 精確記帳：出處裡的動作從此算數（`absorbedLog`／`absorbedTruth`），
+    ///     之後帳本再套用一次＝重複（(L1)）；配對群組照它們的效果走 (P)。
+    ///   沒更新雜湊（記錄仍是開、交代不出來，§4.7 在下一輪出卡片）→ 照舊版覆寫記帳：整段跳動進 `legacyAdjust`，事件照舊。
+    ///
+    /// **(S) 純粹的小孩一定要照數字結算**（`modelPure`：上傳值＝伺服器基準＋這台自己的待結算事件、全部是這一次要寫的世代、
+    /// 沒有別的東西）：受測程式的結算必須把出處裡的每一筆都記進 A、不改寫——少一筆，之後就會被重複套用或配對淨額不是 0。
+    /// 不純粹的小孩（別台鏡射來的、沒有事件的、本機的舊基準、舊世代混著、全勤……）受測程式交代不出來是規格 §9 F27 的已知
+    /// 限制，它的數字碰巧對上別的東西也只計數（`settlementCoincidences`）。
+    ///
+    /// 上傳值和出處對不起來的那一段（本機的舊基準蓋掉較新的 canonical、重複的本機變動等，1.16 最後寫入者勝）進 `legacyAdjust`
+    /// 並依方向計數（`lwwDriftMore`／`lwwDriftLess`）：開關關閉時本來就是 1.16 行為（§7.3），規格 §9 F27。
+    private func absorbUpload(device: SimDevice, uploaded: [UUID: StarsValue], raw: [UUID: StarsValue],
+                              canonicalBefore: [UUID: StarsValue], remoteWon: Set<UUID>,
+                              settlement: LegacyUploadSettlement?, hashUpdated: Bool, writeEpoch: String,
+                              recordStaysOn: Bool) {
+        let settledIds = Set(settlement.map { Array($0.applied.keys) } ?? [])
+        let ownPending = device.outbox.filter {
+            !$0.isMemberAuthored && !server.applied.contains($0.id) && server.decided.decision(for: $0.id) == nil
+        }
+        var eventChild: [UUID: UUID] = [:]
+        for event in device.outbox { eventChild[event.id] = event.child }
+        /// 這一次上傳讓它「生效」的配對成員（效果照 1.16 進了家庭資料，或結算記進 A）。
+        var effective: [UUID] = []
+        for child in uploaded.keys.sorted(by: ExtBinary.less) {
+            let coincidencesBefore = stats.settlementCoincidences
+            let before = canonicalBefore[child] ?? .zero
+            let value = uploaded[child] ?? .zero
+            let effects = remoteWon.contains(child) ? [] : (creatorLocalEffects[child] ?? [])
+            let own = ownPending.filter { $0.child == child }
+            let settledHere = Set(settledIds.filter { eventChild[$0] == child })
+            let effectIds = Set(effects.compactMap(\.eventId))
+            let pure = modelPure(effects: effects, own: own, device: device, before: before,
+                                 raw: raw[child] ?? value, writeEpoch: writeEpoch)
+            // 改寫拿掉的：本機裡這台自己的、沒被結算的待結算事件（帳本扣住的扣退）。
+            var heldIds: Set<UUID> = []
+            if let rewrite = settlement?.rewrites[child] {
+                let ownIds = Set(own.map(\.id))
+                let held = effects.filter { effect in
+                    guard let id = effect.eventId else { return false }
+                    return !effect.isBonus && ownIds.contains(id) && !settledHere.contains(id)
+                }
+                heldIds = Set(held.compactMap(\.eventId))
+                stats.settlementRewrites += 1
+                if held.reduce(0, { $0 + $1.dCur }) != rewrite.removedCurrent
+                    || held.reduce(0, { $0 + $1.dTot }) != rewrite.removedTotal {
+                    stats.settlementCoincidences += 1
+                    log("★ 結算的改寫對上了別的東西（F27）：小孩 \(short(child)) 拿掉 \(rewrite.removedCurrent)/\(rewrite.removedTotal)，"
+                        + "本機裡這台自己被扣住的事件是 \(held.reduce(0) { $0 + $1.dCur })/\(held.reduce(0) { $0 + $1.dTot })")
+                }
+            }
+            let inUpload = effects.filter { effect in effect.eventId.map { !heldIds.contains($0) } ?? true }
+            let absorbedHere = Set(inUpload.compactMap(\.eventId))
+            let expectedBefore = expectedCanonical(child)
+            if hashUpdated {
+                // (S)：純粹的小孩，受測程式必須把出處裡的每一筆都結算、不改寫。
+                if pure, settledHere != effectIds || settlement?.rewrites[child] != nil {
+                    let missing = effectIds.subtracting(settledHere).sorted(by: ExtBinary.less).map { short($0) }
+                    let extra = settledHere.subtracting(effectIds).sorted(by: ExtBinary.less).map { short($0) }
+                    failures.append("(S) 第 \(step) 步 \(device.label) 照 1.16 上傳時，小孩 \(short(child)) 的上傳值＝伺服器基準＋這台自己的"
+                                    + "待結算事件（全部是這一次的世代、沒有別的東西），結算卻沒有照數字記進 A："
+                                    + "沒記的 [\(missing.joined(separator: " "))]、多記的 [\(extra.joined(separator: " "))]"
+                                    + (settlement?.rewrites[child] != nil ? "、還改寫了上傳值" : "")
+                                    + (settlement == nil ? "（這次寫入沒有結算）" : ""))
+                    return
+                }
+                // 不純粹的小孩：結算記進 A、效果卻不在上傳裡（之前也沒照 1.16 進過家庭資料）＝數字碰巧對上了別的東西。
+                if !pure, settledHere.contains(where: { !absorbedHere.contains($0) && absorbedLog[$0] == nil }) {
+                    stats.settlementCoincidences += 1
+                    log("★ 結算的數字對上了別的東西（F27）：小孩 \(short(child)) 記進 A 的 "
+                        + settledHere.filter { !absorbedHere.contains($0) && absorbedLog[$0] == nil }
+                            .sorted(by: ExtBinary.less).map { short($0) }.joined(separator: " ") + " 效果不在上傳裡")
+                }
+                // 這次上傳沒有改動這個小孩的 canonical（上傳值＝伺服器值）：沒有任何動作的效果「經由這一次」進了家庭資料
+                // （本機裡的變動剛好淨額 0，或 canonical 早就有了同樣的值），不記吸收——之後照一般規則記帳。
+                let changed = value.currentStars != before.currentStars || value.totalStarsEarned != before.totalStarsEarned
+                for effect in inUpload where changed {
+                    guard let id = effect.eventId else {
+                        absorbedTruth.insert(effect.truthIndex)
+                        continue
+                    }
+                    guard absorbedLog[id] == nil else { continue }
+                    // 同一個事件 id 另一個 Apple ID 也做過（同一天同一個指派兩邊都核准、兩位家長都按拒絕）：canonical 裡的
+                    // 那一份可能是別的路線給的，說不清楚這一次上傳的是哪一份，不記吸收（差額照 1.16 最後寫入者勝記帳）。
+                    if truth.contains(where: { $0.eventId == id && appleIDIndex(forDeviceLabel: $0.deviceLabel) != device.appleID }) {
+                        stats.ambiguousDuplicates += 1
+                        continue
+                    }
+                    absorbedLog[id] = step
+                    absorbedPure[id] = pure
+                    // 只有記錄仍是開（低於 minBuild）的上傳才要緊：記錄是關的那幾輪之後一定換世代，沒結算的事件變成舊世代。
+                    if recordStaysOn, stats.settlementCoincidences > coincidencesBefore { absorbedViaCoincidence.insert(id) }
+                    if !settledHere.contains(id) { stats.absorbedUnsettled += 1 }
+                    if groupOfEvent[id] != nil { effective.append(id) }
+                }
+                for id in settledHere.sorted(by: ExtBinary.less) where settledLog[id] == nil {
+                    settledLog[id] = step
+                    stats.settledEvents += 1
+                    if groupOfEvent[id] != nil, !effective.contains(id) { effective.append(id) }
+                }
+            }
+            let expectedAfter = expectedCanonical(child)
+            let driftCur = (value.currentStars - before.currentStars) - (expectedAfter.cur - expectedBefore.cur)
+            let driftTot = (value.totalStarsEarned - before.totalStarsEarned) - (expectedAfter.tot - expectedBefore.tot)
+            legacyAdjust[child, default: SimAdjust()].cur += driftCur
+            legacyAdjust[child, default: SimAdjust()].tot += driftTot
+            if hashUpdated && (driftCur != 0 || driftTot != 0) {
+                if driftCur > 0 { stats.lwwDriftMore += 1 } else { stats.lwwDriftLess += 1 }
+                log("★ 1.16 最後寫入者勝：小孩 \(short(child)) 的上傳值和出處差 \(driftCur)/\(driftTot)（本機的舊基準、重複的本機變動等，F27）")
+            }
+        }
+        // 配對群組：這一次上傳讓哪些成員生效；結算同一次記成略過的（配對規則衍生）照 commit 的規則核對。
+        for id in effective {
+            noteUploadEffective(id, by: device)
+            guard failures.isEmpty else { return }
+        }
+        if let skipped = settlement?.skipped {
+            noteUploadSkips(skipped.filter { server.decided.decision(for: $0) == nil }.sorted(by: ExtBinary.less), by: device)
+        }
+    }
+
+    /// 模型自己判斷：這個小孩是「純粹」的——上傳值（改寫前）＝伺服器基準＋這台自己的**全部**待結算事件，這些事件全部是這一次
+    /// 要寫的世代（結算的第一種驗證一定認得）、本機裡沒有別的東西（別台鏡射來的、沒有事件的 1.16 變動、本機的舊基準）、
+    /// 沒有全勤（暫存器的差額和本機的 1.16 差額不一定一樣）、沒夾到 0、沒有會被帳本扣住的扣退（配對群組已有成員被略過）。
+    /// 這種小孩受測程式交代得出來、就該照數字結算（(S)）；不純粹的交代不出來是 F27 的已知限制。
+    private func modelPure(effects: [SimLocalEffect], own: [StarEvent], device: SimDevice,
+                           before: StarsValue, raw: StarsValue, writeEpoch: String) -> Bool {
+        let sumCur = effects.reduce(0) { $0 + $1.dCur }
+        let sumTot = effects.reduce(0) { $0 + $1.dTot }
+        guard raw.currentStars - before.currentStars == sumCur,
+              raw.totalStarsEarned - before.totalStarsEarned == sumTot,
+              raw.currentStars >= 0, raw.totalStarsEarned >= 0 else { return false }
+        guard effects.allSatisfy({ $0.eventId != nil && $0.device == device.index && !$0.isBonus }) else { return false }
+        guard own.allSatisfy({ $0.kind == .general && $0.ep == writeEpoch }) else { return false }
+        guard Set(effects.compactMap(\.eventId)) == Set(own.map(\.id)) else { return false }
+        return !own.contains { event in
+            guard let key = groupOfEvent[event.id], let group = pairGroups[key] else { return false }
+            return group.members.contains { server.decided.decision(for: $0) == .skipped && !server.applied.contains($0) }
+        }
+    }
+
+    /// 配對群組：這個成員的效果照 1.16 進了家庭資料（或結算記進 A）＝「生效」。第一個結局的使用者理由：做的那一台在建立者
+    /// Apple ID 上、它的效果還在本機 store，建立者照 1.16 把本機寫進了家庭資料（開關關閉時的 1.16 行為）。
+    private func noteUploadEffective(_ id: UUID, by device: SimDevice) {
+        guard let key = groupOfEvent[id], var group = pairGroups[key] else { return }
+        let how = absorbedLog[id] != nil ? "效果照 1.16 上傳進了家庭資料" : "結算記進 A（效果被 canonical 蓋掉、整組一起）"
+        switch group.outcome {
+        case .open:
+            group.outcome = .all
+            group.decidedAtCommit = commitSerial
+            group.decidedAtStep = step
+            group.reason = "\(role(of: id, in: group)) \(short(id)) \(how)（\(device.label)）"
+            log("配對：\(group.kind.rawValue) \(group.label) 全部套用（\(group.reason)）")
+        case .all:
+            break
+        case .nothing:
+            guard absorbedLog[id] != nil, settledLog[id] == nil, absorbedPure[id] == false else {
+                failures.append("(P2) 第 \(step) 步 \(device.label) 照 1.16 上傳時\(role(of: id, in: group)) \(short(id)) \(how)，"
+                                + "但這筆\(group.kind.rawValue)在第 \(group.decidedAtStep) 步已經「全部不套用」（\(group.reason)）"
+                                + "——淨額不是 0。\(groupDump(group))")
+                return
+            }
+            noteF27(id, group: group, direction: id == group.debitId ? "淨少" : "淨多")
+        }
+        pairGroups[key] = group
+    }
+
+    /// 結算同一次寫入記成略過的（配對規則衍生：扣星已被略過的退回等）——和 commit 裡的略過同一套 (P1)／(P2)。
+    private func noteUploadSkips(_ ids: [UUID], by device: SimDevice) {
+        for id in ids {
+            guard let key = groupOfEvent[id], let group = pairGroups[key], !server.applied.contains(id),
+                  absorbedLog[id] == nil, settledLog[id] == nil else { continue }
+            switch group.outcome {
+            case .nothing:
+                continue
+            case .all:
+                if let direction = f27Allows(skipped: id, in: group) {
+                    noteF27(id, group: group, direction: direction)
+                    continue
+                }
+                failures.append("(P2) 第 \(step) 步 \(device.label) 照 1.16 上傳時結算把\(role(of: id, in: group)) \(short(id)) 記成略過，"
+                                + "但這筆\(group.kind.rawValue)在第 \(group.decidedAtStep) 步已經「全部套用」（\(group.reason)）——"
+                                + (id == group.debitId ? "退回生效、扣星略過＝淨多星" : "扣星生效、退回略過＝淨少星") + "。\(groupDump(group))")
+                return
+            case .open:
+                failures.append("(P1) 第 \(step) 步 \(device.label) 照 1.16 上傳時結算把\(role(of: id, in: group)) \(short(id)) 記成略過，"
+                                + "但沒有任何使用者動作支持這筆\(group.kind.rawValue)「全部不套用」。\(groupDump(group))")
+                return
+            }
+        }
+    }
+
+    /// 規格 §9 F27（已知限制）：群組裡已經生效的成員有一筆是照 1.16 上傳進去、沒被結算、模型也判斷那個小孩交代不出來的
+    /// （本機混了別台鏡射來的、沒有事件的、舊基準的變動）——受測程式沒辦法知道它的效果已經在家庭資料裡，之後配對的另一筆
+    /// 被略過。回傳淨額方向（計數用）；nil＝不放行。
+    private func f27Allows(skipped id: UUID, in group: SimPairGroup) -> String? {
+        let unexplainedIn = group.members.contains { member in
+            member != id && absorbedLog[member] != nil && settledLog[member] == nil && absorbedPure[member] == false
+        }
+        guard unexplainedIn else { return nil }
+        return id == group.debitId ? "淨多" : "淨少"
+    }
+
+    private func noteF27(_ id: UUID, group: SimPairGroup, direction: String) {
+        f27Exempt.insert(id)
+        if direction == "淨多" { stats.f27More += 1 } else { stats.f27Lose += 1 }
+        log("★ F27（\(direction)，§9 已知限制）：\(group.kind.rawValue) \(group.label) 的\(role(of: id, in: group)) \(short(id))"
+            + "和同一組照 1.16 進了家庭資料、沒結算（那個小孩交代不出來）的成員結局不同")
+    }
+
     /// 這一輪的候選（這台 outbox ∪ 每一份成員記錄 ∪ 重放的舊記錄）與每個 id 的全部副本。
-    private func computeCreatorApply(_ device: SimDevice) -> (StarApplyResult, [UUID: [StarEvent]]) {
+    private func computeCreatorApply(_ device: SimDevice) -> SimCreatorRound {
         // 家長的決定綁 epoch（`CreatorSyncStore.loadApprovals`）：世代換了就整份作廢。
         if device.approvals.epoch != server.epoch { device.approvals = SimApprovals(epoch: server.epoch) }
         var candidates: [DatedStarEvent] = []
@@ -1808,8 +2603,9 @@ final class StarSimulator {
         }
         replayQueue.removeAll()
 
+        let base = serverBaseline()
         let input = StarApplyInput(
-            base: serverBaseline(),
+            base: base,
             candidates: candidates,
             applied: server.applied,
             decided: server.decided,
@@ -1824,7 +2620,21 @@ final class StarSimulator {
             // 暫存器 cutoff 的字串比大小會把成員的全勤事件判成過期（F2，星星遺失）。
             calendar: device.calendar
         )
-        return (StarEventLedger.apply(input), copies)
+        // §4.8 的比對對象（planner 的 `ownExpected`）：B ＋ 這台自己的事件，A／已決定／暫存器用套用前的那一份。
+        let ownExpected = StarEventLedger.displayValues(StarApplyInput(
+            base: base,
+            candidates: device.outbox.map { DatedStarEvent(event: $0, serverSeenAt: now) },
+            applied: server.applied,
+            decided: server.decided,
+            register: server.register,
+            epoch: server.epoch,
+            approvedOldGenerationIds: device.approvals.applied,
+            now: now,
+            knownChildIds: knownChildIds,
+            clockPolicy: .keepCanonical,
+            calendar: device.calendar))
+        return SimCreatorRound(result: StarEventLedger.apply(input), copies: copies,
+                               baseline: base.values, ownExpected: ownExpected)
     }
 
     private func role(of id: UUID, in group: SimPairGroup) -> String { id == group.debitId ? "扣星" : "退回" }
@@ -1861,8 +2671,9 @@ final class StarSimulator {
     ///     真實世界裡它的效果一樣可能已經照 1.16 上傳過，是同一個取捨）；
     ///   · 扣星**不是**家長核准的（核准過 → 退回跟著套用，第二輪必須修那一條）；
     ///   · 扣星**不是**在這筆退回也在候選裡的那一次寫入被收下的（同一輪收下 → 退回跟著套用）。
-    /// 剩下的就是「扣星更早就照一般規則扣過」——產品碼刻意讓家長決定（它可能在開關關閉那一輪照 1.16 上傳過），
-    /// 模擬器沒有那一次上傳，所以計數放行、交給 Austin 決定。
+    /// 剩下的就是「扣星更早就照一般規則扣過」——產品碼刻意讓家長決定（它可能在開關關閉那一輪照 1.16 上傳過）。
+    /// 實測前必修第三輪起模擬器有那一次上傳：效果照 1.16 進了家庭資料的退回算「生效」、略過它不會走到這裡；走到這裡的
+    /// 是效果沒經過任何一次 1.16 上傳的（開著時加 generation 的瞬間換世代），略過就淨少——計數放行、交給 Austin 決定。
     private func isF25Exempt(_ id: UUID, group: SimPairGroup, byParent: Bool, batch: [StarEvent],
                              decided: DecidedStarEventSet) -> Bool {
         guard id != group.debitId, byParent else { return false }
@@ -1891,6 +2702,82 @@ final class StarSimulator {
                   appliedLog[id] == nil, knownChildIds.contains(event.child) else { continue }
             reclassify(eventId: id, to: .shouldApply,
                        from: [.oldGeneration, .parentSkipped, .childDeleted, .discardedAtReview, .duplicateSource])
+        }
+
+        // 1b. 實測前必修第三輪 (L1)：效果已經照 1.16 上傳進了家庭資料（或結算記進 A）的事件，帳本不准再套用一次——唯一的
+        //     例外是家長在這台的舊世代卡上明確按［套用］（刻意再加一次，同 §4.6 的先例，另外記帳）。驗收建議二要抓的就是這一條：
+        //     沒換世代就重開，關閉那一輪照 1.16 上傳過、沒結算的事件仍是目前世代，建立者路線會再套一次；低於 minBuild 那一輪
+        //     上傳過、雜湊卻照樣更新的事件，升級後同一個世代再套一次。
+        let reapplied = result.appliedOrder.filter { absorbedLog[$0] != nil || settledLog[$0] != nil }
+        let deliberate = Set(reapplied.filter { approvals.applied.contains($0) })
+        let deliberateGroups = Set(deliberate.compactMap { groupOfEvent[$0] })
+        // 同一組照 1.16 進了家庭資料的成員**全部**在這一次一起再套用、加起來是 0（兌換＋拒絕兩筆都在上傳裡、之後一起被帳本
+        // 收下）：整組的淨額不變。
+        var netZeroGroups: Set<UUID> = []
+        for key in Set(reapplied.compactMap { groupOfEvent[$0] }) {
+            guard let group = pairGroups[key] else { continue }
+            let uploadedMembers = group.members.filter { absorbedLog[$0] != nil || settledLog[$0] != nil }
+            let together = uploadedMembers.allSatisfy { reapplied.contains($0) }
+            let sum = uploadedMembers.reduce(0) { $0 + (copies[$1]?.first?.dCur ?? 0) }
+            if together, sum == 0, uploadedMembers.count >= 2 { netZeroGroups.insert(key) }
+        }
+        for id in reapplied {
+            guard let event = copies[id]?.first else { continue }
+            let uploadedAt = absorbedLog[id] ?? settledLog[id] ?? 0
+            let group = groupOfEvent[id].flatMap { pairGroups[$0] }
+            let followed = result.followingPair.contains(id)
+            let currentGen = (copies[id] ?? []).contains { $0.ep == server.epoch }
+            if deliberate.contains(id) {
+                deliberateAdjust[event.child, default: SimAdjust()].cur += event.dCur
+                deliberateAdjust[event.child, default: SimAdjust()].tot += event.dTot
+                stats.deliberateReapplies += 1
+                log("家長在 \(device.label) 的舊世代卡上對事件 \(short(id)) 按［套用］：它的效果第 \(uploadedAt) 步已經照 1.16 "
+                    + "進了家庭資料，刻意再加一次 δ=\(event.dCur)")
+                continue
+            }
+            if let key = groupOfEvent[id], netZeroGroups.contains(key) {
+                deliberateAdjust[event.child, default: SimAdjust()].cur += event.dCur
+                deliberateAdjust[event.child, default: SimAdjust()].tot += event.dTot
+                stats.groupNetZeroReapplies += 1
+                log("事件 \(short(id)) 和同一組照 1.16 進了家庭資料的成員一起再套用一次（整組淨額 0，不變）δ=\(event.dCur)")
+                continue
+            }
+            // 同一組有一筆被家長刻意再套用，這一筆跟著它（整組一起再套用一次，淨額不變）。
+            if followed, let key = groupOfEvent[id], deliberateGroups.contains(key) {
+                deliberateAdjust[event.child, default: SimAdjust()].cur += event.dCur
+                deliberateAdjust[event.child, default: SimAdjust()].tot += event.dTot
+                stats.deliberateGroupReapplies += 1
+                log("事件 \(short(id)) 跟著同一組家長刻意再套用的那一筆一起再套用一次 δ=\(event.dCur)")
+                continue
+            }
+            // 規格 §9 F27（已知限制）：效果照 1.16 進了家庭資料、沒結算（那個小孩不純粹、受測程式交代不出來）的舊世代扣退，
+            // 跟著配對的另一筆自動套用——受測程式不知道它的效果已經在家庭資料裡。扣星＝淨少、退回＝淨多，計數交給主對話決定。
+            if followed, !currentGen, absorbedLog[id] != nil, settledLog[id] == nil, absorbedPure[id] == false, let group {
+                f27Adjust[event.child, default: SimAdjust()].cur += event.dCur
+                f27Adjust[event.child, default: SimAdjust()].tot += event.dTot
+                if id == group.debitId { stats.f27FollowLose += 1 } else { stats.f27FollowMore += 1 }
+                log("★ F27（\(id == group.debitId ? "淨少" : "淨多")，§9 已知限制）：\(role(of: id, in: group)) \(short(id)) 的效果第 \(uploadedAt) 步"
+                    + "已經照 1.16 進了家庭資料（那個小孩交代不出來、沒結算），現在跟著配對的另一筆再套用一次 δ=\(event.dCur)")
+                continue
+            }
+            // F27 的另一種：那一次上傳（記錄仍是開、低於 minBuild）結算的數字碰巧對上了別的東西，受測程式宣稱完全交代得出來
+            // 而更新了雜湊——沒結算的事件在同一個世代被自動再套用，沒有 §4.7 的卡片。計數交給主對話決定。
+            if currentGen, absorbedViaCoincidence.contains(id), settledLog[id] == nil {
+                f27Adjust[event.child, default: SimAdjust()].cur += event.dCur
+                f27Adjust[event.child, default: SimAdjust()].tot += event.dTot
+                stats.f27CoincidenceReapplies += 1
+                log("★ F27（結算碰巧對上）：事件 \(short(id)) 的效果第 \(uploadedAt) 步已經照 1.16 進了家庭資料，那一次的結算數字碰巧"
+                    + "對上別的東西而更新了雜湊，現在同一個世代再套用一次 δ=\(event.dCur)")
+                continue
+            }
+            let describe = truth.first(where: { $0.eventId == id })?.describe ?? "（找不到動作）"
+            let role = group.map { self.role(of: id, in: $0) } ?? "一般事件"
+            let how = followed ? "跟著配對的另一筆" : (currentGen ? "目前世代" : "其他")
+            failures.append("(L1) 第 \(step) 步 \(device.label) 套用了事件 \(short(id))〔\(role)／\(how)"
+                            + "／上傳時純粹＝\(absorbedPure[id].map { "\($0)" } ?? "—")〕，但它的效果在第 \(uploadedAt) 步已經"
+                            + (settledLog[id] != nil ? "由結算記進 A" : "照 1.16 上傳進了家庭資料（沒結算）")
+                            + "——重複套用（ep＝\(copies[id]?.first?.ep ?? "?")、目前 epoch＝\(server.epoch)）。動作＝\(describe)")
+            return
         }
 
         // 2. (c)：同一筆事件不准被套用兩次。唯一的例外是規格 §4.6：舊版重建把 A 洗掉、鏡像也沒收錄，
@@ -1958,7 +2845,9 @@ final class StarSimulator {
             touched[key, default: ([], [])].applied.append(id)
         }
         for id in newlySkipped {
-            guard let key = groupOfEvent[id], !appliedBefore.contains(id), !appliedNow.contains(id) else { continue }
+            // 效果照 1.16 進了家庭資料（或結算記進 A）的成員：略過紀錄改變不了它已經生效（卡片上的預設略過正好）。
+            guard let key = groupOfEvent[id], !appliedBefore.contains(id), !appliedNow.contains(id),
+                  absorbedLog[id] == nil, settledLog[id] == nil else { continue }
             touched[key, default: ([], [])].skipped.append(id)
         }
         for key in touched.keys.sorted(by: ExtBinary.less) {
@@ -2007,7 +2896,11 @@ final class StarSimulator {
                             f25Exempt.insert(id)
                             stats.lwwProtectedCredits += 1
                             log("★ F25：建立者的舊世代退回 \(short(id)) 被家長略過，扣星 \(short(group.debitId)) 更早就照一般規則扣過"
-                                + "（§4.9 已知例外：真實世界裡它多半已經照 1.16 上傳過，模擬器沒有那一次上傳；待 Austin 決定）")
+                                + "（§4.9 已知例外：效果沒進過家庭資料——沒有經過任何一次 1.16 上傳；只會少）")
+                            continue
+                        }
+                        if let direction = f27Allows(skipped: id, in: group) {
+                            noteF27(id, group: group, direction: direction)
                             continue
                         }
                         failures.append("(P2) 第 \(step) 步 \(device.label) 把\(role(of: id, in: group)) \(short(id)) 記成略過"
@@ -2068,6 +2961,12 @@ final class StarSimulator {
         server.stars = result.values
         for (id, day) in result.newlyApplied { server.applied.insert(id, firstSeenDay: day) }
         server.decided = decided
+        // 出處：被帳本套用的事件，效果從此在 canonical 裡（本機若還留著它，那一段已經不是「還沒進 canonical」的變動）。
+        if !appliedNow.isEmpty {
+            for child in Array(creatorLocalEffects.keys) {
+                creatorLocalEffects[child]?.removeAll { effect in effect.eventId.map { appliedNow.contains($0) } ?? false }
+            }
+        }
         // 家長核准過（已決定清單記成 applied）的事件：之後才到的退回跟著它（F25 的放行不算）。
         for id in newlyApproved { approvedAppliedLog.insert(id) }
         for id in decided.entries.keys { decidedLog.insert(id) }
@@ -2156,7 +3055,14 @@ final class StarSimulator {
             reviewBeforeTwoWaySync(device)
             return
         }
+        // ⑥ 已啟用：記錄器啟用（開關關閉、低於 minBuild 回來之後，同一個世代不用再檢視）。
+        if !device.recording {
+            device.recording = true
+            log("\(device.label) 回到成員路線：記錄器啟用（同一個世代，不用檢視）")
+        }
         device.sessionEpoch = server.epoch
+        // ③ canonical 合併進本機＋出處寫入點 (e)。
+        mergeCanonicalIntoLocal(device)
         apple.memberHistory.append((events: apple.memberEvents, modified: apple.memberModified))
         if apple.memberHistory.count > 6 { apple.memberHistory.removeFirst() }
 
@@ -2225,6 +3131,9 @@ final class StarSimulator {
         apple.memberModified = now
         device.outbox.removeAll()
         device.sessionEpoch = server.epoch
+        // 檢視完成＝這台在目前世代啟用：記錄器啟用、出處從頭建立（等檢視時 deactivate 已經清掉）。
+        device.recording = true
+        device.selfWritten.removeAll()
         for child in childIds where !deletedChildIds.contains(child) {
             apple.localStars[child] = server.stars[child] ?? .zero
         }
@@ -2269,6 +3178,9 @@ final class StarSimulator {
     ///
     /// 刻意**不**把同一個 Apple ID 上另一台裝置的 outbox 算進來：那一份別台看不到，
     /// 這正是 §4.8「同 Apple ID 的兩台 1.17 可能暫時顯示不同的值」的來源。
+    ///
+    /// 只給成員路線用（`recalculateLocalStars`）；建立者路線的寫回是 `creatorWriteBack`。判成無法解釋、但本機＝出處
+    /// （`SelfWrittenStars`，自己造成的殘留）→ 照樣採用重算值；沒有旗標的小孩記成出處（寫入點 (a)）。
     private func recomputeLocal(device: SimDevice) {
         let apple = appleIDs[device.appleID]
         var pending: [DatedStarEvent] = []
@@ -2289,13 +3201,12 @@ final class StarSimulator {
             decided: server.decided,
             register: server.register,
             epoch: server.epoch,
-            // 建立者 planner 的 `ownExpected` 帶這台的批准；成員的 `recalculateLocalStars` 不帶。
-            approvedOldGenerationIds: device.kind == .creator117 && device.approvals.epoch == server.epoch
-                ? device.approvals.applied : [],
+            // 成員的 `recalculateLocalStars` 不帶家長的批准（那是建立者裝置的東西）。
+            approvedOldGenerationIds: [],
             now: now,
             knownChildIds: knownChildIds,
             clockPolicy: .keepCanonical,
-            // 同上：顯示值也是這台裝置自己算的。
+            // 顯示值是這台裝置自己算的（自己的行事曆）。
             calendar: device.calendar
         )
         let expected = StarEventLedger.displayValues(input)
@@ -2306,22 +3217,18 @@ final class StarSimulator {
             let canonical = server.stars[child] ?? .zero
             let local = apple.localStars[child] ?? .zero
             let target = expected[child] ?? canonical
-            if StarEventLedger.isUnexplained(local: local, canonical: canonical, expected: target) {
-                if var diff = apple.unexplained[child] {
-                    diff.successfulReadsSince += 1
-                    diff.localValue = local
-                    diff.canonicalPlusPending = target
-                    apple.unexplained[child] = diff
-                } else {
-                    apple.unexplained[child] = UnexplainedStarDiff(childId: child, firstSeenAt: now,
-                                                                   localValue: local, canonicalPlusPending: target)
-                    stats.unexplainedDiffs += 1
-                    log("§4.8 無法解釋的差異：\(apple.author) 的小孩 \(short(child)) 本機 \(local.currentStars) ≠ 預期 \(target.currentStars)，這一輪不覆蓋")
-                }
-            } else {
-                apple.unexplained[child] = nil
-                apple.localStars[child] = target
+            if StarEventLedger.isUnexplained(local: local, canonical: canonical, expected: target),
+               !SelfWrittenStars.isSelfWritten(local: local, recorded: device.selfWritten[child]) {
+                noteUnexplained(apple, child: child, local: local, expected: target)
+                continue
             }
+            apple.unexplained[child] = nil
+            if local.currentStars == target.currentStars && local.totalStarsEarned == target.totalStarsEarned {
+                device.selfWritten[child] = local
+                continue
+            }
+            apple.localStars[child] = target
+            device.selfWritten[child] = target
         }
     }
 
@@ -2332,22 +3239,29 @@ final class StarSimulator {
         guard pool.count >= 2 else { return }
         let first = pool[0]
         let second = pool[1]
+        // 兩台都在建立者路線、這一輪都沒有要寫的開關（開關開著的世界；關閉與 minBuild 期間不製造這一種）。
+        let gateA = gate(for: first)
+        let gateB = gate(for: second)
+        guard gateA.effectiveOn, gateB.effectiveOn, gateA.stateWrite == nil, gateB.stateWrite == nil else { return }
         log("兩台建立者裝置同時套用同一批事件：\(first.label) 先寫成功，\(second.label) 收到 serverRecordChanged")
         // 兩台都基於同一個 changeTag 算完；先寫的成功，後寫的被拒後重讀重算。
         tick += 1
+        first.recording = true
+        second.recording = true
         recoverExtrasIfNeeded(first)
         first.sessionEpoch = server.epoch
         second.sessionEpoch = server.epoch
-        let (resultA, copiesA) = computeCreatorApply(first)
-        let (resultB, _) = computeCreatorApply(second)   // 兩台基於同一個 changeTag
-        commit(result: resultA, copies: copiesA, by: first)
+        mergeCanonicalIntoLocal(first)
+        let roundA = computeCreatorApply(first)
+        let roundB = computeCreatorApply(second)   // 兩台基於同一個 changeTag
+        commit(result: roundA.result, copies: roundA.copies, by: first)
         guard failures.isEmpty else { return }
         pruneOutbox(first)
-        recomputeLocal(device: first)
+        creatorWriteBack(first, round: roundA)
         stats.conflicts += 1
         // 第二台的條件寫入以舊的 changeTag 送出 → serverRecordChanged，結果整個作廢。
         // 如果它真的寫出去，`resultB` 裡這些 id 就會被套用第二次——這就是條件寫入擋掉的東西。
-        let wouldDoubleApply = resultB.appliedOrder.filter { server.applied.contains($0) }
+        let wouldDoubleApply = roundB.result.appliedOrder.filter { server.applied.contains($0) }
         if !wouldDoubleApply.isEmpty {
             log("條件寫入擋下 \(wouldDoubleApply.count) 筆會被重複套用的事件（\(second.label) 的結果作廢）")
         }
@@ -2357,8 +3271,10 @@ final class StarSimulator {
     private func actKillAfterWriteBeforeLocal() {
         let pool = creatorDevices.filter { step > $0.blockedUntilStep }
         guard let device = pool.first else { return }
+        let gate = gate(for: device)
+        guard gate.effectiveOn else { return }
         log("\(device.label) 在「條件寫入成功、改本機之前」被殺掉（outbox 沒清、本機沒更新）")
-        syncCreator(device, skipLocalWriteBack: true)
+        syncCreator(device, stateWrite: gate.stateWrite, skipLocalWriteBack: true)
     }
 
     private func actReplayOldMemberRecord() {
@@ -2373,8 +3289,10 @@ final class StarSimulator {
 
     // MARK: 1.16 裝置
 
+    /// 1.16 行為的本機變動：1.16 裝置，或記錄器停用中的 1.17（開關關閉、低於 minBuild 之後同步過）——沒有事件，
+    /// 只有被照 1.16 上傳（建立者 Apple ID）才會進 canonical。
     private func actLegacyLocalChange() {
-        let pool = legacyDevices
+        let pool = legacyDevices + enabledDevices.filter { !$0.recording }
         guard !pool.isEmpty, let child = randomLiveChild() else { return }
         let device = pool[rng.int(0 ... (pool.count - 1))]
         let delta = rng.chance(60) ? rng.int(1 ... 8) : -rng.int(1 ... 6)
@@ -2383,7 +3301,9 @@ final class StarSimulator {
         let actual = delta < 0 ? -min(-delta, current) : delta
         guard actual != 0 else { return }
         recordStarChange(device: device, child: child, dCur: actual, dTot: max(0, actual), src: "",
-                         describe: "\(device.label)（1.16）本機改星星 δ=\(actual)")
+                         describe: device.kind == .legacy116
+                             ? "\(device.label)（1.16）本機改星星 δ=\(actual)"
+                             : "\(device.label)（記錄器停用中，1.16 行為）本機改星星 δ=\(actual)")
     }
 
     /// 1.16 用最後寫入者勝把自己的本機值寫回家庭記錄。**走正式的 `SnapshotMergeService.merge`。**
@@ -2402,7 +3322,8 @@ final class StarSimulator {
     /// 舊版新建 family-<code>：dataJSON 還在，ext* 全部遺失（§4.6 第 1 條）。
     private func actLegacyRecreateRecord() {
         let pool = legacyDevices
-        guard !pool.isEmpty else { return }
+        // 只在開關開著、沒有關閉或 minBuild 期間製造（重建後由建立者路線還原，§4.6；見 `SimServer.syncOn`）。
+        guard !pool.isEmpty, !episodeActive else { return }
         let device = pool[rng.int(0 ... (pool.count - 1))]
         // 先讓每一台建立者裝置同步一次，再把鏡像統一對齊到「重建當下的伺服器狀態」。
         //
@@ -2414,7 +3335,7 @@ final class StarSimulator {
         // 規格 §4.6 只寫了還原 A 與 extDecidedStarEvents，沒有定義暫存器該怎麼辦，
         // 也沒有定義鏡像落後時的預期值，所以模擬器把場景收斂到「重建當下全家鏡像一致」，
         // 落後鏡像那一條留在 PR 說明裡當待解問題（種子 30 是可重現的例子）。
-        for creator in creatorDevices where failures.isEmpty { syncCreator(creator) }
+        for creator in creatorDevices where failures.isEmpty { syncRouted(creator) }
         guard failures.isEmpty else { return }
         for creator in creatorDevices {
             creator.appliedMirror = server.applied
@@ -2432,9 +3353,13 @@ final class StarSimulator {
         wiped.absentFromDataJSON = deletedChildIds
         wiped.changeTag = server.changeTag + 1
         wiped.generation = server.generation
+        wiped.syncOn = server.syncOn
+        wiped.offEpoch = server.offEpoch
         wiped.hasDataJSON = true
         wiped.epoch = ""
         server = wiped
+        // 建立者 Apple ID 的 1.16 裝置重建：本機＝新的 canonical，出處清空（照舊版覆寫記帳）。
+        if apple.isCreator { for child in wiped.stars.keys { creatorLocalEffects[child] = [] } }
         stats.extrasLosses += 1
         stats.legacyWrites += 1
         for child in childIds where !deletedChildIds.contains(child) {
@@ -2467,6 +3392,8 @@ final class StarSimulator {
         // 1.16 自己也把合併結果寫回本機 store（`mergeRemote`），同一個 Apple ID 的裝置跟著鏡射；
         // parked 小孩隱藏的那一列不在合併結果裡，原樣留著。
         for (child, value) in values { apple.localStars[child] = value }
+        // 建立者 Apple ID 的 1.16 裝置寫回：本機＝canonical，出處清空（效果照舊版覆寫記帳，§4.7 出卡片；事件照舊）。
+        if apple.isCreator { for child in values.keys { creatorLocalEffects[child] = [] } }
         log(describe)
         checkRunningTotals(after: "第 \(step) 步 1.16 寫回")
     }
@@ -2509,8 +3436,16 @@ final class StarSimulator {
 
     // MARK: 開關換世代、AppConfig、小孩刪除復原、家長確認
 
+    /// 開關開著時 Austin 把 generation 加 1：建立者下一次同步就換世代（同一次寫入）。模型把它做成瞬間的（那一輪建立者
+    /// 路線不會套用任何舊 ep 的事件，效果和瞬間換世代一樣）。關閉或 minBuild 期間只能改 Console，由建立者裝置下一次同步
+    /// 寫出（關閉中換世代＝實測腳本 10-5；見 `actBumpGenerationWhileOff`）。
     private func actFlipSwitch() {
+        guard !episodeActive else {
+            bumpConfigGeneration(reason: "關閉或 minBuild 期間")
+            return
+        }
         server.generation += 1
+        appConfig.generation = max(appConfig.generation, server.generation)
         let fresh = "EP-\(rng.uuid().uuidString.prefix(8))"
         let decision = FamilyRecordExtras.decideEpoch(
             current: server.epoch, recordHasDataJSON: true,
@@ -2544,7 +3479,7 @@ final class StarSimulator {
     }
 
     private func actAppConfigUnreadable() {
-        let pool = recordingDevices
+        let pool = enabledDevices
         guard !pool.isEmpty else { return }
         let device = pool[rng.int(0 ... (pool.count - 1))]
         device.blockedUntilStep = step + rng.int(3 ... 15)
@@ -2626,6 +3561,7 @@ final class StarSimulator {
         deletedChildIds.remove(child)
         knownChildIds.insert(child)
         appleIDs[device.appleID].localStars[child] = seed
+        creatorLocalEffects[child] = []
         var ids: [UUID] = []
         for index in truthByChild[child] ?? [] where truth[index].expectation == .childDeleted {
             if let id = truth[index].eventId, !ids.contains(id) { ids.append(id) }
@@ -2673,6 +3609,154 @@ final class StarSimulator {
             + (group.map { "（\($0.kind.rawValue) \($0.label) 的\(role(of: id, in: $0))）" } ?? ""))
     }
 
+    // MARK: - 開關關閉、重開、成員強制開啟、minBuild（實測前必修第三輪，驗收建議二）
+    //
+    // 每一步都是一般的使用者動作（Austin 改 Console、家長在同步實驗室選覆寫、裝置升級）或同步；這一輪要不要寫開關、
+    // 能不能重開、這台走哪一條路線，全部由正式的 `AppConfigSwitch` 判斷（`gate(for:)`），模型不另抄規則。
+
+    /// 關開關：Austin 把 AppConfig 改成 0（kill switch，每台下一次同步就回到 1.16），或家長在一台建立者裝置選強制關閉。
+    private func actSwitchOff() { turnSwitchOff(preferring: nil) }
+
+    @discardableResult
+    private func turnSwitchOff(preferring device: SimDevice?) -> Bool {
+        guard !episodeActive, !server.epoch.isEmpty else { return false }
+        if rng.chance(65) {
+            appConfig.memberSyncEnabled = false
+            log("Austin 在 Console 把 memberSyncEnabled 改成 0（kill switch）：每台下一次同步都回到 1.16")
+        } else {
+            guard let target = device ?? pickDevice(creatorDevices) else { return false }
+            target.override = false
+            log("家長在 \(target.label) 的同步實驗室選「強制關閉」")
+        }
+        stats.switchOffs += 1
+        return true
+    }
+
+    /// 驗收建議二的主情境：建立者寫「關」的那一輪 outbox 裡還有沒發布的事件。一台建立者裝置（有時連兄弟裝置）先做幾個
+    /// 會記事件的動作、不同步，接著關開關，這台立刻同步——照 1.16 上傳本機星星（含那幾筆的效果），同一次寫入寫出「關」與
+    /// 結算；之後關閉期間的其他裝置、1.16 行為的變動，有時馬上想重開（可能沒加 generation）。
+    private func scheduleOffRoundWithPendingOutbox() {
+        guard !episodeActive, !server.epoch.isEmpty,
+              let device = pickDevice(creatorDevices.filter { $0.recording && step > $0.blockedUntilStep }) else { return }
+        let sibling = creatorDevices.first { $0.index != device.index }
+        stats.scheduleOffRound += 1
+        log("▶ 排程：\(device.label) 的 outbox 還有沒發布的事件時關開關")
+        for _ in 0 ..< rng.int(1 ... 3) { pendingAction(on: device) }
+        if let sibling, sibling.recording, rng.chance(45) {
+            for _ in 0 ..< rng.int(1 ... 2) { pendingAction(on: sibling) }
+            // 兄弟先發布：它的寫回可能保留、也可能蓋掉這台的變動（§4.8）。
+            if rng.chance(30) { sync(sibling) }
+        }
+        guard turnSwitchOff(preferring: device) else { return }
+        sync(device)                                               // 關閉那一輪
+        if let sibling, rng.chance(50) { sync(sibling) }           // 關閉期間的另一台
+        if rng.chance(40), let member = pickDevice(memberDevices) { sync(member) }
+        if rng.chance(50) { actLegacyLocalChange() }               // 關閉期間的 1.16 行為
+        if rng.chance(35) { actReopenAttempt() }                   // 馬上想重開（可能沒加 generation）
+    }
+
+    /// 會記事件、留在 outbox 的一個動作（不同步）。
+    private func pendingAction(on device: SimDevice) {
+        switch rng.int(1 ... 100) {
+        case 1 ... 30:
+            approveTask(on: device)
+        case 31 ... 55:
+            if let index = redeem(on: device), rng.chance(50) { deny(index, on: device) }
+        case 56 ... 70:
+            applyPenalty(on: device)
+        case 71 ... 85:
+            let open = redemptions.indices.filter { mayDeny($0, on: device) }
+            if !open.isEmpty { deny(open[rng.int(0 ... (open.count - 1))], on: device) }
+        default:
+            dailyBonusAward(on: device)
+        }
+    }
+
+    /// 想把開關重新打開：Austin 把 AppConfig 改回 1，或家長在一台建立者裝置選強制開啟；有時先在 Console 把 generation
+    /// 加 1，有時沒加——重開防護要擋下（關閉那一輪照 1.16 上傳的星星已經含 outbox 的效果，沒換世代就重開會再套一次）。
+    private func actReopenAttempt() {
+        guard switchEpisodeActive else { return }
+        let bump = rng.chance(55)
+        if bump { bumpConfigGeneration(reason: "重開之前") }
+        if rng.chance(35), let device = pickDevice(creatorDevices) {
+            device.override = true
+            for other in creatorDevices where other.index != device.index && other.override == false { other.override = nil }
+            log("家長在 \(device.label) 選「強制開啟」" + (bump ? "" : "（generation 沒加）"))
+        } else {
+            appConfig.memberSyncEnabled = true
+            for creator in creatorDevices where creator.override == false { creator.override = nil }
+            log("Austin 把 memberSyncEnabled 改回 1" + (bump ? "" : "（generation 沒加）"))
+        }
+        // 建立者裝置同步：擋下（維持關閉），或寫開、換世代。之後隨機幾台跟著同步。
+        syncRandomCreator()
+        if rng.chance(50) { syncRandomCreator() }
+        if rng.chance(50), let member = pickDevice(memberDevices) { sync(member) }
+    }
+
+    /// 關閉期間 Austin 在 Console 把 generation 加 1（實測腳本 10-5）：建立者下一次同步寫出，關閉中就換世代。
+    private func actBumpGenerationWhileOff() {
+        guard switchEpisodeActive else { return }
+        bumpConfigGeneration(reason: "關閉期間")
+        if rng.chance(60) { syncRandomCreator() }
+    }
+
+    private func bumpConfigGeneration(reason: String) {
+        appConfig.generation = max(appConfig.generation, server.generation) + 1
+        log("Austin 在 Console 把 generation 加 1（\(reason)）→ \(appConfig.generation)")
+    }
+
+    /// 成員裝置的本機除錯覆寫：強制開啟（允許名單上的測試帳號）或清除。家庭記錄是關的時候照樣走成員路線、記事件、寫成員
+    /// 記錄（重開防護只擋建立者，實測前必修第三輪必修一）；建立者要到重開之後才讀到。
+    private func actMemberOverride() {
+        guard let device = pickDevice(memberDevices) else { return }
+        device.override = device.override == nil ? true : nil
+        log("\(device.label)（成員）" + (device.override == true ? "選「強制開啟」" : "清除開關覆寫（跟隨遠端開關）"))
+        if rng.chance(50) { sync(device) }
+    }
+
+    /// 低於 minBuild 的建立者路徑（驗收建議一）：Austin 把 minBuild 調到出廠的 build 之上，每台下一次同步都走 1.16 路線
+    /// （記錄仍是開、同一個世代）。一台建立者裝置先做幾個會記事件的動作、不同步，再同步——照 1.16 上傳本機，完全交代得
+    /// 出來才結算（雜湊跟著更新），否則留給 §4.7。之後各台陸續升級，回到雙向路線（同一個世代）。
+    private func scheduleMinBuildRound() {
+        guard !episodeActive, !server.epoch.isEmpty,
+              let device = pickDevice(creatorDevices.filter { $0.recording && step > $0.blockedUntilStep }) else { return }
+        let sibling = creatorDevices.first { $0.index != device.index }
+        stats.scheduleMinBuild += 1
+        log("▶ 排程：\(device.label) 的 outbox 還有沒發布的事件時 minBuild 調高")
+        for _ in 0 ..< rng.int(1 ... 3) { pendingAction(on: device) }
+        if let sibling, sibling.recording, rng.chance(35) { pendingAction(on: sibling) }
+        appConfig.minBuild = Self.shippedBuild + 1
+        log("Austin 把 minBuild 調成 \(appConfig.minBuild)（出廠 build \(Self.shippedBuild) 被擋掉，記錄上的開關不變）")
+        sync(device)
+        if let sibling, rng.chance(40) { sync(sibling) }
+        if rng.chance(30) { actUpgradeDevice() }
+    }
+
+    private func actUpgradeDevice() {
+        guard let device = pickDevice(enabledDevices.filter { $0.build < appConfig.minBuild }) else { return }
+        device.build = appConfig.minBuild
+        log("\(device.label) 升級到 build \(device.build)")
+        if rng.chance(60) { sync(device) }
+    }
+
+    private func actLowerMinBuild() {
+        guard minBuildEpisodeActive else { return }
+        appConfig.minBuild = 0
+        log("Austin 把 minBuild 放回 0")
+        if rng.chance(50) { syncRandomCreator() }
+    }
+
+    /// 收斂之前 Austin 照 §7.4 把一切放回開著：記錄是關的就先把 generation 加 1 再把 memberSyncEnabled 改回 1、
+    /// minBuild 放回、覆寫清掉。
+    private func endEpisodes() {
+        guard episodeActive || devices.contains(where: { $0.override != nil }) else { return }
+        if !server.syncOn { bumpConfigGeneration(reason: "收斂前重開") }
+        appConfig.memberSyncEnabled = true
+        appConfig.minBuild = 0
+        for device in devices { device.override = nil }
+        log("—— 收斂前 Austin 把開關打開、minBuild 放回、覆寫清掉 ——")
+    }
+
     // MARK: - 收斂到靜止
 
     private func quiesce() {
@@ -2682,6 +3766,8 @@ final class StarSimulator {
         // 延遲刪除的到期最遲在掛號後 30 步，+90 之後全部到期（收斂是「所有延遲都走完」的世界）。
         expireHeldDeletions()
         log("—— 收斂：解除所有封鎖，時間前進到 \(shortTime(now)) ——")
+        // 實測前必修第三輪：開關關閉、minBuild、覆寫都收掉（Austin 照 §7.4 重開：先把 generation 加 1）。
+        endEpisodes()
 
         for round in 0 ..< 14 {
             let before = worldFingerprint()
@@ -2698,11 +3784,11 @@ final class StarSimulator {
                     log("收斂：\(device.label) 卡上 \(count) 筆照預設略過")
                 }
             }
-            for device in memberDevices { syncMember(device) }
+            for device in memberDevices { syncRouted(device) }
             guard failures.isEmpty else { return }
-            for device in creatorDevices { syncCreator(device) }
+            for device in creatorDevices { syncRouted(device) }
             guard failures.isEmpty else { return }
-            for device in memberDevices { syncMember(device) }
+            for device in memberDevices { syncRouted(device) }
             guard failures.isEmpty else { return }
             step += 1
             let settled = creatorDevices.allSatisfy { $0.cards.isEmpty && $0.approvals.skipped.isEmpty }
@@ -2722,9 +3808,9 @@ final class StarSimulator {
     private func settleUnexplainedGrace() {
         step += 60
         for _ in 0 ..< 2 {
-            for device in memberDevices { syncMember(device) }
+            for device in memberDevices { syncRouted(device) }
             guard failures.isEmpty else { return }
-            for device in creatorDevices { syncCreator(device) }
+            for device in creatorDevices { syncRouted(device) }
             guard failures.isEmpty else { return }
             step += 5
         }
@@ -2739,7 +3825,10 @@ final class StarSimulator {
         }
         parts.append("A=\(server.applied.count)")
         parts.append("D=\(server.decided.count)")
-        for device in devices { parts.append("\(device.label)=\(device.outbox.count)/\(device.cards.count)") }
+        parts.append("on=\(server.syncOn)@\(server.epoch)")
+        for device in devices {
+            parts.append("\(device.label)=\(device.outbox.count)/\(device.cards.count)/\(device.recording)")
+        }
         for apple in appleIDs where !apple.isCreator { parts.append("\(apple.author)=\(apple.memberEvents.count)") }
         return parts.joined(separator: ",")
     }
@@ -2788,35 +3877,52 @@ final class StarSimulator {
     ///
     /// 配對群組的成員按「真的被套用的那幾筆」計入（每個 id 一次）：它們該不該套用由 (P1)–(P3) 管——
     /// 收斂時每個群組都全部套用或全部不套用，被拒絕的兌換與撤銷的約定兩種結局的淨額都是 0。
+    ///
+    /// 實測前必修第三輪：效果照 1.16 上傳進了家庭資料（`absorbedLog`／`absorbedTruth`）或由結算記進 A（`settledLog`）的
+    /// 動作，從那一刻起算數、每個 id 一次（不論原本的分類——舊世代的也一樣，它的效果已經在 canonical 裡）；之後帳本再套用
+    /// 它一次不會再算（(L1) 會先攔下來），家長刻意再按［套用］另記在 `deliberateAdjust`。全勤：結算過的（暫存器跟著）才當成
+    /// 套用過；照 1.16 上傳、沒結算的全勤只算在 `legacyAdjust`（暫存器沒跟上，同一天之後的差額照舊版覆寫記帳）。
     private func expectedCanonical(_ child: UUID) -> (cur: Int, tot: Int) {
         var cur = initialStars[child]?.currentStars ?? 0
         var tot = initialStars[child]?.totalStarsEarned ?? 0
         var bonusWinner: [String: (seq: Int, amount: Int)] = [:]
-        var pairSeen: Set<UUID> = []
+        var countedIds: Set<UUID> = []
 
         for index in truthByChild[child] ?? [] {
             let entry = truth[index]
-            if entry.expectation == .pairMember {
-                guard let id = entry.eventId, appliedLog[id] != nil, pairSeen.insert(id).inserted else { continue }
+            if absorbedTruth.contains(index) {
+                // 沒有事件的本機變動，照 1.16 上傳進了家庭資料。
                 cur += entry.dCur
                 tot += entry.dTot
                 continue
             }
-            guard entry.counts, let id = entry.eventId, appliedLog[id] != nil else { continue }
+            guard let id = entry.eventId else { continue }
             if let day = entry.bonusDay, let amount = entry.bonusAmount {
+                // 結算過的全勤不論原本的分類都算（暫存器已經換成它的金額；之後換世代把它改成舊世代也一樣）。
+                guard (entry.counts && appliedLog[id] != nil) || settledLog[id] != nil else { continue }
                 if (bonusWinner[day]?.seq ?? Int.min) < entry.seq { bonusWinner[day] = (entry.seq, amount) }
-            } else if entry.bonusDay == nil {
+                continue
+            }
+            let uploaded = absorbedLog[id] != nil || settledLog[id] != nil
+            if entry.expectation == .pairMember || uploaded {
+                guard appliedLog[id] != nil || uploaded, countedIds.insert(id).inserted else { continue }
                 cur += entry.dCur
                 tot += entry.dTot
+                continue
             }
+            guard entry.counts, appliedLog[id] != nil else { continue }
+            cur += entry.dCur
+            tot += entry.dTot
         }
         for (_, winner) in bonusWinner {
             cur += winner.amount
             tot += winner.amount
         }
 
-        cur += (clampAdjust[child]?.cur ?? 0) + (legacyAdjust[child]?.cur ?? 0)
-        tot += (clampAdjust[child]?.tot ?? 0) + (legacyAdjust[child]?.tot ?? 0)
+        cur += (clampAdjust[child]?.cur ?? 0) + (legacyAdjust[child]?.cur ?? 0) + (deliberateAdjust[child]?.cur ?? 0)
+            + (f27Adjust[child]?.cur ?? 0)
+        tot += (clampAdjust[child]?.tot ?? 0) + (legacyAdjust[child]?.tot ?? 0) + (deliberateAdjust[child]?.tot ?? 0)
+            + (f27Adjust[child]?.tot ?? 0)
         return (cur, tot)
     }
 
@@ -2880,7 +3986,8 @@ final class StarSimulator {
         // 小孩被刪、事件保留中（I5，復原後照常）：不要求結局。
         let live = groups.filter { !deletedChildIds.contains($0.child) }
         for group in live where group.outcome == .all {
-            for id in group.members where appliedLog[id] == nil && !f25Exempt.contains(id) {
+            for id in group.members where appliedLog[id] == nil && absorbedLog[id] == nil && settledLog[id] == nil
+                && !f25Exempt.contains(id) && !f27Exempt.contains(id) {
                 failures.append("(P3) \(group.kind.rawValue) \(group.label) 在第 \(group.decidedAtStep) 步「全部套用」"
                                 + "（\(group.reason)），但\(role(of: id, in: group)) \(short(id)) 收斂後沒有套用——"
                                 + "淨額不是 0。\(groupDump(group))")
@@ -2890,7 +3997,7 @@ final class StarSimulator {
         for group in live where group.outcome == .nothing {
             for id in group.members {
                 let skipped = server.decided.decision(for: id) == .skipped || (extrasWereLost && decidedLog.contains(id))
-                guard !skipped else { continue }
+                guard !skipped, !f27Exempt.contains(id) else { continue }
                 failures.append("(P3') \(group.kind.rawValue) \(group.label) 在第 \(group.decidedAtStep) 步「全部不套用」"
                                 + "（\(group.reason)），但\(role(of: id, in: group)) \(short(id)) 收斂後沒有略過的決定紀錄"
                                 + "——之後才到的另一筆找不到它的結局。\(groupDump(group))")

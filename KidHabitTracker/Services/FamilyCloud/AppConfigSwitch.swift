@@ -294,13 +294,19 @@ enum AppConfigSwitch {
 
     /// 覆寫＝開、而記錄上的開關還不能重新打開（關閉之後沒換過世代）：這一台的 `effectiveOn` 要跟著當成關閉。
     /// 不然覆寫會讓這台照樣走建立者路線，用沒換過的 epoch 把 outbox 裡的舊事件再套一次——建議一的情境。
-    /// 成員裝置同一條規則：家庭記錄還是關，就不因為自己的覆寫而先開始寫成員記錄（§7.3「開啟要一致」）。
+    ///
+    /// **只擋建立者裝置**（實測前必修第三輪，必修一）：`isCreatorDevice`＝釘住的建立者＝這台、而且記錄的建立者＝這台
+    /// （會走建立者路線的那一種）。要擋的「重複套用」只可能發生在建立者身上：關閉那一輪照 1.16 上傳的是建立者的本機
+    /// 星星，重開之後也只有建立者路線會用沒換過的 epoch 再套一次。成員的事件只會經過帳本進家庭資料，成員選強制開啟
+    /// 不論家庭記錄是不是關、有沒有換世代，都照原本的成員路線走（記錄器開著、照常寫成員記錄）。上一輪連成員也擋，
+    /// 實測腳本段 10 的 B 從 10-1 起就回到 1.16，10-2 的兌換也記不到事件。
     static func overrideReopenBlocked(debugOverride: Bool?,
                                       current: ExtSyncState?,
                                       currentEpoch: String?,
                                       verifiedConfig: AppConfigDTO?,
-                                      lastKnownGeneration: Int64?) -> Bool {
-        guard debugOverride == true, let current, !current.on else { return false }
+                                      lastKnownGeneration: Int64?,
+                                      isCreatorDevice: Bool) -> Bool {
+        guard isCreatorDevice, debugOverride == true, let current, !current.on else { return false }
         let target = verifiedConfig?.generation ?? lastKnownGeneration ?? current.generation
         return reopenNeedsNewGeneration(current: current, currentEpoch: currentEpoch,
                                         desiredGeneration: max(target, current.generation))

@@ -1017,6 +1017,212 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertEqual(outcome.plan.consumedApprovals, [oldCopy.id])
     }
 
+    // MARK: - 實測前必修第三輪（必修二）：建立者裝置照 1.16 上傳時的結算（`LegacyUploadSettlement`）
+
+    /// H1：上傳的星星＝伺服器基準＋這台自己目前世代的事件 → 那幾筆記進 A（不帶 δ），上傳的快照一個位元都不變。
+    /// 成員記的事件不算（成員寫不進 family-<code>，它的事件只經過帳本進家庭資料）。
+    ///
+    /// 負向對照：`settle` 不記 `applied`（或呼叫端傳空的 outbox）→ 這一支必紅。
+    func testLegacySettlementRecordsOwnEventsWhoseEffectIsAlreadyInTheUpload() async throws {
+        let gateway = await seeded(serverStars: [childA: 10, childB: 5])
+        let state = try await serverState(gateway)
+        let spend = spendEvent(child: childA, cost: 4)
+        let memberEvent = StarEvent.general(src: "asg:m:award", child: childB, dCur: 2, dTot: 2, ep: epoch,
+                                            by: member, at: t0, now: t0)
+        let upload = uploadSnapshot([childA: (6, 10), childB: (5, 5)])
+
+        let settlement = LegacyUploadSettlement.settle(state: state, snapshot: upload,
+                                                       ownEvents: [spend, memberEvent], now: t0)
+
+        XCTAssertEqual(Set(settlement.applied.keys), [spend.id], "效果已在上傳的扣星記進 A；成員的事件不碰")
+        XCTAssertEqual(settlement.applied[spend.id], ExtDay.day(for: t0))
+        XCTAssertTrue(settlement.skipped.isEmpty)
+        XCTAssertTrue(settlement.rewrites.isEmpty)
+        XCTAssertTrue(settlement.hasOwnPendingEvents)
+        XCTAssertTrue(settlement.isComplete)
+        let canonicalEncoder = JSONEncoder.snapshotEncoder
+        canonicalEncoder.outputFormatting.insert(.sortedKeys)   // JSON 的 key 順序不固定，比內容要先排序
+        XCTAssertEqual(try canonicalEncoder.encode(settlement.snapshot), try canonicalEncoder.encode(upload),
+                       "沒有改寫：上傳的快照原封不動")
+
+        var extras = state.extras
+        settlement.apply(to: &extras, today: ExtDay.day(for: t0))
+        XCTAssertTrue(extras.applied.contains(spend.id))
+        XCTAssertFalse(extras.applied.contains(memberEvent.id))
+
+        // 效果不在上傳裡（例如合併時 canonical 的較新值蓋掉了本機）：對不上 → 不結算，事件留著。
+        let notInUpload = LegacyUploadSettlement.settle(state: state, snapshot: uploadSnapshot([childA: (10, 10), childB: (5, 5)]),
+                                                        ownEvents: [spend], now: t0)
+        XCTAssertTrue(notInUpload.applied.isEmpty)
+        XCTAssertEqual(notInUpload.unexplained, [childA])
+        XCTAssertFalse(notInUpload.isComplete)
+    }
+
+    /// H2：這台自己的**舊世代**事件（換世代之後這台還沒發布過，效果還在本機）也在上傳裡 → 一樣記進 A。
+    /// 效果不在上傳裡（換世代那一輪建立者路線已經把本機設回 canonical）→ 照一般規則（H1）對得上、不記。
+    ///
+    /// 負向對照：拿掉 H2（只試一般規則）→ 第一段變成交代不出來，這一支必紅。
+    func testLegacySettlementCountsOwnOldGenerationEventsWhoseEffectIsStillLocal() async throws {
+        let gateway = await seeded(serverStars: [childA: 10])
+        let state = try await serverState(gateway)
+        let oldSpend = spendEvent(child: childA, cost: 4, ep: "ep-0")
+
+        let stillLocal = LegacyUploadSettlement.settle(state: state, snapshot: uploadSnapshot([childA: (6, 10)]),
+                                                       ownEvents: [oldSpend], now: t0)
+        XCTAssertEqual(Set(stillLocal.applied.keys), [oldSpend.id])
+        XCTAssertTrue(stillLocal.isComplete)
+
+        let alreadyReverted = LegacyUploadSettlement.settle(state: state, snapshot: uploadSnapshot([childA: (10, 10)]),
+                                                            ownEvents: [oldSpend], now: t0)
+        XCTAssertTrue(alreadyReverted.applied.isEmpty, "效果不在上傳裡：留在 outbox，之後上卡讓家長決定")
+        XCTAssertTrue(alreadyReverted.isComplete, "上傳＝伺服器基準＋帳本會套用的（沒有），交代得出來")
+    }
+
+    /// 改寫：本機含了帳本這一輪不會套用的扣退效果——
+    /// (1) 扣星已被略過、這台按了拒絕（退回跟著略過）；(2) 扣星還在舊世代卡上（本機早就不含它）、這台按了拒絕
+    /// （退回跟著等）。照 1.16 上傳都是淨多 4：上傳改成帳本的值、記下本機要拿掉的差額，退回留在 outbox（不記略過）。
+    ///
+    /// 負向對照：拿掉改寫假設 → 兩段都變成交代不出來、照 1.16 上傳 14，這一支必紅。
+    func testLegacySettlementRewritesTheUploadWhenLocalCarriesARefundTheLedgerHoldsBack() async throws {
+        let redemption = UUID()
+        let spend = spendEvent(child: childA, cost: 4, redemption: redemption)
+        let refund = refundEvent(child: childA, cost: 4, redemption: redemption)
+        var decided = DecidedStarEventSet()
+        decided.record(spend.id, .skipped, day: ExtDay.day(for: at(-3_600)))
+        var seed = FamilyRecordExtras()
+        seed.decided = decided
+        let gateway = await seeded(serverStars: [childA: 10], extras: seed)
+        let state = try await serverState(gateway)
+
+        let skippedSpend = LegacyUploadSettlement.settle(state: state, snapshot: uploadSnapshot([childA: (14, 10)]),
+                                                         ownEvents: [refund], now: t0)
+        let rewrite = try XCTUnwrap(skippedSpend.rewrites[childA])
+        XCTAssertEqual(rewrite.uploaded.currentStars, 14)
+        XCTAssertEqual(rewrite.corrected.currentStars, 10)
+        XCTAssertEqual(rewrite.removedCurrent, 4)
+        XCTAssertEqual(rewrite.removedTotal, 0)
+        XCTAssertEqual(skippedSpend.snapshot.children.first?.currentStars, 10, "上傳改成帳本的值")
+        XCTAssertTrue(skippedSpend.skipped.isEmpty, "本機還含它的效果：先不記略過")
+        XCTAssertTrue(skippedSpend.applied.isEmpty)
+        XCTAssertTrue(skippedSpend.isComplete)
+
+        // 本機拿掉那 4 顆之後：上傳＝帳本的值 → 退回照配對規則記成略過。
+        let afterLocalFix = LegacyUploadSettlement.settle(state: state, snapshot: uploadSnapshot([childA: (10, 10)]),
+                                                          ownEvents: [refund], now: t0)
+        XCTAssertEqual(afterLocalFix.skipped, [refund.id])
+        XCTAssertTrue(afterLocalFix.rewrites.isEmpty)
+
+        // (2) 扣星在舊世代卡上（還在這台 outbox、本機早就不含它），退回是目前世代、本機含它。
+        let plain = await seeded(serverStars: [childA: 10])
+        let plainState = try await serverState(plain)
+        let oldSpend = spendEvent(child: childA, cost: 4, ep: "ep-0", redemption: redemption)
+        let waiting = LegacyUploadSettlement.settle(state: plainState, snapshot: uploadSnapshot([childA: (14, 10)]),
+                                                    ownEvents: [oldSpend, refund], now: t0)
+        XCTAssertEqual(waiting.rewrites[childA]?.corrected.currentStars, 10)
+        XCTAssertTrue(waiting.applied.isEmpty, "扣星還在卡上、退回跟著等：兩筆都不結算")
+        XCTAssertTrue(waiting.skipped.isEmpty)
+    }
+
+    /// 交代不出來的小孩不結算：本機混了別台鏡射來的星星（沒有事件）；沒有這台事件的小孩和伺服器基準不同也一樣算
+    /// 「交代不出來」（`isComplete` 由它決定——記錄仍是開時，交代不出來的上傳留給 §4.7）。
+    func testLegacySettlementLeavesUnexplainedChildrenAlone() async throws {
+        let gateway = await seeded(serverStars: [childA: 10, childB: 5])
+        let state = try await serverState(gateway)
+        let spend = spendEvent(child: childA, cost: 4)
+
+        let mirrored = LegacyUploadSettlement.settle(state: state, snapshot: uploadSnapshot([childA: (5, 10), childB: (5, 5)]),
+                                                     ownEvents: [spend], now: t0)
+        XCTAssertTrue(mirrored.applied.isEmpty, "本機 5 ≠ 伺服器 10 − 4：不猜")
+        XCTAssertTrue(mirrored.rewrites.isEmpty)
+        XCTAssertEqual(mirrored.unexplained, [childA])
+
+        let otherChild = LegacyUploadSettlement.settle(state: state, snapshot: uploadSnapshot([childA: (6, 10), childB: (7, 7)]),
+                                                       ownEvents: [spend], now: t0)
+        XCTAssertEqual(Set(otherChild.applied.keys), [spend.id], "對得上的小孩照樣結算")
+        XCTAssertEqual(otherChild.unexplained, [childB], "沒有這台事件的小孩和伺服器基準不同")
+        XCTAssertFalse(otherChild.isComplete)
+    }
+
+    /// `LegacyUploadSettlement.writePlan`（`legacyUploadExtras` 的判斷，性質測試呼叫同一個）逐條：寫開關 → state-only；
+    /// 寫完之後記錄仍是開（或記錄器還在記）而上傳交代不出來 → 只寫 1.16 的四個 key，**不論這台有沒有待結算事件**（沒有的話，
+    /// 交代不出來的是別台鏡射進來的變動——第三輪性質測試抓到以前這一種照樣更新雜湊）；記錄是關 → 照常更新雜湊與結算；
+    /// 記錄器還在記、這台沒有待結算事件 → 照舊不更新。
+    ///
+    /// 負向對照：沒有待結算事件的那一支只看記錄器（修正前）→ 標了「別台鏡射」的那一條紅。
+    func testLegacyWritePlanLeavesAnyUnexplainedUploadToTheLegacyDetectionWhileTheRecordStaysOn() async throws {
+        let gateway = await seeded(serverStars: [childA: 10, childB: 5])
+        let state = try await serverState(gateway)
+        let spend = spendEvent(child: childA, cost: 4)
+        let explained = LegacyUploadSettlement.settle(state: state, snapshot: uploadSnapshot([childA: (6, 10), childB: (5, 5)]),
+                                                      ownEvents: [spend], now: t0)
+        let unexplained = LegacyUploadSettlement.settle(state: state, snapshot: uploadSnapshot([childA: (5, 10), childB: (5, 5)]),
+                                                        ownEvents: [spend], now: t0)
+        let mirroredOnly = LegacyUploadSettlement.settle(state: state, snapshot: uploadSnapshot([childA: (10, 10), childB: (8, 8)]),
+                                                         ownEvents: [], now: t0)
+        let unchanged = LegacyUploadSettlement.settle(state: state, snapshot: uploadSnapshot([childA: (10, 10), childB: (5, 5)]),
+                                                      ownEvents: [], now: t0)
+        XCTAssertTrue(explained.isComplete)
+        XCTAssertFalse(unexplained.isComplete)
+        XCTAssertFalse(mirroredOnly.hasOwnPendingEvents)
+        XCTAssertFalse(mirroredOnly.isComplete)
+
+        func plan(_ settlement: LegacyUploadSettlement, switchWrite: Bool = false, recorder: Bool = false,
+                  staysOn: Bool) -> LegacyUploadSettlement.WritePlan {
+            LegacyUploadSettlement.writePlan(writesSwitch: switchWrite, recorderActive: recorder,
+                                             recordStaysOn: staysOn, settlement: settlement)
+        }
+        XCTAssertEqual(plan(unexplained, switchWrite: true, staysOn: true), .stateOnly)
+        XCTAssertEqual(plan(explained, staysOn: true), .integrityWithSettlement, "低於 minBuild、完全交代得出來：結算")
+        XCTAssertEqual(plan(unexplained, staysOn: true), .legacyOnly, "記錄仍是開、這台的事件交代不出來：留給 §4.7")
+        XCTAssertEqual(plan(mirroredOnly, staysOn: true), .legacyOnly,
+                       "記錄仍是開、沒有這台的事件，上傳卻有別台鏡射來的變動：一樣留給 §4.7（修正前會更新雜湊）")
+        XCTAssertEqual(plan(unchanged, staysOn: true), .integrity, "沒有這台的事件、上傳也和伺服器一樣：雜湊照常")
+        XCTAssertEqual(plan(mirroredOnly, staysOn: false), .integrity, "記錄是關：照 1.16 上傳、雜湊照常維護（實測前必修 E）")
+        XCTAssertEqual(plan(unexplained, staysOn: false), .integrityWithSettlement, "記錄是關：交代得出來的小孩照樣結算")
+        XCTAssertEqual(plan(unchanged, recorder: true, staysOn: true), .legacyOnly, "記錄器還在記、沒有這台的事件：照舊不更新")
+        XCTAssertEqual(plan(explained, recorder: true, staysOn: false), .integrityWithSettlement)
+    }
+
+    /// A 在這一筆記錄上解不開（長度不是 20 的倍數）：一筆都不結算——寫回去會把解不開的原值洗成空的。
+    func testLegacySettlementSettlesNothingWhenTheAppliedSetCannotBeDecoded() async throws {
+        let gateway = await seeded(serverStars: [childA: 10],
+                                   extraFields: [FamilyRecordExtras.Key.appliedStarEvents: .data(Data(repeating: 1, count: 7))])
+        let state = try await serverState(gateway)
+        XCTAssertFalse(state.decodeIssues.isEmpty)
+
+        let settlement = LegacyUploadSettlement.settle(state: state, snapshot: uploadSnapshot([childA: (6, 10)]),
+                                                       ownEvents: [spendEvent(child: childA, cost: 4)], now: t0)
+        XCTAssertTrue(settlement.applied.isEmpty)
+        XCTAssertEqual(settlement.unexplained, [childA])
+    }
+
+    /// 全勤暫存器跟著結算走：這台記的 bonusset 效果已在上傳 → 那一筆進 A、暫存器那一格換成它的金額；
+    /// 1.16 那一段的雜湊寫入只多帶真的改到的欄位（A、暫存器），已決定清單沒變就不寫。
+    func testLegacySettlementMovesTheBonusRegisterAndWritesOnlyTheFieldsItChanged() async throws {
+        let gateway = await seeded(serverStars: [childA: 10])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let state = try CreatorServerState(record: record, context: context())
+        let day = DailyBonusRegister.dayKey(for: t0)
+        let bonus = StarEvent.bonusSet(child: childA, dayKey: day, amount: 3, ep: epoch,
+                                       by: StarEvent.creatorAuthor, at: t0, now: t0)
+        let upload = uploadSnapshot([childA: (13, 13)])
+
+        let settlement = LegacyUploadSettlement.settle(state: state, snapshot: upload, ownEvents: [bonus], now: t0)
+
+        XCTAssertEqual(Set(settlement.applied.keys), [bonus.id])
+        XCTAssertEqual(settlement.register.amount(childId: childA, dayKey: day), 3)
+        let data = try JSONEncoder.snapshotEncoder.encode(settlement.snapshot)
+        let fields = CreatorStateOnlyPublish.integrityFields(state: state, dataJSON: data, snapshot: settlement.snapshot,
+                                                             context: context(), settlement: settlement)
+        XCTAssertEqual(Set(fields.keys), [FamilyRecordExtras.Key.dataHash, FamilyRecordExtras.Key.starsWritten,
+                                          FamilyRecordExtras.Key.appliedStarEvents, FamilyRecordExtras.Key.dailyBonus])
+        XCTAssertTrue(AppliedStarEventSet.unpack(fields[FamilyRecordExtras.Key.appliedStarEvents]?.dataValue).contains(bonus.id))
+        let plainFields = CreatorStateOnlyPublish.integrityFields(state: state, dataJSON: data, snapshot: settlement.snapshot,
+                                                                  context: context())
+        XCTAssertEqual(Set(plainFields.keys), [FamilyRecordExtras.Key.dataHash, FamilyRecordExtras.Key.starsWritten],
+                       "沒有結算：照實測前必修 E 只寫兩個欄位")
+    }
+
     // MARK: - 步驟 2：版本探測（語意照 1.16 的版本閘門）
 
     /// 記錄由比這台新的 App 寫出（`version` 比 `FamilySnapshotData.currentVersion` 大）→ **整輪不發布**：
@@ -1774,6 +1980,32 @@ final class CreatorPublishTests: XCTestCase {
     private func award(_ src: String, child: UUID, delta: Int, ep: String? = nil) -> StarEvent {
         StarEvent.general(src: src, child: child, dCur: delta, dTot: max(delta, 0),
                           ep: ep ?? epoch, by: StarEvent.creatorAuthor, at: t0, now: t0)
+    }
+
+    /// 建立者在這台兌換（`rdm:<id>:spend`，只動 currentStars）。
+    private func spendEvent(child: UUID, cost: Int, ep: String? = nil, redemption: UUID = UUID()) -> StarEvent {
+        StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: redemption), child: child,
+                          dCur: -cost, dTot: 0, ep: ep ?? epoch, by: StarEvent.creatorAuthor, at: t0, now: t0)
+    }
+
+    /// 建立者在這台拒絕兌換（`rdm:<id>:refund`，只動 currentStars）。
+    private func refundEvent(child: UUID, cost: Int, ep: String? = nil, redemption: UUID) -> StarEvent {
+        StarEvent.general(src: StarEventSource.rewardRefund(redemptionId: redemption), child: child,
+                          dCur: cost, dTot: 0, ep: ep ?? epoch, by: StarEvent.creatorAuthor, at: t0, now: t0)
+    }
+
+    /// 這一筆伺服器記錄算出來的 `CreatorServerState`（B、A、已決定、暫存器、epoch 都取自它）。
+    private func serverState(_ gateway: FakeFamilyCloudGateway) async throws -> CreatorServerState {
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        return try CreatorServerState(record: record, context: context())
+    }
+
+    /// 1.16 那一段要上傳的快照：每個小孩的 (currentStars, totalStarsEarned) 分開給（兌換、退回只動前者）。
+    private func uploadSnapshot(_ values: [UUID: (Int, Int)]) -> FamilySnapshotData {
+        let base = snapshot(stars: values.mapValues(\.0), clock: t0)
+        return CreatorPublishPlanner.overwritingStars(base, with: values.mapValues {
+            StarsValue(currentStars: $0.0, totalStarsEarned: $0.1, starsUpdatedAt: t0)
+        })
     }
 
     /// 成員記錄帶來的事件：作者是成員，`serverSeenAt` 是成員記錄的 modificationDate（§4.4 I3）。

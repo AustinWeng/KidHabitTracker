@@ -1434,7 +1434,7 @@ final class CreatorRouteTests: XCTestCase {
     /// 下一輪 A 選「強制開啟」走建立者路線，讀到的是自己剛寫的記錄——**不能**被判成舊版裝置寫過
     /// （沒有舊版覆寫卡、沒有 30 天的「舊版裝置」警示），關閉期間加的星星原樣保留。
     ///
-    /// 負向對照：1.16 那一段不疊這兩個欄位（`legacyPathIntegrityFields` 回空字典）→ 這一支必紅。
+    /// 負向對照：1.16 那一段不疊這兩個欄位（`legacyUploadExtras` 回 nil）→ 這一支必紅。
     func testSwitchOffWriteKeepsTheHashSoTheNextCreatorRoundSeesNoLegacyWriter() async throws {
         let world = try makeWorld()
         let kid = try XCTUnwrap(world.profiles.first)
@@ -1538,7 +1538,7 @@ final class CreatorRouteTests: XCTestCase {
     /// 還在記——本機星星可能含還沒發布的事件，這次上傳之後下一輪建立者路線會再套一次。這種寫入**不**替它
     /// 更新雜湊（仍然只寫 1.16 的四個 key），留給 §4.7 在下一輪標出來、不讓它無聲通過。
     ///
-    /// 負向對照：拿掉 `legacyPathIntegrityFields` 的記錄器 guard → 多寫兩個欄位，這一支必紅。
+    /// 負向對照：拿掉 `legacyUploadExtras` 的記錄器 guard（沒有待結算事件、記錄器開著 → nil）→ 多寫兩個欄位，這一支必紅。
     func testWaitingRoundWithAnActiveRecorderDoesNotRefreshTheHash() async throws {
         let world = try makeWorld()
         let gateway = FakeFamilyCloudGateway()
@@ -1563,9 +1563,11 @@ final class CreatorRouteTests: XCTestCase {
     /// **建議一**：覆寫從「強制關閉」改回「強制開啟」、中間沒把 generation 加 1。
     /// 前置：開關開著（記錄 on／1、epoch ep-1），建立者在這台加了 3 顆星（事件在 outbox、還沒發布，本機已經是 3）。
     /// 1. 強制關閉 → 這一輪把開關寫成關（`offEpoch`＝ep-1），照 1.16 把本機（含那 3 顆）上傳：canonical 3。
+    ///    實測前必修第三輪（必修二）：同一次寫入把那一筆記進 A（效果已經在上傳的星星裡）；事件仍留在 outbox。
     /// 2. 強制開啟、AppConfig 的 generation 仍是 1 → **不重開**（記錄仍是關、不走建立者路線、同步實驗室顯示
     ///    要先加 generation），canonical 仍是 3。修正前：用沒換過的 epoch 重開，outbox 那一筆再套一次 → 6。
-    /// 3. Austin 把 generation 加 1 → 重開並換世代，那一筆變成舊世代、等家長確認，canonical 仍是 3。
+    /// 3. Austin 把 generation 加 1 → 重開並換世代。那一筆已在 A：不上舊世代卡、不再套一次，canonical 仍是 3，
+    ///    建立者路線照 §4.4 I5 把它從 outbox 移除。（必修二之前：它變成舊世代、上卡等家長確認。）
     ///
     /// 負向對照：`AppConfigSwitch.reopenNeedsNewGeneration` 一律回 false → 第 2 步重開、canonical 變 6，這一支必紅。
     func testOverrideOffThenOnWithoutAGenerationBumpNeverReappliesTheOutbox() async throws {
@@ -1597,7 +1599,10 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertEqual(state.offEpoch, epoch, "記下關閉那一刻的 epoch")
         var canonical = try await serverSnapshot(gateway)
         XCTAssertEqual(canonical.children.first?.currentStars, 3, "關閉那一輪照 1.16 上傳（含還沒發布的那 3 顆）")
+        let pending = try XCTUnwrap(outbox.committedEvents(code: code).first)
         XCTAssertEqual(outbox.committedEvents(code: code).count, 1, "事件留在 outbox（§7.3 不刪任何東西）")
+        let appliedAtOff = try await serverApplied(gateway)
+        XCTAssertTrue(appliedAtOff.contains(pending.id), "必修二：效果已經在上傳的星星裡 → 同一次寫入記進 A")
 
         // 2. 強制開啟、generation 沒加。
         DebugSwitchOverride.setStored(true)
@@ -1621,8 +1626,10 @@ final class CreatorRouteTests: XCTestCase {
         let fields = await gateway.fields(of: familyName)
         XCTAssertNotEqual(fields[FamilyRecordExtras.Key.epoch]?.stringValue, epoch, "重開的同一次寫入換世代")
         canonical = try await serverSnapshot(gateway)
-        XCTAssertEqual(canonical.children.first?.currentStars, 3, "舊世代：等家長確認（預設略過），不自動再套一次")
-        XCTAssertEqual(service.creatorPendingConfirmations.count, 1)
+        XCTAssertEqual(canonical.children.first?.currentStars, 3, "已在 A：不自動再套一次")
+        XCTAssertTrue(service.creatorPendingConfirmations.isEmpty, "必修二：效果已在 canonical 的事件不上舊世代卡")
+        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "建立者路線看到它在 A 就從 outbox 移除（§4.4 I5）")
+        XCTAssertEqual(kid.currentStars, 3)
     }
 
     /// 實測腳本 10-1／10-5／10-6 的順序照樣走得通：A 跟隨 AppConfig＝0 把開關寫成關（`offEpoch`＝E1）；
@@ -1744,6 +1751,441 @@ final class CreatorRouteTests: XCTestCase {
             return extras
         }(), readAt: before)
         XCTAssertEqual(SyncLabView.extLine(closed), "ext on=false gen=1 epoch=1A2B3C4D offEpoch=9F8E7D6C")
+    }
+
+    // MARK: - 15. 實測前必修第三輪：重開防護只擋建立者（必修一）、建立者照 1.16 上傳時的結算（必修二）
+
+    /// **必修一**（實測腳本 10-1／10-2）：B 是允許名單上的成員、選了強制開啟；A 已經把家庭記錄寫成關
+    /// （`offEpoch`＝E1，epoch 仍是 E1，還沒換世代），AppConfig 是新鮮可信的 0。B 同步：
+    /// 照原本的成員路線走——記錄器開著、寫自己的成員記錄、不碰 family-<code>、同步實驗室沒有「要先加 generation」的
+    /// 紅字；接著兌換，事件 ep＝E1 進 outbox（10-2 的「已送出，等建立家庭的手機合併」）。
+    ///
+    /// 負向對照：`AppConfigSwitch.overrideReopenBlocked` 拿掉「只對建立者」的條件 → B 被擋回 1.16（記錄器停、
+    /// 不寫成員記錄、兌換回 `.notRecording`），這一支必紅。紅字那一條：`noteFamilySyncGate` 拿掉 `creatorDevice &&`
+    /// → `switchReopenBlocked` 在成員上變成 true，這一支也紅。
+    func testMemberForcedOnStaysOnTheMemberRouteWhileTheRecordIsClosed() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        // 釘住的建立者＝記錄的建立者＝`me`（setUp 釘的）；這台是允許名單上的第二個帳號。
+        await gateway.setMe(allowListedMember)
+        await seedCreatorFamily(gateway, world: world,
+                                roster: [rosterMember(allowListedMember, status: MemberRosterStatus.active)],
+                                generation: 1, on: false, offEpoch: epoch)
+        saveTrustedConfig(on: false, generation: 1)
+        DebugSwitchOverride.setStored(true)
+        let service = makeService(gateway, environment: .sandbox)
+        await gateway.setMemberRecord(activatedMemberRecord(allowListedMember, generation: 1, service: service))
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(uploaded, "F12：成員路線一律回 false")
+        XCTAssertEqual(service.debugOverrideReading(), .value(true))
+        XCTAssertEqual(service.twoWaySyncRoute, .member, "記錄是關、沒換世代：成員的強制開啟照樣走成員路線")
+        XCTAssertTrue(StarEventRecorder.shared.isRecording, "記錄器開著")
+        XCTAssertEqual(MemberSyncState.load(code: code)?.role, FamilySyncRoute.member.diagnosticName)
+        XCTAssertEqual(MemberSyncState.load(code: code)?.activated, true)
+        let memberWrites = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(memberWrites, 1, "照常寫自己的成員記錄")
+        let familyWrites = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(familyWrites, 0, "成員絕不寫 family-<code>")
+        XCTAssertFalse(service.switchReopenBlocked, "「要先把 generation 加 1」的紅字只在建立者裝置出現")
+        XCTAssertNil(service.memberPausedStarEvents, "不是「雙向同步暫停中」")
+
+        // 10-2：關閉期間 B 兌換 → 事件 ep＝E1 進 outbox，等建立者重開時上舊世代卡。
+        let outcome = StarEventRecorder.shared.record(writing: kid) { session in
+            StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: UUID()), child: kid.id,
+                              dCur: -3, dTot: 0, ep: session.epoch, by: session.by)
+        }
+        XCTAssertEqual(outcome, .recorded)
+        StarEventRecorder.shared.commit()
+        XCTAssertEqual(outbox.committedEvents(code: code).map(\.ep), [epoch])
+    }
+
+    /// **必修一**的另一半：建立者裝置（允許名單上的 Austin＝釘住的建立者＝記錄的建立者）在同樣的記錄上選強制開啟、
+    /// generation 沒加 → 照舊擋下：開關維持關閉、不走建立者路線、記錄器不開，同步實驗室有紅字。
+    ///
+    /// 負向對照：`isCreatorDevice` 恆回 false（或 `reopenNeedsNewGeneration` 恆回 false）→ 用沒換過的 epoch 重開，這一支必紅。
+    func testCreatorForcedOnWithoutAGenerationBumpIsStillBlocked() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await seedCreatorFamily(gateway, world: world, generation: 1, on: false, creator: austin, offEpoch: epoch)
+        saveTrustedConfig(on: false, generation: 1)
+        DebugSwitchOverride.setStored(true)
+        let service = makeService(gateway, environment: .sandbox)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded, "照 1.16 上傳")
+        let state = try await serverSyncState(gateway)
+        XCTAssertFalse(state.on, "關閉之後沒換過世代：開關維持關閉")
+        XCTAssertEqual(state.offEpoch, epoch)
+        XCTAssertTrue(service.switchReopenBlocked, "建立者裝置：同步實驗室顯示要先把 generation 加 1")
+        XCTAssertNil(service.twoWaySyncRoute, "不走建立者路線")
+        XCTAssertFalse(StarEventRecorder.shared.isRecording)
+        let fields = await gateway.fields(of: familyName)
+        XCTAssertEqual(fields[FamilyRecordExtras.Key.epoch]?.stringValue, epoch, "沒有換世代")
+    }
+
+    /// **必修二**（上一輪驗收探針，家長對舊卡按［套用］）：初值 10、兌換 4 顆。
+    /// ```
+    ///  R0  A 兌換，扣星在 outbox 還沒發布             本機 6、canonical 10
+    ///  R1  強制關閉：照 1.16 上傳本機，同一次寫入把扣星記進 A    canonical 6
+    ///  R2  generation 加 1、強制開啟 → 換世代：扣星已在 A → 不上舊世代卡、不再扣一次   canonical 6
+    ///  R3  家長拒絕，退回 ep＝新世代：扣星已在 A → 退回照常套用         canonical 10
+    ///  R4  家長對扣星按［套用］（另一台的舊卡片、或卡片殘留）→ 不影響          canonical 10
+    /// ```
+    /// 修正前：R2 上卡、R3 退回跟著等、R4 按套用＝扣第二次、退回跟著套用 → 6（淨少 4）。
+    ///
+    /// 負向對照：結算拿掉（`legacyUploadExtras` 傳 `ownEvents: []`）→ R2 有卡、R4 停在 6，這一支必紅。
+    func testOffRoundSettlesAPendingSpendSoARejectionAfterReopenNetsZeroWhenTheCardIsApplied() async throws {
+        let rounds = try await offRoundSpendThenReject(choice: .applied)
+        XCTAssertEqual(rounds.canonical, [10, 6, 6, 10, 10], "R0 到 R4")
+        XCTAssertTrue(rounds.spendInAAtR1, "R1：扣星和含它效果的 dataJSON 同一次寫入進 A")
+        XCTAssertFalse(rounds.cardAtR2, "R2：效果已在 canonical 的扣星不上舊世代卡")
+        XCTAssertTrue(rounds.refundInA)
+        XCTAssertEqual(rounds.local, 10)
+    }
+
+    /// 同上，家長按［略過］：一樣回到 10（修正前：兩筆都記略過，停在 6）。
+    func testOffRoundSettlesAPendingSpendSoARejectionAfterReopenNetsZeroWhenTheCardIsSkipped() async throws {
+        let rounds = try await offRoundSpendThenReject(choice: .skipped)
+        XCTAssertEqual(rounds.canonical, [10, 6, 6, 10, 10], "R0 到 R4")
+        XCTAssertTrue(rounds.spendInAAtR1)
+        XCTAssertFalse(rounds.cardAtR2)
+        XCTAssertTrue(rounds.refundInA)
+        XCTAssertFalse(rounds.spendSkipped, "扣星已在 A：舊卡片上的［略過］不記（A 裡有它就是套用過了）")
+        XCTAssertEqual(rounds.local, 10)
+    }
+
+    /// **必修二的 minBuild 路徑**（上一輪驗收建議一）：記錄是開、這台低於 minBuild → 照 1.16 上傳（記錄器先停），
+    /// 同一次寫入把 outbox 裡效果已在上傳的扣星記進 A、雜湊跟著更新。升級之後同一個世代的建立者路線看到它在 A，
+    /// 不再扣一次；之後拒絕照常退回。
+    ///
+    /// 修正前：雜湊照樣更新（§4.7 偵測不到），升級後同一個 epoch 把 outbox 再套一次 → 2。
+    /// 負向對照：結算拿掉 → 升級那一輪 canonical 2，這一支必紅。
+    func testBelowMinBuildRoundSettlesTheOutboxSoTheUpgradeDoesNotApplyItAgain() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        try setStars(kid, 10, in: world)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, generation: 1)
+        activateCreatorRecorderForTest()
+        let redemption = UUID()
+        try recordStarChange(kid, src: StarEventSource.rewardSpend(redemptionId: redemption), dCur: -4, in: world)
+        // Austin 把 minBuild 調到這台之上；開關仍是開。
+        saveTrustedConfig(on: true, generation: 1, minBuild: 999)
+        let service = makeService(gateway)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        XCTAssertNil(service.twoWaySyncRoute, "低於 minBuild：1.16 路線")
+        XCTAssertFalse(StarEventRecorder.shared.isRecording, "記錄器先停")
+        let state = try await serverSyncState(gateway)
+        XCTAssertTrue(state.on, "minBuild 不替全家改開關：記錄仍是開")
+        var canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 6)
+        let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption))
+        let applied = try await serverApplied(gateway)
+        XCTAssertTrue(applied.contains(spendId), "效果已在上傳的扣星同一次寫入進 A")
+        let writes = await gateway.savedFields
+        let write = try XCTUnwrap(writes.last)
+        XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName",
+                                                FamilyRecordExtras.Key.dataHash, FamilyRecordExtras.Key.starsWritten,
+                                                FamilyRecordExtras.Key.appliedStarEvents],
+                       "只多結算真的改到的 A；開關、epoch、已決定、名單都不重寫")
+
+        // 升級：這台的 build 過了 minBuild（這裡把 minBuild 放回 0）→ 同一個世代的建立者路線。
+        saveTrustedConfig(on: true, generation: 1, minBuild: 0)
+        let upgraded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(upgraded)
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 6, "修正前：同一個世代把 outbox 那一筆再扣一次 → 2")
+        XCTAssertNil(service.creatorLegacyOverwrite, "低於 minBuild 的那次寫入交代得出來，不是舊版覆寫")
+        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "看到它在 A 就從 outbox 移除（§4.4 I5）")
+        let fields = await gateway.fields(of: familyName)
+        XCTAssertEqual(fields[FamilyRecordExtras.Key.epoch]?.stringValue, epoch, "同一個世代")
+
+        // 家長拒絕：扣星在 A（照一般規則扣過）→ 目前世代的退回照常套用，淨額回到 0。
+        try recordStarChange(kid, src: StarEventSource.rewardRefund(redemptionId: redemption), dCur: 4, in: world)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 10)
+        XCTAssertEqual(kid.currentStars, 10)
+    }
+
+    /// minBuild 路徑的保守那一側：記錄仍是開（升級後同一個世代會自動套用沒結算的事件），這台有待結算的扣星、上傳的
+    /// 星星卻交代不出來（本機另外混了別台鏡射來的 −1）→ **整次不結算、也不更新雜湊**，只寫 1.16 的四個 key；
+    /// 升級後的建立者路線由 §4.7 標出「舊版改過星星」（有卡片讓家長處理），不讓它無聲通過。
+    ///
+    /// 負向對照：記錄仍是開、交代不出來時照樣寫雜湊（拿掉 `legacyUploadExtras` 的 `settlement.isComplete` 條件）→
+    /// 多寫雜湊、升級後偵測不到，這一支必紅。
+    func testBelowMinBuildRoundThatCannotExplainTheUploadIsLeftToTheLegacyDetection() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        try setStars(kid, 10, in: world)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, generation: 1)
+        activateCreatorRecorderForTest()
+        try recordStarChange(kid, src: StarEventSource.rewardSpend(redemptionId: UUID()), dCur: -4, in: world)
+        // 別台鏡射進來的變動（沒有事件）：本機 6 → 5。
+        kid.currentStars -= 1
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+        saveTrustedConfig(on: true, generation: 1, minBuild: 999)
+        let service = makeService(gateway)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let writes = await gateway.savedFields
+        let write = try XCTUnwrap(writes.last)
+        XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"],
+                       "交代不出來：不結算、不更新雜湊")
+        let applied = try await serverApplied(gateway)
+        XCTAssertTrue(applied.entries.isEmpty)
+
+        saveTrustedConfig(on: true, generation: 1, minBuild: 0)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        XCTAssertEqual(service.creatorLegacyOverwrite?.changedStars, true,
+                       "§4.7：上一次寫 dataJSON 的沒有交代清楚，建立者路線標出來（家長有卡片可以處理）")
+    }
+
+    /// 同一條規則、**這台沒有待結算事件**的那一種（第三輪性質測試抓到）：記錄仍是開、這台低於 minBuild，本機混了同一個
+    /// Apple ID 另一台建立者裝置鏡射進來的 +3（事件還在那一台的 outbox）→ 上傳的星星交代不出來 → 一樣**不更新雜湊**，
+    /// 只寫 1.16 的四個 key，升級後的建立者路線由 §4.7 標出來。修正前這一種照樣更新雜湊：那一台之後照同一個世代把自己的
+    /// +3 套用，效果第二次進家庭資料，沒有任何卡片。
+    ///
+    /// 負向對照：`LegacyUploadSettlement.writePlan` 沒有待結算事件的那一支只看記錄器（修正前）→ 多寫雜湊，這一支必紅。
+    func testBelowMinBuildRoundWithoutOwnEventsButAMirroredChangeIsLeftToTheLegacyDetection() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        try setStars(kid, 10, in: world)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, generation: 1)
+        activateCreatorRecorderForTest()
+        // 另一台建立者裝置加的 +3（事件在它的 outbox）經私有庫鏡射進來：本機 10 → 13。
+        kid.currentStars += 3
+        kid.totalStarsEarned += 3
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+        saveTrustedConfig(on: true, generation: 1, minBuild: 999)
+        let service = makeService(gateway)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "前提：這台自己沒有待結算的事件")
+        let writes = await gateway.savedFields
+        let write = try XCTUnwrap(writes.last)
+        XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"],
+                       "記錄仍是開、上傳有別台鏡射來的變動：不更新雜湊")
+
+        saveTrustedConfig(on: true, generation: 1, minBuild: 0)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        XCTAssertEqual(service.creatorLegacyOverwrite?.changedStars, true,
+                       "§4.7：那一台之後照同一個世代套用自己的 +3 之前，家長就有卡片可以處理")
+    }
+
+    /// **必修二的改寫**：本機含了一筆帳本不會套用的退回——扣星已經被家長略過（已決定清單），這台卻按了拒絕（退回 +4，
+    /// 還在 outbox）。開關關閉那一輪照 1.16 上傳就是把這 4 顆送進家庭資料（淨多 4）。改成：上傳的星星群組換成帳本的值
+    /// （10），寫入成功之後本機也拿掉那 4 顆；退回先留在 outbox，下一輪本機不再含它的效果時才記成略過。
+    ///
+    /// 負向對照：結算不做改寫（拿掉 `LegacyUploadSettlement.settle` 的改寫假設）→ canonical 14，這一支必紅。
+    func testRefundOfASkippedSpendIsTakenOutOfTheOffRoundUploadAndOutOfTheLocalStore() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        try setStars(kid, 10, in: world)
+        let redemption = UUID()
+        let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption))
+        let refundId = StarEventLedger.eventId(src: StarEventSource.rewardRefund(redemptionId: redemption))
+        var decided = DecidedStarEventSet()
+        decided.record(spendId, .skipped, day: ExtDay.day(for: canonicalClock))
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, generation: 1, decided: decided)
+        activateCreatorRecorderForTest()
+        try recordStarChange(kid, src: StarEventSource.rewardRefund(redemptionId: redemption), dCur: 4, in: world)
+        XCTAssertEqual(kid.currentStars, 14)
+        saveTrustedConfig(on: false, generation: 1)   // kill switch：這一輪寫關
+        let service = makeService(gateway)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let closed = try await serverSyncState(gateway)
+        XCTAssertFalse(closed.on)
+        var canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 10, "修正前：照 1.16 把本機的 14 上傳 → 淨多 4")
+        XCTAssertEqual(kid.currentStars, 10, "寫入成功之後本機拿掉那 4 顆")
+        XCTAssertEqual(kid.totalStarsEarned, 10)
+        XCTAssertEqual(outbox.committedEvents(code: code).map(\.id), [refundId], "退回先留在 outbox")
+        var fields = await gateway.fields(of: familyName)
+        XCTAssertNil(DecidedStarEventSet.unpack(fields[FamilyRecordExtras.Key.decidedStarEvents]?.dataValue)
+            .decision(for: refundId), "本機含它的效果時先不記略過")
+
+        // 下一輪（開關仍是關）：本機已經不含它的效果 → 同一次寫入記成略過，canonical 維持 10。
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 10)
+        fields = await gateway.fields(of: familyName)
+        XCTAssertEqual(DecidedStarEventSet.unpack(fields[FamilyRecordExtras.Key.decidedStarEvents]?.dataValue)
+            .decision(for: refundId), .skipped, "扣星已被略過：退回跟著略過")
+        XCTAssertEqual(kid.currentStars, 10)
+    }
+
+    /// **必修二的「讀不到身分」路徑**：開關開著、這一輪拿不到身分（`.waitingForIdentity`，1.16 那一段照樣上傳、記錄器
+    /// 還開著）。以前這種寫入一律不更新雜湊、留給 §4.7；現在上傳的星星完全交代得出來（＝伺服器基準＋這台自己的事件）
+    /// 時，同一次寫入把事件記進 A、雜湊跟著更新：下一輪建立者路線不再套一次，也沒有假的舊版覆寫卡。
+    ///
+    /// 負向對照：結算拿掉 → 這一輪只寫四個 key、下一輪把 +3 再套一次（6）且標成舊版覆寫，這一支必紅。
+    func testWaitingForIdentityRoundSettlesTheOutboxWhenTheUploadIsFullyExplained() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world)
+        activateCreatorRecorderForTest()
+        try recordStarChange(kid, src: StarEventSource.adjustment(), dCur: 3, dTot: 3, in: world)
+        let awardId = try XCTUnwrap(outbox.committedEvents(code: code).first?.id)
+        await gateway.setIdentityFailures(1)
+        let service = makeService(gateway)
+
+        let first = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(first, "拿不到身分的那一輪照 1.16 上傳（既有行為）")
+        XCTAssertTrue(StarEventRecorder.shared.isRecording, "暫時狀態不停記錄器（既有行為）")
+        let applied = try await serverApplied(gateway)
+        XCTAssertTrue(applied.contains(awardId))
+        let writes = await gateway.savedFields
+        let write = try XCTUnwrap(writes.last)
+        XCTAssertTrue(write.fields.keys.contains(FamilyRecordExtras.Key.dataHash), "交代得出來：雜湊跟著更新")
+
+        let second = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(second)
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        let canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 3, "修正前：建立者路線把 outbox 那一筆再套一次 → 6")
+        XCTAssertNil(service.creatorLegacyOverwrite)
+        XCTAssertEqual(kid.currentStars, 3)
+    }
+
+    // MARK: 必修二的測試輔助
+
+    private struct OffRoundRounds {
+        /// R0（seed）到 R4 的 canonical currentStars。
+        var canonical: [Int]
+        var spendInAAtR1 = false
+        var cardAtR2 = false
+        var refundInA = false
+        var spendSkipped = false
+        var local = -1
+    }
+
+    /// 上一輪驗收探針的情境（見 `testOffRoundSettlesAPendingSpend…`）。`choice`：R4 家長對扣星按的決定。
+    private func offRoundSpendThenReject(choice: DecidedStarEventSet.Decision) async throws -> OffRoundRounds {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        try setStars(kid, 10, in: world)
+        let gateway = FakeFamilyCloudGateway()
+        await becomeAllowListedCreator(gateway)
+        await seedCreatorFamily(gateway, world: world, generation: 1, on: true, creator: austin)
+        saveTrustedConfig(on: false, generation: 1)
+        activateCreatorRecorderForTest()
+        let redemption = UUID()
+        let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption))
+        let refundId = StarEventLedger.eventId(src: StarEventSource.rewardRefund(redemptionId: redemption))
+        let seeded = try await serverSnapshot(gateway)
+        var rounds = OffRoundRounds(canonical: [seeded.children.first?.currentStars ?? -1])
+        // R0：兌換，扣星在 outbox 還沒發布。
+        try recordStarChange(kid, src: StarEventSource.rewardSpend(redemptionId: redemption), dCur: -4, in: world)
+        let service = makeService(gateway, environment: .sandbox)
+
+        // R1：強制關閉。
+        DebugSwitchOverride.setStored(false)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        rounds.canonical.append(try await serverSnapshot(gateway).children.first?.currentStars ?? -1)
+        rounds.spendInAAtR1 = try await serverApplied(gateway).contains(spendId)
+
+        // R2：Austin 把 generation 加 1、選強制開啟 → 換世代重開。
+        saveTrustedConfig(on: false, generation: 2)
+        DebugSwitchOverride.setStored(true)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        rounds.canonical.append(try await serverSnapshot(gateway).children.first?.currentStars ?? -1)
+        rounds.cardAtR2 = service.creatorPendingConfirmations.contains { $0.id == spendId }
+        let reopened = try await serverSyncState(gateway)
+        XCTAssertTrue(reopened.on)
+        let reopenedEpoch = await gateway.fields(of: familyName)[FamilyRecordExtras.Key.epoch]?.stringValue
+        XCTAssertNotEqual(reopenedEpoch, epoch, "R2 換了世代")
+
+        // R3：家長拒絕（退回 ep＝新世代）。
+        try recordStarChange(kid, src: StarEventSource.rewardRefund(redemptionId: redemption), dCur: 4, in: world)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        rounds.canonical.append(try await serverSnapshot(gateway).children.first?.currentStars ?? -1)
+
+        // R4：家長對扣星按下決定（另一台的舊卡片、或殘留的卡片），再同步兩輪。
+        let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: world.family))
+        _ = service.recordOldGenerationDecision(ids: [spendId], decision: choice, proof: proof)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        rounds.canonical.append(try await serverSnapshot(gateway).children.first?.currentStars ?? -1)
+        let applied = try await serverApplied(gateway)
+        rounds.refundInA = applied.contains(refundId)
+        let fields = await gateway.fields(of: familyName)
+        rounds.spendSkipped = DecidedStarEventSet.unpack(fields[FamilyRecordExtras.Key.decidedStarEvents]?.dataValue)
+            .decision(for: spendId) == .skipped
+        rounds.local = kid.currentStars
+        return rounds
+    }
+
+    private func setStars(_ kid: UserProfile, _ stars: Int, in world: World) throws {
+        kid.currentStars = stars
+        kid.totalStarsEarned = stars
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+    }
+
+    /// 上一輪還是建立者路線：記錄器以 creator、epoch ep-1 啟用中。
+    private func activateCreatorRecorderForTest() {
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: StarEvent.creatorAuthor),
+                                          generation: 1, role: FamilySyncRoute.creator.diagnosticName)
+    }
+
+    /// 這台在變動點記一筆事件、改本機星星、存檔、commit（`PointsService` 的順序）。兌換與拒絕退回只動 currentStars
+    /// （§4.2 的表：`dTot` 是 0），加星兩欄都動。
+    private func recordStarChange(_ kid: UserProfile, src: String, dCur: Int, dTot: Int = 0, in world: World) throws {
+        let outcome = StarEventRecorder.shared.record(writing: kid) { session in
+            StarEvent.general(src: src, child: kid.id, dCur: dCur, dTot: dTot, ep: session.epoch, by: session.by)
+        }
+        XCTAssertEqual(outcome, .recorded)
+        kid.currentStars += dCur
+        kid.totalStarsEarned += dTot
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+        StarEventRecorder.shared.commit()
+    }
+
+    /// 允許名單上的成員自己那一筆已啟用的成員記錄（這台在這個 generation 檢視過）。
+    private func activatedMemberRecord(_ memberId: String, generation: Int64,
+                                       service: CloudKitSyncService) -> MemberRecordDTO {
+        var mine = MemberRecordDTO(recordName: "family-\(code)-m-\(memberId)")
+        mine.creatorUserRecordName = memberId
+        mine.memberId = memberId
+        mine.familyCode = code
+        mine.state = MemberRecordState.active
+        mine.epoch = epoch
+        mine.activation = MemberActivation(activatedAt: Date(timeIntervalSince1970: 1), generation: generation,
+                                           reviewedByDevice: [service.memberDeviceTag]).encoded()
+        mine.modificationDate = Date()
+        return mine
     }
 
     // MARK: 必修 A／E 的測試輔助
@@ -1894,13 +2336,14 @@ final class CreatorRouteTests: XCTestCase {
                                    generation: Int64 = 1,
                                    on: Bool = true,
                                    creator: String? = nil,
-                                   decided: DecidedStarEventSet = DecidedStarEventSet()) async {
+                                   decided: DecidedStarEventSet = DecidedStarEventSet(),
+                                   offEpoch: String? = nil) async {
         var fields = (try? snapshotFields(of: world)) ?? [:]
         let data = fields["dataJSON"]?.dataValue ?? Data()
         let exported = FamilySnapshotData(from: world.family, profiles: world.profiles, hiddenChildIds: [])
         var extras = FamilyRecordExtras()
         extras.decided = decided
-        extras.syncState = ExtSyncState(on: on, generation: generation, decidedAt: canonicalClock)
+        extras.syncState = ExtSyncState(on: on, generation: generation, decidedAt: canonicalClock, offEpoch: offEpoch)
         extras.epoch = epoch
         extras.roster = FamilyRosterPayload(members: members)
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: data)
@@ -1957,14 +2400,16 @@ final class CreatorRouteTests: XCTestCase {
 
     /// `heldHours`：6b 的 §5.4 延遲時數。測 park 之後的星星記帳時傳 0（延遲關掉＝6a 行為），
     /// 記錄上的 extSyncState 是 on／generation 1，所以 on: true、generation: 1 不會觸發 state-only 寫入。
-    private func saveTrustedConfig(on: Bool, generation: Int64, heldHours: Int64? = 24) {
+    /// `minBuild`：實測前必修第三輪（必修二的 minBuild 路徑）——這個測試 host 的 build 是 1（project.yml 的
+    /// CURRENT_PROJECT_VERSION），傳 999 就是「這台低於 minBuild」。
+    private func saveTrustedConfig(on: Bool, generation: Int64, heldHours: Int64? = 24, minBuild: Int64 = 0) {
         AppConfigCache(
-            config: AppConfigDTO(memberSyncEnabled: on, generation: generation, minBuild: 0,
+            config: AppConfigDTO(memberSyncEnabled: on, generation: generation, minBuild: minBuild,
                                  heldChildDeletionHours: heldHours, note: nil, updatedAt: Date(),
                                  creatorUserRecordName: AppConfigSwitch.trustedOwnerRecordName,
                                  lastModifiedUserRecordName: AppConfigSwitch.trustedOwnerRecordName),
             verdict: AppConfigSwitch.Verdict.trusted.storageValue, fetchedAt: Date(),
-            lastKnownMinBuild: 0, lastKnownGeneration: generation
+            lastKnownMinBuild: minBuild, lastKnownGeneration: generation
         ).save(to: .standard)
     }
 

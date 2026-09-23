@@ -33163,6 +33163,30 @@
         }
       }
     },
+    "清除之後，如果這台是建立家庭的裝置、而遠端開關是關，家庭記錄會被寫成關；之後要再「強制開啟」，必須先在 CloudKit Console 把 appconfig-v1 的 generation 加 1。": {
+      "comment": "1.17 實測前必修第三輪：設定頁同步卡［清除開關覆寫］之前的後果說明——建立者裝置清除後照遠端開關（0）把家庭記錄寫成關，之後要再強制開啟得先把 generation 加 1",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After clearing, if this is the device that created the family and the remote switch is off, the family record will be written as off. To use “Force On” again after that, first increase the generation of appconfig-v1 by 1 in the CloudKit Console."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解除すると、この端末がファミリーを作成した端末で、リモートスイッチがオフの場合、家族レコードはオフとして書き込まれます。そのあと再び「強制オン」にするには、先に CloudKit Console で appconfig-v1 の generation を 1 増やしてください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除之後，如果這台是建立家庭的裝置、而遠端開關是關，家庭記錄會被寫成關；之後要再「強制開啟」，必須先在 CloudKit Console 把 appconfig-v1 的 generation 加 1。"
+          }
+        }
+      }
+    },
     "家庭記錄在開關關閉之後還沒換過世代，開關不會重新打開。要重新打開，先在 CloudKit Console 把 appconfig-v1 的 generation 加 1，再按「立刻重讀開關」。": {
       "comment": "1.17 實測前必修第二輪（建議一）：同步實驗室——由關轉開被擋下（關閉之後 extEpoch 沒換過；重開前要把 generation 加 1）",
       "extractionState": "manual",

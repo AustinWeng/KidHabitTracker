@@ -1329,6 +1329,12 @@ struct SettingsView: View {
                     .parentFont(.doodleBody(12))
                     .foregroundStyle(Color.appDanger)
                     .fixedSize(horizontal: false, vertical: true)
+                // 實測前必修第三輪：清除的後果要先講——建立者裝置在遠端開關是關時會把家庭記錄寫成關，之後要再強制開啟
+                // 得先在 Console 把 generation 加 1（§7.3「由關轉開一定要換過世代」）。
+                Text(Self.clearOverrideReopenNote)
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+                    .fixedSize(horizontal: false, vertical: true)
                 Button {
                     showClearOverridePIN = true
                 } label: {
@@ -1427,6 +1433,13 @@ struct SettingsView: View {
         case .identityUnavailable:
             return String(localized: "這台設定了同步實驗室的開關覆寫，但讀不到這台的 Apple ID，無法判斷開關，這台的家庭同步已暫停。請確認已登入 iCloud、網路正常後重新開啟 App；一直這樣的話，按「清除開關覆寫」恢復一般同步。")
         }
+    }
+
+    /// 實測前必修第三輪：［清除開關覆寫］的後果（同一張卡上、按鈕之前）。清除＝跟隨遠端開關：遠端開關是新鮮可信的 0 時，
+    /// 建立者裝置下一輪就把家庭記錄寫成關；之後要再「強制開啟」，重開防護要求關閉之後換過世代（規格 §7.3），
+    /// 所以得先在 Console 把 generation 加 1。成員裝置清除不會改家庭記錄，句子照實寫「這台是建立家庭的裝置時」。
+    static var clearOverrideReopenNote: String {
+        String(localized: "清除之後，如果這台是建立家庭的裝置、而遠端開關是關，家庭記錄會被寫成關；之後要再「強制開啟」，必須先在 CloudKit Console 把 appconfig-v1 的 generation 加 1。")
     }
 
     /// Parents list (editable).

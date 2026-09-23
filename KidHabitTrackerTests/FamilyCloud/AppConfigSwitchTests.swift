@@ -675,8 +675,19 @@ final class AppConfigSwitchTests: XCTestCase {
         XCTAssertTrue(AppConfigSwitch.overrideReopenBlocked(debugOverride: true, current: closedAtE1,
                                                             currentEpoch: "E1",
                                                             verifiedConfig: config(enabled: false, generation: 1),
-                                                            lastKnownGeneration: 1),
-                      "覆寫＝開被擋下時，這台的 effectiveOn 也要當成關閉")
+                                                            lastKnownGeneration: 1, isCreatorDevice: true),
+                      "覆寫＝開被擋下時，這台（建立者）的 effectiveOn 也要當成關閉")
+        // 實測前必修第三輪（必修一）：成員裝置的強制開啟不擋——成員的事件只經過帳本進家庭資料，不會被重複套用。
+        XCTAssertFalse(AppConfigSwitch.overrideReopenBlocked(debugOverride: true, current: closedAtE1,
+                                                             currentEpoch: "E1",
+                                                             verifiedConfig: config(enabled: false, generation: 1),
+                                                             lastKnownGeneration: 1, isCreatorDevice: false),
+                       "成員選強制開啟：不論記錄是不是關、有沒有換世代，都照成員路線走")
+        XCTAssertFalse(AppConfigSwitch.overrideReopenBlocked(debugOverride: true,
+                                                             current: ExtSyncState(on: false, generation: 1, decidedAt: .now),
+                                                             currentEpoch: "E1", verifiedConfig: nil,
+                                                             lastKnownGeneration: nil, isCreatorDevice: false),
+                       "舊資料（沒有 offEpoch）也一樣：成員不擋")
 
         // 這一次就把 generation 加大 → 同一次寫入換世代，可以開。
         let bumped = AppConfigSwitch.creatorStateDecision(
@@ -696,7 +707,7 @@ final class AppConfigSwitchTests: XCTestCase {
         XCTAssertFalse(reopenAfterRotation.reopenBlocked)
         XCTAssertFalse(AppConfigSwitch.overrideReopenBlocked(debugOverride: true, current: closedThenRotated,
                                                              currentEpoch: "E2", verifiedConfig: nil,
-                                                             lastKnownGeneration: 2))
+                                                             lastKnownGeneration: 2, isCreatorDevice: true))
 
         // 舊資料（關閉狀態沒有 offEpoch）：不知道關閉之後換過沒有 → 保守地擋下，除非這一次就加大 generation。
         let legacyClosed = ExtSyncState(on: false, generation: 1, decidedAt: .now)

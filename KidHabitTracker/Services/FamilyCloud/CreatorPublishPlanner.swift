@@ -749,12 +749,16 @@ enum CreatorStateOnlyPublish {
     ///   他們在 B 裡的星星群組照樣留在 `extStarsWritten`（設計 §5.5）——開關暫時關閉的那幾輪
     ///   不能把暫存洗掉，否則重新打開後家長按［保留］就沒有基準。另一台 park 的小孩（這台不認得）
     ///   同樣續帶；這條路不寫鏡像，所以續帶的集合不記，下一輪建立者路線照舊用上一份鏡像判斷。
+    /// - Parameter settlement: 實測前必修第三輪（必修二）：這台 outbox 裡效果已經在這次上傳的事件（`LegacyUploadSettlement`），
+    ///   和 dataJSON 同一次寫入記進 A（不帶 δ）、配對規則略過的記成 skipped、全勤暫存器跟著。nil＝沒有要結算的。
     static func fields(state: CreatorServerState,
                        dataJSON: Data,
                        snapshot: FamilySnapshotData,
                        parkedChildIds: Set<UUID> = [],
-                       context: CreatorPublishContext) -> [String: FamilyFieldValue] {
+                       context: CreatorPublishContext,
+                       settlement: LegacyUploadSettlement? = nil) -> [String: FamilyFieldValue] {
         var extras = state.extras
+        settlement?.apply(to: &extras, today: ExtDay.day(for: context.now))
         extras.epoch = state.epoch
         if let syncState = context.syncStateToWrite {
             // 實測前必修第二輪（建議一）：由開轉關時記下這一筆記錄上的 epoch（`offEpoch`），衝突重試時跟著換。
@@ -787,15 +791,230 @@ enum CreatorStateOnlyPublish {
     /// 會把暫存洗掉，開關重新打開後家長按［保留］就從 0 起算。其他 ext 欄位（A、已決定、名單、刪除紀錄…）
     /// **一個都不寫**：gateway 只覆寫傳進去的 key，伺服器上的原值原封不動（連解不開的欄位也不會被
     /// 「重新編碼成空的」蓋掉）。`context.syncStateToWrite` 必須是 nil（epoch 決策只會是 keep）。
+    ///
+    /// 實測前必修第三輪（必修二）：有結算（`settlement`）時多帶**真的變了**的那幾個欄位——A（有事件記進去）、已決定清單
+    /// （有事件記成略過）、全勤暫存器（有全勤事件結算）。三個欄位只要有一個在這一筆記錄上解不開，`settle` 就一筆都不結算
+    /// （見 `LegacyUploadSettlement.settle`），所以這裡寫出去的一定是「記錄上的原值＋結算」，不會把解不開的欄位洗成空的。
     static func integrityFields(state: CreatorServerState,
                                 dataJSON: Data,
                                 snapshot: FamilySnapshotData,
                                 parkedChildIds: Set<UUID> = [],
-                                context: CreatorPublishContext) -> [String: FamilyFieldValue] {
+                                context: CreatorPublishContext,
+                                settlement: LegacyUploadSettlement? = nil) -> [String: FamilyFieldValue] {
         let all = fields(state: state, dataJSON: dataJSON, snapshot: snapshot,
-                         parkedChildIds: parkedChildIds, context: context)
-        let keys: Set<String> = [FamilyRecordExtras.Key.dataHash, FamilyRecordExtras.Key.starsWritten]
+                         parkedChildIds: parkedChildIds, context: context, settlement: settlement)
+        var keys: Set<String> = [FamilyRecordExtras.Key.dataHash, FamilyRecordExtras.Key.starsWritten]
+        if let settlement {
+            if !settlement.applied.isEmpty { keys.insert(FamilyRecordExtras.Key.appliedStarEvents) }
+            if !settlement.skipped.isEmpty { keys.insert(FamilyRecordExtras.Key.decidedStarEvents) }
+            if settlement.register != state.extras.dailyBonus { keys.insert(FamilyRecordExtras.Key.dailyBonus) }
+        }
         return all.filter { keys.contains($0.key) }
+    }
+}
+
+// MARK: - 實測前必修第三輪（必修二）：建立者裝置照 1.16 路線上傳時，結算這台 outbox 裡效果已經在上傳裡的事件
+
+/// 建立者裝置（寫得進 family-<code> 的那個 Apple ID）照 1.16 路線上傳本機星星時——開關關閉那一輪（state-only 寫出
+/// 「關」）、關閉期間的每一輪、低於 minBuild 的每一輪、拿不到身分或還沒釘住的那一輪——本機星星已經含 outbox 裡還沒
+/// 發布的事件（`PointsService` 直接改本機值、事件進 outbox），1.16 的最後寫入者勝把它們的效果寫進了 dataJSON，A 卻沒有
+/// 它們。不處理的後果（上一輪驗收必修二、建議一）：
+///
+///   關閉那一輪上傳、之後換世代重開 → 舊世代卡；拒絕的退回跟著扣星等、跟著略過 → 家長按［略過］或［套用］都淨少 cost 顆
+///   低於 minBuild（記錄仍是開、同一個世代）→ 升級之後建立者路線把它們當目前世代再套一次 → 重複扣／加
+///
+/// 做法：**同一次寫入**把「效果已經在這次上傳的星星裡」的事件記進 A（不帶 δ，效果已經在 dataJSON 裡）——和含有
+/// 它們效果的 dataJSON 原子地一起寫出（§4.4 I2 的精神：套用與記帳同一次寫入）。之後重開或升級時它們是「已套用」：
+/// 不再套一次、不上舊世代卡，配對的退回照一般規則跟著套用，淨額回到 0。
+///
+/// 「效果在不在上傳裡」**逐個小孩用數字驗證**，不猜（`U`＝這次要上傳的星星，`B`＝這一筆記錄的伺服器基準）：
+///
+///   H1  帳本照一般規則算這台自己的待套用事件（目前世代的收下、舊世代的等確認、配對規則照走）→ V1
+///   H2  同上，但把這台自己的舊世代事件也當成家長核准過 → V2
+///       （換世代之後這台還沒發布過：舊世代事件的效果還在本機，例如這台在關閉與換世代期間都沒上線）
+///   U ＝ V1 或 U ＝ V2           → 那一種收下的事件記進 A；配對規則略過的記成 skipped（效果不在 U）
+///   U ＝ V1＋Σδ(X) 或 V2＋Σδ(X) → X＝那一種裡被配對規則扣住的扣退事件（跟著略過、等配對的另一筆）：本機含了帳本
+///                                這一輪不會套用的效果（例如扣星已被略過的兌換、這台按了拒絕）。照 1.16 上傳就是淨多：
+///                                **上傳改成 V**，收下的記進 A；扣住的留在 outbox（下一輪本機不再含它們的效果時，
+///                                照 U ＝ V 那一條記略過）；寫入成功之後本機拿掉同一筆差額（`rewrites`）
+///   都對不上                     → 這個小孩不結算（`unexplained`），照 1.16 上傳：本機混了別台鏡射來的星星、
+///                                還沒 commit 的事件…——猜錯的代價是重複或遺失，所以不猜
+///
+/// 沒有這台自己待套用事件的小孩：U ＝ B 才算對得上（`unexplained` 用它判斷整次上傳是不是完全交代得出來）。
+///
+/// 只看**建立者記的**事件（`!isMemberAuthored`）：成員寫不進 family-<code>，成員的事件只經過帳本進家庭資料。
+/// A、已決定清單、全勤暫存器三個欄位有任何一個在這一筆記錄上解不開 → 一筆都不結算（寫回去會把解不開的原值洗成空的）。
+///
+/// **純函式**：不碰 CloudKit、SwiftData、檔案。呼叫端是 `CloudKitSyncService` 的 1.16 那一段（每一次嘗試、衝突重試
+/// 都用這一次要寫的記錄重算）；什麼時候寫、寫哪幾個欄位在那裡決定（規格 §7.3「建立者裝置照 1.16 上傳時的結算」）。
+struct LegacyUploadSettlement: Sendable {
+
+    /// 上傳時改寫星星群組的一個小孩：`uploaded`＝原本要上傳的（＝本機值），`corrected`＝帳本的值（實際上傳的）。
+    /// 寫入成功之後本機拿掉 `uploaded − corrected`（`CloudKitSyncService.finishLegacySettlement`）。
+    struct Rewrite: Sendable, Equatable {
+        var uploaded: StarsValue
+        var corrected: StarsValue
+
+        var removedCurrent: Int { uploaded.currentStars - corrected.currentStars }
+        var removedTotal: Int { uploaded.totalStarsEarned - corrected.totalStarsEarned }
+    }
+
+    /// 這一次真的要上傳的快照（有 `rewrites` 時星星群組已經改成帳本的值；沒有時就是傳進來的那一份，一個位元都不變）。
+    var snapshot: FamilySnapshotData
+    /// 記進 A 的 id → 建立者第一次看到的日子（`ExtDay`，＝這一輪）。
+    var applied: [UUID: UInt32] = [:]
+    /// 以 skipped 記進已決定清單的 id（配對規則略過、效果不在這次上傳裡的）。
+    var skipped: Set<UUID> = []
+    /// 要寫出去的全勤暫存器（記錄上的原值；結算過的小孩換成帳本的結果）。
+    var register: DailyBonusRegister
+    var rewrites: [UUID: Rewrite] = [:]
+    /// 上傳的星星交代不出來的小孩（有這台自己的待套用事件卻對不上，或沒有事件卻和伺服器基準不同）。
+    var unexplained: Set<UUID> = []
+    /// 這台有沒有建立者記的、還沒結局的事件落在這次上傳的小孩身上。
+    var hasOwnPendingEvents = false
+
+    /// 這次上傳的每一個小孩都交代得出來：星星群組＝伺服器基準＋這台自己結算的事件。
+    var isComplete: Bool { unexplained.isEmpty }
+    var isEmpty: Bool { applied.isEmpty && skipped.isEmpty && rewrites.isEmpty }
+
+    /// 把結算疊到要寫出去的 ext 上：A 只新增（I1 單調）；略過只記還沒有決定的；暫存器整份換成結算後的。
+    func apply(to extras: inout FamilyRecordExtras, today: UInt32) {
+        extras.applied.insert(applied)
+        for id in skipped.sorted(by: ExtBinary.less) where extras.decided.decision(for: id) == nil {
+            extras.decided.record(id, .skipped, day: today)
+        }
+        extras.dailyBonus = register
+    }
+
+    /// 呼叫端（`CloudKitSyncService`）用的入口：B、A、已決定、暫存器、epoch 都取自這一次要寫的記錄。
+    static func settle(state: CreatorServerState,
+                       snapshot: FamilySnapshotData,
+                       ownEvents: [StarEvent],
+                       now: Date,
+                       calendar: Calendar = .current) -> LegacyUploadSettlement {
+        settle(base: state.baseline, extras: state.extras, epoch: state.epoch, snapshot: snapshot,
+               ownEvents: ownEvents, decodeIssues: state.decodeIssues, now: now, calendar: calendar)
+    }
+
+    static func settle(base: ServerBaseline,
+                       extras: FamilyRecordExtras,
+                       epoch: String,
+                       snapshot: FamilySnapshotData,
+                       ownEvents: [StarEvent],
+                       decodeIssues: [String] = [],
+                       now: Date,
+                       calendar: Calendar = .current) -> LegacyUploadSettlement {
+        var settlement = LegacyUploadSettlement(snapshot: snapshot, register: extras.dailyBonus)
+        var uploaded: [UUID: StarsValue] = [:]
+        for child in snapshot.children {
+            guard let id = child.id else { continue }
+            uploaded[id] = StarsValue(currentStars: child.currentStars, totalStarsEarned: child.totalStarsEarned,
+                                      starsUpdatedAt: child.starsUpdatedAt)
+        }
+        let known = Set(uploaded.keys)
+        let pending = ownEvents.filter {
+            !$0.isMemberAuthored && !extras.applied.contains($0.id) && extras.decided.decision(for: $0.id) == nil
+        }
+        let pendingChildren = Set(pending.map(\.child)).intersection(known)
+        settlement.hasOwnPendingEvents = !pendingChildren.isEmpty
+
+        // 沒有這台自己待套用事件的小孩：和伺服器基準一樣才算交代得出來（別台鏡射來的變動、舊版寫入…）。
+        for (child, value) in uploaded where !pendingChildren.contains(child) {
+            let baseValue = base.values[child] ?? .zero
+            if value.currentStars != baseValue.currentStars || value.totalStarsEarned != baseValue.totalStarsEarned {
+                settlement.unexplained.insert(child)
+            }
+        }
+        guard !pendingChildren.isEmpty else { return settlement }
+
+        // 三個要寫回去的欄位有任何一個解不開：一筆都不結算（寫回去會把解不開的原值洗成空的）。
+        let guarded = [FamilyRecordExtras.Key.appliedStarEvents, FamilyRecordExtras.Key.decidedStarEvents,
+                       FamilyRecordExtras.Key.dailyBonus]
+        guard !decodeIssues.contains(where: { issue in guarded.contains { issue.hasPrefix($0) } }) else {
+            settlement.unexplained.formUnion(pendingChildren)
+            return settlement
+        }
+
+        // 帳本算兩種假設（見型別說明）。事件的 `serverSeenAt`＝now（同建立者路線的 outbox）。
+        let dated = pending.map { DatedStarEvent(event: $0, serverSeenAt: now) }
+        func run(approving approved: Set<UUID>) -> StarApplyResult {
+            StarEventLedger.apply(StarApplyInput(
+                base: base, candidates: dated, applied: extras.applied, decided: extras.decided,
+                register: extras.dailyBonus, epoch: epoch, approvedOldGenerationIds: approved,
+                now: now, knownChildIds: known, clockPolicy: .advanceWhenChanged, calendar: calendar))
+        }
+        let ordinary = run(approving: [])
+        let ownOldGenerationApproved = run(approving: Set(pending.map(\.id)))
+        let childOf = Dictionary(pending.map { ($0.id, $0.child) }, uniquingKeysWith: { first, _ in first })
+
+        var corrected: [UUID: StarsValue] = [:]
+        for child in pendingChildren.sorted(by: ExtBinary.less) {
+            guard let upload = uploaded[child] else { continue }
+            var settled = false
+            for (result, rewrite) in [(ordinary, false), (ownOldGenerationApproved, false),
+                                      (ordinary, true), (ownOldGenerationApproved, true)] {
+                // 夾到 0 的小孩不結算（夾掉的那一段沒有紀錄可寫，照 1.16 上傳、交給建立者路線處理）。
+                guard !result.clamped.contains(where: { $0.child == child }) else { continue }
+                let value = result.values[child] ?? base.values[child] ?? .zero
+                let heldBack = (result.pairSkipped + result.waitingForPairedDebit)
+                    .filter { $0.child == child && $0.kind == .general }
+                let heldCurrent = heldBack.reduce(0) { $0 + $1.dCur }
+                let heldTotal = heldBack.reduce(0) { $0 + $1.dTot }
+                if rewrite, heldCurrent == 0, heldTotal == 0 { continue }
+                guard upload.currentStars == value.currentStars + (rewrite ? heldCurrent : 0),
+                      upload.totalStarsEarned == value.totalStarsEarned + (rewrite ? heldTotal : 0) else { continue }
+                for (id, day) in result.newlyApplied where childOf[id] == child { settlement.applied[id] = day }
+                settlement.register.byChild[child] = result.register.byChild[child]
+                if rewrite {
+                    // 改寫上傳：扣住的扣退事件**先不記略過**、留在 outbox。本機在寫入成功之後才拿掉它們的效果；
+                    // 中間被殺掉的話，下一輪本機仍含那一筆、事件也還在 → 同一條規則再改寫一次（收斂）。
+                    // 先記了略過，下一輪就沒有事件交代本機多出來的那一筆，照 1.16 上傳又變成淨多。
+                    settlement.rewrites[child] = Rewrite(uploaded: upload, corrected: value)
+                    corrected[child] = value
+                } else {
+                    // U ＝ V：配對規則略過的事件效果不在這次上傳裡，和建立者路線一樣同一次寫入記成略過。
+                    for event in result.pairSkipped where event.child == child { settlement.skipped.insert(event.id) }
+                }
+                settled = true
+                break
+            }
+            if !settled { settlement.unexplained.insert(child) }
+        }
+        if !corrected.isEmpty {
+            settlement.snapshot = CreatorPublishPlanner.overwritingStars(snapshot, with: corrected)
+        }
+        return settlement
+    }
+
+    /// 1.16 那一段寫入要帶哪些 ext 欄位（記錄上已經有 extEpoch、或這一輪要寫開關之後的判斷）。
+    enum WritePlan: Sendable, Equatable {
+        /// 只寫 1.16 的四個 key：不結算、不更新雜湊，留給 §4.7 在下一輪標出來。
+        case legacyOnly
+        /// state-only 發布：全部 ext 欄位＋結算（這一輪寫開關）。
+        case stateOnly
+        /// 只帶雜湊與星星群組（沒有這台的待結算事件）。
+        case integrity
+        /// 雜湊、星星群組，加上結算真的改到的欄位。
+        case integrityWithSettlement
+    }
+
+    /// `CloudKitSyncService.legacyUploadExtras` 的判斷（純函式，性質測試直接呼叫同一個）。
+    /// - Parameter writesSwitch: 這一輪有要寫的 extSyncState（state-only 發布）。
+    /// - Parameter recorderActive: 這台的記錄器還在記這個家庭（`.waitingForIdentity`／`.waitingForPin`）。
+    /// - Parameter recordStaysOn: 記錄上的開關不是「關」（寫完之後仍是開、同一個世代：低於 minBuild、拿不到身分、還沒釘住）。
+    ///
+    /// 寫完之後記錄仍是開（或記錄器還在記）而上傳的星星有小孩交代不出來：下一輪建立者路線會用同一個世代把沒結算的事件
+    /// 再套一次，所以整次不結算、也不更新雜湊（`.legacyOnly`），**不論這台有沒有待結算的事件**——沒有的話，交代不出來的
+    /// 就是同一個 Apple ID 另一台鏡射進來、事件還在它 outbox 的變動（第三輪性質測試抓到：以前這一種照樣更新雜湊，那台升級
+    /// 後把自己的事件再套一次，沒有任何卡片）。記錄器還在記、這台又沒有待結算事件：照舊不更新（本機可能含還沒 commit 的變動）。
+    static func writePlan(writesSwitch: Bool, recorderActive: Bool, recordStaysOn: Bool,
+                          settlement: LegacyUploadSettlement) -> WritePlan {
+        if writesSwitch { return .stateOnly }
+        let staysOn = recorderActive || recordStaysOn
+        guard settlement.hasOwnPendingEvents else {
+            return recorderActive || (staysOn && !settlement.isComplete) ? .legacyOnly : .integrity
+        }
+        return staysOn && !settlement.isComplete ? .legacyOnly : .integrityWithSettlement
     }
 }
 

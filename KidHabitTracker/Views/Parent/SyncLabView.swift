@@ -144,6 +144,7 @@ struct SyncLabView: View {
                 diagnosticRow(String(localized: "讀取時間：\(reading.readAt.formatted(date: .omitted, time: .standard))"))
             }
             // 實測前必修第二輪（建議一）：由關轉開被擋下（關閉之後家庭記錄還沒換過世代）。
+            // 實測前必修第三輪（必修一）：只在建立者裝置出現（`switchReopenBlocked` 只替建立者裝置設）。
             if syncService.switchReopenBlocked {
                 Text("家庭記錄在開關關閉之後還沒換過世代，開關不會重新打開。要重新打開，先在 CloudKit Console 把 appconfig-v1 的 generation 加 1，再按「立刻重讀開關」。")
                     .font(.footnote)

@@ -177,6 +177,8 @@ final class CloudKitSyncService {
     /// 實測前必修第二輪（建議一）：這一輪有人要把開關由關轉開（覆寫＝開，或新鮮可信的 AppConfig＝1），
     /// 但家庭記錄在關閉之後還沒換過世代，所以維持關閉（`AppConfigSwitch.reopenNeedsNewGeneration`）。
     /// 同步實驗室顯示「重新開啟之前要先把 generation 加 1」。開關從沒開過的家庭永遠是 false。
+    /// 實測前必修第三輪（必修一）：**只在建立者裝置上設**（`isCreatorDevice`）——成員的強制開啟不會被擋，
+    /// AppConfig 那一條也只有建立者寫得了開關，那句 Console 操作只對建立者有意義。
     private(set) var switchReopenBlocked = false
 
     // MARK: - Private
@@ -690,7 +692,14 @@ final class CloudKitSyncService {
                 // ---- 4. Upload merged state (conditional save) -----------
                 // Re-export AFTER the merge so the upload carries the union.
                 let mergedSnapshot = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles)
-                let jsonData = try JSONEncoder.snapshotEncoder.encode(mergedSnapshot)
+                // 1.17 的 ext 那一半（第 6a 個 PR 的 state-only、實測前必修 E 的雜湊、實測前必修第三輪必修二的結算：這台
+                // outbox 裡效果已經在這次上傳的事件同一次寫入記進 A）先準備好——結算可能把某幾個小孩的星星群組改成帳本的值，
+                // dataJSON 要在那之後才編碼。記錄上從沒有 extEpoch、也沒有要寫的開關（開關從沒開過的家庭）→ nil：上傳的
+                // 快照與寫出去的 key 都和 1.16 一個位元都不差。衝突重試時 `serverRecord` 已換成較新的那一版，這一段跟著重算。
+                let legacyExt = serverRecord.flatMap {
+                    legacyUploadExtras(record: $0, stateWrite: creatorStateWrite, snapshot: mergedSnapshot, code: code)
+                }
+                let jsonData = try JSONEncoder.snapshotEncoder.encode(legacyExt?.snapshot ?? mergedSnapshot)
                 // 1.17：家庭資料大小預警（不阻擋，照樣上傳）。只在警告剛出現時印一次；
                 // log 不帶家庭代碼（代碼等於加入家庭的憑證）。
                 let sizeWarning = FamilySnapshotSizeCheck.shouldWarn(byteCount: jsonData.count)
@@ -713,21 +722,12 @@ final class CloudKitSyncService {
                     "updatedAt":  .date(Date()),
                     "deviceName": .string(deviceIdentifier)
                 ]
-                // 1.17 第 6a 個 PR（設計 §7.1 C）：state-only 發布——`creatorStateWrite` 為 nil
-                //（開關從沒開過、或這台不是建立者）時這一段不執行，寫出去的仍然只有 1.16 的四個 key。
-                // 衝突重試時 `serverRecord` 已換成較新的那一版，ext 也跟著從它重算。
-                if let stateWrite = creatorStateWrite, let record = serverRecord {
-                    for (key, value) in creatorStateOnlyFields(record: record, stateWrite: stateWrite,
-                                                               dataJSON: jsonData, snapshot: mergedSnapshot,
-                                                               code: code) {
-                        fields[key] = value
-                    }
-                } else if let record = serverRecord {
-                    // 實測前必修 E（規格 §7.3 最後一條、§4.7）：記錄上已經有 extEpoch 時，這一段 1.16 寫入
-                    // （開關關閉、或開關沒有要改）也維護 extDataHash 與 extStarsWritten，否則下一輪建立者路線
-                    // 會把這次寫入誤判成舊版裝置寫的。記錄上從沒有 extEpoch 的家庭回空字典——仍然只有四個 key。
-                    for (key, value) in legacyPathIntegrityFields(record: record, dataJSON: jsonData,
-                                                                  snapshot: mergedSnapshot, code: code) {
+                // 1.17 第 6a 個 PR（設計 §7.1 C）：state-only 發布；實測前必修 E（規格 §7.3 最後一條、§4.7）：記錄上
+                // 已經有 extEpoch 時 1.16 寫入也維護 extDataHash 與 extStarsWritten；實測前必修第三輪（必修二）：這台
+                // outbox 的結算和 dataJSON 同一次寫入。`legacyExt` 為 nil（開關從沒開過、或結算交代不出來而要留給
+                // §4.7 標出來）時這一段不執行，寫出去的仍然只有 1.16 的四個 key。
+                if let legacyExt {
+                    for (key, value) in legacyExt.fields(dataJSON: jsonData) {
                         fields[key] = value
                     }
                 }
@@ -737,6 +737,11 @@ final class CloudKitSyncService {
                     _ = try await gateway.saveFamilyRecord(base: serverRecord, name: recordName, fields: fields)
                     lastSyncTime = Date()
                     memberUploadNotAllowed = false
+                    // 必修二：寫入成功之後才動本機（先寫成功再改本機，§4.3）——上傳時星星群組被改成帳本的值的小孩，
+                    // 本機拿掉同一筆差額。沒有改寫（絕大多數情況，含開關從沒開過的家庭）時這一行什麼都不做。
+                    if let rewrites = legacyExt?.settlement?.rewrites, !rewrites.isEmpty {
+                        finishLegacyRewrites(rewrites, family: family, profiles: profiles, context: context, code: code)
+                    }
                     if isNewRecord {
                         // WP1：這台建立了 family-<code>（新家庭第一次上傳、或建立者修復）——
                         // 釘住自己是建立者（還沒釘才寫）。
@@ -797,17 +802,21 @@ final class CloudKitSyncService {
         // 只在記憶體；不影響這一輪的任何判斷與寫入。
         lastFamilySwitchReading = FamilySwitchReading(extras: decoded?.extras, readAt: Date())
         guard override != .notReady else { return FamilySyncGateState(overrideNotReady: true) }
-        guard let decoded else { return FamilySyncGateState() }
+        guard let serverRecord, let decoded else { return FamilySyncGateState() }
         let (extras, decodeIssues) = decoded
         let cache = AppConfigCache.load()
-        // 實測前必修第二輪（建議一）：覆寫＝開、記錄上是關、而且關閉之後還沒換過世代 → 這一台也當成關閉。
+        // 實測前必修第三輪（必修一）：重開防護只對建立者裝置生效（`isCreatorDevice`）。成員選強制開啟時照原本的
+        // 成員路線走——成員的事件只經過帳本進家庭資料，不會被重複套用。
+        let creatorDevice = isCreatorDevice(serverRecord: serverRecord, code: code)
+        // 實測前必修第二輪（建議一）：覆寫＝開、記錄上是關、而且關閉之後還沒換過世代 → 這一台（建立者）也當成關閉。
         // 否則覆寫會讓這台照樣走建立者路線，用沒換過的 epoch 把 outbox 裡的舊事件再套一次。
         let overrideBlocked = AppConfigSwitch.overrideReopenBlocked(
             debugOverride: override.overrideValue,
             current: extras.syncState,
             currentEpoch: extras.epoch,
             verifiedConfig: cache?.verifiedConfig,
-            lastKnownGeneration: cache?.lastKnownGeneration
+            lastKnownGeneration: cache?.lastKnownGeneration,
+            isCreatorDevice: creatorDevice
         )
         let effectiveOn = AppConfigSwitch.effectiveOn(
             extSyncState: extras.syncState,
@@ -832,7 +841,9 @@ final class CloudKitSyncService {
             lastKnownGeneration: cache?.lastKnownGeneration,
             currentEpoch: extras.epoch
         )
-        let reopenBlocked = stateDecision.reopenBlocked || overrideBlocked
+        // 同步實驗室的紅字（「先在 Console 把 generation 加 1」）只在建立者裝置出現：成員選強制開啟不會被擋，
+        // AppConfig 那一條的「不寫開」本來就只有建立者寫得了開關，成員看到那句話也做不了什麼（必修一）。
+        let reopenBlocked = creatorDevice && (stateDecision.reopenBlocked || overrideBlocked)
         if switchReopenBlocked != reopenBlocked { switchReopenBlocked = reopenBlocked }
         let creatorStateWrite = stateDecision.write
         var state = FamilySyncGateState(route: .legacy, extras: extras, effectiveOn: effectiveOn, me: nil,
@@ -848,6 +859,19 @@ final class CloudKitSyncService {
         let issues = decodeIssues.isEmpty ? "" : " issues=[\(decodeIssues.joined(separator: "; "))]"
         print("[FamilySync] effectiveOn=\(effectiveOn) epoch=\(extras.epoch == nil ? "none" : "set")\(issues)")
         return state
+    }
+
+    /// 實測前必修第三輪（必修一）：這台是不是建立者裝置——釘住的建立者＝這台，而且記錄的建立者（`__defaultOwner__`
+    /// 解析後）＝這台，也就是 `resolveMemberRoute` 的 `isVerifiedCreator`、會走建立者路線的那一種。
+    ///
+    /// 閘門是同步函式（不多任何非同步等待，F15），身分只能用事先讀好的 `debugOverrideContext.userRecordName`：存過覆寫值
+    /// 而且讀齊了才有（覆寫讀到 `.value(true)` 時一定有），打開同步實驗室時也會讀一次。讀不到身分 → false：
+    /// 不擋（覆寫的重開防護只對確定是建立者的裝置生效），也不顯示「要先加 generation」的紅字。AppConfig 那一條的
+    /// 「不寫開」不靠這個判斷——開關本來就只有建立者寫得了（`creatorStateDecision` 照舊）。
+    private func isCreatorDevice(serverRecord: FamilyRecordDTO, code: String) -> Bool {
+        guard let me = debugOverrideContext.userRecordName, !me.isEmpty,
+              let pinned = FamilyCreatorPin.pinned(code: code), pinned == me else { return false }
+        return AppleIDRelation.resolvedName(serverRecord.creatorUserRecordName, currentUserName: me) == me
     }
 
     /// 只有 `effectiveOn` 為真才會走到這裡：問一次這台的 userRecordName（唯一多出來的
@@ -1708,51 +1732,111 @@ final class CloudKitSyncService {
         creatorRoundDiagnostic = parts.joined(separator: " ")
     }
 
-    /// 設計 §7.1 C：state-only 發布要疊到 1.16 四個 key 上的 ext 欄位。
-    /// 經過 `CreatorServerState`（§4.6 還原、名單退回 pending、epoch 的 create／rotate 判定）
-    /// 但不讀成員、不套事件。版本閘門與解碼在 1.16 那一段已經做過，所以建不出 state 只可能是
-    /// 極端情況：退回什麼都不多寫（＝1.16 行為）。
-    private func creatorStateOnlyFields(record: FamilyRecordDTO, stateWrite: ExtSyncState,
-                                        dataJSON: Data, snapshot: FamilySnapshotData,
-                                        code: String) -> [String: FamilyFieldValue] {
+    /// 1.16 那一段寫入（`performSync` 的 read-merge-write）要疊上去的 1.17 ext 欄位，與真正要上傳的快照
+    /// （`legacyUploadExtras` 的結果）。
+    private struct LegacyUploadExtras {
+        /// true＝state-only 發布（全部 ext 欄位）；false＝只帶雜湊、星星群組與結算真的改到的欄位。
+        let stateOnly: Bool
+        let state: CreatorServerState
+        let context: CreatorPublishContext
+        /// 等家長決定刪除的小孩（含 vault 內 30 天的）：基準暫存照帶（設計 §5.5）。
+        let parked: Set<UUID>
+        /// 1.16 那一段匯出的快照（已排除 PendingChildDeletions）。
+        let exported: FamilySnapshotData
+        /// 必修二的結算；nil＝這一次不結算（沒有這台的待結算事件、或照既有行為只寫雜湊）。
+        let settlement: LegacyUploadSettlement?
+
+        /// 真正要上傳的快照：結算改寫過星星群組就用改寫後的，否則就是匯出的那一份（一個位元都不變）。
+        var snapshot: FamilySnapshotData { settlement?.snapshot ?? exported }
+
+        func fields(dataJSON: Data) -> [String: FamilyFieldValue] {
+            stateOnly
+                ? CreatorStateOnlyPublish.fields(state: state, dataJSON: dataJSON, snapshot: snapshot,
+                                                 parkedChildIds: parked, context: context, settlement: settlement)
+                : CreatorStateOnlyPublish.integrityFields(state: state, dataJSON: dataJSON, snapshot: snapshot,
+                                                          parkedChildIds: parked, context: context,
+                                                          settlement: settlement)
+        }
+    }
+
+    /// 1.16 那一段寫入要疊上去的 ext 欄位與真正要上傳的快照，三件事一次準備，都經過 `CreatorServerState`
+    /// （§4.6 還原、名單退回 pending、epoch 的 create／rotate 判定；不讀成員、不套成員事件）：
+    /// 1. **state-only 發布**（設計 §7.1 C）：這一輪有要寫的開關（`stateWrite`，只有驗證過的建立者才有）→ 全部 ext 欄位。
+    /// 2. **雜湊與星星群組**（實測前必修 E；§7.3 最後一條、§4.7）：記錄上已經有 extEpoch → `extDataHash` 與
+    ///    `extStarsWritten`，下一輪建立者路線才不會把這一次誤判成舊版裝置寫的。
+    /// 3. **結算**（實測前必修第三輪，必修二；`LegacyUploadSettlement`）：這台 outbox 裡建立者記的、還沒結局的事件，
+    ///    效果已經在這次上傳的星星裡的，同一次寫入記進 A（不帶 δ）；本機含了帳本不會套用的扣退效果的小孩，上傳改成
+    ///    帳本的值。
+    ///
+    /// 回 nil（＝照舊只寫 1.16 的四個 key，上傳的快照不變）：
+    /// * 記錄上從來沒有 extEpoch、這一輪也沒有要寫的開關：開關從沒開過的家庭，逐行等於 1.16。
+    /// * 建不出 `CreatorServerState`（dataJSON 缺或解不開，1.16 那一段在前面已經先擋掉）。
+    /// * **寫完之後記錄仍是「開」、世代也不變**（低於 minBuild、拿不到身分、還沒釘住——記錄器還在記這個家庭也算這一種），
+    ///   上傳的星星卻有小孩交代不出來（不論這台有沒有待結算的事件：沒有的話，交代不出來的就是別台鏡射進來、事件還在
+    ///   它 outbox 的變動）：下一輪建立者路線會用同一個世代把沒結算的事件再套一次，所以整次不結算、也不替這次寫入更新
+    ///   雜湊，留給 §4.7 在下一輪標出來（不讓它無聲通過）。
+    /// * 記錄器還在記這個家庭、這台也沒有待結算的事件：既有行為（實測前必修 E；本機可能含還沒 commit 的變動）。
+    ///
+    /// 寫完之後記錄是「關」（關閉那一輪、關閉期間），或這一次寫開關（重開這一次一定換過世代，§7.3「由關轉開一定要換過
+    /// 世代」）：交代不出來的小孩照 1.16 上傳、不結算，其餘照結算。沒結算的事件之後一定是舊世代：上卡、預設略過（寧可少）。
+    private func legacyUploadExtras(record: FamilyRecordDTO, stateWrite: ExtSyncState?,
+                                    snapshot: FamilySnapshotData, code: String) -> LegacyUploadExtras? {
+        let hasEpoch = !(record.ext[FamilyRecordExtras.Key.epoch]?.stringValue ?? "").isEmpty
+        guard stateWrite != nil || hasEpoch else { return nil }
         let publishContext = CreatorPublishContext(
             code: code, deviceIdentifier: deviceIdentifier, writer: creatorWriter, now: Date(),
             syncStateToWrite: stateWrite, mirror: creatorStore.loadMirror(code: code))
-        guard let state = try? CreatorServerState(record: record, context: publishContext) else { return [:] }
+        guard let state = try? CreatorServerState(record: record, context: publishContext) else { return nil }
         // 有鏡像才算「被舊版重建」（沒有鏡像＝這台第一次啟用，見 noteCreatorRound）。
-        if state.extrasRebuilt, publishContext.mirror != nil { creatorExtrasRebuilt = true }
-        // `snapshot` 是 1.16 那一段匯出的（已排除 PendingChildDeletions）；parked 小孩（含 vault 內 30 天的）
-        // 的基準暫存照帶。
-        return CreatorStateOnlyPublish.fields(state: state, dataJSON: dataJSON, snapshot: snapshot,
-                                              parkedChildIds: PendingChildDeletions.ids()
-                                                  .union(vault.childIds(code: code, now: publishContext.now)),
-                                              context: publishContext)
+        if stateWrite != nil, state.extrasRebuilt, publishContext.mirror != nil { creatorExtrasRebuilt = true }
+        let parked = PendingChildDeletions.ids().union(vault.childIds(code: code, now: publishContext.now))
+        let settlement = LegacyUploadSettlement.settle(state: state, snapshot: snapshot,
+                                                       ownEvents: starOutbox.committedEvents(code: code),
+                                                       now: publishContext.now)
+        func extras(stateOnly: Bool, settlement: LegacyUploadSettlement?) -> LegacyUploadExtras {
+            LegacyUploadExtras(stateOnly: stateOnly, state: state, context: publishContext, parked: parked,
+                               exported: snapshot, settlement: settlement)
+        }
+        // 寫哪幾個欄位由純函式判斷（性質測試呼叫同一個）。
+        switch LegacyUploadSettlement.writePlan(writesSwitch: stateWrite != nil,
+                                                recorderActive: StarEventRecorder.shared.session?.code == code,
+                                                recordStaysOn: state.extras.syncState?.on != false,
+                                                settlement: settlement) {
+        case .legacyOnly: return nil
+        case .stateOnly: return extras(stateOnly: true, settlement: settlement)
+        case .integrity: return extras(stateOnly: false, settlement: nil)
+        case .integrityWithSettlement: return extras(stateOnly: false, settlement: settlement)
+        }
     }
 
-    /// 實測前必修 E（規格 §7.3 最後一條、§4.7）：state-only 以外的 1.16 寫入要疊上去的
-    /// `extDataHash` 與 `extStarsWritten`（算法和 state-only 同一段，見 `CreatorStateOnlyPublish.integrityFields`）。
-    ///
-    /// 回空字典（＝照舊只寫 1.16 的四個 key）的兩種情況：
-    /// * **記錄上從來沒有 extEpoch**：開關從沒開過的家庭，寫入逐行等於 1.16（第一個 guard，只是一次字典查詢）。
-    /// * **這台的記錄器還在記這個家庭的事件**：開關開著、只是這一輪拿不到身分或還沒釘住（`.waitingForIdentity`／
-    ///   `.waitingForPin`，1.16 那一段仍會上傳）。這時本機星星可能含 outbox 裡還沒發布的事件，這次上傳之後
-    ///   下一輪建立者路線會把它們再套一次——這不是「暫時關閉的 1.17」（規格要排除誤判的對象），不替它更新
-    ///   雜湊，留給 §4.7 在下一輪標出來、不讓它無聲通過。開關關閉那一輪記錄器已經在 `.legacy` 分支先停了，
-    ///   不受這一條影響。
-    ///
-    /// 建不出 `CreatorServerState`（dataJSON 缺或解不開，1.16 那一段在前面已經先擋掉）也回空字典。
-    private func legacyPathIntegrityFields(record: FamilyRecordDTO, dataJSON: Data,
-                                           snapshot: FamilySnapshotData, code: String) -> [String: FamilyFieldValue] {
-        guard let epoch = record.ext[FamilyRecordExtras.Key.epoch]?.stringValue, !epoch.isEmpty else { return [:] }
-        guard StarEventRecorder.shared.session?.code != code else { return [:] }
-        let publishContext = CreatorPublishContext(
-            code: code, deviceIdentifier: deviceIdentifier, writer: creatorWriter, now: Date(),
-            syncStateToWrite: nil, mirror: creatorStore.loadMirror(code: code))
-        guard let state = try? CreatorServerState(record: record, context: publishContext) else { return [:] }
-        return CreatorStateOnlyPublish.integrityFields(state: state, dataJSON: dataJSON, snapshot: snapshot,
-                                                       parkedChildIds: PendingChildDeletions.ids()
-                                                           .union(vault.childIds(code: code, now: publishContext.now)),
-                                                       context: publishContext)
+    /// 必修二：1.16 那一段寫入**成功之後**，上傳時星星群組被改成帳本的值的小孩（`LegacyUploadSettlement.rewrites`），
+    /// 本機拿掉同一筆差額。本機含了帳本不會套用的扣退效果（例如扣星已被略過的兌換、這台按了拒絕）；不拿掉的話，下一輪
+    /// 本機時鐘較新，照 1.16 又把它上傳回去（淨多）。
+    /// * 寫入的 await 期間本機沒被改過 → 直接換成上傳的值（連時鐘，和家庭資料一致）。
+    /// * 改過（家長又加扣了星）→ 只減掉那一筆差額、保留較新的時鐘，下一輪照 1.16 把新的變動送出去。
+    /// 存檔失敗就整批退回：下一輪本機仍含那一筆、扣住的事件也還在 outbox，同一條規則會再改寫一次（收斂）。
+    private func finishLegacyRewrites(_ rewrites: [UUID: LegacyUploadSettlement.Rewrite], family: Family,
+                                      profiles: [UserProfile], context: ModelContext, code: String) {
+        guard Self.mayStillMerge(family: family, code: code) else { return }
+        var changed = false
+        for child in (family.profiles ?? profiles) where child.role == .child && !child.isDeleted {
+            guard let rewrite = rewrites[child.id] else { continue }
+            if StarsValue(of: child) == rewrite.uploaded {
+                child.currentStars = rewrite.corrected.currentStars
+                child.totalStarsEarned = rewrite.corrected.totalStarsEarned
+                child.starsUpdatedAt = rewrite.corrected.starsUpdatedAt
+            } else {
+                child.currentStars = max(0, child.currentStars - rewrite.removedCurrent)
+                child.totalStarsEarned = max(0, child.totalStarsEarned - rewrite.removedTotal)
+            }
+            changed = true
+        }
+        guard changed else { return }
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+        }
     }
 
     /// 兩條路線的回合開頭各呼叫一次：把 outbox 裡超過 90 天的事件移進 `expired`（§4.4 I5：過期要
