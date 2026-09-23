@@ -28256,6 +28256,4010 @@
           }
         }
       }
+    },
+    "家庭成員": {
+      "comment": "1.17 §3.4 家庭成員（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Family Members"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族のメンバー"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家庭成員"
+          }
+        }
+      }
+    },
+    "成員 %lld 位": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；入口列副標（無等待時）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg member"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg members"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "stringUnit": {
+            "state": "translated",
+            "value": "%#@count@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メンバー %lld 人"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成員 %lld 位"
+          }
+        }
+      }
+    },
+    "成員 %lld 位・等待允許 %lld 位": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；入口列副標（有等待時）；%1$lld=成員、%2$lld=等待",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld member(s) · %2$lld awaiting approval"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メンバー %1$lld 人・承認待ち %2$lld 人"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成員 %lld 位・等待允許 %lld 位"
+          }
+        }
+      }
+    },
+    "%lld 位等待允許": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；入口列提示點的 VoiceOver",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld awaiting approval"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 人が承認待ち"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 位等待允許"
+          }
+        }
+      }
+    },
+    "用家庭代碼加入、且已更新到 1.17 的家長裝置會出現在這裡。允許之後，那台的修改會在這支手機合併後發布給全家。合併通常在幾分鐘到幾小時內完成，取決於兩邊何時打開 App。": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；說明頭（§3.3：延遲照實寫）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parent devices that joined with the family code and are on 1.17 or later appear here. Once allowed, their changes are merged on this phone and then published to the whole family. Merging usually takes minutes to hours, depending on when each device opens the app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族コードで参加し、1.17 以降に更新した保護者の端末がここに表示されます。許可すると、その端末の変更はこのiPhoneでまとめられ、家族全員に配信されます。反映には通常、数分から数時間かかります（両方の端末がいつアプリを開くかによります）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用家庭代碼加入、且已更新到 1.17 的家長裝置會出現在這裡。允許之後，那台的修改會在這支手機合併後發布給全家。合併通常在幾分鐘到幾小時內完成，取決於兩邊何時打開 App。"
+          }
+        }
+      }
+    },
+    "「%@」想同步修改": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；核准卡標題；%@=裝置暱稱",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” wants to sync changes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」が変更の同期を求めています"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」想同步修改"
+          }
+        }
+      }
+    },
+    "首次出現：%@": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；核准卡；%@=時間",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First seen: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "初回検出：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首次出現：%@"
+          }
+        }
+      }
+    },
+    "未命名的裝置": {
+      "comment": "1.17 §3.4 家庭成員（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unnamed device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名前のない端末"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未命名的裝置"
+          }
+        }
+      }
+    },
+    "允許之後，這位成員就能修改與刪除全家的資料（家庭本身除外）。": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；核准卡風險說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once allowed, this member can edit and delete the family’s data (except the family itself)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可すると、このメンバーは家族のデータを編集・削除できるようになります（ファミリー自体を除く）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許之後，這位成員就能修改與刪除全家的資料（家庭本身除外）。"
+          }
+        }
+      }
+    },
+    "允許": {
+      "comment": "1.17 §3.4 家庭成員（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可する"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許"
+          }
+        }
+      }
+    },
+    "不允許": {
+      "comment": "1.17 §3.4 家庭成員（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don’t Allow"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可しない"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不允許"
+          }
+        }
+      }
+    },
+    "允許「%@」加入同步需要家長同意，請輸入家長 PIN。": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；PIN 副標（允許／重新允許）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowing “%@” to sync requires parent approval. Please enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」の同期を許可するには保護者の確認が必要です。保護者のPINを入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許「%@」加入同步需要家長同意，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "決定「%@」的加入要求需要家長同意，請輸入家長 PIN。": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；PIN 副標（不允許）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deciding on “%@”’s request requires parent approval. Please enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」のリクエストを決定するには保護者の確認が必要です。保護者のPINを入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "決定「%@」的加入要求需要家長同意，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "移除「%@」需要家長同意，請輸入家長 PIN。": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；PIN 副標（移除）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removing “%@” requires parent approval. Please enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を外すには保護者の確認が必要です。保護者のPINを入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除「%@」需要家長同意，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "已允許的成員": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；active 區標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowed Members"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可済みのメンバー"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已允許的成員"
+          }
+        }
+      }
+    },
+    "上次合併：%@": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；active 列；%@=時間",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last merged: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前回の反映：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次合併：%@"
+          }
+        }
+      }
+    },
+    "還沒合併過": {
+      "comment": "1.17 §3.4 家庭成員（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not merged yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ反映されていません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還沒合併過"
+          }
+        }
+      }
+    },
+    "久未同步": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；§3.5 徽章（30 天沒看到）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inactive"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "長期間未同期"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "久未同步"
+          }
+        }
+      }
+    },
+    "記錄已不在": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；§3.5 徽章（unknownItem）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record missing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記録が見つかりません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記錄已不在"
+          }
+        }
+      }
+    },
+    "這位成員可能已離開、換了 Apple ID 或刪除了 App。你可以把他移除。": {
+      "comment": "1.17 §3.4 家庭成員（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This member may have left, switched Apple ID, or deleted the app. You can remove them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このメンバーは退出したか、Apple IDを変更したか、アプリを削除した可能性があります。メンバーから外すことができます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這位成員可能已離開、換了 Apple ID 或刪除了 App。你可以把他移除。"
+          }
+        }
+      }
+    },
+    "移除成員": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；按鈕與確認頁標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Member"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メンバーから外す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除成員"
+          }
+        }
+      }
+    },
+    "移除後，這支手機不再採納「%@」的修改，對方的裝置會顯示已被移出。移除並不會收回讀取權：知道家庭代碼的人仍然讀得到家庭資料。更換代碼的功能會在之後的版本提供。": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；§3.5 移除確認（照實寫讀取權）；%@=裝置暱稱",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After removal, this phone stops accepting changes from “%@”, and their device will show they’ve been removed. Removal does not revoke read access: anyone who knows the family code can still read the family data. Changing the code will come in a later version."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外すと、このiPhoneは「%@」の変更を受け付けなくなり、相手の端末には外された旨が表示されます。外しても読み取りは止められません：家族コードを知っている人は、引き続き家族のデータを読み取れます。コードの変更機能は今後のバージョンで提供予定です。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除後，這支手機不再採納「%@」的修改，對方的裝置會顯示已被移出。移除並不會收回讀取權：知道家庭代碼的人仍然讀得到家庭資料。更換代碼的功能會在之後的版本提供。"
+          }
+        }
+      }
+    },
+    "重新允許": {
+      "comment": "1.17 §3.4 家庭成員（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再び許可する"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新允許"
+          }
+        }
+      }
+    },
+    "重新允許後，「%@」會回到等待允許的狀態，重新走一次核准。": {
+      "comment": "1.17 §3.4 家庭成員（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After re-allowing, “%@” returns to the approval queue and goes through approval again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再び許可すると、「%@」は承認待ちに戻り、もう一度承認の手続きを行います。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新允許後，「%@」會回到等待允許的狀態，重新走一次核准。"
+          }
+        }
+      }
+    },
+    "有很多不明的加入要求，家庭代碼可能已經外流。你可以不允許陌生的要求；換代碼的功能會在之後的版本提供。": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；§3.4 外流提示（7 天）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are many unknown join requests — the family code may have leaked. You can deny requests you don’t recognize; changing the code will come in a later version."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不明な参加リクエストが多数あります。家族コードが漏れている可能性があります。心当たりのないリクエストは許可しないでください。コードの変更機能は今後のバージョンで提供予定です。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有很多不明的加入要求，家庭代碼可能已經外流。你可以不允許陌生的要求；換代碼的功能會在之後的版本提供。"
+          }
+        }
+      }
+    },
+    "找不到新成員：雲端查詢暫時失敗。": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；footer 診斷（F9）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t look for new members: the cloud query failed for now."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいメンバーを確認できません：クラウドの検索が一時的に失敗しました。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到新成員：雲端查詢暫時失敗。"
+          }
+        }
+      }
+    },
+    "這個決定還沒送出，下次同步時會再試一次。": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；佇列未出清的列",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This decision hasn’t been sent yet. It will be retried on the next sync."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この決定はまだ送信されていません。次回の同期で再試行します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個決定還沒送出，下次同步時會再試一次。"
+          }
+        }
+      }
+    },
+    "移除成員不會收回讀取權：知道家庭代碼的人仍然讀得到家庭資料。": {
+      "comment": "1.17 §3.4 家庭成員（PR7）；footer（F14 照實寫）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removing a member does not revoke read access: anyone who knows the family code can still read the family data."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メンバーを外しても読み取りは止められません：家族コードを知っている人は、引き続き家族のデータを読み取れます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除成員不會收回讀取權：知道家庭代碼的人仍然讀得到家庭資料。"
+          }
+        }
+      }
+    },
+    "這個家庭的雲端資料建立者和這台記得的不同，雙向同步已暫停。": {
+      "comment": "1.17 §1.2 成員狀態卡（PR7）；§2.2 原文",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cloud record’s creator doesn’t match what this device remembers, so two-way sync is paused."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラウド上のファミリー作成者がこの端末の記録と一致しないため、双方向同期を一時停止しました。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個家庭的雲端資料建立者和這台記得的不同，雙向同步已暫停。"
+          }
+        }
+      }
+    },
+    "建立家庭的那支手機更新到最新版後，才能開始雙向同步；開始前會先請你檢視這段期間的修改。": {
+      "comment": "1.17 §1.2 成員狀態卡（PR7）；§8 混版本",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two-way sync can start once the phone that created the family updates to the latest version. Before starting, you’ll be asked to review changes made in the meantime."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーを作成した端末が最新バージョンに更新されると、双方向同期を始められます。開始前に、この間の変更の確認をお願いします。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立家庭的那支手機更新到最新版後，才能開始雙向同步；開始前會先請你檢視這段期間的修改。"
+          }
+        }
+      }
+    },
+    "這台有修改需要家長檢視後才能開始雙向同步。": {
+      "comment": "1.17 §1.2 成員狀態卡（PR7）；§6",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some changes need a parent’s review before two-way sync can start on this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期を始める前に、保護者による変更内容の確認が必要です。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台有修改需要家長檢視後才能開始雙向同步。"
+          }
+        }
+      }
+    },
+    "開始檢視": {
+      "comment": "1.17 §1.2 成員狀態卡（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review Now"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内容を確認する"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始檢視"
+          }
+        }
+      }
+    },
+    "開始雙向同步（有修改要先檢視）": {
+      "comment": "1.17 §1.2 成員狀態卡（PR7）；設定頁常駐入口（§6.2）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Two-Way Sync (review needed)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期を始める（要確認の変更あり）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始雙向同步（有修改要先檢視）"
+          }
+        }
+      }
+    },
+    "已把這台的修改送到雲端，等建立家庭的手機上的家長允許後才會開始合併。": {
+      "comment": "1.17 §1.2 成員狀態卡（PR7）；§3.4 pending",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device’s changes are in the cloud, waiting for a parent on the family creator’s phone to allow them before merging starts."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末の変更はクラウドに送信済みです。ファミリーを作成した端末の保護者が許可すると、反映が始まります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已把這台的修改送到雲端，等建立家庭的手機上的家長允許後才會開始合併。"
+          }
+        }
+      }
+    },
+    "已送出，等建立家庭的手機合併（%@）。合併通常在幾分鐘到幾小時內完成。": {
+      "comment": "1.17 §1.2 成員狀態卡（PR7）；§3.3 延遲照實寫；%@=時間",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent — waiting for the family creator’s phone to merge (%@). Merging usually takes minutes to hours."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信済み。ファミリーを作成した端末の反映を待っています（%@）。反映には通常、数分から数時間かかります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已送出，等建立家庭的手機合併（%@）。合併通常在幾分鐘到幾小時內完成。"
+          }
+        }
+      }
+    },
+    "這台的修改都已送出，和家庭資料一致（%@）。": {
+      "comment": "1.17 §1.2 成員狀態卡（PR7）；%@=時間",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All changes from this device are sent, and it matches the family data (%@)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末の変更はすべて送信済みで、家族のデータと一致しています（%@）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台的修改都已送出，和家庭資料一致（%@）。"
+          }
+        }
+      }
+    },
+    "你已被移出這個家庭": {
+      "comment": "1.17 §3.5 已被移出頁（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You’ve Been Removed from This Family"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このファミリーから外されました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你已被移出這個家庭"
+          }
+        }
+      }
+    },
+    "建立家庭的家長不再接收這台的修改。這台上的資料還在，你可以保留離線副本，或清除這台裝置上的資料。": {
+      "comment": "1.17 §3.5 已被移出頁（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The parent who created the family no longer accepts changes from this device. Your data is still here — keep an offline copy, or clear this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーを作成した保護者は、この端末からの変更を受け付けなくなりました。データはこの端末に残っています。オフラインの控えとして保持するか、この端末のデータを消去できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立家庭的家長不再接收這台的修改。這台上的資料還在，你可以保留離線副本，或清除這台裝置上的資料。"
+          }
+        }
+      }
+    },
+    "保留離線副本，繼續使用": {
+      "comment": "1.17 §3.5 已被移出頁（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Offline Copy & Continue"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフラインの控えを保持して続ける"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留離線副本，繼續使用"
+          }
+        }
+      }
+    },
+    "資料留在這台，之後不再和這個家庭同步。": {
+      "comment": "1.17 §3.5 已被移出頁（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your data stays on this device; it will no longer sync with this family."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "データはこの端末に残り、以後このファミリーとは同期しません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "資料留在這台，之後不再和這個家庭同步。"
+          }
+        }
+      }
+    },
+    "已被移出（保留離線副本）": {
+      "comment": "1.17 §3.5 已被移出頁（PR7）；設定頁重新進入列",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed from Family (offline copy kept)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーから外されました（オフラインの控えを保持）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已被移出（保留離線副本）"
+          }
+        }
+      }
+    },
+    "還有星星變動沒有傳回": {
+      "comment": "1.17 §3.5 已被移出頁（PR7）＋§3.5 清除警告標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Star Changes Not Yet Sent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未送信のほしの変動があります"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還有星星變動沒有傳回"
+          }
+        }
+      }
+    },
+    "這台還有 %lld 筆星星變動沒能傳回家庭。你已被移出，這些變動送不出去了；清除後會一併刪除。": {
+      "comment": "1.17 §3.5 已被移出頁（PR7）；被移出時事件已送不出去（照實寫）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device still has %lld star changes that never reached the family. You’ve been removed, so they can no longer be sent; clearing will delete them too."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には、家族に送られなかったほしの変動が %lld 件あります。ファミリーから外されたため、これらはもう送信できません。消去すると一緒に削除されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台還有 %lld 筆星星變動沒能傳回家庭。你已被移出，這些變動送不出去了；清除後會一併刪除。"
+          }
+        }
+      }
+    },
+    "仍要清除": {
+      "comment": "1.17 §3.5 已被移出頁（PR7）＋設定頁離開警告",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Anyway"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "それでも消去する"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍要清除"
+          }
+        }
+      }
+    },
+    "完整資料存在另一台家長裝置，請在那台裝置復原。": {
+      "comment": "1.17 §5.3 最近刪除打磨（PR7）；B5-1 舊資料沒有顯示名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The full data is on another parent device. Please restore there."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全なデータは別の保護者の端末にあります。その端末で復元してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完整資料存在另一台家長裝置，請在那台裝置復原。"
+          }
+        }
+      }
+    },
+    "這台已刪除；到期後將從全家刪除。": {
+      "comment": "1.17 §5.3 最近刪除打磨（PR7）；B5-3 held 而這台已自刪",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already deleted on this device; it will be deleted for the whole family when the delay ends."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末では削除済みです。期限が来ると家族全員から削除されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台已刪除；到期後將從全家刪除。"
+          }
+        }
+      }
+    },
+    "「%@」還是舊版的點點任務。小孩的刪除發布之後，那台會立刻永久刪除，包括日記。": {
+      "comment": "1.17 §5.3 最近刪除打磨（PR7）；B5-2；%@=裝置名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is still on an older version. Once a child’s deletion is published, that device deletes them permanently right away — including the diary."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」は旧バージョンのままです。子どもの削除が配信されると、その端末では日記を含めて直ちに完全に削除されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」還是舊版的點點任務。小孩的刪除發布之後，那台會立刻永久刪除，包括日記。"
+          }
+        }
+      }
+    },
+    "家裡有裝置還是舊版的點點任務。小孩的刪除發布之後，那台會立刻永久刪除，包括日記。": {
+      "comment": "1.17 §5.3 最近刪除打磨（PR7）；B5-2 一般形（1.16 只記識別碼）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A device in your family is still on an older version. Once a child’s deletion is published, that device deletes them permanently right away — including the diary."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ご家族の端末に旧バージョンのものがあります。子どもの削除が配信されると、その端末では日記を含めて直ちに完全に削除されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家裡有裝置還是舊版的點點任務。小孩的刪除發布之後，那台會立刻永久刪除，包括日記。"
+          }
+        }
+      }
+    },
+    "有舊版裝置，發布後會立刻永久刪除。": {
+      "comment": "1.17 §5.3 最近刪除打磨（PR7）；B5-2 短版（held 列與橫幅）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An older-version device will delete this permanently as soon as it’s published."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旧バージョンの端末では、配信と同時に完全に削除されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有舊版裝置，發布後會立刻永久刪除。"
+          }
+        }
+      }
+    },
+    "「%@」將在 %lld 分鐘後從全家刪除": {
+      "comment": "1.17 §5.3 最近刪除打磨（PR7）；§1.6 分鐘級倒數；%1$@=小孩名、%2$lld=分鐘",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "substitutions": {
+            "minutes": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg minute"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg minutes"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” will be deleted for the whole family in %#@minutes@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」は %2$lld 分後に家族全員から削除されます"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」將在 %lld 分鐘後從全家刪除"
+          }
+        }
+      }
+    },
+    "由 %@ 發起": {
+      "comment": "1.17 §5.3 最近刪除打磨（PR7）；§5.2 PendingChildDeletionCard；%@=成員暱稱",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Started by %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ が実行しました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由 %@ 發起"
+          }
+        }
+      }
+    },
+    "家裡如果有還沒更新到 1.16 以上的裝置，那台裝置會立刻永久刪除這個小孩的紀錄，包括日記，無法復原。": {
+      "comment": "1.17 §5.5 緩解 2（PR7）：成員路線刪小孩追加警語",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If any device in your family hasn’t updated to 1.16 or later, it will immediately and permanently delete this child’s records — including the diary. This cannot be undone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ご家族に 1.16 以上へ更新していない端末がある場合、その端末ではこの子の記録が日記を含めて直ちに完全に削除され、元に戻せません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家裡如果有還沒更新到 1.16 以上的裝置，那台裝置會立刻永久刪除這個小孩的紀錄，包括日記，無法復原。"
+          }
+        }
+      }
+    },
+    "familyMembers.removed.header": {
+      "comment": "1.17 §3.4 家庭成員（PR7）：removed 區標題（「已移除」被旅行共享用走，ja 譯不同）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外したメンバー"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移除"
+          }
+        }
+      }
+    },
+    "雲端的同步紀錄被舊版裝置重建過。成員需要重新允許（已全部改回等待允許）；無法確認的星星變動會等你確認，預設不套用。": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cloud sync record was rebuilt by an older-version device. Members need to be allowed again (all set back to awaiting approval); unverifiable star changes will wait for your confirmation and are skipped by default."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラウドの同期記録が旧バージョンの端末によって作り直されました。メンバーは再度の許可が必要です（全員が承認待ちに戻りました）。確認できないほしの変動はご確認をお待ちし、既定では反映されません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端的同步紀錄被舊版裝置重建過。成員需要重新允許（已全部改回等待允許）；無法確認的星星變動會等你確認，預設不套用。"
+          }
+        }
+      }
+    },
+    "知道了": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Got It"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "わかりました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "知道了"
+          }
+        }
+      }
+    },
+    "建立家庭的 Apple ID 上有舊版裝置（裝置名稱：%@）改了「%@」的星星：1.17 記錄的是 %lld 顆，現在是 %lld 顆。": {
+      "comment": "1.17 §4.7 舊版覆寫卡（PR7 §2.1）；%1$@=裝置名、%2$@=小孩名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An older-version device on the family creator’s Apple ID (device: %1$@) changed “%2$@”’s stars: 1.17 recorded %3$lld, but it’s now %4$lld."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリー作成者のApple ID上の旧バージョンの端末（端末名：%1$@）が「%2$@」さんのほしを変更しました：1.17 の記録では %3$lld こ、現在は %4$lld こです。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立家庭的 Apple ID 上有舊版裝置（裝置名稱：%1$@）改了「%2$@」的星星：1.17 記錄的是 %3$lld 顆，現在是 %4$lld 顆。"
+          }
+        }
+      }
+    },
+    "最近套用的變動可能被蓋掉。": {
+      "comment": "1.17 §4.7 舊版覆寫卡（PR7 §2.1）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently applied changes may have been overwritten."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近反映した変動が上書きされた可能性があります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近套用的變動可能被蓋掉。"
+          }
+        }
+      }
+    },
+    "最後寫入：%@": {
+      "comment": "1.17 §4.7 舊版覆寫卡（PR7 §2.1）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last write: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最終書き込み：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最後寫入：%@"
+          }
+        }
+      }
+    },
+    "保留 %lld": {
+      "comment": "1.17 §4.7 舊版覆寫卡（PR7 §2.1）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld こを採用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留 %lld"
+          }
+        }
+      }
+    },
+    "改成 %lld": {
+      "comment": "1.17 §4.7 舊版覆寫卡（PR7 §2.1）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change to %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld こに戻す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改成 %lld"
+          }
+        }
+      }
+    },
+    "手動輸入…": {
+      "comment": "1.17 §4.7 舊版覆寫卡（PR7 §2.1）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter Manually…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動で入力…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動輸入…"
+          }
+        }
+      }
+    },
+    "星星數": {
+      "comment": "1.17 §4.7 舊版覆寫卡（PR7 §2.1）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Star count"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしの数"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星星數"
+          }
+        }
+      }
+    },
+    "輸入「%@」的星星應該是幾顆。差額會作為一筆調整傳給全家。": {
+      "comment": "1.17 §4.7 舊版覆寫卡（PR7 §2.1）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter how many stars “%@” should have. The difference is sent to the family as an adjustment."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」さんのほしが何こであるべきかを入力してください。差分は調整として家族に送られます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入「%@」的星星應該是幾顆。差額會作為一筆調整傳給全家。"
+          }
+        }
+      }
+    },
+    "調整「%@」的星星需要家長同意，請輸入家長 PIN。": {
+      "comment": "1.17 §4.7 舊版覆寫卡（PR7 §2.1）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adjusting “%@”’s stars requires parent approval. Please enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」さんのほしを調整するには保護者の確認が必要です。保護者のPINを入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "調整「%@」的星星需要家長同意，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "這台「%@」的星星和家庭資料差 %@ 顆，可能是同一個 Apple ID 上還沒更新的裝置加扣的。": {
+      "comment": "1.17 §4.8 無法解釋差異卡（PR7 §2.2）；%2$@=帶正負號差額",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On this device, “%1$@”’s stars differ from the family data by %2$@, possibly changed by a not-yet-updated device on the same Apple ID."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末の「%1$@」さんのほしは家族のデータと %2$@ こ違います。同じApple ID上のまだ更新していない端末が増減した可能性があります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台「%1$@」的星星和家庭資料差 %2$@ 顆，可能是同一個 Apple ID 上還沒更新的裝置加扣的。"
+          }
+        }
+      }
+    },
+    "累積星星差 %@ 顆。": {
+      "comment": "1.17 §4.8 無法解釋差異卡（PR7 §2.2）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total stars differ by %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累計のほしは %@ こ違います。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累積星星差 %@ 顆。"
+          }
+        }
+      }
+    },
+    "加進家庭": {
+      "comment": "1.17 §4.8 無法解釋差異卡（PR7 §2.2）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to Family"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族のデータに加える"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加進家庭"
+          }
+        }
+      }
+    },
+    "以家庭資料為準": {
+      "comment": "1.17 §4.8 無法解釋差異卡（PR7 §2.2）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Family Data"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族のデータに合わせる"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以家庭資料為準"
+          }
+        }
+      }
+    },
+    "有 %lld 筆星星變動來自重新開啟同步之前的世代。這些變動可能已經套用過，再套用可能會重複。": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld star changes come from before sync was re-enabled. They may have been applied already; applying again could double-count."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期を再開する前の期間からのほしの変動が %lld 件あります。すでに反映済みの可能性があり、再度反映すると二重になるおそれがあります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 %lld 筆星星變動來自重新開啟同步之前的世代。這些變動可能已經套用過，再套用可能會重複。"
+          }
+        }
+      }
+    },
+    "套用": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "反映する"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套用"
+          }
+        }
+      }
+    },
+    "略過": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキップ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "略過"
+          }
+        }
+      }
+    },
+    "全部套用": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply All"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべて反映する"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部套用"
+          }
+        }
+      }
+    },
+    "全部略過": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip All"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてスキップ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部略過"
+          }
+        }
+      }
+    },
+    "決定這些星星變動需要家長同意，請輸入家長 PIN。": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deciding on these star changes requires parent approval. Please enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これらのほしの変動を決定するには保護者の確認が必要です。保護者のPINを入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "決定這些星星變動需要家長同意，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "展開明細": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "詳細を表示"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開明細"
+          }
+        }
+      }
+    },
+    "收合明細": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "詳細を隠す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收合明細"
+          }
+        }
+      }
+    },
+    "「%@」・%lld 筆": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）；%1$@=小孩名",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” · %2$lld change(s)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」・%2$lld 件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」・%2$lld 筆"
+          }
+        }
+      }
+    },
+    "全勤獎勵 %lld 顆": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daily bonus: %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "皆勤ボーナス %lld こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全勤獎勵 %lld 顆"
+          }
+        }
+      }
+    },
+    "%@ 顆": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）；%@=帶正負號差額",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ star(s)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 顆"
+          }
+        }
+      }
+    },
+    "這支手機": {
+      "comment": "1.17 §4.6 舊世代事件卡／重建資訊卡（PR7 §2.3）；事件的 by＝建立者",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This phone"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このiPhone"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這支手機"
+          }
+        }
+      }
+    },
+    "「%@」的星星不足以扣完全部變動，已從 0 顆起算。": {
+      "comment": "1.17 §4.3 夾到 0 橫幅（PR7 §2.4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” didn’t have enough stars for all changes, so the count starts from 0."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」さんのほしが足りなかったため、0 こから数え直しました。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」的星星不足以扣完全部變動，已從 0 顆起算。"
+          }
+        }
+      }
+    },
+    "開始雙向同步之前": {
+      "comment": "1.17 §6 啟用畫面標題（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before Two-Way Sync Starts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期を始める前に"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始雙向同步之前"
+          }
+        }
+      }
+    },
+    "重新開始雙向同步之前": {
+      "comment": "1.17 §6 啟用畫面標題・世代重啟（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before Two-Way Sync Restarts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期を再開する前に"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新開始雙向同步之前"
+          }
+        }
+      }
+    },
+    "這台裝置在之前只能單向同步的期間，有 %lld 項修改沒有傳給建立家庭的那支手機。1.17 不會補送這些修改：開始雙向同步後，這台會改成和家庭的共同資料一致，下面這些修改會從這台移除。": {
+      "comment": "1.17 §6.2 首次檢視開場（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While this device could only sync one way, %lld changes were never sent to the phone that created the family. Version 1.17 will not send them retroactively: once two-way sync starts, this device will match the family’s shared data, and the changes below will be removed from this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末が一方向の同期しかできなかった間に、%lld 件の変更がファミリーを作成した端末に送られていません。1.17 ではこれらを後から送ることはありません。双方向同期を始めると、この端末は家族の共有データに合わせられ、以下の変更はこの端末から取り除かれます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置在之前只能單向同步的期間，有 %lld 項修改沒有傳給建立家庭的那支手機。1.17 不會補送這些修改：開始雙向同步後，這台會改成和家庭的共同資料一致，下面這些修改會從這台移除。"
+          }
+        }
+      }
+    },
+    "這台裝置上還有 %lld 項修改沒有傳給建立家庭的那支手機（同一個 Apple ID 的其他裝置已經檢視過另一批）。1.17 不會補送這些修改：開始之後，這台會改成和家庭的共同資料一致，下面這些修改會從這台移除。": {
+      "comment": "1.17 §6.2 第二台裝置檢視開場（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device still has %lld changes that were never sent to the phone that created the family (another device on the same Apple ID already reviewed a different set). Version 1.17 will not send them retroactively: once you start, this device will match the family’s shared data, and the changes below will be removed from this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には、ファミリーを作成した端末に送られていない変更が %lld 件あります（同じApple IDの別の端末では、別の変更をすでに確認済みです）。1.17 ではこれらを後から送ることはありません。開始すると、この端末は家族の共有データに合わせられ、以下の変更はこの端末から取り除かれます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置上還有 %lld 項修改沒有傳給建立家庭的那支手機（同一個 Apple ID 的其他裝置已經檢視過另一批）。1.17 不會補送這些修改：開始之後，這台會改成和家庭的共同資料一致，下面這些修改會從這台移除。"
+          }
+        }
+      }
+    },
+    "雙向同步重新打開了。停用期間這台有 %lld 項修改沒有傳給建立家庭的那支手機。1.17 不會補送這些修改：繼續之後，這台會改成和家庭的共同資料一致，下面這些修改會從這台移除。": {
+      "comment": "1.17 §6.5 世代重啟檢視開場（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two-way sync is back on. While it was off, this device made %lld changes that were never sent to the phone that created the family. Version 1.17 will not send them retroactively: once you continue, this device will match the family’s shared data, and the changes below will be removed from this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期が再びオンになりました。オフの間に、この端末で %lld 件の変更がファミリーを作成した端末に送られていません。1.17 ではこれらを後から送ることはありません。続行すると、この端末は家族の共有データに合わせられ、以下の変更はこの端末から取り除かれます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雙向同步重新打開了。停用期間這台有 %lld 項修改沒有傳給建立家庭的那支手機。1.17 不會補送這些修改：繼續之後，這台會改成和家庭的共同資料一致，下面這些修改會從這台移除。"
+          }
+        }
+      }
+    },
+    "這台有 %lld 筆星星變動還沒傳回去，這些也不會補送。": {
+      "comment": "1.17 §6.5 世代重啟：pending 星星事件不補送（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device also has %lld star changes that were never sent back — these will not be sent either."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には、まだ送られていないほしの変動が %lld 件あります。これらも送られません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台有 %lld 筆星星變動還沒傳回去，這些也不會補送。"
+          }
+        }
+      }
+    },
+    "只有這台有": {
+      "comment": "1.17 §6.2 檢視清單分區標題（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only on This Device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末だけにあるもの"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有這台有"
+          }
+        }
+      }
+    },
+    "這台改過": {
+      "comment": "1.17 §6.2 檢視清單分區標題（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edited on This Device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で編集したもの"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台改過"
+          }
+        }
+      }
+    },
+    "這台刪掉的": {
+      "comment": "1.17 §6.2 檢視清單分區標題（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted on This Device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で削除したもの"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台刪掉的"
+          }
+        }
+      }
+    },
+    "星星（%lld）": {
+      "comment": "1.17 §6.2 星星差異分區標題（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stars (%lld)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほし（%lld）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星星（%lld）"
+          }
+        }
+      }
+    },
+    "%@：這台 %lld 顆，家庭資料 %lld 顆": {
+      "comment": "1.17 §6.2 星星差異列：%1$@=小孩名（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@: %2$lld on this device, %3$lld in the family data"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@：この端末では %2$lld こ、家族のデータでは %3$lld こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@：這台 %2$lld 顆，家庭資料 %3$lld 顆"
+          }
+        }
+      }
+    },
+    "累積星星：這台 %lld 顆，家庭資料 %lld 顆": {
+      "comment": "1.17 §6.2 星星差異副行（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total stars: %1$lld on this device, %2$lld in the family data"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累計のほし：この端末では %1$lld こ、家族のデータでは %2$lld こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累積星星：這台 %1$lld 顆，家庭資料 %2$lld 顆"
+          }
+        }
+      }
+    },
+    "只在這台的小孩": {
+      "comment": "1.17 §6.3 分區標題（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Children Only on This Device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末だけにいる子ども"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只在這台的小孩"
+          }
+        }
+      }
+    },
+    "「%@」只在這台。1.17 不會把他送到其他裝置；他會留在這台，但不會同步。你也可以先匯出他的日記，再刪除。": {
+      "comment": "1.17 §6.3 只在這台的小孩說明（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” exists only on this device. Version 1.17 will not send them to other devices; they will stay here without syncing. You can also export their diary first, then delete."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」さんはこの端末だけにいます。1.17 では他の端末に送られず、この端末に残りますが同期はされません。先に日記を書き出してから削除することもできます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」只在這台。1.17 不會把他送到其他裝置；他會留在這台，但不會同步。你也可以先匯出他的日記，再刪除。"
+          }
+        }
+      }
+    },
+    "移除前會自動存一份備份檔，可以在「設定 → 匯出家庭資料」找到。": {
+      "comment": "1.17 §6.2 備份說明（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A backup file is saved automatically before anything is removed. You can find it under Settings → Export Family Data."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取り除く前に、バックアップファイルが自動で保存されます。「設定 → 家族データをエクスポート」から確認できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除前會自動存一份備份檔，可以在「設定 → 匯出家庭資料」找到。"
+          }
+        }
+      }
+    },
+    "開始之後，你在這台做的新修改都會正常傳回。": {
+      "comment": "1.17 §6.2 要點 4：新修改照常傳回（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After you start, new changes you make on this device will be sent back as usual."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始したあとは、この端末での新しい変更は通常どおり送られます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始之後，你在這台做的新修改都會正常傳回。"
+          }
+        }
+      }
+    },
+    "先匯出備份": {
+      "comment": "1.17 §6.2 按鈕（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Backup First"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先にバックアップを書き出す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先匯出備份"
+          }
+        }
+      }
+    },
+    "我知道了，開始雙向同步": {
+      "comment": "1.17 §6.2 主按鈕（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I Understand — Start Two-Way Sync"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内容を確認しました。双方向同期を始める"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我知道了，開始雙向同步"
+          }
+        }
+      }
+    },
+    "暫時不要，維持單向": {
+      "comment": "1.17 §6.2 退出按鈕（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Now — Stay One-Way"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今はやめて、一方向のままにする"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時不要，維持單向"
+          }
+        }
+      }
+    },
+    "選「暫時不要」時，這台會維持現在的單向行為（看得到其他家人的修改，自己的修改不會傳出去）。之後可以在設定頁重新進來。": {
+      "comment": "1.17 §6.2「暫時不要」說明（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you choose “Not Now”, this device keeps its current one-way behavior (you see the family’s changes, but yours are not sent out). You can come back here from Settings anytime."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「今はやめる」を選ぶと、この端末は現在の一方向のまま動きます（家族の変更は見えますが、この端末の変更は送られません）。あとで設定からいつでも再開できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選「暫時不要」時，這台會維持現在的單向行為（看得到其他家人的修改，自己的修改不會傳出去）。之後可以在設定頁重新進來。"
+          }
+        }
+      }
+    },
+    "正在比對這台和家庭的資料…": {
+      "comment": "1.17 §6 掃描中（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comparing this device with the family data…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末と家族のデータを比較しています…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在比對這台和家庭的資料…"
+          }
+        }
+      }
+    },
+    "正在存備份、把這台對齊家庭資料…": {
+      "comment": "1.17 §6 對齊中（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving a backup and aligning this device with the family data…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックアップを保存し、この端末を家族のデータに合わせています…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在存備份、把這台對齊家庭資料…"
+          }
+        }
+      }
+    },
+    "這台已經開始雙向同步了。": {
+      "comment": "1.17 §6 完成卡標題（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two-way sync is now on for this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で双方向同期が始まりました。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台已經開始雙向同步了。"
+          }
+        }
+      }
+    },
+    "之後你在這台做的修改都會傳回家庭；其他家人的修改也會在建立家庭的那支手機合併後傳過來。": {
+      "comment": "1.17 §6 完成卡說明（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From now on, changes you make here are sent back to the family, and other members’ changes arrive after the phone that created the family merges them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これからは、この端末での変更は家族に送られます。ほかの家族の変更も、ファミリーを作成した端末がまとめたあとに届きます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "之後你在這台做的修改都會傳回家庭；其他家人的修改也會在建立家庭的那支手機合併後傳過來。"
+          }
+        }
+      }
+    },
+    "備份檔：%@": {
+      "comment": "1.17 §6 完成卡備份檔名（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backup file: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックアップファイル：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "備份檔：%@"
+          }
+        }
+      }
+    },
+    "這台維持單向同步。": {
+      "comment": "1.17 §6「暫時不要」結果卡標題（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device stays on one-way sync."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末は一方向の同期のままです。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台維持單向同步。"
+          }
+        }
+      }
+    },
+    "看得到其他家人的修改，自己的修改不會傳出去。之後可以在設定頁重新檢視。": {
+      "comment": "1.17 §6「暫時不要」結果卡說明（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can see the family’s changes, but changes on this device are not sent out. You can review again from Settings later."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族の変更は見えますが、この端末の変更は送られません。あとで設定から再確認できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "看得到其他家人的修改，自己的修改不會傳出去。之後可以在設定頁重新檢視。"
+          }
+        }
+      }
+    },
+    "這台裝置有一些修改沒有傳給建立家庭的那支手機。請家長輸入 PIN，看看有哪些。": {
+      "comment": "1.17 §6 檢視入口鎖卡（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device has changes that were never sent to the phone that created the family. Ask a parent to enter the PIN to review them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には、ファミリーを作成した端末に送られていない変更があります。内容を確認するには、保護者のPINを入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置有一些修改沒有傳給建立家庭的那支手機。請家長輸入 PIN，看看有哪些。"
+          }
+        }
+      }
+    },
+    "開始雙向同步會改動這台的資料，請輸入家長 PIN。": {
+      "comment": "1.17 §6 開始前的 PIN 副標（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting two-way sync will change data on this device. Please enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期を始めると、この端末のデータが変更されます。保護者のPINを入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始雙向同步會改動這台的資料，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "再試一次": {
+      "comment": "1.17 §6 錯誤卡重試按鈕（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try Again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度試す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再試一次"
+          }
+        }
+      }
+    },
+    "現在還不能開始雙向同步，請稍後再試。": {
+      "comment": "1.17 §6 啟用失敗・一般（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two-way sync can’t start right now. Please try again later."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今は双方向同期を始められません。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在還不能開始雙向同步，請稍後再試。"
+          }
+        }
+      }
+    },
+    "備份沒有存成功，這台的資料一個位元都沒有變動。請確認儲存空間後再試一次。": {
+      "comment": "1.17 §6 啟用失敗・備份（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The backup could not be saved, and nothing on this device was changed. Please check your storage and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックアップを保存できませんでした。この端末のデータは一切変更されていません。空き容量を確認して、もう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "備份沒有存成功，這台的資料一個位元都沒有變動。請確認儲存空間後再試一次。"
+          }
+        }
+      }
+    },
+    "對齊家庭資料時失敗了，請再試一次。備份檔已經存好。": {
+      "comment": "1.17 §6 啟用失敗・對齊（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aligning with the family data failed. Please try again — your backup file is already saved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族のデータに合わせる処理に失敗しました。もう一度お試しください。バックアップファイルは保存済みです。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對齊家庭資料時失敗了，請再試一次。備份檔已經存好。"
+          }
+        }
+      }
+    },
+    "這台已經和家庭資料一致了，但還沒把狀態傳回雲端。下次開啟 App 會自動補上。": {
+      "comment": "1.17 §6 啟用完成但狀態未上雲（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device now matches the family data, but its status hasn’t reached the cloud yet. It will be sent automatically next time you open the app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末は家族のデータと一致しましたが、状態はまだクラウドに送られていません。次回アプリを開いたときに自動で送られます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台已經和家庭資料一致了，但還沒把狀態傳回雲端。下次開啟 App 會自動補上。"
+          }
+        }
+      }
+    },
+    "這台還有 %lld 筆星星變動沒有傳回家庭，清除之後就送不出去了。要先連上網路再試一次嗎？": {
+      "comment": "1.17 §3.5 離開／清除前 outbox 未送出警告（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device still has %lld star changes that were never sent to the family. After clearing, they can’t be sent. Connect to the internet and try again first?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には、家族にまだ送られていないほしの変動が %lld 件あります。消去すると送れなくなります。先にインターネットに接続して、もう一度お試しになりますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台還有 %lld 筆星星變動沒有傳回家庭，清除之後就送不出去了。要先連上網路再試一次嗎？"
+          }
+        }
+      }
+    },
+    "任務 %@": {
+      "comment": "1.17 §6.2 檢視清單・任務例項標題（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスク %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任務 %@"
+          }
+        }
+      }
+    },
+    "成長紀錄 %@": {
+      "comment": "1.17 §6.2 檢視清單・成長紀錄標題（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Growth record %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成長記録 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成長紀錄 %@"
+          }
+        }
+      }
+    },
+    "名字 %@ → %@": {
+      "comment": "1.17 §6.2 明細：小孩改名（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name %1$@ → %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名前 %1$@ → %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名字 %1$@ → %2$@"
+          }
+        }
+      }
+    },
+    "名稱 %@ → %@": {
+      "comment": "1.17 §6.2 明細：項目改名（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Title %1$@ → %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名称 %1$@ → %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名稱 %1$@ → %2$@"
+          }
+        }
+      }
+    },
+    "點數 %lld → %lld": {
+      "comment": "1.17 §6.2 明細：點數變動（PR5，PR7 補三語；三個呼叫點同 key）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Points %1$lld → %2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ポイント %1$lld → %2$lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點數 %1$lld → %2$lld"
+          }
+        }
+      }
+    },
+    "需要星數 %lld → %lld": {
+      "comment": "1.17 §6.2 明細：獎勵需要星數（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stars required %1$lld → %2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "必要なほし %1$lld → %2$lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要星數 %1$lld → %2$lld"
+          }
+        }
+      }
+    },
+    "狀態 %@ → %@": {
+      "comment": "1.17 §6.2 明細：任務狀態變動（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status %1$@ → %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "状態 %1$@ → %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "狀態 %1$@ → %2$@"
+          }
+        }
+      }
+    },
+    "已送出": {
+      "comment": "1.17 §6.2 明細：任務狀態值（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Submitted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提出済み"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已送出"
+          }
+        }
+      }
+    },
+    "已通過": {
+      "comment": "1.17 §6.2 明細：任務狀態值（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認済み"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已通過"
+          }
+        }
+      }
+    },
+    "已退回": {
+      "comment": "1.17 §6.2 明細：任務狀態值（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "差し戻し"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已退回"
+          }
+        }
+      }
+    },
+    "已過期": {
+      "comment": "1.17 §6.2 明細：任務狀態值（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expired"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "期限切れ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已過期"
+          }
+        }
+      }
+    },
+    "待完成": {
+      "comment": "1.17 §6.2 明細：任務狀態值（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To do"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未完了"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待完成"
+          }
+        }
+      }
+    },
+    "改成停用": {
+      "comment": "1.17 §6.2 明細：範本啟停（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set to inactive"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無効に変更"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改成停用"
+          }
+        }
+      }
+    },
+    "改成進行中": {
+      "comment": "1.17 §6.2 明細：範本啟停（PR5，PR7 補三語）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set to active"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有効に変更"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改成進行中"
+          }
+        }
+      }
+    },
+    "關於家庭同步資料": {
+      "comment": "1.17 §12 隱私說明頁標題與入口（PR7）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About Family Sync Data"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族の同期データについて"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關於家庭同步資料"
+          }
+        }
+      }
+    },
+    "等待決定與剛刪除的小孩，星星數字會暫留在雲端記錄上（最多 30 天），復原時才不會從 0 顆開始。": {
+      "comment": "1.17 F23「最近刪除」footer 隱私句（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For children awaiting a decision or just deleted, their star counts stay on the cloud record (up to 30 days) so a restore doesn’t start from 0."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "決定待ち、または削除直後の子どものほしの数は、復元時に 0 から始まらないよう、クラウドの記録に最長 30 日間残ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待決定與剛刪除的小孩，星星數字會暫留在雲端記錄上（最多 30 天），復原時才不會從 0 顆開始。"
+          }
+        }
+      }
+    },
+    "匯入的星星差異會作為一筆調整傳給全家。匯入後會立刻同步一次。": {
+      "comment": "1.17 §12 交接項 (2)：匯入確認頁補句（已啟用時；PR7 §3.2）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Star differences from the import are sent to the family as an adjustment. A sync runs right after importing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "インポートによるほしの差分は、調整として家族に送られます。インポート後すぐに一度同期します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯入的星星差異會作為一筆調整傳給全家。匯入後會立刻同步一次。"
+          }
+        }
+      }
+    },
+    "同步實驗室": {
+      "comment": "1.17 §7.3 隱藏除錯選單標題（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync Lab"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期ラボ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步實驗室"
+          }
+        }
+      }
+    },
+    "開發者選項需要家長同意，請輸入家長 PIN。": {
+      "comment": "1.17 §7.3 隱藏選單 PIN 副標（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Developer options require parent approval. Please enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開発者向けオプションには保護者の確認が必要です。保護者のPINを入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開發者選項需要家長同意，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "本機開關覆寫": {
+      "comment": "1.17 §7.3 覆寫三態區標題（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Switch Override"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末のスイッチ上書き"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機開關覆寫"
+          }
+        }
+      }
+    },
+    "跟隨遠端開關": {
+      "comment": "1.17 §7.3 覆寫三態：nil（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Remote Switch"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リモートスイッチに従う"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟隨遠端開關"
+          }
+        }
+      }
+    },
+    "強制開啟": {
+      "comment": "1.17 §7.3 覆寫三態：true（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Force On"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "強制オン"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "強制開啟"
+          }
+        }
+      }
+    },
+    "強制關閉": {
+      "comment": "1.17 §7.3 覆寫三態：false（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Force Off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "強制オフ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "強制關閉"
+          }
+        }
+      }
+    },
+    "只影響這台裝置的判定，用於 TestFlight 試跑；不影響其他使用者。": {
+      "comment": "1.17 §7.3 覆寫說明（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Affects only this device’s decision, for TestFlight trials. Other users are not affected."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末の判定にのみ影響します（TestFlightでの試験用）。他のユーザーには影響しません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只影響這台裝置的判定，用於 TestFlight 試跑；不影響其他使用者。"
+          }
+        }
+      }
+    },
+    "遠端開關狀態": {
+      "comment": "1.17 §7.3 診斷區標題（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote Switch Status"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リモートスイッチの状態"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "遠端開關狀態"
+          }
+        }
+      }
+    },
+    "讀取時間：%@": {
+      "comment": "1.17 §7.3 AppConfig 快取讀取時間（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fetched: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取得時刻：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "讀取時間：%@"
+          }
+        }
+      }
+    },
+    "這一輪的同步路線：%@": {
+      "comment": "1.17 §7.3 route 診斷（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current sync route: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在の同期ルート：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這一輪的同步路線：%@"
+          }
+        }
+      }
+    },
+    "立刻重讀開關": {
+      "comment": "1.17 §7.3 強制重讀 AppConfig 按鈕（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Re-read Switch Now"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スイッチを今すぐ再読込"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立刻重讀開關"
+          }
+        }
+      }
+    },
+    "從未成功讀取": {
+      "comment": "1.17 §7.3 快取不存在（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never fetched successfully"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一度も取得できていません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從未成功讀取"
+          }
+        }
+      }
+    },
+    "可信": {
+      "comment": "1.17 §7.3 verdict：trusted（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trusted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "信頼済み"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可信"
+          }
+        }
+      }
+    },
+    "不可信": {
+      "comment": "1.17 §7.3 verdict：impostor（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Untrusted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "信頼できません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不可信"
+          }
+        }
+      }
+    },
+    "無法驗證": {
+      "comment": "1.17 §7.3 verdict：unverifiable（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unverifiable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "検証できません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法驗證"
+          }
+        }
+      }
+    },
+    "診斷": {
+      "comment": "1.17 §7.3 隱藏選單診斷區標題（PR7 §4）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostics"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "診断"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "診斷"
+          }
+        }
+      }
+    },
+    "家庭共同資料與成員送出的修改，存放在 Apple iCloud 的公開資料庫。": {
+      "comment": "1.17 隱私頁（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The family’s shared data and members’ submitted changes are stored in Apple iCloud’s public database."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族の共有データとメンバーが送信した変更は、Apple iCloud のパブリックデータベースに保存されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家庭共同資料與成員送出的修改，存放在 Apple iCloud 的公開資料庫。"
+          }
+        }
+      }
+    },
+    "成員送出的修改在合併前，以未加密的家庭資料格式存放；知道家庭代碼、且登入 iCloud 的人可以讀取。": {
+      "comment": "1.17 隱私頁 F14 照實寫（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before merging, members’ submitted changes are stored as unencrypted family data; anyone who knows the family code and is signed in to iCloud can read them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メンバーが送信した変更は、反映されるまで暗号化されない家族データ形式で保存されます。家族コードを知っていて iCloud にサインインしている人は読み取れます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成員送出的修改在合併前，以未加密的家庭資料格式存放；知道家庭代碼、且登入 iCloud 的人可以讀取。"
+          }
+        }
+      }
+    },
+    "合併完成後，成員記錄會縮成極小的狀態記錄。": {
+      "comment": "1.17 隱私頁（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After merging, a member’s record shrinks to a tiny status entry."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "反映が完了すると、メンバーの記録はごく小さな状態記録になります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合併完成後，成員記錄會縮成極小的狀態記錄。"
+          }
+        }
+      }
+    },
+    "離開家庭或清除裝置時，會刪除自己留在雲端的同步資料；離線時會在下次開啟 App 重試。": {
+      "comment": "1.17 隱私頁 §3.5 清理與重試（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leaving the family or clearing the device deletes your sync data in the cloud; if offline, it retries next time the app opens."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーからの退出や端末の消去時には、クラウドに残した同期データを削除します。オフラインの場合は、次回アプリを開いたときに再試行します。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "離開家庭或清除裝置時，會刪除自己留在雲端的同步資料；離線時會在下次開啟 App 重試。"
+          }
+        }
+      }
+    },
+    "30 天沒有更新的成員記錄會標成「久未同步」，由建立者決定是否移除。": {
+      "comment": "1.17 隱私頁 F14 緩解（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Member records not updated for 30 days are marked “inactive”; the creator decides whether to remove them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 日間更新のないメンバー記録は「長期間未同期」と表示され、作成者が外すかどうかを決めます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 天沒有更新的成員記錄會標成「久未同步」，由建立者決定是否移除。"
+          }
+        }
+      }
+    },
+    "被刪除、等待家長決定的小孩，他的三個星星數字（目前星星、累積星星、更新時間）會留在家庭記錄上，直到家長決定；按「刪除」後最多再保留 30 天，讓 30 天內的復原不會從 0 顆重新開始。這份暫存只有數字、沒有名字。": {
+      "comment": "1.17 隱私頁 F23（Austin 2026-09-22 接受＋09-23 範圍延長；PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For a deleted child awaiting a parent’s decision, three star numbers (current stars, total stars, updated time) stay on the family record until the decision — and up to 30 more days after “Delete”, so a restore within 30 days doesn’t start from 0. This holds numbers only, no names."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除され保護者の決定を待っている子どもについては、3つのほしの数値（現在のほし、累計のほし、更新時刻）が決定まで家族の記録に残ります。「削除」後も最長 30 日間保持され、30 日以内の復元が 0 こから始まらないようにします。この一時保存は数値のみで、名前は含まれません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被刪除、等待家長決定的小孩，他的三個星星數字（目前星星、累積星星、更新時間）會留在家庭記錄上，直到家長決定；按「刪除」後最多再保留 30 天，讓 30 天內的復原不會從 0 顆重新開始。這份暫存只有數字、沒有名字。"
+          }
+        }
+      }
+    },
+    "刪除紀錄會包含執行偵測的裝置名稱，方便你找到存有完整資料的那台裝置。": {
+      "comment": "1.17 隱私頁 vaultDeviceName（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deletion records include the detecting device’s name, so you can find the device that holds the full data."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除記録には検出した端末の名前が含まれ、完全なデータを保持している端末を見つけやすくなります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除紀錄會包含執行偵測的裝置名稱，方便你找到存有完整資料的那台裝置。"
+          }
+        }
+      }
+    },
+    "被刪項目的完整內容只存在偵測到刪除的那台裝置，不上傳雲端，30 天後自動清除；雲端只留種類、標題、時間與暱稱的摘要。": {
+      "comment": "1.17 隱私頁 §5.3 隱私取捨（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The full content of deleted items stays only on the device that detected the deletion — never uploaded — and is cleared after 30 days. The cloud keeps only a summary: kind, title, time, and nickname."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除された項目の完全な内容は、削除を検出した端末にのみ保存され、クラウドにはアップロードされず、30 日後に自動で消去されます。クラウドには種類・名称・時刻・ニックネームの概要のみが残ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被刪項目的完整內容只存在偵測到刪除的那台裝置，不上傳雲端，30 天後自動清除；雲端只留種類、標題、時間與暱稱的摘要。"
+          }
+        }
+      }
+    },
+    "成員的暱稱由成員自己填寫，會和修改一起存放在雲端。": {
+      "comment": "1.17 隱私頁（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Member nicknames are chosen by members themselves and stored in the cloud with their changes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メンバーのニックネームはメンバー自身が設定し、変更と一緒にクラウドに保存されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成員的暱稱由成員自己填寫，會和修改一起存放在雲端。"
+          }
+        }
+      }
+    },
+    "想進一步了解，請見 App 的隱私權政策。": {
+      "comment": "1.17 隱私頁 footer（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For more details, see the app’s privacy policy."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "詳しくはアプリのプライバシーポリシーをご覧ください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "想進一步了解，請見 App 的隱私權政策。"
+          }
+        }
+      }
+    },
+    "存放位置": {
+      "comment": "1.17 隱私頁小標（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Where It’s Stored"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存場所"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "存放位置"
+          }
+        }
+      }
+    },
+    "誰看得到": {
+      "comment": "1.17 隱私頁小標（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Who Can Read It"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み取れる人"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "誰看得到"
+          }
+        }
+      }
+    },
+    "刪除與保留": {
+      "comment": "1.17 隱私頁小標（PR7 §5）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deletion & Retention"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除と保持"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除與保留"
+          }
+        }
+      }
+    },
+    "雙向同步暫停中，有 %lld 筆星星變動暫停傳回。": {
+      "comment": "1.17 §1.2 成員端暫停補充（PR7；呼叫點待接）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two-way sync is paused; %lld star changes are on hold."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期は一時停止中です。ほしの変動 %lld 件の送信を保留しています。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雙向同步暫停中，有 %lld 筆星星變動暫停傳回。"
+          }
+        }
+      }
+    },
+    "有 %lld 筆星星變動超過 90 天沒能傳回，已不再嘗試。": {
+      "comment": "1.17 §4.4 I5 過期提示（PR7；呼叫點待接）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld star changes couldn’t be sent for over 90 days and will no longer be retried."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしの変動 %lld 件が90日以上送信できなかったため、送信を打ち切りました。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 %lld 筆星星變動超過 90 天沒能傳回，已不再嘗試。"
+          }
+        }
+      }
+    },
+    "家長略過了 %lld 筆星星變動，這些星星不會加進家庭資料。": {
+      "comment": "1.17 §4.6 成員端被略過提示（PR7；呼叫點待接）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A parent skipped %lld star changes; those stars won’t be added to the family data."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保護者がほしの変動 %lld 件をスキップしました。これらのほしは家族のデータに加算されません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家長略過了 %lld 筆星星變動，這些星星不會加進家庭資料。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

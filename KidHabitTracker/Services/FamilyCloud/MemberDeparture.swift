@@ -137,5 +137,37 @@ struct MemberDeparture {
         // vault 永遠在 outbox 目錄底下（`DeletionVault.sibling(of:)`），不另傳也清得到。
         (vault ?? DeletionVault.sibling(of: outbox.directory)).clear(code: code)
         MemberSyncState.clear(code: code, in: defaults)
+        // PR7：舊版覆寫的偵測紀錄與「已被移出」頁的已讀旗標也是這個代碼的本機同步狀態。
+        LegacyOverwriteStore.clear(code: code, in: defaults)
+        RemovedNoticeAcknowledged.clear(code: code, in: defaults)
+        // PR7 §4.8：星星出處與 §4.6 重建卡的已讀旗標——同一批本機同步狀態。
+        SelfWrittenStars.clear(code: code, in: defaults)
+        SeenExtrasRebuilt.clear(code: code, in: defaults)
+    }
+}
+
+// MARK: - PR7 §3.5：「你已被移出這個家庭」頁的已讀旗標
+
+/// 家長在全螢幕「已被移出」頁選了［保留離線副本，繼續使用］之後記下來，那一頁就不再擋
+/// （設定頁留一列「已被移出（保留離線副本）」可重新進入）。**key 是家庭代碼**：換家庭
+/// 不會把上一個家庭的已讀帶過來。開關關閉時 `memberRemovedFromFamily` 永遠是 false，
+/// 這個 key 也永遠不會被寫。
+enum RemovedNoticeAcknowledged {
+
+    static func key(code: String) -> String { "RemovedNoticeAcknowledged.\(code)" }
+
+    static func isAcknowledged(code: String, in defaults: UserDefaults = .standard) -> Bool {
+        guard !code.isEmpty else { return false }
+        return defaults.bool(forKey: key(code: code))
+    }
+
+    static func acknowledge(code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        defaults.set(true, forKey: key(code: code))
+    }
+
+    static func clear(code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        defaults.removeObject(forKey: key(code: code))
     }
 }

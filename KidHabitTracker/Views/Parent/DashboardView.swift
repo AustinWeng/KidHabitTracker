@@ -103,9 +103,18 @@ struct DashboardView: View {
                         heldDeletionBanner(held)
                     }
 
+                    // PR7 §2：四種確認卡（舊版覆寫、無法解釋差異、舊世代事件、夾到 0）＋
+                    // §4.6 重建資訊卡。開關關閉時資料來源全部是初始值 → 一張都不出現。
+                    SyncConfirmationCardsView()
+
                     // WP2：另一台裝置刪除的小孩，等這台家長決定（刪除／保留）。
+                    // PR7 §5.2：刪除紀錄查得到發起者暱稱時補「由 X 發起」（開關關閉時
+                    // `creatorDeletionLog` 永遠空 → 行為不變）。
                     ForEach(childrenAwaitingDeletionDecision, id: \.id) { child in
-                        PendingChildDeletionCard(child: child)
+                        PendingChildDeletionCard(
+                            child: child,
+                            initiatorLabel: RecentDeletionRows.initiatorLabel(
+                                childId: child.id, in: syncService.creatorDeletionLog))
                     }
 
                     // Pending approvals banner
@@ -227,6 +236,74 @@ struct DashboardView: View {
                         ]
                     }
                 }
+                // 1.17 PR7 §2：-screenshotSyncCards=rebuilt|legacy|unexplained|oldgen|clamp
+                // 撥出對應的確認卡（假狀態；UserDefaults 的兩個 store 先清再種，避免殘留互串）。
+                if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
+                   let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("-screenshotSyncCards=") }) {
+                    let kind = String(arg.dropFirst("-screenshotSyncCards=".count))
+                    let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
+                    let now = Date()
+                    LegacyOverwriteStore.save(LegacyOverwriteStore.State(), code: code)
+                    UnexplainedStarStore.clear(code: code)
+                    let elder = children.first(where: { $0.name == DataSeeder.demoElderChildName })
+                    let younger = children.first(where: { $0.name == DataSeeder.demoYoungerChildName })
+                    switch kind {
+                    case "rebuilt":
+                        syncService.creatorRebuiltNoticeEpoch = "demo-epoch"
+                    case "legacy":
+                        if let elder {
+                            var state = LegacyOverwriteStore.State()
+                            state.children[elder.id.uuidString.uppercased()] = LegacyOverwriteStore.ChildEntry(
+                                recorded: StarsWrittenEntry(currentStars: 42, totalStarsEarned: 127,
+                                                            starsUpdatedAt: now.addingTimeInterval(-86_400)),
+                                current: StarsWrittenEntry(currentStars: 37, totalStarsEarned: 127,
+                                                           starsUpdatedAt: now.addingTimeInterval(-1_800)),
+                                deviceName: String(localized: "媽媽的 iPhone"),
+                                writtenAt: now.addingTimeInterval(-1_800),
+                                detectedAt: now)
+                            LegacyOverwriteStore.save(state, code: code)
+                        }
+                    case "unexplained":
+                        if let elder {
+                            UnexplainedStarStore.save([elder.id: UnexplainedStarDiff(
+                                childId: elder.id, firstSeenAt: now.addingTimeInterval(-3_600),
+                                successfulReadsSince: 3,
+                                localValue: StarsValue(currentStars: 45, totalStarsEarned: 130,
+                                                       starsUpdatedAt: now),
+                                canonicalPlusPending: StarsValue(currentStars: 42, totalStarsEarned: 127,
+                                                                 starsUpdatedAt: now.addingTimeInterval(-7_200)))],
+                                code: code)
+                        }
+                    case "oldgen":
+                        if let elder, let younger {
+                            syncService.creatorPendingConfirmations = [
+                                StarEvent.general(src: "demo:oldgen:1", child: elder.id, dCur: 3, dTot: 3,
+                                                  ep: "old-epoch", by: "member-demo",
+                                                  at: now.addingTimeInterval(-3 * 86_400)),
+                                StarEvent.general(src: "demo:oldgen:2", child: elder.id, dCur: -5, dTot: 0,
+                                                  ep: "old-epoch", by: "member-demo",
+                                                  at: now.addingTimeInterval(-2 * 86_400)),
+                                StarEvent.bonusSet(child: younger.id, dayKey: "2026-09-20", amount: 2,
+                                                   ep: "old-epoch", by: "member-demo",
+                                                   at: now.addingTimeInterval(-86_400))
+                            ]
+                        }
+                    case "clamp":
+                        if let younger {
+                            syncService.creatorClampAlerts = [DeletionLogEntry(
+                                kind: DeletionLogEntry.starsClampedKind,
+                                entityId: younger.id.uuidString,
+                                deletedAt: now.addingTimeInterval(-600),
+                                title: "3")]
+                        }
+                    default:
+                        break
+                    }
+                    // UserDefaults 不是 Observable：戳一下讓 SyncConfirmationCardsView reload。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        syncService.lastDownloadSyncTime = Date()
+                    }
+                }
                 // 約定 sheet 驗證鉤子：-screenshotAgreement=sheet 直接打開
                 // 第一位小孩的約定 sheet（simctl 可截圖但不能點）。
                 if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-screenshotAgreement=sheet") }) {
@@ -321,23 +398,44 @@ struct DashboardView: View {
     }
 
     /// 「『沛沛』將在 18 小時後從全家刪除（媽媽的 iPhone 發起），可在「最近刪除」撤銷」。
+    /// PR7 §1.6：剩餘時間和「最近刪除」同一把尺（不到一小時講分鐘）；家裡有舊版裝置時補一句警示。
     private func heldDeletionBanner(_ held: HeldTombstone) -> some View {
         let name = allProfiles.first(where: { $0.id == held.childId })?.name ?? String(localized: "小孩")
         let who = held.byLabel ?? String(localized: "另一位家長")
-        let hours = max(1, Int((held.heldUntil.timeIntervalSince(Date()) / 3_600).rounded(.up)))
+        var subtitle = String(localized: "\(who) 發起，可在「最近刪除」撤銷")
+        if hasLegacyDevice {
+            subtitle += " " + String(localized: "有舊版裝置，發布後會立刻永久刪除。")
+        }
         return Button {
             openRecentDeletions()
         } label: {
             bannerContent(
                 icon: "clock.badge.exclamationmark.fill",
-                title: String(localized: "「\(name)」將在 \(hours) 小時後從全家刪除"),
-                subtitle: String(localized: "\(who) 發起，可在「最近刪除」撤銷"),
+                title: Self.heldBannerTitle(name: name, heldUntil: held.heldUntil, now: Date()),
+                subtitle: subtitle,
                 tint: theme.orange,
                 kind: .review,
                 action: nil
             )
         }
         .buttonStyle(.plain)
+    }
+
+    /// 分鐘級的倒數（`RecentDeletionsView.heldText` 同一種切法：≥1 小時講小時、否則講分鐘）。
+    static func heldBannerTitle(name: String, heldUntil: Date, now: Date) -> String {
+        let remaining = heldUntil.timeIntervalSince(now)
+        if remaining >= 3_600 {
+            let hours = Int((remaining / 3_600).rounded(.up))
+            return String(localized: "「\(name)」將在 \(hours) 小時後從全家刪除")
+        }
+        let minutes = max(1, Int((remaining / 60).rounded(.up)))
+        return String(localized: "「\(name)」將在 \(minutes) 分鐘後從全家刪除")
+    }
+
+    /// PR7 B5-2：最近 30 天偵測過建立者 Apple ID 上的舊版裝置。
+    private var hasLegacyDevice: Bool {
+        syncService.creatorLegacyOverwrite != nil
+            || (!familyCode.isEmpty && LegacyOverwriteStore.hasRecentDetection(code: familyCode))
     }
 
     private var pendingBanner: some View {

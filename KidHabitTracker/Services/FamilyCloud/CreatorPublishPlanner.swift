@@ -258,7 +258,8 @@ struct CreatorPublishContext: Sendable {
 struct CreatorRosterChanges: Sendable {
 
     /// 家長在確認卡上的決定（允許／不允許／移除／重新允許）。要 PIN 憑證。
-    struct Decision: Sendable {
+    /// `Equatable`：PR7 的決定佇列在寫入成功後要把「這一輪真的寫出去的那幾筆」移除。
+    struct Decision: Sendable, Equatable {
         var decision: FamilyRoster.Decision
         var memberId: String
         var proof: ParentPINProof

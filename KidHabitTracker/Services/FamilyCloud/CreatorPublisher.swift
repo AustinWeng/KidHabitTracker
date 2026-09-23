@@ -242,6 +242,9 @@ enum CreatorPublishCommit {
                                                into report: Report) -> Report {
         var report = report
         var diffs = UnexplainedStarStore.load(code: outcome.code, in: defaults)
+        // PR7 §4.8 出處：這台自己最後寫進本機 store 的星星值（寫入點見 `SelfWrittenStars`）。
+        let selfWritten = SelfWrittenStars.load(code: outcome.code, in: defaults)
+        var selfWrittenUpdates: [UUID: StarsValue] = [:]
         var compared: Set<UUID> = []
         var changed = false
         let hidden = PendingChildDeletions.ids(in: defaults)
@@ -263,7 +266,11 @@ enum CreatorPublishCommit {
                                    totalStarsEarned: child.totalStarsEarned,
                                    starsUpdatedAt: child.starsUpdatedAt)
 
-            if StarEventLedger.isUnexplained(local: local, canonical: canonical, expected: ownExpected) {
+            // PR7 §4.8「已知殘留」：判成無法解釋之後補一步出處判定（和成員路線同一條規則）。
+            // 本機值和「自己最後寫的」三元組全等 → 殘留是自己造成的 → 直接採用 V、清旗標、
+            // 不出卡。**不能**用「沒有待套用事件」當條件（F18 會被靜默蓋掉，§4.8 明文否決）。
+            if StarEventLedger.isUnexplained(local: local, canonical: canonical, expected: ownExpected),
+               !SelfWrittenStars.isSelfWritten(local: local, recorded: selfWritten[child.id]) {
                 report.unexplained.append(child.id)
                 if var diff = diffs[child.id] {
                     diff.successfulReadsSince += 1
@@ -277,7 +284,8 @@ enum CreatorPublishCommit {
                 continue
             }
 
-            // 差異消失（或本來就沒有差異）：清掉旗標（§4.8：清除條件是「差異消失」）。
+            // 差異消失（或本來就沒有差異、或是自己寫的殘留）：清掉旗標
+            // （§4.8：清除條件是「差異消失」或「出處＝自己」）。
             diffs[child.id] = nil
             guard local.currentStars != expected.currentStars
                     || local.totalStarsEarned != expected.totalStarsEarned
@@ -287,6 +295,7 @@ enum CreatorPublishCommit {
             // **和寫出去的那一份同一個時鐘**（§4.3）：本機再自己取一個 now，下一輪就會
             // 把自己判成 §4.8 的無法解釋差異。
             child.starsUpdatedAt = expected.starsUpdatedAt
+            selfWrittenUpdates[child.id] = expected
             changed = true
             report.starsWritten += 1
         }
@@ -295,9 +304,12 @@ enum CreatorPublishCommit {
         guard changed else { return report }
         do {
             try context.save()
+            // 寫入點 (b)：存檔成功了，這些值從此是「這台自己寫的」。
+            SelfWrittenStars.record(selfWrittenUpdates, code: outcome.code, in: defaults)
         } catch {
             // 和 `SnapshotMergeService.apply` 同一種處理：存檔失敗就把這一輪的星星改動
             // 整批退回，不要讓半套的值留在 context 裡被畫面與下一輪匯出看見。
+            // 出處也不記（store 裡實際還是舊值）。
             context.rollback()
             report.storeSaveFailed = true
             report.starsWritten = 0

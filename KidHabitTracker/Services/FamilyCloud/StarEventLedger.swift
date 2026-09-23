@@ -727,14 +727,19 @@ struct UnexplainedStarDiff: Codable, Sendable, Equatable {
     var successfulReadsSince: Int
     var localValue: StarsValue
     var canonicalPlusPending: StarsValue
+    /// PR7 §2.2：家長按過［加進家庭］的時間。**旗標不清**（事件套用發布後 canonical 追上，
+    /// 差異消失才照既有規則清），但卡片不再顯示、也不能再按一次（每按一次都是一筆新的
+    /// `adj:` 事件，按兩次＝星星加兩次）。optional：舊資料解出來是 nil（照常出卡）。
+    var decidedAt: Date?
 
     init(childId: UUID, firstSeenAt: Date, successfulReadsSince: Int = 1,
-         localValue: StarsValue, canonicalPlusPending: StarsValue) {
+         localValue: StarsValue, canonicalPlusPending: StarsValue, decidedAt: Date? = nil) {
         self.childId = childId
         self.firstSeenAt = firstSeenAt
         self.successfulReadsSince = successfulReadsSince
         self.localValue = localValue
         self.canonicalPlusPending = canonicalPlusPending
+        self.decidedAt = decidedAt
     }
 
     /// 差額（本機 − 預期）。卡片文案用：「這台『X』的星星和家庭資料差 ＋3」。

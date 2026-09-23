@@ -96,14 +96,16 @@ struct DetectedDeletion: Sendable, Equatable {
 
     /// 要寫進 journal（進而寫進 `extDeletionLogJSON`）的摘要。`deletedAt` 已取整秒（鍵穩定，設計 §4.3）。
     /// - Parameter byLabel: 名單上的暱稱；沒有就 nil，UI 退回「另一位家長」。
-    func logEntry(byLabel: String?, vaultRef: String? = nil) -> DeletionLogEntry {
+    /// - Parameter vaultDeviceName: 存 vault 那台的顯示名（PR7 B5-1；只在 `vaultRef` 有值時帶）。
+    func logEntry(byLabel: String?, vaultRef: String? = nil, vaultDeviceName: String? = nil) -> DeletionLogEntry {
         DeletionLogEntry(kind: candidate.kind,
                          entityId: candidate.id.uuidString,
                          deletedAt: DeletionKey.wholeSecond(candidate.deletedAt),
                          title: title,
                          byMemberId: byMemberId,
                          byLabel: byLabel,
-                         vaultRef: vaultRef)
+                         vaultRef: vaultRef,
+                         vaultDeviceName: vaultDeviceName)
     }
 }
 

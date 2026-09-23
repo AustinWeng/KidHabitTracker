@@ -550,9 +550,10 @@ final class RecentDeletionsModelTests: XCTestCase {
             published: [onOther, noRef, hereButPruned, here, expired, keptChild, deletedChild, heldEntry, parkedEntry],
             held: [held], vaultEntries: [entryHere], parked: [parkedId], device: device, now: now))
         func state(_ entry: DeletionLogEntry) -> RecentDeletionState? { rows.first { $0.entry.key == entry.key }?.state }
-        XCTAssertEqual(state(onOther), .unavailable(device: "Austin-iPad"), "vault 在別台 → 反灰＋說明存在哪台")
-        XCTAssertEqual(state(noRef), .unavailable(device: nil))
-        XCTAssertEqual(state(hereButPruned), .unavailable(device: nil))
+        // PR7 B5-1：別台的 vault 不再顯示識別碼——顯示名只從 `vaultDeviceName` 來（這幾筆沒有 → nil）。
+        XCTAssertEqual(state(onOther), .onAnotherDevice(name: nil), "vault 在別台 → 反灰＋『另一台家長裝置』")
+        XCTAssertEqual(state(noRef), .unavailable)
+        XCTAssertEqual(state(hereButPruned), .unavailable)
         XCTAssertEqual(state(here), .restorable)
         XCTAssertEqual(state(expired), .expired)
         XCTAssertEqual(state(keptChild), .decided(.kept, keptChild.deletedAt))
@@ -568,14 +569,14 @@ final class RecentDeletionsModelTests: XCTestCase {
         // 模型：反灰的列按下去不做事、不寫決定。
         let world = try makeWorld()
         let model = RecentDeletionsModel(code: code, deletionStore: deletionStore, device: device)
-        XCTAssertThrowsError(try model.restore(RecentDeletionRow(entry: onOther, state: .unavailable(device: "Austin-iPad")),
+        XCTAssertThrowsError(try model.restore(RecentDeletionRow(entry: onOther, state: .onAnotherDevice(name: nil)),
                                                family: world.family, context: world.context, proof: try proof(world))) { error in
-            XCTAssertEqual(error as? RecentDeletionError, .vaultUnavailable(device: "Austin-iPad"))
+            XCTAssertEqual(error as? RecentDeletionError, .vaultOnAnotherDevice(device: nil))
         }
-        // 就算列被硬標成 restorable，vault 讀不到（別台的 ref）也一樣擋住。
+        // 就算列被硬標成 restorable，vault 讀不到（別台的 ref）也一樣擋住（訊息不含識別碼）。
         XCTAssertThrowsError(try model.restore(RecentDeletionRow(entry: onOther, state: .restorable),
                                                family: world.family, context: world.context, proof: try proof(world))) { error in
-            XCTAssertEqual(error as? RecentDeletionError, .vaultUnavailable(device: "Austin-iPad"))
+            XCTAssertEqual(error as? RecentDeletionError, .vaultOnAnotherDevice(device: nil))
         }
         XCTAssertTrue(deletionStore.decided(code: code).isEmpty)
         XCTAssertFalse(deletionStore.exists(code: code), "沒碰檔案")

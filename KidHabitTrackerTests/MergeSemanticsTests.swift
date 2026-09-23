@@ -996,7 +996,10 @@ final class MergeSemanticsTests: XCTestCase {
         let mergeAt = try XCTUnwrap(sync.range(of: "try SnapshotMergeService.mergeRemote(remote, into: family, context: context)"))
         XCTAssertLessThan(guardAt.lowerBound, mergeAt.lowerBound)
         let dashboard = try source("KidHabitTracker/Views/Parent/DashboardView.swift")
-        XCTAssertTrue(dashboard.contains("PendingChildDeletionCard(child: child)"))
+        // PR7 §5.2：卡片多吃 optional 的發起者暱稱，呼叫變多行——釘點照舊釘「卡片有掛、
+        // 吃的是等待決定的那位小孩」。
+        XCTAssertTrue(dashboard.contains("PendingChildDeletionCard("))
+        XCTAssertTrue(dashboard.contains("child: child,"))
         for view in ["KidHabitTracker/Views/Launch/ProfilePickerView.swift",
                      "KidHabitTracker/Views/Parent/SettingsView.swift",
                      "KidHabitTracker/Views/Parent/TaskManagementView.swift",

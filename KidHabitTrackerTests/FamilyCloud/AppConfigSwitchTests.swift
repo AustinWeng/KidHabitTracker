@@ -520,4 +520,34 @@ final class AppConfigSwitchTests: XCTestCase {
         XCTAssertTrue(calls.isEmpty, "未登入就不該有任何雲端呼叫，實際是 \(calls)")
         XCTAssertNil(reader.cached)
     }
+
+    // MARK: - 4. §7.3 隱藏選單「同步實驗室」（PR7 §4）
+
+    /// 隱藏選單在 production（App Store）環境不出現：入口用的就是
+    /// `DebugSwitchOverride.isAvailable`（`syncLabAvailable()` 內），production 在
+    /// 環境那一層就斷——連 Austin 的帳號也一樣（同 `testProductionNeverAllowsTheOverrideEvenForAustin`
+    /// 與真值表）。這裡另外釘 UI 層的三態對應：Picker 選項 ↔ `setStored` 的值。
+    @MainActor
+    func testSyncLabOverrideChoiceRoundTripsAndProductionStaysHidden() {
+        // production／TestFlight 同一顆執行檔：只有執行期 environment 分得開，入口必斷。
+        for name in [austin, stranger, "_nobody", nil] {
+            XCTAssertFalse(DebugSwitchOverride.isAvailable(environment: .production, userRecordName: name),
+                           "production 永遠看不到隱藏選單（name=\(name ?? "nil")）")
+            XCTAssertFalse(DebugSwitchOverride.isAvailable(environment: nil, userRecordName: name),
+                           "拿不到環境＝fail-closed")
+        }
+
+        // Picker 三態 ↔ stored 值（follow=nil、forceOn=true、forceOff=false）。
+        for choice in SyncLabView.OverrideChoice.allCases {
+            XCTAssertEqual(SyncLabView.OverrideChoice.from(stored: choice.storedValue), choice)
+        }
+        XCTAssertNil(SyncLabView.OverrideChoice.follow.storedValue, "清除覆寫＝選回跟隨遠端＝移除 key")
+        XCTAssertEqual(SyncLabView.OverrideChoice.forceOn.storedValue, true)
+        XCTAssertEqual(SyncLabView.OverrideChoice.forceOff.storedValue, false)
+
+        // verdict 三態的顯示對應（診斷區）。
+        XCTAssertEqual(SyncLabView.verdictText("trusted"), String(localized: "可信"))
+        XCTAssertEqual(SyncLabView.verdictText("impostor"), String(localized: "不可信"))
+        XCTAssertEqual(SyncLabView.verdictText("unverifiable"), String(localized: "無法驗證"))
+    }
 }

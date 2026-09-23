@@ -39,6 +39,9 @@ struct VaultFile: Codable, Sendable {
     var savedAt: Date
     /// 寫這個檔的裝置（`vaultRef` 的前半）。
     var device: String
+    /// PR7 B5-1：寫這個檔的裝置**顯示名**（`UIDevice.name`；`device` 仍是比對鍵）。
+    /// optional：舊檔解出來是 nil。
+    var vaultDeviceName: String?
     /// 小孩：偵測那一輪的 B[X]（伺服器值）；按［刪除］重寫時換成鏡像的 `starsWritten[X]`。
     /// 非小孩實體、或拿不到時 nil。
     var canonicalStars: StarsWrittenEntry?
@@ -47,7 +50,8 @@ struct VaultFile: Codable, Sendable {
 
     init(kind: String, entityId: String, deletedAt: Date, title: String? = nil,
          byMemberId: String? = nil, byLabel: String? = nil, savedAt: Date, device: String,
-         canonicalStars: StarsWrittenEntry? = nil, payload: FamilySnapshotData) {
+         vaultDeviceName: String? = nil, canonicalStars: StarsWrittenEntry? = nil,
+         payload: FamilySnapshotData) {
         self.kind = kind
         self.entityId = entityId.uppercased()
         self.deletedAt = DeletionKey.wholeSecond(deletedAt)
@@ -56,6 +60,7 @@ struct VaultFile: Codable, Sendable {
         self.byLabel = byLabel
         self.savedAt = savedAt
         self.device = device
+        self.vaultDeviceName = vaultDeviceName
         self.canonicalStars = canonicalStars
         self.payload = payload
     }
@@ -203,6 +208,7 @@ struct DeletionVault: Sendable {
               byLabel: (String) -> String?,
               code: String,
               device: String,
+              deviceDisplayName: String? = nil,
               now: Date) -> [DeletionKey: String] {
         var refs: [DeletionKey: String] = [:]
         for deletion in deletions {
@@ -213,7 +219,7 @@ struct DeletionVault: Sendable {
             let file = VaultFile(kind: deletion.kind, entityId: deletion.id.uuidString,
                                  deletedAt: deletion.candidate.deletedAt, title: deletion.title,
                                  byMemberId: deletion.byMemberId, byLabel: byLabel(deletion.byMemberId),
-                                 savedAt: now, device: device,
+                                 savedAt: now, device: device, vaultDeviceName: deviceDisplayName,
                                  canonicalStars: stars.map { StarsWrittenEntry($0) }, payload: payload)
             guard let name = save(file, code: code) else { continue }
             refs[deletion.key] = Self.ref(device: device, fileName: name)

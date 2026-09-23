@@ -7,12 +7,14 @@ import SwiftData
 // 資料來源：`extDeletionLogJSON`（記錄上的摘要）∪ 本機 journal（還沒發布的）∪ 本機 vault（完整資料）。
 //
 //   列的狀態（依序判定）
-//     held          延遲發布中（剩 N 小時）                        ［撤銷］（PIN）
-//     awaiting      這台 PendingChildDeletions 有他                 「等你決定」→ 總覽卡片
-//     decided       decision ∈ kept/restored/revoked/deleted        反灰＋決定文字
-//     unavailable   vault 不在這台（vaultRef 的 device ≠ 這台）     反灰＋「完整資料存在『<device>』」
-//     expired       超過 30 天（檔案已修剪）                        反灰＋「已超過 30 天」
-//     restorable    vault 在這台、未過期、還沒決定                  ［復原］（PIN）
+//     held              延遲發布中（剩 N 小時）                        ［撤銷］（PIN）
+//     heldLocallyDeleted 延遲中、但這台已自己刪了他（PR7 B5-3）        「這台已刪除；到期後將從全家刪除」，不給［撤銷］
+//     awaiting          這台 PendingChildDeletions 有他                 「等你決定」→ 總覽卡片
+//     decided           decision ∈ kept/restored/revoked/deleted        反灰＋決定文字
+//     onAnotherDevice   vault 在別台（vaultRef 的 device ≠ 這台）       反灰＋「完整資料存在『<顯示名>』」（PR7 B5-1：不顯示識別碼）
+//     unavailable       沒有 vaultRef、或本機檔已修剪                   反灰＋「完整資料已不在這台裝置」
+//     expired           超過 30 天（檔案已修剪）                        反灰＋「已超過 30 天」
+//     restorable        vault 在這台、未過期、還沒決定                  ［復原］（PIN）
 //
 // 復原（§7）的鐵則：**星星不直接寫值，也不記事件**。小孩的星星三欄以「這台鏡像裡的暫存」
 // （＝記錄上的 B[X]，設計 §5.5）當種子交給 `SnapshotMergeService.mergeRemoteChain`；鏡像沒有他的
@@ -70,11 +72,18 @@ struct DeletionBanner: Sendable, Equatable {
 
 enum RecentDeletionState: Sendable, Equatable {
     case held(HeldTombstone)
+    /// PR7 B5-3：延遲發布中，但這個小孩已不在這台的 store 也不在 parked
+    /// （＝建立者自己在這台刪了他）。撤銷會把「已經不存在的小孩」的 updatedAt 前推
+    /// ——行為未定義，所以這一列只說明「到期後將從全家刪除」，不給［撤銷］。
+    case heldLocallyDeleted(HeldTombstone)
     case awaiting
     case restorable
     case decided(DeletionDecision, Date)
-    /// `device` ＝ vault 所在的那台（`vaultRef` 的前半）；nil ＝ 這筆沒有 vault（寫檔失敗）或這台的檔已不在。
-    case unavailable(device: String?)
+    /// PR7 B5-1：vault 在另一台家長裝置。`name` 是那台的**顯示名**（`vaultDeviceName`）；
+    /// 舊資料沒記錄時 nil，UI 退回「另一台家長裝置」——一律不顯示裝置識別碼。
+    case onAnotherDevice(name: String?)
+    /// 這筆沒有 vault（寫檔失敗）或這台的檔已修剪：資料已不在。
+    case unavailable
     case expired
 }
 
@@ -98,11 +107,11 @@ struct RecentDeletionRow: Identifiable, Sendable, Equatable {
         return false
     }
 
-    /// 反灰的列（不能按）。
+    /// 反灰的列（不能按）。`heldLocallyDeleted` 不反灰：倒數還在走，只是這台沒有動作可做。
     var isDimmed: Bool {
         switch state {
-        case .held, .awaiting, .restorable: return false
-        case .decided, .unavailable, .expired: return true
+        case .held, .heldLocallyDeleted, .awaiting, .restorable: return false
+        case .decided, .onAnotherDevice, .unavailable, .expired: return true
         }
     }
 }
@@ -127,10 +136,13 @@ enum RecentDeletionRows {
         var parked: Set<UUID>
         var device: String
         var now: Date
+        /// PR7 B5-3：本機 store 現存的小孩 id。**nil＝呼叫端沒提供**（沿用 `.held` 行為，
+        /// 不做「這台已刪除」判定）——預設 nil 讓「不知道」永遠不會被誤判成「已刪除」。
+        var localChildIds: Set<UUID>?
 
         init(published: [DeletionLogEntry] = [], journal: [DeletionLogEntry] = [], held: [HeldTombstone] = [],
              decisions: [DecidedDeletion] = [], vaultEntries: [DeletionVault.Entry] = [], vaultOnly: [VaultFile] = [],
-             parked: Set<UUID> = [], device: String, now: Date) {
+             parked: Set<UUID> = [], device: String, now: Date, localChildIds: Set<UUID>? = nil) {
             self.published = published
             self.journal = journal
             self.held = held
@@ -140,6 +152,7 @@ enum RecentDeletionRows {
             self.parked = parked
             self.device = device
             self.now = now
+            self.localChildIds = localChildIds
         }
     }
 
@@ -170,7 +183,8 @@ enum RecentDeletionRows {
             order.append(key)
             merged[key] = DeletionLogEntry(kind: file.kind, entityId: file.entityId, deletedAt: file.deletedAt,
                                            title: file.title, byMemberId: file.byMemberId, byLabel: file.byLabel,
-                                           vaultRef: DeletionVault.ref(device: file.device, fileName: file.fileName))
+                                           vaultRef: DeletionVault.ref(device: file.device, fileName: file.fileName),
+                                           vaultDeviceName: file.vaultDeviceName)
         }
         let localFiles = Set(input.vaultEntries.map(\.fileName))
         let cutoff = input.now.addingTimeInterval(-TimeInterval(DeletionLogEntry.retentionDays) * 86_400)
@@ -184,6 +198,15 @@ enum RecentDeletionRows {
         }
     }
 
+    /// PR7 §5.2：總覽 `PendingChildDeletionCard` 的「由 X 發起」——刪除紀錄裡這個小孩
+    /// 最近一筆的名單暱稱；查不到回 nil（卡片維持中性的「另一台裝置」）。
+    static func initiatorLabel(childId: UUID, in log: [DeletionLogEntry]) -> String? {
+        log.filter { $0.kind == Tombstone.Kind.profile.rawValue
+                && $0.entityId.uppercased() == childId.uuidString.uppercased() }
+            .sorted { $0.deletedAt > $1.deletedAt }
+            .first?.byLabel
+    }
+
     static func state(of entry: DeletionLogEntry, input: Input,
                       localFiles: Set<String>, cutoff: Date) -> RecentDeletionState {
         let key = entry.key
@@ -193,6 +216,11 @@ enum RecentDeletionRows {
                 $0.childId == id
                     && second <= SnapshotMergeService.wholeSeconds($0.tombstoneAt) + KnownDeletions.decisionTolerance
             }) {
+                // PR7 B5-3：延遲期間建立者自己在這台刪了他（不在本機 store、也不在 parked）——
+                // 撤銷沒有東西可以撤回來，只說明狀態、不給按鈕。localChildIds 沒提供時不判定。
+                if let local = input.localChildIds, !local.contains(id), !input.parked.contains(id) {
+                    return .heldLocallyDeleted(held)
+                }
                 return .held(held)
             }
             if input.parked.contains(id) { return .awaiting }
@@ -211,10 +239,12 @@ enum RecentDeletionRows {
         }
         if entry.deletedAt < cutoff { return .expired }
         guard let ref = entry.vaultRef, let parsed = DeletionVault.parse(ref: ref) else {
-            return .unavailable(device: nil)
+            return .unavailable
         }
-        guard parsed.device == input.device else { return .unavailable(device: parsed.device) }
-        guard localFiles.contains(parsed.fileName) else { return .unavailable(device: nil) }
+        // PR7 B5-1：別台的 vault 只顯示顯示名（`vaultDeviceName`；舊資料沒有就 nil），
+        // 一律不把 `parsed.device`（per-install 識別碼）拿去顯示。
+        guard parsed.device == input.device else { return .onAnotherDevice(name: entry.vaultDeviceName) }
+        guard localFiles.contains(parsed.fileName) else { return .unavailable }
         return .restorable
     }
 }
@@ -343,8 +373,11 @@ enum VaultRestoreBuilder {
 enum RecentDeletionError: LocalizedError, Equatable {
     /// 這一列不是可復原的狀態（反灰、延遲中、等你決定、已決定）。
     case notRestorable
-    /// vault 不在這台／已過期。
-    case vaultUnavailable(device: String?)
+    /// vault 在另一台家長裝置。`device` 是那台的**顯示名**（PR7 B5-1；不是識別碼；
+    /// 舊資料沒記錄時 nil → 「另一台家長裝置」）。
+    case vaultOnAnotherDevice(device: String?)
+    /// vault 已不在（沒有 vaultRef、本機檔已修剪或已過期）。
+    case vaultUnavailable
     /// 已有另一位同名的小孩（P4：`apply` 的同名回退會認領他）。
     case sameNameChild(String)
     /// 小孩在這台鏡像裡沒有暫存（種子）：先同步一輪把記錄上的暫存續帶回來再復原
@@ -358,10 +391,12 @@ enum RecentDeletionError: LocalizedError, Equatable {
         switch self {
         case .notRestorable:
             return String(localized: "這一筆現在不能復原。")
-        case .vaultUnavailable(let device):
+        case .vaultOnAnotherDevice(let device):
             if let device {
                 return String(localized: "完整資料存在「\(device)」，請在那台裝置復原。")
             }
+            return String(localized: "完整資料存在另一台家長裝置，請在那台裝置復原。")
+        case .vaultUnavailable:
             return String(localized: "完整資料已不在這台裝置，無法復原。")
         case .sameNameChild(let name):
             return String(localized: "已有另一位叫「\(name)」的小孩，請先改名再復原。")
@@ -419,8 +454,9 @@ final class RecentDeletionsModel {
     var isAvailable: Bool { deletionStore.exists(code: code) }
 
     /// 重算列。`published`＝最近一次成功讀到／寫出去的 `extDeletionLogJSON`（`CloudKitSyncService.creatorDeletionLog`）。
-    /// 開啟時順便修剪 vault（設計 §5.1：回合開頭與「最近刪除」開啟時各跑一次）。
-    func reload(published: [DeletionLogEntry]) {
+    /// `localChildIds`＝本機 store 現存的小孩（PR7 B5-3：held 而小孩已不在 → 「這台已刪除」列；
+    /// nil＝不判定）。開啟時順便修剪 vault（設計 §5.1：回合開頭與「最近刪除」開啟時各跑一次）。
+    func reload(published: [DeletionLogEntry], localChildIds: Set<UUID>? = nil) {
         #if DEBUG
         if isDemo { return }
         #endif
@@ -439,7 +475,8 @@ final class RecentDeletionsModel {
             vaultOnly: vaultOnly,
             parked: PendingChildDeletions.ids(in: defaults),
             device: device,
-            now: now))
+            now: now,
+            localChildIds: localChildIds))
     }
 
     // MARK: 復原（設計 §7）
@@ -453,11 +490,17 @@ final class RecentDeletionsModel {
         if isDemo { return .restored }
         #endif
         guard row.isRestorable else {
-            if case .unavailable(let device) = row.state { throw RecentDeletionError.vaultUnavailable(device: device) }
+            if case .onAnotherDevice(let name) = row.state { throw RecentDeletionError.vaultOnAnotherDevice(device: name) }
+            if case .unavailable = row.state { throw RecentDeletionError.vaultUnavailable }
             throw RecentDeletionError.notRestorable
         }
         guard let ref = row.entry.vaultRef, let file = vault.load(ref: ref, code: code, device: device) else {
-            throw RecentDeletionError.vaultUnavailable(device: row.entry.vaultRef.flatMap { DeletionVault.parse(ref: $0)?.device })
+            // PR7 B5-1：錯誤訊息只講顯示名（`vaultDeviceName`），不把識別碼漏出去；
+            // ref 指向這台但檔案已不在 → 「已不在這台裝置」。
+            if let parsed = row.entry.vaultRef.flatMap({ DeletionVault.parse(ref: $0) }), parsed.device != device {
+                throw RecentDeletionError.vaultOnAnotherDevice(device: row.entry.vaultDeviceName)
+            }
+            throw RecentDeletionError.vaultUnavailable
         }
         guard let kind = Tombstone.Kind(rawValue: file.kind), let id = UUID(uuidString: file.entityId) else {
             throw RecentDeletionError.unknownKind
@@ -585,7 +628,7 @@ final class RecentDeletionsModel {
             RecentDeletionRow(entry: heldChild, state: .held(held)),
             RecentDeletionRow(entry: entry(.profile, DataSeeder.demoElderChildName, hoursAgo: 30, vaultRef: me), state: .awaiting),
             RecentDeletionRow(entry: entry(.growth, "\(DataSeeder.demoElderChildName)｜2026-09-20", hoursAgo: 50, vaultRef: me), state: .restorable),
-            RecentDeletionRow(entry: entry(.penalty, String(localized: "晚睡"), hoursAgo: 80, vaultRef: other), state: .unavailable(device: "Austin-iPad")),
+            RecentDeletionRow(entry: entry(.penalty, String(localized: "晚睡"), hoursAgo: 80, vaultRef: other), state: .onAnotherDevice(name: nil)),
             RecentDeletionRow(entry: entry(.reward, String(localized: "看卡通"), hoursAgo: 120, vaultRef: me, decision: .restored),
                               state: .decided(.restored, now.addingTimeInterval(-100 * 3_600))),
         ]

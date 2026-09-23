@@ -116,6 +116,68 @@ enum UnexplainedStarStore {
     }
 }
 
+/// §2.6／§4.8「已知殘留」（PR7）：`SelfWrittenStars.<code>`（UserDefaults）——
+/// **這台自己最後寫進本機 store 的星星值**（childId → 三元組 cur／tot／clock）。
+///
+/// 用途只有一個：§4.8 判成「無法解釋」之後的出處判定。本機值和這裡**三元組全等**
+/// ＝那筆「較新的本機值」是這台的同步機制自己寫的（殘留，不是別台鏡射來的）→
+/// 直接採用重算值、清旗標、不出卡片；不等（或沒有記錄）→ 照舊記差異、走確認卡。
+/// 這是規格指定的做法：**不能**用「沒有待套用事件就清旗標」——F18（同 Apple ID 的
+/// 1.16 加扣星）正好就是一筆待套用事件都沒有的情況，那樣會靜默蓋掉 1.16 的星星。
+///
+/// 寫入點＝1.17 同步機制寫本機 store 星星的全部三處：
+///   (a) 成員路線 `recalculateLocalStars` 覆寫之後；
+///   (b) 建立者路線 `CreatorPublishCommit.applyStarsToLocalStore` 覆寫之後；
+///   (c) §4.8 確認卡［以家庭資料為準］覆寫之後。
+/// 三處都在 `context.save()` **成功之後**才記（rollback 的那一輪什麼都不記，
+/// 記了會把「別台稍後鏡射來同一個值」誤判成自己寫的——R2 的方向錯誤）。
+///
+/// 編碼用預設的 `JSONEncoder`（Date ＝ Double，全精度）而不是 `snapshotEncoder`
+/// （ISO8601 會截掉次秒）：時鐘差一微秒就不算「同一筆」，寧可多出一張卡片，
+/// 也不能把別台的值誤判成自己寫的。
+///
+/// **開關關閉時從來沒有人寫過這個 key**：三個寫入點全部只在兩條新路線上。
+/// 離開／清除（`MemberDeparture.clearLocalSyncState`）時清掉。
+enum SelfWrittenStars {
+
+    static func key(code: String) -> String { "SelfWrittenStars.\(code)" }
+
+    static func load(code: String, in defaults: UserDefaults = .standard) -> [UUID: StarsValue] {
+        guard !code.isEmpty, let data = defaults.data(forKey: key(code: code)),
+              let decoded = try? JSONDecoder().decode([String: StarsValue].self, from: data)
+        else { return [:] }
+        var result: [UUID: StarsValue] = [:]
+        for (raw, value) in decoded {
+            guard let id = UUID(uuidString: raw) else { continue }
+            result[id] = value
+        }
+        return result
+    }
+
+    /// merge：只更新這一輪真的寫過的小孩，其他小孩的出處保留。
+    static func record(_ values: [UUID: StarsValue], code: String,
+                       in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty, !values.isEmpty else { return }
+        var merged = load(code: code, in: defaults)
+        for (id, value) in values { merged[id] = value }
+        var encodable: [String: StarsValue] = [:]
+        for (id, value) in merged { encodable[id.uuidString] = value }
+        guard let data = try? JSONEncoder().encode(encodable) else { return }
+        defaults.set(data, forKey: key(code: code))
+    }
+
+    static func clear(code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        defaults.removeObject(forKey: key(code: code))
+    }
+
+    /// §4.8 出處判定：三元組全等（含 `starsUpdatedAt` 時鐘）才算自己寫的。
+    static func isSelfWritten(local: StarsValue, recorded: StarsValue?) -> Bool {
+        guard let recorded else { return false }
+        return recorded == local
+    }
+}
+
 @MainActor
 @Observable
 final class StarEventRecorder {
@@ -320,4 +382,82 @@ final class StarEventRecorder {
     }
 
     static let failureMessage = String(localized: "星星紀錄寫入失敗，這次變更沒有生效，請再試一次。")
+}
+
+// MARK: - 匯入家庭資料的星星差異（§12 第 7 列交接項 (2)；SYNC_PR7_DESIGN.md §3.2）
+
+/// 「匯入家庭資料」帶來的星星差異 → `import:` 事件（§4.2 事件表既定；
+/// `StarEventLedger.familyImport` 在此之前沒有呼叫點）。
+///
+/// 匯入合併（newer-wins）可能改掉小孩的星星，或帶進伺服器基準 B 還沒有的小孩。
+/// 這些差異若不記事件：下一輪同步前先加星時，V 對 B 沒有的小孩從 0 起算會蓋掉
+/// 匯入值；成員路線更會被建立者端 (g) 中和成 0、星星永遠傳不出去。記成事件後走
+/// 一般套用流程（V = B + δ），兩條路線都收斂到匯入後的值。
+///
+/// 開關關閉／1.16 家庭：`StarEventRecorder.record` 的第一行 `guard let session`
+/// 就 return——一個位元都不寫，匯入行為與 1.16 逐字相同。
+enum FamilyImportStarDelta {
+
+    struct Delta: Equatable, Sendable {
+        let child: UUID
+        let dCur: Int
+        let dTot: Int
+    }
+
+    /// `before`／`after`＝合併前後本機小孩的（目前星星, 累積星星）。
+    /// 只回「值有變」的小孩；合併前不存在的小孩以 0/0 起算（匯入的新小孩帶整包星星）。
+    /// 合併不會整批刪小孩，`before` 有、`after` 沒有的不處理。
+    static func compute(before: [UUID: StarPair], after: [UUID: StarPair]) -> [Delta] {
+        var deltas: [Delta] = []
+        for (id, now) in after {
+            let base = before[id] ?? StarPair(cur: 0, tot: 0)
+            let dCur = now.cur - base.cur
+            let dTot = now.tot - base.tot
+            if dCur != 0 || dTot != 0 {
+                deltas.append(Delta(child: id, dCur: dCur, dTot: dTot))
+            }
+        }
+        // 決定性順序（測試與 outbox 檔序都好對）。
+        return deltas.sorted { $0.child.uuidString < $1.child.uuidString }
+    }
+
+    struct StarPair: Equatable, Sendable {
+        let cur: Int
+        let tot: Int
+    }
+
+    /// 匯入前後各抓一次的快照。
+    @MainActor
+    static func stars(of profiles: [UserProfile]) -> [UUID: StarPair] {
+        var map: [UUID: StarPair] = [:]
+        for profile in profiles where profile.role == .child {
+            map[profile.id] = StarPair(cur: profile.currentStars, tot: profile.totalStarsEarned)
+        }
+        return map
+    }
+
+    /// 逐筆記 `import:` 事件並 commit；回傳記錄筆數（診斷用）。
+    ///
+    /// 呼叫時機：`mergeRemote` **存檔成功之後**（merge 內部 save，失敗會 rollback＋rethrow，
+    /// 不會走到這裡）。順序與一般變動點（record→改值→save→commit）相反，但語意等價：
+    /// 這裡的「動作」（匯入合併）已持久化，事件寫進 outbox 即 commit；record 失敗時
+    /// recorder 依既有規則把這批整筆丟棄（寧可少也不要幽靈加星），沒記到的差異由
+    /// §4.8 的無法解釋差異卡兜底——方向安全，只是要家長確認。
+    @MainActor
+    @discardableResult
+    static func recordAfterImport(before: [UUID: StarPair], after: [UUID: StarPair]) -> Int {
+        let deltas = compute(before: before, after: after)
+        guard !deltas.isEmpty else { return 0 }
+        var recorded = 0
+        for delta in deltas {
+            let outcome = StarEventRecorder.shared.record { session in
+                StarEvent.general(src: StarEventSource.familyImport(), child: delta.child,
+                                  dCur: delta.dCur, dTot: delta.dTot,
+                                  ep: session.epoch, by: session.by)
+            }
+            if outcome == .recorded { recorded += 1 }
+        }
+        StarEventRecorder.shared.commit()
+        return recorded
+    }
 }

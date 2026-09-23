@@ -43,6 +43,7 @@ struct MemberActivationView: View {
     @State private var showPINGate = false
     @State private var showDiaryExport = false
     @State private var showExporter = false
+    @State private var showPrivacyInfo = false
     @State private var exportData: Data?
 
     var body: some View {
@@ -91,6 +92,17 @@ struct MemberActivationView: View {
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("完成") { showDiaryExport = false }
+                        }
+                    }
+            }
+        }
+        .sheet(isPresented: $showPrivacyInfo) {
+            // PR7 §5：啟用畫面不在 NavigationStack 裡，隱私頁用 sheet 呈現。
+            NavigationStack {
+                FamilySyncPrivacyView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("完成") { showPrivacyInfo = false }
                         }
                     }
             }
@@ -163,6 +175,13 @@ struct MemberActivationView: View {
             Text("移除前會自動存一份備份檔，可以在「設定 → 匯出家庭資料」找到。")
             // 要點 4：不寫這一句，家長會以為之後改這些項目也送不出去。
             Text("開始之後，你在這台做的新修改都會正常傳回。")
+            // PR7 §5：F14／F23 隱私照實說明頁（§6 啟用畫面 footer 入口）。
+            Button {
+                showPrivacyInfo = true
+            } label: {
+                Text("關於家庭同步資料").underline()
+            }
+            .buttonStyle(.plain)
         }
         .font(.footnote)
         .fixedSize(horizontal: false, vertical: true)

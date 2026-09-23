@@ -307,6 +307,9 @@ struct ContentView: View {
     /// 第四輪審查：「已被刪除」頁的「稍後再說」——這次開啟先不擋（家庭同步照樣停手），
     /// 下次冷啟動再顯示。不寫 UserDefaults，所以不會永久略過。
     @State private var deletedPageDeferred = false
+    /// 1.17 §3.5（PR7）：「你已被移出這個家庭」頁按過［保留離線副本］——本次啟動立刻收起
+    /// （持久的已讀在 `RemovedNoticeAcknowledged.<code>`，UserDefaults 不觸發重繪，用這個補）。
+    @State private var removedNoticeDismissed = false
     /// WP2：另一台裝置刪除、等這台家長決定的小孩（PendingChildDeletions）。正在用這台的
     /// 小孩剛好被放進去時回到「誰在使用？」（那個小孩在這台先隱藏）。
     @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
@@ -345,6 +348,16 @@ struct ContentView: View {
     /// 等重新開啟（清除這台／關閉同步保留資料）：不做任何會寫 store 的前景工作。
     private var isHaltedForRelaunch: Bool { localWipePending || detachRelaunchPending }
 
+    /// 1.17 §3.5（PR7）：成員路線讀到自己 status=removed → 全螢幕「已被移出」頁。
+    /// 按過［保留離線副本］（PIN）就不再擋；**開關關閉時 `memberRemovedFromFamily`
+    /// 永遠是 false**（只有成員路線會設），這個分支一行都不會執行。
+    private var showsRemovedFromFamily: Bool {
+        !removedNoticeDismissed
+            && !families.isEmpty
+            && CloudKitSyncService.shared.memberRemovedFromFamily
+            && !RemovedNoticeAcknowledged.isAcknowledged(code: familyCode)
+    }
+
     /// 1.17 §6 檢視畫面的截圖驗證入口：只有 DEBUG 且帶 `-screenshotMemberActivation`
     /// 啟動參數時才不是 nil（正式 build 連這個判斷都編不進去）。
     private var memberActivationScreenshotFamily: Family? {
@@ -365,6 +378,9 @@ struct ContentView: View {
                 KeepDataRelaunchView()
             } else if let notice = blockingDeletedNotice {
                 FamilyDeletedView(notice: notice) { deletedPageDeferred = true }
+            } else if showsRemovedFromFamily {
+                // 1.17 §3.5（PR7）：被建立者移出。兩個出口（保留離線副本／清除）都要家長 PIN。
+                RemovedFromFamilyView { removedNoticeDismissed = true }
             } else if let family = memberActivationScreenshotFamily {
                 // 1.17 §6 的檢視畫面在截圖驗證時的入口（DEBUG、只認啟動參數）。
                 // 正式的顯示條件是 `CloudKitSyncService.memberNeedsActivationReview`，接線在第 7 個 PR。
@@ -814,6 +830,12 @@ struct ContentView: View {
             FamilyDeletedNotice(code: familyCode, source: source).save()
         } else {
             FamilyDeletedNotice.clear()
+        }
+        // 1.17 §3.5（PR7）：-screenshotRemovedFromFamily → 「你已被移出這個家庭」全螢幕頁
+        // （撥服務旗標的假狀態；清掉「保留離線副本」的記號讓頁面一定出現）。
+        if args.contains("-screenshotRemovedFromFamily") {
+            RemovedNoticeAcknowledged.clear(code: familyCode)
+            CloudKitSyncService.shared.memberRemovedFromFamily = true
         }
     }
     #endif

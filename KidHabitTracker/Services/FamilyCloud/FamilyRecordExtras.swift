@@ -595,10 +595,14 @@ struct DeletionLogEntry: Codable, Sendable, Equatable {
     var vaultRef: String?
     /// 已保留 / 已復原 / 已撤銷（nil＝還沒決定）
     var decision: String?
+    /// PR7 B5-1：存有完整資料那台裝置的**顯示名**（`UIDevice.name`）。`vaultRef` 的前半仍是
+    /// per-install 識別碼（比對鍵，格式不動）——這一欄只給「完整資料存在『…』」的文案用。
+    /// optional：舊 build 解到不認識的欄位會丟掉、舊資料解出來是 nil（UI 退回「另一台家長裝置」）。
+    var vaultDeviceName: String?
 
     init(kind: String, entityId: String, deletedAt: Date, title: String? = nil,
          byMemberId: String? = nil, byLabel: String? = nil, publishedAt: Date? = nil,
-         vaultRef: String? = nil, decision: String? = nil) {
+         vaultRef: String? = nil, decision: String? = nil, vaultDeviceName: String? = nil) {
         self.kind = kind
         self.entityId = entityId
         self.deletedAt = deletedAt
@@ -608,6 +612,7 @@ struct DeletionLogEntry: Codable, Sendable, Equatable {
         self.publishedAt = publishedAt
         self.vaultRef = vaultRef
         self.decision = decision
+        self.vaultDeviceName = vaultDeviceName
     }
 
     /// 30 天、上限 200 筆（先丟舊的）。

@@ -87,6 +87,19 @@ struct SettingsView: View {
     @State private var exportData: Data?
     /// 1.17 §3.5：離開／清除這台時，outbox 裡送不出去的星星變動筆數（nil＝沒有要問）。
     @State private var unsentStarEvents: Int?
+    /// 1.17 PR7（§3.4）：「家庭成員」頁的 push（同 showArchivedItems 的 state-driven hop）。
+    @State private var showFamilyMembers = false
+    // §7.3 隱藏選單（PR7 §4）：版本列連點計數與兩段 sheet（PIN → 同步實驗室）。
+    @State private var syncLabTapCount = 0
+    @State private var showSyncLabPIN = false
+    @State private var showSyncLab = false
+    /// 1.17 PR7（§3.5）：「已被移出（保留離線副本）」列重新打開全螢幕頁。
+    @State private var showRemovedPage = false
+    /// 1.17 PR7（§6）：設定頁常駐入口重新進入檢視畫面（§6.2「之後可以從設定頁重新進入」）。
+    @State private var showActivationReview = false
+    /// 1.17 PR7（B5-5）：「最近刪除」入口的檔案存在性改成事件驅動——原本是 computed
+    /// property，每次 body 重繪都 stat 一次檔案；改在 onAppear 與同步完成時各查一次。
+    @State private var hasRecentDeletions = false
     /// 家長已經在上面那個確認頁按過「仍要清除」。
     @State private var memberDepartureConfirmed = false
     @State private var lastSyncCheck: Date?
@@ -262,11 +275,17 @@ struct SettingsView: View {
                 }
             } message: {
                 if let snapshot = pendingImportSnapshot {
+                    // 1.17 交接項 (2)（SYNC_PR7_DESIGN.md §3.2）：已啟用事件記錄時補一句
+                    // 「星星差異作為調整傳給全家、匯入後立刻同步一次」。開關關閉時
+                    // `isRecording` 永遠 false，字面與 1.16 相同。Text 串接讓三段
+                    // 各自查自己的本地化 key。
                     if let code = pendingJoinCode {
                         // WP1：設定頁的加入只剩「輸入原本的家庭代碼」——和原本的家庭重新連結。
                         Text("將這台裝置上的家庭和「\(snapshot.familyName)」（家庭代碼 \(code)）重新連結：兩邊的任務、星星與獎勵會合併，以較新的變更為準，之後照常和其他家人同步。")
+                            + importSyncNoteText
                     } else {
                         Text("將把「\(snapshot.familyName)」的資料（匯出於 \(snapshot.exportedAt.formatted(date: .abbreviated, time: .shortened))）與現有資料合併：任務、星星與獎勵會以較新的變更為準，不會整批覆蓋。")
+                            + importSyncNoteText
                     }
                 }
             }
@@ -309,6 +328,13 @@ struct SettingsView: View {
             }
     }
 
+    /// 1.17 交接項 (2)：已啟用事件記錄時，匯入確認補「星星差異作為調整、立刻同步一次」。
+    /// 開關關閉（1.16 家庭）時是空 Text，alert 字面與 1.16 相同。
+    private var importSyncNoteText: Text {
+        guard StarEventRecorder.shared.isRecording else { return Text(verbatim: "") }
+        return Text(verbatim: "\n\n") + Text("匯入的星星差異會作為一筆調整傳給全家。匯入後會立刻同步一次。")
+    }
+
     private var importConfirmTitle: String {
         pendingJoinCode == nil ? String(localized: "確認匯入") : String(localized: "重新連結原本的家庭")
     }
@@ -331,7 +357,10 @@ struct SettingsView: View {
                 if let child = childToDelete {
                     // 1.13：日記只存本機＋私有庫、不進家庭快照——刪小孩會 cascade
                     // 清光且另一台裝置沒有副本，警語必須點名並引導先備份。
-                    Text("將會刪除「\(child.name)」的所有任務和記錄；這個小孩的日記（含錄音與照片）也會一併刪除，建議先到「日記備份」匯出。此操作無法復原。")
+                    // 1.17 PR7（§5.5 緩解 2）：成員路線才追加舊版裝置警語（開關關閉時
+                    // isMemberRoute 永遠 false，字面與 1.16 相同）。
+                    Text(Self.deleteChildMessage(name: child.name,
+                                                 memberRoute: MemberDeparture.isMemberRoute(code: familyCode)))
                 }
             }
             .alert(
@@ -513,6 +542,26 @@ struct SettingsView: View {
                 RecentDeletionsView(model: recentDeletionsModel)
             }
         }
+        // 1.17 PR7（§3.4）：「家庭成員」。
+        .navigationDestination(isPresented: $showFamilyMembers) {
+            FamilyMembersView()
+        }
+        // 1.17 PR7（§3.5）：被移出頁的重新進入（已按過保留離線副本）。
+        .fullScreenCover(isPresented: $showRemovedPage) {
+            RemovedFromFamilyView { showRemovedPage = false }
+        }
+        // 1.17 PR7（§6.2）：設定頁常駐的檢視入口。收起時不改任何狀態——
+        // 家長按「暫時不要」由 coordinator 記 declined（維持單向）。
+        .fullScreenCover(isPresented: $showActivationReview) {
+            if let family = families.first {
+                MemberActivationView(family: family, profiles: allProfiles,
+                                     coordinator: syncService.makeActivationCoordinator(code: familyCode),
+                                     onFinished: { showActivationReview = false })
+            }
+        }
+        // 1.17 PR7（B5-5）：入口的檔案存在性查詢改事件驅動（不再每次 body 重繪 stat 一次）。
+        .onAppear { refreshRecentDeletionsRow() }
+        .onChange(of: syncService.lastSyncTime) { _, _ in refreshRecentDeletionsRow() }
         #if DEBUG
         // Same hook family as DashboardView: "-screenshotScroll=bottom"
         // scrolls to the last settings card so simulator captures can verify
@@ -570,6 +619,39 @@ struct SettingsView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     activeSheet = .fontsLicense
                 }
+            }
+            // 1.17 PR7（§3.4）：「家庭成員」頁（名單假資料：等待允許＋已允許＋記錄已不在＋已移除）。
+            if args.contains("-screenshotPush=familyMembers") {
+                let now = Date()
+                syncService.creatorRoster = FamilyRosterPayload(members: [
+                    .init(memberId: "member-demo-pending", recordName: "demo-pending",
+                          label: String(localized: "媽媽的 iPhone"), status: MemberRosterStatus.pending,
+                          firstSeenAt: now.addingTimeInterval(-3_600)),
+                    .init(memberId: "member-demo-active", recordName: "demo-active",
+                          label: "iPad mini", status: MemberRosterStatus.active,
+                          firstSeenAt: now.addingTimeInterval(-12 * 86_400),
+                          decidedAt: now.addingTimeInterval(-12 * 86_400),
+                          lastMergedAt: now.addingTimeInterval(-7_200),
+                          lastSeenAt: now.addingTimeInterval(-1_800)),
+                    .init(memberId: "member-demo-missing", recordName: "demo-missing",
+                          label: "iPhone 12", status: MemberRosterStatus.active,
+                          firstSeenAt: now.addingTimeInterval(-45 * 86_400),
+                          decidedAt: now.addingTimeInterval(-45 * 86_400),
+                          lastMergedAt: now.addingTimeInterval(-35 * 86_400),
+                          lastSeenAt: now.addingTimeInterval(-35 * 86_400),
+                          missingSince: now.addingTimeInterval(-2 * 86_400)),
+                    .init(memberId: "member-demo-removed", recordName: "demo-removed",
+                          label: "iPad Air", status: MemberRosterStatus.removed,
+                          firstSeenAt: now.addingTimeInterval(-60 * 86_400),
+                          decidedAt: now.addingTimeInterval(-5 * 86_400))
+                ])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    showFamilyMembers = true
+                }
+            }
+            // 1.17 PR7（§1.2）：成員端「等待允許」狀態卡（取景搭配 -screenshotScroll=sync）。
+            if args.contains("-screenshotMemberWaiting") {
+                syncService.memberRosterStatus = MemberRosterStatus.pending
             }
             // 1.16 旅行共享：撥假狀態（-screenshotTravelShare=…）＋ push 詳情頁。
             TravelShareScreenshotHook.applyIfRequested()
@@ -697,6 +779,23 @@ struct SettingsView: View {
                     travelShareEnabled = false
                 }
             }
+        }
+        .sheet(isPresented: $showSyncLabPIN) {
+            // §7.3（PR7 §4）：環境與允許名單都過了才會走到這裡；進選單前最後一道是家長 PIN。
+            if let family {
+                ParentPINGateSheet(
+                    family: family,
+                    subtitle: String(localized: "開發者選項需要家長同意，請輸入家長 PIN。")
+                ) {
+                    // 讓 PIN sheet 的收合動畫先跑完，SwiftUI 才不會吃掉下一個 presentation。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        showSyncLab = true
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showSyncLab) {
+            SyncLabView()
         }
         }
     }
@@ -912,8 +1011,21 @@ struct SettingsView: View {
             familyCodeRow
             inviteAndJoinRows
             syncStatusCard
+            // 1.17 PR7（§3.4）：建立者路線跑過（creatorRoster 只有它會設）才有「家庭成員」。
+            // 開關關閉時 creatorRoster 永遠 nil → 這一列一行都不長（鐵則 1）。
+            if syncService.creatorRoster != nil {
+                familyMembersRow
+            }
+            // 1.17 PR7（§6.2）：有修改要檢視時的常駐入口（正式全螢幕接線在後續）。
+            if syncService.memberNeedsActivationReview {
+                activationReviewRow
+            }
+            // 1.17 PR7（§3.5）：被移出、按過「保留離線副本」之後可重新進入全螢幕頁。
+            if syncService.memberRemovedFromFamily && RemovedNoticeAcknowledged.isAcknowledged(code: familyCode) {
+                removedNoticeRow
+            }
             parentRows
-            if showsRecentDeletionsRow {
+            if hasRecentDeletions {
                 recentDeletionsRow
             }
         } header: {
@@ -1095,6 +1207,21 @@ struct SettingsView: View {
                     .parentFont(.doodleBody(12))
                     .foregroundStyle(Color.appDanger)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if let stateText = memberSyncStateText {
+                // 1.17 PR7（§1.2）：成員端七態狀態卡（優先序見 memberSyncStateText）。
+                // 開關關閉時所有 1.17 旗標都是初始值 → 這個分支一行都不會執行（鐵則 1）。
+                Text(stateText)
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+                    .fixedSize(horizontal: false, vertical: true)
+                if syncService.memberNeedsActivationReview {
+                    Button {
+                        showActivationReview = true
+                    } label: {
+                        Text("開始檢視")
+                    }
+                    .buttonStyle(.doodle(.primary))
+                }
             } else if showsMemberUploadNote {
                 // 1.17：成員寫回被拒是預期中的狀態，中性說明、不是紅字（不承諾之後一定會同步）。
                 Text(String(localized: "你是用家庭代碼加入的家長。建立家庭的裝置所做的變更會同步到這台；在這台做的修改目前只保存在這台裝置。"))
@@ -1110,6 +1237,35 @@ struct SettingsView: View {
             }
         }
         .settingsCardRow(background: theme.cream)
+    }
+
+    /// 1.17 PR7（§1.2）：成員端狀態卡的優先序（SYNC_PR7_DESIGN.md §1.2 的表，1→6）。
+    /// 回 nil ＝ 沒有 1.17 狀態要講，維持既有的中性說明（3d55e5b）。
+    /// 鐵則 3：延遲照 §3.3 寫「幾分鐘到幾小時」，不寫「即時」。
+    private var memberSyncStateText: String? {
+        if syncService.memberSyncHaltedPinMismatch {
+            return String(localized: "這個家庭的雲端資料建立者和這台記得的不同，雙向同步已暫停。")
+        }
+        if syncService.memberWaitingForCreatorUpgrade {
+            return String(localized: "建立家庭的那支手機更新到最新版後，才能開始雙向同步；開始前會先請你檢視這段期間的修改。")
+        }
+        if syncService.memberNeedsActivationReview {
+            return String(localized: "這台有修改需要家長檢視後才能開始雙向同步。")
+        }
+        if syncService.memberRosterStatus == MemberRosterStatus.pending {
+            return String(localized: "已把這台的修改送到雲端，等建立家庭的手機上的家長允許後才會開始合併。")
+        }
+        if case .submittedWaitingForMerge(let at) = syncService.memberUploadState {
+            return String(localized: "已送出，等建立家庭的手機合併（\(Self.timeText(at))）。合併通常在幾分鐘到幾小時內完成。")
+        }
+        if case .upToDate(let at) = syncService.memberUploadState {
+            return String(localized: "這台的修改都已送出，和家庭資料一致（\(Self.timeText(at))）。")
+        }
+        return nil
+    }
+
+    static func timeText(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
     }
 
     /// Parents list (editable).
@@ -1133,9 +1289,88 @@ struct SettingsView: View {
         }
     }
 
-    /// 1.17 §5.3：只在建立者路線跑過的家庭顯示（`<code>.deletions.json` 存在；純讀檔存在性檢查）。
-    private var showsRecentDeletionsRow: Bool {
-        !familyCode.isEmpty && syncService.hasRecentDeletionsEntry(code: familyCode)
+    /// 1.17 PR7（§3.4）：「家庭成員」入口列。右側：成員數＋等待允許數（pending > 0 加提示點）。
+    private var familyMembersRow: some View {
+        let roster = FamilyRoster(syncService.creatorRoster)
+        let active = roster.members.filter { $0.status == MemberRosterStatus.active }.count
+        let pending = roster.members.filter { $0.status == MemberRosterStatus.pending }.count
+        return Button {
+            showFamilyMembers = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "person.2.badge.gearshape.fill",
+                iconFill: theme.blue.opacity(0.55),
+                title: String(localized: "家庭成員"),
+                subtitle: Self.familyMembersSubtitle(active: active, pending: pending)
+            ) {
+                if pending > 0 {
+                    Circle()
+                        .fill(theme.orange)
+                        .frame(width: 10, height: 10)
+                        .accessibilityLabel(String(localized: "\(pending) 位等待允許"))
+                }
+                rowChevron
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.paper)
+    }
+
+    /// 「成員 2 位」／「成員 2 位・等待允許 1 位」。
+    static func familyMembersSubtitle(active: Int, pending: Int) -> String {
+        guard pending > 0 else { return String(localized: "成員 \(active) 位") }
+        return String(localized: "成員 \(active) 位・等待允許 \(pending) 位")
+    }
+
+    /// 1.17 PR7（§6.2）：檢視入口（fullScreenCover 掛在 listWithSheets 附近的修飾層）。
+    private var activationReviewRow: some View {
+        Button {
+            showActivationReview = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "arrow.triangle.2.circlepath.icloud.fill",
+                iconFill: theme.orange.opacity(0.55),
+                title: String(localized: "開始雙向同步（有修改要先檢視）")
+            ) {
+                rowChevron
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.cream)
+    }
+
+    /// 1.17 PR7（§3.5）：「已被移出（保留離線副本）」——重新打開全螢幕頁。
+    private var removedNoticeRow: some View {
+        Button {
+            showRemovedPage = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "person.crop.circle.badge.xmark",
+                iconFill: theme.orange.opacity(0.55),
+                title: String(localized: "已被移出（保留離線副本）")
+            ) {
+                rowChevron
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.cream)
+    }
+
+    /// 1.17 §5.3（B5-5）：檔案存在性查詢改事件驅動（onAppear 與 lastSyncTime 變化時）。
+    private func refreshRecentDeletionsRow() {
+        hasRecentDeletions = !familyCode.isEmpty && syncService.hasRecentDeletionsEntry(code: familyCode)
+    }
+
+    /// 1.17 PR7（§5.5 緩解 2）：刪小孩確認訊息。1.16 的句子一字不動；成員路線（這台在這個
+    /// 代碼上走過成員路線）才**追加**舊版裝置警語——開關關閉時 `MemberSyncState.<code>`
+    /// 從來沒被寫過、`memberRoute` 永遠 false，字面與 1.16 完全相同（鐵則 1）。
+    static func deleteChildMessage(name: String, memberRoute: Bool) -> String {
+        let base = String(localized: "將會刪除「\(name)」的所有任務和記錄；這個小孩的日記（含錄音與照片）也會一併刪除，建議先到「日記備份」匯出。此操作無法復原。")
+        guard memberRoute else { return base }
+        return base + "\n\n" + String(localized: "家裡如果有還沒更新到 1.16 以上的裝置，那台裝置會立刻永久刪除這個小孩的紀錄，包括日記，無法復原。")
     }
 
     /// 右側數字：延遲發布中 ＋ 還沒決定的紀錄。
@@ -1494,6 +1729,15 @@ struct SettingsView: View {
             travelShareStatusRow
                 .id("settingsTravelShare")
 
+            // PR7 §2：四種確認卡在設定頁同步區可重入（總覽關掉 App 再進來也找得到）。
+            // 開關關閉時 hasAnyCard 的每個資料來源都是初始值 → 這一列一行都不長（鐵則 1）。
+            if SyncConfirmationCardsView.hasAnyCard(service: syncService, code: familyCode) {
+                SyncConfirmationCardsView()
+                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+
             Button {
                 runSyncCheck()
             } label: {
@@ -1800,6 +2044,16 @@ struct SettingsView: View {
         } catch {
             saveError = error.localizedDescription
         }
+        // 1.17 交接項 (1)（SYNC_PR7_DESIGN.md §3.1）：手動同步＝發現查詢一定查（§3.4，
+        // 不受 10 分鐘節流）。`requestMemberDiscovery` 嚴守包在 `creatorRoster != nil`
+        // 內——開關關閉時它永遠是 nil，一行都不多。家庭快照同步本身是 1.16 既有 API
+        // （其他 UI 入口同款、同節流），手動檢查順帶跑一輪，1.16 家庭的行為與回前景同構。
+        if syncService.creatorRoster != nil {
+            syncService.requestMemberDiscovery(.manualSync)
+        }
+        if let family = families.first {
+            syncService.sync(family: family, profiles: allProfiles, context: modelContext)
+        }
         Task {
             let diag = await CloudKitSharingService.shared.fetchSyncDiagnostics()
             await MainActor.run {
@@ -1965,6 +2219,20 @@ struct SettingsView: View {
                     .parentInkSoft()
             }
             .settingsCardRow(background: theme.paper)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                // §7.3 隱藏選單入口（SYNC_PR7_DESIGN.md §4）：版本列連點 7 次。
+                // 連點後才做環境＋允許名單檢查（絕不在同步路徑上）；不過就什麼都不
+                // 發生——App Store 使用者連點只是點了版本號。
+                syncLabTapCount += 1
+                guard syncLabTapCount >= 7 else { return }
+                syncLabTapCount = 0
+                Task {
+                    if await syncService.syncLabAvailable() {
+                        showSyncLabPIN = true
+                    }
+                }
+            }
 
             // 1.16 家庭刪除修正（R2）：依角色顯示刪除入口，兩個動作分開、各自說明範圍。
             familyDeletionRows
@@ -2658,7 +2926,16 @@ struct SettingsView: View {
             // 欄位剝成 nil——匯出檔不視為家庭代碼等級的信任，不能讓本機引擎去
             // accept 別家的 CKShare 或被較高的 generation 搶走 owner。
             let incoming = pendingJoinCode == nil ? snapshot.strippingTravelShare() : snapshot
+            // 1.17 交接項 (2)（SYNC_PR7_DESIGN.md §3.2）：匯入的星星差異記成 `import:` 事件，
+            // 下一輪同步前先加星也不會讓 V 從 0 起算蓋掉匯入值。recorder 未啟用
+            // （開關關閉／1.16 家庭）時 `record` 第一行就 return，一個位元都不寫。
+            // 前後都讀 `currentFamily.profiles`（同一個 context 的關聯，merge 完即時可讀）
+            // ——不用 @Query 的 `allProfiles`：同一個呼叫內它還是 merge 前的快照。
+            let starsBeforeImport = FamilyImportStarDelta.stars(of: currentFamily.profiles ?? [])
             try SnapshotMergeService.mergeRemote(incoming, into: currentFamily, context: modelContext)
+            // merge 內部已存檔成功（失敗會 rollback＋rethrow，進不了這一行）。
+            FamilyImportStarDelta.recordAfterImport(before: starsBeforeImport,
+                                                    after: FamilyImportStarDelta.stars(of: currentFamily.profiles ?? []))
             if let code = pendingJoinCode {
                 // WP3（稽核 travel A4）：旅行共享的 claim 以這個家庭的雲端快照為準，不和本機的
                 // claim 仲裁——本機若留著別的家庭（較早建立）的 claim，它會贏、被上傳到這個家庭的

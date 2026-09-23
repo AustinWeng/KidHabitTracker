@@ -102,6 +102,37 @@ final class CloudKitSyncService {
     /// 1.17 §5.3（建立者路線）：總覽的一次性橫幅「X 刪除了 N 項，可在「最近刪除」復原」。
     /// `noteCreatorRound` 從記錄上的紀錄算（還沒決定、還沒看過、成員發起的），關閉後寫進 `seenBanners`。
     var creatorNewDeletionBanner: DeletionBanner?
+    /// 1.17 PR7（§3.4）：最近一次成功寫出去的名單（`extRosterJSON`）。**只有建立者路線的
+    /// `noteCreatorRound` 會設**——設定頁「家庭成員」入口的唯一守門：開關關閉時
+    /// `performCreatorSync` 沒有呼叫點（`FamilySyncRoute.decide` 第一行 `guard effectiveOn`），
+    /// 這個屬性永遠是 nil，入口一格都不長出來。
+    var creatorRoster: FamilyRosterPayload?
+    /// 1.17 PR7（§3.4）：成員路線步驟 ④ 讀到「自己在名單上的狀態」（pending／active；
+    /// removed 走 `memberRemovedFromFamily` 的全螢幕頁）。開關關閉時永遠 nil。
+    var memberRosterStatus: String?
+    /// 1.17 PR7（§4.6 第 2 條）：這一輪 `ep ≠ extEpoch`、等家長確認的事件（預設［略過］）。
+    /// 跨輪穩定：事件本體留在成員記錄／outbox（I5），每輪重算都會再出現，所以不持久化。
+    /// 開關關閉時 `noteCreatorRound` 沒有呼叫點，永遠是空陣列（舊世代事件卡的唯一守門）。
+    var creatorPendingConfirmations: [StarEvent] = []
+    /// 1.17 PR7（§4.3／§2.4）：還沒看過的「星星夾到 0」紀錄（來自 `creatorDeletionLog`，
+    /// kind＝starsClamped）。看過寫進 `seenBanners`（`dismissClampAlert`）。
+    var creatorClampAlerts: [DeletionLogEntry] = []
+    /// 1.17 PR7（§4.6 第 1 條）：「雲端的同步紀錄被舊版重建」資訊卡要不要顯示——
+    /// 偵測那一輪建立的新 epoch，家長按［知道了］前一直顯示（持久在 `SeenExtrasRebuilt.<code>`，
+    /// 這裡是它的鏡像，讓 SwiftUI 觀察得到）。
+    var creatorRebuiltNoticeEpoch: String?
+    /// 1.17 PR7：這一輪成功發布用的 extEpoch（舊世代事件的決定要綁 epoch，§4.6）。
+    private(set) var creatorEpoch: String?
+    /// 1.17 PR7（§3.4／§3.5）：家長在「家庭成員」頁按下、還沒隨建立者發布寫出去的決定。
+    /// **記憶體佇列、不持久化**（PIN 憑證本來就不能持久化；App 被殺掉家長重按一次即可）。
+    /// `performCreatorSync` 每次嘗試都整包帶進 `CreatorRosterChanges.decisions`，
+    /// **寫入成功才移除已消化的項目**；失敗保留，列上顯示「還沒送出」。
+    private(set) var pendingRosterDecisions: [CreatorRosterChanges.Decision] = []
+    /// 1.17 PR7（§3.4 交接項 (1)）：下一輪發現查詢要用的觸發。`.manualSync`／`.memberScreen`
+    /// 不受 10 分鐘節流（`MemberDiscoveryThrottle.shouldQuery` 對它們一定回 true）。
+    /// 這一輪真的執行過發現判斷之後清掉（不論查詢成功與否——失敗本來就不更新計時，
+    /// 下一輪 `.syncRound` 仍會再試）。
+    private var pendingDiscoveryTrigger: MemberDiscoveryThrottle.Trigger?
     /// 上面的 1.17 狀態屬於哪個家庭代碼：換代碼（離開、清除、加入另一個家庭）時一起重設，
     /// 不讓上一個家庭的說明與時間留在設定頁。
     private var familyStatusCode: String?
@@ -205,6 +236,12 @@ final class CloudKitSyncService {
     /// v4 note: no longer used as an apply-gate (read-merge-write is
     /// idempotent against our own uploads) — written for diagnostics only.
     private var deviceIdentifier: String { Self.localDeviceIdentifier }
+
+    /// PR7 B5-1：寫進刪除摘要（`vaultDeviceName`）與 vault 檔的裝置**顯示名**——
+    /// 「完整資料存在『…』」要給人看的名字，不是 Keychain 裡的比對鍵（那個還是
+    /// `deviceIdentifier`，`vaultRef` 格式不動）。沒有 user-assigned-device-name
+    /// entitlement 時 iOS 16+ 回型號名（「iPhone」），仍比 UUID 可讀。
+    private var deviceDisplayName: String { UIDevice.current.name }
 
     /// 同一個值的靜態入口（`@MainActor`，和整個類別一樣）：兩段式卡片的［刪除］掛鉤替 vault 檔補
     /// `vaultRef` 時用（`CreatorDeletionHooks`，不經 `shared`）。
@@ -687,6 +724,142 @@ final class CloudKitSyncService {
         deletionStore.exists(code: code)
     }
 
+    /// 1.17 PR7（§3.4／§3.5）：家長在「家庭成員」頁按下決定（允許／不允許／移除／重新允許）。
+    /// `proof` 只有通過家長 PIN 才鑄造得出來（`ParentPINProof.verify`）——型別層面擋住
+    /// 「忘了驗 PIN 就改名單」。進佇列而不當場改：名單的正本在 `extRosterJSON`，只有
+    /// 建立者發布那一次條件寫入改得動（`FamilyRoster.apply` 在 planner 裡跑）。
+    /// 呼叫端接著自己 `sync(...)` 讓決定盡快送出。
+    func enqueueRosterDecision(_ decision: FamilyRoster.Decision, memberId: String, proof: ParentPINProof) {
+        pendingRosterDecisions.append(CreatorRosterChanges.Decision(decision, memberId: memberId, proof: proof))
+    }
+
+    /// 這位成員有還沒送出的決定嗎（「家庭成員」列顯示「還沒送出」）。
+    func hasPendingRosterDecision(memberId: String) -> Bool {
+        pendingRosterDecisions.contains { $0.memberId == memberId }
+    }
+
+    /// 1.17 PR7（§3.4 交接項 (1)）：下一輪建立者同步的發現查詢改用這個觸發（不受 10 分鐘節流）。
+    /// 只記「最強的一個」：manualSync／memberScreen 蓋過 nil；已經有就不降級。
+    /// 開關關閉時呼叫它無害——`performCreatorSync` 沒有呼叫點，觸發永遠不會被消化，
+    /// 也不會多打任何一次 CloudKit（呼叫端本來就包在 `creatorRoster != nil` 之內）。
+    func requestMemberDiscovery(_ trigger: MemberDiscoveryThrottle.Trigger) {
+        guard trigger != .syncRound else { return }
+        pendingDiscoveryTrigger = trigger
+    }
+
+    // MARK: - PR7 §2 四種確認卡的家長決定
+
+    /// 卡片按鈕共用的「家長選擇轉成 `adj:` 事件」（§4.7、§4.8：走 ledger 的一般套用流程，
+    /// 絕不直接改值）。回 false ＝ 沒有記錄成（記錄器未啟用或寫入失敗），**呼叫端不能
+    /// 當作成功收尾**（§2.1 不清偵測紀錄、§2.2 不記 decidedAt）。
+    ///
+    /// 沒有伴隨的 model 改動，所以 record 之後立刻 commit（不等安全網的延遲 commit），
+    /// 事件馬上進 committed、下一輪同步就會發布。
+    private func recordCardAdjustment(childId: UUID, dCur: Int, dTot: Int) -> Bool {
+        let outcome = StarEventRecorder.shared.record { session in
+            StarEvent.general(src: StarEventSource.adjustment(), child: childId,
+                              dCur: dCur, dTot: dTot, ep: session.epoch, by: session.by)
+        }
+        guard outcome == .recorded else { return false }
+        StarEventRecorder.shared.commit()
+        return true
+    }
+
+    /// §2.1 舊版覆寫卡：家長對一個小孩做完決定。`keepCurrent` 只清偵測紀錄；
+    /// ［改成 N］／［手動輸入］記 `adj:` 事件（差額＝目標值 − 目前 canonical 值），
+    /// 記錄失敗時**偵測紀錄保留**（卡片還在，家長可以再按）。呼叫端接著自己 `sync(...)`。
+    @discardableResult
+    func resolveLegacyOverwrite(childId: UUID, code: String, choice: LegacyOverwriteChoice,
+                                proof: ParentPINProof) -> Bool {
+        _ = proof   // 型別層面的 PIN 閘：只有 ParentPINGateSheet 鑄造得出來。
+        let state = LegacyOverwriteStore.load(code: code)
+        guard let entry = state.children[childId.uuidString.uppercased()] else { return false }
+        if let delta = choice.adjustment(for: entry) {
+            guard recordCardAdjustment(childId: childId, dCur: delta.dCur, dTot: delta.dTot) else {
+                return false
+            }
+        }
+        LegacyOverwriteStore.clearChild(childId, code: code)
+        return true
+    }
+
+    /// §2.2 §4.8 卡［加進家庭］：差額轉成 `adj:` 事件。**不清旗標、不改本機**——事件套用
+    /// 發布後 canonical 追上，差異消失才照既有規則清（先清旗標的話，「事件還沒套用」的
+    /// 窗口會把本機值覆寫回去）。記 `decidedAt` 讓卡片不再出現、也不能按第二次
+    /// （每按一次都是一筆新事件＝星星加兩次）。
+    @discardableResult
+    func addUnexplainedDiffToFamily(childId: UUID, code: String, proof: ParentPINProof) -> Bool {
+        _ = proof
+        var diffs = UnexplainedStarStore.load(code: code)
+        guard var diff = diffs[childId], diff.decidedAt == nil else { return false }
+        guard recordCardAdjustment(childId: childId, dCur: diff.currentDelta,
+                                   dTot: diff.totalDelta) else { return false }
+        diff.decidedAt = Date()
+        diffs[childId] = diff
+        UnexplainedStarStore.save(diffs, code: code)
+        return true
+    }
+
+    /// §2.2 §4.8 卡［以家庭資料為準］：把小孩覆寫成 `canonicalPlusPending`（含它的時鐘）
+    /// ＋清旗標＋記出處（SelfWritten）。這是規格明文「直接照 §4.3 覆蓋」的唯一直接改值點，
+    /// 而且值就是重算值本身。
+    @discardableResult
+    func adoptCanonicalStars(childId: UUID, code: String, profiles: [UserProfile],
+                             context: ModelContext, proof: ParentPINProof) -> Bool {
+        _ = proof
+        var diffs = UnexplainedStarStore.load(code: code)
+        guard let diff = diffs[childId],
+              let child = profiles.first(where: { $0.id == childId && $0.role == .child })
+        else { return false }
+        let target = diff.canonicalPlusPending
+        child.currentStars = target.currentStars
+        child.totalStarsEarned = target.totalStarsEarned
+        child.starsUpdatedAt = target.starsUpdatedAt
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            return false
+        }
+        // 寫入點 (c)：存檔成功之後才清旗標、記出處。
+        diffs[childId] = nil
+        UnexplainedStarStore.save(diffs, code: code)
+        SelfWrittenStars.record([childId: target], code: code)
+        return true
+    }
+
+    /// §2.3 舊世代事件卡：家長對一批事件按［套用］／［略過］。決定記在
+    /// `CreatorSyncStore`（綁 epoch，再換世代自動作廢）→ 下一輪 `loadApprovals` 進 planner
+    /// → applied 走 `approvedOldGenerationIds` 套用、skipped 寫進 `extDecidedStarEvents`。
+    /// 呼叫端接著自己 `sync(...)`。
+    @discardableResult
+    func recordOldGenerationDecision(ids: Set<UUID>, decision: DecidedStarEventSet.Decision,
+                                     proof: ParentPINProof) -> Bool {
+        _ = proof
+        guard !ids.isEmpty, let code = familyStatusCode, !code.isEmpty,
+              let epoch = creatorEpoch, !epoch.isEmpty else { return false }
+        guard creatorStore.recordDecision(ids, decision: decision, code: code, epoch: epoch) else {
+            return false
+        }
+        // 卡片立即收掉這幾筆；下一輪 planner 讀了決定之後它們也不會再進 needsConfirmation。
+        creatorPendingConfirmations.removeAll { ids.contains($0.id) }
+        return true
+    }
+
+    /// §4.6 第 1 條資訊卡［知道了］（純告知，不改資料，所以不需要 PIN）。
+    func acknowledgeExtrasRebuilt(code: String) {
+        SeenExtrasRebuilt.acknowledge(code: code)
+        creatorRebuiltNoticeEpoch = SeenExtrasRebuilt.pendingEpoch(code: code)
+    }
+
+    /// §2.4 夾到 0 橫幅的關閉（一次性；資訊卡不需要 PIN）。
+    func dismissClampAlert(_ entry: DeletionLogEntry) {
+        if let code = familyStatusCode, !code.isEmpty {
+            deletionStore.markBannerSeen([entry.key], code: code)
+        }
+        creatorClampAlerts.removeAll { CreatorDeletionStore.bannerKey($0.key) == CreatorDeletionStore.bannerKey(entry.key) }
+    }
+
     /// 這台在成員記錄 `activation.reviewedByDevice` 裡的代號（§6.4）。
     /// internal：§6 的檢視畫面與 `MemberRouteTests` 都要拿它，**不對外暴露 deviceIdentifier 原值**。
     var memberDeviceTag: String { MemberActivation.deviceTag(deviceIdentifier) }
@@ -737,6 +910,8 @@ final class CloudKitSyncService {
         // ④ 名單狀態。名單上沒有自己＝還在等核准（pending）。
         let mine = roster.members.first { $0.memberId == me }
         let status = mine?.status ?? MemberRosterStatus.pending
+        // PR7 §1.2：設定頁的成員狀態卡讀這個（pending＝「等建立者允許」）。只有這條路線會設。
+        memberRosterStatus = status
         if status == MemberRosterStatus.removed {
             memberRemovedFromFamily = true
             memberUploadState = .idle
@@ -933,6 +1108,8 @@ final class CloudKitSyncService {
         var fetched: MemberRecordStore.BatchFetch?
         var discovered: [MemberRecordDTO] = []
         var discoveryOutcome: FamilyRoster.DiscoveryOutcome?
+        /// PR7：這一輪最後一次嘗試帶出去的家長決定（寫入成功才從佇列移除）。
+        var consumedDecisions: [CreatorRosterChanges.Decision] = []
         var lastState: CreatorServerState?
         var lastPlan: MemberMergeGate.MergePlan?
         var lastDetected: [DetectedDeletion] = []
@@ -968,7 +1145,11 @@ final class CloudKitSyncService {
                         let batch = await memberStore.fetchMembers(names: roster.fetchTargets)
                         guard Self.mayStillMerge(family: family, code: code) else { return nil }
                         // ③b 需要時跑發現查詢（§3.4，10 分鐘節流；失敗不更新計時，只記診斷）。
-                        if MemberDiscoveryThrottle.shouldQuery(code: code, trigger: .syncRound, now: now) {
+                        // PR7 交接項 (1)：手動同步與「家庭成員」頁 onAppear 排進來的觸發不受節流；
+                        // 用過（不論查詢成敗）就清掉，失敗時下一輪 .syncRound 仍會再試。
+                        let trigger = self.pendingDiscoveryTrigger ?? .syncRound
+                        self.pendingDiscoveryTrigger = nil
+                        if MemberDiscoveryThrottle.shouldQuery(code: code, trigger: trigger, now: now) {
                             switch await memberStore.discover(code: code) {
                             case .records(let records):
                                 discovered = records
@@ -1023,8 +1204,10 @@ final class CloudKitSyncService {
                     let label: (String) -> String? = { roster.member(memberId: $0)?.label }
                     let split = HeldDeletionPolicy.split(detected, hours: heldHours, now: now, byLabel: label)
                     let vaultRefs = self.vault.save(detected, from: preRound, canonicalStars: state.baseline.values,
-                                                    byLabel: label, code: code, device: self.deviceIdentifier, now: now)
-                    let newEntries = detected.map { $0.logEntry(byLabel: label($0.byMemberId), vaultRef: vaultRefs[$0.key]) }
+                                                    byLabel: label, code: code, device: self.deviceIdentifier,
+                                                    deviceDisplayName: self.deviceDisplayName, now: now)
+                    let newEntries = detected.map { $0.logEntry(byLabel: label($0.byMemberId), vaultRef: vaultRefs[$0.key],
+                                                                vaultDeviceName: vaultRefs[$0.key] == nil ? nil : self.deviceDisplayName) }
                     guard self.deletionStore.record(newEntries, held: split.held, replacingHeld: heldState.remaining,
                                                     decisions: heldState.newDecisions, code: code) else {
                         self.creatorRoundDiagnostic = "deletion-journal-write-failed"
@@ -1061,6 +1244,11 @@ final class CloudKitSyncService {
                     //    只算值、不碰本機 store。
                     var changes = CreatorRosterChanges()
                     changes.discovered = discovered
+                    // PR7 §3.4／§3.5：家長在「家庭成員」頁按下的決定，整包帶進這一次嘗試
+                    //（衝突重試以較新記錄上的名單為底重套，佇列在 await 期間長進來的也帶上）。
+                    // 寫入成功才出清（⑦ 之後），失敗保留、列上顯示「還沒送出」。
+                    changes.decisions = self.pendingRosterDecisions
+                    consumedDecisions = self.pendingRosterDecisions
                     changes.absorbed = plan.absorbed          // 只有真的合併過內容的 active 成員前進 absorbedTag
                     changes.sighted = plan.sighted
                     changes.missingRecordNames = batch.missing
@@ -1122,6 +1310,10 @@ final class CloudKitSyncService {
         // 設計 §7.2：這一輪建的（或換的）epoch 現在才算數。
         activateCreatorRecorder(code: code, epoch: outcome.epoch,
                                 generation: outcome.extras.syncState?.generation ?? 0)
+        // PR7 §3.4：這一輪真的寫出去的家長決定出清；await 期間才進佇列的留到下一輪。
+        if !consumedDecisions.isEmpty {
+            pendingRosterDecisions.removeAll { consumedDecisions.contains($0) }
+        }
         if let discoveryOutcome {
             MemberDiscoveryThrottle.noteSuccess(code: code, outcome: discoveryOutcome, now: now)
         }
@@ -1157,14 +1349,38 @@ final class CloudKitSyncService {
         // 不是「被舊版重建」——第一次開啟不該跳「成員需要重新允許」的卡片。
         creatorExtrasRebuilt = (state?.extrasRebuilt ?? false) && hadMirror
         creatorLegacyOverwrite = state?.legacyOverwrite
+        // PR7 §4.7／§5.5：偵測是一輪性的（這一輪發布就把 extDataHash 更新成現值，下一輪
+        // 偵測消失），卡片與「舊版裝置」警示會閃現即逝——merge 進本機 store 才留得住。
+        if let overwrite = state?.legacyOverwrite {
+            LegacyOverwriteStore.record(overwrite, code: outcome.code, now: outcome.now)
+        }
+        // PR7 §4.6 第 1 條：重建卡同理（一輪性偵測 → 持久已讀旗標）；epoch＝這一輪建立的新 epoch。
+        if creatorExtrasRebuilt {
+            SeenExtrasRebuilt.noteDetected(epoch: outcome.epoch, code: outcome.code)
+        }
+        creatorRebuiltNoticeEpoch = SeenExtrasRebuilt.pendingEpoch(code: outcome.code)
+        // PR7 §4.6 第 2 條：ep ≠ extEpoch、等家長確認的事件（舊世代事件卡；決定綁這個 epoch）。
+        // 家長剛決定「略過」的那一輪：planner 在 apply **之後**才把 skipped 記進
+        // `extDecidedStarEvents`，所以 result.needsConfirmation 這一輪還帶著它——
+        // 以這一輪寫出去的已決定集合再濾一次，決定過的不再出卡（下一輪 ledger 會
+        // 自己走 skippedAlreadyDecided）。
+        creatorEpoch = outcome.epoch
+        creatorPendingConfirmations = outcome.plan.result.needsConfirmation
+            .filter { outcome.extras.decided.decision(for: $0.id) == nil }
+        // PR7 §3.4：設定頁「家庭成員」讀的名單＝這一輪成功寫出去的 extRosterJSON。
+        creatorRoster = outcome.extras.roster
         creatorMembersNeedingUpgrade = plan?.skipNotes(.needsUpgrade).count ?? 0
         creatorStoppedAbsorbing = outcome.plan.stoppedAbsorbing
         // §5.3／§5.4：最近一次真的寫出去的延遲清單與刪除紀錄（「最近刪除」與總覽橫幅的來源）。
         creatorHeldDeletions = outcome.extras.heldTombstones
         creatorDeletionLog = outcome.extras.deletionLog
+        let seenBanners = deletionStore.seenBanners(code: outcome.code)
         creatorNewDeletionBanner = DeletionBanner.build(log: outcome.extras.deletionLog,
-                                                        seen: deletionStore.seenBanners(code: outcome.code),
+                                                        seen: seenBanners,
                                                         now: outcome.now)
+        // PR7 §2.4：夾到 0 的一次性橫幅（同一份 seenBanners 機制）。
+        creatorClampAlerts = StarsClampedAlert.build(log: outcome.extras.deletionLog,
+                                                     seen: seenBanners, now: outcome.now)
         let result = outcome.plan.result
         var parts = [
             "members=\(plan?.mergedCount ?? 0)/\(fetch?.found.count ?? 0)",
@@ -1291,6 +1507,9 @@ final class CloudKitSyncService {
         )
 
         var diffs = UnexplainedStarStore.load(code: code)
+        // PR7 §4.8 出處：這台自己最後寫進本機 store 的星星值（寫入點見 `SelfWrittenStars`）。
+        let selfWritten = SelfWrittenStars.load(code: code)
+        var selfWrittenUpdates: [UUID: StarsValue] = [:]
         var compared: Set<UUID> = []
         var changed = false
         for child in children {
@@ -1306,24 +1525,33 @@ final class CloudKitSyncService {
             let expectedValue = expected[child.id] ?? canonicalValue
 
             // §4.8：本機時鐘比 canonical 新、而且值對不起來 → 很可能是同一個 Apple ID
-            // 上的另一台（1.16 或還沒發布的 1.17）改的。這一輪不覆蓋。
+            // 上的另一台（1.16 或還沒發布的 1.17）改的。這一輪不覆蓋——除非出處判定
+            // 說這筆較新的本機值是**這台自己寫的**（下一段）。
             if StarEventLedger.isUnexplained(local: localValue, canonical: canonicalValue,
                                              expected: expectedValue) {
-                if var diff = diffs[child.id] {
-                    diff.successfulReadsSince += 1
-                    diff.localValue = localValue
-                    diff.canonicalPlusPending = expectedValue
-                    diffs[child.id] = diff
-                } else {
-                    diffs[child.id] = UnexplainedStarDiff(childId: child.id, firstSeenAt: now,
-                                                          localValue: localValue,
-                                                          canonicalPlusPending: expectedValue)
+                // PR7 §4.8「已知殘留」：本機值和「自己最後寫進 store 的值」三元組全等
+                // （含時鐘）＝差異是這台自己造成的殘留，不是別台鏡射來的 → 直接採用
+                // 重算值、清旗標、不出卡片。**判定只能靠出處，不能靠「沒有待套用事件」**
+                // ——F18（同 Apple ID 的 1.16 加扣星）正好一筆待套用事件都沒有，
+                // 用後者會靜默蓋掉 1.16 的星星（§4.8 明文否決）。
+                if !SelfWrittenStars.isSelfWritten(local: localValue,
+                                                   recorded: selfWritten[child.id]) {
+                    if var diff = diffs[child.id] {
+                        diff.successfulReadsSince += 1
+                        diff.localValue = localValue
+                        diff.canonicalPlusPending = expectedValue
+                        diffs[child.id] = diff
+                    } else {
+                        diffs[child.id] = UnexplainedStarDiff(childId: child.id, firstSeenAt: now,
+                                                              localValue: localValue,
+                                                              canonicalPlusPending: expectedValue)
+                    }
+                    continue
                 }
-                continue
             }
 
-            // 差異消失（或本來就沒有差異）：清掉旗標。清除條件是「差異消失」，不是
-            // 「沒有待套用的事件」（§4.8 明寫不採用後者）。
+            // 差異消失（或本來就沒有差異、或是自己寫的殘留）：清掉旗標。清除條件是
+            // 「差異消失」或「出處＝自己」，不是「沒有待套用的事件」（§4.8 明寫不採用後者）。
             diffs[child.id] = nil
             guard localValue.currentStars != expectedValue.currentStars
                     || localValue.totalStarsEarned != expectedValue.totalStarsEarned else { continue }
@@ -1332,6 +1560,7 @@ final class CloudKitSyncService {
             // 寫回的星星時鐘照 canonical（§4.3）：憑空製造比 canonical 新的時鐘，
             // 下一輪就會把自己判成 §4.8 的無法解釋差異。
             child.starsUpdatedAt = expectedValue.starsUpdatedAt
+            selfWrittenUpdates[child.id] = expectedValue
             changed = true
         }
         // 已經不在比對範圍的小孩（刪掉了、或變成只在這台）不留殘留旗標。
@@ -1343,10 +1572,13 @@ final class CloudKitSyncService {
         } catch {
             // 和 `SnapshotMergeService.apply` 同一種處理：存檔失敗就把這一輪的星星改動
             // 全部退回，不要讓半套的值留在 context 裡被畫面與下一輪匯出看見。
+            // 出處也不記：store 裡實際還是舊值，記了會把別台稍後鏡射來的同值誤判成自己寫的。
             context.rollback()
             print("[FamilySync] star recalc save failed")
             return false
         }
+        // 寫入點 (a)：存檔成功了，這些值從此是「這台自己寫的」。
+        SelfWrittenStars.record(selfWrittenUpdates, code: code)
         return true
     }
 
@@ -1753,6 +1985,10 @@ final class CloudKitSyncService {
     /// 1.17：換了家庭代碼（或第一次同步）時，把上一個家庭留下的 1.17 狀態清掉。
     private func resetFamilyStatusIfCodeChanged(_ code: String) {
         guard familyStatusCode != code else { return }
+        // PR7：決定佇列與發現觸發只在「真的換了家庭」時作廢。程序啟動後的第一輪
+        // （nil → code）不可能帶著別的家庭的殘留（都是記憶體狀態），而「先按決定、
+        // 立刻同步」的呼叫順序必須成立——第一輪就把剛按的決定清掉會讓它無聲消失。
+        let hadPreviousFamily = familyStatusCode != nil
         familyStatusCode = code
         memberUploadNotAllowed = false
         lastDownloadSyncTime = nil
@@ -1771,6 +2007,16 @@ final class CloudKitSyncService {
         creatorHeldDeletions = []
         creatorDeletionLog = []
         creatorNewDeletionBanner = nil
+        creatorRoster = nil
+        memberRosterStatus = nil
+        creatorPendingConfirmations = []
+        creatorClampAlerts = []
+        creatorRebuiltNoticeEpoch = nil
+        creatorEpoch = nil
+        if hadPreviousFamily {
+            pendingRosterDecisions = []
+            pendingDiscoveryTrigger = nil
+        }
     }
 
     /// 1.17：寫回 family-<code> 的錯誤是不是「成員沒有寫入權限」（純判定在 FamilyUploadRejection）。
@@ -1788,6 +2034,23 @@ final class CloudKitSyncService {
     private func currentUserRecordName() async -> String? {
         guard Self.isICloudSignedIn else { return nil }
         return await gateway.currentUserRecordName()
+    }
+
+    // MARK: - §7.3 隱藏除錯選單（SYNC_PR7_DESIGN.md §4）
+
+    /// 「同步實驗室」入口的雙閘：環境（sandbox／xcode）＋允許名單。
+    /// **只在版本列連點之後呼叫**，絕不在同步路徑上（`AppTransaction.shared` 可能丟錯
+    /// 或跳登入框）。App Store 環境在 `DebugSwitchOverride.isAvailable` 的第一道就斷
+    /// （fail-closed），連點只是點了版本號、什麼都不發生。
+    func syncLabAvailable() async -> Bool {
+        let environment = await DebugSwitchOverride.currentEnvironment()
+        let me = await currentUserRecordName()
+        return DebugSwitchOverride.isAvailable(environment: environment, userRecordName: me)
+    }
+
+    /// §7.3 隱藏選單的［立刻重讀開關］：不看新鮮度的 force 重讀。
+    func refreshAppConfigNow() async {
+        await appConfigReader.refresh()
     }
 
     /// 單筆操作的錯誤有時包在 partialFailure 裡。
