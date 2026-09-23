@@ -1085,19 +1085,43 @@ private struct GrowthChartCard: View {
         .chartXScale(domain: xDomain)
         .chartYScale(domain: yDomain)
         .chartXAxis {
-            AxisMarks { value in
-                AxisGridLine()
-                    .foregroundStyle(axisGridColor)
-                AxisValueLabel {
-                    if let v = value.as(Double.self) {
-                        Text(Self.ageLabel(v, span: xDomain.upperBound - xDomain.lowerBound))
-                            .font(axisLabelFont)
-                            .foregroundStyle(axisLabelColor)
+            if isStyled {
+                // 1.17 B／C：SF Rounded bold 11 比 Gaegu 寬，繪圖區又讓出右側 22pt 給 P 值標籤；
+                // Charts 只給最後一個標籤「格線到繪圖區右緣」的寬度，「8.2 歲」被截成「8.2…」。
+                // 放不下時整個標籤縮小（最多到 70%），不截字。照自然寬度畫（fixedSize）在英文
+                // 會和隔壁疊字；greedy 會把中文的最後一個標籤整個拿掉——都不採用。
+                AxisMarks { value in
+                    AxisGridLine()
+                        .foregroundStyle(axisGridColor)
+                    AxisValueLabel {
+                        if let v = value.as(Double.self) {
+                            ageAxisText(v)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
+                    }
+                }
+            } else {
+                // 經典簡約兩條路：標籤的 view 型別維持原樣（在標籤裡面包 if／else，
+                // Charts 的標籤位置就會差 1/3pt）。
+                AxisMarks { value in
+                    AxisGridLine()
+                        .foregroundStyle(axisGridColor)
+                    AxisValueLabel {
+                        if let v = value.as(Double.self) {
+                            ageAxisText(v)
+                        }
                     }
                 }
             }
         }
         .chartYAxis { doodleYAxis }
+    }
+
+    private func ageAxisText(_ ageYears: Double) -> some View {
+        Text(Self.ageLabel(ageYears, span: xDomain.upperBound - xDomain.lowerBound))
+            .font(axisLabelFont)
+            .foregroundStyle(axisLabelColor)
     }
 
     private var dateChart: some View {
