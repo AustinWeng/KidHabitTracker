@@ -693,11 +693,12 @@ final class DiaryRecorderService {
     /// 關閉（dealloc）再刪，不對開著的檔案動手。
     /// 修復：idle 時呼叫（沒有 engine）不再背景動 AVAudioSession——先前
     /// 不管有沒有真的錄過都會呼叫 setActive(false, .notifyOthersOnDeactivation)，
-    /// 會在使用者根本沒錄過音時，無端打斷其他 App 的背景播放（例如音樂）；
-    /// 這支通知也真的會發出去，在整套測試裡曾經延遲到下一支真錄音測試的
-    /// 錄音區間內才執行，把剛起的另一顆 engine 錄壞（DiaryRecorderServiceTests.
-    /// testEngineConfigurationChangeStopsRecordingWithMeasuredDuration 全套時
-    /// 偶發 finalizeFailed 的根因）。
+    /// 會在使用者根本沒錄過音時，無端打斷其他 App 的背景播放（例如音樂）。
+    /// 注意：這不是 DiaryRecorderServiceTests.testEngineConfigurationChange…
+    /// 在 2026-09-23 上午全套偶發 finalizeFailed 的已知根因——獨立複驗把這段退回
+    /// 修改前的版本全套跑 4 次仍全過，探針也顯示背景 setActive(false) 延遲落在
+    /// 下一支測試的錄音區間時錄音照樣完成。那幾次失敗的根因未定位，目前推測是
+    /// 主機高負載讓驗證器 3 秒逾時（2026-09-23 獨立複驗結論，見提交「更正 ee5f005 對錄音測試失敗的根因說明」）。
     func cancelRecording() {
         let box = detachForTeardown()
         UIApplication.shared.isIdleTimerDisabled = false   // 1.14：取消路徑也要還原

@@ -545,10 +545,10 @@ final class DiaryRecorderServiceTests: XCTestCase {
         XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled, "取消後必須還原自動鎖屏")
         XCTAssertEqual(service.state, .idle)
         // 等背景 teardown（engine.stop／session 停用）真的做完再讓這支測試結束，
-        // 不然下一支測試緊接著起新 engine 時，這顆還沒收尾的 session 停用可能
-        // 延遲發生在它的錄音區間裡，把它的錄音錄壞（全套執行時曾經這樣間歇
-        // 造成 testEngineConfigurationChangeStopsRecordingWithMeasuredDuration
-        // finalizeFailed，見 DiaryRecorderService.cancelRecording 的修復註解）。
+        // 讓下一支真錄音測試從乾淨的狀態開始（測試隔離的好習慣）。
+        // 這不是 testEngineConfigurationChangeStopsRecordingWithMeasuredDuration
+        // 在 2026-09-23 上午全套偶發 finalizeFailed 的已知根因：退回修改前的版本
+        // 全套 4 次仍全過，那幾次失敗的根因未定位（推測是主機高負載讓驗證器逾時）。
         let cancelDeadline = Date().addingTimeInterval(15)
         while service.isCancelling, Date() < cancelDeadline {
             try await Task.sleep(for: .milliseconds(100))
