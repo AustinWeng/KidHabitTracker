@@ -27,6 +27,10 @@ import SwiftUI
 /// 下緣圓角 36），兩者都拿掉格線；visualStyle `.classic`（經典簡約的家長在
 /// ParentTabView 之外）維持 1.16 的格線紙。
 struct DoodlePaperBackground: View {
+    /// false＝清爽繪本不畫固定高度的頂部色帶，由頁面用 `StyleHeaderBand` 畫跟著內容的色帶
+    /// （旅行地點卡）。糖果貼紙與經典簡約不受影響。
+    var showsBand = true
+
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var style
     @Environment(\.visualStyle) private var visualStyle
@@ -36,7 +40,7 @@ struct DoodlePaperBackground: View {
             ParentClassicColors.background
                 .ignoresSafeArea()
         } else if visualStyle != .classic {
-            StyleBackdrop(band: .parent)
+            StyleBackdrop(band: showsBand ? .parent : nil)
         } else {
             ZStack {
                 theme.paper
@@ -368,14 +372,11 @@ struct DoodleIconBadge: View {
     @Environment(\.styleTokens) private var tokens
 
     /// A stored icon name can outrun the OS symbol catalog (e.g. the seeded
-    /// "ferriswheel" reward is missing from some simulator runtimes) — an
-    /// unresolvable name would render an empty stamp, so fall back to a
-    /// neutral doodle-friendly glyph.
+    /// "ferriswheel" reward is missing from the iOS 26+ catalogs) — an
+    /// unresolvable name would render an empty stamp. 1.17：和小孩端共用
+    /// `StoredSymbol`——已知失效的名稱換成替代符號，其他找不到的仍退回 sparkles。
     private var resolvedName: String {
-        #if canImport(UIKit)
-        if UIImage(systemName: systemName) == nil { return "sparkles" }
-        #endif
-        return systemName
+        StoredSymbol.displayName(systemName)
     }
 
     var body: some View {
@@ -742,6 +743,9 @@ struct DoodleSettingsRow<Trailing: View>: View {
 /// sheets). Doodle: ink icon on a cream circle, primary fill + ink ring when
 /// selected. Classic: secondary icon on a field fill, primary tint + ring
 /// when selected.
+///
+/// 1.17：編輯表單會把獎勵／範本現在存的名稱補進格子裡（可能是舊版的失效名稱），
+/// 所以圖示一律經過 `StoredSymbol` 解析，不會畫出空格。
 struct DoodleIconPickerCell: View {
     let systemName: String
     let isSelected: Bool
@@ -758,7 +762,7 @@ struct DoodleIconPickerCell: View {
 
     var body: some View {
         if style == .classic {
-            Image(systemName: systemName)
+            Image(storedSymbol: systemName)
                 .font(iconFont)
                 .foregroundStyle(isSelected ? theme.primary : Color.secondary)
                 .frame(width: size, height: size)
@@ -771,7 +775,7 @@ struct DoodleIconPickerCell: View {
         } else if visualStyle != .classic {
             styledBody
         } else {
-            Image(systemName: systemName)
+            Image(storedSymbol: systemName)
                 .font(iconFont)
                 .foregroundStyle(isSelected ? theme.ink : theme.inkSoft.opacity(0.6))
                 .frame(width: size, height: size)
@@ -796,7 +800,7 @@ struct DoodleIconPickerCell: View {
         let borderWidth: CGFloat = isSelected ? (candy ? (size >= 44 ? 4 : 3) : 2.5) : 1.5
         let icon: Color = isSelected ? (candy ? tokens.ink : tokens.text) : tokens.inkSoft
 
-        return Image(systemName: systemName)
+        return Image(storedSymbol: systemName)
             .font(iconFont)
             .foregroundStyle(icon)
             .frame(width: size, height: size)
@@ -817,6 +821,8 @@ struct DoodleIconPickerCell: View {
 /// - B／C：6 欄。小格的命中區撐到 44pt 以後，欄距（格寬＋間距）也要 ≥ 44 才不會和
 ///   隔壁重疊；7 欄在 375–402pt 寬的 iPhone 只有約 40–43.7pt（iPhone 17 Pro 實測 43.7），
 ///   6 欄是 46.5–51pt。列距 12 → 每列 48pt，上下也不重疊（§5.2）。
+/// - 選中比對也看 `StoredSymbol.canonical`：舊資料存的 `ferriswheel` 會標在它的替代符號
+///   `ticket.fill` 那一格；沒按其他格就儲存時，存的仍是原字串（不改使用者資料）。
 struct DoodleIconPickerGrid: View {
     let icons: [String]
     @Binding var selection: String
@@ -831,7 +837,10 @@ struct DoodleIconPickerGrid: View {
                 Button {
                     selection = icon
                 } label: {
-                    DoodleIconPickerCell(systemName: icon, isSelected: selection == icon)
+                    DoodleIconPickerCell(
+                        systemName: icon,
+                        isSelected: selection == icon || StoredSymbol.canonical(selection) == icon
+                    )
                 }
                 .buttonStyle(.plain)
             }

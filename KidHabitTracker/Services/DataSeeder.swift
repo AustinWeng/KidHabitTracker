@@ -9,7 +9,7 @@ struct DataSeeder {
     /// Avoid compound symbols like `figure.and.child.holdinghands` — their
     /// internal sublayers (e.g. "child1") can log noisy
     /// "No symbol named … found in system symbol set" warnings on iOS 26.
-    private static let childAvatars = [
+    static let childAvatars = [
         "figure.child", "face.smiling.inverse", "star.circle.fill",
         "heart.circle.fill", "moon.circle.fill"
     ]
@@ -190,7 +190,7 @@ struct DataSeeder {
         ("new_book", "買一本新書", "book.closed.fill", 30, .medium),
         ("choose_weekend", "選週末活動", "figure.hiking", 40, .medium),
         ("small_toy", "小玩具", "teddybear.fill", 50, .medium),
-        ("theme_park_day", "遊樂園一日遊", "ferriswheel", 100, .large),
+        ("theme_park_day", "遊樂園一日遊", "ticket.fill", 100, .large),
         ("new_game", "新遊戲", "gamecontroller.fill", 120, .large),
         ("wish_grand_prize", "許願清單大獎", "star.fill", 250, .epic),
     ]
@@ -210,7 +210,10 @@ struct DataSeeder {
     }
 
     private static func seedDefaultRewards(family: Family, in context: ModelContext) {
-        for entry in defaultRewards {
+        // 1.17：同星數的獎勵依建立時間排（`sortedInCatalogOrder`）。預設獎勵的建立時間明確
+        // 照目錄順序各錯開 1 毫秒——不靠時鐘解析度，「選晚餐菜色」一定排在「晚睡 15 分鐘」前面。
+        let base = Date()
+        for (index, entry) in defaultRewards.enumerated() {
             let reward = Reward(
                 family: family,
                 title: localizedSeedTitle(entry.title),
@@ -219,6 +222,7 @@ struct DataSeeder {
                 tier: entry.tier,
                 builtinKey: entry.key
             )
+            reward.createdAt = base.addingTimeInterval(Double(index) * 0.001)
             context.insert(reward)
         }
     }
@@ -562,7 +566,8 @@ struct DataSeeder {
         // Redemption demo rows so the parent-side screenshots exercise the
         // pending-redemption banner/queue and the dashboard history list:
         // one pending request (沛沛) + two resolved ones (阿倢).
-        let rewardCatalog = (family.rewards ?? []).sorted { $0.cost < $1.cost }
+        // 1.17：用獎勵目錄的順序（同星數再比建立時間），核准的那筆每次都是同一個獎勵。
+        let rewardCatalog = (family.rewards ?? []).sortedInCatalogOrder()
         if let cheap = rewardCatalog.first {
             let pending = RewardRedemption(reward: cheap, redeemedBy: pei)
             pending.requestedAt = Calendar.current.date(byAdding: .hour, value: -2, to: Date()) ?? Date()

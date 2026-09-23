@@ -854,7 +854,8 @@ struct TaskTemplateEditView: View {
     @State private var saveError: String?
 
     /// Task-flavored icon choices (superset of the seeded templates' icons).
-    private static let iconOptions = [
+    /// （1.17：internal，StoredSymbolTests 逐一確認每個名稱都畫得出來。）
+    static let iconOptions = [
         "list.bullet.clipboard.fill", "book.fill", "character.textbox",
         "a.circle.fill", "pencil", "sink.fill", "trash.fill", "tablecells",
         "bed.double.fill", "tshirt.fill", "sparkles", "house.fill",

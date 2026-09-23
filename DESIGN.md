@@ -49,7 +49,7 @@
 | 運動 | `figure.run` | 粉色 #F472B6 | 戶外運動 30 分鐘、跳繩 |
 | 品格 | `heart.fill` | 紫色 #A78BFA | 幫助弟弟妹妹、主動打招呼 |
 
-> 部分 iOS 26 不存在的 SF Symbol 已替換：`pencil.and.list.clipboard` → `list.bullet.clipboard.fill`、`humidifier.fill` → `sparkles`、`ferriswheel.fill` → `ferriswheel`、`birthday.cake.fill` → `birthday.cake`、`leaf.arrow.triangle.circlepath` → `leaf.fill`。避免 `figure.child.circle` 等複合圖示的 `child1` 內部子層警告。
+> 部分 iOS 26 不存在的 SF Symbol 已替換：`pencil.and.list.clipboard` → `list.bullet.clipboard.fill`、`humidifier.fill` → `sparkles`、`ferriswheel.fill` → `ferriswheel`（1.17：`ferriswheel` 也已不在 iOS 26 起的符號目錄，預設獎勵改 `ticket.fill`；舊資料存的名稱顯示時經 `StoredSymbol` 對應，不改已存資料）、`birthday.cake.fill` → `birthday.cake`、`leaf.arrow.triangle.circlepath` → `leaf.fill`。避免 `figure.child.circle` 等複合圖示的 `child1` 內部子層警告。
 
 #### 任務屬性
 

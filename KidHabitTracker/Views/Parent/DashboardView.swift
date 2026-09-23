@@ -1301,25 +1301,71 @@ private struct GrowthDashboardRow: View {
 
     @ViewBuilder
     private var subtitle: some View {
-        if latestRecord == nil {
-            Text("尚未有紀錄")
+        if let record = latestRecord {
+            let parts = GrowthMeasurementSummaryText.parts(for: record)
+            GrowthMeasurementSummaryText(values: parts.values, date: parts.date)
                 .parentFont(.doodleBody(13))
                 .parentInkSoft()
         } else {
-            Text(measurementSummary)
+            Text("尚未有紀錄")
                 .parentFont(.doodleBody(13))
                 .parentInkSoft()
         }
     }
+}
 
-    private var measurementSummary: String {
-        guard let record = latestRecord else { return "" }
+/// 家長總覽「成長紀錄」列的副標：「127.9 cm・26.5 kg（2026年9月13日）」。
+///
+/// 1.17：原本整句是一個會自動換行的 `Text`，iPhone 放不下時會從日期中間斷開（商店截圖 08：
+/// 中文「2026年9」「月13日)」、日文「2026年9月」「13日）」、英文「(Sep」「13, 2026)」；
+/// 經典簡約三語也一樣）。改成：一行放得下就照原本的一行（iPad）；放不下時日期整段移到第二行
+/// （數值一行、日期一行），不從日期中間斷開。兩行版是同一個 `Text` 用換行字元分行、最多兩行，
+/// 行高和原本自動斷成兩行時相同，列高不變、版面不會跳動；真的連兩行都放不下（極窄的寬度）
+/// 才整段縮字，最多縮到 80%。
+/// 沒改用整行縮小：6.9 吋 iPhone 上中文要縮到約 80%、英日文約 90% 才塞得進一行，都低於設計稿
+/// 次要說明 12.5–13pt 的字級。
+struct GrowthMeasurementSummaryText: View {
+    /// 「127.9 cm・26.5 kg」
+    let values: String
+    /// 「2026年9月13日」／「Sep 13, 2026」／「2026/09/13」
+    let date: String
+
+    /// 一行版的完整句子（在地化格式，和 1.16 起的字串相同）。
+    var oneLine: String {
+        Self.oneLine(values: values, date: date)
+    }
+
+    static func oneLine(values: String, date: String) -> String {
+        String(localized: "\(values)（\(date)）")
+    }
+
+    /// 兩行版：數值一行、日期一行（日期不加括號，換行已經把它和數值分開）。
+    var twoLines: String {
+        "\(values)\n\(date)"
+    }
+
+    /// 從一筆紀錄組出兩段字（缺的值寫「身高 —」「體重 —」）。
+    static func parts(for record: GrowthRecord) -> (values: String, date: String) {
         let height = record.heightCm.map { String(format: "%.1f cm", $0) }
             ?? String(localized: "身高 —")
         let weight = record.weightKg.map { String(format: "%.1f kg", $0) }
             ?? String(localized: "體重 —")
-        let values = "\(height)・\(weight)"
-        return String(localized: "\(values)（\(record.date.formatted(date: .abbreviated, time: .omitted))）")
+        return ("\(height)・\(weight)", record.date.formatted(date: .abbreviated, time: .omitted))
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(oneLine)
+                .lineLimit(1)
+            // 同一個 Text 換行（不是兩個 Text 疊起來）：兩個段落的行距和一個段落斷成兩行不同，
+            // 疊起來列高會差幾 pt，下面的卡片跟著位移。
+            Text(twoLines)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+        }
+        // VoiceOver 仍念原本那一整句。
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(oneLine)
     }
 }
 

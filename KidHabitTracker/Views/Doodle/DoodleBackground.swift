@@ -95,6 +95,8 @@ struct StyleBackdrop: View {
         case warmGray
         /// 家長頁：暖灰，只包住狀態列＋導覽標題區（高 136）。C-parent 設計稿是 250，
         /// 但 App 的家長頁第一張卡（待處理橫幅）從約 142pt 開始，再高就會切在卡片上。
+        /// 沒有導覽列、標題列比 136 高的 sheet（旅行地點卡）改由頁面自己畫跟著內容高度的
+        /// 色帶（`band: nil`＋`StyleHeaderBand`），不然固定的下緣會切過區塊標題。
         case parent
 
         var height: CGFloat {
@@ -106,7 +108,8 @@ struct StyleBackdrop: View {
         }
     }
 
-    var band: Band = .hero
+    /// nil＝不畫頂部色帶（清爽繪本只畫白底＋小點；頁面自己畫色帶）。
+    var band: Band? = .hero
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
@@ -116,20 +119,70 @@ struct StyleBackdrop: View {
             if visualStyle == .candy {
                 CandySparkles()
             } else {
-                UnevenRoundedRectangle(
-                    bottomLeadingRadius: 36,
-                    bottomTrailingRadius: 36,
-                    style: .continuous
-                )
-                .fill(band == .hero ? tokens.hero : tokens.warmGray)
-                .frame(height: band.height)
-                .frame(maxWidth: .infinity)
+                if let band {
+                    UnevenRoundedRectangle(
+                        bottomLeadingRadius: 36,
+                        bottomTrailingRadius: 36,
+                        style: .continuous
+                    )
+                    .fill(band == .hero ? tokens.hero : tokens.warmGray)
+                    .frame(height: band.height)
+                    .frame(maxWidth: .infinity)
+                }
                 StorybookDots()
             }
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// 清爽繪本：畫在內容裡、跟著內容高度的頂部暖灰色帶（給沒有導覽列的 sheet 用）。
+///
+/// `StyleBackdrop` 的 `.parent` 色帶固定 136pt，高度是照「狀態列＋導覽標題」量的。旅行地點卡
+/// 這種沒有導覽列的 sheet，標題列（回憶章 88pt＋地名最多兩行）本身就接近 136，固定的下緣會切過
+/// 標題列下面的區塊標題（1.17 商店截圖 03：「當時／Back Then／当時」上半在色帶、下半在白底）。
+/// 改把色帶畫在標題列後面：下緣＝標題列底再往下 `bottomInset`，所以地名換行或字級放大時色帶
+/// 跟著變高，下一個區塊永遠在色帶外；往上延伸 `topOverscroll` 蓋住 sheet 頂端與往下拉的回彈；
+/// 左右各延伸 `horizontalBleed`（＝內容區的左右內距）到 sheet 邊緣。
+///
+/// 只有清爽繪本（家長端、非經典簡約）才畫：糖果貼紙沒有色帶，經典簡約兩條路維持原樣。
+/// 用了這個的頁面，背景要用 `DoodlePaperBackground(showsBand: false)`，不然會有兩條色帶。
+struct StyleHeaderBand: ViewModifier {
+    var horizontalBleed: CGFloat
+    var bottomInset: CGFloat = 16
+    var topOverscroll: CGFloat = 600
+
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    /// 這個風格組合要不要由內容畫色帶（背景那條同時要關掉）。
+    static func isActive(parentStyle: ParentUIStyle, visualStyle: VisualStyle) -> Bool {
+        parentStyle != .classic && visualStyle == .storybook
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if Self.isActive(parentStyle: parentStyle, visualStyle: visualStyle) {
+            content
+                .padding(.bottom, bottomInset)
+                .background(alignment: .bottom) {
+                    UnevenRoundedRectangle(
+                        bottomLeadingRadius: 36,
+                        bottomTrailingRadius: 36,
+                        style: .continuous
+                    )
+                    .fill(tokens.warmGray)
+                    .padding(.horizontal, -horizontalBleed)
+                    .padding(.top, -topOverscroll)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+        } else {
+            content
+        }
     }
 }
 

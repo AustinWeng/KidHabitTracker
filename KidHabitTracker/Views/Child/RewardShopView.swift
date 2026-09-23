@@ -36,8 +36,9 @@ struct RewardShopView: View {
     }
     private var balance: Int { child?.currentStars ?? 0 }
 
+    /// 1.17：和家長的獎勵目錄同一個順序（`sortedInCatalogOrder`，同星數再比建立時間、id）。
     private var activeRewards: [Reward] {
-        rewards.filter { $0.isActive }
+        rewards.sortedInCatalogOrder().filter { $0.isActive }
     }
 
     /// This child's approved tasks reviewed within the past 7 days.
@@ -346,7 +347,7 @@ struct RewardShopView: View {
     private func pendingRedemptionBanner(_ redemption: RewardRedemption) -> some View {
         let candy = visualStyle == .candy
         return HStack(spacing: 12) {
-            Image(systemName: redemption.rewardIcon)
+            Image(storedSymbol: redemption.rewardIcon)
                 .font(.system(size: candy ? 22 : 18, weight: .bold))
                 .foregroundStyle(candy ? tokens.ink : Color(hex: "9A6700"))
                 .frame(width: candy ? 46 : 38, height: candy ? 46 : 38)
@@ -404,7 +405,7 @@ struct RewardShopView: View {
             VStack(spacing: 10) {
                 ForEach(weeklyEarnedTasks, id: \.id) { task in
                     HStack(spacing: 12) {
-                        Image(systemName: task.taskIcon)
+                        Image(storedSymbol: task.taskIcon)
                             .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(tokens.categoryIcon(task.taskCategory).icon)
                             .frame(width: 32, height: 32)
@@ -488,7 +489,7 @@ struct RewardShopView: View {
             VStack(spacing: 10) {
                 ForEach(weeklyRedemptions, id: \.id) { redemption in
                     HStack(spacing: 12) {
-                        Image(systemName: redemption.rewardIcon)
+                        Image(storedSymbol: redemption.rewardIcon)
                             .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(tokens.text)
                             .frame(width: 32, height: 32)
@@ -676,7 +677,7 @@ struct RewardCardView: View {
     private var iconRow: some View {
         if candy {
             HStack(alignment: .top) {
-                Image(systemName: reward.iconName)
+                Image(storedSymbol: reward.iconName)
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(tokens.ink)
                     .frame(width: 52, height: 52)
@@ -686,7 +687,7 @@ struct RewardCardView: View {
             }
         } else {
             ZStack(alignment: .topTrailing) {
-                Image(systemName: reward.iconName)
+                Image(storedSymbol: reward.iconName)
                     .font(.system(size: 26, weight: .bold))
                     .foregroundStyle(tokens.rewardAccentInk(index))
                     .frame(maxWidth: .infinity)

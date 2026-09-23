@@ -21,6 +21,12 @@ struct RewardManagementView: View {
         }
     }
 
+    /// 1.17：獎勵目錄的順序和小孩的獎勵商店相同（`sortedInCatalogOrder`）。列表、刪除的
+    /// offsets 與拖曳排序（`moveRewards`）都照這一份算，索引才對得上畫面。
+    private var activeRewards: [Reward] {
+        rewards.sortedInCatalogOrder().filter { $0.isActive }
+    }
+
     @State private var showCreateSheet = false
     @State private var editingReward: Reward?
     @State private var saveError: String?
@@ -51,7 +57,7 @@ struct RewardManagementView: View {
                 // Reward catalog
                 Section {
                     ForEach(
-                        Array(rewards.filter { $0.isActive }.enumerated()),
+                        Array(activeRewards.enumerated()),
                         id: \.element.id
                     ) { index, reward in
                         RewardCatalogRow(reward: reward) {
@@ -68,7 +74,7 @@ struct RewardManagementView: View {
                     .onDelete { offsets in
                         // Ask before removing from the catalog (B1).
                         // Offsets are resolved to ids immediately (S2.2.9).
-                        let active = rewards.filter { $0.isActive }
+                        let active = activeRewards
                         pendingRewardDeletion = offsets.compactMap {
                             active.indices.contains($0) ? active[$0].id : nil
                         }
@@ -245,7 +251,7 @@ struct RewardManagementView: View {
     /// sortOrder as consecutive integers so future inserts (max + 1) and the
     /// (sortOrder, cost) sort stay unambiguous.
     private func moveRewards(from source: IndexSet, to destination: Int) {
-        var active = rewards.filter { $0.isActive }
+        var active = activeRewards
         active.move(fromOffsets: source, toOffset: destination)
         for (index, reward) in active.enumerated() {
             if reward.sortOrder != index + 1 {
@@ -463,9 +469,11 @@ struct RewardCreationView: View {
 }
 
 /// Icon choices shared by the reward create & edit sheets.
-private let rewardIconOptions = [
+/// 1.17：`ferriswheel` 已不在 iOS 26 起的符號目錄（格子畫成空白），換成 `ticket.fill`；
+/// 單元測試（StoredSymbolTests）逐一確認每個名稱在測試用的模擬器上都畫得出來。
+let rewardIconOptions = [
     "tv.fill", "fork.knife", "moon.stars.fill", "book.closed.fill",
-    "figure.hiking", "teddybear.fill", "ferriswheel",
+    "figure.hiking", "teddybear.fill", "ticket.fill",
     "gamecontroller.fill", "star.fill", "gift.fill", "cart.fill",
     "cup.and.saucer.fill", "birthday.cake", "popcorn.fill"
 ]
@@ -558,8 +566,11 @@ struct RewardEditView: View {
 
     /// Keep a reward's existing icon selectable even if it isn't in the
     /// preset grid (e.g. it was created by an older version).
+    /// 1.17：舊版存的失效名稱（`ferriswheel`）已有替代符號在格子裡，就不另補一格
+    /// （補了會出現兩張一樣的門票）；格子用 `StoredSymbol.canonical` 標出選中。
     private var iconChoices: [String] {
-        rewardIconOptions.contains(iconName) ? rewardIconOptions : [iconName] + rewardIconOptions
+        rewardIconOptions.contains(StoredSymbol.canonical(iconName))
+            ? rewardIconOptions : [iconName] + rewardIconOptions
     }
 
     init(reward: Reward) {

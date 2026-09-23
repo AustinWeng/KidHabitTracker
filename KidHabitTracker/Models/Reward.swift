@@ -50,3 +50,22 @@ final class Reward {
         self.createdAt = Date()
     }
 }
+
+extension Sequence where Element == Reward {
+    /// 1.17：列出獎勵的共同順序——家長拖曳排的 `sortOrder`、星數，同星數再比建立時間，
+    /// 建立時間也相同再比 id（比照小孩的 `sortedInFamilyOrder`）。
+    ///
+    /// `@Query` 只排 (sortOrder, cost) 時，同星數的幾筆（預設的「選晚餐菜色」「晚睡 15 分鐘」
+    /// 都是 15 星、sortOrder 0）照資料庫列順序出來，同一次存檔插入的列順序不固定：1.17 商店
+    /// 截圖 iPad 的中文、日文版和其他四組順序相反。小孩的獎勵商店、家長的獎勵目錄與封存頁都用
+    /// 這一個排序，家長拖曳排序（`moveRewards`）的索引也照它算。
+    ///
+    /// 已知限制（同 `sortedInFamilyOrder`）：家庭快照的 RewardSnap 沒有 createdAt，加入家庭的
+    /// 裝置上建立時間是匯入當下；同一台裝置上小孩端與家長端一定一致。
+    func sortedInCatalogOrder() -> [Reward] {
+        sorted {
+            ($0.sortOrder, $0.cost, $0.createdAt, $0.id.uuidString)
+                < ($1.sortOrder, $1.cost, $1.createdAt, $1.id.uuidString)
+        }
+    }
+}

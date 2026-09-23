@@ -278,7 +278,7 @@ struct CompletedTaskRow: View {
         let candy = visualStyle == .candy
         let icon = tokens.categoryIcon(task.taskCategory)
         return HStack(spacing: 12) {
-            Image(systemName: task.taskIcon)
+            Image(storedSymbol: task.taskIcon)
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(icon.icon)
                 .frame(width: 38, height: 38)
@@ -315,7 +315,7 @@ struct CompletedTaskRow: View {
     /// 1.16 原樣（系統清單列）。
     private var legacyBody: some View {
         HStack(spacing: 12) {
-            Image(systemName: task.taskIcon)
+            Image(storedSymbol: task.taskIcon)
                 .font(.title3)
                 .foregroundStyle(Color.forCategoryText(task.taskCategory))
                 .frame(width: 36, height: 36)

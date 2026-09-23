@@ -125,7 +125,7 @@ struct RedemptionHistoryRow: View {
         let candy = visualStyle == .candy
         let face = styledFace
         return HStack(spacing: 12) {
-            Image(systemName: redemption.rewardIcon)
+            Image(storedSymbol: redemption.rewardIcon)
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(face.text)
                 .frame(width: 38, height: 38)
@@ -183,7 +183,7 @@ struct RedemptionHistoryRow: View {
     /// 1.16 原樣（系統清單列）。
     private var legacyBody: some View {
         HStack(spacing: 12) {
-            Image(systemName: redemption.rewardIcon)
+            Image(storedSymbol: redemption.rewardIcon)
                 .font(.title3)
                 .foregroundStyle(iconTint)
                 .frame(width: 36, height: 36)

@@ -107,10 +107,15 @@ struct TravelPlaceCardView: View {
 
     private var content: some View {
         ZStack {
-            DoodlePaperBackground()
+            // 1.17：清爽繪本的暖灰色帶改畫在標題列後面、跟著標題列的高度（`StyleHeaderBand`）；
+            // 背景固定 136pt 的色帶下緣原本切過「當時」。糖果貼紙、經典簡約不變。
+            DoodlePaperBackground(
+                showsBand: !StyleHeaderBand.isActive(parentStyle: parentStyle, visualStyle: visualStyle)
+            )
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
                     header
+                        .modifier(StyleHeaderBand(horizontalBleed: 20))
                     if !ageLabels.isEmpty {
                         section("當時") { ageStickers }
                     }

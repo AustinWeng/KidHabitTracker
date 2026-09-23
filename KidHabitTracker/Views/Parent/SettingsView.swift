@@ -985,7 +985,7 @@ struct SettingsView: View {
                 .scaledToFill()
                 .clipShape(Circle())
         } else {
-            Image(systemName: child.avatarName)
+            Image(storedSymbol: child.avatarName)
                 .foregroundStyle(Color.appPrimary)
         }
     }

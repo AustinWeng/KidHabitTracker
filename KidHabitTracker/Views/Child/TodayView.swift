@@ -831,7 +831,7 @@ struct TaskCardView: View {
         ) {
             HStack(spacing: isStyled ? 12 : 14) {
                 // Category icon — 1.17：46pt 無框圓（1.16 是 56pt＋3pt 墨框）
-                Image(systemName: task.taskIcon)
+                Image(storedSymbol: task.taskIcon)
                     .font(.system(size: isStyled ? 22 : 26, weight: .bold))
                     .foregroundStyle(isStyled ? iconCircle.icon : theme.ink)
                     .frame(width: isStyled ? 46 : 56, height: isStyled ? 46 : 56)

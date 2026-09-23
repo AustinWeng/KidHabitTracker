@@ -61,7 +61,7 @@ struct AvatarView: View {
                 circleFill
                     .frame(width: size, height: size)
 
-                Image(systemName: iconName)
+                Image(storedSymbol: iconName)
                     .font(.system(size: size * 0.4))
                     .foregroundStyle(resolvedTint)
             }

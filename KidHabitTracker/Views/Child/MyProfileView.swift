@@ -355,7 +355,7 @@ struct MyProfileView: View {
     private var levelSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(systemName: child?.levelIcon ?? "leaf")
+                Image(storedSymbol: child?.levelIcon ?? "leaf")
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(candy ? tokens.ink : tokens.text)
                 Text(child?.levelName ?? "")
