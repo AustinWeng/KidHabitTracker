@@ -14,6 +14,8 @@ import UIKit
 ///    （小孩的「只會改變你的畫面」也放這裡）；經典簡約的家長端換原生描邊（primary／separator、
 ///    白＋primary）、卡上只放名稱。
 /// 4. 版面：家長四張 2×2、小孩三張一列；字級只在一列三張時降一階。
+/// 5. 主題色卡（`DoodlePaletteSwitcher` 的 1.16 格子）：假名名稱一行、放不下縮字（最多 0.8），不在字中間折行；
+///    中文、英文名稱照 1.16。
 @MainActor
 final class VisualStyleSwitcherTests: XCTestCase {
 
@@ -302,6 +304,49 @@ final class VisualStyleSwitcherTests: XCTestCase {
             XCTAssertLessThan(abs(three - two), 30, "\(style)：三張仍一列（兩張 \(two)、三張 \(three)）")
             XCTAssertGreaterThan(four, three + 70, "\(style)：四張 2×2 多一列卡（三張 \(three)、四張 \(four)）")
         }
+    }
+
+    // MARK: - 5. 主題色卡（DoodlePaletteSwitcher 的 1.16 格子）
+
+    /// 主題色卡的名稱不在字中間折行（WP-D 回報：日文 375pt 寬「グリー／ン」「パープ／ル」；設定頁的 List
+    /// 列連 6.9 吋也會）。假名名稱改一行、放不下整體縮小（最多 0.8）；中文、英文照 1.16 不加限制——
+    /// 加了連設定頁 List 估列高的那一輪也會變，375pt 中文設定頁主題色列上方的空白就跟著變。
+    /// 測試跑 zh-Hant，所以直接拿日文名稱渲染名稱函數。
+    func testLegacyPaletteNamesDoNotBreakMidWord() throws {
+        typealias S = DoodlePaletteSwitcher
+        for name in ["ピンク", "ブルー", "グリーン", "パープル"] {
+            XCTAssertTrue(S.nameBreaksMidWord(name), "\(name)：假名字與字之間都能斷，要一行")
+        }
+        for name in ["粉紅", "藍色", "綠色", "紫色", "Pink", "Blue", "Green", "Purple"] {
+            XCTAssertFalse(S.nameBreaksMidWord(name), "\(name)：照 1.16，不加限制")
+        }
+
+        func height<V: View>(_ view: V, width: CGFloat) throws -> Int {
+            let framed = view
+                .environment(\.visualStyle, .doodle)
+                .environment(\.parentUIStyle, .doodle)
+                .environment(\.doodleTheme, DoodleTheme.resolve(style: .doodle, palette: .blue))
+                .frame(width: width)
+            return try XCTUnwrap(RenderedPixels(framed, scale: 2), "名稱渲染失敗（\(width)pt）").height
+        }
+        let oneLine = try height(S.legacyName(emoji: "🌸", name: "粉紅"), width: 200)
+        // 對照：1.16 的寫法在 52pt 會把「🌿 グリーン」斷到第二行。
+        let unfixed = try height(Text(verbatim: "🌿 グリーン").parentFont(.doodleBody(13)).parentInk(), width: 52)
+        XCTAssertGreaterThan(unfixed, oneLine + 10, "對照組：52pt 放不下，1.16 的寫法會折行（\(unfixed) vs 一行 \(oneLine)）")
+        let fixed = try height(S.legacyName(emoji: "🌿", name: "グリーン"), width: 52)
+        XCTAssertLessThanOrEqual(fixed, oneLine + 2, "假名名稱一行、縮字（\(fixed) vs 一行 \(oneLine)）")
+        // 中文名稱沒有被強制成一行：窄到放不下時照 1.16 可以折。
+        let zhNarrow = try height(S.legacyName(emoji: "🌸", name: "粉紅"), width: 24)
+        XCTAssertGreaterThan(zhNarrow, oneLine + 10, "中文名稱照 1.16 不加一行限制（\(zhNarrow) vs 一行 \(oneLine)）")
+
+        // 格子裡用的是這個名稱函數（1.16 的字型與顏色不變）。
+        let tile = codeOnly(try slice(try source(), from: "private func tile(_ palette: DoodlePalette) -> some View {",
+                                      to: "struct VisualStyleSwitcher: View {"))
+        XCTAssertTrue(tile.contains("Self.legacyName(emoji: palette.emoji, name: palette.displayName)"))
+        XCTAssertFalse(tile.contains("Text(\"\\(palette.emoji) \\(palette.displayName)\")"), "名稱不再直接寫在格子裡")
+        XCTAssertNotNil(tile.range(of: #"Text\("\\\(emoji\) \\\(name\)"\)\s*\.parentFont\(\.doodleBody\(13\)\)\s*\.parentInk\(\)\s*\.lineLimit\(singleLine \? 1 : nil\)\s*\.minimumScaleFactor\(singleLine \? 0\.8 : 1\)\s*\.fixedSize\(horizontal: false, vertical: singleLine\)"#,
+                                   options: .regularExpression),
+                        "假名名稱：一行、最多縮到 0.8、高度固定；其他照 1.16")
     }
 
     // MARK: - Helpers

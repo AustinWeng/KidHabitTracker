@@ -184,13 +184,33 @@ struct DoodlePaletteSwitcher: View {
                 }
                 .rotationEffect(.degrees(selected && parentStyle == .doodle ? -3 : 0))
 
-                Text("\(palette.emoji) \(palette.displayName)")
-                    .parentFont(.doodleBody(13))
-                    .parentInk()
+                Self.legacyName(emoji: palette.emoji, name: palette.displayName)
             }
             .padding(6)
         }
         .buttonStyle(.plain)
+    }
+
+    /// 主題色卡的名稱（1.16：emoji＋名稱、手寫字 13）。
+    ///
+    /// 日文名稱是假名，字與字之間都能斷行：375pt 寬的「我的」頁四格比名稱窄、設定頁的 List 列連
+    /// 6.9 吋都比名稱窄，「グリーン」「パープル」會斷成「グリー／ン」「パープ／ル」。假名名稱改成
+    /// 一行、放不下就整體縮小（最多 0.8），高度固定（List 列高少算時不被擠小，同畫面風格卡的名稱）。
+    /// 中文（兩個字）與英文（單字不會從中間斷）照 1.16 不加限制：加了 lineLimit，設定頁 List 估列高
+    /// 的那一輪也跟著變，375pt 中文／英文設定頁主題色列上方的空白就變了（實測），所以只動假名名稱。
+    static func legacyName(emoji: String, name: String) -> some View {
+        let singleLine = nameBreaksMidWord(name)
+        return Text("\(emoji) \(name)")
+            .parentFont(.doodleBody(13))
+            .parentInk()
+            .lineLimit(singleLine ? 1 : nil)
+            .minimumScaleFactor(singleLine ? 0.8 : 1)
+            .fixedSize(horizontal: false, vertical: singleLine)
+    }
+
+    /// 名稱含平假名／片假名（U+3040–30FF，含長音「ー」）：字與字之間都能斷行，要一行。
+    nonisolated static func nameBreaksMidWord(_ name: String) -> Bool {
+        name.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) }
     }
 }
 
