@@ -238,6 +238,37 @@ final class RewardShopLegacyLookTests: XCTestCase {
         XCTAssertTrue(chrome.contains(".foregroundStyle(historyTint)"))
     }
 
+    // MARK: - 5. B／C 卡也擋重複申請（WP-D 補的缺口）
+
+    /// WP-C 只擋了 1.16 塗鴉卡；B／C 的 `RewardCardView` 原本 `Button(action: onTap)` 永遠轉發、
+    /// `handleRewardTap` 也不看 `isPending`，已申請的獎勵再點一次會開第二張兌換確認。
+    /// 改法：兩種卡的 Button 走同一條 `forwardsTap` 規則，`handleRewardTap` 再擋第二道；畫面不動。
+    func testStyledCardBlocksDuplicateRequestLikeLegacyCard() throws {
+        XCTAssertFalse(RewardCardView.forwardsTap(isPending: true), "已申請：B／C 卡點了不轉發（擋重複申請）")
+        XCTAssertTrue(RewardCardView.forwardsTap(isPending: false), "沒申請：點了照常轉發")
+        for pending in [true, false] {
+            XCTAssertEqual(LegacyRewardCardView.forwardsTap(isPending: pending),
+                           RewardCardView.forwardsTap(isPending: pending), "兩種卡同一條規則")
+        }
+
+        let text = try source()
+        let styledCard = codeOnly(try slice(text, from: "struct RewardCardView: View {", to: "struct LegacyRewardCardView: View {"))
+        XCTAssertNotNil(styledCard.range(of: #"Button \{\s*if Self\.forwardsTap\(isPending: isPending\) \{ onTap\(\) \}"#,
+                                         options: .regularExpression),
+                        "B／C 卡的 Button 用 forwardsTap 擋")
+        XCTAssertFalse(styledCard.contains("Button(action: onTap)"), "舊寫法永遠轉發")
+        XCTAssertTrue(codeOnly(try legacyCardSection()).contains("RewardCardView.forwardsTap(isPending: isPending)"),
+                      "1.16 卡委託同一條規則")
+
+        // 第二道關：兩條路共用的 handleRewardTap 開頭就擋掉已申請的獎勵。
+        let handler = try slice(codeOnly(text), from: "private func handleRewardTap(_ reward: Reward) {",
+                                to: "private func redeemSelected() {")
+        XCTAssertTrue(handler.hasPrefix("private func handleRewardTap(_ reward: Reward) {\n        guard !pendingRewardIDs.contains(reward.id) else { return }"),
+                      "handleRewardTap 第一行就 guard 已申請")
+        XCTAssertTrue(codeOnly(try styledSection()).contains("isPending: pendingRewardIDs.contains(reward.id)"),
+                      "styled 呼叫端真的把已申請狀態餵進卡")
+    }
+
     // MARK: - Helpers
 
     private func makeContainer() throws -> ModelContainer {

@@ -530,7 +530,10 @@ struct RewardShopView: View {
 
     /// S2.2.4: tapping an unaffordable reward gives kid-friendly feedback
     /// (doodle toast + error haptic) instead of a dead, untappable card.
+    /// 已申請、等家長確認的獎勵不再受理（兩種卡的 Button 都已經不轉發；這裡是兩條路
+    /// 共用的第二道關，畫面不動）。
     private func handleRewardTap(_ reward: Reward) {
+        guard !pendingRewardIDs.contains(reward.id) else { return }
         if balance >= reward.cost {
             selectedReward = reward
             showRedeemConfirm = true
@@ -972,8 +975,16 @@ struct RewardCardView: View {
         reward.cost > 0 ? min(1, Double(balance) / Double(reward.cost)) : 1
     }
 
+    /// 已申請、等家長確認的卡不再轉發點擊（擋重複申請）；畫面照舊（B／C 本來就畫
+    /// 「等爸媽確認」膠囊）。1.16 塗鴉卡（`LegacyRewardCardView`）用同一條規則。
+    nonisolated static func forwardsTap(isPending: Bool) -> Bool {
+        !isPending
+    }
+
     var body: some View {
-        Button(action: onTap) {
+        Button {
+            if Self.forwardsTap(isPending: isPending) { onTap() }
+        } label: {
             VStack(alignment: .leading, spacing: candy ? 6 : 8) {
                 iconRow
                 Text(reward.title)
@@ -1182,9 +1193,9 @@ struct LegacyRewardCardView: View {
         canAfford ? theme.pink : theme.creamDeep
     }
 
-    /// 已申請的卡不再轉發點擊（擋重複申請）。抽成純函數讓測試鎖住。
+    /// 已申請的卡不再轉發點擊（擋重複申請）。和 B／C 卡同一條規則，抽成純函數讓測試鎖住。
     nonisolated static func forwardsTap(isPending: Bool) -> Bool {
-        !isPending
+        RewardCardView.forwardsTap(isPending: isPending)
     }
 
     var body: some View {

@@ -85,6 +85,14 @@ struct MyProfileView: View {
                         proxy.scrollTo(Self.middleSectionAnchor, anchor: .top)
                     }
                 }
+                // -screenshotScroll=style 捲到「畫面風格」卡頂（塗鴉加回 WP-D：
+                // 驗風格卡與主題配色卡，兩條路都在第一屏之下）。
+                if args.contains("-screenshotMode"),
+                   args.contains("-screenshotScroll=style") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        proxy.scrollTo(Self.styleSectionAnchor, anchor: .top)
+                    }
+                }
                 #endif
             }
         }
@@ -118,6 +126,9 @@ struct MyProfileView: View {
 
                         // 畫面風格（小孩三張卡：手繪塗鴉／糖果貼紙／清爽繪本）
                         VisualStyleSwitcher()
+                        #if DEBUG
+                            .id(Self.styleSectionAnchor)
+                        #endif
 
                         // 主題顏色（四個圓點）
                         DoodlePaletteSwitcher()
@@ -454,6 +465,8 @@ struct MyProfileView: View {
     #if DEBUG
     /// 1.17 截圖鉤子的中段錨點（-screenshotScroll=middle）。只在 DEBUG 編進去。
     private static let middleSectionAnchor = "profileMiddleSection"
+    /// 截圖鉤子的畫面風格卡錨點（-screenshotScroll=style）。只在 DEBUG 編進去。
+    private static let styleSectionAnchor = "profileStyleSection"
     #endif
 
     /// 消費 scrollToAgreementsToken：等 tab 切換動畫落定再捲到約定記錄區。
@@ -584,6 +597,9 @@ struct MyProfileView: View {
                         // Theme picker：1.16 只有主題配色卡（DoodlePaletteSwitcher），
                         // 1.17 的畫面風格卡（小孩三張）放在它前面。
                         VisualStyleSwitcher()
+                        #if DEBUG
+                            .id(Self.styleSectionAnchor)
+                        #endif
                         DoodlePaletteSwitcher()
 
                         // Badges

@@ -196,18 +196,22 @@ struct DoodlePaletteSwitcher: View {
 
 // MARK: - 1.17 畫面風格切換卡（DESIGN_1.17_STYLES.md §3「ParentStyleSwitcher」、§4.4）
 
-/// 「畫面風格」預覽卡。小孩的「我的」頁給兩張（糖果貼紙／清爽繪本），
-/// 家長設定 → 外觀給三張（多一張經典簡約，第 4 批接上）。
+/// 「畫面風格」預覽卡。小孩的「我的」頁給三張一列（手繪塗鴉／糖果貼紙／清爽繪本），
+/// 家長設定 → 外觀給四張 2×2（多一張經典簡約）。
 ///
 /// 選中樣式：B＝白底＋4pt 墨框＋墨色「使用中」膠囊；C＝主題 `tint` 底＋2.5pt
 /// `button` 框＋`tint` 膠囊裡放 `button` 色小圓勾＋`text` 色「使用中」。
+/// 手繪塗鴉（以及經典簡約的家長端）走 1.16 ParentStyleSwitcher 的卡（970e021 :100-173）：
+/// 縮圖裁 12pt 圓角、墨框 2／3.5pt、右上勾勾（墨色＋黃）、emoji＋名稱＋一行說明；
+/// 經典簡約只把描邊與勾勾換成原生顏色（primary／separator、白＋primary），卡上只放名稱。
 /// 切換即時生效（寫 `visualStyle.<ownerID>`）並給一次輕觸覺回饋。
 struct VisualStyleSwitcher: View {
-    /// 這個人可以選的風格。預設是小孩的兩張；家長端傳 `VisualStyle.parentChoices`。
+    /// 這個人可以選的風格。預設是小孩的三張；家長端傳 `VisualStyle.parentChoices`。
     var choices: [VisualStyle] = VisualStyle.childChoices
     var title: LocalizedStringKey = "畫面風格"
     /// 標題右側的說明（小孩：「只會改變你的畫面」）。三張卡時右側放不下，
-    /// 家長端改用 `footnote` 把同一句話放在卡片下方。
+    /// 家長端改用 `footnote` 把同一句話放在卡片下方。塗鴉路（1.16 的卡）沒有標題右側，
+    /// 沒給 `footnote` 時把它放到卡片下方。
     var caption: LocalizedStringKey? = "只會改變你的畫面"
     /// 卡片下方的說明（家長：「只改變你自己的畫面…」）。
     var footnote: LocalizedStringKey? = nil
@@ -221,14 +225,61 @@ struct VisualStyleSwitcher: View {
     @Environment(\.parentUIStyle) private var parentStyle
 
     private var candy: Bool { visualStyle == .candy }
-    /// 三張卡並排時每張只剩約 104pt，字級要跟著降一階。
-    private var compact: Bool { choices.count > 2 }
+    /// 三張卡並排時每張只剩約 104pt，字級要跟著降一階；2×2 的卡和兩張並排一樣寬，不用降。
+    private var compact: Bool { Self.isCompact(choices: choices) }
 
     var body: some View {
-        if parentStyle == .classic {
-            legacyBody
-        } else {
-            styledBody
+        switch Self.bodyVariant(visualStyle: visualStyle, parentStyle: parentStyle) {
+        case .legacy: legacyBody
+        case .styled: styledBody
+        }
+    }
+
+    enum BodyVariant {
+        case legacy, styled
+    }
+
+    /// 手繪塗鴉（`isLegacyLook`）走 1.16 的卡；家長選了經典簡約也走它（整個家長端是原生畫法，
+    /// 這張卡不能中間卡一塊糖果色），只是描邊與勾勾換成原生顏色。糖果貼紙／清爽繪本走 1.17 的卡。
+    static func bodyVariant(visualStyle: VisualStyle, parentStyle: ParentUIStyle) -> BodyVariant {
+        (parentStyle == .classic || visualStyle.isLegacyLook) ? .legacy : .styled
+    }
+
+    /// 卡片排法：三張以內一列；四張（家長）2×2——B／C 的 137×100 縮圖四張一列每張只剩約 74pt，
+    /// 塗鴉卡的 emoji＋名稱在 375pt 寬的機器也塞不進一行。
+    static func rows(for choices: [VisualStyle]) -> [[VisualStyle]] {
+        guard choices.count > 3 else { return [choices] }
+        return stride(from: 0, to: choices.count, by: 2).map { start in
+            Array(choices[start..<min(start + 2, choices.count)])
+        }
+    }
+
+    /// 只有一列三張才縮字級。
+    static func isCompact(choices: [VisualStyle]) -> Bool {
+        (rows(for: choices).first?.count ?? 0) > 2
+    }
+
+    /// 卡片容器（三條樣式共用）：`rows(for:)` 排成一列或 2×2；奇數張時最後一列補空位，
+    /// 讓每張卡和上一列一樣寬。
+    @ViewBuilder
+    private func cardGrid<Tile: View>(
+        spacing: CGFloat,
+        alignment: VerticalAlignment,
+        @ViewBuilder tile: @escaping (VisualStyle) -> Tile
+    ) -> some View {
+        let rows = Self.rows(for: choices)
+        let perRow = rows.first?.count ?? 0
+        VStack(spacing: spacing) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: alignment, spacing: spacing) {
+                    ForEach(row) { style in
+                        tile(style)
+                    }
+                    ForEach(0..<max(0, perRow - row.count), id: \.self) { _ in
+                        Color.clear.frame(maxWidth: .infinity)
+                    }
+                }
+            }
         }
     }
 
@@ -250,10 +301,8 @@ struct VisualStyleSwitcher: View {
             }
             .padding(.top, 4)
 
-            HStack(spacing: compact ? 8 : 12) {
-                ForEach(choices) { style in
-                    tile(style)
-                }
+            cardGrid(spacing: compact ? 8 : 12, alignment: .center) { style in
+                tile(style)
             }
 
             if let footnote {
@@ -277,7 +326,7 @@ struct VisualStyleSwitcher: View {
             haptic.impactOccurred()
         } label: {
             VStack(spacing: 6) {
-                VisualStylePreview(style: style)
+                VisualStylePreview(style: style, palette: manager.palette)
                 Text(style.displayName)
                     .font(.styleTitle(compact ? 14 : (candy ? 17 : 16)))
                     .foregroundStyle(tokens.ink)
@@ -306,7 +355,7 @@ struct VisualStyleSwitcher: View {
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
-    // MARK: 經典簡約（1.8 ParentStyleSwitcher 的原生樣子，改成三選一）
+    // MARK: 手繪塗鴉／經典簡約（1.16 ParentStyleSwitcher 的卡，改成三選一／四選一）
 
     private var legacyBody: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -315,14 +364,15 @@ struct VisualStyleSwitcher: View {
                 .parentInk()
                 .scribbleUnderline()
 
-            HStack(spacing: 12) {
-                ForEach(choices) { style in
-                    legacyTile(style)
-                }
+            cardGrid(spacing: 12, alignment: .top) { style in
+                legacyTile(style)
             }
 
-            if let footnote {
-                Text(footnote)
+            // 1.16 的卡只有卡片下方一行說明（970e021 :112-114）。小孩那句「只會改變你的畫面」
+            // 在 1.17 的卡是標題右側的 caption；這條路沒有標題右側，照 1.16 放到卡片下方，
+            // 選塗鴉的小孩才看得到。家長端傳的是 footnote（caption 為 nil），和第 4 批一樣。
+            if let note = footnote ?? caption {
+                Text(note)
                     .parentFont(.doodleBody(12))
                     .parentInkSoft()
                     .fixedSize(horizontal: false, vertical: true)
@@ -333,9 +383,14 @@ struct VisualStyleSwitcher: View {
         .doodleCardStyle()
     }
 
+    /// 經典簡約的家長端：描邊與勾勾用原生顏色、卡上只放名稱（1.16 ParentStyleSwitcher
+    /// 判斷描邊顏色用的就是 `parentStyle == .classic`）。
+    private var nativeChrome: Bool { parentStyle == .classic }
+
     @ViewBuilder
     private func legacyTile(_ style: VisualStyle) -> some View {
         let selected = manager.style == style
+        let check = Self.legacyCheckColors(native: nativeChrome, theme: theme)
 
         Button {
             guard manager.style != style else { return }
@@ -344,12 +399,12 @@ struct VisualStyleSwitcher: View {
             haptic.impactOccurred()
         } label: {
             VStack(spacing: 6) {
-                VisualStylePreview(style: style, fixedHeight: 50)
+                VisualStylePreview(style: style, palette: manager.palette, fixedHeight: 50)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .stroke(
-                                selected ? theme.primary : Color(.separator),
+                                Self.legacyStrokeColor(selected: selected, native: nativeChrome, theme: theme),
                                 lineWidth: selected ? 3.5 : 2
                             )
                     )
@@ -357,24 +412,59 @@ struct VisualStyleSwitcher: View {
                         if selected {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(Color.white, theme.primary)
+                                .foregroundStyle(check.symbol, check.circle)
                                 .offset(x: 6, y: -6)
                         }
                     }
 
-                Text(style.displayName)
-                    .parentFont(.doodleBody(13))
-                    .parentInk()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                if nativeChrome {
+                    Text(style.displayName)
+                        .parentFont(.doodleBody(13))
+                        .parentInk()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                } else {
+                    // 1.16 的 emoji＋名稱＋說明（970e021 :154-159）。三張一列在 375pt 寬的機器
+                    // 每張只剩約 82pt：名稱一行最多縮到 0.6、說明最多兩行（英日文會用到）。
+                    // 名稱只准為了寬度縮字、高度固定：設定頁的 List 列算高時，說明折成兩行的
+                    // 那張卡會少給一行高，名稱若可以縮高就會被擠成 0.6（英日文實測），
+                    // 固定後 List 會照兩行說明把列撐高。
+                    Text(verbatim: "\(style.emoji) \(style.displayName)")
+                        .parentFont(.doodleBody(13))
+                        .parentInk()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(style.caption)
+                        .parentFont(.doodleBody(11))
+                        .parentInkSoft()
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(6)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(style.displayName)
+        .accessibilityLabel(
+            nativeChrome ? Text(style.displayName) : Text("\(style.displayName)：\(style.caption)")
+        )
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// 1.16 ParentStyleSwitcher.strokeColor（970e021 :168-173）：
+    /// 原生＝選中 `primary`／未選 `separator`；塗鴉＝墨色（線寬另外用 2／3.5 分選中）。
+    static func legacyStrokeColor(selected: Bool, native: Bool, theme: DoodleTheme) -> Color {
+        if native { return selected ? theme.primary : Color(.separator) }
+        return theme.ink
+    }
+
+    /// 1.16 的右上勾勾（970e021 :144-150）：原生＝白色符號＋`primary` 圓底；塗鴉＝墨色符號＋黃色圓底。
+    static func legacyCheckColors(native: Bool, theme: DoodleTheme) -> (symbol: Color, circle: Color) {
+        native ? (Color.white, theme.primary) : (theme.ink, theme.yellow)
     }
 
     @ViewBuilder
@@ -446,11 +536,16 @@ struct VisualStyleSwitcher: View {
     }
 }
 
-/// 兩張風格卡上的縮圖：用同一組「進度卡＋待完成列＋已完成列」把兩種風格的
-/// 底色、描邊與完成徽章畫法講清楚（對應設計稿 B-me／C-me 的 137×100 SVG）。
-/// 這裡不讀環境值——縮圖要畫的是「那個風格長什麼樣」，不是目前的風格。
+/// 風格卡上的縮圖：B／C 用同一組「進度卡＋待完成列＋已完成列」把兩種風格的
+/// 底色、描邊與完成徽章畫法講清楚（對應設計稿 B-me／C-me 的 137×100 SVG）；
+/// 手繪塗鴉是 1.16 的格線紙＋奶油色墨框卡；經典簡約是原生群組清單。
+/// 這裡不讀環境值——縮圖要畫的是「那個風格長什麼樣」，不是目前的風格；塗鴉縮圖跟主題色，
+/// 但也是由呼叫端把 `palette` 傳進來、讀 `DoodleTheme.legacy(palette)`。
 struct VisualStylePreview: View {
     let style: VisualStyle
+    /// 塗鴉縮圖的主題色（格線紙、淡藍線、奶油卡、墨框都照 1.16 色票）；
+    /// B／C／經典的縮圖是固定色，不用它。
+    var palette: DoodlePalette = .pink
     /// 縮圖的固定高度。內容的三列高度是寫死的（自然高 `naturalHeight`），
     /// 直接套 `.frame(height:)` 會把上下兩列切掉——所以改成等比縮放後再量尺寸。
     /// nil＝照容器寬度等比放（B／C 的切換卡）。
@@ -459,6 +554,14 @@ struct VisualStylePreview: View {
     /// 內容的自然尺寸：設計稿的 137×100 SVG，三列 22＋21＋21、間距 5×2、內距 7×2。
     private static let naturalWidth: CGFloat = 137
     private static let naturalHeight: CGFloat = 88
+    /// 1.16 的塗鴉縮圖畫在 84×50 的框裡（970e021 :133）；放進自然框時尺寸一律乘這個值，
+    /// 塗鴉路的卡再用 `fixedHeight: 50` 縮回去，就是 1.16 那張 50pt 高的縮圖。
+    private static let legacyScale: CGFloat = naturalHeight / 50
+
+    /// 自然框（137×88）整個放進 `size` 的等比縮放倍數（B／C 卡上的塗鴉縮圖用）。
+    static func fitScale(for size: CGSize) -> CGFloat {
+        min(size.width / naturalWidth, size.height / naturalHeight)
+    }
 
     var body: some View {
         if let fixedHeight {
@@ -467,6 +570,29 @@ struct VisualStylePreview: View {
                 .frame(width: Self.naturalWidth, height: Self.naturalHeight)
                 .scaleEffect(scale)
                 .frame(width: Self.naturalWidth * scale, height: fixedHeight)
+                .accessibilityHidden(true)
+        } else if style == .doodle {
+            // 塗鴉縮圖是整片格線紙（1.16 靠外層卡片裁 12pt 圓角）；B／C 的卡上沒有外層裁切，
+            // 自己裁成和糖果／繪本縮圖一樣的 14pt 圓角。
+            // 框和 B／C 一樣大：寬跟卡走、至少 `naturalHeight` 高（B／C 的三列是固定高，
+            // 卡窄時框會撐到 88pt）。1.16 的畫面先在 137×88 自然框裡畫好、再等比縮到框寬，
+            // 格線紙鋪滿其餘部分——375pt 寬的三張一列每張縮圖只剩約 90pt，直接畫會把
+            // 墨框卡擠出縮圖兩側，縮圖也會比旁邊兩張矮。
+            Color.clear
+                .frame(height: Self.naturalHeight)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(DoodleTheme.legacy(palette).paper)
+                .overlay {
+                    GeometryReader { geo in
+                        preview
+                            .frame(width: Self.naturalWidth, height: Self.naturalHeight)
+                            .scaleEffect(Self.fitScale(for: geo.size))
+                            .frame(width: geo.size.width, height: geo.size.height)
+                    }
+                }
+                .aspectRatio(137.0 / 100.0, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .accessibilityHidden(true)
         } else {
             preview
@@ -479,10 +605,42 @@ struct VisualStylePreview: View {
     @ViewBuilder
     private var preview: some View {
         switch style {
+        case .doodle:    doodlePreview
         case .candy:     candyPreview
         case .storybook: storybookPreview
-        // 手繪塗鴉專屬的 1.16 預覽卡（格線紙＋奶油色墨框卡）另補；補上前先借用經典簡約的預覽。
-        case .classic, .doodle: classicPreview
+        case .classic:   classicPreview
+        }
+    }
+
+    /// 手繪塗鴉：1.16 ParentStyleSwitcher 的塗鴉縮圖原樣（970e021 :181-205）——格線紙＋4 條淡藍線
+    /// （`blue` 0.3、間距 7、上內距 10）＋奶油色墨框卡（56×22、圓角 6、墨框 1.6、硬陰影 offset (1.5, 2)、
+    /// 轉 −2°）。顏色讀 `DoodleTheme.legacy(palette)`（1.16 讀環境 theme；縮圖不讀環境值）。
+    private var doodlePreview: some View {
+        let t = DoodleTheme.legacy(palette)
+        let k = Self.legacyScale
+        return ZStack {
+            t.paper
+            VStack(spacing: 7 * k) {
+                ForEach(0..<4, id: \.self) { _ in
+                    Rectangle()
+                        .fill(t.blue.opacity(0.3))
+                        .frame(height: 1 * k)
+                }
+            }
+            .padding(.top, 10 * k)
+            RoundedRectangle(cornerRadius: 6 * k, style: .continuous)
+                .fill(t.cream)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6 * k, style: .continuous)
+                        .stroke(t.ink, lineWidth: 1.6 * k)
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 6 * k, style: .continuous)
+                        .fill(t.ink)
+                        .offset(x: 1.5 * k, y: 2 * k)
+                )
+                .frame(width: 56 * k, height: 22 * k)
+                .rotationEffect(.degrees(-2))
         }
     }
 

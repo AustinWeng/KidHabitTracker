@@ -33354,6 +33354,54 @@
           }
         }
       }
+    },
+    "糖果色的圓貼紙": {
+      "comment": "VisualStyle.caption——糖果貼紙風格的說明 caption（塗鴉路的畫面風格卡）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Candy-colored round stickers"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンディ色のまるいシール"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "糖果色的圓貼紙"
+          }
+        }
+      }
+    },
+    "白底淡彩繪本感": {
+      "comment": "VisualStyle.caption——清爽繪本風格的說明 caption（塗鴉路的畫面風格卡）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soft pastels on white"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "白地にやさしい色合い"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "白底淡彩繪本感"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

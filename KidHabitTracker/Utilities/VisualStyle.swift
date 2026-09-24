@@ -93,6 +93,27 @@ enum VisualStyle: String, CaseIterable, Identifiable, Sendable {
         case .classic:   return String(localized: "經典簡約")
         }
     }
+
+    /// 手繪塗鴉路的風格切換卡（1.16 ParentStyleSwitcher 的卡片格式：emoji＋名稱＋一行說明）。
+    /// 塗鴉與經典簡約沿用 1.16 `ParentUIStyle` 的 emoji 與說明；B／C 是 1.17 補的。
+    var emoji: String {
+        switch self {
+        case .doodle:    return "🎨"
+        case .candy:     return "🍬"
+        case .storybook: return "📖"
+        case .classic:   return "⚙️"
+        }
+    }
+
+    /// 卡片名稱下方的一行說明（同上，只用在塗鴉路的切換卡）。
+    var caption: String {
+        switch self {
+        case .doodle:    return String(localized: "格線紙與手寫感")
+        case .candy:     return String(localized: "糖果色的圓貼紙")
+        case .storybook: return String(localized: "白底淡彩繪本感")
+        case .classic:   return String(localized: "原生 iOS 樣式")
+        }
+    }
 }
 
 // MARK: - Style tokens
