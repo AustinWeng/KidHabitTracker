@@ -4,6 +4,8 @@ import SwiftData
 struct DashboardView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
+    // 1.17.0 (1)：卡片拆成檔案下方的 struct 子 View 後，父層 body 不再直接讀 `theme`／`tokens`。
+    // 照舊宣告：主題色或風格切換時，總覽本身和拆之前同一個時機重畫。
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.visualStyle) private var visualStyle
@@ -88,19 +90,30 @@ struct DashboardView: View {
         NavigationStack {
             ScrollViewReader { scrollProxy in
             ScrollView {
+                // 1.17.0 (1) 真機主執行緒堆疊溢位（1 MB）：這裡每個項目都是獨立的 struct 子 View。
+                // 以前卡片是 `some View` 計算屬性／函式，整張卡的 view 值與型別都攤進這個 closure
+                //（Release 單一 frame 129 KB），現在只放各卡片 struct 的輸入值，卡片內容等 SwiftUI
+                // 另外呼叫各自的 `body` 才產生。新增卡片也要寫成 struct——`@ViewBuilder` 函式或
+                // `some View` 計算屬性的型別一樣會攤進來。
                 VStack(spacing: 18) {
                     // CloudKit silently degraded to local-only — persistent
                     // until the underlying init failure is resolved.
                     if cloudKitFellBack {
-                        cloudKitFallbackBanner
+                        CloudKitFallbackBanner()
                     }
 
                     // 1.17 §5.3／§5.4（建立者路線）：成員發起的新刪除（一次性）與延遲發布中的小孩。
                     if let banner = syncService.creatorNewDeletionBanner {
-                        memberDeletionBanner(banner)
+                        MemberDeletionBanner(banner: banner, onOpenRecentDeletions: { openRecentDeletions() })
                     }
                     ForEach(syncService.creatorHeldDeletions, id: \.childId) { held in
-                        heldDeletionBanner(held)
+                        HeldDeletionBanner(
+                            held: held,
+                            childName: heldChildName(held),
+                            hasLegacyDevice: hasLegacyDevice,
+                            now: Date(),
+                            onOpenRecentDeletions: { openRecentDeletions() }
+                        )
                     }
 
                     // PR7 §2：四種確認卡（舊版覆寫、無法解釋差異、舊世代事件、夾到 0）＋
@@ -119,37 +132,40 @@ struct DashboardView: View {
 
                     // Pending approvals banner
                     if !pendingApprovals.isEmpty {
-                        pendingBanner
+                        PendingApprovalBanner(pendingCount: pendingApprovals.count)
                     }
 
                     // Pending redemption banner
                     if !pendingRedemptions.isEmpty {
-                        pendingRedemptionBanner
+                        PendingRedemptionBanner(pendingCount: pendingRedemptions.count)
                     }
 
                     // Children progress
-                    childrenProgressSection
+                    ChildrenProgressSection(children: children, isStyled: isStyled)
 
                     // Weekly summary
-                    weeklySummaryCard
+                    WeeklySummaryCard(completed: weeklyCompletedCount, redeemed: weeklyRedemptionCount)
 
                     // Growth tracking (S3.4.1)
-                    growthCard
+                    GrowthCard(children: children)
                         .id("growthCard")
 
                     // Travel memories (1.15 旅行回憶)
-                    travelCard
+                    TravelCard(trips: trips)
                         .id("travelCard")
 
                     // Agreements (1.9 約定機制)
-                    agreementCard
+                    AgreementCard(children: children, agreementChild: $agreementChild)
 
                     // Monthly history (with year+month picker)
-                    monthlyHistoryCard
+                    MonthlyHistoryCard()
 
                     // Redemption history
-                    redemptionHistorySection
-                        .id("redemptionHistory")
+                    RedemptionHistorySection(
+                        recentRedemptions: recentRedemptions,
+                        allRedemptionsIsEmpty: allRedemptions.isEmpty
+                    )
+                    .id("redemptionHistory")
                 }
                 .padding(20)
             }
@@ -353,12 +369,73 @@ struct DashboardView: View {
         }
     }
 
-    private var cloudKitFallbackBanner: some View {
+    // MARK: - 1.17 §5.3／§5.4 成員發起的刪除（建立者路線）
+
+    private func openRecentDeletions() {
+        recentDeletionsModel = syncService.makeRecentDeletionsModel(code: familyCode)
+        showRecentDeletions = true
+    }
+
+    /// 延遲刪除橫幅上的小孩名字（store 裡查不到就寫「小孩」）。
+    private func heldChildName(_ held: HeldTombstone) -> String {
+        allProfiles.first(where: { $0.id == held.childId })?.name ?? String(localized: "小孩")
+    }
+
+    /// 分鐘級的倒數（`RecentDeletionsView.heldText` 同一種切法：≥1 小時講小時、否則講分鐘）。
+    static func heldBannerTitle(name: String, heldUntil: Date, now: Date) -> String {
+        let remaining = heldUntil.timeIntervalSince(now)
+        if remaining >= 3_600 {
+            let hours = Int((remaining / 3_600).rounded(.up))
+            return String(localized: "「\(name)」將在 \(hours) 小時後從全家刪除")
+        }
+        let minutes = max(1, Int((remaining / 60).rounded(.up)))
+        return String(localized: "「\(name)」將在 \(minutes) 分鐘後從全家刪除")
+    }
+
+    /// PR7 B5-2：最近 30 天偵測過建立者 Apple ID 上的舊版裝置。
+    private var hasLegacyDevice: Bool {
+        syncService.creatorLegacyOverwrite != nil
+            || (!familyCode.isEmpty && LegacyOverwriteStore.hasRecentDetection(code: familyCode))
+    }
+
+    // MARK: - 風格與本週數字
+
+    /// B 糖果貼紙／C 清爽繪本。下方各卡片 struct 用同一個公式自己算。
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
+    // 1.13 (#3)：與 WeeklySummaryView 共用同一個計算函式與時間窗（今天 00:00
+    // 往前 7 天）。以前這裡只走 child.assignments→instances 且用 Date()-7 天，
+    // 補救任務（掛在 makeupInstances）被漏掉、起點也和明細頁差一段。
+    private var weeklyCompletedCount: Int {
+        ActivitySummary.approvedTasks(in: allTaskInstances, from: ActivitySummary.weekStart()).count
+    }
+
+    private var weeklyRedemptionCount: Int {
+        ActivitySummary.approvedRedemptions(in: allRedemptions, from: ActivitySummary.weekStart()).count
+    }
+}
+
+// MARK: - 總覽的卡片（1.17.0 (1)：從 DashboardView 的計算屬性拆成 struct 子 View）
+//
+// 真機主執行緒只有 1 MB。以前每張卡片是 `some View` 計算屬性，外層 VStack 的 closure 要把
+// 所有卡片的完整 view 值放在自己的堆疊上，型別也深到 Swift runtime 第一次實例化時遞迴很多層。
+// 拆成 nominal struct 後，外層只存這些 struct 的輸入值（幾個 let／Binding／closure），
+// 卡片內容等 SwiftUI 另外呼叫各自的 `body` 時才在另一個 frame 產生。
+// 畫面逐像素照舊：view 程式碼原樣搬過來，只把讀父層狀態的地方改成輸入值。
+
+// MARK: 橫幅
+
+/// S2.2.1：CloudKit 初始化失敗、默默退回本機的橫幅；點了到「設定」看原因。
+private struct CloudKitFallbackBanner: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
         Button {
             // Settings tab hosts the iCloud diagnostics block.
             appState.selectedParentTab = 4
         } label: {
-            bannerContent(
+            DashboardBannerContent(
                 icon: "icloud.slash.fill",
                 title: String(localized: "iCloud 同步未啟用"),
                 subtitle: String(localized: "資料目前僅存在本機——點我看原因"),
@@ -369,22 +446,25 @@ struct DashboardView: View {
         }
         .buttonStyle(.plain)
     }
+}
 
-    // MARK: - 1.17 §5.3／§5.4 成員發起的刪除（建立者路線）
+/// 「媽媽的 iPhone 刪除了 2 項，可在「最近刪除」復原」：點卡片進清單，右側 X 關閉（之後不再顯示）。
+private struct MemberDeletionBanner: View {
+    let banner: DeletionBanner
+    /// 父層的 `openRecentDeletions()`（建好 model 再推「最近刪除」）。
+    let onOpenRecentDeletions: () -> Void
 
-    private func openRecentDeletions() {
-        recentDeletionsModel = syncService.makeRecentDeletionsModel(code: familyCode)
-        showRecentDeletions = true
-    }
+    @Environment(\.doodleTheme) private var theme
 
-    /// 「媽媽的 iPhone 刪除了 2 項，可在「最近刪除」復原」：點卡片進清單，右側 X 關閉（之後不再顯示）。
-    private func memberDeletionBanner(_ banner: DeletionBanner) -> some View {
+    private var syncService: CloudKitSyncService { .shared }
+
+    var body: some View {
         let who = banner.byLabel ?? String(localized: "另一位家長")
         return HStack(alignment: .center, spacing: 8) {
             Button {
-                openRecentDeletions()
+                onOpenRecentDeletions()
             } label: {
-                bannerContent(
+                DashboardBannerContent(
                     icon: "trash.slash.fill",
                     title: String(localized: "\(who) 刪除了 \(banner.count) 項"),
                     subtitle: String(localized: "可在「最近刪除」復原"),
@@ -406,22 +486,35 @@ struct DashboardView: View {
             .accessibilityLabel(String(localized: "關閉"))
         }
     }
+}
 
-    /// 「『沛沛』將在 18 小時後從全家刪除（媽媽的 iPhone 發起），可在「最近刪除」撤銷」。
-    /// PR7 §1.6：剩餘時間和「最近刪除」同一把尺（不到一小時講分鐘）；家裡有舊版裝置時補一句警示。
-    private func heldDeletionBanner(_ held: HeldTombstone) -> some View {
-        let name = allProfiles.first(where: { $0.id == held.childId })?.name ?? String(localized: "小孩")
+/// 「『沛沛』將在 18 小時後從全家刪除（媽媽的 iPhone 發起），可在「最近刪除」撤銷」。
+/// PR7 §1.6：剩餘時間和「最近刪除」同一把尺（不到一小時講分鐘）；家裡有舊版裝置時補一句警示。
+private struct HeldDeletionBanner: View {
+    let held: HeldTombstone
+    /// 被刪小孩的名字（父層從 `allProfiles` 查，查不到是「小孩」）。
+    let childName: String
+    /// PR7 B5-2：最近 30 天偵測過建立者 Apple ID 上的舊版裝置（父層 `hasLegacyDevice`）。
+    let hasLegacyDevice: Bool
+    /// 倒數的基準時間：父層每次重畫給一個新的 `Date()`，和拆成 struct 之前同一個時機。
+    let now: Date
+    /// 父層的 `openRecentDeletions()`。
+    let onOpenRecentDeletions: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
         let who = held.byLabel ?? String(localized: "另一位家長")
         var subtitle = String(localized: "\(who) 發起，可在「最近刪除」撤銷")
         if hasLegacyDevice {
             subtitle += " " + String(localized: "有舊版裝置，發布後會立刻永久刪除。")
         }
         return Button {
-            openRecentDeletions()
+            onOpenRecentDeletions()
         } label: {
-            bannerContent(
+            DashboardBannerContent(
                 icon: "clock.badge.exclamationmark.fill",
-                title: Self.heldBannerTitle(name: name, heldUntil: held.heldUntil, now: Date()),
+                title: DashboardView.heldBannerTitle(name: childName, heldUntil: held.heldUntil, now: now),
                 subtitle: subtitle,
                 tint: theme.orange,
                 kind: .review,
@@ -430,35 +523,31 @@ struct DashboardView: View {
         }
         .buttonStyle(.plain)
     }
+}
 
-    /// 分鐘級的倒數（`RecentDeletionsView.heldText` 同一種切法：≥1 小時講小時、否則講分鐘）。
-    static func heldBannerTitle(name: String, heldUntil: Date, now: Date) -> String {
-        let remaining = heldUntil.timeIntervalSince(now)
-        if remaining >= 3_600 {
-            let hours = Int((remaining / 3_600).rounded(.up))
-            return String(localized: "「\(name)」將在 \(hours) 小時後從全家刪除")
-        }
-        let minutes = max(1, Int((remaining / 60).rounded(.up)))
-        return String(localized: "「\(name)」將在 \(minutes) 分鐘後從全家刪除")
-    }
+/// 待審核橫幅：點了到「審核」分頁。
+private struct PendingApprovalBanner: View {
+    /// 待審核的任務數（父層 `pendingApprovals.count`）。
+    let pendingCount: Int
 
-    /// PR7 B5-2：最近 30 天偵測過建立者 Apple ID 上的舊版裝置。
-    private var hasLegacyDevice: Bool {
-        syncService.creatorLegacyOverwrite != nil
-            || (!familyCode.isEmpty && LegacyOverwriteStore.hasRecentDetection(code: familyCode))
-    }
+    @Environment(AppState.self) private var appState
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
 
-    private var pendingBanner: some View {
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
+    var body: some View {
         // 1.17（§3.1 258-279）：設計稿的「待審核」橫幅有一顆深墨「去審核」膠囊。
         // 整張卡仍然可點（1.16 行為），膠囊只是把入口講清楚，點它走同一條路。
         Button {
             appState.selectedParentTab = 1
         } label: {
-            bannerContent(
+            DashboardBannerContent(
                 icon: "bell.badge.fill",
                 title: isStyled
-                    ? String(localized: "待審核 \(pendingApprovals.count) 件")
-                    : String(localized: "\(pendingApprovals.count) 個任務等待審核"),
+                    ? String(localized: "待審核 \(pendingCount) 件")
+                    : String(localized: "\(pendingCount) 個任務等待審核"),
                 subtitle: isStyled
                     ? String(localized: "孩子完成任務，等你確認")
                     : String(localized: "點擊前往審核頁面"),
@@ -469,15 +558,24 @@ struct DashboardView: View {
         }
         .buttonStyle(.plain)
     }
+}
 
-    private var pendingRedemptionBanner: some View {
+/// 待處理的獎勵兌換橫幅：點了到「獎勵」分頁。
+private struct PendingRedemptionBanner: View {
+    /// 待處理的兌換數（父層 `pendingRedemptions.count`）。
+    let pendingCount: Int
+
+    @Environment(AppState.self) private var appState
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
         Button {
             // Rewards tab is index 3 (Dashboard, Approval, Tasks, Rewards, Settings)
             appState.selectedParentTab = 3
         } label: {
-            bannerContent(
+            DashboardBannerContent(
                 icon: "gift.fill",
-                title: String(localized: "\(pendingRedemptions.count) 個獎勵兌換待處理"),
+                title: String(localized: "\(pendingCount) 個獎勵兌換待處理"),
                 subtitle: String(localized: "點擊前往獎勵管理"),
                 tint: theme.primary,
                 kind: .review,
@@ -486,26 +584,36 @@ struct DashboardView: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+/// Doodle banner card: the semantic hue (danger red / warning orange /
+/// primary) becomes the card fill, with ink text and a white icon stamp.
+/// The hue carries meaning, so classic keeps it as the card fill too
+/// (the pastels read like native tinted banners).
+///
+/// 總覽各橫幅共用的卡片本體（以前是 `DashboardView.bannerContent`／`styledBanner`）。
+private struct DashboardBannerContent: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    let tint: Color
+    let kind: Kind
+    let action: String?
 
     /// 1.17 橫幅的色組：`review`＝B 黃貼紙／C 暖黃 `agreement` 色組；
     /// `danger`＝B `#FFE0EC`／C `#FFEDF1`（語意色仍當卡片填色，和 1.16 同構）。
-    private enum BannerKind { case review, danger }
+    enum Kind { case review, danger }
 
-    /// Doodle banner card: the semantic hue (danger red / warning orange /
-    /// primary) becomes the card fill, with ink text and a white icon stamp.
-    /// The hue carries meaning, so classic keeps it as the card fill too
-    /// (the pastels read like native tinted banners).
-    @ViewBuilder
-    private func bannerContent(
-        icon: String,
-        title: String,
-        subtitle: String,
-        tint: Color,
-        kind: BannerKind,
-        action: String?
-    ) -> some View {
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
+    var body: some View {
         if isStyled {
-            styledBanner(icon: icon, title: title, subtitle: subtitle, kind: kind, action: action)
+            styledBanner
         } else {
             HStack(spacing: 12) {
                 DoodleIconBadge(systemName: icon, tint: theme.ink, fill: .white.opacity(0.75), size: 36)
@@ -531,13 +639,7 @@ struct DashboardView: View {
 
     /// B：`#FFE066` 卡＋白色 46pt 圖示圓＋深墨「去審核」膠囊（§1.1 `yellow`）；
     /// C：`agreement` 色組（底 `#FFF7E3`／邊 `#FBE2A6`／副字 `#6B5A3A`）＋深墨鈕。
-    private func styledBanner(
-        icon: String,
-        title: String,
-        subtitle: String,
-        kind: BannerKind,
-        action: String?
-    ) -> some View {
+    private var styledBanner: some View {
         let candy = visualStyle == .candy
         let fill: Color = {
             switch kind {
@@ -608,13 +710,79 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: fill, cornerRadius: candy ? 24 : 22, border: border)
     }
+}
 
-    // MARK: - 今天的進度（每個小孩一張，用他自己的主題色）
+// MARK: 今天的進度（每個小孩一張，用他自己的主題色）
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+/// 今日進度卡一個小孩要顯示的值。兩種進度卡只讀這個和環境值，不直接讀 `UserProfile`。
+///
+/// 拆成 struct 之前，整張進度卡是總覽每次重畫都當場重算的（任一個 `@Query` 變動，例如在
+/// 「任務」分頁指派新任務、在約定 sheet 加補救任務、另一台裝置的變更經 CloudKit 鏡像合併進來）。
+/// 這些值有的依 `Date()` 判斷今天，有的走 SwiftData 的反向關聯（任務實例、補救任務、日記、
+/// 等級表都是從 to-one 那側掛上去的）；連名字、頭像、星星數這類直接屬性，鏡像合併時也不經過
+/// setter。卡片 struct 自己在 body 裡讀的話，不保證會被通知重畫。所以照舊在總覽重畫的當下取值
+///（`ChildrenProgressSection.init` 在 `DashboardView.body` 的 `ScrollViewReader` closure 裡執行），
+/// 當 `let` 傳給卡片：任何一個顯示值變了卡片就重畫，都沒變的卡片 SwiftUI 也不會白畫。
+private struct ChildProgressEntry {
+    /// 小孩的 id（`ForEach` 的識別，和拆之前的 `\.id` 同一個值）。
+    let id: UUID
+    let name: String
+    let avatarName: String
+    let avatarImageData: Data?
+    /// 今天已通過／待審核／總共幾個任務（`TaskSchedulerService.todaysTasks`）。
+    let completed: Int
+    let submitted: Int
+    let total: Int
+    /// 該小孩自己存的主題色（B／C 卡的整張卡色）。經典卡用不到；只是讀一次 UserDefaults，一起讀。
+    let palette: DoodlePalette
+    /// 以下只有經典卡用（副標的等級名與星星數、日記膠囊、連續天數膠囊）。B／C 卡和拆之前一樣不算。
+    let levelName: String
+    let currentStars: Int
+    let streak: Int
+    let diaryCount: Int
 
-    @ViewBuilder
-    private var childrenProgressSection: some View {
+    @MainActor
+    init(child: UserProfile, isStyled: Bool) {
+        id = child.id
+        name = child.name
+        avatarName = child.avatarName
+        avatarImageData = child.avatarImageData
+        let tasks = TaskSchedulerService.todaysTasks(for: child)
+        completed = tasks.filter { $0.status == .approved }.count
+        submitted = tasks.filter { $0.status == .submitted }.count
+        total = tasks.count
+        palette = ThemeManager.storedPalette(forOwnerID: child.id.uuidString)
+        if isStyled {
+            levelName = ""
+            currentStars = 0
+            streak = 0
+            diaryCount = 0
+        } else {
+            levelName = child.levelName
+            currentStars = child.currentStars
+            streak = child.streakRecord?.effectiveStreak ?? 0
+            // 1.11 匯出批：日記篇數小計數（有日記才顯示；點擊不做事 V1）。
+            diaryCount = child.diaryEntries?.count ?? 0
+        }
+    }
+}
+
+/// 「今天的進度」區：B／C 是區塊標題＋兩欄小卡；經典簡約／1.16 手繪是一列一張卡。
+private struct ChildrenProgressSection: View {
+    /// 父層的 `isStyled`（和算 `entries` 用的是同一個值）。
+    let isStyled: Bool
+    let entries: [ChildProgressEntry]
+
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    /// 總覽重畫、建這個值的當下，就把每個小孩要顯示的值取好（見 `ChildProgressEntry`）。
+    init(children: [UserProfile], isStyled: Bool) {
+        self.isStyled = isStyled
+        self.entries = children.map { ChildProgressEntry(child: $0, isStyled: isStyled) }
+    }
+
+    var body: some View {
         if isStyled {
             VStack(spacing: 12) {
                 HStack(alignment: .bottom, spacing: 10) {
@@ -637,30 +805,35 @@ struct DashboardView: View {
                     ],
                     spacing: 12
                 ) {
-                    ForEach(children, id: \.id) { child in
-                        styledChildProgressCard(child)
+                    ForEach(entries, id: \.id) { entry in
+                        StyledChildProgressCard(entry: entry)
                     }
                 }
             }
         } else {
-            ForEach(children, id: \.id) { child in
-                childProgressCard(child)
+            ForEach(entries, id: \.id) { entry in
+                ClassicChildProgressCard(entry: entry)
             }
         }
     }
+}
 
-    /// 設計稿 B-parent／C-parent 的今日進度卡：頭像＋名字一列，64pt 進度環＋
-    /// 「完成 N 個」「還有 N 個」一列。整張卡用**該小孩自己的**主題色。
-    private func styledChildProgressCard(_ child: UserProfile) -> some View {
+/// 設計稿 B-parent／C-parent 的今日進度卡：頭像＋名字一列，64pt 進度環＋
+/// 「完成 N 個」「還有 N 個」一列。整張卡用**該小孩自己的**主題色。
+private struct StyledChildProgressCard: View {
+    let entry: ChildProgressEntry
+
+    @Environment(\.visualStyle) private var visualStyle
+
+    var body: some View {
         let t = StyleTokens.resolve(
             style: visualStyle,
-            palette: ThemeManager.storedPalette(forOwnerID: child.id.uuidString)
+            palette: entry.palette
         )
         let candy = visualStyle == .candy
-        let tasks = TaskSchedulerService.todaysTasks(for: child)
-        let completed = tasks.filter { $0.status == .approved }.count
-        let submitted = tasks.filter { $0.status == .submitted }.count
-        let total = tasks.count
+        let completed = entry.completed
+        let submitted = entry.submitted
+        let total = entry.total
         let remaining = max(0, total - completed)
         let progress = total > 0 ? Double(completed) / Double(total) : 0
 
@@ -671,13 +844,13 @@ struct DashboardView: View {
                 // 圖示（`C-parent.dc.html:52`）。不傳的話 AvatarView 會回頭讀全域
                 // `Color.appPrimary`，四個小孩就都同色。
                 AvatarView(
-                    name: child.name, iconName: child.avatarName,
+                    name: entry.name, iconName: entry.avatarName,
                     size: candy ? 38 : 36, showLabel: false,
-                    imageData: child.avatarImageData,
+                    imageData: entry.avatarImageData,
                     tint: candy ? t.ringStrong : t.text,
                     background: candy ? .white : t.tint
                 )
-                Text(child.name)
+                Text(entry.name)
                     .font(.styleTitle(candy ? 18 : 17))
                     .foregroundStyle(t.ink)
                     .lineLimit(1)
@@ -688,7 +861,7 @@ struct DashboardView: View {
             HStack(spacing: candy ? 8 : 10) {
                 // 64pt 進度環（§2.4「家長卡 64」）。中央寫「完成數/總數」而不是
                 // 百分比（設計稿 2/6），所以不共用 DoodleProgressRing。
-                childRing(
+                ChildProgressRing(
                     progress: progress,
                     label: "\(completed)/\(total)",
                     tokens: t,
@@ -727,17 +900,21 @@ struct DashboardView: View {
             shadowLarge: true
         )
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("\(child.name)，共 \(total) 個任務，已通過 \(completed) 個，待審核 \(submitted) 個"))
+        .accessibilityLabel(Text("\(entry.name)，共 \(total) 個任務，已通過 \(completed) 個，待審核 \(submitted) 個"))
     }
+}
 
-    /// B：白圓盤＋`ringTrack` 軌道＋`ringStrong` 環（線寬 7）；
-    /// C：無圓盤，`track` 軌道＋`vivid` 環（線寬 8.8 ＝ 64 × 0.1375）。
-    private func childRing(
-        progress: Double,
-        label: String,
-        tokens t: StyleTokens,
-        candy: Bool
-    ) -> some View {
+/// B：白圓盤＋`ringTrack` 軌道＋`ringStrong` 環（線寬 7）；
+/// C：無圓盤，`track` 軌道＋`vivid` 環（線寬 8.8 ＝ 64 × 0.1375）。
+private struct ChildProgressRing: View {
+    let progress: Double
+    let label: String
+    /// 該小孩自己的主題色算出的 token（不是環境裡家長自己的 `styleTokens`）。
+    let tokens: StyleTokens
+    let candy: Bool
+
+    var body: some View {
+        let t = tokens
         let lineWidth: CGFloat = candy ? 7 : 8.8
         return ZStack {
             if candy {
@@ -763,25 +940,32 @@ struct DashboardView: View {
         }
         .frame(width: 64, height: 64)
     }
+}
 
-    private func childProgressCard(_ child: UserProfile) -> some View {
-        let tasks = TaskSchedulerService.todaysTasks(for: child)
-        let completed = tasks.filter { $0.status == .approved }.count
-        let submitted = tasks.filter { $0.status == .submitted }.count
-        let total = tasks.count
+/// 經典簡約／1.16 手繪的今日進度卡（一列一張）。
+private struct ClassicChildProgressCard: View {
+    let entry: ChildProgressEntry
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+
+    var body: some View {
+        let completed = entry.completed
+        let submitted = entry.submitted
+        let total = entry.total
         let progress = total > 0 ? Double(completed) / Double(total) : 0
-        let streak = child.streakRecord?.effectiveStreak ?? 0
+        let streak = entry.streak
         // 1.11 匯出批：日記篇數小計數（有日記才顯示；點擊不做事 V1）。
-        let diaryCount = child.diaryEntries?.count ?? 0
+        let diaryCount = entry.diaryCount
 
         return VStack(spacing: 12) {
             HStack(spacing: 12) {
-                AvatarView(name: child.name, iconName: child.avatarName, size: 40, showLabel: false, imageData: child.avatarImageData)
+                AvatarView(name: entry.name, iconName: entry.avatarName, size: 40, showLabel: false, imageData: entry.avatarImageData)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(child.name)
+                    Text(entry.name)
                         .parentFont(.doodleHandwrite(18))
                         .parentInk()
-                    Text("\(child.levelName) · \(child.currentStars) 星")
+                    Text("\(entry.levelName) · \(entry.currentStars) 星")
                         .parentFont(.doodleBody(13))
                         .parentInkSoft()
                         // 1.17：B／C 的 SF Rounded 比手寫字寬，右邊兩顆膠囊並排時
@@ -836,11 +1020,71 @@ struct DashboardView: View {
         .doodleCardStyle(background: theme.cream)
         .doodleShadowOffsetPadding()
     }
+}
 
-    /// S3.4.1: per-child latest measurement + height percentile chip; each
-    /// row links into GrowthTrackingView pre-selected on that child.
-    /// Doodle-styled (方案 A) so the entry card matches the growth page.
-    private var growthCard: some View {
+// MARK: 其他卡片
+
+/// 本週概況（點了到 `WeeklySummaryView`）。
+private struct WeeklySummaryCard: View {
+    /// 本週（今天 00:00 往前 7 天）通過的任務數與兌換數，父層算好傳進來。
+    let completed: Int
+    let redeemed: Int
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        NavigationLink {
+            WeeklySummaryView(childFilter: nil)
+        } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("本週概況")
+                        .parentFont(.doodleTitle(18))
+                        .parentInk()
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .parentInkSoft(0.7)
+                }
+
+                HStack(spacing: 16) {
+                    SummaryStatView(
+                        label: String(localized: "總完成"),
+                        value: "\(completed)",
+                        icon: "checkmark.circle.fill",
+                        color: theme.green
+                    )
+                    SummaryStatView(
+                        label: String(localized: "總兌換"),
+                        value: "\(redeemed)",
+                        icon: "gift.fill",
+                        color: theme.primary
+                    )
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .doodleCardStyle(background: theme.paper)
+            .doodleShadowOffsetPadding()
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// S3.4.1: per-child latest measurement + height percentile chip; each
+/// row links into GrowthTrackingView pre-selected on that child.
+/// Doodle-styled (方案 A) so the entry card matches the growth page.
+private struct GrowthCard: View {
+    let children: [UserProfile]
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 if parentStyle == .classic {
@@ -874,7 +1118,7 @@ struct DashboardView: View {
                     }
                     .buttonStyle(.plain)
                     if child.id != children.last?.id {
-                        growthRowDivider
+                        DashboardRowDivider()
                     }
                 }
             }
@@ -896,20 +1140,24 @@ struct DashboardView: View {
     private var growthEntryBorder: Color? {
         visualStyle == .candy ? nil : Color(hex: "DCCCFF")
     }
-    /// 旅行回憶：B 紫 `#C9B6FF`；C 綠 `#E2F7F1`＋`#BDEBDD`。
-    private var travelEntryFill: Color {
-        visualStyle == .candy ? Color(hex: "C9B6FF") : Color(hex: "E2F7F1")
-    }
-    private var travelEntryBorder: Color? {
-        visualStyle == .candy ? nil : Color(hex: "BDEBDD")
-    }
+}
 
-    /// 1.15 旅行回憶 entry card (Dashboard artboard): title row with a map
-    /// icon badge, then one NavigationLink covering the mini map snapshot,
-    /// the family-level totals ("我們家去過 N 個國家／地區・M 個地方"), the
-    /// latest trip line, the flag row and a chevron. No trips: a single
-    /// invitation line ("還沒有旅行回憶，來加第一趟吧") + chevron.
-    private var travelCard: some View {
+/// 1.15 旅行回憶 entry card (Dashboard artboard): title row with a map
+/// icon badge, then one NavigationLink covering the mini map snapshot,
+/// the family-level totals ("我們家去過 N 個國家／地區・M 個地方"), the
+/// latest trip line, the flag row and a chevron. No trips: a single
+/// invitation line ("還沒有旅行回憶，來加第一趟吧") + chevron.
+private struct TravelCard: View {
+    let trips: [TravelTrip]
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 if parentStyle == .classic {
@@ -949,8 +1197,25 @@ struct DashboardView: View {
         .doodleShadowOffsetPadding()
     }
 
-    @ViewBuilder
-    private var growthRowDivider: some View {
+    /// 旅行回憶：B 紫 `#C9B6FF`；C 綠 `#E2F7F1`＋`#BDEBDD`（固定裝飾色，見 `GrowthCard`）。
+    private var travelEntryFill: Color {
+        visualStyle == .candy ? Color(hex: "C9B6FF") : Color(hex: "E2F7F1")
+    }
+    private var travelEntryBorder: Color? {
+        visualStyle == .candy ? nil : Color(hex: "BDEBDD")
+    }
+}
+
+/// 成長紀錄、約定兩張卡裡小孩列之間的分隔線。
+private struct DashboardRowDivider: View {
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
+    var body: some View {
         if parentStyle == .classic {
             Divider()
         } else if isStyled {
@@ -964,10 +1229,22 @@ struct DashboardView: View {
                 .frame(height: 1.5)
         }
     }
+}
 
-    /// 1.9 約定機制 entry: one row per child (same pattern as the growth
-    /// card) opening the agreement sheet in that child's palette.
-    private var agreementCard: some View {
+/// 1.9 約定機制 entry: one row per child (same pattern as the growth
+/// card) opening the agreement sheet in that child's palette.
+private struct AgreementCard: View {
+    let children: [UserProfile]
+    /// 父層的 `agreementChild`：設成哪個小孩，父層就開他的約定 sheet。
+    @Binding var agreementChild: UserProfile?
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+
+    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 if parentStyle == .classic {
@@ -994,7 +1271,7 @@ struct DashboardView: View {
                     }
                     .buttonStyle(.plain)
                     if child.id != children.last?.id {
-                        growthRowDivider
+                        DashboardRowDivider()
                     }
                 }
             }
@@ -1003,8 +1280,13 @@ struct DashboardView: View {
         .doodleCardStyle(background: theme.cream)
         .doodleShadowOffsetPadding()
     }
+}
 
-    private var monthlyHistoryCard: some View {
+/// 月曆紀錄入口（挑任一年某月，看該月所有活動）。
+private struct MonthlyHistoryCard: View {
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
         NavigationLink {
             MonthlySummaryView(childFilter: nil)
         } label: {
@@ -1030,53 +1312,25 @@ struct DashboardView: View {
         }
         .buttonStyle(.plain)
     }
+}
 
-    private var weeklySummaryCard: some View {
-        NavigationLink {
-            WeeklySummaryView(childFilter: nil)
-        } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("本週概況")
-                        .parentFont(.doodleTitle(18))
-                        .parentInk()
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
-                        .parentInkSoft(0.7)
-                }
+/// 兌換紀錄（最近 10 筆，右上「全部」進完整清單）。
+private struct RedemptionHistorySection: View {
+    /// 最近 10 筆（父層 `recentRedemptions`）。
+    let recentRedemptions: [RewardRedemption]
+    /// 一筆兌換紀錄都沒有時，不出現右上的「全部」。
+    let allRedemptionsIsEmpty: Bool
 
-                HStack(spacing: 16) {
-                    SummaryStatView(
-                        label: String(localized: "總完成"),
-                        value: "\(weeklyCompletedCount)",
-                        icon: "checkmark.circle.fill",
-                        color: theme.green
-                    )
-                    SummaryStatView(
-                        label: String(localized: "總兌換"),
-                        value: "\(weeklyRedemptionCount)",
-                        icon: "gift.fill",
-                        color: theme.primary
-                    )
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .doodleCardStyle(background: theme.paper)
-            .doodleShadowOffsetPadding()
-        }
-        .buttonStyle(.plain)
-    }
+    @Environment(\.doodleTheme) private var theme
 
-    private var redemptionHistorySection: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("兌換紀錄")
                     .parentFont(.doodleTitle(18))
                     .parentInk()
                 Spacer()
-                if !allRedemptions.isEmpty {
+                if !allRedemptionsIsEmpty {
                     NavigationLink {
                         RedemptionHistoryView(childFilter: nil)
                     } label: {
@@ -1107,17 +1361,6 @@ struct DashboardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.cream)
         .doodleShadowOffsetPadding()
-    }
-
-    // 1.13 (#3)：與 WeeklySummaryView 共用同一個計算函式與時間窗（今天 00:00
-    // 往前 7 天）。以前這裡只走 child.assignments→instances 且用 Date()-7 天，
-    // 補救任務（掛在 makeupInstances）被漏掉、起點也和明細頁差一段。
-    private var weeklyCompletedCount: Int {
-        ActivitySummary.approvedTasks(in: allTaskInstances, from: ActivitySummary.weekStart()).count
-    }
-
-    private var weeklyRedemptionCount: Int {
-        ActivitySummary.approvedRedemptions(in: allRedemptions, from: ActivitySummary.weekStart()).count
     }
 }
 

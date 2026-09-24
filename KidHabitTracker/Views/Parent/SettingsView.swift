@@ -53,8 +53,8 @@ struct SettingsView: View {
     static let privacyPolicyURL = URL(string: "https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0")!
 
     @Environment(AppState.self) private var appState
-    /// Subscribes this view to palette switches so the Color.app* snapshot
-    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
+    /// 1.17.0 (2) 起各區塊 struct 自己讀 `\.doodleTheme`／`\.parentUIStyle`；父層留著這兩個訂閱，
+    /// 只是讓調色盤／風格切換時父層的重畫時機和拆之前一樣（body 本身已不讀它們）。
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.modelContext) private var modelContext
@@ -72,11 +72,8 @@ struct SettingsView: View {
     /// 1.11 匯出批：日記備份頁的 push（同 showArchivedItems 的 state-driven hop）。
     @State private var showDiaryExport = false
     @State private var notificationsEnabled = false
-    // Persisted (S2.2.5) so the picker reflects the actually-scheduled time
-    // across launches, and so the one-day suppression can restore the
-    // repeating reminder with the right time.
-    @AppStorage(NotificationService.reminderHourKey) private var reminderHour = 16
-    @AppStorage(NotificationService.reminderMinuteKey) private var reminderMinute = 0
+    // 提醒時間的 @AppStorage（reminderHour／reminderMinute）1.17.0 (2) 起搬到
+    // SettingsNotificationSection（只有它讀寫）。
     @State private var iCloudAvailable = false
     @State private var saveError: String?
     @AppStorage(TravelShareSettings.iCloudSyncKey) private var iCloudSyncEnabled = true
@@ -89,8 +86,7 @@ struct SettingsView: View {
     @State private var unsentStarEvents: Int?
     /// 1.17 PR7（§3.4）：「家庭成員」頁的 push（同 showArchivedItems 的 state-driven hop）。
     @State private var showFamilyMembers = false
-    // §7.3 隱藏選單（PR7 §4）：版本列連點計數與兩段 sheet（PIN → 同步實驗室）。
-    @State private var syncLabTapCount = 0
+    // §7.3 隱藏選單（PR7 §4）：版本列連點計數在 SettingsAboutSection；兩段 sheet（PIN → 同步實驗室）在這裡。
     @State private var showSyncLabPIN = false
     @State private var showSyncLab = false
     /// 實測前必修第二輪（建議二）：同步卡上［清除開關覆寫］的家長 PIN。
@@ -163,6 +159,8 @@ struct SettingsView: View {
 
     // 1.16 旅行回憶家庭共享（PR2-U）：兩個子開關走契約的 UserDefaults key
     //（TravelShareSettings；缺值＝開／只 Wi-Fi），「共享狀態」列 push 詳情頁。
+    // 1.17.0 (2)：讀寫都在 SettingsSyncSection／SettingsSheetContent 各自的 @AppStorage（同 key）；
+    // 父層這三個只剩訂閱（值變動時父層跟著重畫，和拆之前一樣），body 已不讀它們。
     @AppStorage(TravelShareSettings.enabledKey) private var travelShareEnabled = true
     @AppStorage(TravelShareSettings.allowsCellularKey) private var travelShareAllowsCellular = false
     /// 說明卡旗標（決策 (a)）：確認前「共享狀態」列點下去先彈說明卡，不 push 詳情頁。
@@ -500,17 +498,80 @@ struct SettingsView: View {
     /// Layer 1: the settings list itself + navigation chrome + sheet host.
     private var listWithSheet: some View {
         ScrollViewReader { scrollProxy in
+        // 1.17.0 (2)：十個區塊各是獨立 struct（見檔尾「設定頁各區塊」）。這個 closure 只持有
+        // 小 struct 值，不再把整頁的 view 值攤在自己的堆疊上——1.17.0 (1) 真機主執行緒 1 MB
+        // 堆疊就是在這裡溢位。
         List {
-            appearanceSection
-            pinSection
-            childrenSection
-            parentSection
-            levelSection
-            rewardSettingsSection
-            notificationSection
-            syncSection
-            dataSection
-            aboutSection
+            SettingsAppearanceSection()
+            SettingsPINSection(activeSheet: $activeSheet)
+            SettingsChildrenSection(
+                children: children,
+                activeSheet: $activeSheet,
+                childToDelete: $childToDelete,
+                showDeleteConfirm: $showDeleteConfirm
+            )
+            SettingsParentSection(
+                familyCode: familyCode,
+                isDeletingAll: isDeletingAll,
+                parents: parents,
+                hasRecentDeletions: hasRecentDeletions,
+                activeSheet: $activeSheet,
+                joinCode: $joinCode,
+                showJoinAlert: $showJoinAlert,
+                showNewCodeConfirm: $showNewCodeConfirm,
+                showLeaveFirstAlert: $showLeaveFirstAlert,
+                showClearOverridePIN: $showClearOverridePIN,
+                showFamilyMembers: $showFamilyMembers,
+                showRemovedPage: $showRemovedPage,
+                showRecentDeletions: $showRecentDeletions,
+                recentDeletionsModel: $recentDeletionsModel,
+                syncAfterEdit: syncAfterEdit,
+                openActivationReview: openActivationReview
+            )
+            SettingsLevelSection(levels: sortedLevels, activeSheet: $activeSheet)
+            SettingsRewardSection(family: family, children: children, allProfiles: allProfiles)
+            SettingsNotificationSection(
+                notificationsEnabled: $notificationsEnabled,
+                childNames: reminderChildNames
+            )
+            SettingsSyncSection(
+                iCloudAvailable: iCloudAvailable,
+                isCheckingSync: isCheckingSync,
+                lastSyncCheck: lastSyncCheck,
+                syncDiagnostics: syncDiagnostics,
+                legacyCleanupError: legacyCleanupError,
+                isRetryingLegacyCleanup: isRetryingLegacyCleanup,
+                legacyWriters: legacyWriters,
+                familyCode: familyCode,
+                effectiveRole: effectiveRole,
+                showEnableICloudConfirm: $showEnableICloudConfirm,
+                showICloudRestartAlert: $showICloudRestartAlert,
+                showTravelShareDetail: $showTravelShareDetail,
+                onRunSyncCheck: runSyncCheck,
+                onRetryLegacyCleanup: retryLegacyTravelCleanup,
+                onTravelShareToggle: handleTravelShareToggle,
+                onPresentTravelShareIntro: presentTravelShareIntro
+            )
+            SettingsDataSection(
+                importError: importError,
+                preActivationBackups: preActivationBackups,
+                showImporter: $showImporter,
+                showDiaryExport: $showDiaryExport,
+                showArchivedItems: $showArchivedItems,
+                showPreActivationBackups: $showPreActivationBackups,
+                onExport: exportFamilyData,
+                onRestoreDefaults: restoreDefaultItems
+            )
+            SettingsAboutSection(
+                deletionOptions: deletionOptions,
+                effectiveRole: effectiveRole,
+                hasFamilyCodeForDeletion: hasFamilyCodeForDeletion,
+                isDeletingAll: isDeletingAll,
+                isPreparingDeviceClear: isPreparingDeviceClear,
+                activeSheet: $activeSheet,
+                showSyncLabPIN: $showSyncLabPIN,
+                onBeginDeletion: beginDeletion
+            )
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
@@ -789,66 +850,18 @@ struct SettingsView: View {
         }
         #endif
         .sheet(item: $activeSheet) { sheet in
-            switch sheet {
-            case .changePIN:
-                if let family { ChangePINView(family: family) }
-            case .forcedSetPIN:
-                if let family {
-                    ChangePINView(family: family, isForcedSetup: true) {
-                        // B5: PIN set — retire the persistent post-join flag
-                        // (same semantics as the onboarding join path).
-                        UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
-                    }
-                }
-            // 1.13 (#6)：四條編輯路徑儲存成功後立即推送同步（onSaved）。
-            case .addChild:
-                if let family { AddChildView(family: family, onSaved: syncAfterEdit) }
-            case .editChild(let child):
-                EditChildView(child: child, onSaved: syncAfterEdit)
-            case .editParent(let parent):
-                EditParentView(parent: parent, onSaved: syncAfterEdit)
-            case .editLevel(let level):
-                EditLevelView(level: level, onSaved: syncAfterEdit)
-            case .termsOfUse:
-                TermsOfUseView()
-            case .fontsLicense:
-                FontsLicenseView()
-            case .verifyDeletePIN(let action):
-                if let family {
-                    VerifyDeletePINView(family: family, prompt: Self.pinPrompt(for: action)) {
-                        // Defer the next sheet/alert past the sheet dismissal
-                        // animation so SwiftUI doesn't swallow the presentation
-                        // change during the transition.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                            continueDeletion(after: action)
-                        }
-                    }
-                }
-            case .deleteWholeFamily:
-                DeleteWholeFamilySheet(
-                    familyCode: familyCode,
-                    isVerifiedCreator: effectiveRole == .creator,
-                    twoWaySyncActive: syncService.twoWaySyncRoute == .creator
-                ) {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        deleteAllData()
-                    }
-                }
-            case .travelShareIntro(let photoCount, let megabytes):
-                // 1.16：開關第一次打開的一次性說明卡。「開始共享」保持開、觸發
-                // 引擎（setEnabled(true) 內部已跑一輪，不再多叫 syncNow）；「先不要」
-                // 把開關關回去。兩者都記錄已顯示。
-                TravelShareIntroSheet(photoCount: photoCount, megabytes: megabytes) {
-                    TravelShareIntro.hasShown = true
-                    activeSheet = nil
-                    travelShareEnabled = true
-                    Task { await TravelShareEngine.shared.setEnabled(true) }
-                } onLater: {
-                    TravelShareIntro.hasShown = true
-                    activeSheet = nil
-                    travelShareEnabled = false
-                }
-            }
+            // 1.17.0 (2)：sheet 內容的 switch 拆成 struct（同樣是堆疊用量考量）。
+            SettingsSheetContent(
+                sheet: sheet,
+                family: family,
+                familyCode: familyCode,
+                isVerifiedCreator: effectiveRole == .creator,
+                twoWaySyncActive: syncService.twoWaySyncRoute == .creator,
+                activeSheet: $activeSheet,
+                onSaved: syncAfterEdit,
+                onContinueDeletion: { continueDeletion(after: $0) },
+                onDeleteAllData: deleteAllData
+            )
         }
         .sheet(isPresented: $showSyncLabPIN) {
             // §7.3（PR7 §4）：環境與允許名單都過了才會走到這裡；進選單前最後一道是家長 PIN。
@@ -886,6 +899,19 @@ struct SettingsView: View {
     /// past what the type-checker handles in reasonable time (same reason
     /// the alert bindings above are hoisted).
     private func handleOnAppear() {
+        #if DEBUG
+        // 1.17.0 (1) 真機堆疊溢位的量測（-typeMetrics）：listWithSheet／listWithFilePorts 的具體
+        // 型別名稱長度與巢狀深度，寫到 tmp/typeMetrics/SettingsView.txt（stack117 的腳本讀）。
+        // 量測本身會把整條 view 值攤在堆疊上，所以離開渲染堆疊、下一輪 run loop 再做。
+        if ViewTypeMetrics.isRequested {
+            DispatchQueue.main.async {
+                ViewTypeMetrics.record("SettingsView", [
+                    ViewTypeMetrics.measure("listWithSheet", listWithSheet),
+                    ViewTypeMetrics.measure("listWithFilePorts", listWithFilePorts),
+                ])
+            }
+        }
+        #endif
         checkNotificationStatus()
         legacyCleanupError = UserDefaults.standard.string(forKey: LegacyTravelMigration.cleanupErrorKey)
         // WP1 item 4：**不再自動產生家庭代碼**。同 Apple ID 的新裝置（或重裝 App）經鏡射拿到
@@ -917,234 +943,11 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Appearance Section (doodle theme palette + parent UI style)
-
-    private var appearanceSection: some View {
-        Section {
-            // The switchers already carry their own doodle card; the
-            // list-row treatment just floats them on the ruled paper.
-            // (In classic mode both fall back to plain grouped rows.)
-            //
-            // 1.17（DESIGN_1.17_STYLES.md §4.4）：1.8 的 ParentStyleSwitcher（手繪／
-            // 經典兩張卡）換成三選一的 VisualStyleSwitcher——糖果貼紙／清爽繪本／
-            // 經典簡約，寫進這個家長自己的 `visualStyle.<ownerID>`。選經典簡約時
-            // ParentTabView 照舊注入 `\.parentUIStyle = .classic`，整個家長端走原生畫法。
-            VisualStyleSwitcher(
-                choices: VisualStyle.parentChoices,
-                title: "家長畫面風格",
-                caption: nil,
-                footnote: "只改變你自己的畫面；每個小孩在自己的「我的」頁各自選。"
-            )
-            .doodleListRow()
-            DoodlePaletteSwitcher()
-                .doodleListRow()
-        } header: {
-            DoodleSectionHeader(text: String(localized: "外觀"))
-        }
-    }
-
-    // MARK: - PIN Section
-
-    private var pinSection: some View {
-        Section {
-            Button {
-                activeSheet = .changePIN
-            } label: {
-                DoodleSettingsRow(
-                    icon: "lock.rotation",
-                    iconFill: theme.purple.opacity(0.55),
-                    title: String(localized: "變更 PIN 碼")
-                ) {
-                    rowChevron
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow(background: theme.paper)
-        } header: {
-            DoodleSectionHeader(text: String(localized: "家長 PIN 碼"))
-        }
-    }
-
-    /// Soft trailing chevron for tappable settings rows.
-    private var rowChevron: some View {
-        Image(systemName: "chevron.right")
-            .font(.caption.weight(.bold))
-            .parentInkSoft(0.7)
-    }
-
-    // MARK: - Children Section
-
-    /// Small avatar thumbnail for the children list — prefers the picked
-    /// photo (clipped to a circle) and falls back to the SF Symbol icon.
-    @ViewBuilder
-    private func childAvatarThumb(_ child: UserProfile) -> some View {
-        if let data = child.avatarImageData, let uiImage = UIImage(data: data) {
-            Image(uiImage: uiImage)
-                .resizable()
-                .scaledToFill()
-                .clipShape(Circle())
-        } else {
-            Image(storedSymbol: child.avatarName)
-                .foregroundStyle(Color.appPrimary)
-        }
-    }
-
-    private var childrenSection: some View {
-        Section {
-            ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
-                HStack(spacing: 12) {
-                    childAvatarThumb(child)
-                        .frame(width: 34, height: 34)
-                        // 1.17 第 5 批：B／C 淡底圓、沒有墨框（兩條經典路原樣，見 StyleComponents）。
-                        .doodleAvatarRing()
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(child.name)
-                            .parentFont(.doodleHandwrite(16))
-                            .parentInk()
-                        Text("\(child.levelName) · \(child.currentStars) 星")
-                            .parentFont(.doodleBody(12))
-                            .parentInkSoft()
-                    }
-                    Spacer()
-                    Button {
-                        activeSheet = .editChild(child)
-                    } label: {
-                        Image(systemName: "pencil.circle")
-                            .font(.title3)
-                            .parentInkSoft()
-                    }
-                    .buttonStyle(.plain)
-
-                    if children.count > 1 {
-                        Button {
-                            childToDelete = child
-                            showDeleteConfirm = true
-                        } label: {
-                            Image(systemName: "trash.circle")
-                                .font(.title3)
-                                .foregroundStyle(Color.appDanger)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .settingsCardRow(background: index.isMultiple(of: 2) ? theme.paper : theme.cream)
-            }
-
-            if children.count < 4 {
-                Button {
-                    activeSheet = .addChild
-                } label: {
-                    DoodleSettingsRow(
-                        icon: "plus",
-                        iconFill: theme.gold,
-                        title: String(localized: "新增小孩")
-                    ) {
-                        EmptyView()
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .settingsCardRow(background: theme.paper)
-            }
-        } header: {
-            DoodleSectionHeader(text: String(localized: "小孩管理"))
-        }
-    }
-
-    // MARK: - Level (成長等級) Section
-
     private var sortedLevels: [LevelDefinition] {
         (family?.levelDefinitions ?? []).sorted { $0.order < $1.order }
     }
 
-    private var levelSection: some View {
-        Section {
-            ForEach(Array(sortedLevels.enumerated()), id: \.element.id) { index, level in
-                Button {
-                    activeSheet = .editLevel(level)
-                } label: {
-                    DoodleSettingsRow(
-                        icon: level.iconName,
-                        iconFill: theme.lime.opacity(0.6),
-                        title: level.name,
-                        subtitle: String(localized: "\(level.requiredStars) 星升級")
-                    ) {
-                        Image(systemName: "pencil.circle")
-                            .font(.title3)
-                            .parentInkSoft()
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .settingsCardRow(background: index.isMultiple(of: 2) ? theme.paper : theme.cream)
-            }
-        } header: {
-            DoodleSectionHeader(text: String(localized: "成長等級"))
-        } footer: {
-            DoodleSectionFooter(text: String(localized: "調整小孩成長樹等級的名稱和升級所需累積星數。"))
-        }
-    }
-
     // MARK: - Parent / Sharing Section
-
-    private var parentSection: some View {
-        Section {
-            familyCodeRow
-            inviteAndJoinRows
-            syncStatusCard
-            // 1.17 PR7（§3.4）：建立者路線跑過（creatorRoster 只有它會設）才有「家庭成員」。
-            // 開關關閉時 creatorRoster 永遠 nil → 這一列一行都不長（鐵則 1）。
-            if syncService.creatorRoster != nil {
-                familyMembersRow
-            }
-            // 實測前必修 B：建立者替這台取名——「最近刪除」的「完整資料存在『X』」靠它（不再寫真實裝置名）。
-            // 只有建立者路線才有（`twoWaySyncRoute` 開關關閉時永遠 nil → 這一列一行都不長）。
-            if syncService.twoWaySyncRoute == .creator {
-                CreatorDeviceNameRow(code: familyCode)
-                    .settingsCardRow(background: theme.paper)
-            }
-            // 1.17 PR7 驗收必修 3（§2.4）：成員自己取暱稱——建立者的核准卡、「由 X 發起」與刪除
-            // 橫幅都靠它認人。只有成員路線才有（`twoWaySyncRoute` 開關關閉時永遠 nil）；被移出後不給。
-            if syncService.twoWaySyncRoute == .member, !syncService.memberRemovedFromFamily {
-                MemberNicknameRow(code: familyCode, onSaved: syncAfterEdit)
-                    .settingsCardRow(background: theme.paper)
-            }
-            // 1.17 PR7（§6.2「之後可以從設定頁重新進入」）：有修改要檢視時的常駐入口。第一次是
-            // ParentTabView 自動跳出（必修 5），這一列開同一個全螢幕（`openActivationReview`）。
-            if syncService.memberNeedsActivationReview {
-                activationReviewRow
-            }
-            // 1.17 PR7（§3.5）：被移出、按過「保留離線副本」之後可重新進入全螢幕頁。
-            if syncService.memberRemovedFromFamily && RemovedNoticeAcknowledged.isAcknowledged(code: familyCode) {
-                removedNoticeRow
-            }
-            parentRows
-            if hasRecentDeletions {
-                recentDeletionsRow
-            }
-        } header: {
-            DoodleSectionHeader(text: String(localized: "家長帳號共享"))
-        } footer: {
-            DoodleSectionFooter(text: Self.parentSectionFooter(twoWaySyncActive: twoWayFooterActive))
-        }
-    }
-
-    /// footer 換成雙向說明的條件：這台**真的**在雙向同步——建立者路線，或成員已經完成 §6、沒在等建立者
-    /// 更新、沒被移出。等建立者更新或還沒做 §6 檢視時，「用代碼加入的家長所做的修改，目前只保存在自己的
-    /// 裝置」仍然是事實（成員狀態卡也這樣講），照舊用 1.16 的原句。開關關閉時 `twoWaySyncRoute` 是 nil。
-    private var twoWayFooterActive: Bool {
-        switch syncService.twoWaySyncRoute {
-        case .creator?:
-            return true
-        case .member?:
-            return !syncService.memberWaitingForCreatorUpgrade
-                && !syncService.memberNeedsActivationReview
-                && !syncService.memberRemovedFromFamily
-        default:
-            return false
-        }
-    }
 
     /// 「家長帳號共享」區的 footer。
     /// * 1.16 路線（開關關閉，`twoWaySyncRoute == nil`）：一字不動——用代碼加入的家長（不同 Apple ID）
@@ -1156,270 +959,6 @@ struct SettingsView: View {
             return String(localized: "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可加入。雙向同步開啟時，用代碼加入的家長所做的修改，會在建立家庭的那支手機合併後同步給全家，通常需要幾分鐘到幾小時。")
         }
         return String(localized: "將「家庭代碼」傳給另一位家長，對方在 App 中輸入代碼即可加入。建立家庭的裝置所做的變更會自動同步給其他家長；用代碼加入的家長所做的修改，目前只保存在自己的裝置。")
-    }
-
-    /// Family code — display and copy. WP1：代碼空白（而且不是刪除進行中）→「家庭代碼遺失」卡。
-    @ViewBuilder
-    private var familyCodeRow: some View {
-        if familyCode.isEmpty && !isDeletingAll && WholeFamilyDeletionJournal.pending() == nil {
-            familyCodeMissingRows
-        } else {
-            familyCodeValueRow
-        }
-    }
-
-    /// WP1 item 4：本機有家庭、卻沒有家庭代碼（重新安裝、同 Apple ID 的新裝置、保留資料離開了
-    /// 家庭）。不自動產生新代碼——讓使用者輸入原本的代碼（合併回原本的家庭），或明確建立新的。
-    @ViewBuilder
-    private var familyCodeMissingRows: some View {
-        DoodleSettingsRow(
-            icon: "questionmark.circle.fill",
-            iconFill: theme.orange.opacity(0.55),
-            title: String(localized: "家庭代碼遺失"),
-            subtitle: Self.familyCodeMissingMessage
-        ) {
-            EmptyView()
-        }
-        .settingsCardRow(background: theme.cream)
-        .id("settingsFamilyCode")
-
-        Button {
-            joinCode = ""
-            showJoinAlert = true
-        } label: {
-            DoodleSettingsRow(
-                icon: "link",
-                iconFill: theme.blue.opacity(0.55),
-                title: String(localized: "輸入原本的家庭代碼")
-            ) {
-                rowChevron
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(syncService.isSyncing)
-        .settingsCardRow(background: theme.paper)
-
-        Button {
-            showNewCodeConfirm = true
-        } label: {
-            DoodleSettingsRow(
-                icon: "plus.circle",
-                iconFill: theme.blue.opacity(0.55),
-                title: String(localized: "建立新的家庭代碼")
-            ) {
-                rowChevron
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .settingsCardRow(background: theme.paper)
-    }
-
-    private var familyCodeValueRow: some View {
-        familyCodeValueContent
-            .id("settingsFamilyCode")
-    }
-
-    private var familyCodeValueContent: some View {
-        DoodleSettingsRow(
-            icon: "person.2.fill",
-            iconFill: theme.blue.opacity(0.55),
-            title: String(localized: "家庭代碼")
-        ) {
-            if familyCode.isEmpty {
-                // 刪除整個家庭進行中：代碼已先清掉（記在進行中紀錄）。
-                Text(verbatim: "—")
-                    .parentFont(.doodleBody(14))
-                    .parentInkSoft()
-            } else {
-                Text(familyCode)
-                    .font(.system(.subheadline, design: .monospaced))
-                    .fontWeight(.semibold)
-                    .parentInk()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Button {
-                    UIPasteboard.general.string = familyCode
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.subheadline.weight(.semibold))
-                        .parentInkSoft()
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .settingsCardRow(background: theme.cream)
-    }
-
-    @ViewBuilder
-    private var inviteAndJoinRows: some View {
-        // Invite via share sheet
-        if !familyCode.isEmpty {
-            ShareLink(
-                item: String(localized: "使用點點任務 App 加入我們的家庭！代碼：\(familyCode)\n下載 App：https://apps.apple.com/app/id6762136582"),
-                subject: Text("點點任務家庭邀請")
-            ) {
-                DoodleSettingsRow(
-                    icon: "square.and.arrow.up",
-                    iconFill: theme.blue.opacity(0.55),
-                    title: String(localized: "邀請另一位家長")
-                ) {
-                    rowChevron
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow(background: theme.paper)
-        }
-
-        // Join a different family — WP1 item 6（審查 snapshot A11）：本機已有家庭時不能直接加入
-        // （會把對方快照合併進這台的家庭：同名的孩子被併成一位、兩家資料混在一起、這台的資料
-        // 還會推進對方的家庭），改成說明要先離開。代碼遺失時改由上面的卡片「輸入原本的家庭代碼」。
-        if !familyCode.isEmpty {
-            Button {
-                showLeaveFirstAlert = true
-            } label: {
-                DoodleSettingsRow(
-                    icon: "link.badge.plus",
-                    iconFill: theme.blue.opacity(0.55),
-                    title: String(localized: "加入其他家庭代碼")
-                ) {
-                    rowChevron
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow(background: theme.paper)
-        }
-    }
-
-    /// 1.17：這台是用代碼加入、寫回被拒的家長（有真正的錯誤時紅字優先；需要更新 App 時
-    /// 下載已經停了，「建立家庭的裝置所做的變更會同步到這台」不成立，也不顯示）。
-    private var showsMemberUploadNote: Bool {
-        syncService.memberUploadNotAllowed && syncService.syncError == nil && !syncService.syncBlockedNeedsUpgrade
-    }
-
-    /// 雲端共享卡右側的時間：成員寫回被拒時顯示最後一次成功下載同步的時間。
-    private var syncStatusTime: Date? {
-        showsMemberUploadNote ? syncService.lastDownloadSyncTime : syncService.lastSyncTime
-    }
-
-    /// Public-DB sync status (+ error / needs-upgrade notes on the same card).
-    private var syncStatusCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DoodleSettingsRow(
-                icon: syncService.isSyncing ? "icloud.fill" : (showsMemberUploadNote ? "icloud.and.arrow.down" : "checkmark.icloud"),
-                iconFill: syncService.syncError != nil || syncService.debugOverrideStall != nil
-                    ? theme.red.opacity(0.7)
-                    : (showsMemberUploadNote ? theme.blue.opacity(0.55) : theme.green.opacity(0.6)),
-                title: syncService.isSyncing ? String(localized: "同步中…") : String(localized: "雲端共享")
-            ) {
-                if syncService.isSyncing {
-                    ProgressView().controlSize(.small).tint(theme.inkSoft)
-                } else if let t = syncStatusTime {
-                    Text(t.formatted(date: .omitted, time: .shortened))
-                        .parentFont(.doodleBody(13))
-                        .parentInkSoft()
-                }
-            }
-
-            // 實測前必修第二輪（建議二）：這台存了同步實驗室的開關覆寫，這一輪卻讀不到安裝環境或 Apple ID——
-            // 整輪沒有同步。只有存過覆寫值的裝置才可能出現（App Store 使用者永遠是 nil，這一格不存在）。
-            if let stall = syncService.debugOverrideStall {
-                Text(Self.debugOverrideStallText(stall))
-                    .parentFont(.doodleBody(12))
-                    .foregroundStyle(Color.appDanger)
-                    .fixedSize(horizontal: false, vertical: true)
-                // 實測前必修第三輪：清除的後果要先講——建立者裝置在遠端開關是關時會把家庭記錄寫成關，之後要再強制開啟
-                // 得先在 Console 把 generation 加 1（§7.3「由關轉開一定要換過世代」）。
-                Text(Self.clearOverrideReopenNote)
-                    .parentFont(.doodleBody(12))
-                    .parentInkSoft()
-                    .fixedSize(horizontal: false, vertical: true)
-                Button {
-                    showClearOverridePIN = true
-                } label: {
-                    Text("清除開關覆寫")
-                }
-                .buttonStyle(.doodle(.ghost))
-            }
-
-            if let err = syncService.syncError {
-                Text(err)
-                    .parentFont(.doodleBody(12))
-                    .foregroundStyle(Color.appDanger)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if let stateText = memberSyncStateText {
-                // 1.17 PR7（§1.2）：成員端七態狀態卡（優先序見 memberSyncStateText）。
-                // 開關關閉時所有 1.17 旗標都是初始值 → 這個分支一行都不會執行（鐵則 1）。
-                Text(stateText)
-                    .parentFont(.doodleBody(12))
-                    .parentInkSoft()
-                    .fixedSize(horizontal: false, vertical: true)
-                if syncService.memberNeedsActivationReview, syncService.memberPausedStarEvents == nil {
-                    Button {
-                        openActivationReview()
-                    } label: {
-                        Text("開始檢視")
-                    }
-                    .buttonStyle(.doodle(.primary))
-                }
-            } else if showsMemberUploadNote {
-                // 1.17：成員寫回被拒是預期中的狀態，中性說明、不是紅字（不承諾之後一定會同步）。
-                Text(String(localized: "你是用家庭代碼加入的家長。建立家庭的裝置所做的變更會同步到這台；在這台做的修改目前只保存在這台裝置。"))
-                    .parentFont(.doodleBody(12))
-                    .parentInkSoft()
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if syncService.syncBlockedNeedsUpgrade {
-                Label("另一台裝置使用較新版本的點點任務，請先更新 App 才能繼續同步。", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
-                    .parentFont(.doodleBody(12))
-                    .foregroundStyle(Color.appDanger)
-            }
-
-            // 1.17 PR7 驗收必修 6：成員端（過期、被略過、成員記錄寫入錯誤）與建立者端（成員版本比
-            // 這台新、容量診斷）的提示。資料來源只有兩條雙向路線會設、回到 1.16 路線時收掉——
-            // 開關關閉時 `hasAny` 為假，這一格連間距都不多（鐵則 1）。
-            if TwoWaySyncNoticesView.hasAny(syncService) {
-                TwoWaySyncNoticesView()
-            }
-        }
-        .settingsCardRow(background: theme.cream)
-    }
-
-    /// 1.17 PR7（§1.2）：成員端狀態卡的優先序（SYNC_PR7_DESIGN.md §1.2 的表，1→6）。
-    /// 回 nil ＝ 沒有 1.17 狀態要講，維持既有的中性說明（3d55e5b）。
-    /// 鐵則 3：延遲照 §3.3 寫「幾分鐘到幾小時」，不寫「即時」。
-    private var memberSyncStateText: String? {
-        // §7.3「開啟變成關閉」（PR7 驗收必修 6 的 S12）：這台曾以成員身分啟用過、現在開關關了。
-        // 放第一順位：關閉期間其他成員狀態（等待允許、已送出…）都停在關閉前的那一刻，已經不成立。
-        // 只有 `memberPausedStarEvents` 非 nil 才出現——開關從沒開過的家庭永遠是 nil（鐵則 1）。
-        if let onHold = syncService.memberPausedStarEvents {
-            return onHold > 0
-                ? String(localized: "雙向同步暫停中，有 \(onHold) 筆星星變動暫停傳回。")
-                : String(localized: "雙向同步暫停中。")
-        }
-        if syncService.memberSyncHaltedPinMismatch {
-            return String(localized: "這個家庭的雲端資料建立者和這台記得的不同，雙向同步已暫停。")
-        }
-        if syncService.memberWaitingForCreatorUpgrade {
-            return String(localized: "建立家庭的那支手機更新到最新版後，才能開始雙向同步；開始前會先請你檢視這段期間的修改。")
-        }
-        if syncService.memberNeedsActivationReview {
-            return String(localized: "這台有修改需要家長檢視後才能開始雙向同步。")
-        }
-        if syncService.memberRosterStatus == MemberRosterStatus.pending {
-            return String(localized: "已把這台的修改送到雲端，等建立家庭的手機上的家長允許後才會開始合併。")
-        }
-        if case .submittedWaitingForMerge(let at) = syncService.memberUploadState {
-            return String(localized: "已送出，等建立家庭的手機合併（\(Self.timeText(at))）。合併通常在幾分鐘到幾小時內完成。")
-        }
-        if case .upToDate(let at) = syncService.memberUploadState {
-            return String(localized: "這台的修改都已送出，和家庭資料一致（\(Self.timeText(at))）。")
-        }
-        return nil
     }
 
     static func timeText(_ date: Date) -> String {
@@ -1444,95 +983,10 @@ struct SettingsView: View {
         String(localized: "清除之後，如果這台是建立家庭的裝置、而遠端開關是關，家庭記錄會被寫成關；之後要再「強制開啟」，必須先在 CloudKit Console 把 appconfig-v1 的 generation 加 1。")
     }
 
-    /// Parents list (editable).
-    private var parentRows: some View {
-        ForEach(parents, id: \.id) { parent in
-            DoodleSettingsRow(
-                icon: "person.fill",
-                iconFill: theme.orange.opacity(0.55),
-                title: parent.name
-            ) {
-                Button {
-                    activeSheet = .editParent(parent)
-                } label: {
-                    Image(systemName: "pencil.circle")
-                        .font(.title3)
-                        .parentInkSoft()
-                }
-                .buttonStyle(.plain)
-            }
-            .settingsCardRow(background: theme.paper)
-        }
-    }
-
-    /// 1.17 PR7（§3.4）：「家庭成員」入口列。右側：成員數＋等待允許數（pending > 0 加提示點）。
-    private var familyMembersRow: some View {
-        let roster = FamilyRoster(syncService.creatorRoster)
-        let active = roster.members.filter { $0.status == MemberRosterStatus.active }.count
-        let pending = roster.members.filter { $0.status == MemberRosterStatus.pending }.count
-        return Button {
-            showFamilyMembers = true
-        } label: {
-            DoodleSettingsRow(
-                icon: "person.2.badge.gearshape.fill",
-                iconFill: theme.blue.opacity(0.55),
-                title: String(localized: "家庭成員"),
-                subtitle: Self.familyMembersSubtitle(active: active, pending: pending)
-            ) {
-                if pending > 0 {
-                    Circle()
-                        .fill(theme.orange)
-                        .frame(width: 10, height: 10)
-                        .accessibilityLabel(String(localized: "\(pending) 位等待允許"))
-                }
-                rowChevron
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .settingsCardRow(background: theme.paper)
-    }
-
     /// 「成員 2 位」／「成員 2 位・等待允許 1 位」。
     static func familyMembersSubtitle(active: Int, pending: Int) -> String {
         guard pending > 0 else { return String(localized: "成員 \(active) 位") }
         return String(localized: "成員 \(active) 位・等待允許 \(pending) 位")
-    }
-
-    /// 1.17 PR7（§6.2）：檢視入口。全螢幕由 ParentTabView 呈現（和自動跳出共用同一個旗標）。
-    private var activationReviewRow: some View {
-        Button {
-            openActivationReview()
-        } label: {
-            DoodleSettingsRow(
-                icon: "arrow.triangle.2.circlepath.icloud.fill",
-                iconFill: theme.orange.opacity(0.55),
-                title: String(localized: "開始雙向同步（有修改要先檢視）")
-            ) {
-                rowChevron
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .settingsCardRow(background: theme.cream)
-    }
-
-    /// 1.17 PR7（§3.5）：「已被移出（保留離線副本）」——重新打開全螢幕頁。
-    private var removedNoticeRow: some View {
-        Button {
-            showRemovedPage = true
-        } label: {
-            DoodleSettingsRow(
-                icon: "person.crop.circle.badge.xmark",
-                iconFill: theme.orange.opacity(0.55),
-                title: String(localized: "已被移出（保留離線副本）")
-            ) {
-                rowChevron
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .settingsCardRow(background: theme.cream)
     }
 
     /// 1.17 §5.3（B5-5）：檔案存在性查詢改事件驅動（onAppear 與 lastSyncTime 變化時）。
@@ -1566,214 +1020,6 @@ struct SettingsView: View {
         return base + "\n\n" + String(localized: "家裡如果有還沒更新到 1.16 以上的裝置，那台裝置會立刻永久刪除這個小孩的紀錄，包括日記，無法復原。")
     }
 
-    /// 右側數字：延遲發布中 ＋ 還沒決定的紀錄。
-    private var recentDeletionsPendingCount: Int {
-        let heldIds = Set(syncService.creatorHeldDeletions.map { $0.childId.uuidString })
-        let undecided = syncService.creatorDeletionLog.filter { entry in
-            entry.decision == nil && entry.kind != DeletionLogEntry.starsClampedKind
-                && !heldIds.contains(entry.entityId.uppercased())
-        }
-        return heldIds.count + undecided.count
-    }
-
-    /// 「最近刪除（30 天）」入口（家庭成員列的下方）。
-    private var recentDeletionsRow: some View {
-        Button {
-            recentDeletionsModel = syncService.makeRecentDeletionsModel(code: familyCode)
-            showRecentDeletions = true
-        } label: {
-            DoodleSettingsRow(
-                icon: "clock.arrow.circlepath",
-                iconFill: theme.orange.opacity(0.55),
-                title: String(localized: "最近刪除（30 天）")
-            ) {
-                if recentDeletionsPendingCount > 0 {
-                    Text("\(recentDeletionsPendingCount)")
-                        .parentFont(.doodleBody(14))
-                        .parentInkSoft()
-                }
-                rowChevron
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .settingsCardRow(background: theme.paper)
-    }
-
-    // MARK: - Reward Settings Section
-
-    private var rewardSettingsSection: some View {
-        Section {
-            if let family {
-                VStack(alignment: .leading, spacing: 12) {
-                    Toggle(isOn: Binding(
-                        get: { family.dailyCompletionBonusEnabled },
-                        set: { family.dailyCompletionBonusEnabled = $0 }
-                    )) {
-                        DoodleSettingsRow(
-                            icon: "checkmark.seal.fill",
-                            iconFill: theme.gold.opacity(0.7),
-                            title: String(localized: "每日完成獎勵")
-                        ) {
-                            EmptyView()
-                        }
-                    }
-                    .tint(theme.primary)
-                    .onChange(of: family.dailyCompletionBonusEnabled) { _, newValue in
-                        // Revoke or restore today's bonus for every child so
-                        // currentStars is immediately correct in all child views.
-                        for child in children {
-                            PointsService.revokeOrAdjustTodayBonus(for: child, family: family)
-                        }
-                        if newValue {
-                            // Feature just re-enabled: proactively award the bonus
-                            // to any child who completed all tasks today but hadn't
-                            // received it yet (e.g., feature was off at approval time).
-                            for child in children {
-                                _ = PointsService.checkDailyBonus(for: child, family: family)
-                            }
-                        }
-                        // 1.17（§4.2）：這三處都是 for 迴圈，每個小孩各一筆 `bonusset` 事件。
-                        // 任何一個小孩寫失敗 → 這次切換整個沒發生：outbox 的事件丟掉、
-                        // model 回捲（連 Toggle 的值一起），不存檔也不同步。
-                        if StarEventRecorder.shared.transactionFailed {
-                            StarEventRecorder.shared.discard()
-                            modelContext.rollback()
-                            return
-                        }
-                        do {
-                            try modelContext.save()
-                            StarEventRecorder.shared.commit()
-                        } catch {
-                            StarEventRecorder.shared.discard()
-                            // 開關關閉時這裡是 1.16 的 `try? modelContext.save()`：
-                            // 忽略失敗、Toggle 的值留著、照樣同步。回捲只在有記錄事件時才做。
-                            if StarEventRecorder.shared.isRecording {
-                                modelContext.rollback()
-                                return
-                            }
-                        }
-                        syncService.sync(family: family, profiles: allProfiles, context: modelContext)
-                    }
-
-                    if family.dailyCompletionBonusEnabled {
-                        DoodleDashedLine()
-                        Stepper(value: Binding(
-                            get: { family.dailyCompletionBonusStars },
-                            set: { family.dailyCompletionBonusStars = $0 }
-                        ), in: 1...5) {
-                            HStack {
-                                Text("額外獎勵星數")
-                                    .parentFont(.doodleHandwrite(15))
-                                    .parentInk()
-                                Spacer()
-                                HStack(spacing: 2) {
-                                    ForEach(0..<family.dailyCompletionBonusStars, id: \.self) { _ in
-                                        Image(systemName: "star.fill")
-                                            .font(.caption)
-                                            .foregroundStyle(theme.starIcon)
-                                    }
-                                }
-                            }
-                        }
-                        .onChange(of: family.dailyCompletionBonusStars) { _, _ in
-                            // Adjust today's bonus amount for every child.
-                            for child in children {
-                                PointsService.revokeOrAdjustTodayBonus(for: child, family: family)
-                            }
-                            // 1.17：同上——Stepper 的值也由 rollback 一起回捲。
-                            if StarEventRecorder.shared.transactionFailed {
-                                StarEventRecorder.shared.discard()
-                                modelContext.rollback()
-                                return
-                            }
-                            do {
-                                try modelContext.save()
-                                StarEventRecorder.shared.commit()
-                            } catch {
-                                StarEventRecorder.shared.discard()
-                                // 同上：開關關閉時逐行回到 1.16 的 `try? modelContext.save()`。
-                                if StarEventRecorder.shared.isRecording {
-                                    modelContext.rollback()
-                                    return
-                                }
-                            }
-                            syncService.sync(family: family, profiles: allProfiles, context: modelContext)
-                        }
-                    }
-                }
-                .settingsCardRow(background: theme.paper)
-
-                // 1.9 約定機制：每日扣星上限（比照每日完成獎勵的 UI 模式）
-                VStack(alignment: .leading, spacing: 12) {
-                    Toggle(isOn: Binding(
-                        get: { family.dailyPenaltyCapEnabled },
-                        set: {
-                            family.dailyPenaltyCapEnabled = $0
-                            family.penaltySettingsUpdatedAt = Date()
-                        }
-                    )) {
-                        DoodleSettingsRow(
-                            icon: "hand.raised.fill",
-                            iconFill: theme.orange.opacity(0.6),
-                            title: String(localized: "每日扣星上限")
-                        ) {
-                            EmptyView()
-                        }
-                    }
-                    .tint(theme.primary)
-                    .onChange(of: family.dailyPenaltyCapEnabled) { _, _ in
-                        try? modelContext.save()
-                        syncService.sync(family: family, profiles: allProfiles, context: modelContext)
-                    }
-
-                    if family.dailyPenaltyCapEnabled {
-                        DoodleDashedLine()
-                        Stepper(value: Binding(
-                            get: { family.dailyPenaltyCap },
-                            set: {
-                                family.dailyPenaltyCap = $0
-                                family.penaltySettingsUpdatedAt = Date()
-                            }
-                        ), in: 1...10) {
-                            HStack {
-                                Text("每天最多扣")
-                                    .parentFont(.doodleHandwrite(15))
-                                    .parentInk()
-                                Spacer()
-                                HStack(spacing: 3) {
-                                    Text("\(family.dailyPenaltyCap)")
-                                        .parentFont(.doodleHandwrite(16))
-                                        .parentInk()
-                                    Image(systemName: "star.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(theme.starIcon)
-                                }
-                            }
-                        }
-                        .onChange(of: family.dailyPenaltyCap) { _, _ in
-                            try? modelContext.save()
-                            syncService.sync(family: family, profiles: allProfiles, context: modelContext)
-                        }
-                    }
-                }
-                .settingsCardRow(background: theme.paper)
-            }
-        } header: {
-            DoodleSectionHeader(text: String(localized: "獎勵設定"))
-        } footer: {
-            if let family {
-                let bonusText = family.dailyCompletionBonusEnabled
-                    ? String(localized: "小孩完成當日所有任務後，額外獲得 \(family.dailyCompletionBonusStars) 顆星。")
-                    : String(localized: "開啟後，小孩完成當日所有任務可獲得額外星星獎勵。")
-                let capText = family.dailyPenaltyCapEnabled
-                    ? String(localized: "約定扣星每天全家最多 \(family.dailyPenaltyCap) 顆；達上限後仍可記錄約定與指派補救任務。")
-                    : String(localized: "每日扣星上限已關閉——約定扣星不設每日總量限制。")
-                DoodleSectionFooter(text: bonusText + "\n" + capText)
-            }
-        }
-    }
-
     // MARK: - Notification Section
 
     /// Children's names baked into the reminder copy (S2.2.5).
@@ -1781,280 +1027,7 @@ struct SettingsView: View {
         children.map(\.name)
     }
 
-    /// 1.13 (#5/#10)：通知開關的副作用只在使用者親手切換時發生。以前掛在
-    /// onChange(of: notificationsEnabled)，checkNotificationStatus 非同步回寫
-    /// 的程式性狀態也會觸發：回寫 true 就重排每日提醒，把「今天已抑制、只剩
-    /// 明天單次」的提醒換回今天也會響的重複提醒；回寫 false（抑制後的單次已
-    /// 被消耗、pending 暫時是空的）就 cancelAllNotifications 順手把
-    /// dailyReminderEnabled 關掉，之後 restoreDailyReminderIfNeeded 永遠 guard
-    /// 掉。現在程式性回寫直接改 @State、不經過這個 setter，也就沒有副作用。
-    private var notificationsToggleBinding: Binding<Bool> {
-        Binding(
-            get: { notificationsEnabled },
-            set: { newValue in
-                guard newValue != notificationsEnabled else { return }
-                notificationsEnabled = newValue
-                userDidToggleNotifications(newValue)
-            }
-        )
-    }
-
-    private func userDidToggleNotifications(_ enabled: Bool) {
-        if enabled {
-            NotificationService.requestPermission()
-            NotificationService.scheduleDailyReminder(
-                hour: reminderHour, minute: reminderMinute,
-                childNames: reminderChildNames
-            )
-        } else {
-            NotificationService.cancelAllNotifications()
-        }
-    }
-
-    private var notificationSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 12) {
-                Toggle(isOn: notificationsToggleBinding) {
-                    DoodleSettingsRow(
-                        icon: "bell.fill",
-                        iconFill: theme.yellow.opacity(0.7),
-                        title: String(localized: "每日任務提醒")
-                    ) {
-                        EmptyView()
-                    }
-                }
-                .tint(theme.primary)
-
-                if notificationsEnabled {
-                    DoodleDashedLine()
-                    HStack {
-                        Text("提醒時間")
-                            .parentFont(.doodleHandwrite(15))
-                            .parentInk()
-                        Spacer()
-                        Picker("小時", selection: $reminderHour) {
-                            ForEach(6..<22, id: \.self) { h in
-                                Text(String(format: "%02d", h)).tag(h)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .tint(theme.inkSoft)
-                        Text(":")
-                            .parentFont(.doodleHandwrite(15))
-                            .parentInkSoft()
-                        Picker("分鐘", selection: $reminderMinute) {
-                            ForEach([0, 15, 30, 45], id: \.self) { m in
-                                Text(String(format: "%02d", m)).tag(m)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .tint(theme.inkSoft)
-                    }
-                    .onChange(of: reminderHour) { _, _ in
-                        NotificationService.scheduleDailyReminder(
-                            hour: reminderHour, minute: reminderMinute,
-                            childNames: reminderChildNames
-                        )
-                    }
-                    .onChange(of: reminderMinute) { _, _ in
-                        NotificationService.scheduleDailyReminder(
-                            hour: reminderHour, minute: reminderMinute,
-                            childNames: reminderChildNames
-                        )
-                    }
-                }
-            }
-            .settingsCardRow(background: theme.paper)
-        } header: {
-            DoodleSectionHeader(text: String(localized: "通知設定"))
-        }
-    }
-
     // MARK: - Sync Section
-
-    private var syncSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 12) {
-                Toggle(isOn: iCloudSyncToggleBinding) {
-                    DoodleSettingsRow(
-                        icon: "icloud.fill",
-                        iconFill: theme.blue.opacity(0.55),
-                        title: String(localized: "啟用 iCloud 同步")
-                    ) {
-                        EmptyView()
-                    }
-                }
-                .tint(theme.primary)
-                .onChange(of: iCloudSyncEnabled) { _, enabled in
-                    // 打開要先經過確認框：等它收起來再跳「需要重新啟動」（兩個 alert 接連出現時
-                    // SwiftUI 會吞掉後一個）。
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showICloudRestartAlert = true }
-                    // 1.16（R3）：使用者自己重新打開同步 → 「為何被關掉」的說明功成身退。之後使用者
-                    // 若再親手關掉，就是真的「只存本機」（家庭快照同步也停，FamilySyncGate）。
-                    if enabled { iCloudOffAfterLeaving = false }
-                    // 1.16：主開關是旅行共享的前提——關掉時引擎那輪會在守門處撥到
-                    // disabled（不碰雲端）；打開則照常跑一輪。
-                    Task { await TravelShareEngine.shared.syncNow(reason: .settingsChanged) }
-                }
-
-                DoodleDashedLine()
-
-                HStack {
-                    Text("iCloud 帳號狀態")
-                        .parentFont(.doodleHandwrite(15))
-                        .parentInk()
-                    Spacer()
-                    HStack(spacing: 6) {
-                        // 1.17 第 5 批：B／C 用字色版綠／橘、沒有墨框（見 StyleComponents）。
-                        DoodleStatusDot(isOK: iCloudAvailable)
-                        Text(iCloudAvailable ? String(localized: "已登入") : String(localized: "未登入"))
-                            .parentFont(.doodleBody(14))
-                            .parentInkSoft()
-                    }
-                }
-            }
-            .settingsCardRow(background: theme.paper)
-            .id("settingsSync")
-
-            travelShareCard
-            travelShareStatusRow
-                .id("settingsTravelShare")
-
-            // PR7 §2：四種確認卡在設定頁同步區可重入（總覽關掉 App 再進來也找得到）。
-            // 開關關閉時 hasAnyCard 的每個資料來源都是初始值 → 這一列一行都不長（鐵則 1）。
-            if SyncConfirmationCardsView.hasAnyCard(service: syncService, code: familyCode) {
-                SyncConfirmationCardsView()
-                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-
-            // 1.17 PR7 驗收必修 6（§4.7 最後一條）：建立者裝置列出最近 30 天寫過這個家庭的舊版裝置
-            // ＋最後寫入時間＋「請把家裡所有裝置更新到最新版」。資料只有建立者路線會寫；開關關閉時
-            // `twoWaySyncRoute` 永遠 nil，這一列一行都不長（鐵則 1）。
-            if syncService.twoWaySyncRoute == .creator, !legacyWriters.isEmpty {
-                LegacyWritersCard(writers: legacyWriters)
-                    .settingsCardRow(background: theme.cream)
-                    .id("settingsLegacyWriters")
-            }
-
-            Button {
-                runSyncCheck()
-            } label: {
-                DoodleSettingsRow(
-                    icon: "arrow.triangle.2.circlepath.icloud",
-                    iconFill: theme.blue.opacity(0.55),
-                    title: isCheckingSync ? String(localized: "檢查中…") : String(localized: "立即同步並檢查狀態")
-                ) {
-                    if isCheckingSync {
-                        ProgressView().controlSize(.small).tint(theme.inkSoft)
-                    } else {
-                        rowChevron
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(isCheckingSync || !iCloudSyncEnabled)
-            .settingsCardRow(background: theme.paper)
-
-            syncDiagnosticsCard
-        } header: {
-            DoodleSectionHeader(text: String(localized: "iCloud 同步"))
-        } footer: {
-            DoodleSectionFooter(text: syncSectionFooterText)
-        }
-    }
-
-    /// Sync diagnostics card: last-check time, zone diagnostics and the
-    /// local-store status share one cream card. The store block (S2.2.1)
-    /// stays visible without tapping 立即同步 — the Dashboard fallback
-    /// banner deep-links here expecting the reason to already be on screen.
-    @ViewBuilder
-    private var syncDiagnosticsCard: some View {
-        let storeStatus = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitStatusKey)
-        // 1.16 PR1：CloudKit 初始化錯誤與本機（Travel.store）初始化錯誤分兩個 key
-        // （工廠保證同時只有一個有值），同一行「錯誤詳情」顯示；哪一種看狀態列。
-        let initError = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitInitErrorKey)
-            ?? UserDefaults.standard.string(forKey: KidHabitTrackerApp.localStoreInitErrorKey)
-        if lastSyncCheck != nil || syncDiagnostics != nil || storeStatus != nil || initError != nil
-            || legacyCleanupError != nil {
-            VStack(alignment: .leading, spacing: 8) {
-                if let lastSyncCheck {
-                    HStack {
-                        Text("上次檢查")
-                            .parentFont(.doodleBody(12))
-                            .parentInkSoft()
-                        Spacer()
-                        Text(lastSyncCheck.formatted(date: .abbreviated, time: .shortened))
-                            .parentFont(.doodleBody(12))
-                            .parentInkSoft()
-                    }
-                }
-
-                if let diag = syncDiagnostics {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Image(systemName: diag.zoneExists ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                .foregroundStyle(diag.zoneExists ? Color.appSuccess : Color.appSecondary)
-                            Text(diag.summary)
-                                .parentFont(.doodleHandwrite(15))
-                                .parentInk()
-                        }
-                        if let hint = diag.hint {
-                            Text(hint)
-                                .parentFont(.doodleBody(12))
-                                .parentInkSoft()
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-
-                // Local-store diagnostics (S2.2.1): shown unconditionally.
-                if let storeStatus {
-                    Text("本機儲存：\(storeStatus)")
-                        .parentFont(.doodleBody(11))
-                        .parentInkSoft(0.8)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let initError {
-                    Text("錯誤詳情：\(initError)")
-                        .parentFont(.doodleBody(11))
-                        .foregroundStyle(Color.appDanger)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                legacyTravelCleanupBlock
-                travelShareDiagnosticsBlock
-            }
-            .settingsCardRow(background: theme.cream)
-        }
-    }
-
-    /// 1.16 搬遷 PR：主 store 的 1.15 舊旅行列刪不掉時才出現。連續失敗
-    /// `LegacyTravelMigration.maxCleanupAttempts` 次後自動重試會停掉，只剩這顆按鈕。
-    @ViewBuilder
-    private var legacyTravelCleanupBlock: some View {
-        if let legacyCleanupError {
-            VStack(alignment: .leading, spacing: 4) {
-                DoodleDashedLine()
-                    .padding(.vertical, 2)
-                Text("舊版旅行資料清理未完成：\(legacyCleanupError)")
-                    .parentFont(.doodleBody(11))
-                    .foregroundStyle(Color.appDanger)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button {
-                    retryLegacyTravelCleanup()
-                } label: {
-                    Text(isRetryingLegacyCleanup ? "清理中…" : "重試清理")
-                        .parentFont(.doodleBody(12))
-                        .foregroundStyle(theme.blueText)
-                }
-                .buttonStyle(.plain)
-                .disabled(isRetryingLegacyCleanup)
-            }
-        }
-    }
 
     private func retryLegacyTravelCleanup() {
         guard !isRetryingLegacyCleanup else { return }
@@ -2067,148 +1040,6 @@ struct SettingsView: View {
                 isRetryingLegacyCleanup = false
             }
         }
-    }
-
-    /// 1.16 旅行共享診斷（角色／共享區域／參與者數／最後一輪）：只讀
-    /// TravelShareStatus.shared，不碰引擎內部。
-    private var travelShareDiagnosticsBlock: some View {
-        let status = TravelShareStatus.shared
-        let featureOn = iCloudSyncEnabled && travelShareEnabled
-        return VStack(alignment: .leading, spacing: 3) {
-            DoodleDashedLine()
-                .padding(.vertical, 2)
-            Text("旅行共享")
-                .parentFont(.doodleBody(12))
-                .parentInkSoft()
-            Text("角色：\(featureOn ? TravelShareUIText.roleText(status.role) : TravelShareUIText.diagnosticsPhaseText(.disabled))")
-                .parentFont(.doodleBody(11))
-                .parentInkSoft(0.8)
-            Text("共享區域：\(TravelShareUIText.zoneText(role: status.role, familyCode: familyCode))")
-                .parentFont(.doodleBody(11))
-                .parentInkSoft(0.8)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("參與者：\(status.participantCount) 位")
-                .parentFont(.doodleBody(11))
-                .parentInkSoft(0.8)
-            Text("最後一輪：\(status.lastSyncAt.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? String(localized: "尚未同步"))・\(TravelShareUIText.diagnosticsPhaseText(featureOn ? status.phase : .disabled))")
-                .parentFont(.doodleBody(11))
-                .parentInkSoft(0.8)
-                .fixedSize(horizontal: false, vertical: true)
-            if status.pendingUploadCount + status.pendingDownloadCount > 0 {
-                Text("待上傳 \(status.pendingUploadCount)・待下載 \(status.pendingDownloadCount)")
-                    .parentFont(.doodleBody(11))
-                    .parentInkSoft(0.8)
-            }
-        }
-    }
-
-    // MARK: - 旅行回憶家庭共享（1.16 PR2-U）
-
-    /// 子開關卡：「旅行回憶家庭共享」（只在 iCloud 同步開啟時可用）＋
-    /// 「使用行動網路下載照片」（預設只 Wi-Fi）。
-    private var travelShareCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Toggle(isOn: $travelShareEnabled) {
-                DoodleSettingsRow(
-                    icon: "airplane.departure",
-                    iconFill: theme.green.opacity(0.6),
-                    title: String(localized: "旅行回憶家庭共享"),
-                    subtitle: String(localized: "照片存在建立共享那位家長的 iCloud")
-                ) {
-                    EmptyView()
-                }
-            }
-            .tint(theme.primary)
-            .disabled(!iCloudSyncEnabled)
-            .onChange(of: travelShareEnabled) { _, enabled in
-                handleTravelShareToggle(enabled)
-            }
-
-            DoodleDashedLine()
-
-            Toggle(isOn: $travelShareAllowsCellular) {
-                DoodleSettingsRow(
-                    icon: "antenna.radiowaves.left.and.right",
-                    iconFill: theme.orange.opacity(0.55),
-                    title: String(localized: "使用行動網路下載照片"),
-                    subtitle: String(localized: "關閉時只在 Wi-Fi 下載另一位家長的照片")
-                ) {
-                    EmptyView()
-                }
-            }
-            .tint(theme.primary)
-            .disabled(!iCloudSyncEnabled || !travelShareEnabled)
-            .onChange(of: travelShareAllowsCellular) { _, _ in
-                Task { await TravelShareEngine.shared.syncNow(reason: .settingsChanged) }
-            }
-
-            DoodleDashedLine()
-
-            // 開關語意：關掉只停這台裝置的同步，不撤回共享、不刪對方看得到的照片。
-            // 1.16 家庭刪除修正：清掉雲端照片的指引依角色而不同（member 刪不到共享區域）。
-            Text(Self.travelShareFooter(for: effectiveRole))
-                .parentFont(.doodleBody(12))
-                .parentInkSoft(0.8)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        // 1.17：iCloud 關閉時整張卡 55% 半透明只留給經典簡約；B／C 由停用的列
-        // （DoodleSettingsRow）自己換實色淡底＋次要字（§5.2）。
-        .classicDisabledOpacity(!iCloudSyncEnabled, 0.55)
-        .settingsCardRow(background: theme.paper)
-    }
-
-    /// 「共享狀態」列：角色・參與者 N 位・最後同步時間 → 詳情頁。
-    /// 說明卡還沒確認（決策 (a)：引擎不會跑）：副標寫「等待你確認共享說明」，點下去
-    /// 先彈說明卡（算完 N／X MB）而不是 push 詳情頁。
-    private var travelShareStatusRow: some View {
-        let status = TravelShareStatus.shared
-        let featureOn = iCloudSyncEnabled && travelShareEnabled
-        let needsIntro = featureOn && !travelShareIntroShown
-        let subtitle: String
-        if !featureOn {
-            subtitle = String(localized: "同步已停用")
-        } else if needsIntro {
-            subtitle = TravelShareUIText.waitingForIntroText
-        } else {
-            subtitle = [TravelShareUIText.roleText(status.role),
-                        TravelShareUIText.participantCountText(status.participantCount),
-                        TravelShareUIText.lastSyncText(status.lastSyncAt)]
-                .joined(separator: String(localized: "・"))   // en 是 " · "
-        }
-        return Button {
-            if needsIntro {
-                presentTravelShareIntro()
-            } else {
-                showTravelShareDetail = true
-            }
-        } label: {
-            DoodleSettingsRow(
-                icon: "person.2.fill",
-                iconFill: theme.blue.opacity(0.55),
-                title: String(localized: "共享狀態"),
-                subtitle: subtitle
-            ) {
-                HStack(spacing: 6) {
-                    if case .syncing = status.phase, featureOn {
-                        ProgressView().controlSize(.small).tint(theme.inkSoft)
-                            .accessibilityLabel(Text("同步中"))
-                    } else if case .error = status.phase, featureOn {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(Color.appDanger)
-                            .accessibilityLabel(Text("同步發生問題"))
-                    } else if status.phase == .waitingForOwner, featureOn {
-                        Image(systemName: "hourglass")
-                            .parentInkSoft(0.7)
-                            .accessibilityLabel(Text("等待建立者"))
-                    }
-                    rowChevron
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .settingsCardRow(background: theme.paper)
-        .id("settingsTravelShare")
     }
 
     /// 開關切換：打開且還沒看過說明卡 → 先算本機照片張數／大小再彈一次性說明卡
@@ -2266,251 +1097,6 @@ struct SettingsView: View {
                 isCheckingSync = false
             }
         }
-    }
-
-    // MARK: - Data Section
-
-    private var dataSection: some View {
-        Section {
-            Button {
-                exportFamilyData()
-            } label: {
-                DoodleSettingsRow(
-                    icon: "square.and.arrow.up",
-                    iconFill: theme.green.opacity(0.6),
-                    title: String(localized: "匯出家庭資料")
-                ) {
-                    rowChevron
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow(background: theme.paper)
-            .id("settingsData")
-
-            Button {
-                showImporter = true
-            } label: {
-                DoodleSettingsRow(
-                    icon: "square.and.arrow.down",
-                    iconFill: theme.green.opacity(0.6),
-                    title: String(localized: "匯入家庭資料")
-                ) {
-                    rowChevron
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow(background: theme.paper)
-
-            if let importError {
-                Text(importError)
-                    .parentFont(.doodleBody(13))
-                    .parentInk()
-                    .fixedSize(horizontal: false, vertical: true)
-                    .settingsCardRow(background: theme.red)
-            }
-
-            // 1.17 PR7 驗收必修 4（§6.2 第 1 步「設定頁可以分享這個檔案」）：§6 啟用前自動存的備份。
-            // 檔案只在成員這台真的啟用過雙向同步才存在——開關從沒開過的家庭一份都沒有，這一列不長。
-            if !preActivationBackups.isEmpty {
-                preActivationBackupsRow
-            }
-
-            // 1.11 匯出批：小孩日記備份（zip＝離線 HTML 相簿＋原聲＋照片）。
-            Button {
-                showDiaryExport = true
-            } label: {
-                DoodleSettingsRow(
-                    icon: "book.closed.fill",
-                    iconFill: theme.blue.opacity(0.6),
-                    title: String(localized: "日記備份")
-                ) {
-                    rowChevron
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow(background: theme.paper)
-
-            Button {
-                restoreDefaultItems()
-            } label: {
-                DoodleSettingsRow(
-                    icon: "arrow.counterclockwise.circle",
-                    iconFill: theme.orange.opacity(0.55),
-                    title: String(localized: "恢復預設任務範本與獎勵")
-                ) {
-                    rowChevron
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow(background: theme.paper)
-
-            // S2.2.3: retired (isActive == false) templates/rewards live on
-            // for history — this page lets parents un-archive them singly.
-            Button {
-                showArchivedItems = true
-            } label: {
-                DoodleSettingsRow(
-                    icon: "archivebox",
-                    iconFill: theme.orange.opacity(0.55),
-                    title: String(localized: "已封存的任務與獎勵")
-                ) {
-                    rowChevron
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow(background: theme.paper)
-        } header: {
-            DoodleSectionHeader(text: String(localized: "資料管理"))
-        } footer: {
-            DoodleSectionFooter(text: String(localized: "匯出：將完整家庭資料存為 JSON 檔，可透過 AirDrop 或訊息傳給另一位家長。\n匯入：將另一位家長的匯出檔與現有資料合併，較新的變更會被保留，不會整批覆蓋。\n恢復預設：把誤刪的內建任務範本與獎勵補回來，已有的項目不會重複。"))
-        }
-    }
-
-    /// §6 的「移除前會自動存一份備份檔，可以在『設定 → 資料管理 → 雙向同步前的備份』找到」
-    /// 指的就是這一列（`MemberActivationView.backupHint`；標題共用 `PreActivationBackupsView.title`）。
-    private var preActivationBackupsRow: some View {
-        Button {
-            showPreActivationBackups = true
-        } label: {
-            DoodleSettingsRow(
-                icon: "externaldrive.fill.badge.timemachine",
-                iconFill: theme.green.opacity(0.6),
-                title: PreActivationBackupsView.title,
-                subtitle: String(localized: "\(preActivationBackups.count) 份")
-            ) {
-                rowChevron
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .settingsCardRow(background: theme.paper)
-    }
-
-    // MARK: - About / Legal Section
-
-    private var aboutSection: some View {
-        Section {
-            Link(destination: Self.privacyPolicyURL) {
-                DoodleSettingsRow(
-                    icon: "hand.raised.fill",
-                    iconFill: theme.purple.opacity(0.55),
-                    title: String(localized: "隱私權政策")
-                ) {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.caption.weight(.bold))
-                        .parentInkSoft(0.7)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow(background: theme.paper)
-
-            Button {
-                activeSheet = .termsOfUse
-            } label: {
-                DoodleSettingsRow(
-                    icon: "doc.text.fill",
-                    iconFill: theme.purple.opacity(0.55),
-                    title: String(localized: "使用條款")
-                ) {
-                    rowChevron
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow(background: theme.paper)
-
-            Button {
-                activeSheet = .fontsLicense
-            } label: {
-                DoodleSettingsRow(
-                    icon: "textformat",
-                    iconFill: theme.purple.opacity(0.55),
-                    title: String(localized: "字型授權")
-                ) {
-                    rowChevron
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .settingsCardRow(background: theme.paper)
-
-            DoodleSettingsRow(
-                icon: "app.badge",
-                title: String(localized: "版本")
-            ) {
-                Text(appVersion)
-                    .parentFont(.doodleBody(14))
-                    .parentInkSoft()
-            }
-            .settingsCardRow(background: theme.paper)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                // §7.3 隱藏選單入口（SYNC_PR7_DESIGN.md §4）：版本列連點 7 次。
-                // 連點後才做環境＋允許名單檢查（絕不在同步路徑上）；不過就什麼都不
-                // 發生——App Store 使用者連點只是點了版本號。
-                syncLabTapCount += 1
-                guard syncLabTapCount >= 7 else { return }
-                syncLabTapCount = 0
-                Task {
-                    if await syncService.syncLabAvailable() {
-                        showSyncLabPIN = true
-                    }
-                }
-            }
-
-            // 1.16 家庭刪除修正（R2）：依角色顯示刪除入口，兩個動作分開、各自說明範圍。
-            familyDeletionRows
-        } header: {
-            DoodleSectionHeader(text: String(localized: "關於與隱私"))
-        } footer: {
-            DoodleSectionFooter(text: Self.deletionFooter(for: effectiveRole, hasFamilyCode: hasFamilyCodeForDeletion))
-        }
-    }
-
-    // MARK: - Family deletion rows（1.16 FAMILY_DELETE_1.16_SPEC R1／R2）
-
-    @ViewBuilder
-    private var familyDeletionRows: some View {
-        let options = deletionOptions
-        familyDeletionRow(options.primary, isPrimary: true)
-            .id(options.secondary == nil ? "settingsBottom" : "settingsDeletePrimary")
-        if let secondary = options.secondary {
-            familyDeletionRow(secondary, isPrimary: false)
-                .id("settingsBottom")
-        }
-    }
-
-    /// 主要動作維持 appDanger 紅卡（pastel red card, ink text）；次要動作是一般紙卡。
-    private func familyDeletionRow(_ action: FamilyDeletionAction, isPrimary: Bool) -> some View {
-        Button {
-            beginDeletion(action)
-        } label: {
-            DoodleSettingsRow(
-                icon: Self.deletionIcon(for: action),
-                iconFill: isPrimary
-                    ? (parentStyle == .classic ? Color.appDangerFill.opacity(0.35) : .white.opacity(0.75))
-                    : theme.red.opacity(0.35),
-                title: Self.deletionTitle(for: action, role: effectiveRole, hasFamilyCode: hasFamilyCodeForDeletion),
-                subtitle: Self.deletionSubtitle(for: action),
-                isDestructive: true
-            ) {
-                if isPreparingDeviceClear && action != .deleteWholeFamily {
-                    ProgressView().controlSize(.small).tint(theme.inkSoft)
-                } else {
-                    rowChevron
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isDeletingAll || isPreparingDeviceClear)
-        .settingsCardRow(background: isPrimary ? Color.appDangerFill : theme.paper)
     }
 
     static func deletionIcon(for action: FamilyDeletionAction) -> String {
@@ -2604,20 +1190,6 @@ struct SettingsView: View {
             : String(localized: "打開後，這台會和使用同一個 Apple ID 的其他裝置同步，並恢復和其他家人的家庭同步。如果這個 Apple ID 在 iCloud 上還有別的家庭資料，也會回到這台，可能出現兩個家庭。需要重新開啟 App 才會生效。")
     }
 
-    /// 關 → 開要先確認（`showEnableICloudConfirm`）；開 → 關照舊直接生效。
-    private var iCloudSyncToggleBinding: Binding<Bool> {
-        Binding(
-            get: { iCloudSyncEnabled },
-            set: { newValue in
-                if newValue && !iCloudSyncEnabled {
-                    showEnableICloudConfirm = true
-                } else {
-                    iCloudSyncEnabled = newValue
-                }
-            }
-        )
-    }
-
     /// WP1 item 4／6：「輸入原本的家庭代碼」查到的家庭和這台沒有相同的孩子。
     static var rejoinDifferentFamilyMessage: String {
         String(localized: "這個家庭代碼的家庭和這台裝置上的家庭沒有相同的孩子，看起來不是原本的家庭。為了不把兩個家庭的資料混在一起，無法用這個代碼重新連結；如果要加入另一個家庭，請先離開目前的家庭。")
@@ -2627,24 +1199,6 @@ struct SettingsView: View {
         action == .deleteWholeFamily
             ? String(localized: "刪除整個家庭前，請再次輸入家長 PIN。")
             : String(localized: "清除這台裝置的資料前，請再次輸入家長 PIN。")
-    }
-
-    private var syncSectionFooterText: String {
-        if iCloudSyncEnabled {
-            return String(localized: "資料會自動透過 iCloud 在你的所有裝置間同步。停用後需重啟 App 才能生效。")
-        }
-        if iCloudOffAfterLeaving {
-            // 1.16（R3）：說明為什麼被關掉，以及重新打開會發生什麼。第四輪審查：家庭代碼的同步照常
-            // （FamilySyncGate），不需要為了和家人同步而打開。
-            return String(localized: "離開家庭或清除資料時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。家庭代碼的同步不受影響，這台照常和其他家人同步，只是這台的資料不會同步到使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這個 Apple ID 在 iCloud 上原本的資料（可能包含原本家庭的資料）會回到這台。")
-        }
-        return String(localized: "iCloud 同步已停用，資料僅儲存於本機。重新啟用後需重啟 App 才能生效。")
-    }
-
-    private var appVersion: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
-        return "\(version) (\(build))"
     }
 
     // MARK: - Actions
@@ -4326,6 +2880,1737 @@ struct FamilyExportDocument: FileDocument {
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: data)
+    }
+}
+
+// MARK: - 設定頁各區塊（1.17.0 (2) 主執行緒堆疊溢位修正）
+//
+// 1.17.0 (1) 在真機（主執行緒堆疊只有 1 MB；模擬器 8 MB）一進家長頁就當機：`listWithSheet` 的
+// ScrollViewReader closure 把十個 `some View` section 的完整 view 值全部攤在自己的堆疊上（`some View`
+// 計算屬性會整個攤進外層型別），再加上 runtime 第一次用 mangled name 實例化這個超深型別時的遞迴，
+// 在 iOS 27 TabView 於家長頁第一次渲染就建立每個分頁的 NavigationStack 時撞上 guard page。
+// 每個區塊改成獨立的 struct 之後，List 的 TupleView 只存這些小 struct 的值（幾個 Binding／let），
+// 區塊內容要等 SwiftUI 各自呼叫 body 時才在另一個較小的 frame 產生。
+// 內容、修飾子順序與 1.17.0 (1) 逐一相同；動作函式仍留在 SettingsView，用 closure 傳進來。
+
+/// Soft trailing chevron for tappable settings rows.
+private struct SettingsRowChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.caption.weight(.bold))
+            .parentInkSoft(0.7)
+    }
+}
+
+// MARK: Appearance Section (doodle theme palette + parent UI style)
+
+private struct SettingsAppearanceSection: View {
+    var body: some View {
+        Section {
+            // The switchers already carry their own doodle card; the
+            // list-row treatment just floats them on the ruled paper.
+            // (In classic mode both fall back to plain grouped rows.)
+            //
+            // 1.17（DESIGN_1.17_STYLES.md §4.4）：1.8 的 ParentStyleSwitcher（手繪／
+            // 經典兩張卡）換成三選一的 VisualStyleSwitcher——糖果貼紙／清爽繪本／
+            // 經典簡約，寫進這個家長自己的 `visualStyle.<ownerID>`。選經典簡約時
+            // ParentTabView 照舊注入 `\.parentUIStyle = .classic`，整個家長端走原生畫法。
+            VisualStyleSwitcher(
+                choices: VisualStyle.parentChoices,
+                title: "家長畫面風格",
+                caption: nil,
+                footnote: "只改變你自己的畫面；每個小孩在自己的「我的」頁各自選。"
+            )
+            .doodleListRow()
+            DoodlePaletteSwitcher()
+                .doodleListRow()
+        } header: {
+            DoodleSectionHeader(text: String(localized: "外觀"))
+        }
+    }
+}
+
+// MARK: PIN Section
+
+private struct SettingsPINSection: View {
+    @Binding var activeSheet: ActiveSheet?
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            Button {
+                activeSheet = .changePIN
+            } label: {
+                DoodleSettingsRow(
+                    icon: "lock.rotation",
+                    iconFill: theme.purple.opacity(0.55),
+                    title: String(localized: "變更 PIN 碼")
+                ) {
+                    SettingsRowChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+        } header: {
+            DoodleSectionHeader(text: String(localized: "家長 PIN 碼"))
+        }
+    }
+}
+
+// MARK: Children Section
+
+private struct SettingsChildrenSection: View {
+    let children: [UserProfile]
+    @Binding var activeSheet: ActiveSheet?
+    @Binding var childToDelete: UserProfile?
+    @Binding var showDeleteConfirm: Bool
+    @Environment(\.doodleTheme) private var theme
+
+    /// Small avatar thumbnail for the children list — prefers the picked
+    /// photo (clipped to a circle) and falls back to the SF Symbol icon.
+    @ViewBuilder
+    private func childAvatarThumb(_ child: UserProfile) -> some View {
+        if let data = child.avatarImageData, let uiImage = UIImage(data: data) {
+            Image(uiImage: uiImage)
+                .resizable()
+                .scaledToFill()
+                .clipShape(Circle())
+        } else {
+            Image(storedSymbol: child.avatarName)
+                .foregroundStyle(Color.appPrimary)
+        }
+    }
+
+    var body: some View {
+        Section {
+            ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
+                HStack(spacing: 12) {
+                    childAvatarThumb(child)
+                        .frame(width: 34, height: 34)
+                        // 1.17 第 5 批：B／C 淡底圓、沒有墨框（兩條經典路原樣，見 StyleComponents）。
+                        .doodleAvatarRing()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(child.name)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                        Text("\(child.levelName) · \(child.currentStars) 星")
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
+                    }
+                    Spacer()
+                    Button {
+                        activeSheet = .editChild(child)
+                    } label: {
+                        Image(systemName: "pencil.circle")
+                            .font(.title3)
+                            .parentInkSoft()
+                    }
+                    .buttonStyle(.plain)
+
+                    if children.count > 1 {
+                        Button {
+                            childToDelete = child
+                            showDeleteConfirm = true
+                        } label: {
+                            Image(systemName: "trash.circle")
+                                .font(.title3)
+                                .foregroundStyle(Color.appDanger)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .settingsCardRow(background: index.isMultiple(of: 2) ? theme.paper : theme.cream)
+            }
+
+            if children.count < 4 {
+                Button {
+                    activeSheet = .addChild
+                } label: {
+                    DoodleSettingsRow(
+                        icon: "plus",
+                        iconFill: theme.gold,
+                        title: String(localized: "新增小孩")
+                    ) {
+                        EmptyView()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .settingsCardRow(background: theme.paper)
+            }
+        } header: {
+            DoodleSectionHeader(text: String(localized: "小孩管理"))
+        }
+    }
+}
+
+// MARK: Level (成長等級) Section
+
+private struct SettingsLevelSection: View {
+    let levels: [LevelDefinition]
+    @Binding var activeSheet: ActiveSheet?
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            ForEach(Array(levels.enumerated()), id: \.element.id) { index, level in
+                Button {
+                    activeSheet = .editLevel(level)
+                } label: {
+                    DoodleSettingsRow(
+                        icon: level.iconName,
+                        iconFill: theme.lime.opacity(0.6),
+                        title: level.name,
+                        subtitle: String(localized: "\(level.requiredStars) 星升級")
+                    ) {
+                        Image(systemName: "pencil.circle")
+                            .font(.title3)
+                            .parentInkSoft()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .settingsCardRow(background: index.isMultiple(of: 2) ? theme.paper : theme.cream)
+            }
+        } header: {
+            DoodleSectionHeader(text: String(localized: "成長等級"))
+        } footer: {
+            DoodleSectionFooter(text: String(localized: "調整小孩成長樹等級的名稱和升級所需累積星數。"))
+        }
+    }
+}
+
+// MARK: Parent / Sharing Section
+
+private struct SettingsParentSection: View {
+    let familyCode: String
+    let isDeletingAll: Bool
+    let parents: [UserProfile]
+    let hasRecentDeletions: Bool
+    @Binding var activeSheet: ActiveSheet?
+    @Binding var joinCode: String
+    @Binding var showJoinAlert: Bool
+    @Binding var showNewCodeConfirm: Bool
+    @Binding var showLeaveFirstAlert: Bool
+    @Binding var showClearOverridePIN: Bool
+    @Binding var showFamilyMembers: Bool
+    @Binding var showRemovedPage: Bool
+    @Binding var showRecentDeletions: Bool
+    @Binding var recentDeletionsModel: RecentDeletionsModel?
+    let syncAfterEdit: () -> Void
+    let openActivationReview: () -> Void
+    @Environment(\.doodleTheme) private var theme
+    private var syncService: CloudKitSyncService { .shared }
+
+    // 內容放在 `parentSection`、文案函式用 `Self.`：名稱與 1.17.0 (1) 相同，
+    // TwoWaySyncScreenWiringTests 靠這些原始碼字面定位與檢查接線。
+    var body: some View { parentSection }
+
+    private static func parentSectionFooter(twoWaySyncActive: Bool) -> String {
+        SettingsView.parentSectionFooter(twoWaySyncActive: twoWaySyncActive)
+    }
+    private static var familyCodeMissingMessage: String { SettingsView.familyCodeMissingMessage }
+    private static func familyMembersSubtitle(active: Int, pending: Int) -> String {
+        SettingsView.familyMembersSubtitle(active: active, pending: pending)
+    }
+
+    private var parentSection: some View {
+        Section {
+            familyCodeRow
+            inviteAndJoinRows
+            SettingsSyncStatusCard(
+                showClearOverridePIN: $showClearOverridePIN,
+                openActivationReview: openActivationReview
+            )
+            // 1.17 PR7（§3.4）：建立者路線跑過（creatorRoster 只有它會設）才有「家庭成員」。
+            // 開關關閉時 creatorRoster 永遠 nil → 這一列一行都不長（鐵則 1）。
+            if syncService.creatorRoster != nil {
+                familyMembersRow
+            }
+            // 實測前必修 B：建立者替這台取名——「最近刪除」的「完整資料存在『X』」靠它（不再寫真實裝置名）。
+            // 只有建立者路線才有（`twoWaySyncRoute` 開關關閉時永遠 nil → 這一列一行都不長）。
+            if syncService.twoWaySyncRoute == .creator {
+                CreatorDeviceNameRow(code: familyCode)
+                    .settingsCardRow(background: theme.paper)
+            }
+            // 1.17 PR7 驗收必修 3（§2.4）：成員自己取暱稱——建立者的核准卡、「由 X 發起」與刪除
+            // 橫幅都靠它認人。只有成員路線才有（`twoWaySyncRoute` 開關關閉時永遠 nil）；被移出後不給。
+            if syncService.twoWaySyncRoute == .member, !syncService.memberRemovedFromFamily {
+                MemberNicknameRow(code: familyCode, onSaved: syncAfterEdit)
+                    .settingsCardRow(background: theme.paper)
+            }
+            // 1.17 PR7（§6.2「之後可以從設定頁重新進入」）：有修改要檢視時的常駐入口。第一次是
+            // ParentTabView 自動跳出（必修 5），這一列開同一個全螢幕（`openActivationReview`）。
+            if syncService.memberNeedsActivationReview {
+                activationReviewRow
+            }
+            // 1.17 PR7（§3.5）：被移出、按過「保留離線副本」之後可重新進入全螢幕頁。
+            if syncService.memberRemovedFromFamily && RemovedNoticeAcknowledged.isAcknowledged(code: familyCode) {
+                removedNoticeRow
+            }
+            parentRows
+            if hasRecentDeletions {
+                recentDeletionsRow
+            }
+        } header: {
+            DoodleSectionHeader(text: String(localized: "家長帳號共享"))
+        } footer: {
+            DoodleSectionFooter(text: Self.parentSectionFooter(twoWaySyncActive: twoWayFooterActive))
+        }
+    }
+
+    /// footer 換成雙向說明的條件：這台**真的**在雙向同步——建立者路線，或成員已經完成 §6、沒在等建立者
+    /// 更新、沒被移出。等建立者更新或還沒做 §6 檢視時，「用代碼加入的家長所做的修改，目前只保存在自己的
+    /// 裝置」仍然是事實（成員狀態卡也這樣講），照舊用 1.16 的原句。開關關閉時 `twoWaySyncRoute` 是 nil。
+    private var twoWayFooterActive: Bool {
+        switch syncService.twoWaySyncRoute {
+        case .creator?:
+            return true
+        case .member?:
+            return !syncService.memberWaitingForCreatorUpgrade
+                && !syncService.memberNeedsActivationReview
+                && !syncService.memberRemovedFromFamily
+        default:
+            return false
+        }
+    }
+
+    /// Family code — display and copy. WP1：代碼空白（而且不是刪除進行中）→「家庭代碼遺失」卡。
+    @ViewBuilder
+    private var familyCodeRow: some View {
+        if familyCode.isEmpty && !isDeletingAll && WholeFamilyDeletionJournal.pending() == nil {
+            familyCodeMissingRows
+        } else {
+            familyCodeValueRow
+        }
+    }
+
+    /// WP1 item 4：本機有家庭、卻沒有家庭代碼（重新安裝、同 Apple ID 的新裝置、保留資料離開了
+    /// 家庭）。不自動產生新代碼——讓使用者輸入原本的代碼（合併回原本的家庭），或明確建立新的。
+    @ViewBuilder
+    private var familyCodeMissingRows: some View {
+        DoodleSettingsRow(
+            icon: "questionmark.circle.fill",
+            iconFill: theme.orange.opacity(0.55),
+            title: String(localized: "家庭代碼遺失"),
+            subtitle: Self.familyCodeMissingMessage
+        ) {
+            EmptyView()
+        }
+        .settingsCardRow(background: theme.cream)
+        .id("settingsFamilyCode")
+
+        Button {
+            joinCode = ""
+            showJoinAlert = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "link",
+                iconFill: theme.blue.opacity(0.55),
+                title: String(localized: "輸入原本的家庭代碼")
+            ) {
+                SettingsRowChevron()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(syncService.isSyncing)
+        .settingsCardRow(background: theme.paper)
+
+        Button {
+            showNewCodeConfirm = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "plus.circle",
+                iconFill: theme.blue.opacity(0.55),
+                title: String(localized: "建立新的家庭代碼")
+            ) {
+                SettingsRowChevron()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.paper)
+    }
+
+    private var familyCodeValueRow: some View {
+        familyCodeValueContent
+            .id("settingsFamilyCode")
+    }
+
+    private var familyCodeValueContent: some View {
+        DoodleSettingsRow(
+            icon: "person.2.fill",
+            iconFill: theme.blue.opacity(0.55),
+            title: String(localized: "家庭代碼")
+        ) {
+            if familyCode.isEmpty {
+                // 刪除整個家庭進行中：代碼已先清掉（記在進行中紀錄）。
+                Text(verbatim: "—")
+                    .parentFont(.doodleBody(14))
+                    .parentInkSoft()
+            } else {
+                Text(familyCode)
+                    .font(.system(.subheadline, design: .monospaced))
+                    .fontWeight(.semibold)
+                    .parentInk()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Button {
+                    UIPasteboard.general.string = familyCode
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.subheadline.weight(.semibold))
+                        .parentInkSoft()
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .settingsCardRow(background: theme.cream)
+    }
+
+    @ViewBuilder
+    private var inviteAndJoinRows: some View {
+        // Invite via share sheet
+        if !familyCode.isEmpty {
+            ShareLink(
+                item: String(localized: "使用點點任務 App 加入我們的家庭！代碼：\(familyCode)\n下載 App：https://apps.apple.com/app/id6762136582"),
+                subject: Text("點點任務家庭邀請")
+            ) {
+                DoodleSettingsRow(
+                    icon: "square.and.arrow.up",
+                    iconFill: theme.blue.opacity(0.55),
+                    title: String(localized: "邀請另一位家長")
+                ) {
+                    SettingsRowChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+        }
+
+        // Join a different family — WP1 item 6（審查 snapshot A11）：本機已有家庭時不能直接加入
+        // （會把對方快照合併進這台的家庭：同名的孩子被併成一位、兩家資料混在一起、這台的資料
+        // 還會推進對方的家庭），改成說明要先離開。代碼遺失時改由上面的卡片「輸入原本的家庭代碼」。
+        if !familyCode.isEmpty {
+            Button {
+                showLeaveFirstAlert = true
+            } label: {
+                DoodleSettingsRow(
+                    icon: "link.badge.plus",
+                    iconFill: theme.blue.opacity(0.55),
+                    title: String(localized: "加入其他家庭代碼")
+                ) {
+                    SettingsRowChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+        }
+    }
+
+    /// Parents list (editable).
+    private var parentRows: some View {
+        ForEach(parents, id: \.id) { parent in
+            DoodleSettingsRow(
+                icon: "person.fill",
+                iconFill: theme.orange.opacity(0.55),
+                title: parent.name
+            ) {
+                Button {
+                    activeSheet = .editParent(parent)
+                } label: {
+                    Image(systemName: "pencil.circle")
+                        .font(.title3)
+                        .parentInkSoft()
+                }
+                .buttonStyle(.plain)
+            }
+            .settingsCardRow(background: theme.paper)
+        }
+    }
+
+    /// 1.17 PR7（§3.4）：「家庭成員」入口列。右側：成員數＋等待允許數（pending > 0 加提示點）。
+    private var familyMembersRow: some View {
+        let roster = FamilyRoster(syncService.creatorRoster)
+        let active = roster.members.filter { $0.status == MemberRosterStatus.active }.count
+        let pending = roster.members.filter { $0.status == MemberRosterStatus.pending }.count
+        return Button {
+            showFamilyMembers = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "person.2.badge.gearshape.fill",
+                iconFill: theme.blue.opacity(0.55),
+                title: String(localized: "家庭成員"),
+                subtitle: Self.familyMembersSubtitle(active: active, pending: pending)
+            ) {
+                if pending > 0 {
+                    Circle()
+                        .fill(theme.orange)
+                        .frame(width: 10, height: 10)
+                        .accessibilityLabel(String(localized: "\(pending) 位等待允許"))
+                }
+                SettingsRowChevron()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.paper)
+    }
+
+    /// 1.17 PR7（§6.2）：檢視入口。全螢幕由 ParentTabView 呈現（和自動跳出共用同一個旗標）。
+    private var activationReviewRow: some View {
+        Button {
+            openActivationReview()
+        } label: {
+            DoodleSettingsRow(
+                icon: "arrow.triangle.2.circlepath.icloud.fill",
+                iconFill: theme.orange.opacity(0.55),
+                title: String(localized: "開始雙向同步（有修改要先檢視）")
+            ) {
+                SettingsRowChevron()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.cream)
+    }
+
+    /// 1.17 PR7（§3.5）：「已被移出（保留離線副本）」——重新打開全螢幕頁。
+    private var removedNoticeRow: some View {
+        Button {
+            showRemovedPage = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "person.crop.circle.badge.xmark",
+                iconFill: theme.orange.opacity(0.55),
+                title: String(localized: "已被移出（保留離線副本）")
+            ) {
+                SettingsRowChevron()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.cream)
+    }
+
+    /// 右側數字：延遲發布中 ＋ 還沒決定的紀錄。
+    private var recentDeletionsPendingCount: Int {
+        let heldIds = Set(syncService.creatorHeldDeletions.map { $0.childId.uuidString })
+        let undecided = syncService.creatorDeletionLog.filter { entry in
+            entry.decision == nil && entry.kind != DeletionLogEntry.starsClampedKind
+                && !heldIds.contains(entry.entityId.uppercased())
+        }
+        return heldIds.count + undecided.count
+    }
+
+    /// 「最近刪除（30 天）」入口（家庭成員列的下方）。
+    private var recentDeletionsRow: some View {
+        Button {
+            recentDeletionsModel = syncService.makeRecentDeletionsModel(code: familyCode)
+            showRecentDeletions = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "clock.arrow.circlepath",
+                iconFill: theme.orange.opacity(0.55),
+                title: String(localized: "最近刪除（30 天）")
+            ) {
+                if recentDeletionsPendingCount > 0 {
+                    Text("\(recentDeletionsPendingCount)")
+                        .parentFont(.doodleBody(14))
+                        .parentInkSoft()
+                }
+                SettingsRowChevron()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.paper)
+    }
+}
+
+/// Public-DB sync status (+ error / needs-upgrade notes on the same card).
+private struct SettingsSyncStatusCard: View {
+    @Binding var showClearOverridePIN: Bool
+    let openActivationReview: () -> Void
+    @Environment(\.doodleTheme) private var theme
+    private var syncService: CloudKitSyncService { .shared }
+
+    /// 1.17：這台是用代碼加入、寫回被拒的家長（有真正的錯誤時紅字優先；需要更新 App 時
+    /// 下載已經停了，「建立家庭的裝置所做的變更會同步到這台」不成立，也不顯示）。
+    private var showsMemberUploadNote: Bool {
+        syncService.memberUploadNotAllowed && syncService.syncError == nil && !syncService.syncBlockedNeedsUpgrade
+    }
+
+    /// 雲端共享卡右側的時間：成員寫回被拒時顯示最後一次成功下載同步的時間。
+    private var syncStatusTime: Date? {
+        showsMemberUploadNote ? syncService.lastDownloadSyncTime : syncService.lastSyncTime
+    }
+
+    // 內容放在 `syncStatusCard`、文案用 `Self.`：名稱與 1.17.0 (1) 相同（TwoWaySyncScreenWiringTests 釘這一段）。
+    var body: some View { syncStatusCard }
+
+    private static func debugOverrideStallText(_ stall: DebugOverrideStall) -> String {
+        SettingsView.debugOverrideStallText(stall)
+    }
+    private static var clearOverrideReopenNote: String { SettingsView.clearOverrideReopenNote }
+    private static func timeText(_ date: Date) -> String { SettingsView.timeText(date) }
+
+    private var syncStatusCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DoodleSettingsRow(
+                icon: syncService.isSyncing ? "icloud.fill" : (showsMemberUploadNote ? "icloud.and.arrow.down" : "checkmark.icloud"),
+                iconFill: syncService.syncError != nil || syncService.debugOverrideStall != nil
+                    ? theme.red.opacity(0.7)
+                    : (showsMemberUploadNote ? theme.blue.opacity(0.55) : theme.green.opacity(0.6)),
+                title: syncService.isSyncing ? String(localized: "同步中…") : String(localized: "雲端共享")
+            ) {
+                if syncService.isSyncing {
+                    ProgressView().controlSize(.small).tint(theme.inkSoft)
+                } else if let t = syncStatusTime {
+                    Text(t.formatted(date: .omitted, time: .shortened))
+                        .parentFont(.doodleBody(13))
+                        .parentInkSoft()
+                }
+            }
+
+            // 實測前必修第二輪（建議二）：這台存了同步實驗室的開關覆寫，這一輪卻讀不到安裝環境或 Apple ID——
+            // 整輪沒有同步。只有存過覆寫值的裝置才可能出現（App Store 使用者永遠是 nil，這一格不存在）。
+            if let stall = syncService.debugOverrideStall {
+                Text(Self.debugOverrideStallText(stall))
+                    .parentFont(.doodleBody(12))
+                    .foregroundStyle(Color.appDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+                // 實測前必修第三輪：清除的後果要先講——建立者裝置在遠端開關是關時會把家庭記錄寫成關，之後要再強制開啟
+                // 得先在 Console 把 generation 加 1（§7.3「由關轉開一定要換過世代」）。
+                Text(Self.clearOverrideReopenNote)
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    showClearOverridePIN = true
+                } label: {
+                    Text("清除開關覆寫")
+                }
+                .buttonStyle(.doodle(.ghost))
+            }
+
+            if let err = syncService.syncError {
+                Text(err)
+                    .parentFont(.doodleBody(12))
+                    .foregroundStyle(Color.appDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let stateText = memberSyncStateText {
+                // 1.17 PR7（§1.2）：成員端七態狀態卡（優先序見 memberSyncStateText）。
+                // 開關關閉時所有 1.17 旗標都是初始值 → 這個分支一行都不會執行（鐵則 1）。
+                Text(stateText)
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+                    .fixedSize(horizontal: false, vertical: true)
+                if syncService.memberNeedsActivationReview, syncService.memberPausedStarEvents == nil {
+                    Button {
+                        openActivationReview()
+                    } label: {
+                        Text("開始檢視")
+                    }
+                    .buttonStyle(.doodle(.primary))
+                }
+            } else if showsMemberUploadNote {
+                // 1.17：成員寫回被拒是預期中的狀態，中性說明、不是紅字（不承諾之後一定會同步）。
+                Text(String(localized: "你是用家庭代碼加入的家長。建立家庭的裝置所做的變更會同步到這台；在這台做的修改目前只保存在這台裝置。"))
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if syncService.syncBlockedNeedsUpgrade {
+                Label("另一台裝置使用較新版本的點點任務，請先更新 App 才能繼續同步。", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                    .parentFont(.doodleBody(12))
+                    .foregroundStyle(Color.appDanger)
+            }
+
+            // 1.17 PR7 驗收必修 6：成員端（過期、被略過、成員記錄寫入錯誤）與建立者端（成員版本比
+            // 這台新、容量診斷）的提示。資料來源只有兩條雙向路線會設、回到 1.16 路線時收掉——
+            // 開關關閉時 `hasAny` 為假，這一格連間距都不多（鐵則 1）。
+            if TwoWaySyncNoticesView.hasAny(syncService) {
+                TwoWaySyncNoticesView()
+            }
+        }
+        .settingsCardRow(background: theme.cream)
+    }
+
+    /// 1.17 PR7（§1.2）：成員端狀態卡的優先序（SYNC_PR7_DESIGN.md §1.2 的表，1→6）。
+    /// 回 nil ＝ 沒有 1.17 狀態要講，維持既有的中性說明（3d55e5b）。
+    /// 鐵則 3：延遲照 §3.3 寫「幾分鐘到幾小時」，不寫「即時」。
+    private var memberSyncStateText: String? {
+        // §7.3「開啟變成關閉」（PR7 驗收必修 6 的 S12）：這台曾以成員身分啟用過、現在開關關了。
+        // 放第一順位：關閉期間其他成員狀態（等待允許、已送出…）都停在關閉前的那一刻，已經不成立。
+        // 只有 `memberPausedStarEvents` 非 nil 才出現——開關從沒開過的家庭永遠是 nil（鐵則 1）。
+        if let onHold = syncService.memberPausedStarEvents {
+            return onHold > 0
+                ? String(localized: "雙向同步暫停中，有 \(onHold) 筆星星變動暫停傳回。")
+                : String(localized: "雙向同步暫停中。")
+        }
+        if syncService.memberSyncHaltedPinMismatch {
+            return String(localized: "這個家庭的雲端資料建立者和這台記得的不同，雙向同步已暫停。")
+        }
+        if syncService.memberWaitingForCreatorUpgrade {
+            return String(localized: "建立家庭的那支手機更新到最新版後，才能開始雙向同步；開始前會先請你檢視這段期間的修改。")
+        }
+        if syncService.memberNeedsActivationReview {
+            return String(localized: "這台有修改需要家長檢視後才能開始雙向同步。")
+        }
+        if syncService.memberRosterStatus == MemberRosterStatus.pending {
+            return String(localized: "已把這台的修改送到雲端，等建立家庭的手機上的家長允許後才會開始合併。")
+        }
+        if case .submittedWaitingForMerge(let at) = syncService.memberUploadState {
+            return String(localized: "已送出，等建立家庭的手機合併（\(Self.timeText(at))）。合併通常在幾分鐘到幾小時內完成。")
+        }
+        if case .upToDate(let at) = syncService.memberUploadState {
+            return String(localized: "這台的修改都已送出，和家庭資料一致（\(Self.timeText(at))）。")
+        }
+        return nil
+    }
+}
+
+// MARK: Reward Settings Section
+
+private struct SettingsRewardSection: View {
+    let family: Family?
+    let children: [UserProfile]
+    let allProfiles: [UserProfile]
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.modelContext) private var modelContext
+    private var syncService: CloudKitSyncService { .shared }
+
+    var body: some View {
+        Section {
+            if let family {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(isOn: Binding(
+                        get: { family.dailyCompletionBonusEnabled },
+                        set: { family.dailyCompletionBonusEnabled = $0 }
+                    )) {
+                        DoodleSettingsRow(
+                            icon: "checkmark.seal.fill",
+                            iconFill: theme.gold.opacity(0.7),
+                            title: String(localized: "每日完成獎勵")
+                        ) {
+                            EmptyView()
+                        }
+                    }
+                    .tint(theme.primary)
+                    .onChange(of: family.dailyCompletionBonusEnabled) { _, newValue in
+                        // Revoke or restore today's bonus for every child so
+                        // currentStars is immediately correct in all child views.
+                        for child in children {
+                            PointsService.revokeOrAdjustTodayBonus(for: child, family: family)
+                        }
+                        if newValue {
+                            // Feature just re-enabled: proactively award the bonus
+                            // to any child who completed all tasks today but hadn't
+                            // received it yet (e.g., feature was off at approval time).
+                            for child in children {
+                                _ = PointsService.checkDailyBonus(for: child, family: family)
+                            }
+                        }
+                        // 1.17（§4.2）：這三處都是 for 迴圈，每個小孩各一筆 `bonusset` 事件。
+                        // 任何一個小孩寫失敗 → 這次切換整個沒發生：outbox 的事件丟掉、
+                        // model 回捲（連 Toggle 的值一起），不存檔也不同步。
+                        if StarEventRecorder.shared.transactionFailed {
+                            StarEventRecorder.shared.discard()
+                            modelContext.rollback()
+                            return
+                        }
+                        do {
+                            try modelContext.save()
+                            StarEventRecorder.shared.commit()
+                        } catch {
+                            StarEventRecorder.shared.discard()
+                            // 開關關閉時這裡是 1.16 的 `try? modelContext.save()`：
+                            // 忽略失敗、Toggle 的值留著、照樣同步。回捲只在有記錄事件時才做。
+                            if StarEventRecorder.shared.isRecording {
+                                modelContext.rollback()
+                                return
+                            }
+                        }
+                        syncService.sync(family: family, profiles: allProfiles, context: modelContext)
+                    }
+
+                    if family.dailyCompletionBonusEnabled {
+                        DoodleDashedLine()
+                        Stepper(value: Binding(
+                            get: { family.dailyCompletionBonusStars },
+                            set: { family.dailyCompletionBonusStars = $0 }
+                        ), in: 1...5) {
+                            HStack {
+                                Text("額外獎勵星數")
+                                    .parentFont(.doodleHandwrite(15))
+                                    .parentInk()
+                                Spacer()
+                                HStack(spacing: 2) {
+                                    ForEach(0..<family.dailyCompletionBonusStars, id: \.self) { _ in
+                                        Image(systemName: "star.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(theme.starIcon)
+                                    }
+                                }
+                            }
+                        }
+                        .onChange(of: family.dailyCompletionBonusStars) { _, _ in
+                            // Adjust today's bonus amount for every child.
+                            for child in children {
+                                PointsService.revokeOrAdjustTodayBonus(for: child, family: family)
+                            }
+                            // 1.17：同上——Stepper 的值也由 rollback 一起回捲。
+                            if StarEventRecorder.shared.transactionFailed {
+                                StarEventRecorder.shared.discard()
+                                modelContext.rollback()
+                                return
+                            }
+                            do {
+                                try modelContext.save()
+                                StarEventRecorder.shared.commit()
+                            } catch {
+                                StarEventRecorder.shared.discard()
+                                // 同上：開關關閉時逐行回到 1.16 的 `try? modelContext.save()`。
+                                if StarEventRecorder.shared.isRecording {
+                                    modelContext.rollback()
+                                    return
+                                }
+                            }
+                            syncService.sync(family: family, profiles: allProfiles, context: modelContext)
+                        }
+                    }
+                }
+                .settingsCardRow(background: theme.paper)
+
+                // 1.9 約定機制：每日扣星上限（比照每日完成獎勵的 UI 模式）
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(isOn: Binding(
+                        get: { family.dailyPenaltyCapEnabled },
+                        set: {
+                            family.dailyPenaltyCapEnabled = $0
+                            family.penaltySettingsUpdatedAt = Date()
+                        }
+                    )) {
+                        DoodleSettingsRow(
+                            icon: "hand.raised.fill",
+                            iconFill: theme.orange.opacity(0.6),
+                            title: String(localized: "每日扣星上限")
+                        ) {
+                            EmptyView()
+                        }
+                    }
+                    .tint(theme.primary)
+                    .onChange(of: family.dailyPenaltyCapEnabled) { _, _ in
+                        try? modelContext.save()
+                        syncService.sync(family: family, profiles: allProfiles, context: modelContext)
+                    }
+
+                    if family.dailyPenaltyCapEnabled {
+                        DoodleDashedLine()
+                        Stepper(value: Binding(
+                            get: { family.dailyPenaltyCap },
+                            set: {
+                                family.dailyPenaltyCap = $0
+                                family.penaltySettingsUpdatedAt = Date()
+                            }
+                        ), in: 1...10) {
+                            HStack {
+                                Text("每天最多扣")
+                                    .parentFont(.doodleHandwrite(15))
+                                    .parentInk()
+                                Spacer()
+                                HStack(spacing: 3) {
+                                    Text("\(family.dailyPenaltyCap)")
+                                        .parentFont(.doodleHandwrite(16))
+                                        .parentInk()
+                                    Image(systemName: "star.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(theme.starIcon)
+                                }
+                            }
+                        }
+                        .onChange(of: family.dailyPenaltyCap) { _, _ in
+                            try? modelContext.save()
+                            syncService.sync(family: family, profiles: allProfiles, context: modelContext)
+                        }
+                    }
+                }
+                .settingsCardRow(background: theme.paper)
+            }
+        } header: {
+            DoodleSectionHeader(text: String(localized: "獎勵設定"))
+        } footer: {
+            if let family {
+                let bonusText = family.dailyCompletionBonusEnabled
+                    ? String(localized: "小孩完成當日所有任務後，額外獲得 \(family.dailyCompletionBonusStars) 顆星。")
+                    : String(localized: "開啟後，小孩完成當日所有任務可獲得額外星星獎勵。")
+                let capText = family.dailyPenaltyCapEnabled
+                    ? String(localized: "約定扣星每天全家最多 \(family.dailyPenaltyCap) 顆；達上限後仍可記錄約定與指派補救任務。")
+                    : String(localized: "每日扣星上限已關閉——約定扣星不設每日總量限制。")
+                DoodleSectionFooter(text: bonusText + "\n" + capText)
+            }
+        }
+    }
+}
+
+// MARK: Notification Section
+
+private struct SettingsNotificationSection: View {
+    @Binding var notificationsEnabled: Bool
+    /// Children's names baked into the reminder copy (S2.2.5).
+    let childNames: [String]
+    // Persisted (S2.2.5) so the picker reflects the actually-scheduled time
+    // across launches, and so the one-day suppression can restore the
+    // repeating reminder with the right time.
+    @AppStorage(NotificationService.reminderHourKey) private var reminderHour = 16
+    @AppStorage(NotificationService.reminderMinuteKey) private var reminderMinute = 0
+    @Environment(\.doodleTheme) private var theme
+
+    /// 1.13 (#5/#10)：通知開關的副作用只在使用者親手切換時發生。以前掛在
+    /// onChange(of: notificationsEnabled)，checkNotificationStatus 非同步回寫
+    /// 的程式性狀態也會觸發：回寫 true 就重排每日提醒，把「今天已抑制、只剩
+    /// 明天單次」的提醒換回今天也會響的重複提醒；回寫 false（抑制後的單次已
+    /// 被消耗、pending 暫時是空的）就 cancelAllNotifications 順手把
+    /// dailyReminderEnabled 關掉，之後 restoreDailyReminderIfNeeded 永遠 guard
+    /// 掉。現在程式性回寫直接改 @State、不經過這個 setter，也就沒有副作用。
+    private var notificationsToggleBinding: Binding<Bool> {
+        Binding(
+            get: { notificationsEnabled },
+            set: { newValue in
+                guard newValue != notificationsEnabled else { return }
+                notificationsEnabled = newValue
+                userDidToggleNotifications(newValue)
+            }
+        )
+    }
+
+    private func userDidToggleNotifications(_ enabled: Bool) {
+        if enabled {
+            NotificationService.requestPermission()
+            NotificationService.scheduleDailyReminder(
+                hour: reminderHour, minute: reminderMinute,
+                childNames: childNames
+            )
+        } else {
+            NotificationService.cancelAllNotifications()
+        }
+    }
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: notificationsToggleBinding) {
+                    DoodleSettingsRow(
+                        icon: "bell.fill",
+                        iconFill: theme.yellow.opacity(0.7),
+                        title: String(localized: "每日任務提醒")
+                    ) {
+                        EmptyView()
+                    }
+                }
+                .tint(theme.primary)
+
+                if notificationsEnabled {
+                    DoodleDashedLine()
+                    HStack {
+                        Text("提醒時間")
+                            .parentFont(.doodleHandwrite(15))
+                            .parentInk()
+                        Spacer()
+                        Picker("小時", selection: $reminderHour) {
+                            ForEach(6..<22, id: \.self) { h in
+                                Text(String(format: "%02d", h)).tag(h)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(theme.inkSoft)
+                        Text(":")
+                            .parentFont(.doodleHandwrite(15))
+                            .parentInkSoft()
+                        Picker("分鐘", selection: $reminderMinute) {
+                            ForEach([0, 15, 30, 45], id: \.self) { m in
+                                Text(String(format: "%02d", m)).tag(m)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(theme.inkSoft)
+                    }
+                    .onChange(of: reminderHour) { _, _ in
+                        NotificationService.scheduleDailyReminder(
+                            hour: reminderHour, minute: reminderMinute,
+                            childNames: childNames
+                        )
+                    }
+                    .onChange(of: reminderMinute) { _, _ in
+                        NotificationService.scheduleDailyReminder(
+                            hour: reminderHour, minute: reminderMinute,
+                            childNames: childNames
+                        )
+                    }
+                }
+            }
+            .settingsCardRow(background: theme.paper)
+        } header: {
+            DoodleSectionHeader(text: String(localized: "通知設定"))
+        }
+    }
+}
+
+// MARK: Sync Section
+
+private struct SettingsSyncSection: View {
+    let iCloudAvailable: Bool
+    let isCheckingSync: Bool
+    let lastSyncCheck: Date?
+    let syncDiagnostics: CloudKitSharingService.SyncDiagnostics?
+    let legacyCleanupError: String?
+    let isRetryingLegacyCleanup: Bool
+    let legacyWriters: [LegacyOverwriteStore.Writer]
+    let familyCode: String
+    let effectiveRole: EffectiveFamilyRole
+    @Binding var showEnableICloudConfirm: Bool
+    @Binding var showICloudRestartAlert: Bool
+    @Binding var showTravelShareDetail: Bool
+    let onRunSyncCheck: () -> Void
+    let onRetryLegacyCleanup: () -> Void
+    let onTravelShareToggle: (Bool) -> Void
+    let onPresentTravelShareIntro: () -> Void
+    @AppStorage(TravelShareSettings.iCloudSyncKey) private var iCloudSyncEnabled = true
+    /// 離開家庭時為了保護同 Apple ID 的其他裝置而關掉 iCloud 同步（R3）：iCloud 區塊說明原因。
+    @AppStorage(DeviceLocalWipe.iCloudOffNoticeKey) private var iCloudOffAfterLeaving = false
+    // 1.16 旅行回憶家庭共享（PR2-U）：兩個子開關走契約的 UserDefaults key
+    //（TravelShareSettings；缺值＝開／只 Wi-Fi），「共享狀態」列 push 詳情頁。
+    @AppStorage(TravelShareSettings.enabledKey) private var travelShareEnabled = true
+    @AppStorage(TravelShareSettings.allowsCellularKey) private var travelShareAllowsCellular = false
+    /// 說明卡旗標（決策 (a)）：確認前「共享狀態」列點下去先彈說明卡，不 push 詳情頁。
+    @AppStorage(TravelShareSettings.introShownKey) private var travelShareIntroShown = false
+    @Environment(\.doodleTheme) private var theme
+    private var syncService: CloudKitSyncService { .shared }
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                Toggle(isOn: iCloudSyncToggleBinding) {
+                    DoodleSettingsRow(
+                        icon: "icloud.fill",
+                        iconFill: theme.blue.opacity(0.55),
+                        title: String(localized: "啟用 iCloud 同步")
+                    ) {
+                        EmptyView()
+                    }
+                }
+                .tint(theme.primary)
+                .onChange(of: iCloudSyncEnabled) { _, enabled in
+                    // 打開要先經過確認框：等它收起來再跳「需要重新啟動」（兩個 alert 接連出現時
+                    // SwiftUI 會吞掉後一個）。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showICloudRestartAlert = true }
+                    // 1.16（R3）：使用者自己重新打開同步 → 「為何被關掉」的說明功成身退。之後使用者
+                    // 若再親手關掉，就是真的「只存本機」（家庭快照同步也停，FamilySyncGate）。
+                    if enabled { iCloudOffAfterLeaving = false }
+                    // 1.16：主開關是旅行共享的前提——關掉時引擎那輪會在守門處撥到
+                    // disabled（不碰雲端）；打開則照常跑一輪。
+                    Task { await TravelShareEngine.shared.syncNow(reason: .settingsChanged) }
+                }
+
+                DoodleDashedLine()
+
+                HStack {
+                    Text("iCloud 帳號狀態")
+                        .parentFont(.doodleHandwrite(15))
+                        .parentInk()
+                    Spacer()
+                    HStack(spacing: 6) {
+                        // 1.17 第 5 批：B／C 用字色版綠／橘、沒有墨框（見 StyleComponents）。
+                        DoodleStatusDot(isOK: iCloudAvailable)
+                        Text(iCloudAvailable ? String(localized: "已登入") : String(localized: "未登入"))
+                            .parentFont(.doodleBody(14))
+                            .parentInkSoft()
+                    }
+                }
+            }
+            .settingsCardRow(background: theme.paper)
+            .id("settingsSync")
+
+            travelShareCard
+            travelShareStatusRow
+                .id("settingsTravelShare")
+
+            // PR7 §2：四種確認卡在設定頁同步區可重入（總覽關掉 App 再進來也找得到）。
+            // 開關關閉時 hasAnyCard 的每個資料來源都是初始值 → 這一列一行都不長（鐵則 1）。
+            if SyncConfirmationCardsView.hasAnyCard(service: syncService, code: familyCode) {
+                SyncConfirmationCardsView()
+                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+
+            // 1.17 PR7 驗收必修 6（§4.7 最後一條）：建立者裝置列出最近 30 天寫過這個家庭的舊版裝置
+            // ＋最後寫入時間＋「請把家裡所有裝置更新到最新版」。資料只有建立者路線會寫；開關關閉時
+            // `twoWaySyncRoute` 永遠 nil，這一列一行都不長（鐵則 1）。
+            if syncService.twoWaySyncRoute == .creator, !legacyWriters.isEmpty {
+                LegacyWritersCard(writers: legacyWriters)
+                    .settingsCardRow(background: theme.cream)
+                    .id("settingsLegacyWriters")
+            }
+
+            Button {
+                onRunSyncCheck()
+            } label: {
+                DoodleSettingsRow(
+                    icon: "arrow.triangle.2.circlepath.icloud",
+                    iconFill: theme.blue.opacity(0.55),
+                    title: isCheckingSync ? String(localized: "檢查中…") : String(localized: "立即同步並檢查狀態")
+                ) {
+                    if isCheckingSync {
+                        ProgressView().controlSize(.small).tint(theme.inkSoft)
+                    } else {
+                        SettingsRowChevron()
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isCheckingSync || !iCloudSyncEnabled)
+            .settingsCardRow(background: theme.paper)
+
+            syncDiagnosticsCard
+        } header: {
+            DoodleSectionHeader(text: String(localized: "iCloud 同步"))
+        } footer: {
+            DoodleSectionFooter(text: syncSectionFooterText)
+        }
+    }
+
+    /// 關 → 開要先確認（`showEnableICloudConfirm`）；開 → 關照舊直接生效。
+    private var iCloudSyncToggleBinding: Binding<Bool> {
+        Binding(
+            get: { iCloudSyncEnabled },
+            set: { newValue in
+                if newValue && !iCloudSyncEnabled {
+                    showEnableICloudConfirm = true
+                } else {
+                    iCloudSyncEnabled = newValue
+                }
+            }
+        )
+    }
+
+    private var syncSectionFooterText: String {
+        if iCloudSyncEnabled {
+            return String(localized: "資料會自動透過 iCloud 在你的所有裝置間同步。停用後需重啟 App 才能生效。")
+        }
+        if iCloudOffAfterLeaving {
+            // 1.16（R3）：說明為什麼被關掉，以及重新打開會發生什麼。第四輪審查：家庭代碼的同步照常
+            // （FamilySyncGate），不需要為了和家人同步而打開。
+            return String(localized: "離開家庭或清除資料時已關閉這台的 iCloud 同步，避免影響使用同一個 Apple ID 的其他裝置。家庭代碼的同步不受影響，這台照常和其他家人同步，只是這台的資料不會同步到使用同一個 Apple ID 的其他裝置。重新打開 iCloud 同步後，這個 Apple ID 在 iCloud 上原本的資料（可能包含原本家庭的資料）會回到這台。")
+        }
+        return String(localized: "iCloud 同步已停用，資料僅儲存於本機。重新啟用後需重啟 App 才能生效。")
+    }
+
+    /// Sync diagnostics card: last-check time, zone diagnostics and the
+    /// local-store status share one cream card. The store block (S2.2.1)
+    /// stays visible without tapping 立即同步 — the Dashboard fallback
+    /// banner deep-links here expecting the reason to already be on screen.
+    @ViewBuilder
+    private var syncDiagnosticsCard: some View {
+        let storeStatus = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitStatusKey)
+        // 1.16 PR1：CloudKit 初始化錯誤與本機（Travel.store）初始化錯誤分兩個 key
+        // （工廠保證同時只有一個有值），同一行「錯誤詳情」顯示；哪一種看狀態列。
+        let initError = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitInitErrorKey)
+            ?? UserDefaults.standard.string(forKey: KidHabitTrackerApp.localStoreInitErrorKey)
+        if lastSyncCheck != nil || syncDiagnostics != nil || storeStatus != nil || initError != nil
+            || legacyCleanupError != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                if let lastSyncCheck {
+                    HStack {
+                        Text("上次檢查")
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
+                        Spacer()
+                        Text(lastSyncCheck.formatted(date: .abbreviated, time: .shortened))
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
+                    }
+                }
+
+                if let diag = syncDiagnostics {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: diag.zoneExists ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .foregroundStyle(diag.zoneExists ? Color.appSuccess : Color.appSecondary)
+                            Text(diag.summary)
+                                .parentFont(.doodleHandwrite(15))
+                                .parentInk()
+                        }
+                        if let hint = diag.hint {
+                            Text(hint)
+                                .parentFont(.doodleBody(12))
+                                .parentInkSoft()
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+
+                // Local-store diagnostics (S2.2.1): shown unconditionally.
+                if let storeStatus {
+                    Text("本機儲存：\(storeStatus)")
+                        .parentFont(.doodleBody(11))
+                        .parentInkSoft(0.8)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let initError {
+                    Text("錯誤詳情：\(initError)")
+                        .parentFont(.doodleBody(11))
+                        .foregroundStyle(Color.appDanger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                legacyTravelCleanupBlock
+                travelShareDiagnosticsBlock
+            }
+            .settingsCardRow(background: theme.cream)
+        }
+    }
+
+    /// 1.16 搬遷 PR：主 store 的 1.15 舊旅行列刪不掉時才出現。連續失敗
+    /// `LegacyTravelMigration.maxCleanupAttempts` 次後自動重試會停掉，只剩這顆按鈕。
+    @ViewBuilder
+    private var legacyTravelCleanupBlock: some View {
+        if let legacyCleanupError {
+            VStack(alignment: .leading, spacing: 4) {
+                DoodleDashedLine()
+                    .padding(.vertical, 2)
+                Text("舊版旅行資料清理未完成：\(legacyCleanupError)")
+                    .parentFont(.doodleBody(11))
+                    .foregroundStyle(Color.appDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    onRetryLegacyCleanup()
+                } label: {
+                    Text(isRetryingLegacyCleanup ? "清理中…" : "重試清理")
+                        .parentFont(.doodleBody(12))
+                        .foregroundStyle(theme.blueText)
+                }
+                .buttonStyle(.plain)
+                .disabled(isRetryingLegacyCleanup)
+            }
+        }
+    }
+
+    /// 1.16 旅行共享診斷（角色／共享區域／參與者數／最後一輪）：只讀
+    /// TravelShareStatus.shared，不碰引擎內部。
+    private var travelShareDiagnosticsBlock: some View {
+        let status = TravelShareStatus.shared
+        let featureOn = iCloudSyncEnabled && travelShareEnabled
+        return VStack(alignment: .leading, spacing: 3) {
+            DoodleDashedLine()
+                .padding(.vertical, 2)
+            Text("旅行共享")
+                .parentFont(.doodleBody(12))
+                .parentInkSoft()
+            Text("角色：\(featureOn ? TravelShareUIText.roleText(status.role) : TravelShareUIText.diagnosticsPhaseText(.disabled))")
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+            Text("共享區域：\(TravelShareUIText.zoneText(role: status.role, familyCode: familyCode))")
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("參與者：\(status.participantCount) 位")
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+            Text("最後一輪：\(status.lastSyncAt.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? String(localized: "尚未同步"))・\(TravelShareUIText.diagnosticsPhaseText(featureOn ? status.phase : .disabled))")
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+            if status.pendingUploadCount + status.pendingDownloadCount > 0 {
+                Text("待上傳 \(status.pendingUploadCount)・待下載 \(status.pendingDownloadCount)")
+                    .parentFont(.doodleBody(11))
+                    .parentInkSoft(0.8)
+            }
+        }
+    }
+
+    // MARK: 旅行回憶家庭共享（1.16 PR2-U）
+
+    /// 子開關卡：「旅行回憶家庭共享」（只在 iCloud 同步開啟時可用）＋
+    /// 「使用行動網路下載照片」（預設只 Wi-Fi）。
+    private var travelShareCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(isOn: $travelShareEnabled) {
+                DoodleSettingsRow(
+                    icon: "airplane.departure",
+                    iconFill: theme.green.opacity(0.6),
+                    title: String(localized: "旅行回憶家庭共享"),
+                    subtitle: String(localized: "照片存在建立共享那位家長的 iCloud")
+                ) {
+                    EmptyView()
+                }
+            }
+            .tint(theme.primary)
+            .disabled(!iCloudSyncEnabled)
+            .onChange(of: travelShareEnabled) { _, enabled in
+                onTravelShareToggle(enabled)
+            }
+
+            DoodleDashedLine()
+
+            Toggle(isOn: $travelShareAllowsCellular) {
+                DoodleSettingsRow(
+                    icon: "antenna.radiowaves.left.and.right",
+                    iconFill: theme.orange.opacity(0.55),
+                    title: String(localized: "使用行動網路下載照片"),
+                    subtitle: String(localized: "關閉時只在 Wi-Fi 下載另一位家長的照片")
+                ) {
+                    EmptyView()
+                }
+            }
+            .tint(theme.primary)
+            .disabled(!iCloudSyncEnabled || !travelShareEnabled)
+            .onChange(of: travelShareAllowsCellular) { _, _ in
+                Task { await TravelShareEngine.shared.syncNow(reason: .settingsChanged) }
+            }
+
+            DoodleDashedLine()
+
+            // 開關語意：關掉只停這台裝置的同步，不撤回共享、不刪對方看得到的照片。
+            // 1.16 家庭刪除修正：清掉雲端照片的指引依角色而不同（member 刪不到共享區域）。
+            Text(SettingsView.travelShareFooter(for: effectiveRole))
+                .parentFont(.doodleBody(12))
+                .parentInkSoft(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        // 1.17：iCloud 關閉時整張卡 55% 半透明只留給經典簡約；B／C 由停用的列
+        // （DoodleSettingsRow）自己換實色淡底＋次要字（§5.2）。
+        .classicDisabledOpacity(!iCloudSyncEnabled, 0.55)
+        .settingsCardRow(background: theme.paper)
+    }
+
+    /// 「共享狀態」列：角色・參與者 N 位・最後同步時間 → 詳情頁。
+    /// 說明卡還沒確認（決策 (a)：引擎不會跑）：副標寫「等待你確認共享說明」，點下去
+    /// 先彈說明卡（算完 N／X MB）而不是 push 詳情頁。
+    private var travelShareStatusRow: some View {
+        let status = TravelShareStatus.shared
+        let featureOn = iCloudSyncEnabled && travelShareEnabled
+        let needsIntro = featureOn && !travelShareIntroShown
+        let subtitle: String
+        if !featureOn {
+            subtitle = String(localized: "同步已停用")
+        } else if needsIntro {
+            subtitle = TravelShareUIText.waitingForIntroText
+        } else {
+            subtitle = [TravelShareUIText.roleText(status.role),
+                        TravelShareUIText.participantCountText(status.participantCount),
+                        TravelShareUIText.lastSyncText(status.lastSyncAt)]
+                .joined(separator: String(localized: "・"))   // en 是 " · "
+        }
+        return Button {
+            if needsIntro {
+                onPresentTravelShareIntro()
+            } else {
+                showTravelShareDetail = true
+            }
+        } label: {
+            DoodleSettingsRow(
+                icon: "person.2.fill",
+                iconFill: theme.blue.opacity(0.55),
+                title: String(localized: "共享狀態"),
+                subtitle: subtitle
+            ) {
+                HStack(spacing: 6) {
+                    if case .syncing = status.phase, featureOn {
+                        ProgressView().controlSize(.small).tint(theme.inkSoft)
+                            .accessibilityLabel(Text("同步中"))
+                    } else if case .error = status.phase, featureOn {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Color.appDanger)
+                            .accessibilityLabel(Text("同步發生問題"))
+                    } else if status.phase == .waitingForOwner, featureOn {
+                        Image(systemName: "hourglass")
+                            .parentInkSoft(0.7)
+                            .accessibilityLabel(Text("等待建立者"))
+                    }
+                    SettingsRowChevron()
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.paper)
+        .id("settingsTravelShare")
+    }
+}
+
+// MARK: Data Section
+
+private struct SettingsDataSection: View {
+    let importError: String?
+    let preActivationBackups: [PreActivationBackupEntry]
+    @Binding var showImporter: Bool
+    @Binding var showDiaryExport: Bool
+    @Binding var showArchivedItems: Bool
+    @Binding var showPreActivationBackups: Bool
+    let onExport: () -> Void
+    let onRestoreDefaults: () -> Void
+    @Environment(\.doodleTheme) private var theme
+
+    // 內容放在 `dataSection`：名稱與 1.17.0 (1) 相同（TwoWaySyncScreenWiringTests 釘這一段）。
+    var body: some View { dataSection }
+
+    private var dataSection: some View {
+        Section {
+            Button {
+                onExport()
+            } label: {
+                DoodleSettingsRow(
+                    icon: "square.and.arrow.up",
+                    iconFill: theme.green.opacity(0.6),
+                    title: String(localized: "匯出家庭資料")
+                ) {
+                    SettingsRowChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+            .id("settingsData")
+
+            Button {
+                showImporter = true
+            } label: {
+                DoodleSettingsRow(
+                    icon: "square.and.arrow.down",
+                    iconFill: theme.green.opacity(0.6),
+                    title: String(localized: "匯入家庭資料")
+                ) {
+                    SettingsRowChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+
+            if let importError {
+                Text(importError)
+                    .parentFont(.doodleBody(13))
+                    .parentInk()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .settingsCardRow(background: theme.red)
+            }
+
+            // 1.17 PR7 驗收必修 4（§6.2 第 1 步「設定頁可以分享這個檔案」）：§6 啟用前自動存的備份。
+            // 檔案只在成員這台真的啟用過雙向同步才存在——開關從沒開過的家庭一份都沒有，這一列不長。
+            if !preActivationBackups.isEmpty {
+                preActivationBackupsRow
+            }
+
+            // 1.11 匯出批：小孩日記備份（zip＝離線 HTML 相簿＋原聲＋照片）。
+            Button {
+                showDiaryExport = true
+            } label: {
+                DoodleSettingsRow(
+                    icon: "book.closed.fill",
+                    iconFill: theme.blue.opacity(0.6),
+                    title: String(localized: "日記備份")
+                ) {
+                    SettingsRowChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+
+            Button {
+                onRestoreDefaults()
+            } label: {
+                DoodleSettingsRow(
+                    icon: "arrow.counterclockwise.circle",
+                    iconFill: theme.orange.opacity(0.55),
+                    title: String(localized: "恢復預設任務範本與獎勵")
+                ) {
+                    SettingsRowChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+
+            // S2.2.3: retired (isActive == false) templates/rewards live on
+            // for history — this page lets parents un-archive them singly.
+            Button {
+                showArchivedItems = true
+            } label: {
+                DoodleSettingsRow(
+                    icon: "archivebox",
+                    iconFill: theme.orange.opacity(0.55),
+                    title: String(localized: "已封存的任務與獎勵")
+                ) {
+                    SettingsRowChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+        } header: {
+            DoodleSectionHeader(text: String(localized: "資料管理"))
+        } footer: {
+            DoodleSectionFooter(text: String(localized: "匯出：將完整家庭資料存為 JSON 檔，可透過 AirDrop 或訊息傳給另一位家長。\n匯入：將另一位家長的匯出檔與現有資料合併，較新的變更會被保留，不會整批覆蓋。\n恢復預設：把誤刪的內建任務範本與獎勵補回來，已有的項目不會重複。"))
+        }
+    }
+
+    /// §6 的「移除前會自動存一份備份檔，可以在『設定 → 資料管理 → 雙向同步前的備份』找到」
+    /// 指的就是這一列（`MemberActivationView.backupHint`；標題共用 `PreActivationBackupsView.title`）。
+    private var preActivationBackupsRow: some View {
+        Button {
+            showPreActivationBackups = true
+        } label: {
+            DoodleSettingsRow(
+                icon: "externaldrive.fill.badge.timemachine",
+                iconFill: theme.green.opacity(0.6),
+                title: PreActivationBackupsView.title,
+                subtitle: String(localized: "\(preActivationBackups.count) 份")
+            ) {
+                SettingsRowChevron()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .settingsCardRow(background: theme.paper)
+    }
+}
+
+// MARK: About / Legal Section
+
+private struct SettingsAboutSection: View {
+    let deletionOptions: FamilyDeletionOptions
+    let effectiveRole: EffectiveFamilyRole
+    let hasFamilyCodeForDeletion: Bool
+    let isDeletingAll: Bool
+    let isPreparingDeviceClear: Bool
+    @Binding var activeSheet: ActiveSheet?
+    @Binding var showSyncLabPIN: Bool
+    let onBeginDeletion: (FamilyDeletionAction) -> Void
+    // §7.3 隱藏選單（PR7 §4）：版本列連點計數。
+    @State private var syncLabTapCount = 0
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    private var syncService: CloudKitSyncService { .shared }
+
+    var body: some View {
+        Section {
+            Link(destination: SettingsView.privacyPolicyURL) {
+                DoodleSettingsRow(
+                    icon: "hand.raised.fill",
+                    iconFill: theme.purple.opacity(0.55),
+                    title: String(localized: "隱私權政策")
+                ) {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.caption.weight(.bold))
+                        .parentInkSoft(0.7)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+
+            Button {
+                activeSheet = .termsOfUse
+            } label: {
+                DoodleSettingsRow(
+                    icon: "doc.text.fill",
+                    iconFill: theme.purple.opacity(0.55),
+                    title: String(localized: "使用條款")
+                ) {
+                    SettingsRowChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+
+            Button {
+                activeSheet = .fontsLicense
+            } label: {
+                DoodleSettingsRow(
+                    icon: "textformat",
+                    iconFill: theme.purple.opacity(0.55),
+                    title: String(localized: "字型授權")
+                ) {
+                    SettingsRowChevron()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .settingsCardRow(background: theme.paper)
+
+            DoodleSettingsRow(
+                icon: "app.badge",
+                title: String(localized: "版本")
+            ) {
+                Text(appVersion)
+                    .parentFont(.doodleBody(14))
+                    .parentInkSoft()
+            }
+            .settingsCardRow(background: theme.paper)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                // §7.3 隱藏選單入口（SYNC_PR7_DESIGN.md §4）：版本列連點 7 次。
+                // 連點後才做環境＋允許名單檢查（絕不在同步路徑上）；不過就什麼都不
+                // 發生——App Store 使用者連點只是點了版本號。
+                syncLabTapCount += 1
+                guard syncLabTapCount >= 7 else { return }
+                syncLabTapCount = 0
+                Task {
+                    if await syncService.syncLabAvailable() {
+                        showSyncLabPIN = true
+                    }
+                }
+            }
+
+            // 1.16 家庭刪除修正（R2）：依角色顯示刪除入口，兩個動作分開、各自說明範圍。
+            familyDeletionRows
+        } header: {
+            DoodleSectionHeader(text: String(localized: "關於與隱私"))
+        } footer: {
+            DoodleSectionFooter(text: SettingsView.deletionFooter(for: effectiveRole, hasFamilyCode: hasFamilyCodeForDeletion))
+        }
+    }
+
+    // MARK: Family deletion rows（1.16 FAMILY_DELETE_1.16_SPEC R1／R2）
+
+    @ViewBuilder
+    private var familyDeletionRows: some View {
+        let options = deletionOptions
+        familyDeletionRow(options.primary, isPrimary: true)
+            .id(options.secondary == nil ? "settingsBottom" : "settingsDeletePrimary")
+        if let secondary = options.secondary {
+            familyDeletionRow(secondary, isPrimary: false)
+                .id("settingsBottom")
+        }
+    }
+
+    /// 文案函式仍在 `SettingsView`（測試呼叫 `SettingsView.deletionTitle`）；這裡只是轉呼叫，
+    /// 讓下面那一列的字面和 1.16 起的原始碼釘點（SyncSafetyReviewTests.testCopyFixes）一字不差。
+    private static func deletionTitle(for action: FamilyDeletionAction, role: EffectiveFamilyRole,
+                                      hasFamilyCode: Bool) -> String {
+        SettingsView.deletionTitle(for: action, role: role, hasFamilyCode: hasFamilyCode)
+    }
+
+    /// 主要動作維持 appDanger 紅卡（pastel red card, ink text）；次要動作是一般紙卡。
+    private func familyDeletionRow(_ action: FamilyDeletionAction, isPrimary: Bool) -> some View {
+        Button {
+            onBeginDeletion(action)
+        } label: {
+            DoodleSettingsRow(
+                icon: SettingsView.deletionIcon(for: action),
+                iconFill: isPrimary
+                    ? (parentStyle == .classic ? Color.appDangerFill.opacity(0.35) : .white.opacity(0.75))
+                    : theme.red.opacity(0.35),
+                title: Self.deletionTitle(for: action, role: effectiveRole, hasFamilyCode: hasFamilyCodeForDeletion),
+                subtitle: SettingsView.deletionSubtitle(for: action),
+                isDestructive: true
+            ) {
+                if isPreparingDeviceClear && action != .deleteWholeFamily {
+                    ProgressView().controlSize(.small).tint(theme.inkSoft)
+                } else {
+                    SettingsRowChevron()
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDeletingAll || isPreparingDeviceClear)
+        .settingsCardRow(background: isPrimary ? Color.appDangerFill : theme.paper)
+    }
+
+    private var appVersion: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+        return "\(version) (\(build))"
+    }
+}
+
+// MARK: Sheet content
+
+/// `SettingsView` 的 `.sheet(item:)` 內容（原本是 body 內的 switch）。
+private struct SettingsSheetContent: View {
+    let sheet: ActiveSheet
+    let family: Family?
+    let familyCode: String
+    let isVerifiedCreator: Bool
+    let twoWaySyncActive: Bool
+    @Binding var activeSheet: ActiveSheet?
+    let onSaved: () -> Void
+    let onContinueDeletion: (FamilyDeletionAction) -> Void
+    let onDeleteAllData: () -> Void
+    @AppStorage(TravelShareSettings.enabledKey) private var travelShareEnabled = true
+
+    var body: some View {
+        switch sheet {
+        case .changePIN:
+            if let family { ChangePINView(family: family) }
+        case .forcedSetPIN:
+            if let family {
+                ChangePINView(family: family, isForcedSetup: true) {
+                    // B5: PIN set — retire the persistent post-join flag
+                    // (same semantics as the onboarding join path).
+                    UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
+                }
+            }
+        // 1.13 (#6)：四條編輯路徑儲存成功後立即推送同步（onSaved）。
+        case .addChild:
+            if let family { AddChildView(family: family, onSaved: onSaved) }
+        case .editChild(let child):
+            EditChildView(child: child, onSaved: onSaved)
+        case .editParent(let parent):
+            EditParentView(parent: parent, onSaved: onSaved)
+        case .editLevel(let level):
+            EditLevelView(level: level, onSaved: onSaved)
+        case .termsOfUse:
+            TermsOfUseView()
+        case .fontsLicense:
+            FontsLicenseView()
+        case .verifyDeletePIN(let action):
+            if let family {
+                VerifyDeletePINView(family: family, prompt: SettingsView.pinPrompt(for: action)) {
+                    // Defer the next sheet/alert past the sheet dismissal
+                    // animation so SwiftUI doesn't swallow the presentation
+                    // change during the transition.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        onContinueDeletion(action)
+                    }
+                }
+            }
+        case .deleteWholeFamily:
+            DeleteWholeFamilySheet(
+                familyCode: familyCode,
+                isVerifiedCreator: isVerifiedCreator,
+                twoWaySyncActive: twoWaySyncActive
+            ) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    onDeleteAllData()
+                }
+            }
+        case .travelShareIntro(let photoCount, let megabytes):
+            // 1.16：開關第一次打開的一次性說明卡。「開始共享」保持開、觸發
+            // 引擎（setEnabled(true) 內部已跑一輪，不再多叫 syncNow）；「先不要」
+            // 把開關關回去。兩者都記錄已顯示。
+            TravelShareIntroSheet(photoCount: photoCount, megabytes: megabytes) {
+                TravelShareIntro.hasShown = true
+                activeSheet = nil
+                travelShareEnabled = true
+                Task { await TravelShareEngine.shared.setEnabled(true) }
+            } onLater: {
+                TravelShareIntro.hasShown = true
+                activeSheet = nil
+                travelShareEnabled = false
+            }
+        }
     }
 }
 

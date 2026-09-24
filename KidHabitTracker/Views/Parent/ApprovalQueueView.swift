@@ -5,9 +5,6 @@ import StoreKit
 struct ApprovalQueueView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.requestReview) private var requestReview
-    /// Subscribes this view to palette switches so the Color.app* snapshot
-    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
-    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \TaskInstance.submittedAt) private var allTaskInstances: [TaskInstance]
     @Query private var families: [Family]
@@ -45,13 +42,22 @@ struct ApprovalQueueView: View {
     @State private var rejectionReason = ""
     @State private var saveError: String?
 
+    /// 1.17.0 (1)：空狀態、列表（含兩個區塊）、退回表單與工具列都是獨立的 struct（見下方
+    /// 「分頁子 View」），這裡只留 NavigationStack 和掛在它上面的修飾子——真機主執行緒堆疊只有 1 MB。
     var body: some View {
         NavigationStack {
             Group {
                 if pendingTasks.isEmpty && weekReviewedTasks.isEmpty {
-                    emptyState
+                    ApprovalEmptyState()
                 } else {
-                    taskList
+                    ApprovalTaskList(
+                        pendingTasks: pendingTasks,
+                        weekReviewedTasks: weekReviewedTasks,
+                        onAction: { action, task in
+                            handleAction(action, for: task)
+                        },
+                        onApprove: { approveTask($0) }
+                    )
                 }
             }
             .background { DoodlePaperBackground() }
@@ -59,19 +65,23 @@ struct ApprovalQueueView: View {
             .navigationBarTitleDisplayMode(.inline)
             .parentToolbarBackground()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
-                        appState.selectedParentTab = 0
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    Text("審核任務")
-                        .parentFont(.doodleTitle(20))
-                        .parentInk()
-                }
+                ApprovalQueueToolbar(onHome: { appState.selectedParentTab = 0 })
             }
             .sheet(isPresented: $showRejectSheet) {
-                rejectSheet
+                ApprovalRejectSheet(
+                    rejectionReason: $rejectionReason,
+                    onCancel: {
+                        showRejectSheet = false
+                        rejectionReason = ""
+                    },
+                    onConfirm: {
+                        if let task = rejectingTask {
+                            rejectTask(task)
+                        }
+                        showRejectSheet = false
+                        rejectionReason = ""
+                    }
+                )
             }
             .alert("儲存失敗", isPresented: Binding(
                 get: { saveError != nil },
@@ -94,114 +104,6 @@ struct ApprovalQueueView: View {
                 Text("儲存資料時發生錯誤，請重試。")
             }
         }
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 44))
-                .foregroundStyle(theme.greenText)
-            Text("沒有待審核的任務")
-                .parentFont(.doodleHandwrite(18))
-                .parentInk()
-            Text("小朋友提交任務後會出現在這裡")
-                .parentFont(.doodleBody(14))
-                .parentInkSoft()
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
-        .padding(.horizontal, 16)
-        .doodleCardStyle(background: theme.cream)
-        .doodleShadowOffsetPadding()
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var taskList: some View {
-        List {
-            if !pendingTasks.isEmpty {
-                Section {
-                    ForEach(pendingTasks, id: \.id) { task in
-                        ApprovalRow(task: task) { action in
-                            handleAction(action, for: task)
-                        }
-                        .padding(14)
-                        .doodleCardStyle(background: theme.cream)
-                        .doodleListRow()
-                    }
-                } header: {
-                    DoodleSectionHeader(text: String(localized: "待審核"))
-                }
-            }
-
-            if !weekReviewedTasks.isEmpty {
-                Section {
-                    ForEach(Array(weekReviewedTasks.enumerated()), id: \.element.id) { index, task in
-                        ReviewedTaskRow(
-                            task: task,
-                            onApprove: task.status == .rejected ? { approveTask(task) } : nil
-                        )
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .doodleCardStyle(
-                                background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
-                                cornerRadius: 16
-                            )
-                            .doodleListRow(vertical: 3)
-                    }
-                } header: {
-                    DoodleSectionHeader(text: String(localized: "本週已審核"))
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-    }
-
-    private var rejectSheet: some View {
-        NavigationStack {
-            ZStack {
-                DoodlePaperBackground()
-                VStack(spacing: 16) {
-                    DoodleFormCard(title: String(localized: "退回原因")) {
-                        TextField("告訴小朋友哪裡需要改進...", text: $rejectionReason)
-                            .parentFont(.doodleHandwrite(16))
-                            .parentInk()
-                            .doodleFieldBox(fill: theme.paper)
-                        Text("例如：碗還沒擦乾喔")
-                            .parentFont(.doodleBody(13))
-                            .parentInkSoft()
-                    }
-                    Spacer()
-                }
-                .padding(20)
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .parentToolbarBackground()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: String(localized: "取消")) {
-                        showRejectSheet = false
-                        rejectionReason = ""
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    Text("退回任務")
-                        .parentFont(.doodleTitle(20))
-                        .parentInk()
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: String(localized: "確定退回"), fill: theme.red) {
-                        if let task = rejectingTask {
-                            rejectTask(task)
-                        }
-                        showRejectSheet = false
-                        rejectionReason = ""
-                    }
-                }
-            }
-        }
-        .presentationDetents([.medium])
     }
 
     private func handleAction(_ action: ApprovalAction, for task: TaskInstance) {
@@ -379,6 +281,187 @@ struct ApprovalQueueView: View {
             }
         }
         if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
+    }
+}
+
+// MARK: - 分頁子 View（1.17.0 (1) 真機主執行緒堆疊溢位）
+//
+// iOS 27 的 TabView 第一次畫家長頁就把每個分頁的 NavigationStack 一起建起來，各分頁的 root
+// body 都在同一條很深的渲染堆疊上求值（真機主執行緒 1 MB）。區塊寫成 `some View` 計算屬性時，
+// 外層 closure 要把整張列表連同每一層修飾子的中間值都攤在自己的 frame 上，型別名稱也深到
+// runtime 第一次實例化時 `decodeMangledType` 要遞迴幾十層。拆成具名 struct 後父層只存這幾個
+// 小 struct 的值，區塊內容等 SwiftUI 呼叫各自的 `body` 才在另一個 frame 產生。畫面、修飾子
+// 順序、動作都和拆之前相同；狀態與動作函式仍留在 `ApprovalQueueView`。
+
+/// 沒有待審核、本週也沒有審核紀錄時的卡片。
+private struct ApprovalEmptyState: View {
+    /// Subscribes this card to palette switches (fills / icon color below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(theme.greenText)
+            Text("沒有待審核的任務")
+                .parentFont(.doodleHandwrite(18))
+                .parentInk()
+            Text("小朋友提交任務後會出現在這裡")
+                .parentFont(.doodleBody(14))
+                .parentInkSoft()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .padding(.horizontal, 16)
+        .doodleCardStyle(background: theme.cream)
+        .doodleShadowOffsetPadding()
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// 待審核＋本週已審核兩個區塊的列表（含列表本身的外觀修飾子）。
+private struct ApprovalTaskList: View {
+    let pendingTasks: [TaskInstance]
+    let weekReviewedTasks: [TaskInstance]
+    let onAction: (ApprovalAction, TaskInstance) -> Void
+    /// 退回的任務改判通過（1.12.2）。
+    let onApprove: (TaskInstance) -> Void
+
+    var body: some View {
+        List {
+            if !pendingTasks.isEmpty {
+                PendingApprovalSection(pendingTasks: pendingTasks, onAction: onAction)
+            }
+
+            if !weekReviewedTasks.isEmpty {
+                WeekReviewedSection(weekReviewedTasks: weekReviewedTasks, onApprove: onApprove)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+    }
+}
+
+/// 待審核區塊。
+private struct PendingApprovalSection: View {
+    let pendingTasks: [TaskInstance]
+    let onAction: (ApprovalAction, TaskInstance) -> Void
+
+    /// Subscribes this section to palette switches (card fills below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            ForEach(pendingTasks, id: \.id) { task in
+                ApprovalRow(task: task) { action in
+                    onAction(action, task)
+                }
+                .padding(14)
+                .doodleCardStyle(background: theme.cream)
+                .doodleListRow()
+            }
+        } header: {
+            DoodleSectionHeader(text: String(localized: "待審核"))
+        }
+    }
+}
+
+/// 本週已審核區塊（退回的任務可改判通過）。
+private struct WeekReviewedSection: View {
+    let weekReviewedTasks: [TaskInstance]
+    let onApprove: (TaskInstance) -> Void
+
+    /// Subscribes this section to palette switches (card fills below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            ForEach(Array(weekReviewedTasks.enumerated()), id: \.element.id) { index, task in
+                ReviewedTaskRow(
+                    task: task,
+                    onApprove: task.status == .rejected ? { onApprove(task) } : nil
+                )
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .doodleCardStyle(
+                        background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
+                        cornerRadius: 16
+                    )
+                    .doodleListRow(vertical: 3)
+            }
+        } header: {
+            DoodleSectionHeader(text: String(localized: "本週已審核"))
+        }
+    }
+}
+
+/// 退回任務的原因表單（sheet 內容）。退回原因存在 `ApprovalQueueView` 的狀態裡。
+private struct ApprovalRejectSheet: View {
+    @Binding var rejectionReason: String
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    /// Subscribes this sheet to palette switches (field fill / button hue below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                DoodlePaperBackground()
+                VStack(spacing: 16) {
+                    DoodleFormCard(title: String(localized: "退回原因")) {
+                        TextField("告訴小朋友哪裡需要改進...", text: $rejectionReason)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                            .doodleFieldBox(fill: theme.paper)
+                        Text("例如：碗還沒擦乾喔")
+                            .parentFont(.doodleBody(13))
+                            .parentInkSoft()
+                    }
+                    Spacer()
+                }
+                .padding(20)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .parentToolbarBackground()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    DoodleToolbarTextButton(text: String(localized: "取消")) {
+                        onCancel()
+                    }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("退回任務")
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    DoodleToolbarTextButton(text: String(localized: "確定退回"), fill: theme.red) {
+                        onConfirm()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+/// 審核任務的工具列（回總覽、標題）。
+private struct ApprovalQueueToolbar: ToolbarContent {
+    let onHome: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
+                onHome()
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            Text("審核任務")
+                .parentFont(.doodleTitle(20))
+                .parentInk()
+        }
     }
 }
 

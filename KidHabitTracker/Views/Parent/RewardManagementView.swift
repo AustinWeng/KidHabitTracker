@@ -3,7 +3,6 @@ import SwiftData
 
 struct RewardManagementView: View {
     @Environment(AppState.self) private var appState
-    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Query(sort: [SortDescriptor(\Reward.sortOrder), SortDescriptor(\Reward.cost)])
     private var rewards: [Reward]
@@ -34,81 +33,29 @@ struct RewardManagementView: View {
     /// offsets — a background sync can reorder rows under the open dialog).
     @State private var pendingRewardDeletion: [UUID]?
 
+    /// 1.17.0 (1)：列表、兩個區塊與工具列都是獨立的 struct（見下方「分頁子 View」），
+    /// 這裡只留 NavigationStack 和掛在它上面的修飾子——真機主執行緒堆疊只有 1 MB。
     var body: some View {
         NavigationStack {
-            List {
-                // Pending redemption requests
-                if !pendingRedemptions.isEmpty {
-                    Section {
-                        ForEach(pendingRedemptions, id: \.id) { redemption in
-                            RedemptionRequestRow(redemption: redemption,
-                                                 denyBlocked: denyBlocked(redemption)) { approved in
-                                handleRedemption(redemption, approved: approved)
-                            }
-                            .padding(14)
-                            .doodleCardStyle(background: theme.cream)
-                            .doodleListRow()
-                        }
-                    } header: {
-                        DoodleSectionHeader(text: String(localized: "待處理兌換請求"))
-                    }
-                }
-
-                // Reward catalog
-                Section {
-                    ForEach(
-                        Array(activeRewards.enumerated()),
-                        id: \.element.id
-                    ) { index, reward in
-                        RewardCatalogRow(reward: reward) {
-                            editingReward = reward
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .doodleCardStyle(
-                            background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
-                            cornerRadius: 16
-                        )
-                        .doodleListRow(vertical: 3)
-                    }
-                    .onDelete { offsets in
-                        // Ask before removing from the catalog (B1).
-                        // Offsets are resolved to ids immediately (S2.2.9).
-                        let active = activeRewards
-                        pendingRewardDeletion = offsets.compactMap {
-                            active.indices.contains($0) ? active[$0].id : nil
-                        }
-                    }
-                    .onMove(perform: moveRewards)
-                } header: {
-                    DoodleSectionHeader(text: String(localized: "獎勵目錄"))
-                }
-            }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background { DoodlePaperBackground() }
+            RewardManagementList(
+                pendingRedemptions: pendingRedemptions,
+                activeRewards: activeRewards,
+                denyBlocked: { denyBlocked($0) },
+                onDecision: { redemption, approved in
+                    handleRedemption(redemption, approved: approved)
+                },
+                onEdit: { editingReward = $0 },
+                onDelete: { requestRewardDeletion(at: $0) },
+                onMove: { moveRewards(from: $0, to: $1) }
+            )
             .navigationTitle("獎勵管理")
             .navigationBarTitleDisplayMode(.inline)
             .parentToolbarBackground()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
-                        appState.selectedParentTab = 0
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    Text("獎勵管理")
-                        .parentFont(.doodleTitle(20))
-                        .parentInk()
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    EditButton()
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    DoodleNavCircleButton(systemName: "plus", accessibility: String(localized: "新增獎勵")) {
-                        showCreateSheet = true
-                    }
-                }
+                RewardManagementToolbar(
+                    onHome: { appState.selectedParentTab = 0 },
+                    onCreate: { showCreateSheet = true }
+                )
             }
             .parentTint()
             .sheet(isPresented: $showCreateSheet) {
@@ -222,6 +169,16 @@ struct RewardManagementView: View {
         }
     }
 
+    /// 獎勵目錄的滑動刪除：先問再移除。
+    private func requestRewardDeletion(at offsets: IndexSet) {
+        // Ask before removing from the catalog (B1).
+        // Offsets are resolved to ids immediately (S2.2.9).
+        let active = activeRewards
+        pendingRewardDeletion = offsets.compactMap {
+            active.indices.contains($0) ? active[$0].id : nil
+        }
+    }
+
     private var rewardDeletionMessage: String {
         guard let ids = pendingRewardDeletion else { return "" }
         let titles = rewards
@@ -262,6 +219,138 @@ struct RewardManagementView: View {
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
         if let fam = families.first {
             CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
+        }
+    }
+}
+
+// MARK: - 分頁子 View（1.17.0 (1) 真機主執行緒堆疊溢位）
+//
+// iOS 27 的 TabView 第一次畫家長頁就把每個分頁的 NavigationStack 一起建起來，各分頁的 root
+// body 都在同一條很深的渲染堆疊上求值（真機主執行緒 1 MB）。區塊寫在 body 裡時，外層 closure
+// 要把整張列表連同每一層修飾子的中間值都攤在自己的 frame 上，型別名稱也深到 runtime 第一次
+// 實例化時 `decodeMangledType` 要遞迴幾十層。拆成具名 struct 後父層只存這幾個小 struct 的值，
+// 區塊內容等 SwiftUI 呼叫各自的 `body` 才在另一個 frame 產生。畫面、修飾子順序、動作都和
+// 拆之前相同；狀態與動作函式仍留在 `RewardManagementView`。
+
+/// 兌換請求＋獎勵目錄兩個區塊的列表（含列表本身的外觀修飾子）。
+private struct RewardManagementList: View {
+    let pendingRedemptions: [RewardRedemption]
+    let activeRewards: [Reward]
+    let denyBlocked: (RewardRedemption) -> Bool
+    let onDecision: (RewardRedemption, Bool) -> Void
+    let onEdit: (Reward) -> Void
+    let onDelete: (IndexSet) -> Void
+    let onMove: (IndexSet, Int) -> Void
+
+    var body: some View {
+        List {
+            // Pending redemption requests
+            if !pendingRedemptions.isEmpty {
+                PendingRedemptionsSection(
+                    pendingRedemptions: pendingRedemptions,
+                    denyBlocked: denyBlocked,
+                    onDecision: onDecision
+                )
+            }
+
+            // Reward catalog
+            RewardCatalogSection(
+                activeRewards: activeRewards,
+                onEdit: onEdit,
+                onDelete: onDelete,
+                onMove: onMove
+            )
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background { DoodlePaperBackground() }
+    }
+}
+
+/// 待處理兌換請求區塊。
+private struct PendingRedemptionsSection: View {
+    let pendingRedemptions: [RewardRedemption]
+    let denyBlocked: (RewardRedemption) -> Bool
+    let onDecision: (RewardRedemption, Bool) -> Void
+
+    /// Subscribes this section to palette switches (card fills below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            ForEach(pendingRedemptions, id: \.id) { redemption in
+                RedemptionRequestRow(redemption: redemption,
+                                     denyBlocked: denyBlocked(redemption)) { approved in
+                    onDecision(redemption, approved)
+                }
+                .padding(14)
+                .doodleCardStyle(background: theme.cream)
+                .doodleListRow()
+            }
+        } header: {
+            DoodleSectionHeader(text: String(localized: "待處理兌換請求"))
+        }
+    }
+}
+
+/// 獎勵目錄區塊（點列編輯、滑動刪除、編輯模式拖曳排序）。
+private struct RewardCatalogSection: View {
+    let activeRewards: [Reward]
+    let onEdit: (Reward) -> Void
+    let onDelete: (IndexSet) -> Void
+    let onMove: (IndexSet, Int) -> Void
+
+    /// Subscribes this section to palette switches (card fills below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            ForEach(
+                Array(activeRewards.enumerated()),
+                id: \.element.id
+            ) { index, reward in
+                RewardCatalogRow(reward: reward) {
+                    onEdit(reward)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .doodleCardStyle(
+                    background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
+                    cornerRadius: 16
+                )
+                .doodleListRow(vertical: 3)
+            }
+            .onDelete(perform: onDelete)
+            .onMove(perform: onMove)
+        } header: {
+            DoodleSectionHeader(text: String(localized: "獎勵目錄"))
+        }
+    }
+}
+
+/// 獎勵管理的工具列（回總覽、標題、編輯、新增）。
+private struct RewardManagementToolbar: ToolbarContent {
+    let onHome: () -> Void
+    let onCreate: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
+                onHome()
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            Text("獎勵管理")
+                .parentFont(.doodleTitle(20))
+                .parentInk()
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            EditButton()
+        }
+        ToolbarItem(placement: .primaryAction) {
+            DoodleNavCircleButton(systemName: "plus", accessibility: String(localized: "新增獎勵")) {
+                onCreate()
+            }
         }
     }
 }
