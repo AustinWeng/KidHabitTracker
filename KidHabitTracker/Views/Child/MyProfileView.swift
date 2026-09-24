@@ -7,9 +7,11 @@ struct MyProfileView: View {
     /// Subscribes this view to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
-    /// 1.17 雙風格（DESIGN_1.17_STYLES.md §3.1「MyProfileView」）：整頁從系統白卡
-    /// 改成 B-me／C-me 的結構。小孩端只會是 candy／storybook
-    /// （`VisualStyle.clamped(for:)` 把 classic 夾回 candy），所以不保留 1.16 分支。
+    /// 1.17 雙風格（DESIGN_1.17_STYLES.md §3.1「MyProfileView」）：糖果貼紙／清爽繪本走
+    /// `styledBody`（B-me／C-me 的結構）；手繪塗鴉（所有人的預設）與經典簡約
+    /// （`isLegacyLook`）走 `legacyBody`＝1.16（970e021）原樣——系統大標、置中直排的
+    /// 個人區、五張系統白卡。兩條路只共用外殼（`ProfileChrome`：頭像／生日 sheet、
+    /// 回選人頁）與捲動容器（`profileScroll`），畫面各自獨立、互不影響。
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
     @Environment(\.modelContext) private var modelContext
@@ -27,134 +29,135 @@ struct MyProfileView: View {
     }
 
     var body: some View {
+        switch Self.bodyVariant(for: visualStyle) {
+        case .legacy:
+            legacyBody
+        case .styled:
+            styledBody
+        }
+    }
+
+    /// 哪一條 body：手繪塗鴉與經典簡約（`isLegacyLook`）走 1.16 原樣的 `legacyBody`，
+    /// 糖果貼紙／清爽繪本走 `styledBody`。抽成純函數讓測試鎖住這個對應
+    /// （MyProfileLegacyLookTests）。
+    enum BodyVariant: Equatable {
+        case legacy, styled
+    }
+
+    nonisolated static func bodyVariant(for style: VisualStyle) -> BodyVariant {
+        style.isLegacyLook ? .legacy : .styled
+    }
+
+    // MARK: - 兩條 body 共用
+
+    /// 捲動容器。今天頁的今日約定卡點擊 → 切到本 tab 並捲至約定記錄區：
+    /// token 在切 tab 前就設好，本頁已載入時走 onChange，首次載入／重新出現時走
+    /// onAppear，兩邊都消費同一 token。DEBUG 另掛截圖鉤子（simctl 不能捲）。
+    private func profileScroll<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let page = content().padding()
+        return ScrollViewReader { proxy in
+            ScrollView {
+                page
+            }
+            .onChange(of: appState.scrollToAgreementsToken) { _, token in
+                if token != nil { scrollToAgreements(proxy) }
+            }
+            .onAppear {
+                if appState.scrollToAgreementsToken != nil {
+                    scrollToAgreements(proxy)
+                }
+                #if DEBUG
+                // 截圖鉤子（同 DashboardView／SettingsView 家族）：
+                // -screenshotScroll=bottom 捲到「約定記錄」區，讓本週總覽、
+                // 等級、統計、約定、徽章這五個區塊入鏡（simctl 不能捲）。
+                let args = ProcessInfo.processInfo.arguments
+                if args.contains("-screenshotMode"),
+                   args.contains("-screenshotScroll=bottom") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        proxy.scrollTo(Self.agreementSectionAnchor, anchor: .center)
+                    }
+                }
+                // -screenshotScroll=middle 捲到「本週總覽」卡頂，
+                // 讓本週總覽與等級兩區同時入鏡（bottom 那張拍不到）。
+                if args.contains("-screenshotMode"),
+                   args.contains("-screenshotScroll=middle") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        proxy.scrollTo(Self.middleSectionAnchor, anchor: .top)
+                    }
+                }
+                #endif
+            }
+        }
+    }
+
+    /// 外殼（1.16 與 1.17 一樣）：左上回選人頁、頭像／生日閘門／生日三張 sheet、
+    /// 儲存失敗提示。
+    private var chrome: ProfileChrome {
+        ProfileChrome(
+            child: child,
+            showAvatarPicker: $showAvatarPicker,
+            showBirthDateGate: $showBirthDateGate,
+            showBirthDateEditor: $showBirthDateEditor,
+            saveError: $saveError
+        )
+    }
+
+    // MARK: - 1.17 糖果貼紙／清爽繪本（styledBody）
+
+    private var styledBody: some View {
         NavigationStack {
             ZStack {
                 DoodleAtmosphere()
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(spacing: 14) {
-                            // 頂列：大標＋星星數膠囊
-                            pageHeader
+                profileScroll {
+                    VStack(spacing: 14) {
+                        // 頂列：大標＋星星數膠囊
+                        pageHeader
 
-                            // 個人卡（頭像、名字、年齡與累積星星）
-                            profileHeader
+                        // 個人卡（頭像、名字、年齡與累積星星）
+                        profileHeader
 
-                            // 畫面風格（小孩兩張卡：糖果貼紙／清爽繪本）
-                            VisualStyleSwitcher()
+                        // 畫面風格（小孩三張卡：手繪塗鴉／糖果貼紙／清爽繪本）
+                        VisualStyleSwitcher()
 
-                            // 主題顏色（四個圓點）
-                            DoodlePaletteSwitcher()
+                        // 主題顏色（四個圓點）
+                        DoodlePaletteSwitcher()
 
-                            // 換頭像（相簿照片要家長 PIN）
-                            avatarRow
+                        // 換頭像（相簿照片要家長 PIN）
+                        avatarRow
 
-                            // Weekly summary link
-                            if let child {
-                                NavigationLink {
-                                    WeeklySummaryView(childFilter: child)
-                                } label: {
-                                    weeklySummaryCard
-                                }
-                                .buttonStyle(.plain)
-                                #if DEBUG
-                                // 1.17 截圖鉤子的中段錨點：-screenshotScroll=middle
-                                // 從這裡往下帶到「等級」區（simctl 不能捲）。
-                                .id(Self.middleSectionAnchor)
-                                #endif
+                        // Weekly summary link
+                        if let child {
+                            NavigationLink {
+                                WeeklySummaryView(childFilter: child)
+                            } label: {
+                                weeklySummaryCard
                             }
-
-                            // Level progress
-                            levelSection
-
-                            // Stats
-                            statsSection
-
-                            // Agreements (1.9 約定機制)
-                            agreementSection
-                                .id(Self.agreementSectionAnchor)
-
-                            // Badges
-                            badgesSection
+                            .buttonStyle(.plain)
+                            #if DEBUG
+                            // 1.17 截圖鉤子的中段錨點：-screenshotScroll=middle
+                            // 從這裡往下帶到「等級」區（simctl 不能捲）。
+                            .id(Self.middleSectionAnchor)
+                            #endif
                         }
-                        .padding()
-                    }
-                    // 今天頁的今日約定卡點擊 → 切到本 tab 並捲至約定記錄區。
-                    // token 在切 tab 前就設好：本頁已載入時走 onChange，
-                    // 首次載入／重新出現時走 onAppear，兩邊都消費同一 token。
-                    .onChange(of: appState.scrollToAgreementsToken) { _, token in
-                        if token != nil { scrollToAgreements(proxy) }
-                    }
-                    .onAppear {
-                        if appState.scrollToAgreementsToken != nil {
-                            scrollToAgreements(proxy)
-                        }
-                        #if DEBUG
-                        // 截圖鉤子（同 DashboardView／SettingsView 家族）：
-                        // -screenshotScroll=bottom 捲到「約定記錄」區，讓本週總覽、
-                        // 等級、統計、約定、徽章這五個區塊入鏡（simctl 不能捲）。
-                        let args = ProcessInfo.processInfo.arguments
-                        if args.contains("-screenshotMode"),
-                           args.contains("-screenshotScroll=bottom") {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                                proxy.scrollTo(Self.agreementSectionAnchor, anchor: .center)
-                            }
-                        }
-                        // -screenshotScroll=middle 捲到「本週總覽」卡頂，
-                        // 讓本週總覽與等級兩區同時入鏡（bottom 那張拍不到）。
-                        if args.contains("-screenshotMode"),
-                           args.contains("-screenshotScroll=middle") {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                                proxy.scrollTo(Self.middleSectionAnchor, anchor: .top)
-                            }
-                        }
-                        #endif
+
+                        // Level progress
+                        levelSection
+
+                        // Stats
+                        statsSection
+
+                        // Agreements (1.9 約定機制)
+                        agreementSection
+                            .id(Self.agreementSectionAnchor)
+
+                        // Badges
+                        badgesSection
                     }
                 }
             }
             // 1.17：大標改由內容的 pageHeader 承擔（設計稿頂列＝「我的」＋星星膠囊）。
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        appState.logout()
-                    } label: {
-                        Image(systemName: "house.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .sheet(isPresented: $showAvatarPicker) {
-                if let child {
-                    ChildAvatarPickerSheet(child: child)
-                }
-            }
-            .sheet(isPresented: $showBirthDateGate) {
-                if let family = child?.family {
-                    ParentPINGateSheet(
-                        family: family,
-                        subtitle: String(localized: "修改生日需要家長同意，請輸入家長 PIN。")
-                    ) {
-                        // Defer past the gate's dismissal animation so
-                        // SwiftUI doesn't swallow the follow-up sheet.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                            showBirthDateEditor = true
-                        }
-                    }
-                }
-            }
-            .sheet(isPresented: $showBirthDateEditor) {
-                if let child {
-                    ChildBirthDateSheet(child: child)
-                }
-            }
-            .alert("儲存失敗", isPresented: Binding(
-                get: { saveError != nil },
-                set: { if !$0 { saveError = nil } }
-            )) {
-                Button("確定", role: .cancel) { saveError = nil }
-            } message: {
-                Text("儲存資料時發生錯誤，請重試。")
-            }
+            .modifier(chrome)
         }
     }
 
@@ -538,6 +541,378 @@ struct MyProfileView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(cornerRadius: 24)
     }
+
+    // MARK: - 1.16 手繪塗鴉／經典簡約（legacyBody，照 970e021 原樣）
+
+    /// 1.16 的「我的」頁：系統大標「我的」、置中直排的個人區（80pt 頭像＋鉛筆徽章、
+    /// 等級名、系統白底生日膠囊）、本週總覽／等級／統計／約定／徽章五張
+    /// `Color(.systemBackground)` 白卡、外層間距 24。畫面一個像素都不動，只接 1.17 的
+    /// 行為修正：生日膠囊 44pt 命中區、等級圖示 `Image(storedSymbol:)`、等級列合併朗讀。
+    /// 1.17 的畫面風格卡放在 1.16 主題配色卡的位置（約定之後、徽章之前，第一屏看不到）。
+    private var legacyBody: some View {
+        NavigationStack {
+            ZStack {
+                DoodleAtmosphere()
+                profileScroll {
+                    VStack(spacing: 24) {
+                        // Avatar and level
+                        legacyProfileHeader
+
+                        // Weekly summary link
+                        if let child {
+                            NavigationLink {
+                                WeeklySummaryView(childFilter: child)
+                            } label: {
+                                legacyWeeklySummaryCard
+                            }
+                            .buttonStyle(.plain)
+                            #if DEBUG
+                            .id(Self.middleSectionAnchor)
+                            #endif
+                        }
+
+                        // Level progress
+                        legacyLevelSection
+
+                        // Stats
+                        legacyStatsSection
+
+                        // Agreements (1.9 約定機制)
+                        legacyAgreementSection
+                            .id(Self.agreementSectionAnchor)
+
+                        // Theme picker：1.16 只有主題配色卡（DoodlePaletteSwitcher），
+                        // 1.17 的畫面風格卡（小孩三張）放在它前面。
+                        VisualStyleSwitcher()
+                        DoodlePaletteSwitcher()
+
+                        // Badges
+                        legacyBadgesSection
+                    }
+                }
+            }
+            .navigationTitle("我的")
+            .modifier(chrome)
+        }
+    }
+
+    private var legacyProfileHeader: some View {
+        VStack(spacing: 12) {
+            Button {
+                showAvatarPicker = true
+            } label: {
+                ZStack(alignment: .bottomTrailing) {
+                    AvatarView(
+                        name: child?.name ?? "",
+                        iconName: child?.avatarName ?? "person.circle",
+                        size: 80,
+                        showLabel: false,
+                        imageData: child?.avatarImageData
+                    )
+                    Image(systemName: "pencil.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(Color.appPrimary, Color.white)
+                        .offset(x: 4, y: 4)
+                }
+            }
+            .buttonStyle(.plain)
+
+            Text(child?.name ?? "")
+                .font(.title3)
+                .fontWeight(.semibold)
+
+            Text(child?.levelName ?? "")
+                .font(.headline)
+                .foregroundStyle(Color.appPrimary)
+
+            // Birthdate / age row — parent-PIN gated on the child side
+            // (S2.1.4); falls through directly only if the family link is
+            // somehow broken (never expected in practice).
+            Button {
+                if child?.family != nil {
+                    showBirthDateGate = true
+                } else {
+                    showBirthDateEditor = true
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "gift.circle.fill")
+                        .foregroundStyle(Color.appSecondary)
+                    if let ageString = child?.ageYearsMonthsString {
+                        Text(ageString)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                    } else {
+                        Text("設定生日")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.appPrimary)
+                    }
+                    Image(systemName: "pencil")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule().fill(Color(.systemBackground))
+                )
+                .overlay(
+                    Capsule().stroke(Color.gray.opacity(0.2), lineWidth: 1)
+                )
+                // 1.17 行為修正（§5.2 可點元件 ≥ 44×44）：膠囊本體約 32pt，命中區往外撐
+                // 11pt；正負 padding 抵銷，版面盒與畫面和 1.16 一樣。
+                .styleHitArea(11)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("修改生日")
+        }
+    }
+
+    private var legacyWeeklySummaryCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "calendar")
+                .font(.title3)
+                .foregroundStyle(Color.appPrimary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("本週總覽")
+                    .font(.subheadline)
+                    .fontWeight(.medium)
+                    .foregroundStyle(.primary)
+                Text("看看本週的任務和獎勵")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.05), radius: 6, y: 3)
+        )
+    }
+
+    private var legacyLevelSection: some View {
+        VStack(spacing: 8) {
+            HStack {
+                // 1.17 行為修正：等級圖示走 storedSymbol（這台裝置沒有的符號畫備用圖示，不留白）。
+                Image(storedSymbol: child?.levelIcon ?? "leaf")
+                    .foregroundStyle(Color.appSuccess)
+                Text(child?.levelName ?? "")
+                    .font(.subheadline)
+                    .fontWeight(.medium)
+                Spacer()
+                Text("累計 \(child?.totalStarsEarned ?? 0) 星")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            // 1.17 行為修正：等級名與累計星星合併成一個 VoiceOver 元素
+            //（B／C 個人卡的星星膠囊是同一個修正；1.16 這一列就是塗鴉版的星星列）。
+            .accessibilityElement(children: .combine)
+
+            // Progress bar
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.appPrimary.opacity(0.2))
+                        .frame(height: 12)
+
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.appPrimary)
+                        .frame(width: geo.size.width * (child?.levelProgress ?? 0), height: 12)
+                        .animation(.easeInOut, value: child?.levelProgress)
+                }
+            }
+            .frame(height: 12)
+
+            // Next level info
+            if let child, let next = child.nextLevelTier {
+                let remaining = max(0, next.required - child.totalStarsEarned)
+                Text("還差 \(remaining) 星升級為「\(next.name)」")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
+        )
+    }
+
+    private var legacyStatsSection: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                LegacyStatCard(
+                    title: String(localized: "目前星星"),
+                    value: "\(child?.currentStars ?? 0)",
+                    icon: "star.fill",
+                    color: .starGold
+                )
+                LegacyStatCard(
+                    title: String(localized: "累積已獲得"),
+                    value: "\(child?.totalStarsEarned ?? 0)",
+                    icon: "star.circle.fill",
+                    color: .appSuccess
+                )
+                LegacyStatCard(
+                    title: String(localized: "累積已兌換"),
+                    value: "\(totalStarsSpent)",
+                    icon: "gift.fill",
+                    color: .appPrimary
+                )
+            }
+            HStack(spacing: 12) {
+                LegacyStatCard(
+                    title: String(localized: "連續天數"),
+                    value: "\(child?.streakRecord?.effectiveStreak ?? 0)",
+                    icon: "flame.fill",
+                    color: .appSecondary
+                )
+                LegacyStatCard(
+                    title: String(localized: "最長紀錄"),
+                    value: "\(child?.streakRecord?.longestStreak ?? 0)",
+                    icon: "trophy.fill",
+                    color: .appPrimary
+                )
+            }
+        }
+    }
+
+    private var legacyAgreementSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("和爸媽的約定")
+                    .font(.doodleTitle(19))
+                    .foregroundStyle(Color.doodleInk)
+                    .scribbleUnderline()
+                Text("🤝")
+                    .font(.system(size: 18))
+            }
+            Text("說好的事，做到就把星星賺回來！")
+                .font(.doodleBody(13))
+                .foregroundStyle(Color.doodleInkSoft)
+
+            if agreementRecords.isEmpty {
+                VStack(spacing: 6) {
+                    MascotView(mood: .happy, size: 56)
+                    Text("沒有新的約定，你好棒！")
+                        .font(.doodleHandwrite(15))
+                        .foregroundStyle(Color.doodleInkSoft)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+            } else {
+                VStack(spacing: 14) {
+                    ForEach(agreementRecords, id: \.id) { record in
+                        AgreementRecordCard(record: record, style: .child)
+                            .padding(.trailing, DoodleTokens.shadowOffset.width)
+                            .padding(.bottom, DoodleTokens.shadowOffset.height)
+                    }
+                }
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
+        )
+    }
+
+    private var legacyBadgesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("成就徽章")
+                .font(.headline)
+
+            let earnedIds = Set((child?.achievements ?? []).map { $0.badgeId })
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 16) {
+                ForEach(BadgeDefinition.all, id: \.id) { badge in
+                    let earned = earnedIds.contains(badge.id)
+                    VStack(spacing: 4) {
+                        Image(systemName: badge.iconName)
+                            .font(.title2)
+                            .foregroundStyle(earned ? Color.appPrimary : .gray.opacity(0.3))
+                        Text(badge.name)
+                            .font(.caption2)
+                            .foregroundStyle(earned ? .primary : .tertiary)
+                    }
+                }
+            }
+        }
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
+        )
+    }
+}
+
+// MARK: - 兩條 body 共用的外殼
+
+/// 左上回選人頁、頭像／生日閘門／生日三張 sheet、儲存失敗提示。1.16 與 1.17 一模一樣，
+/// 所以 `legacyBody` 與 `styledBody` 都掛同一個修飾器（sheet 本身也共用）。
+private struct ProfileChrome: ViewModifier {
+    let child: UserProfile?
+    @Binding var showAvatarPicker: Bool
+    @Binding var showBirthDateGate: Bool
+    @Binding var showBirthDateEditor: Bool
+    @Binding var saveError: String?
+
+    @Environment(AppState.self) private var appState
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        appState.logout()
+                    } label: {
+                        Image(systemName: "house.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .sheet(isPresented: $showAvatarPicker) {
+                if let child {
+                    ChildAvatarPickerSheet(child: child)
+                }
+            }
+            .sheet(isPresented: $showBirthDateGate) {
+                if let family = child?.family {
+                    ParentPINGateSheet(
+                        family: family,
+                        subtitle: String(localized: "修改生日需要家長同意，請輸入家長 PIN。")
+                    ) {
+                        // Defer past the gate's dismissal animation so
+                        // SwiftUI doesn't swallow the follow-up sheet.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            showBirthDateEditor = true
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showBirthDateEditor) {
+                if let child {
+                    ChildBirthDateSheet(child: child)
+                }
+            }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("確定", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
+            }
+    }
 }
 
 // MARK: - Avatar picker sheet (child-side)
@@ -832,5 +1207,35 @@ struct StatCard: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 14)
         .doodleCardStyle(cornerRadius: tokens.tileRadius)
+    }
+}
+
+/// 1.16（970e021）的統計格原樣：系統字型、系統白底圓角 12、淡影。只給 `legacyBody`；
+/// `StatCard` 是 1.17 B／C 的重寫版（token 字色＋ `doodleCardStyle`），兩者互不影響。
+struct LegacyStatCard: View {
+    let title: String
+    let value: String
+    let icon: String
+    let color: Color
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundStyle(color)
+            Text(value)
+                .font(.title2)
+                .fontWeight(.bold)
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.04), radius: 4, y: 2)
+        )
     }
 }
