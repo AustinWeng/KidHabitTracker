@@ -39,7 +39,7 @@ struct DoodlePaperBackground: View {
         if style == .classic {
             ParentClassicColors.background
                 .ignoresSafeArea()
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             StyleBackdrop(band: showsBand ? .parent : nil)
         } else {
             ZStack {
@@ -75,7 +75,7 @@ private struct DoodleListRowModifier: ViewModifier {
     func body(content: Content) -> some View {
         if style == .classic {
             content
-        } else if visualStyle == .classic {
+        } else if visualStyle.isLegacyLook {
             content
                 .padding(.trailing, DoodleTokens.shadowOffset.width)
                 .padding(.bottom, DoodleTokens.shadowOffset.height)
@@ -121,7 +121,7 @@ struct DoodleSectionHeader: View {
     var body: some View {
         if style == .classic {
             Text(text)
-        } else if visualStyle == .classic {
+        } else if visualStyle.isLegacyLook {
             Text(text)
                 .font(font?.doodleFont ?? .doodleHandwrite(17))
                 .foregroundStyle(theme.ink)
@@ -161,7 +161,7 @@ struct DoodleToolbarTextButton: View {
                     .fontWeight(fill == nil ? .regular : .semibold)
             }
             .tint(theme.primary)
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             styledButton
         } else {
             Button(action: action) {
@@ -284,7 +284,7 @@ struct DoodleActionLabel: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(fill)
                 )
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             styledBody
         } else {
             Text(text)
@@ -386,7 +386,7 @@ struct DoodleIconBadge: View {
                 .foregroundStyle(tint ?? theme.primary)
                 .frame(width: size, height: size)
                 .background(Circle().fill(fill ?? ParentClassicColors.fieldFill))
-        } else if visualStyle == .classic {
+        } else if visualStyle.isLegacyLook {
             // 1.16 手繪 A 原樣（2pt 墨框）。
             Image(systemName: resolvedName)
                 .font(.system(size: size * 0.42, weight: .bold))
@@ -430,7 +430,7 @@ struct DoodleDashedLine: View {
     var body: some View {
         if style == .classic {
             Divider()
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             // 1.17 §3「DoodleDashedLine」：1pt 實線（B #D6E6F5、C #ECE6DC）。
             Rectangle()
                 .fill(tokens.divider)
@@ -487,7 +487,7 @@ struct DoodleFormCard<Content: View>: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(ParentClassicColors.surface)
             )
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             // 1.17 §3「DoodleFormCard」：B 白卡＋4pt 白邊＋藍柔影、C 白卡＋1.5pt 邊
             // （卡片本身交給 doodleCardStyle 的 B／C 分支）；小標改 §2.5 次要說明字。
             VStack(alignment: .leading, spacing: 12) {
@@ -554,7 +554,7 @@ private struct DoodleFieldBoxModifier: ViewModifier {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(ParentClassicColors.fieldFill)
                 )
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             // §3「doodleFieldBox」：B＝天空藍 #EAF6FF 底、無框；
             // C＝暖灰 #F6F3EE 底＋1.5pt #ECE6DC。
             let candy = visualStyle == .candy
@@ -602,7 +602,7 @@ struct DoodleMenuPickerRow<PickerContent: View>: View {
         HStack {
             if style == .classic {
                 Text(label)
-            } else if visualStyle != .classic {
+            } else if !visualStyle.isLegacyLook {
                 // 1.17：§2.5 內文字（B 15、C 14／700），不再用 Gaegu。
                 Text(label)
                     .font(.styleBody(visualStyle == .candy ? 15 : 14))
@@ -637,7 +637,7 @@ struct DoodleSectionFooter: View {
     var body: some View {
         if style == .classic {
             Text(text)
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             // 1.17 §3「DoodleSectionFooter」：B 13／700、C 12.5／700，`inkSoft`。
             Text(text)
                 .font(.styleCaption(visualStyle == .candy ? 13 : 12.5))
@@ -683,7 +683,7 @@ struct DoodleSettingsRow<Trailing: View>: View {
 
     /// 只有 B／C 才畫停用樣式；經典簡約兩條路的參數逐值不變。
     private var styledDisabled: Bool {
-        !isEnabled && style != .classic && visualStyle != .classic
+        !isEnabled && style != .classic && !visualStyle.isLegacyLook
     }
 
     var body: some View {
@@ -706,7 +706,7 @@ struct DoodleSettingsRow<Trailing: View>: View {
                             .font(.footnote)
                             .foregroundStyle(Color.secondary)
                     }
-                } else if visualStyle != .classic {
+                } else if !visualStyle.isLegacyLook {
                     // 1.17 §3：B／C 列標題 SF Rounded heavy、副標次要說明字；
                     // 破壞性列的底色仍由呼叫端的卡片決定（和手繪 A 相同）。那張卡是
                     // `appDangerFill`（B #FFB3C7、C #FFC2CE），inkSoft 放上去只有
@@ -772,7 +772,7 @@ struct DoodleIconPickerCell: View {
                 .overlay(
                     Circle().stroke(theme.primary, lineWidth: isSelected ? 2 : 0)
                 )
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             styledBody
         } else {
             Image(storedSymbol: systemName)
@@ -831,7 +831,7 @@ struct DoodleIconPickerGrid: View {
     @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
-        let styled = style != .classic && visualStyle != .classic
+        let styled = style != .classic && !visualStyle.isLegacyLook
         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: styled ? 6 : 7), spacing: 12) {
             ForEach(icons, id: \.self) { icon in
                 Button {
@@ -879,7 +879,7 @@ struct DoodlePINPadKey: View {
                     )
             }
             .buttonStyle(.plain)
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             styledButton
         } else {
             Button(action: action) {

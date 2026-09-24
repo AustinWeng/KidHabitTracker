@@ -401,7 +401,7 @@ struct PendingStarsFloatLabel: View {
 
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
 
-    private var isStyled: Bool { visualStyle != .classic }
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
 
     var body: some View {
         label

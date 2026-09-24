@@ -29,7 +29,7 @@ struct TravelPhotoPin: View {
 
     var body: some View {
         Group {
-            if visualStyle == .classic {
+            if visualStyle.isLegacyLook {
                 VStack(spacing: -1) {
                     face
                         .frame(width: Self.faceSide, height: Self.faceSide)

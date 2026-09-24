@@ -23,7 +23,7 @@ struct DiaryComposeView: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     /// 1.17 第 5 批：B／C 拿掉格線紙、墨框、旋轉與半透明（§3、§5.2）；
-    /// `.classic` 是 1.16 手繪 A 原樣（小孩實際上只會是 B／C）。
+    /// 手繪塗鴉與 `.classic` 是 1.16 手繪 A 原樣。
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
@@ -118,7 +118,7 @@ struct DiaryComposeView: View {
         }
     }
 
-    private var isStyled: Bool { visualStyle != .classic }
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
 
     /// 小節標題：B 17／900、C 16／900 墨色（同 DoodleSectionHeader）；1.16 手寫 17。
     private func sectionLabel(_ key: LocalizedStringKey) -> some View {
@@ -502,7 +502,7 @@ struct DiaryPlaybackPill: View {
     /// 1.16 手繪 A 照舊 `.plain`。
     @ViewBuilder
     private var playButton: some View {
-        if visualStyle != .classic {
+        if !visualStyle.isLegacyLook {
             Button(action: togglePlay) {
                 DiaryPlayPillFace(isPlaying: player.isPlaying, duration: duration.diaryClockString, label: label)
             }
@@ -601,7 +601,7 @@ struct DiarySaveBurst: View {
             ForEach(0..<Self.directions.count, id: \.self) { i in
                 let d = Self.directions[i]
                 Group {
-                    if visualStyle == .classic {
+                    if visualStyle.isLegacyLook {
                         StarShape(points: 5, innerRatio: 0.45)
                             .fill(theme.starIcon)
                             .overlay(

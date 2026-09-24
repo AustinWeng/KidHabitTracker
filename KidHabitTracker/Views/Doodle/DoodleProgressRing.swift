@@ -21,14 +21,14 @@ struct DoodleProgressRing: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
-    private var isStyled: Bool { visualStyle != .classic }
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
 
     private var lineWidthValue: CGFloat {
         if let lineWidth { return lineWidth }
         switch visualStyle {
         case .candy:     return size * 0.107
         case .storybook: return size * 0.1375
-        case .classic:   return 14
+        case .classic, .doodle: return 14
         }
     }
 

@@ -181,7 +181,7 @@ struct DiaryRecordView: View {
     @State private var pulse = false
 
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
-    private var isStyled: Bool { visualStyle != .classic }
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
     private var candy: Bool { visualStyle == .candy }
 
     private var elapsedText: String {
@@ -504,9 +504,9 @@ struct DiaryWaveformView: View {
                 let energy = 0.25 + 0.75 * CGFloat(level)
                 let wobble = time == 0 ? 1.0 : 0.82 + 0.18 * sin(time * 5.2 + Double(i) * 1.1)
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(visualStyle == .classic ? theme.gold : tokens.inkButtonIcon)
+                    .fill(visualStyle.isLegacyLook ? theme.gold : tokens.inkButtonIcon)
                     .frame(width: 6, height: max(6, 34 * entry.base * energy * wobble))
-                    .rotationEffect(.degrees(visualStyle == .classic ? entry.tilt : 0))
+                    .rotationEffect(.degrees(visualStyle.isLegacyLook ? entry.tilt : 0))
             }
         }
         .frame(height: 36, alignment: .center)
@@ -591,7 +591,7 @@ private struct DiaryNoticeBackdrop: View {
     @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
-        if visualStyle == .classic {
+        if visualStyle.isLegacyLook {
             theme.bgBase.ignoresSafeArea()
         } else {
             StyleBackdrop(band: .hero)
@@ -622,7 +622,7 @@ private struct DiaryNoticeSecondaryButton: View {
     @Environment(\.styleTokens) private var tokens
 
     var body: some View {
-        if visualStyle == .classic {
+        if visualStyle.isLegacyLook {
             Button(title, action: action)
                 .font(.doodleHandwrite(15))
                 .foregroundStyle(theme.inkSoft)
@@ -649,7 +649,7 @@ private struct DiaryNoticeTextModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let candy = visualStyle == .candy
-        switch (role, visualStyle == .classic) {
+        switch (role, visualStyle.isLegacyLook) {
         case (.title, true):
             content.font(.doodleDisplay(21)).foregroundStyle(theme.ink)
         case (.title, false):

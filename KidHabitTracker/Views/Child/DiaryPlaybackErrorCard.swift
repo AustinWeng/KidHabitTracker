@@ -13,7 +13,7 @@ struct DiaryPlaybackErrorCard: View {
     @Environment(\.styleTokens) private var tokens
 
     var body: some View {
-        let styled = visualStyle != .classic
+        let styled = !visualStyle.isLegacyLook
         let candy = visualStyle == .candy
         DoodleCard(tilt: -1.2) {
             VStack(spacing: 14) {

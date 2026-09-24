@@ -422,7 +422,7 @@ struct DiaryExportActionButton: View {
     @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
-        if parentStyle != .classic && visualStyle != .classic {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
             Button(action: action) {
                 DoodleActionLabel(text: title, fill: theme.gold)
             }

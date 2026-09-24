@@ -260,9 +260,10 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
         XCTAssertFalse(page.contains(".font(.title2.bold())"))
         XCTAssertFalse(page.contains(".font(.body)"))
         XCTAssertFalse(page.contains(".font(.footnote)"))
-        // 經典簡約注入的就是原生分支。
+        // 經典簡約注入的就是原生分支；手繪塗鴉和 B／C 一樣注入 `.doodle`，走 1.16 手繪路。
         XCTAssertEqual(VisualStyle.classic.parentUIStyle, .classic)
         XCTAssertEqual(VisualStyle.candy.parentUIStyle, .doodle)
+        XCTAssertEqual(VisualStyle.doodle.parentUIStyle, .doodle)
 
         let review = try source("KidHabitTracker/Views/Parent/MemberActivationView.swift")
         XCTAssertTrue(review.contains(".environment(\\.parentUIStyle, visualStyle.parentUIStyle)"), "建議 3：§6 畫面同款")

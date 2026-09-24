@@ -22,7 +22,7 @@ struct WeekdayPickerView: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     /// Locale-aware chip faces (was a hardcoded zh array). Index 0 = Sunday,
     /// matching the RecurrenceRule 1=Sun…7=Sat convention — callers index

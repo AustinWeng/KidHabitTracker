@@ -355,7 +355,7 @@ private struct TravelStoreUnavailableBanner: View {
     @Environment(\.styleTokens) private var tokens
 
     var body: some View {
-        if parentStyle != .classic && visualStyle != .classic {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
             // 1.17 B／C：§1 危險色組的橫幅（B 淡粉＋白邊、C 淡粉＋淡粉邊），墨色字。
             Label {
                 Text("旅行資料暫時無法開啟，這次新增的內容不會保存，請重新開啟 App。")

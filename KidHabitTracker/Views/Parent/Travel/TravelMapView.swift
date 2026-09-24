@@ -379,7 +379,7 @@ struct TravelFlagRow: View {
         HStack(spacing: 8) {
             ForEach(countryCodes, id: \.self) { code in
                 if let flag = TravelFlag.emoji(countryCode: code),
-                   parentStyle != .classic && visualStyle != .classic {
+                   parentStyle != .classic && !visualStyle.isLegacyLook {
                     StyleCircleFace(diameter: size) {
                         Text(flag)
                             .font(.system(size: size * 0.53))

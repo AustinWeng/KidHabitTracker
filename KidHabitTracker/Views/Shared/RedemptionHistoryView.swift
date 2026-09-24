@@ -20,7 +20,7 @@ struct RedemptionHistoryView: View {
     @Environment(\.styleTokens) private var tokens
 
     var body: some View {
-        if parentStyle != .classic && visualStyle != .classic {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
             styledBody
         } else {
             legacyBody
@@ -112,7 +112,7 @@ struct RedemptionHistoryRow: View {
     @Environment(\.styleTokens) private var tokens
 
     var body: some View {
-        if parentStyle != .classic && visualStyle != .classic {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
             styledBody
         } else {
             legacyBody

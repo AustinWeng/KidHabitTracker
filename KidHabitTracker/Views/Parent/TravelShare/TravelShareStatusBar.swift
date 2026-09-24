@@ -81,7 +81,7 @@ struct TravelShareStatusBar: View {
                     .accessibilityElement(children: .combine)
                     Spacer(minLength: 0)
                     Button(action: onOpenSettings) {
-                        if parentStyle != .classic && visualStyle != .classic {
+                        if parentStyle != .classic && !visualStyle.isLegacyLook {
                             StyleChipFace("打開設定")
                                 // 視覺膠囊不變；命中區撐到 HIG 44pt。
                                 .frame(minWidth: 44, minHeight: 44)

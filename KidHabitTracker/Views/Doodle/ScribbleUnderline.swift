@@ -24,7 +24,7 @@ struct ScribbleUnderline: ViewModifier {
             switch visualStyle {
             case .candy:     candy(content)
             case .storybook: storybook(content)
-            case .classic:   legacy(content)
+            case .classic, .doodle: legacy(content)
             }
         }
     }
@@ -204,7 +204,7 @@ struct StyleSectionHeader: View {
         switch visualStyle {
         case .candy:     return .styleHeadline(21)
         case .storybook: return .styleHeadline(20)
-        case .classic:   return .doodleDisplay(22)
+        case .classic, .doodle: return .doodleDisplay(22)
         }
     }
 }

@@ -329,8 +329,8 @@ struct TravelPlaceCardView: View {
                     Capsule().stroke(
                         parentStyle == .classic
                             ? Color.secondary.opacity(0.5)
-                            : (visualStyle == .classic ? theme.ink : tokens.inkSoft),
-                        style: StrokeStyle(lineWidth: visualStyle == .classic || parentStyle == .classic ? 2 : 1.5, dash: [5, 4])
+                            : (visualStyle.isLegacyLook ? theme.ink : tokens.inkSoft),
+                        style: StrokeStyle(lineWidth: visualStyle.isLegacyLook || parentStyle == .classic ? 2 : 1.5, dash: [5, 4])
                     )
                 )
                 // 視覺維持 34pt 與旁邊的 pill 對齊，命中區擴到 44pt（設計稿 .pill--dashed min-height:44）。
@@ -447,7 +447,7 @@ struct TravelPlaceCardView: View {
         }
     }
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     private func legacyRemovePhotoBadge(_ photo: TravelPhoto) -> some View {
         let isClassic = parentStyle == .classic

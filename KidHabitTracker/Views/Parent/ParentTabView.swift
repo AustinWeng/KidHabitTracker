@@ -32,10 +32,10 @@ struct ParentTabView: View {
         visualStyle.parentUIStyle
     }
 
-    /// 徽章數字。經典簡約回 0（`.badge(0)` 不畫徽章）——那條路要和 1.16
+    /// 徽章數字。手繪塗鴉與經典簡約回 0（`.badge(0)` 不畫徽章）——這兩條路要和 1.16
     /// 逐像素一致（§5.2），1.16 的分頁列沒有徽章。
     private var pendingApprovalBadge: Int {
-        guard parentUIStyle != .classic else { return 0 }
+        guard !visualStyle.isLegacyLook else { return 0 }
         let hidden = PendingChildDeletions.parse(pendingChildDeletionsRaw)
         return allTaskInstances.filter { instance in
             instance.status == .submitted

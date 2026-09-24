@@ -12,8 +12,8 @@ struct ProfilePickerView: View {
     @Environment(\.doodleTheme) private var theme
     /// 1.17 雙風格（DESIGN_1.17_STYLES.md §3.1「ProfilePickerView」）。選人畫面走
     /// `"default"` 這個 ownerID，角色是 nil，所以 `VisualStyle.clamped(for:)` 會把
-    /// 經典簡約夾回糖果貼紙——`.classic` 分支只是防呆（資料壞掉／預覽），內容和
-    /// 1.16 一模一樣。
+    /// 經典簡約夾回手繪塗鴉——`.classic` 分支只是防呆（資料壞掉／預覽），內容和
+    /// 手繪塗鴉一樣都是 1.16 原樣。
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
     /// Set when the parent button is tapped; drives the PIN sheet presentation
@@ -55,7 +55,7 @@ struct ProfilePickerView: View {
         let kids = children
         let layout = ChildCardGridLayout(count: kids.count, availableWidth: cardAreaWidth)
         // 1.17：B／C 不旋轉卡片（§2.3），排間距跟著設計稿的格狀間距（14）縮。
-        let styled = visualStyle != .classic
+        let styled = !visualStyle.isLegacyLook
         return VStack(spacing: styled ? 14 : 20) {
             ForEach(layout.rows, id: \.self) { row in
                 HStack(spacing: ChildCardGridLayout.spacing) {
@@ -83,7 +83,7 @@ struct ProfilePickerView: View {
 
     var body: some View {
         ZStack {
-            if visualStyle == .classic {
+            if visualStyle.isLegacyLook {
                 legacyBackdrop
             } else {
                 // B＝#EAF6FF＋星點；C＝白底＋暖灰色帶（高 250、下緣圓角 36）＋四個小點
@@ -93,7 +93,7 @@ struct ProfilePickerView: View {
             // Main content
             ScrollViewReader { scrollProxy in
                 ScrollView(showsIndicators: false) {
-                    if visualStyle == .classic {
+                    if visualStyle.isLegacyLook {
                         legacyContent
                     } else {
                         styledContent
@@ -430,7 +430,7 @@ private struct ChildPickerCard: View {
     }
 
     var body: some View {
-        if visualStyle == .classic {
+        if visualStyle.isLegacyLook {
             legacyBody
         } else {
             styledBody

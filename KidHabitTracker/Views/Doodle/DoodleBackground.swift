@@ -16,7 +16,7 @@ struct DoodleBackground: View {
         switch visualStyle {
         case .candy, .storybook:
             StyleBackdrop(band: band)
-        case .classic:
+        case .classic, .doodle:
             legacyBody
         }
     }
@@ -73,7 +73,7 @@ struct DoodleAtmosphere: View {
         switch visualStyle {
         case .candy, .storybook:
             StyleBackdrop(band: .hero)
-        case .classic:
+        case .classic, .doodle:
             ZStack {
                 DoodleBackground()
                 FloatingDoodles()

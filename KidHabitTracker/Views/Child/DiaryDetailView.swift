@@ -12,7 +12,7 @@ struct DiaryDetailView: View {
 
     @Environment(\.doodleTheme) private var theme
     /// 1.17 第 5 批：B／C 拿掉墨框、墨色硬陰影、旋轉與格線紙（§3、§5.2）；
-    /// `.classic` 是 1.16 手繪 A 原樣（小孩實際上只會是 B／C）。
+    /// 手繪塗鴉與 `.classic` 是 1.16 手繪 A 原樣。
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
     @Environment(\.modelContext) private var modelContext
@@ -103,7 +103,7 @@ struct DiaryDetailView: View {
         .diaryPlaybackErrorPresenter(player)
     }
 
-    private var isStyled: Bool { visualStyle != .classic }
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
 
     // MARK: 播放列
 
@@ -335,7 +335,7 @@ struct DiaryPhotoZoomView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { onClose() }
 
-            if visualStyle == .classic {
+            if visualStyle.isLegacyLook {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 15, weight: .heavy))

@@ -86,7 +86,7 @@ struct WeeklySummaryView: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     private var weekStart: Date {
         ActivitySummary.weekStart()
@@ -265,7 +265,7 @@ struct CompletedTaskRow: View {
     @Environment(\.styleTokens) private var tokens
 
     var body: some View {
-        if parentStyle != .classic && visualStyle != .classic {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
             styledBody
         } else {
             legacyBody

@@ -167,7 +167,7 @@ struct TodayView: View {
                         appState.selectedChildTab = 1
                     } label: {
                         // 1.17：頂列星星數改成設計稿的膠囊（B 黃底白邊／C 白底暖黃邊）。
-                        if visualStyle == .classic {
+                        if visualStyle.isLegacyLook {
                             StarCountView(count: child?.currentStars ?? 0, fontSize: .body)
                         } else {
                             StarBadge(count: child?.currentStars ?? 0)
@@ -358,22 +358,22 @@ struct TodayView: View {
     /// 招呼列（§3.1 TodayView:330-346）：B 星寶 52pt 傾 −8°、標題 24/900；
     /// C 星寶 52pt 不轉、標題 26/900。classic 維持 1.16 的 56pt −3°／26 顯示字。
     private var headerSection: some View {
-        HStack(alignment: .center, spacing: visualStyle == .classic ? 12 : 10) {
+        HStack(alignment: .center, spacing: visualStyle.isLegacyLook ? 12 : 10) {
             MascotView(
                 mood: completedCount == totalCount && totalCount > 0 ? .cheer : .happy,
-                size: visualStyle == .classic ? 56 : 52
+                size: visualStyle.isLegacyLook ? 56 : 52
             )
             .rotationEffect(.degrees(mascotTilt))
 
-            VStack(alignment: .leading, spacing: visualStyle == .classic ? 4 : 2) {
+            VStack(alignment: .leading, spacing: visualStyle.isLegacyLook ? 4 : 2) {
                 Text("哈囉，\(child?.name ?? "")！")
                     .font(headerTitleFont)
-                    .foregroundStyle(visualStyle == .classic ? Color.doodleInk : tokens.ink)
+                    .foregroundStyle(visualStyle.isLegacyLook ? Color.doodleInk : tokens.ink)
                 Text("今天有 \(totalCount) 個任務")
-                    .font(visualStyle == .classic
+                    .font(visualStyle.isLegacyLook
                           ? .doodleBody(15)
                           : .styleBody(visualStyle == .candy ? 15 : 14))
-                    .foregroundStyle(visualStyle == .classic ? Color.doodleInkSoft : tokens.inkSoft)
+                    .foregroundStyle(visualStyle.isLegacyLook ? Color.doodleInkSoft : tokens.inkSoft)
             }
             Spacer(minLength: 8)
             if let streak = child?.streakRecord {
@@ -387,7 +387,7 @@ struct TodayView: View {
         switch visualStyle {
         case .candy:     return -8
         case .storybook: return 0
-        case .classic:   return -3
+        case .classic, .doodle: return -3
         }
     }
 
@@ -395,7 +395,7 @@ struct TodayView: View {
         switch visualStyle {
         case .candy:     return .styleDisplay(24)
         case .storybook: return .styleDisplay(26)
-        case .classic:   return .doodleDisplay(26)
+        case .classic, .doodle: return .doodleDisplay(26)
         }
     }
 
@@ -429,7 +429,7 @@ struct TodayView: View {
         switch visualStyle {
         case .candy:     candyProgressCard
         case .storybook: storybookProgressCard
-        case .classic:   legacyProgressCard
+        case .classic, .doodle: legacyProgressCard
         }
     }
 
@@ -602,7 +602,7 @@ struct TodayView: View {
         VStack(alignment: .leading, spacing: 14) {
             StyleSectionHeader(title: "今天的任務", trailing: "完成就有星星")
 
-            VStack(spacing: visualStyle == .classic ? 12 : 10) {
+            VStack(spacing: visualStyle.isLegacyLook ? 12 : 10) {
                 ForEach(todaysTasks, id: \.id) { task in
                     TaskCardView(task: task) {
                         submitTask(task)
@@ -764,8 +764,8 @@ struct TaskCardView: View {
     @Environment(\.styleTokens) private var tokens
 
     private var isApproved: Bool { task.status == .approved }
-    /// 糖果貼紙／清爽繪本（小孩端只會是這兩種；`.classic` 維持 1.16 畫法）。
-    private var isStyled: Bool { visualStyle != .classic }
+    /// 糖果貼紙／清爽繪本走新畫法；手繪塗鴉與 `.classic` 維持 1.16 畫法。
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
     private var isSubmitted: Bool { task.status == .submitted }
 
     /// 六種狀態的卡片填色（§3.1 TodayView:602／690-752）。
@@ -908,7 +908,7 @@ struct TaskCardView: View {
         switch visualStyle {
         case .candy:     return .styleTitle(18)
         case .storybook: return .styleTitle(17)
-        case .classic:   return .doodleDisplay(19)
+        case .classic, .doodle: return .doodleDisplay(19)
         }
     }
 
@@ -1028,7 +1028,7 @@ struct TaskCardView: View {
                                 .shadow(color: tokens.shadowTint.opacity(0.18), radius: 5, x: 0, y: 4)
                         )
                         .overlay(Circle().strokeBorder(tokens.button, lineWidth: 2.5))
-                case .classic:
+                case .classic, .doodle:
                     Image(systemName: "checkmark")
                         .font(.system(size: 22, weight: .heavy))
                         .foregroundStyle(theme.ink)
@@ -1095,7 +1095,7 @@ struct TaskCardView: View {
                     }
                     .accessibilityElement()
                     .accessibilityLabel(Text("已完成"))
-            case .classic:
+            case .classic, .doodle:
                 Image(systemName: "checkmark")
                     .font(.system(size: 22, weight: .heavy))
                     .foregroundStyle(theme.ink)
@@ -1199,7 +1199,7 @@ struct CelebrationView: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
-    private var isStyled: Bool { visualStyle != .classic }
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
 
     /// Reduce Motion：煙火退化為靜態 ScatteredStars＋卡片
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }

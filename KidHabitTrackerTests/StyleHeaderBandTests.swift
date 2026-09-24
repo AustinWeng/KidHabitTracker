@@ -119,13 +119,18 @@ final class StyleHeaderBandTests: XCTestCase {
         XCTAssertEqual(bandBottom(taller), Int(StyleBackdrop.Band.parent.height))
     }
 
-    /// 只有清爽繪本（家長端非經典簡約）才由內容畫色帶；糖果貼紙沒有色帶，經典簡約兩條路不變。
+    /// 只有清爽繪本（家長端非經典簡約）才由內容畫色帶；糖果貼紙沒有色帶，手繪塗鴉與經典簡約
+    /// 兩條路不變。
     func testOnlyStorybookDrawsTheContentBand() throws {
         XCTAssertTrue(StyleHeaderBand.isActive(parentStyle: .doodle, visualStyle: .storybook))
         XCTAssertFalse(StyleHeaderBand.isActive(parentStyle: .doodle, visualStyle: .candy))
         XCTAssertFalse(StyleHeaderBand.isActive(parentStyle: .doodle, visualStyle: .classic))
+        XCTAssertFalse(StyleHeaderBand.isActive(parentStyle: .doodle, visualStyle: .doodle), "手繪塗鴉沒有色帶")
         XCTAssertFalse(StyleHeaderBand.isActive(parentStyle: .classic, visualStyle: .storybook))
         XCTAssertFalse(StyleHeaderBand.isActive(parentStyle: .classic, visualStyle: .classic))
+        XCTAssertFalse(StyleHeaderBand.isActive(parentStyle: .classic, visualStyle: .doodle))
+        XCTAssertEqual(VisualStyle.allCases.filter { StyleHeaderBand.isActive(parentStyle: .doodle, visualStyle: $0) },
+                       [.storybook])
 
         let candy = try render(sheet(headerHeight: 92, contentBand: true, style: .candy))
         XCTAssertNil(bandBottom(candy), "糖果貼紙不畫暖灰色帶")

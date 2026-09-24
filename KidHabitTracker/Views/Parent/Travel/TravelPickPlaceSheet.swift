@@ -382,7 +382,7 @@ struct TravelPickPlaceSheet: View {
         let pin = pinCoordinate
         let classic = parentStyle == .classic
         // 1.17 第 5 批：B／C 的圖釘（白貼紙邊＋柔影、不旋轉）；nil＝1.16 手繪 A。
-        let styledPin: TravelPickPinView.Styled? = (classic || visualStyle == .classic)
+        let styledPin: TravelPickPinView.Styled? = (classic || visualStyle.isLegacyLook)
             ? nil
             : TravelPickPinView.Styled(
                 face: visualStyle == .candy ? tokens.yellow : tokens.tint,

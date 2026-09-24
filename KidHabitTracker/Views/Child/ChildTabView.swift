@@ -76,7 +76,7 @@ enum DoodleTabBarStyler {
     @MainActor
     static func apply(area: Area = .child) {
         let appearance: UITabBarAppearance
-        if ActiveDoodleTheme.style == .classic {
+        if ActiveDoodleTheme.style.isLegacyLook {
             appearance = legacyAppearance()
         } else {
             appearance = styledAppearance(tokens: ActiveDoodleTheme.tokens, area: area)
@@ -109,7 +109,7 @@ enum DoodleTabBarStyler {
         }
     }
 
-    /// 1.16 手繪 A（經典簡約的色票），逐值不變。
+    /// 1.16 手繪 A（手繪塗鴉與經典簡約的色票），逐值不變。
     @MainActor
     private static func legacyAppearance() -> UITabBarAppearance {
         let appearance = UITabBarAppearance()

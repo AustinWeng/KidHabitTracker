@@ -401,7 +401,7 @@ struct DashboardView: View {
     // MARK: - 風格與本週數字
 
     /// B 糖果貼紙／C 清爽繪本。下方各卡片 struct 用同一個公式自己算。
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     // 1.13 (#3)：與 WeeklySummaryView 共用同一個計算函式與時間窗（今天 00:00
     // 往前 7 天）。以前這裡只走 child.assignments→instances 且用 Date()-7 天，
@@ -535,7 +535,7 @@ private struct PendingApprovalBanner: View {
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.visualStyle) private var visualStyle
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         // 1.17（§3.1 258-279）：設計稿的「待審核」橫幅有一顆深墨「去審核」膠囊。
@@ -609,7 +609,7 @@ private struct DashboardBannerContent: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         if isStyled {
@@ -948,6 +948,10 @@ private struct ClassicChildProgressCard: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+
+    /// 同父層 `isStyled`：B 糖果貼紙／C 清爽繪本。
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         let completed = entry.completed
@@ -969,9 +973,10 @@ private struct ClassicChildProgressCard: View {
                         .parentFont(.doodleBody(13))
                         .parentInkSoft()
                         // 1.17：B／C 的 SF Rounded 比手寫字寬，右邊兩顆膠囊並排時
-                        // 「星」會被擠到第二行；只在非經典簡約時限一行、允許縮小。
-                        .lineLimit(parentStyle == .classic ? nil : 1)
-                        .minimumScaleFactor(parentStyle == .classic ? 1 : 0.8)
+                        // 「星」會被擠到第二行；只在 B／C 限一行、允許縮小（手繪塗鴉與
+                        // 經典簡約照 1.16 不限）。
+                        .lineLimit(isStyled ? 1 : nil)
+                        .minimumScaleFactor(isStyled ? 0.8 : 1)
                 }
                 Spacer()
                 if diaryCount > 0 {
@@ -1082,7 +1087,7 @@ private struct GrowthCard: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1155,7 +1160,7 @@ private struct TravelCard: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1213,7 +1218,7 @@ private struct DashboardRowDivider: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         if parentStyle == .classic {
@@ -1242,7 +1247,7 @@ private struct AgreementCard: View {
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.visualStyle) private var visualStyle
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1408,14 +1413,14 @@ private func rowChipColors(
     return style == .candy ? (t.candy, t.ink) : (t.tint, t.text)
 }
 
-/// 該小孩自己存的調色盤算出的 token；經典簡約回 nil（呼叫端一律回傳「不指定色」，
-/// 畫法逐像素不變）。
+/// 該小孩自己存的調色盤算出的 token；手繪塗鴉與經典簡約回 nil（呼叫端一律回傳
+/// 「不指定色」，畫法逐像素不變）。
 @MainActor
 private func rowStyleTokens(
     for child: UserProfile,
     style: VisualStyle
 ) -> StyleTokens? {
-    guard style != .classic else { return nil }
+    guard !style.isLegacyLook else { return nil }
     return StyleTokens.resolve(
         style: style,
         palette: ThemeManager.storedPalette(forOwnerID: child.id.uuidString)

@@ -250,7 +250,7 @@ struct TravelShareDetailView: View {
                     Button {
                         participantToRemove = participant
                     } label: {
-                        if parentStyle != .classic && visualStyle != .classic {
+                        if parentStyle != .classic && !visualStyle.isLegacyLook {
                             StyleChipFace("移除", kind: .negative)
                                 // 視覺膠囊不變；命中區撐到 HIG 44pt。
                                 .frame(minWidth: 44, minHeight: 44)

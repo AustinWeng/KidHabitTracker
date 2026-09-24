@@ -907,7 +907,7 @@ struct TemplateSelectorRow: View {
     /// 1.17 B／C：已指派（不可選）的列改實色停用樣式——圖示章換淡底（B 分隔線藍、
     /// C 暖灰）＋次要色圖示、標題換次要色，不再 45% 半透明（§5.2）。經典簡約兩條路照舊。
     private var styledAssigned: Bool {
-        assignedTo != nil && parentStyle != .classic && visualStyle != .classic
+        assignedTo != nil && parentStyle != .classic && !visualStyle.isLegacyLook
     }
 
     var body: some View {

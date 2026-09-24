@@ -119,13 +119,13 @@ struct DoodleTheme: Sendable {
     /// - candy：墨色 #1F2A44、紙＝白、底＝天空藍 #EAF6FF、primary＝糖果色
     /// - storybook：墨色 #2B2438、紙＝白、底＝白、primary＝淡描邊色（不是按鈕色：
     ///   舊畫面拿 primary 當填色、上面放墨色字，按鈕色只有 2.9–4.0:1）
-    /// - classic：1.16 色票原封不動
+    /// - classic／doodle：1.16 色票原封不動
     ///
     /// B／C 共 8 組在第一次存取時算好快取（static let 是 lazy 且執行緒安全），
     /// 每次回傳同一組 Color，環境值不會因為重算而讓整棵樹失效。
     static func resolve(style: VisualStyle, palette: DoodlePalette) -> DoodleTheme {
         switch style {
-        case .classic:
+        case .classic, .doodle:
             return legacy(palette)
         case .candy, .storybook:
             return styledCache[style]?[palette] ?? makeStyled(style: style, palette: palette)
@@ -316,11 +316,12 @@ final class ThemeManager {
     static let shared = ThemeManager()
 
     private(set) var palette: DoodlePalette = .pink
-    private(set) var style: VisualStyle = .candy
+    /// 初始值只是佔位（init 立刻 load "default" 蓋掉），和沒選過時的預設一致。
+    private(set) var style: VisualStyle = .doodle
     /// 目前「風格 × 主題色」解析好的舊色票與新 token，在 load／choose／chooseStyle
     /// 時算一次，DoodleThemeHost 直接注入（不在每次 body 重算）。
-    private(set) var theme: DoodleTheme = .resolve(style: .candy, palette: .pink)
-    private(set) var tokens: StyleTokens = .resolve(style: .candy, palette: .pink)
+    private(set) var theme: DoodleTheme = .resolve(style: .doodle, palette: .pink)
+    private(set) var tokens: StyleTokens = .resolve(style: .doodle, palette: .pink)
     private(set) var currentOwnerID: String = "default"
     private(set) var currentRole: UserRole?
 
@@ -343,8 +344,8 @@ final class ThemeManager {
     }
 
     /// Call when the active profile changes (child switch, parent mode,
-    /// logout). `role` decides the default style when this person has never
-    /// picked one (child → 糖果貼紙, parent → 清爽繪本／1.16 遷移).
+    /// logout). `role` decides how a never-picked style resolves (everyone →
+    /// 手繪塗鴉; parents additionally honour the 1.16 `parentUIStyle` key).
     func bind(ownerID: String?, role: UserRole?) {
         let id = ownerID ?? "default"
         let effectiveRole = ownerID == nil ? nil : role
@@ -361,7 +362,7 @@ final class ThemeManager {
         publish()
     }
 
-    /// 1.17：寫入目前這個人的畫面風格（小孩選經典簡約會被夾回糖果貼紙）。
+    /// 1.17：寫入目前這個人的畫面風格（小孩選經典簡約會被夾回手繪塗鴉）。
     func chooseStyle(_ new: VisualStyle) {
         let clamped = new.clamped(for: currentRole)
         style = clamped
@@ -377,10 +378,10 @@ final class ThemeManager {
         // captures can verify every style × palette without tapping through
         // Settings):
         //   -screenshotPalette=pink|blue|green|purple
-        //   -screenshotVisualStyle=candy|storybook|classic（classic 只套用在家長，
-        //     小孩與選人畫面會夾回 candy）
+        //   -screenshotVisualStyle=doodle|candy|storybook|classic（classic 只套用在家長，
+        //     小孩與選人畫面會夾回 doodle）
         //   -screenshotParentStyle=classic|doodle（1.8 舊掛鉤，只影響家長：
-        //     classic → 經典簡約、doodle → 清爽繪本；有 -screenshotVisualStyle 時以它為準）
+        //     classic → 經典簡約、doodle → 手繪塗鴉；有 -screenshotVisualStyle 時以它為準）
         if let forced = Self.launchValue("-screenshotPalette=", in: launchArguments)
             .flatMap(DoodlePalette.init(rawValue:)) {
             palette = forced
@@ -391,7 +392,7 @@ final class ThemeManager {
         } else if role == .parent,
                   let legacy = Self.launchValue("-screenshotParentStyle=", in: launchArguments)
                     .flatMap(ParentUIStyle.init(rawValue:)) {
-            style = legacy == .classic ? .classic : .storybook
+            style = legacy == .classic ? .classic : .doodle
         }
         #endif
         publish()

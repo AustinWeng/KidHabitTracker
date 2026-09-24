@@ -28,7 +28,7 @@ struct TravelStampView: View {
 
     private var isLarge: Bool { size >= 80 }
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     /// 地名／日期欄的左右留白。經典簡約兩條路照 1.16（大章 10、小章 6）。
     /// 1.17 B／C：SF Rounded 比手寫字寬，照舊留白時小章的「台南安平」排成一行、字壓到

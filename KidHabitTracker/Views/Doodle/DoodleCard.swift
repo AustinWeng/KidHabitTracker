@@ -39,7 +39,7 @@ struct DoodleCard<Content: View>: View {
                     flat: flat,
                     borderDash: borderDash
                 ))
-        case .classic:
+        case .classic, .doodle:
             legacyBody
         }
     }
@@ -134,7 +134,7 @@ private struct DoodleShadowOffsetPadding: ViewModifier {
     @Environment(\.visualStyle) private var visualStyle
 
     func body(content: Content) -> some View {
-        if parentStyle == .classic || visualStyle == .classic {
+        if parentStyle == .classic || visualStyle.isLegacyLook {
             let offset = large ? DoodleTokens.shadowOffsetLg : DoodleTokens.shadowOffset
             content
                 .padding(.trailing, offset.width)
@@ -170,7 +170,7 @@ private struct DoodleCardModifier: ViewModifier {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(classicBackground ?? ParentClassicColors.surface)
                 )
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             content
                 .modifier(StyledCardModifier(
                     style: visualStyle,
@@ -270,7 +270,7 @@ struct StyledCardModifier: ViewModifier {
             return shadowLarge
                 ? (tokens.cardShadowColor, 10, 10)
                 : (tokens.cardShadowColor, tokens.cardShadowRadius, tokens.cardShadowY)
-        case .storybook, .classic:
+        case .storybook, .classic, .doodle:
             return shadowLarge
                 ? (tokens.cardShadowColor, 10, 8)
                 : (tokens.cardShadowColor, tokens.cardShadowRadius, tokens.cardShadowY)

@@ -72,7 +72,7 @@ struct TravelTripFormSheet: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     @State private var title: String
     @State private var startDate: Date
@@ -1170,7 +1170,7 @@ struct TravelSmallGhostButtonLabel: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        if parentStyle != .classic && visualStyle != .classic {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
             let candy = visualStyle == .candy
             let shape = RoundedRectangle(cornerRadius: tokens.tileRadius, style: .continuous)
             let fill: Color = isEnabled

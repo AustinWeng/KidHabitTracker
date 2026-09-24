@@ -58,13 +58,13 @@ struct AgreementNoticeView: View {
     @Environment(\.doodleTheme) private var theme
     /// 1.17 第 5 批（DESIGN_1.17_STYLES.md §3、§5.2）：深色遮罩保留（同慶祝頁），
     /// 中央卡 B／C 改一般卡片（沒有格線紙、墨框、黑色硬陰影），理由膠囊與鼓勵卡改
-    /// 約定／通過色組；`.classic` 是 1.16 原樣（小孩實際上只會是 B／C）。
+    /// 約定／通過色組；手繪塗鴉與 `.classic` 是 1.16 原樣。
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
     @State private var cardShown = false
 
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
-    private var isStyled: Bool { visualStyle != .classic }
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
     private var candy: Bool { visualStyle == .candy }
     private var totalStars: Int { items.reduce(0) { $0 + $1.stars } }
     private var pendingMakeups: [AgreementNoticeItem] { items.filter(\.pendingMakeup) }
@@ -461,8 +461,8 @@ struct AgreementFallingStars: View {
     ]
 
     var body: some View {
-        let fill = visualStyle == .classic ? theme.gold : tokens.starFill
-        let stroke = visualStyle == .classic ? theme.ink : tokens.starStroke
+        let fill = visualStyle.isLegacyLook ? theme.gold : tokens.starFill
+        let stroke = visualStyle.isLegacyLook ? theme.ink : tokens.starStroke
         return TimelineView(.animation) { timeline in
             Canvas { ctx, size in
                 let t = timeline.date.timeIntervalSince(startDate)
@@ -516,7 +516,7 @@ struct AgreementRedeemedStamp: View {
     var body: some View {
         switch visualStyle {
         case .candy, .storybook: styledBody
-        case .classic:           legacyBody
+        case .classic, .doodle: legacyBody
         }
     }
 
@@ -595,7 +595,7 @@ struct TodayAgreementCard: View {
     var body: some View {
         switch visualStyle {
         case .candy, .storybook: styledBody
-        case .classic:           legacyBody
+        case .classic, .doodle: legacyBody
         }
     }
 
@@ -670,7 +670,7 @@ struct TodayAgreementCard: View {
         switch visualStyle {
         case .candy:     return redeemed ? tokens.doneFill : tokens.orange
         case .storybook: return redeemed ? Self.storybookDoneBg : Self.storybookBg
-        case .classic:   return Self.warmBg
+        case .classic, .doodle: return Self.warmBg
         }
     }
 

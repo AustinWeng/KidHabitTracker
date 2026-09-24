@@ -270,7 +270,7 @@ struct DoodleSpeechBubble<Content: View>: View {
         if parentStyle == .classic {
             content()
                 .padding(.vertical, 4)
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             styledBody
         } else {
             legacyBody
@@ -456,7 +456,7 @@ struct DoodlePill: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
             .background(Capsule().fill(fill ?? ParentClassicColors.fieldFill))
-        } else if visualStyle == .classic {
+        } else if visualStyle.isLegacyLook {
             // 1.16 手繪 A 原樣。
             HStack(spacing: 4) {
                 if let icon { Image(systemName: icon).font(.system(size: 12, weight: .bold)) }
@@ -527,7 +527,7 @@ struct DoodleStickerChip: View {
     var body: some View {
         if parentStyle == .classic {
             classicBody
-        } else if visualStyle == .classic {
+        } else if visualStyle.isLegacyLook {
             // 經典簡約底下、`parentUIStyle` 沒注入到的路徑（例如獨立 sheet）：
             // 維持 1.16 手繪 A 的畫法，逐像素不變。
             legacyBody

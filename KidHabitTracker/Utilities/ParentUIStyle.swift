@@ -213,8 +213,8 @@ extension View {
 private struct ParentFontModifier: ViewModifier {
     let spec: ParentFontSpec
     @Environment(\.parentUIStyle) private var style
-    /// 1.17：非 classic 家長介面時，依畫面風格選 B／C 字型；visualStyle 是
-    /// `.classic`（經典簡約的家長、但這個畫面不在 ParentTabView 內）時維持 1.16 手寫字。
+    /// 1.17：非 classic 家長介面時，依畫面風格選 B／C 字型；visualStyle 走 1.16 手繪 A
+    /// （手繪塗鴉，或經典簡約的家長但這個畫面不在 ParentTabView 內）時維持 1.16 手寫字。
     @Environment(\.visualStyle) private var visualStyle
 
     func body(content: Content) -> some View {
@@ -225,7 +225,7 @@ private struct ParentFontModifier: ViewModifier {
         if style == .classic { return spec.classicFont }
         switch visualStyle {
         case .candy, .storybook: return spec.styleFont(visualStyle)
-        case .classic:           return spec.doodleFont
+        case .classic, .doodle:  return spec.doodleFont
         }
     }
 }

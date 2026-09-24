@@ -519,7 +519,7 @@ struct ReviewedTaskRow: View {
                     textColor: theme.ink,
                     font: .doodleHandwrite(12)
                 )
-                if task.status == .rejected, let onApprove, parentStyle != .classic && visualStyle != .classic {
+                if task.status == .rejected, let onApprove, parentStyle != .classic && !visualStyle.isLegacyLook {
                     Button(action: onApprove) {
                         StyleChipFace("改判通過", kind: .positive)
                             .styleHitArea()

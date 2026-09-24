@@ -21,7 +21,7 @@ struct DeleteWholeFamilySheet: View {
     @Environment(\.styleTokens) private var tokens
     @State private var typedCode = ""
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     private var codeMatches: Bool {
         FamilyDeletionPolicy.confirmationCodeMatches(typed: typedCode, familyCode: familyCode)

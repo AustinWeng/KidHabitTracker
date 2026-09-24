@@ -13,7 +13,7 @@ struct DoodlePaletteSwitcher: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         if isStyled {
@@ -481,7 +481,8 @@ struct VisualStylePreview: View {
         switch style {
         case .candy:     candyPreview
         case .storybook: storybookPreview
-        case .classic:   classicPreview
+        // 手繪塗鴉專屬的 1.16 預覽卡（格線紙＋奶油色墨框卡）另補；補上前先借用經典簡約的預覽。
+        case .classic, .doodle: classicPreview
         }
     }
 

@@ -20,7 +20,7 @@ struct TravelMiniMapView: View {
     @Environment(\.styleTokens) private var tokens
     @State private var image: UIImage?
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     /// 圖釘畫法（classic 圓 marker vs 塗鴉貼紙）與主題色都進 key，
     /// 家長切風格／換主題後快照跟著失效。
@@ -34,7 +34,7 @@ struct TravelMiniMapView: View {
             switch visualStyle {
             case .candy:     drawing = "b"
             case .storybook: drawing = "s"
-            case .classic:   drawing = "d"
+            case .classic, .doodle: drawing = "d"
             }
         }
         return "\(drawing)-\(palette.rawValue)"

@@ -25,7 +25,7 @@ struct MonthlySummaryView: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     private var monthRange: (start: Date, end: Date) {
         ActivitySummary.monthRange(containing: anchor)
@@ -326,7 +326,7 @@ struct MonthYearPickerSheet: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.doodleTheme) private var theme
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     @State private var selectedYear: Int = Calendar.current.component(.year, from: Date())
     @State private var selectedMonth: Int = Calendar.current.component(.month, from: Date())

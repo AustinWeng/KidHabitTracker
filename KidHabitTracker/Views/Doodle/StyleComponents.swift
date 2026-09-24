@@ -17,7 +17,7 @@ import SwiftUI
 //   classicDisabledOpacity  只在經典簡約兩條路套「整塊停用半透明」
 //
 // 這些元件**只畫 B／C**：呼叫端先判斷自己是不是走新風格
-// （`parentUIStyle != .classic` 且 `visualStyle != .classic`），經典簡約兩條路
+// （`parentUIStyle != .classic` 且 `!visualStyle.isLegacyLook`），經典簡約兩條路
 // （1.8 原生、1.16 手繪 A）照舊走原本的程式，維持逐像素一致（§5.2）。
 // 全部沒有墨框、墨色硬陰影、旋轉與半透明灰化；停用狀態一律換成實色淡底＋次要色。
 
@@ -285,7 +285,7 @@ private struct ClassicDisabledOpacityModifier: ViewModifier {
     @Environment(\.visualStyle) private var visualStyle
 
     func body(content: Content) -> some View {
-        let styled = parentStyle != .classic && visualStyle != .classic
+        let styled = parentStyle != .classic && !visualStyle.isLegacyLook
         content.opacity(disabled && !styled ? opacity : 1)
     }
 }
@@ -439,7 +439,7 @@ struct DoodlePINDotsRow: View {
     @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
-        if parentStyle != .classic && visualStyle != .classic {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
             StylePINDots(filledCount: filledCount, danger: danger)
         } else {
             HStack(spacing: 16) {
@@ -472,7 +472,7 @@ private struct DoodleAvatarRingModifier: ViewModifier {
     @Environment(\.styleTokens) private var tokens
 
     func body(content: Content) -> some View {
-        if parentStyle != .classic && visualStyle != .classic {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
             content
                 .background(Circle().fill(tokens.tint))
         } else {
@@ -495,7 +495,7 @@ struct DoodleStatusDot: View {
     @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
-        if parentStyle != .classic && visualStyle != .classic {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
             Circle()
                 .fill(isOK ? theme.greenText : theme.orangeText)
                 .frame(width: size, height: size)
@@ -529,7 +529,7 @@ struct DoodlePhotoFrame<S: InsettableShape>: ViewModifier {
     @Environment(\.visualStyle) private var visualStyle
 
     func body(content: Content) -> some View {
-        if parentStyle != .classic && visualStyle != .classic {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
             content.stylePhotoFrame(shape)
         } else {
             switch classicStroke {

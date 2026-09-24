@@ -25,7 +25,7 @@ struct AgreementSheetView: View {
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     /// 扣星數字：B 墨色（糖果貼紙一律墨字）、C 約定色組的暖紅 `#A0421A`（§1.3）；
     /// 經典簡約兩條路維持 1.16 的暖橘。
@@ -393,7 +393,7 @@ private struct AgreementReasonCard: View {
     @Environment(\.visualStyle) private var visualStyle
 
     /// 同父層 `isStyled`：B 糖果貼紙／C 清爽繪本。
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -448,7 +448,7 @@ private struct AgreementReasonChip: View {
     @Environment(\.visualStyle) private var visualStyle
 
     /// 同父層 `isStyled`：B 糖果貼紙／C 清爽繪本。
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         let selected = !useCustomReason && selectedReason == reason
@@ -489,7 +489,7 @@ private struct AgreementCustomReasonChip: View {
     @Environment(\.styleTokens) private var tokens
 
     /// 同父層 `isStyled`：B 糖果貼紙／C 清爽繪本。
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         Button {
@@ -569,7 +569,7 @@ private struct AgreementDeductionCard: View {
     @Environment(\.visualStyle) private var visualStyle
 
     /// 同父層 `isStyled`：B 糖果貼紙／C 清爽繪本。
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -634,7 +634,7 @@ private struct AgreementMakeupCard: View {
     @Environment(\.visualStyle) private var visualStyle
 
     /// 同父層 `isStyled`：B 糖果貼紙／C 清爽繪本。
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -837,7 +837,7 @@ struct AgreementRecordCard: View {
     private var redeemed: Bool { record.statusEnum == .redeemed }
 
     /// 家長選經典簡約（`.classic`）或畫面在 1.16 手繪分支時走 legacy。
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     private var candy: Bool { visualStyle == .candy }
 
@@ -1055,7 +1055,7 @@ struct AgreementStepButton: View {
     @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
-        if parentStyle != .classic && visualStyle != .classic {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
             // 1.17 B／C：頂列圓鈕的白圓（B 藍柔影、C 細邊）；停用換實色淡底＋次要色、
             // 不再整顆 35% 半透明（§5.2）。視覺維持 34／28pt，命中區撐到 44 以上。
             Button(action: action) {

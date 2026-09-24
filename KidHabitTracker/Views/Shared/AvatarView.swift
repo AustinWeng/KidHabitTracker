@@ -122,7 +122,7 @@ struct StreakBadgeView: View {
             switch visualStyle {
             case .candy:     candyBody
             case .storybook: storybookBody
-            case .classic:   legacyBody
+            case .classic, .doodle: legacyBody
             }
         }
     }

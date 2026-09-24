@@ -31,7 +31,7 @@ struct DoodleButtonStyle: ButtonStyle {
             switch visualStyle {
             case .candy:     candyBody(configuration: configuration)
             case .storybook: storybookBody(configuration: configuration)
-            case .classic:   doodleBody(configuration: configuration)
+            case .classic, .doodle: doodleBody(configuration: configuration)
             }
         }
     }

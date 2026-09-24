@@ -239,7 +239,7 @@ struct GrowthTrackingView: View {
             Section {
                 content()
             }
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             // 1.17 B／C：卡片是柔影、沒有硬陰影，不再補右 3／下 5；List 會把超出列高的
             // 柔影切成直線，所以交給 doodleListRow（下方間距放在列裡、卡片改貼身柔影）。
             Section {
@@ -408,7 +408,7 @@ struct DoodleNavCircleButton: View {
             }
             .tint(theme.primary)
             .accessibilityLabel(accessibility.isEmpty ? systemName : accessibility)
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             styledButton
         } else {
             Button(action: action) {
@@ -505,7 +505,7 @@ struct DoodleSegmentedPicker<Value: Hashable>: View {
     var body: some View {
         if parentStyle == .classic {
             classicBody
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             styledBody
         } else {
             doodleBody
@@ -640,7 +640,7 @@ private struct DoodleDashedDivider: View {
     var body: some View {
         if parentStyle == .classic {
             Divider()
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             Rectangle()
                 .fill(tokens.divider)
                 .frame(height: 1)
@@ -728,7 +728,7 @@ private struct GrowthSummaryCard: View {
                 .fontWeight(.bold)
                 // 1.17：B／C 的 `primary` 是淡色填色，圖示改讀字色版（經典簡約逐值不變）。
                 .foregroundStyle(value == nil ? theme.inkSoft : theme.primaryText)
-            if parentStyle != .classic && visualStyle != .classic {
+            if parentStyle != .classic && !visualStyle.isLegacyLook {
                 Text(value.map { String(format: "%.1f", $0) + " " + unit } ?? "—")
                     .font(.styleNumber(22))
                     .foregroundStyle(value == nil ? tokens.inkSoft : tokens.ink)
@@ -943,7 +943,7 @@ private struct GrowthChartCard: View {
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     /// 1.17 B／C：X 軸標籤與格線量到的數字（見 `GrowthAxisLabelPlan`）。經典簡約不寫入。
     @State private var axisLabelMetrics = GrowthAxisLabelMetrics()

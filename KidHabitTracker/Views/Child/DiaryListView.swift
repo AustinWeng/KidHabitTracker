@@ -12,7 +12,7 @@ import ImageIO
 struct DiaryListView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.doodleTheme) private var theme
-    /// 1.17 第 5 批：B／C 拿掉墨框、硬陰影與旋轉（§3、§5.2）；小孩只會是 B／C，
+    /// 1.17 第 5 批：B／C 拿掉墨框、硬陰影與旋轉（§3、§5.2）；手繪塗鴉與
     /// `.classic` 分支是 1.16 手繪 A 原樣。
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
@@ -97,7 +97,7 @@ struct DiaryListView: View {
 
     // MARK: 標題（蠟筆底線，同今天頁語彙）
 
-    private var isStyled: Bool { visualStyle != .classic }
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
 
     private var pageTitle: some View {
         HStack {
@@ -251,7 +251,7 @@ struct DiaryEntryCard: View {
     /// 拍立得縮圖（快取命中或背景產生後才有）。
     @State private var thumbnail: UIImage?
 
-    private var isStyled: Bool { visualStyle != .classic }
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
 
     private var thumbnailKey: String {
         DiaryThumbnailCache.key(id: entry.id, updatedAt: entry.updatedAt)
@@ -337,7 +337,7 @@ struct DiaryEntryCard: View {
         switch visualStyle {
         case .candy:     return -6
         case .storybook: return 0
-        case .classic:   return entry.id.uuidString.hashValue.isMultiple(of: 2) ? 6 : -5
+        case .classic, .doodle: return entry.id.uuidString.hashValue.isMultiple(of: 2) ? 6 : -5
         }
     }
 
@@ -555,7 +555,7 @@ struct DiaryPolaroid: View {
     @Environment(\.styleTokens) private var tokens
 
     var body: some View {
-        if visualStyle == .classic {
+        if visualStyle.isLegacyLook {
             legacyBody
         } else {
             styledBody

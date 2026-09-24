@@ -87,7 +87,7 @@ struct TravelShareIntroSheet: View {
         switch visualStyle {
         case .candy:     return -6
         case .storybook: return 0
-        case .classic:   return 6
+        case .classic, .doodle: return 6
         }
     }
 

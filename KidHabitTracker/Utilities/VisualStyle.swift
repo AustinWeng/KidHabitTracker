@@ -4,8 +4,9 @@ import UIKit
 // 1.17 畫面風格（DESIGN_1.17_STYLES.md §4）。
 //
 // 每個人各自選「風格 × 主題色」：
-//   • candy     — B 糖果貼紙（小孩與選人畫面的預設）
-//   • storybook — C 清爽繪本（家長的預設）
+//   • doodle    — 1.16 手繪塗鴉 A（原樣；所有人沒選過時的預設）
+//   • candy     — B 糖果貼紙
+//   • storybook — C 清爽繪本
 //   • classic   — 1.8 經典簡約（只有家長能選；畫面與 1.16 一模一樣）
 //
 // 風格存在 `visualStyle.<ownerID>`（和 `doodlePalette.<ownerID>` 同一套 ownerID），
@@ -14,46 +15,49 @@ import UIKit
 // 元件的分支規則（第 1 批起一律照這個順序判斷）：
 //   1. `\.parentUIStyle == .classic` → 原生 iOS 分支（1.8 起就有，原封不動）
 //   2. `\.visualStyle` 是 .candy / .storybook → 新畫法
-//   3. `\.visualStyle == .classic`（家長選經典簡約、但畫面在 ParentTabView 之外，
-//      例如 PIN 閘門）→ 1.16 的手繪 A 畫法，維持和 1.16 逐像素一致
+//   3. `\.visualStyle.isLegacyLook`（手繪塗鴉；或家長選經典簡約、但畫面在
+//      ParentTabView 之外，例如 PIN 閘門）→ 1.16 的手繪 A 畫法，維持和 1.16 逐像素一致
+//      （元件不要直接比 `== .classic`，一律用 `isLegacyLook`）
 
 // MARK: - Style model
 
 enum VisualStyle: String, CaseIterable, Identifiable, Sendable {
+    case doodle      // 1.16 手繪塗鴉 A（原樣）
     case candy       // B 糖果貼紙
     case storybook   // C 清爽繪本
     case classic     // 原生 iOS（僅家長端可選）
 
     var id: String { rawValue }
 
-    /// 小孩「我的」頁可選的風格。
-    static let childChoices: [VisualStyle] = [.candy, .storybook]
+    /// 小孩「我的」頁可選的風格（順序＝切換器卡片順序）。
+    static let childChoices: [VisualStyle] = [.doodle, .candy, .storybook]
     /// 家長設定 → 外觀可選的風格（多一個經典簡約）。
-    static let parentChoices: [VisualStyle] = [.candy, .storybook, .classic]
+    static let parentChoices: [VisualStyle] = [.doodle, .candy, .storybook, .classic]
 
     /// UserDefaults key：`visualStyle.<ownerID>`。
     static func storageKey(forOwnerID ownerID: String) -> String {
         "visualStyle.\(ownerID)"
     }
 
-    /// 沒存過值時的預設：家長＝清爽繪本；小孩與 `"default"`（選人畫面、
-    /// 新手引導、PIN 閘門）＝糖果貼紙。
+    /// 沒存過值時的預設：所有角色（家長、小孩、`"default"`＝選人畫面、新手引導、
+    /// PIN 閘門）都是手繪塗鴉；升級與全新安裝一樣，不做升級偵測。
+    /// `role` 保留給呼叫端與測試表，目前不影響結果。
     static func defaultStyle(for role: UserRole?) -> VisualStyle {
-        role == .parent ? .storybook : .candy
+        .doodle
     }
 
     /// 經典簡約只給家長：小孩與 `"default"` 拿到 `.classic`（例如截圖掛鉤
-    /// 強制指定、或資料被改壞）一律退回糖果貼紙。
+    /// 強制指定、或資料被改壞）一律退回手繪塗鴉（新預設）；手繪塗鴉每個角色都能選。
     func clamped(for role: UserRole?) -> VisualStyle {
-        if self == .classic && role != .parent { return .candy }
+        if self == .classic && role != .parent { return .doodle }
         return self
     }
 
     /// 純函數版的「讀出這個人的風格」，含 1.16 升級遷移規則：
     /// - 存過合法值 → 用它（經典簡約依角色夾住）
     /// - 家長沒存過 → 看 1.16 的全域 key `parentUIStyle`：`classic` → 經典簡約；
-    ///   `doodle` 或不存在 → 清爽繪本
-    /// - 小孩／`"default"` 沒存過 → 糖果貼紙
+    ///   `doodle` 或不存在 → 手繪塗鴉
+    /// - 小孩／`"default"` 沒存過 → 手繪塗鴉（不看舊 key）
     static func resolveStored(
         storedRaw: String?,
         role: UserRole?,
@@ -63,19 +67,27 @@ enum VisualStyle: String, CaseIterable, Identifiable, Sendable {
             return stored.clamped(for: role)
         }
         if role == .parent {
-            return legacyParentStyleRaw == ParentUIStyle.classic.rawValue ? .classic : .storybook
+            return legacyParentStyleRaw == ParentUIStyle.classic.rawValue ? .classic : .doodle
         }
         return defaultStyle(for: role)
     }
 
-    /// 家長端的 1.8 環境值：只有經典簡約注入 `.classic`，其他（B／C）維持 `.doodle`，
+    /// 家長端的 1.8 環境值：只有經典簡約注入 `.classic`，其他（塗鴉／B／C）維持 `.doodle`，
     /// 實際畫法由 `\.visualStyle` 決定。
     var parentUIStyle: ParentUIStyle {
         self == .classic ? .classic : .doodle
     }
 
+    /// ParentTabView 之外走 1.16 手繪 A 畫法的兩種風格：手繪塗鴉本身，以及家長選了
+    /// 經典簡約但畫面不在 ParentTabView 內（PIN 閘門、選人頁、各 sheet）。
+    /// 元件判斷「要不要走新畫法」一律用這個，不要直接比 `== .classic`。
+    var isLegacyLook: Bool {
+        self == .classic || self == .doodle
+    }
+
     var displayName: String {
         switch self {
+        case .doodle:    return String(localized: "手繪塗鴉")
         case .candy:     return String(localized: "糖果貼紙")
         case .storybook: return String(localized: "清爽繪本")
         case .classic:   return String(localized: "經典簡約")
@@ -90,8 +102,8 @@ enum VisualStyle: String, CaseIterable, Identifiable, Sendable {
 ///
 /// B 與 C 的語意不完全對稱，欄位命名以規格表為準，對方沒有的欄位填最接近的值：
 /// 例如 B 沒有 `vivid`／`button`，填 `ringStrong`；C 沒有 `candy`，填 `tint`。
-/// `classic` 的值由 1.16 色票推出，只供新元件在經典簡約下不至於拿到空值；
-/// 經典簡約的畫面本身不讀 StyleTokens。
+/// `classic` 與 `doodle` 的值由 1.16 色票推出（同一組，只有 `style` 標籤不同），只供
+/// 新元件在這兩種風格下不至於拿到空值；1.16 手繪 A 的畫面本身不讀 StyleTokens。
 struct StyleTokens: Sendable {
     let style: VisualStyle
     let palette: DoodlePalette
@@ -174,7 +186,7 @@ struct StyleTokens: Sendable {
         switch style {
         case .candy:     return candyTokens(palette)
         case .storybook: return storybookTokens(palette)
-        case .classic:   return classicTokens(palette)
+        case .classic, .doodle: return classicTokens(style, palette)
         }
     }
 
@@ -309,12 +321,12 @@ struct StyleTokens: Sendable {
         )
     }
 
-    // MARK: 經典簡約（由 1.16 色票推出）
+    // MARK: 經典簡約與手繪塗鴉（由 1.16 色票推出）
 
-    private static func classicTokens(_ palette: DoodlePalette) -> StyleTokens {
+    private static func classicTokens(_ style: VisualStyle, _ palette: DoodlePalette) -> StyleTokens {
         let t = DoodleTheme.legacy(palette)
         return StyleTokens(
-            style: .classic, palette: palette,
+            style: style, palette: palette,
             bg: t.bgBase,
             surface: t.paper,
             warmGray: t.cream,
@@ -396,7 +408,7 @@ extension StyleTokens {
                 }
             }()
             return (Color(hex: pair.0), Color(hex: pair.1))
-        case .classic:
+        case .classic, .doodle:
             return (Color.forCategory(category).opacity(0.5), ink)
         }
     }
@@ -409,7 +421,7 @@ extension StyleTokens {
         switch style {
         case .candy:     hexes = ["FFE066", "FF9EC4", "7FD8FF", "C9B6FF"]
         case .storybook: hexes = ["E7F0FF", "FFEDF1", "E2F7F1", "F1EAFF"]
-        case .classic:   return candy
+        case .classic, .doodle: return candy
         }
         return Color(hex: hexes[Self.wrap(index, hexes.count)])
     }
@@ -418,7 +430,7 @@ extension StyleTokens {
     /// C 的淡底配同色系的 `text` 階（對比 4.59–4.93）。
     func rewardAccentInk(_ index: Int) -> Color {
         switch style {
-        case .candy, .classic:
+        case .candy, .classic, .doodle:
             return ink
         case .storybook:
             let hexes = ["1F63CC", "C92F55", "0E7C66", "6B3FD6"]
@@ -456,7 +468,7 @@ extension StyleTokens {
         switch style {
         case .candy:     return (doneFill, ink, .white)
         case .storybook: return (Color(hex: "E2F7F1"), Color(hex: "0E7C66"), Color(hex: "BDEBDD"))
-        case .classic:   return (doneFill, ink, ink)
+        case .classic, .doodle: return (doneFill, ink, ink)
         }
     }
 
@@ -471,7 +483,7 @@ extension StyleTokens {
         switch style {
         case .candy:     return (orange, ink, .white)
         case .storybook: return (Color(hex: "FFF1E3"), Color(hex: "A0421A"), Color(hex: "FFD9C4"))
-        case .classic:   return (orange, ink, ink)
+        case .classic, .doodle: return (orange, ink, ink)
         }
     }
 }
@@ -498,7 +510,8 @@ extension Color {
 // MARK: - Environment keys
 
 private struct VisualStyleKey: EnvironmentKey {
-    // 沒經過 DoodleThemeHost 的 preview／測試畫面拿糖果貼紙（選人畫面的預設）。
+    // 沒經過 DoodleThemeHost 的 preview／測試畫面拿糖果貼紙（B 的元件預覽最常用）；
+    // 正式畫面一律由 DoodleThemeHost 注入，沒選過時的實際預設是手繪塗鴉。
     static let defaultValue: VisualStyle = .candy
 }
 

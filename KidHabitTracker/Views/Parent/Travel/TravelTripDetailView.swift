@@ -147,7 +147,7 @@ struct TravelTripDetailView: View {
     private func doodleSection<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         if parentStyle == .classic {
             Section { content() }
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             // 1.17 B／C：柔影不佔版面，不再補右 3／下 5；List 會把超出列高的柔影切成
             // 直線，交給 doodleListRow（同成長頁）。
             Section {

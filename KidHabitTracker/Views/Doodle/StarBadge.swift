@@ -17,7 +17,7 @@ struct StarBadge: View {
         switch visualStyle {
         case .candy:     styledBody(candy: true)
         case .storybook: styledBody(candy: false)
-        case .classic:   legacyBody
+        case .classic, .doodle: legacyBody
         }
     }
 
@@ -95,7 +95,7 @@ struct StyleStar: View {
     @Environment(\.styleTokens) private var tokens
 
     var body: some View {
-        if visualStyle == .classic {
+        if visualStyle.isLegacyLook {
             Image(systemName: "star.fill")
                 .font(.system(size: size * 0.86))
                 .foregroundStyle(theme.starIcon)

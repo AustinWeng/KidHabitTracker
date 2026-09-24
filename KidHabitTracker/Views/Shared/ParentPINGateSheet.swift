@@ -50,7 +50,7 @@ struct ParentPINGateSheet: View {
         lockedUntil != nil
     }
 
-    private var isStyled: Bool { parentStyle != .classic && visualStyle != .classic }
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
         if isStyled {

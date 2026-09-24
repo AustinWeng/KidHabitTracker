@@ -39,7 +39,7 @@ struct MascotView: View {
     var body: some View {
         if parentStyle == .classic {
             EmptyView()
-        } else if visualStyle != .classic {
+        } else if !visualStyle.isLegacyLook {
             styledBody
         } else {
             mascotBody
@@ -52,7 +52,7 @@ struct MascotView: View {
         switch visualStyle {
         case .candy:     return .candy
         case .storybook: return .storybook
-        case .classic:   return .legacy
+        case .classic, .doodle: return .legacy
         }
     }
 
@@ -272,7 +272,7 @@ struct MascotView: View {
             .stroke(theme.ink, style: StrokeStyle(lineWidth: size * 0.035, lineCap: .round))
             .frame(width: size * 0.08, height: size * 0.05)
         default:
-            if visualStyle == .classic {
+            if visualStyle.isLegacyLook {
                 ZStack {
                     Circle().fill(theme.ink)
                         .frame(width: size * 0.07, height: size * 0.07)
