@@ -6,9 +6,12 @@ struct RewardShopView: View {
     /// Subscribes this view to palette switches so the Color.app*/doodle*
     /// snapshot aliases below re-resolve (see the note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
-    /// 1.17 雙風格（DESIGN_1.17_STYLES.md §3.1「RewardShopView」）。小孩端只會是
-    /// candy／storybook（`VisualStyle.clamped(for:)` 把 classic 夾回 candy），
-    /// 所以這頁一律走新畫法，不再保留 1.16 的手繪分支。
+    /// 1.17 雙風格（DESIGN_1.17_STYLES.md §3.1「RewardShopView」）：糖果貼紙／清爽繪本走
+    /// `styledBody`（B-rewards／C-rewards 的結構）；手繪塗鴉（所有人的預設）與經典簡約
+    /// （`isLegacyLook`）走 `legacyBody`＝1.16（970e021）原樣——系統大標、傾斜餘額卡、
+    /// 本週兩張系統白卡在獎勵格上方、±1.5° 的獎勵卡。兩條路只共用資料層（`activeRewards`、
+    /// 本週統計、已申請清單）、外殼（`ShopChrome`：工具列、兩個 alert、全勤加星）與
+    /// 點卡／兌換流程（`handleRewardTap`、`redeemSelected`），畫面各自獨立、互不影響。
     @Environment(\.visualStyle) private var visualStyle
     @Environment(\.styleTokens) private var tokens
     @Environment(\.modelContext) private var modelContext
@@ -107,7 +110,8 @@ struct RewardShopView: View {
         }
     }
 
-    /// 已申請的獎勵 id —— 獎勵卡要改畫成「等爸媽確認」狀態。
+    /// 已申請的獎勵 id —— B／C 的獎勵卡改畫成「等爸媽確認」狀態；塗鴉卡照 1.16 不畫標記，
+    /// 但同樣不再讓小孩重複申請（`LegacyRewardCardView`）。
     private var pendingRewardIDs: Set<UUID> {
         Set(pendingRedemptions.compactMap { $0.reward?.id })
     }
@@ -124,6 +128,44 @@ struct RewardShopView: View {
     }
 
     var body: some View {
+        switch Self.bodyVariant(for: visualStyle) {
+        case .legacy:
+            legacyBody
+        case .styled:
+            styledBody
+        }
+    }
+
+    /// 哪一條 body：手繪塗鴉與經典簡約（`isLegacyLook`）走 1.16 原樣的 `legacyBody`，
+    /// 糖果貼紙／清爽繪本走 `styledBody`。抽成純函數讓測試鎖住這個對應
+    /// （RewardShopLegacyLookTests）。
+    enum BodyVariant: Equatable {
+        case legacy, styled
+    }
+
+    nonisolated static func bodyVariant(for style: VisualStyle) -> BodyVariant {
+        style.isLegacyLook ? .legacy : .styled
+    }
+
+    // MARK: - 兩條 body 共用的外殼
+
+    /// 外殼（1.16 與 1.17 一樣）：左上回選人頁、右上兌換紀錄、儲存失敗（可重試）與
+    /// 兌換確認兩個 alert、進頁時的全勤加星。只有兌換紀錄圖示的顏色兩條路不同。
+    private func chrome(historyTint: Color) -> ShopChrome {
+        ShopChrome(
+            historyTint: historyTint,
+            child: child,
+            family: families.first,
+            saveError: $saveError,
+            showRedeemConfirm: $showRedeemConfirm,
+            selectedReward: selectedReward,
+            redeem: redeemSelected
+        )
+    }
+
+    // MARK: - 1.17 糖果貼紙／清爽繪本（styledBody）
+
+    private var styledBody: some View {
         NavigationStack {
             ZStack {
                 DoodleAtmosphere()
@@ -179,76 +221,7 @@ struct RewardShopView: View {
             // 1.17：大標改由內容的 shopHeader 承擔（設計稿頂列＝返回鈕＋星星膠囊），
             // 導覽列只留 inline 的兩顆工具鈕。
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        appState.logout()
-                    } label: {
-                        Image(systemName: "house.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        RedemptionHistoryView(childFilter: child)
-                    } label: {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .foregroundStyle(tokens.inkSoft)
-                    }
-                }
-            }
-            .alert("儲存失敗", isPresented: Binding(
-                get: { saveError != nil },
-                set: { if !$0 { saveError = nil } }
-            )) {
-                Button("重試") {
-                    // 1.17：重試走的是和第一次存檔同一條路——成功才 commit，失敗就 discard。
-                    // 裸 `save()` 會讓星星落地而事件留在 `p` 永遠送不出去，下一輪重算再把它抹掉（F2）。
-                    do {
-                        try modelContext.save()
-                        StarEventRecorder.shared.commit()
-                    } catch {
-                        StarEventRecorder.shared.discard()
-                        saveError = error.localizedDescription
-                        if StarEventRecorder.shared.isRecording { modelContext.rollback() }
-                    }
-                }
-                Button("取消", role: .cancel) { saveError = nil }
-            } message: {
-                Text("儲存資料時發生錯誤，請重試。")
-            }
-            .task {
-                // Proactively award the daily-completion bonus if all tasks
-                // are done today and the bonus hasn't been issued yet.
-                // checkDailyBonus is idempotent (deduplicates on lastDailyBonusDate),
-                // so calling it here is always safe.
-                if let c = child, let fam = families.first {
-                    let bonus = PointsService.checkDailyBonus(for: c, family: fam)
-                    if bonus > 0 {
-                        // 1.17：存檔成功才把全勤事件標成已確認；存檔失敗就整個丟掉
-                        // （事件送出去、動作卻沒發生＝幽靈加星）。
-                        do {
-                            try modelContext.save()
-                            StarEventRecorder.shared.commit()
-                        } catch {
-                            StarEventRecorder.shared.discard()
-                            // 開關關閉時這裡是 1.16 的 `try? modelContext.save()`：
-                            // 靜默忽略、記憶體變更留著。rollback 只在有記錄事件時才做。
-                            if StarEventRecorder.shared.isRecording { modelContext.rollback() }
-                        }
-                    } else if StarEventRecorder.shared.transactionFailed {
-                        StarEventRecorder.shared.discard()
-                    }
-                }
-            }
-            .alert("確定要兌換嗎？", isPresented: $showRedeemConfirm) {
-                Button("兌換") { redeemSelected() }
-                Button("取消", role: .cancel) { }
-            } message: {
-                if let reward = selectedReward {
-                    Text("使用 \(reward.cost) 顆星星兌換「\(reward.title)」")
-                }
-            }
+            .modifier(chrome(historyTint: tokens.inkSoft))
         }
     }
 
@@ -523,29 +496,6 @@ struct RewardShopView: View {
         .doodleCardStyle(cornerRadius: 24)
     }
 
-    /// S2.2.4: tapping an unaffordable reward gives kid-friendly feedback
-    /// (doodle toast + error haptic) instead of a dead, untappable card.
-    private func handleRewardTap(_ reward: Reward) {
-        if balance >= reward.cost {
-            selectedReward = reward
-            showRedeemConfirm = true
-        } else {
-            UINotificationFeedbackGenerator().notificationOccurred(.error)
-            insufficientToastToken += 1
-            let token = insufficientToastToken
-            withAnimation(.spring(duration: 0.3)) {
-                insufficientReward = reward
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
-                // Only the latest tap's timer may dismiss the toast.
-                guard insufficientToastToken == token else { return }
-                withAnimation(.easeOut(duration: 0.25)) {
-                    insufficientReward = nil
-                }
-            }
-        }
-    }
-
     /// Doodle-style bottom toast: mascot + "再存 N 顆" encouragement.
     private func insufficientStarsToast(for reward: Reward) -> some View {
         VStack {
@@ -576,6 +526,32 @@ struct RewardShopView: View {
         .allowsHitTesting(true)
     }
 
+    // MARK: - 兩條 body 共用的流程（點卡、兌換）
+
+    /// S2.2.4: tapping an unaffordable reward gives kid-friendly feedback
+    /// (doodle toast + error haptic) instead of a dead, untappable card.
+    private func handleRewardTap(_ reward: Reward) {
+        if balance >= reward.cost {
+            selectedReward = reward
+            showRedeemConfirm = true
+        } else {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            insufficientToastToken += 1
+            let token = insufficientToastToken
+            withAnimation(.spring(duration: 0.3)) {
+                insufficientReward = reward
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+                // Only the latest tap's timer may dismiss the toast.
+                guard insufficientToastToken == token else { return }
+                withAnimation(.easeOut(duration: 0.25)) {
+                    insufficientReward = nil
+                }
+            }
+        }
+    }
+
+    /// 兌換（兩條路共用；塗鴉路也走這裡，不再用 1.16 的裸 `modelContext.save()`）。
     private func redeemSelected() {
         guard let reward = selectedReward, let child else { return }
         if let _ = PointsService.redeemReward(reward, for: child, in: modelContext) {
@@ -601,12 +577,377 @@ struct RewardShopView: View {
         }
         selectedReward = nil
     }
+
+    // MARK: - 1.16 手繪塗鴉／經典簡約（legacyBody，照 970e021 原樣）
+
+    /// 1.16 的獎勵商店：系統大標「獎勵商店」、−1.5° 傾斜的餘額卡（星寶 60pt 轉 +3°、
+    /// `doodleDisplay(34)` 大數字）、本週獲得／已兌換兩張 `Color(.systemBackground)` 白卡在
+    /// 獎勵格上方、±1.5° 的獎勵卡（`LegacyRewardCardView`）、外層間距 20、格距 16。
+    /// 畫面一個像素都不動，只接 1.17 的行為修正：獎勵順序走 `activeRewards`
+    /// （`sortedInCatalogOrder`）、已申請的卡不畫標記但擋重複申請、圖示走
+    /// `Image(storedSymbol:)`、存檔走 `ShopChrome`／`redeemSelected` 的 `StarEventRecorder` 流程。
+    /// 1.17 新增的本週星星兩格、「已申請」橫幅、「可以換的獎勵」標題照 1.16 不顯示。
+    private var legacyBody: some View {
+        NavigationStack {
+            ZStack {
+                DoodleAtmosphere()
+                ScrollView {
+                VStack(spacing: 20) {
+                    // Balance header
+                    legacyBalanceHeader
+
+                    // Weekly earned tasks
+                    if !weeklyEarnedTasks.isEmpty {
+                        legacyWeeklyEarnedSection
+                    }
+
+                    // Weekly redeemed rewards
+                    if !weeklyRedemptions.isEmpty {
+                        legacyWeeklyRedeemedSection
+                    }
+
+                    // Rewards grid
+                    LazyVGrid(columns: [
+                        GridItem(.flexible()),
+                        GridItem(.flexible())
+                    ], spacing: 16) {
+                        ForEach(activeRewards, id: \.id) { reward in
+                            LegacyRewardCardView(
+                                reward: reward,
+                                canAfford: balance >= reward.cost,
+                                balance: balance,
+                                isPending: pendingRewardIDs.contains(reward.id)
+                            ) {
+                                handleRewardTap(reward)
+                            }
+                        }
+                    }
+                }
+                .padding()
+                }
+
+                // S2.2.4: doodle toast for "not enough stars yet".
+                if let reward = insufficientReward {
+                    legacyInsufficientStarsToast(for: reward)
+                }
+            }
+            .navigationTitle("獎勵商店")
+            .modifier(chrome(historyTint: Color.appPrimary))
+        }
+    }
+
+    private var legacyBalanceHeader: some View {
+        DoodleCard(tilt: -1.5) {
+            HStack(spacing: 14) {
+                MascotView(mood: .happy, size: 60, accent: Color.doodleCreamDeep)
+                    .rotationEffect(.degrees(3))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("我的星星")
+                        .font(.doodleBody(14))
+                        .foregroundStyle(Color.doodleInkSoft)
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Image(systemName: "star.fill")
+                            .font(.doodleDisplay(28))
+                            .foregroundStyle(Color.starGold)
+                        Text("\(balance)")
+                            .font(.doodleDisplay(34))
+                            .foregroundStyle(Color.doodleInk)
+                    }
+                }
+                Spacer()
+            }
+            .padding(18)
+        }
+    }
+
+    private var legacyWeeklyEarnedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "star.circle.fill")
+                    .foregroundStyle(Color.starGold)
+                Text("本週獲得的星星")
+                    .font(.headline)
+                Spacer()
+                HStack(spacing: 2) {
+                    Image(systemName: "star.fill")
+                        .font(.caption)
+                        .foregroundStyle(Color.starGold)
+                    Text("+\(weeklyEarnedTotal + weeklyBonusTotal)")
+                        .font(.subheadline)
+                        .fontWeight(.bold)
+                        .foregroundStyle(Color.appSuccess)
+                }
+            }
+
+            VStack(spacing: 10) {
+                ForEach(weeklyEarnedTasks, id: \.id) { task in
+                    HStack(spacing: 12) {
+                        // 1.17 行為修正：任務圖示走 storedSymbol（這台裝置沒有的符號畫備用圖示，不留白）。
+                        Image(storedSymbol: task.taskIcon)
+                            .font(.title3)
+                            .foregroundStyle(Color.forCategory(task.taskCategory))
+                            .frame(width: 32, height: 32)
+                            .background(
+                                Circle().fill(Color.forCategory(task.taskCategory).opacity(0.15))
+                            )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(task.taskTitle)
+                                .font(.subheadline)
+                                .fontWeight(.medium)
+                            if let reviewedAt = task.reviewedAt {
+                                Text(reviewedAt.relativeString)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        HStack(spacing: 2) {
+                            Image(systemName: "star.fill")
+                                .font(.caption2)
+                                .foregroundStyle(Color.starGold)
+                            Text("+\(task.pointsAwarded)")
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color.appSuccess)
+                        }
+                    }
+                    if task.id != weeklyEarnedTasks.last?.id || weeklyBonusTotal > 0 {
+                        Divider()
+                    }
+                }
+
+                // Daily completion bonus row(s)
+                if weeklyBonusTotal > 0 {
+                    HStack(spacing: 12) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.title3)
+                            .foregroundStyle(Color.appPrimary)
+                            .frame(width: 32, height: 32)
+                            .background(
+                                Circle().fill(Color.appPrimary.opacity(0.15))
+                            )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("每日完成獎勵")
+                                .font(.subheadline)
+                                .fontWeight(.medium)
+                            Text("完成全部任務 ×\(weeklyBonusDayCount) 天")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        HStack(spacing: 2) {
+                            Image(systemName: "star.fill")
+                                .font(.caption2)
+                                .foregroundStyle(Color.starGold)
+                            Text("+\(weeklyBonusTotal)")
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color.appSuccess)
+                        }
+                    }
+                }
+            }
+        }
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
+        )
+    }
+
+    private var legacyWeeklyRedeemedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "gift.fill")
+                    .foregroundStyle(Color.appPrimary)
+                Text("本週已兌換的獎勵")
+                    .font(.headline)
+                Spacer()
+                HStack(spacing: 2) {
+                    Image(systemName: "star.fill")
+                        .font(.caption)
+                        .foregroundStyle(Color.starGold)
+                    Text("-\(weeklySpentTotal)")
+                        .font(.subheadline)
+                        .fontWeight(.bold)
+                        .foregroundStyle(Color.appPrimary)
+                }
+            }
+
+            VStack(spacing: 10) {
+                ForEach(weeklyRedemptions, id: \.id) { redemption in
+                    HStack(spacing: 12) {
+                        // 1.17 行為修正：獎勵圖示走 storedSymbol（`ferriswheel` 這類已失效的名稱畫替代符號）。
+                        Image(storedSymbol: redemption.rewardIcon)
+                            .font(.title3)
+                            .foregroundStyle(Color.appPrimary)
+                            .frame(width: 32, height: 32)
+                            .background(
+                                Circle().fill(Color.appPrimary.opacity(0.12))
+                            )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(redemption.rewardTitle)
+                                .font(.subheadline)
+                                .fontWeight(.medium)
+                            Text(redemption.requestedAt.relativeString)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        HStack(spacing: 2) {
+                            Image(systemName: "star.fill")
+                                .font(.caption2)
+                                .foregroundStyle(Color.starGold)
+                            Text("-\(redemption.pointsSpent)")
+                                .font(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color.appPrimary)
+                        }
+                    }
+                    if redemption.id != weeklyRedemptions.last?.id {
+                        Divider()
+                    }
+                }
+            }
+        }
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(.systemBackground))
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 4)
+        )
+    }
+
+    /// 1.16 的「星星還不夠」提示：−1° 傾斜卡、奶油色星寶、手寫字。
+    private func legacyInsufficientStarsToast(for reward: Reward) -> some View {
+        VStack {
+            Spacer()
+            DoodleCard(tilt: -1) {
+                HStack(spacing: 12) {
+                    MascotView(mood: .happy, size: 46, accent: Color.doodleCreamDeep)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("星星還不夠喔！")
+                            .font(.doodleHandwrite(17))
+                            .foregroundStyle(Color.doodleInk)
+                        Text("再存 \(reward.cost - balance) 顆就可以換「\(reward.title)」了！")
+                            .font(.doodleBody(13))
+                            .foregroundStyle(Color.doodleInkSoft)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 12)
+        }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .onTapGesture {
+            withAnimation(.easeOut(duration: 0.2)) { insufficientReward = nil }
+        }
+        .allowsHitTesting(true)
+    }
+}
+
+// MARK: - 兩條 body 共用的外殼
+
+/// 左上回選人頁、右上兌換紀錄、儲存失敗（可重試）與兌換確認兩個 alert、進頁時的全勤加星。
+/// 1.16 與 1.17 只差兌換紀錄圖示的顏色（`historyTint`：1.16 是 `Color.appPrimary`，B／C 是
+/// `tokens.inkSoft`），所以 `legacyBody` 與 `styledBody` 都掛同一個修飾器。兩處存檔都走
+/// 1.17 的 `StarEventRecorder` commit／discard／rollback，塗鴉路也不再用 1.16 的裸 `save()`。
+private struct ShopChrome: ViewModifier {
+    let historyTint: Color
+    let child: UserProfile?
+    let family: Family?
+    @Binding var saveError: String?
+    @Binding var showRedeemConfirm: Bool
+    let selectedReward: Reward?
+    let redeem: () -> Void
+
+    @Environment(AppState.self) private var appState
+    @Environment(\.modelContext) private var modelContext
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        appState.logout()
+                    } label: {
+                        Image(systemName: "house.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        RedemptionHistoryView(childFilter: child)
+                    } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .foregroundStyle(historyTint)
+                    }
+                }
+            }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("重試") {
+                    // 1.17：重試走的是和第一次存檔同一條路——成功才 commit，失敗就 discard。
+                    // 裸 `save()` 會讓星星落地而事件留在 `p` 永遠送不出去，下一輪重算再把它抹掉（F2）。
+                    do {
+                        try modelContext.save()
+                        StarEventRecorder.shared.commit()
+                    } catch {
+                        StarEventRecorder.shared.discard()
+                        saveError = error.localizedDescription
+                        if StarEventRecorder.shared.isRecording { modelContext.rollback() }
+                    }
+                }
+                Button("取消", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
+            }
+            .task {
+                // Proactively award the daily-completion bonus if all tasks
+                // are done today and the bonus hasn't been issued yet.
+                // checkDailyBonus is idempotent (deduplicates on lastDailyBonusDate),
+                // so calling it here is always safe.
+                if let c = child, let fam = family {
+                    let bonus = PointsService.checkDailyBonus(for: c, family: fam)
+                    if bonus > 0 {
+                        // 1.17：存檔成功才把全勤事件標成已確認；存檔失敗就整個丟掉
+                        // （事件送出去、動作卻沒發生＝幽靈加星）。
+                        do {
+                            try modelContext.save()
+                            StarEventRecorder.shared.commit()
+                        } catch {
+                            StarEventRecorder.shared.discard()
+                            // 開關關閉時這裡是 1.16 的 `try? modelContext.save()`：
+                            // 靜默忽略、記憶體變更留著。rollback 只在有記錄事件時才做。
+                            if StarEventRecorder.shared.isRecording { modelContext.rollback() }
+                        }
+                    } else if StarEventRecorder.shared.transactionFailed {
+                        StarEventRecorder.shared.discard()
+                    }
+                }
+            }
+            .alert("確定要兌換嗎？", isPresented: $showRedeemConfirm) {
+                Button("兌換") { redeem() }
+                Button("取消", role: .cancel) { }
+            } message: {
+                if let reward = selectedReward {
+                    Text("使用 \(reward.cost) 顆星星兌換「\(reward.title)」")
+                }
+            }
+    }
 }
 
 /// 獎勵卡（DESIGN_1.17_STYLES.md §3.1「RewardCardView」）。
 ///
 /// 三種狀態都靠底色＋框線樣式＋底部元件區分，**不再用半透明**（1.16 的
-/// `opacity(0.55)` 已刪）；買不起的卡仍可點，點了給「還差 N 顆」提示（S2.2.4）。
+/// `opacity(0.55)` 只留在塗鴉路的 `LegacyRewardCardView`）；買不起的卡仍可點，
+/// 點了給「還差 N 顆」提示（S2.2.4）。
 /// - B 糖果貼紙：卡片依清單順序輪替四個糖果色＋4pt 白邊；白色圖示圓、白色價格膠囊、
 ///   白色「我要換」膠囊鈕；已申請＝天空藍卡＋白色虛線等待膠囊；不足＝白色進度格。
 /// - C 清爽繪本：白卡＋1.5pt 邊；64pt 淡色圖示框（價格標疊右上角）、外框「我要換」鈕；
@@ -804,12 +1145,91 @@ struct RewardCardView: View {
     }
 
     private var accessibilityText: Text {
+        Self.accessibilityText(reward: reward, balance: balance, canAfford: canAfford, isPending: isPending)
+    }
+
+    /// 三態朗讀文字（1.17 行為修正）：B／C 卡與 1.16 塗鴉卡（`LegacyRewardCardView`）共用，
+    /// 不影響畫面。
+    static func accessibilityText(reward: Reward, balance: Int, canAfford: Bool, isPending: Bool) -> Text {
         if isPending {
             return Text("\(reward.title)・等爸媽確認")
         }
         if canAfford {
             return Text("我要換：\(reward.title)，用 \(reward.cost) 顆星")
         }
-        return Text("\(reward.title)・還差 \(remaining) 顆")
+        return Text("\(reward.title)・還差 \(max(0, reward.cost - balance)) 顆")
+    }
+}
+
+/// 1.16（970e021）的獎勵卡原樣：可換＝粉色卡轉 −1.5°，買不起＝奶油色卡轉 +1.5° 且整張
+/// 0.55 半透明（仍可點，點了給「再存 N 顆」提示）；墨框圖示圓、墨框價格膠囊、手寫字。
+/// 只給 `legacyBody`；`RewardCardView` 是 1.17 B／C 的重寫版，兩者互不影響。
+///
+/// 接上的 1.17 行為修正（畫面不動）：圖示走 `Image(storedSymbol:)`；已申請（`isPending`）
+/// 照 1.16 不畫標記、但點了不再轉發（擋重複申請）；整張卡合併成一個 VoiceOver 元素，
+/// 三態文字和 B／C 卡相同。
+struct LegacyRewardCardView: View {
+    let reward: Reward
+    let canAfford: Bool
+    /// 目前星星數 —— 只用在朗讀文字「還差 N 顆」。
+    let balance: Int
+    /// 已申請、等家長確認：畫面不變，點擊不轉發。
+    let isPending: Bool
+    let onTap: () -> Void
+    @Environment(\.doodleTheme) private var theme
+
+    private var accent: Color {
+        canAfford ? theme.pink : theme.creamDeep
+    }
+
+    /// 已申請的卡不再轉發點擊（擋重複申請）。抽成純函數讓測試鎖住。
+    nonisolated static func forwardsTap(isPending: Bool) -> Bool {
+        !isPending
+    }
+
+    var body: some View {
+        Button {
+            if Self.forwardsTap(isPending: isPending) { onTap() }
+        } label: {
+            DoodleCard(background: accent, tilt: canAfford ? -1.5 : 1.5) {
+                VStack(spacing: 10) {
+                    Image(storedSymbol: reward.iconName)
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                        .padding(10)
+                        .background(Circle().fill(theme.paper))
+                        .overlay(Circle().stroke(theme.ink, lineWidth: 2.5))
+
+                    Text(reward.title)
+                        .font(.doodleHandwrite(16))
+                        .foregroundStyle(theme.ink)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+
+                    HStack(spacing: 4) {
+                        Image(systemName: "star.fill")
+                            .font(.caption)
+                            .foregroundStyle(theme.gold)
+                        Text("\(reward.cost)")
+                            .font(.doodleHandwrite(16))
+                            .foregroundStyle(theme.ink)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(theme.paper))
+                    .overlay(Capsule().stroke(theme.ink, lineWidth: 2))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(14)
+            }
+        }
+        .buttonStyle(.plain)
+        // S2.2.4: unaffordable cards stay TAPPABLE — the tap explains what's
+        // missing (toast + haptic) instead of silently ignoring the kid.
+        .opacity(canAfford ? 1.0 : 0.55)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(RewardCardView.accessibilityText(
+            reward: reward, balance: balance, canAfford: canAfford, isPending: isPending
+        ))
     }
 }
