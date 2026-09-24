@@ -13,7 +13,8 @@ import SwiftUI
 ///
 /// 這支測試釘住「外層容器裡只有 struct 呼叫、沒有 `some View` 區塊屬性」，避免之後有人把區塊
 /// 改回計算屬性。真正的堆疊量測在 `scratchpad/stack117/run_stack_gate.sh`（用
-/// `-Xlinker -stack_size -Xlinker 0x80000` 建 App，把每個畫面 × 三種風格各開一次）。
+/// `-Xlinker -stack_size -Xlinker 0x80000` 建 App，把每個畫面 × 三種風格各開一次）；手繪塗鴉加回後
+/// 用 `run_stack_gate_doodle.sh`（四種風格，多小的小孩的獎勵與日記、「我的」捲到風格卡）。
 final class MainThreadStackGuardTests: XCTestCase {
     private func source(_ relativePath: String) throws -> String {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -129,6 +130,12 @@ final class MainThreadStackGuardTests: XCTestCase {
         ("RewardShopView", RewardShopView.Body.self),
         ("DiaryListView", DiaryListView.Body.self),
         ("MyProfileView", MyProfileView.Body.self),
+        // 手繪塗鴉加回後「我的」頁與設定頁的兩張切換卡也各多一條 1.16 的畫法，一起量。
+        // 縮圖的四種畫法拆在 VisualStylePreviewCanvas（VisualStylePreview 的三條分支只放它的名字）。
+        ("VisualStyleSwitcher", VisualStyleSwitcher.Body.self),
+        ("DoodlePaletteSwitcher", DoodlePaletteSwitcher.Body.self),
+        ("VisualStylePreview", VisualStylePreview.Body.self),
+        ("VisualStylePreviewCanvas", VisualStylePreviewCanvas.Body.self),
     ]
 
     /// 只印出來（`[bodyTypeMetrics]` 開頭），供修前／修後比較；門檻在下一支。
@@ -149,14 +156,41 @@ final class MainThreadStackGuardTests: XCTestCase {
     /// | AgreementSheetView | 42、94 | 16、10 | 30、45 |
     ///
     /// 門檻只是絆線：把區塊寫回 `some View` 計算屬性會一下子超過；正常加幾個修飾子不會。
-    /// 真的要調高之前，先跑 `scratchpad/stack117/run_stack_gate.sh --stack 0x80000`（Debug 與
-    /// ReleaseHooks 各一次，iOS 26／27 各一台），48 個案例都過才調。
+    /// 真的要調高之前，先跑 `scratchpad/stack117/run_stack_gate_doodle.sh --stack 0x80000`（Debug 與
+    /// ReleaseHooks 各一次，iOS 26／27 各一台），76 個案例（19 個畫面 × 四種風格）都過才調。
     func testCrashScreensBodyTypesStayShallow() {
         let limits: [(label: String, type: Any.Type, depth: Int, modifiedContent: Int)] = [
             ("SettingsView", SettingsView.Body.self, 60, 100),
             ("DashboardView", DashboardView.Body.self, 32, 60),
             ("TravelMemoryView", TravelMemoryView.Body.self, 32, 45),
             ("AgreementSheetView", AgreementSheetView.Body.self, 30, 45),
+        ]
+        for limit in limits {
+            let metrics = Self.bodyTypeMetrics(limit.type)
+            XCTAssertLessThanOrEqual(metrics.depth, limit.depth,
+                                     "\(limit.label) 的 body 型別巢狀深度 \(metrics.depth) 超過 \(limit.depth)：區塊請寫成 struct")
+            XCTAssertLessThanOrEqual(metrics.modifiedContent, limit.modifiedContent,
+                                     "\(limit.label) 的 body 疊了 \(metrics.modifiedContent) 層 ModifiedContent，超過 \(limit.modifiedContent)：區塊請寫成 struct")
+        }
+    }
+
+    /// 手繪塗鴉加回後多了一條 1.16 畫法的畫面：body 型別不能再長。
+    ///
+    /// | 畫面 | 839c63a（沒有塗鴉） | 加回塗鴉 | 門檻 |
+    /// |---|---|---|---|
+    /// | MyProfileView | 深度 51、ModifiedContent 87 | 48、135（legacyBody＋styledBody） | 56、160 |
+    /// | RewardShopView | 37、70 | 35、108（legacyBody＋styledBody） | 42、130 |
+    /// | VisualStyleSwitcher | 34、59 | 38、72 | 44、90 |
+    /// | VisualStylePreview | 25、151 | 32、255 → 拆出 VisualStylePreviewCanvas 後 12、18 | 20、40 |
+    ///
+    /// 縮圖的四種畫法原本是計算屬性，body 的三條分支各攤一份；拆成 struct 之後 body 只剩名字。
+    /// 門檻和上一支一樣只是絆線，512 KB 閘門（`run_stack_gate_doodle.sh`，四種風格）全過的數字。
+    func testDoodleScreensBodyTypesStayShallow() {
+        let limits: [(label: String, type: Any.Type, depth: Int, modifiedContent: Int)] = [
+            ("MyProfileView", MyProfileView.Body.self, 56, 160),
+            ("RewardShopView", RewardShopView.Body.self, 42, 130),
+            ("VisualStyleSwitcher", VisualStyleSwitcher.Body.self, 44, 90),
+            ("VisualStylePreview", VisualStylePreview.Body.self, 20, 40),
         ]
         for limit in limits {
             let metrics = Self.bodyTypeMetrics(limit.type)

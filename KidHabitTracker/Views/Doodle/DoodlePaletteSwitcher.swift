@@ -556,7 +556,8 @@ struct VisualStylePreview: View {
     private static let naturalHeight: CGFloat = 88
     /// 1.16 的塗鴉縮圖畫在 84×50 的框裡（970e021 :133）；放進自然框時尺寸一律乘這個值，
     /// 塗鴉路的卡再用 `fixedHeight: 50` 縮回去，就是 1.16 那張 50pt 高的縮圖。
-    private static let legacyScale: CGFloat = naturalHeight / 50
+    /// （fileprivate：縮圖內容 `VisualStylePreviewCanvas` 的塗鴉縮圖要用。）
+    fileprivate static let legacyScale: CGFloat = naturalHeight / 50
 
     /// 自然框（137×88）整個放進 `size` 的等比縮放倍數（B／C 卡上的塗鴉縮圖用）。
     static func fitScale(for size: CGSize) -> CGFloat {
@@ -566,7 +567,7 @@ struct VisualStylePreview: View {
     var body: some View {
         if let fixedHeight {
             let scale = fixedHeight / Self.naturalHeight
-            preview
+            VisualStylePreviewCanvas(style: style, palette: palette)
                 .frame(width: Self.naturalWidth, height: Self.naturalHeight)
                 .scaleEffect(scale)
                 .frame(width: Self.naturalWidth * scale, height: fixedHeight)
@@ -584,7 +585,7 @@ struct VisualStylePreview: View {
                 .background(DoodleTheme.legacy(palette).paper)
                 .overlay {
                     GeometryReader { geo in
-                        preview
+                        VisualStylePreviewCanvas(style: style, palette: palette)
                             .frame(width: Self.naturalWidth, height: Self.naturalHeight)
                             .scaleEffect(Self.fitScale(for: geo.size))
                             .frame(width: geo.size.width, height: geo.size.height)
@@ -595,11 +596,25 @@ struct VisualStylePreview: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .accessibilityHidden(true)
         } else {
-            preview
+            VisualStylePreviewCanvas(style: style, palette: palette)
                 .aspectRatio(137.0 / 100.0, contentMode: .fit)
                 .frame(maxWidth: .infinity)
                 .accessibilityHidden(true)
         }
+    }
+}
+
+/// 縮圖內容：四種風格各畫各的（自然框 137×88 裡的東西）。獨立成 struct：`VisualStylePreview` 的
+/// 三條分支都要放一份縮圖，寫成計算屬性的話四種縮圖的完整型別會在 body 型別裡攤三次（手繪塗鴉加回
+/// 之後 body 型別巢狀深度 25→32、ModifiedContent 151→255）；struct 只留名字，內容等 SwiftUI 呼叫
+/// 它自己的 body 才產生（同 1.17.0 (2) 真機當機修正的拆法）。一樣不讀環境值。
+struct VisualStylePreviewCanvas: View {
+    let style: VisualStyle
+    /// 只有塗鴉縮圖用（照 1.16 色票）；B／C／經典的縮圖是固定色。
+    let palette: DoodlePalette
+
+    var body: some View {
+        preview
     }
 
     @ViewBuilder
@@ -617,7 +632,7 @@ struct VisualStylePreview: View {
     /// 轉 −2°）。顏色讀 `DoodleTheme.legacy(palette)`（1.16 讀環境 theme；縮圖不讀環境值）。
     private var doodlePreview: some View {
         let t = DoodleTheme.legacy(palette)
-        let k = Self.legacyScale
+        let k = VisualStylePreview.legacyScale
         return ZStack {
             t.paper
             VStack(spacing: 7 * k) {
