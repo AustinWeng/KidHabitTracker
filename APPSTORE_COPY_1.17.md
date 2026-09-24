@@ -9,6 +9,14 @@
 > **2026-09-24 更新**：對照最終程式（c1b54cb 與第三輪修正 0f09c2f）只修
 > 過時的敘述：下面的 PR7 警語、第五節「送審前請留意的兩點」（都已解決）、第六節查證表的行號、
 > 第八節回報摘要。三語文案、審核備註英文本文與字數都沒有動。
+> **2026-09-25 更新（Austin 2026-09-24 定案：1.16 的「手繪塗鴉」加回來當第四種風格）**：家長四選一（手繪塗鴉、
+> 糖果貼紙、清爽繪本、經典簡約）、小孩三選一（前三種）；所有人預設手繪塗鴉（升級與全新安裝都是，不做升級偵測），
+> 1.16 選過經典簡約的家長升級後維持經典簡約。這次改了：第零節第 3、4 點；第一節開頭加 B 路線的註、版本 A 三語（版本 B
+> 只更新合計字數）；第二節推廣文字三語；第三節描述三語的新句（和本機實測資料夾 `~/DianDianTest117/asc117/DESCRIPTION_1.17_draft.md`
+> 的定稿一致）；第四節加註、引言「雙風格」改「介面風格」，英文草稿只改 LOOK & FEEL 兩行（字數標題跟著改）；第六節查證表（風格三列、新增升級一列、雙向同步那一列加註）；第七節字數；
+> 第八節；新增第九節商店截圖兩案。
+> 風格名稱逐字取自 `Localizable.xcstrings`：手繪塗鴉 Doodle／らくがき風、糖果貼紙 Candy Stickers／キャンディシール、
+> 清爽繪本 Storybook／すっきり絵本、經典簡約 Classic／クラシック。程式行號以分支 `claude/1.17-doodle` 的 30cb237 為準。
 
 > **（2026-09-24 更新，原本的「PR7 FAIL」警語已過時）** 當時 `claude/1.17-ui25`（9abeaf8）的 PR7 驗收是 FAIL，
 > 列了 6 條必修（成員暱稱沒有設定入口、§6 檢視畫面不會自動跳出來、提示字串沒接畫面、「關於家庭同步
@@ -25,7 +33,10 @@
 2. **隱私標籤結論：1.17 不需要新增資料類型／類別**，5 種既有類型（Device ID、Photos or Videos、
    Health、Name、Other User Content）都還蓋得住新增的雲端欄位，維持「不與你連結」「App 功能」
    「非追蹤」。第五節原本請上架前留意的兩點，已在後續提交解決（2026-09-24 更新，見第五節）。
-3. **描述（Description）只有一段要改**：【家長這邊】的介面風格那一行，從「兩種」改「三種」。
+3. **描述（Description）只有一段要改**：【家長這邊】的介面風格那一行，從「兩種」改「四種」（2026-09-25：原本提案
+   是「三種」，手繪塗鴉加回來後改四種）。
+4. **商店截圖要不要改回手繪塗鴉：Austin 還沒決定。** 現有 60 張是小孩糖果貼紙、家長清爽繪本；第九節把「沿用新風格
+   截圖」和「改拍手繪塗鴉截圖」兩案的利弊並列，本文件不替 Austin 選。
 
 ---
 
@@ -34,46 +45,51 @@
 雙向同步的遠端開關（`memberSyncEnabled`）**預設關閉，要等 1.17 上架後才由 Austin 用 CloudKit
 Console 開發者模式手動打開**（SYNC_1.17_SPEC.md §0 決策 5、§7.1）。也就是說，送審當下、以及一般
 使用者剛更新到 1.17 的當下，這個功能在畫面上完全不存在（第六節查證表有程式碼證據）。這帶出一個文案問題：
-What's New 要不要提它。以下給兩個版本。
+What's New 要不要提它。以下給兩個版本。（2026-09-25 註：審核備註改走 B 路線之後，「上架後就打開」這個計畫已經改掉——
+1.17 上架期間開關一律是關的，要等下一版以開啟狀態送審通過才對 App Store 使用者打開，見 SUBMISSION.md 1.17.0 節與
+SYNC_1.17_SPEC.md §13。這段是當時的寫法，不影響下面兩個版本的比較。）
 
 ### 版本 A：完全不提（本文件預設採用）
 
-**zh-Hant（繁體中文，主要語言）　243 字元**
+**zh-Hant（繁體中文，主要語言）　275 字元**
 
 ```
-全新雙風格畫面：孩子自己選「糖果貼紙」或「清爽繪本」，換上喜歡的樣子
+新增兩種畫面風格：「糖果貼紙」和「清爽繪本」，想換就換
 
 介面風格
-- 孩子在「我的」頁可以選「糖果貼紙」（繽紛貼紙風）或「清爽繪本」（柔和筆觸風），喜歡哪種自己決定
-- 家長在設定的「外觀」還可以另外選「經典簡約」，一樣是三選一
+- 原本的「手繪塗鴉」照舊是預設畫面，更新後不用重新設定
+- 孩子在「我的」頁可以改選「糖果貼紙」（繽紛貼紙風）或「清爽繪本」（柔和筆觸風），想換回「手繪塗鴉」也隨時可以
+- 家長在設定的「外觀」一樣有這三種，另外還能選「經典簡約」，共四種
 - 每個人各自選、只改變自己看到的畫面：你選的風格不會影響其他家人，任務、星星、獎勵等共用資料都不受影響，隨時可以換
 
 也包含：
 - 「誰在使用？」選人畫面：家裡有 3 個以上小孩時，卡片改成自動換行、置中排列，不會再被擠壓變形或看不到內容
 ```
 
-**en-US（English）　585 字元**
+**en-US（English）　725 字元**
 
 ```
-New Look & Feel: kids pick their own style, Candy Stickers or Storybook
+Two new looks: Candy Stickers and Storybook, and kids can pick their own
 
 Look & Feel
-- On the "Me" page, kids can choose Candy Stickers (bright, sticker-covered) or Storybook (soft, clean linework) - whichever they like
-- Parents get a third option, Classic, under Settings > Appearance
+- Doodle, the hand-drawn look you already know, stays the default, so there's nothing to set up after updating
+- On the "Me" page, kids can switch to Candy Stickers (bright, sticker-covered) or Storybook (soft, clean linework), or go back to Doodle anytime
+- Parents get the same three under Settings > Appearance, plus Classic: four in all
 - Everyone chooses for themselves: your style only changes your own screen, shared tasks, stars and rewards are unaffected, and you can switch anytime
 
 Also in this release:
 - The "Who's playing?" picker: with 3 or more kids, cards now wrap onto centered rows instead of getting squeezed or cut off
 ```
 
-**ja（日本語）　298 字元**
+**ja（日本語）　374 字元**
 
 ```
-新しいデザイン：お子さんが選べる「キャンディシール」か「すっきり絵本」
+新しいデザインが2つ登場：「キャンディシール」と「すっきり絵本」
 
 見た目のスタイル
-- お子さんは「わたし」ページで「キャンディシール」（にぎやかなシール風）か「すっきり絵本」（やさしい線画風）を選べます
-- 保護者は設定の「外観」でもうひとつ「クラシック」も選べます（3つから選択）
+- おなじみの「らくがき風」はこれまでどおり標準のデザインです。アップデート後に設定し直す必要はありません
+- お子さんは「わたし」ページで「キャンディシール」（にぎやかなシール風）か「すっきり絵本」（やさしい線画風）に切り替えられます。「らくがき風」にもいつでも戻せます
+- 保護者は設定の「外観」で同じ3つに加えて「クラシック」も選べます（4つから選択）
 - 選ぶのはひとりずつ。自分の画面だけが変わり、タスクやほし、ごほうびなど共有データには影響しません。いつでも変更できます
 
 このバージョンには次も含まれます：
@@ -84,21 +100,21 @@ Also in this release:
 
 在版本 A 的「也包含」段落之後，各語言再加一段：
 
-**zh-Hant　（下面 93 字元，接在版本 A 之後、中間空一行，合計 338 字元）**
+**zh-Hant　（下面 93 字元，接在版本 A 之後、中間空一行，合計 370 字元）**
 
 ```
 雙向同步，準備中
 - 我們正在為「家長之間的雙向同步」做準備：未來不論用哪個 Apple ID 加入家庭，家長都能一起新增與修改家庭資料。這項功能還在測試、尚未開放，準備好後會再另行通知
 ```
 
-**en-US　（下面 238 字元，接在版本 A 之後、中間空一行，合計 825 字元）**
+**en-US　（下面 238 字元，接在版本 A 之後、中間空一行，合計 965 字元）**
 
 ```
 Getting ready: two-way sync between parents
 - We're laying the groundwork so parents who join with any Apple ID can add and edit shared family data together. It's still in testing and not turned on yet - we'll let you know when it's ready
 ```
 
-**ja　（下面 107 字元，接在版本 A 之後、中間空一行，合計 407 字元）**
+**ja　（下面 107 字元，接在版本 A 之後、中間空一行，合計 483 字元）**
 
 ```
 準備中：保護者どうしの双方向同期
@@ -127,29 +143,31 @@ App 內公告可以再用。
 
 三語都不提雙向同步，理由同上（推廣文字比 What's New 更顯眼，更沒有必要主動提示還沒開放的功能）。
 
-**zh-Hant　89 字元**
+**zh-Hant　102 字元**
 
 ```
-全新雙風格畫面：孩子在「我的」頁自選「糖果貼紙」或「清爽繪本」，家長還能選「經典簡約」，每人各自設定、互不影響。家裡小孩多也不擠：「誰在使用？」選人畫面重新排版，卡片不再被擠壓。
+新增兩種畫面風格：孩子在「我的」頁可以把預設的「手繪塗鴉」換成「糖果貼紙」或「清爽繪本」，家長還能選「經典簡約」，每人各自設定、互不影響。家裡小孩多也不擠：「誰在使用？」選人畫面重新排版，卡片不再被擠壓。
 ```
 
-**en-US　166 字元**
+**en-US　168 字元**
 
 ```
-New: kids pick Candy Stickers or Storybook, parents can add Classic too - each choice only changes your own screen. Plus a tidier "Who's playing?" picker for 3+ kids.
+New: Candy Stickers and Storybook join Doodle; parents can add Classic too. Each choice only changes your own screen. Plus a tidier "Who's playing?" picker for 3+ kids.
 ```
 
-**ja　103 字元**
+**ja　112 字元**
 
 ```
-新登場：お子さんは「キャンディシール」か「すっきり絵本」を選べ、保護者は「クラシック」も選択可。選ぶのはひとりずつ、自分の画面だけ変わります。「だれがつかう？」画面もお子さんが3人以上で見やすくなりました。
+新デザイン2種：お子さんは標準の「らくがき風」から「キャンディシール」「すっきり絵本」に切り替え可、保護者は「クラシック」も選べます。自分の画面だけ変わります。「だれがつかう？」画面もお子さんが3人以上で見やすくなりました。
 ```
 
 ---
 
 ## 三、描述（Description，上限 4,000 字元）要改的段落（只列 diff）
 
-只有【家長這邊】清單裡「介面風格」那一行要改，其餘段落不動。雙向同步不提（原因同第一節：功能還沒
+只有【家長這邊】清單裡「介面風格」那一行要改，其餘段落不動（2026-09-25 改成四種風格；新句和本機實測資料夾
+`~/DianDianTest117/asc117/DESCRIPTION_1.17_draft.md` 的定稿逐字相同：en 用「. 」分句、ja 用「子ども」，都是照
+現行描述的寫法，理由見該稿附註）。雙向同步不提（原因同第一節：功能還沒
 開放，描述是常態性文字，不該描述使用者現在用不到的東西）；「誰在使用？」排版修正是 bug fix，也不
 放進以功能為主的描述。
 
@@ -157,28 +175,28 @@ New: kids pick Candy Stickers or Storybook, parents can add Classic too - each c
 
 ```diff
 - 兩種介面風格：手繪塗鴉或經典簡約
-+ 三種介面風格：孩子選「糖果貼紙」或「清爽繪本」，家長還可以選「經典簡約」，每人各自設定
++ 四種介面風格：孩子選「手繪塗鴉」（預設）、「糖果貼紙」或「清爽繪本」，家長還可以選「經典簡約」，每人各自設定
 ```
 
-行變更 +27 字元；描述總字數 1298 → **約 1325 / 4000**。
+行變更 +38 字元；描述總字數 1,298 → **1,336 / 4,000**。
 
 ### en-US
 
 ```diff
 - Two interface styles: playful hand-drawn doodle, or clean classic
-+ Three interface styles: kids pick Candy Stickers or Storybook, parents can also choose Classic - everyone sets their own
++ Four interface styles: kids pick Doodle (the default), Candy Stickers or Storybook, and parents can also choose Classic. Everyone sets their own
 ```
 
-行變更 +55 字元；描述總字數 3343 → **約 3398 / 4000**。
+行變更 +79 字元；描述總字數 3,343 → **3,422 / 4,000**。
 
 ### ja
 
 ```diff
 - 手描き風／クラシックの2つのデザイン
-+ 3つのデザイン：お子さんは「キャンディシール」か「すっきり絵本」、保護者は「クラシック」も選べます（それぞれ個別に設定）
++ 4つのデザイン：子どもは「らくがき風」（標準）・「キャンディシール」・「すっきり絵本」から選べ、保護者は「クラシック」も選べます（それぞれ個別に設定）
 ```
 
-行變更 +42 字元；描述總字數 1601 → **約 1643 / 4000**。
+行變更 +57 字元；描述總字數 1,601 → **1,658 / 4,000**。
 
 三語改完都還在 4000 字元上限之內，有充分餘裕，不需要砍別的段落。
 
@@ -186,12 +204,16 @@ New: kids pick Candy Stickers or Storybook, parents can add Classic too - each c
 
 ## 四、審核備註（App Review Information → Notes，英文為主，上限 4,000 字元）
 
-沿用 `APPSTORE_REVIEW_NOTES.md`「ASC 貼上版」的結構與語氣，把 1.17 的兩件事（雙風格、選人排版
+> **2026-09-25**：送審用的審核備註是 B 路線的定稿候選（本機實測資料夾 `~/DianDianTest117/asc117/REVIEW_NOTES_1.17_B.md`，
+> 中文對照 `REVIEW_NOTES_1.17_B_zh.md`），本節是 2026-09-23 的草稿，保留作紀錄。手繪塗鴉加回來之後只把下面
+> LOOK & FEEL 兩行改成四種風格（手繪塗鴉是預設），字數跟著更新；英文其他段落沒動（下面引言的「雙風格」順手改成「介面風格」）。
+
+沿用 `APPSTORE_REVIEW_NOTES.md`「ASC 貼上版」的結構與語氣，把 1.17 的兩件事（介面風格、選人排版
 修正）加進去、把「雙向同步」整段用一個獨立小節主動向審核員交代**為什麼看不到、看不到是不是正常**。
 既有的旅行回憶／語音日記／其他流程段落做了精簡（這兩個功能已經審過兩次，不需要每次都給完整步驟），
 空間讓給新內容。
 
-**English（3,805 字元，UTF-16 同碼，上限 4,000）**
+**English（3,838 字元，UTF-16 同碼，上限 4,000；2026-09-25 前是 3,805）**
 
 ```
 DotDot Tasks is a family chore and star-reward app with no account system and no server of ours: data stays on the device and in CloudKit (see ICLOUD). No demo account is needed. No ads, analytics, tracking or third-party SDKs.
@@ -203,8 +225,8 @@ SETUP
 2. Tap "Parent Zone" > PIN 0000 (default, shown on screen). 3 wrong PINs trigger a short cooldown, never a permanent lock.
 
 LOOK & FEEL (1.17, new)
-- Child "Me" tab > "Look & Feel": choose "Candy Stickers" or "Storybook", effective immediately for that child only.
-- Parent Settings > "Appearance": "Candy Stickers", "Storybook", or "Classic". Each parent's device keeps its own choice.
+- Child "Me" tab > "Look & Feel": "Doodle" (default), "Candy Stickers" or "Storybook", effective immediately for that child only.
+- Parent Settings > "Appearance": "Doodle" (default), "Candy Stickers", "Storybook", or "Classic". Each parent's device keeps its own choice.
 
 WHO'S PLAYING PICKER (1.17)
 Layout fix only: with 3+ children, profile cards wrap onto centered rows instead of being squeezed. No behavior change.
@@ -308,14 +330,18 @@ App Functionality（同步家庭資料本身），不是分析、不是追蹤，
 
 ## 六、查證表（每一條宣稱都對得到程式碼或字串）
 
+> 2026-09-25：寫「行號為塗鴉分支 30cb237」的列是新行號；其他列仍是 2026-09-24 最終程式的行號。69c7da0（真機當機修正）
+> 把 `SettingsView` 等七個家長畫面拆成 struct 之後，那些列裡 `SettingsView.swift` 的行號已經位移，送審前要對送審的提交重新核對。
+
 | 宣稱 | 證據 |
 |---|---|
-| 孩子在「我的」頁選「糖果貼紙」／「清爽繪本」，即時生效、只影響自己 | `Views/Child/MyProfileView.swift:43` 呼叫 `VisualStyleSwitcher()`；`Utilities/VisualStyle.swift:22` `enum VisualStyle`；DESIGN_1.17_STYLES.md §4.1 `visualStyle.<ownerID>` 各自存、不進 CloudKit |
-| 家長在設定「外觀」可選「糖果貼紙」「清爽繪本」「經典簡約」 | `Views/Parent/SettingsView.swift:920`（`appearanceSection`）、`:930`（`VisualStyleSwitcher`）、`:940`（section header 字串「外觀」）（行號為最終程式） |
-| 按鈕/選項名稱「糖果貼紙」「清爽繪本」「經典簡約」「主題顏色」「外觀」「誰在使用？」 | `Localizable.xcstrings`：`"糖果貼紙"`→`Candy Stickers`/`キャンディシール`；`"清爽繪本"`→`Storybook`/`すっきり絵本`；`"經典簡約"`→`Classic`/`クラシック`；`"外觀"`→`Appearance`/`外観`；`"誰在使用？"`→`Who's playing?`/`だれがつかう？` |
+| 孩子在「我的」頁選「手繪塗鴉」（預設）／「糖果貼紙」／「清爽繪本」，即時生效、只影響自己（2026-09-25 更新） | `Views/Child/MyProfileView.swift:128`（糖果貼紙／清爽繪本的版面）與 `:599`（手繪塗鴉的 1.16 版面）都呼叫 `VisualStyleSwitcher()`，預設選項是 `childChoices`；`Utilities/VisualStyle.swift:24` `enum VisualStyle`、`:33` `childChoices = [.doodle, .candy, .storybook]`；DESIGN_1.17_STYLES.md §4.1 `visualStyle.<ownerID>` 各自存、不進 CloudKit（行號為塗鴉分支 30cb237） |
+| 家長在設定「外觀」可選「手繪塗鴉」「糖果貼紙」「清爽繪本」「經典簡約」（2026-09-25 更新） | `Views/Parent/SettingsView.swift:2907-2931`（`SettingsAppearanceSection`，真機當機修正 69c7da0 把原本的 `appearanceSection` 拆成 struct）：`:2918` `VisualStyleSwitcher(choices: VisualStyle.parentChoices…)`、`:2920` 標題「家長畫面風格」、`:2928` section header 字串「外觀」；`Utilities/VisualStyle.swift:35` `parentChoices = [.doodle, .candy, .storybook, .classic]`（行號為塗鴉分支 30cb237） |
+| 按鈕/選項名稱「手繪塗鴉」「糖果貼紙」「清爽繪本」「經典簡約」「主題顏色」「外觀」「誰在使用？」 | `Localizable.xcstrings`：`"手繪塗鴉"`→`Doodle`/`らくがき風`（`:12184`，和 1.16 的 `ParentUIStyle` 共用同一個 key）；`"主題顏色"`→`Theme Colors`/`テーマカラー`；`"糖果貼紙"`→`Candy Stickers`/`キャンディシール`；`"清爽繪本"`→`Storybook`/`すっきり絵本`；`"經典簡約"`→`Classic`/`クラシック`；`"外觀"`→`Appearance`/`外観`；`"誰在使用？"`→`Who's playing?`/`だれがつかう？` |
 | 每人各自設定、不影響其他家人 | DESIGN_1.17_STYLES.md §4.1：`visualStyle.<ownerID>` 只存本機 UserDefaults，「和 `doodlePalette` 一樣只存本機、不進 CloudKit」 |
+| 原本的手繪塗鴉照舊是預設、更新後不用重新設定；1.16 選過經典簡約的家長維持經典簡約（2026-09-25 新增） | `Utilities/VisualStyle.swift:45-47`（`defaultStyle` 每個角色都回 `.doodle`）、`:61-73`（`resolveStored`：家長舊 key `parentUIStyle`＝`classic` → 經典簡約，其餘 → 手繪塗鴉）；`Utilities/DoodleTheme.swift:404-416`（家長第一次讀到時寫回）；DESIGN_1.17_STYLES.md §4.5 升級規則；測試 `VisualStyleTests.testResolveStoredTable`、`testLegacyClassicParentMigratesToClassic`、`testLegacyDoodleParentStaysDoodle`（行號為塗鴉分支 30cb237）。TestFlight 裝過 1.17.0 (1)／(2) 的家長會維持清爽繪本（§4.5 註），不影響 App Store 使用者 |
 | 「誰在使用？」3 個以上小孩改成自動換行、置中 | `Views/Launch/ProfilePickerView.swift:51-56` 註解與 `ChildCardGridLayout` struct（`:354` 起，行號為最終程式）；單元測試 `KidHabitTrackerTests/ChildCardGridLayoutTests.swift` |
-| 雙向同步遠端開關預設關閉、要上架後才由開發者打開 | SYNC_1.17_SPEC.md §0 決策 5、§7.1：「建立順序：在 1.17 送審之前，由 Austin 用 Console 開發者模式建好這筆記錄…並設 `memberSyncEnabled`＝0」 |
+| 雙向同步遠端開關預設關閉、要上架後才由開發者打開（2026-09-25：B 路線後改成 1.17 期間一律關閉，下一版以開啟狀態送審通過才打開） | SYNC_1.17_SPEC.md §0 決策 5、§7.1：「建立順序：在 1.17 送審之前，由 Austin 用 Console 開發者模式建好這筆記錄…並設 `memberSyncEnabled`＝0」 |
 | 開關關閉時「家庭成員」「最近刪除」等入口完全不存在 | `Views/Parent/SettingsView.swift:1094-1098`：`if syncService.creatorRoster != nil { familyMembersRow }`（註解：「開關關閉時 creatorRoster 永遠 nil → 這一列一行都不長」）；「這台裝置的名稱」「這台的暱稱」兩列也只在雙向路線出現（`:1099-1110`）；`if syncService.memberNeedsActivationReview`（`:1113`）；`hasRecentDeletions` 才顯示「最近刪除」列（`:1121`）（行號為最終程式） |
 | 開關關閉時的畫面與前一版逐像素相同 | 本機實測資料夾 `~/DianDianTest117/PR7_VERDICT.md`：「開關關閉時的畫面…總覽、設定頁（家庭區、同步區、底部）在 candy 和 classic 都相同；設定頁頂端只有示範小孩排序不同，這是資料雜訊」（驗收通過項） |
 | 1.17 不需要新增隱私標籤類別 | SYNC_1.17_SPEC.md §2.3、§2.4 欄位清單；`FamilyMember.label` 規格「不自動帶入裝置名稱或 Apple ID 名稱」；AppConfig 欄位只有設定值 |
@@ -328,18 +354,26 @@ App Functionality（同步家庭資料本身），不是分析、不是追蹤，
 
 | 欄位 | zh-Hant | en-US | ja | 上限 |
 |---|---|---|---|---|
-| whatsNew（版本 A） | 243 | 585 | 298 | 4,000 |
-| whatsNew（版本 B） | 338 | 825 | 407 | 4,000 |
-| promotionalText | 89 | 166 | 103 | 170 |
-| description（改動後估計） | ~1,325 | ~3,398 | ~1,643 | 4,000 |
-| reviewNotes（英文） | — | 3,805 | — | 4,000 |
+| whatsNew（版本 A） | 275 | 725 | 374 | 4,000 |
+| whatsNew（版本 B） | 370 | 965 | 483 | 4,000 |
+| promotionalText | 102 | 168 | 112 | 170 |
+| description（改動後） | 1,336 | 3,422 | 1,658 | 4,000 |
+| reviewNotes（英文，第四節草稿） | — | 3,838 | — | 4,000 |
+| reviewNotes（英文，送審用 B 版定稿候選） | — | 3,955（換行以 CRLF 計 3,990） | — | 4,000 |
+
+2026-09-25 以前（三種風格版）的數字：whatsNew 版本 A 243／585／298、版本 B 338／825／407，推廣文字 89／166／103，
+描述約 1,325／3,398／1,643，第四節審核備註草稿 3,805。
 
 ---
 
 ## 八、回報摘要
 
-- **各段字數**：見第七節表格；全部在上限之內，餘裕最小的是審核備註（3,805／4,000，餘 195 字元）
-  與 en-US 描述（改動後約 3,398／4,000，餘約 600 字元）。
+- **各段字數**（2026-09-25 更新）：見第七節表格；全部在上限之內。餘裕最小的是 en-US 推廣文字（168／170，
+  餘 2 字元）與送審用的 B 版審核備註（3,955／4,000，換行以 CRLF 計 3,990，餘 10）；en-US 描述改動後
+  3,422／4,000，餘 578 字元。
+- **手繪塗鴉加回（2026-09-25）**：What's New、推廣文字、描述都改成「新增兩種風格、原本的手繪塗鴉照舊是預設」的
+  口徑：小孩三種、家長四種，風格名稱逐字對照 `Localizable.xcstrings`。商店截圖要不要改回手繪塗鴉還沒決定，
+  第九節兩案並列。
 - **What's New 兩個版本**：版本 A（完全不提雙向同步）與版本 B（「準備中」的準確措辭），三語都已
   寫在第一節；**本文件建議用版本 A**，主要理由是避免主動引導審核員去找一個當下確實找不到、但
   提了之後對方可能會特別去確認的東西——這件事該對審核員交代的地方是審核備註，不是給一般使用者看
@@ -353,3 +387,39 @@ App Functionality（同步家庭資料本身），不是分析、不是追蹤，
 - **額外發現（2026-09-24 更新）**：當時 `claude/1.17-ui25`（`9abeaf8`）的 PR7 驗收是 FAIL；成員暱稱設定入口、
   §6 檢視畫面自動跳出、提示接線等必修項已在 ee5f005 修完，之後的 adf211e、c1b54cb 與第三輪修正 0f09c2f 又補了
   實測前必修。這些都只在遠端開關打開後才會被使用者遇到，不影響送審本身。
+
+---
+
+## 九、商店截圖：兩案並列（2026-09-25 新增，待 Austin 決定，本文件不選）
+
+**現況**：`asc_push_117.py` 預設上傳的 60 張（三語 × iPhone 6.9 吋／iPad 13 吋 × 10 張）是手繪塗鴉加回之前拍的：
+小孩畫面（01 今天、05 語音日記、07 獎勵、09 煙火、10 選人）是糖果貼紙，家長畫面（02、03 旅行、04 成長、06 旅行
+共享、08 總覽）是清爽繪本；2026-09-24 凌晨拍完，存在本機實測資料夾 `~/DianDianTest117/shots117/final/`。1.17 定案後
+所有人預設手繪塗鴉，所以這批截圖和使用者打開 App 預設看到的畫面不一樣。10 張裡沒有一張畫到畫面風格切換卡。
+
+### 案一：沿用現有的新風格截圖
+
+- **好處**
+  - 不用重拍：60 張已經拍好，送審時程不變。
+  - 商店頁直接看得到這一版新增的兩種風格，和 What's New「新增兩種畫面風格」呼應。
+  - 和上一版（1.16）商店頁的手繪塗鴉截圖看得出差別，老使用者一眼知道有新樣子。
+- **壞處**
+  - 新下載或從 1.16 更新的使用者，預設看到的是手繪塗鴉，要自己到「我的」頁或設定 → 外觀切換，才會看到截圖的
+    樣子，可能覺得截圖和 App 對不上。
+  - 截圖畫的是 App 裡選得到、但不是預設的畫面；審核員打開 App 看到的也是手繪塗鴉，要靠審核備註 LOOK & FEEL
+    那段（已寫「Doodle (default)」與切換路徑）對上。
+  - 商店頁看不到手繪塗鴉，偏好原本樣子的使用者從截圖看不出它還在、而且還是預設。
+
+### 案二：改拍手繪塗鴉截圖
+
+- **好處**
+  - 截圖就是打開 App 預設看到的畫面，新使用者的期待和實際一致，不需要靠審核備註解釋。
+  - 和上一版商店頁同一種風格，老使用者更新後看到的和商店頁一樣。
+- **壞處**
+  - 要重拍、重合成、重新驗收 60 張（同一套取景與示範資料，拍攝用 DEBUG 掛鉤 `-screenshotVisualStyle=doodle`），
+    送審要往後排。
+  - 商店頁看不到 1.17 新增的兩種風格：What's New 說「新增兩種畫面風格」，截圖卻和 1.16 幾乎一樣。
+  - 如果想省下重拍、直接沿用 1.16 上架的截圖，要逐張核對和 1.17 的畫面是否一致；已知 iPad 07「遊樂園一日遊」
+    的獎勵圖示在 1.16 截圖是空白圓（1.17 已改成備用圖示）。
+
+不論選哪一案，推素材時用 `asc_push_117.py` 的 `--shots-dir` 指到那一組截圖；決定之前不要推截圖。

@@ -1,5 +1,5 @@
 # 點點任務 1.17 三機實測腳本（TestFlight、Production、真實家庭 FSXLS3UC5F）
-
+> **1.17.0 (3)（手繪塗鴉加回來當第四種風格、所有人預設手繪塗鴉）的同步程式與 (2) 相同，(3) 只做介面冒煙，不重跑本腳本。** 本腳本要在 (2) 上跑完：(3) 起已申請、等家長確認的獎勵點了不再受理（擋重複申請），10-4「再兌換一次」在 (3) 做不到；實測做完之前 A、B 不要裝 (3)（TestFlight 的自動更新先關掉）。依畫面風格而不同的四處（總覽的離開箭頭、累積星星、總覽的今日進度、獎勵卡的兌換按鈕）兩種都寫了，以畫面為準：(2) 沒選過風格時是小孩糖果貼紙、家長清爽繪本（1.16 選過經典簡約的家長是經典簡約，這幾處照手繪塗鴉那一種），(3) 沒選過時是手繪塗鴉（裝過 (1)／(2) 的手機，家長維持當時存下的清爽繪本）（2026-09-25 只做行內改寫，行數與行號都沒變）。
 > **狀態：草稿，還沒有實機跑過。** 2026-09-23 由 Claude 依 SYNC_1.17_SPEC.md §11.3（18 步主線）與 §11.4（事前事後備份比對）改寫成 Austin 實際做得到的版本；同一天依獨立審查意見修訂；2026-09-24 對照最終程式再修訂一次（見下方兩則「修訂紀錄」）。
 > **程式碼行號有兩種**：2026-09-24 改寫或新增的地方（修訂紀錄第一則列出的段落，主要是 §0、§0.1、§3.1、§3.3、§3.4 第 4 點、§4 P1／P2、段 10、§9、§10、附錄 C 補充）以**最終程式**為準＝提交 0f09c2f（分支 claude/1.17；c1b54cb 之後的「實測前必修第三輪」修正，獨立驗收 PASS），用 `git show 0f09c2f:<檔案>` 讀。介面分支 claude/1.17-ui25 合併進主線之後，它改到的檔行號會再位移：本腳本引用的有 `SettingsView.swift`、`RewardManagementView.swift`、`Localizable.xcstrings`；同步程式（`CloudKitSyncService.swift`、`SyncLabView.swift`、`Services/FamilyCloud/` 底下）那個分支沒有改。其餘段落仍以 ee5f005 為準，用 `git show ee5f005:<檔案>` 讀。畫面文字逐一對照 KidHabitTracker/Views/ 的原始碼與 `Localizable.xcstrings`（繁中介面）。標「推論」的地方是讀程式碼得到的預期，實測時以畫面為準。
 > **全部步驟要在同一個日曆天內做完，建議早上 8 點前後開始。** 第 13 步的全勤、重交的任務與附錄 A 的帳本都以「今天」為準；跨過午夜，排程會產生新一天的任務、全勤換一天計算，後面的預期就對不上。早上開始還有一個好處：真實小孩今天的任務多半還沒做完，第 13 步的前提比較容易成立。
@@ -95,7 +95,7 @@
 | 1 | 覆寫接進同步流程，含下方第 1 到 7 點（第 6 點是同步實驗室的「ext 那一行」） | ✅ 已接（adf211e「實測前必修 A」；c1b54cb 加上重開防護、未就緒原因與 ext 那一行的最終格式；第三輪修正 0f09c2f 把重開防護改成只擋建立者）。位置見下方每一點的「最終」 | 「強制開啟」沒效果，第 2 步以後全部做不了；沒有 ext 那一行，收尾與緊急停止確認不了家庭記錄是不是真的關了 | 開發線 |
 | 2 | Production schema 部署：FamilyMember、AppConfig 兩個 record type，FamilySync 的 ext 欄位，FamilyMember.familyCode 的 QUERYABLE 索引，三個型別的權限 | ✅ 2026-09-23 22:04（台北）已部署，部署後讀回三個型別的欄位、索引、權限都符合預期（本機實測資料夾 `~/DianDianTest117/DEPLOY_1.17_REPORT.md` §3；§4 P2） | A 第一次寫擴充欄位就失敗，雲端共享卡出現紅字「雲端服務設定中，請稍後再試或聯絡開發者」 | Austin |
 | 3 | Production 的 appconfig-v1 已用 Console 開發者模式建好：memberSyncEnabled＝0、generation＝0、minBuild＝0（或不大於 TestFlight build 號）、heldChildDeletionHours＝24 | ✅ 2026-09-23 22:10 已建：四個值如左，note 留空，Created By 與 Modified By 都是 `_1095e3d78c9d7b880c11aa725ed5f173`（和 `AppConfigSwitch.swift:34` 逐字相同；本機實測資料夾 `~/DianDianTest117/DEPLOY_1.17_REPORT.md` §4） | 清掉覆寫時沒有「驗證過的 0」可以把兩台拉回關閉；第 7、10 步要改的欄位不存在 | Austin |
-| 4 | TestFlight build 用**最終合併後的主線**打包（1.17.0 (1)，§4 P1） | 待上傳。2026-09-23 22:10 盤點時 TestFlight 還沒有任何 1.17 build（本機實測資料夾 `~/DianDianTest117/ASC_STATE_1.17.md`） | 本腳本的預期照最終程式寫，較舊的 build 對不上：ee5f005 的「強制開啟」根本沒有效果；c1b54cb 的 B 會在 10-1 就被重開防護擋回 1.16，段 10 從 10-1 起全部走樣 | 開發線 |
+| 4 | TestFlight build 用**最終合併後的主線**打包（1.17.0 (2)，§4 P1；(1) 真機當機、(3) 做不了 10-4，見第 2 行） | (2)（839c63a）2026-09-25 03:02 已上傳 TestFlight。2026-09-23 22:10 盤點時 TestFlight 還沒有任何 1.17 build（本機實測資料夾 `~/DianDianTest117/ASC_STATE_1.17.md`） | 本腳本的預期照最終程式寫，較舊的 build 對不上：ee5f005 的「強制開啟」根本沒有效果；c1b54cb 的 B 會在 10-1 就被重開防護擋回 1.16，段 10 從 10-1 起全部走樣 | 開發線 |
 | 5 | 版本號改成 1.17.0 | ✅ `project.yml:33-34` 已是 `MARKETING_VERSION: "1.17.0"`、`CURRENT_PROJECT_VERSION: "1"`（adf211e） | 無法上傳 TestFlight | 開發線 |
 | 6 | **TestFlight 測試員只有 Austin 的兩個 Apple ID（mchiao、sunfly）**，外部測試群組沒有加入這個 build | 內部群組「測試」會自動拿到每個 build。2026-09-23 22:10 盤點：外部群組「Family」另有 3 位測試員、開著不限人數的公開連結，目前沒有 1.17 build 拿不到；**上傳 1.17 時不要把它加進「Family」**（本機實測資料夾 `~/DianDianTest117/ASC_STATE_1.17.md`）。**2026-09-24 00:44 已清理**（Austin 授權，經 App Store Connect API）：「Family」移出那 3 位（只移出群組）、關閉公開連結，只剩 sunfly（本機實測資料夾 `~/DianDianTest117/asc117/family_cleanup/write_log_3.json`） | 第 7、10 步要在 Console 改 appconfig-v1。如果點錯欄位、誤把 memberSyncEnabled 改成 1，每一個裝了 TestFlight 1.17 的家庭，建立者下一輪都會把 extSyncState 寫成 on，整個家庭進入雙向（最終程式 `AppConfigSwitch.swift:247-258`）。測試員只有這兩個帳號，影響範圍就只有 FSXLS3UC5F | Austin（App Store Connect → TestFlight） |
 
@@ -301,7 +301,7 @@ B 建的兩個任務刻意指派給測試寶17乙，讓測試寶17 的「今天�
 > 本節引用的程式行號是最終程式（提交 0f09c2f）的。**介面分支合併後 SettingsView 行號會再位移**（claude/1.17-ui25 改過 `SettingsView.swift`），到時以段落內容為準。
 
 - **【進家長】**：「誰在使用？」→ 點家長頭像 → 輸入家長 PIN → 進「家長管理台」。
-- **【切小孩 X】**：家長管理台左上角的箭頭（離開家長模式）→「誰在使用？」→ 點 X。回家長：小孩畫面左上角的小房子圖示 →「誰在使用？」→【進家長】。
+- **【切小孩 X】**：家長管理台的箭頭（離開家長模式；手繪塗鴉與經典簡約在左上角，糖果貼紙與清爽繪本在右上角）→「誰在使用？」→ 點 X。回家長：小孩畫面左上角的小房子圖示 →「誰在使用？」→【進家長】。
 - **【小孩送出 T】**：小孩的「今天」→「今天的任務」找到 T → 按卡片右側的圓形勾勾，卡片變成沙漏（等爸媽確認）。
 - **【通過 T】**：家長「審核」tab →「待審核」→ T 那一列按「通過」。
 - **【退回 T】**：「審核」→ T 那一列按「退回」→「退回原因」填「測試退回」→ 右上「確定退回」。
@@ -336,7 +336,7 @@ B 建的兩個任務刻意指派給測試寶17乙，讓測試寶17 的「今天�
     - `state:` 是上一輪的角色與啟用狀態，例如 `role=member activated=true gen=0`。這台從沒走過雙向是 `-`；關閉之後 `role` 會留著、`activated` 變成 false（`SyncLabView.swift:210-214`、`StarEventRecorder.swift:469-481`）。
     - 建立者的 `creatorRound` 長這樣：`members=1/1 missing=0 skipped=0 applied=1 confirm=0 paired=0/0 held=0 unexplained=0 deletions=0 delayed=0 due=0 vaulted=0 attempts=1`（`paired`＝這一輪配對規則跟著略過的筆數／退回在等扣星的筆數，`CloudKitSyncService.swift:1713-1728`）。回到 1.16 路線之後這一行停在最後一輪建立者路線的值。
 - **【重讀開關】**：【同步實驗室】→「立刻重讀開關」→ 確認讀取時間更新、摘要是預期的值 →「完成」。這一步一定會跑一輪家庭同步，所以也是 1.16 路線上的【A 同步】／【B 同步】。A 剛改過覆寫時，這一輪讀到的是改之前的記錄：要看 A 自己寫出去的值，再按一次「立刻重讀開關」（上面第 1 點）。
-- **【看星星】**：設定 →「小孩管理」，每一列寫「等級名 · N 星」。累積星星在小孩的「我的」tab（「累積 N 顆」）。
+- **【看星星】**：設定 →「小孩管理」，每一列寫「等級名 · N 星」。累積星星在小孩的「我的」tab 統計區的「累積已獲得」（每種風格都有；糖果貼紙與清爽繪本的個人卡另有「累積 N 顆」）。
 
 ### 3.4 備份與比對（§11.4）
 
@@ -402,7 +402,7 @@ diff ~/DianDianTest117/<基準那一份>.summary.txt "$OUT.summary.txt"
 
 | # | 誰 | 做什麼 | 完成的樣子 |
 |---|---|---|---|
-| P1 | 開發線 | 用**最終合併後的主線**打包，不是 ee5f005：含 adf211e 的覆寫接線與版號、c1b54cb 的重開防護與扣退配對、第三輪修正 0f09c2f 的「重開防護只擋建立者」與「建立者照 1.16 上傳時的結算」。版號 1.17.0 (1)（`project.yml:33-34` 已改）。用 testflight-上傳 skill 上傳；**不要把這個 build 加進外部群組「Family」**（§0.1 第 6 項）。記下 build 號 N：第一次上傳就是 1；同一個版號重傳過的話以 TestFlight 顯示的為準 | TestFlight 上有 1.17.0 (N)，開發線回報它是哪一個提交打包的 |
+| P1 | 開發線 | 用**最終合併後的主線**打包，不是 ee5f005：含 adf211e 的覆寫接線與版號、c1b54cb 的重開防護與扣退配對、第三輪修正 0f09c2f 的「重開防護只擋建立者」與「建立者照 1.16 上傳時的結算」。版號 1.17.0 (2)（839c63a 的 `project.yml:33-34`；(1) 真機當機、(3) 做不了 10-4，都不能用）。用 testflight-上傳 skill 上傳；**不要把這個 build 加進外部群組「Family」**（§0.1 第 6 項）。記下 build 號 N：應該是 2，以 TestFlight 顯示的為準 | TestFlight 上有 1.17.0 (N)，開發線回報它是哪一個提交打包的 |
 | P2 | Austin（Console，約 20 分）。**2026-09-23 22:04（台北）已部署**（本機實測資料夾 `~/DianDianTest117/DEPLOY_1.17_REPORT.md`） | 部署 Production schema。① **Development 先補齊**：2026-09-23 已在 Development 補齊 18 個欄位——FamilySync 的 extSyncState、extAppliedStarEvents、extDecidedStarEvents、extDailyBonus、extRosterJSON、extDeletionLogJSON、extHeldTombstonesJSON、extStarsWritten（Bytes）與 extDataHash、extWriter（String）；FamilyMember 的 contentHash、epoch、appVersion（String）、starEventsJSON、discardedJSON、activation（Bytes）、baseCanonicalAt（Date/Time）、schemaV（Int(64)），都沒有索引。完成後 FamilySync 15 欄、FamilyMember 14 欄、AppConfig 5 欄。② **Deploy 前在 Diff View 核對**：FamilySync 新增 11 行 ext 開頭的欄位（含 extEpoch）；FamilyMember 與 AppConfig 是整個新型別；FamilyMember.familyCode 有 QUERYABLE（recordName 沒有）；兩個新型別的權限照規格（FamilyMember `_world` 無、`_icloud` Read＋Create、`_creator` Write；AppConfig `_world` Read、`_icloud` Read、`_creator` Write；FamilySync 維持 `_world` Read、`_icloud` Create、`_creator` Write）；沒有任何刪除行。③ FamilySync 四個 1.16 舊欄位的自動索引（1.16 稽核 A2）**不在這次部署處理**，另外單獨部署。④ 部署後截圖 Record Types、Indexes、Security Roles。**實際部署時**：Diff View 出現 5 行「−」（`RECORD TYPE FamilySync (` 與四個舊欄位）。逐行重建證明是 FamilyMember 依字母排在 FamilySync 前面造成的文字對齊副作用：Changes 分頁沒有任何 Delete／Remove，部署後讀回四個舊欄位、10 條索引與三行權限都和部署前相同（報告 §0、§2.2、§3） | 截圖存好；實測當天開工時在 Production 看一眼 FamilySync 有 ext 欄位 |
 | P3 | Austin（Console 開發者模式，約 10 分）。**2026-09-23 22:10 已建**（本機實測資料夾 `~/DianDianTest117/DEPLOY_1.17_REPORT.md` §4） | 建 appconfig-v1：memberSyncEnabled＝0、generation＝0、minBuild＝0、heldChildDeletionHours＝**24**（明確填，規格 §5.3）、note「1.17 remote switch」（實際建立時 note 留空，note 沒有程式作用）。**不要按 Act as iCloud Account**。Save 第一次常只捲動，要再按一次。存完用名字重新抓取，確認 Created By 與 Modified By 都是 `_1095e3d7…`（實際：兩者都是 `_1095e3d78c9d7b880c11aa725ed5f173`，和 `AppConfigSwitch.swift:34` 相同）。Production 的開發者模式如果建不了，停下來改走規格 §7.2 第 1 層的退路，實測延後 | 記錄存在，值正確；實測當天開工時用名字重新抓取一次，確認 memberSyncEnabled 仍是 0 |
 | P3b | Austin（App Store Connect，約 5 分） | TestFlight → 內部群組「測試」與所有外部群組：拿得到 1.17.0 (N) 的只有 mchiao、sunfly 兩個帳號（§0.1 第 6 項）。外部群組「Family」2026-09-24 00:44 已清理到只剩 sunfly、公開連結已關（§0.1 第 6 項）：仍要確認 1.17.0 (N) **沒有**加進這個群組 | 名單截圖存好 |
@@ -415,12 +415,12 @@ diff ~/DianDianTest117/<基準那一份>.summary.txt "$OUT.summary.txt"
 
 ## 5. 開始前檢查清單（實測當天，約 40 分鐘）
 
-- [ ] 1. §0.1 第 1 到 6 項都已解除；兩台設定 → 關於與隱私 →「版本」都是 1.17.0 (N)，N 是 P1 用最終合併後的主線打包的 build。
+- [ ] 1. §0.1 第 1 到 6 項都已解除；兩台設定 → 關於與隱私 →「版本」都是 1.17.0 (N)，N 是 P1 用最終合併後的主線打包的 build，而且 N＝2（不能是 3：10-4 在 (3) 做不到，見第 2 行）。
 - [ ] 2. 開關預設關：兩台【同步實驗室】的覆寫都是「跟隨遠端開關」，遠端開關狀態「可信」，摘要 `on=false gen=0 minBuild=0 heldHours=24`，ext 那一行是「ext：記錄上沒有擴充欄位（開關從沒開過）」而且讀取時間是剛剛。A 如果是「無法驗證」，代表拿不到自己的 userRecordName，先冷啟動再看一次；還是一樣就停。
 - [ ] 3. TestFlight 測試員名單仍只有 mchiao、sunfly（P3b）。清點裝置：除了 A、B，沒有其他登入 mchiao 或 sunfly、裝著點點任務的裝置（iPad、舊手機）。有的話先回報：它會變成 D 或 E，也會被測試影響。
 - [ ] 4. 兩台都開「設定 → 一般 → 日期與時間 → 自動設定」、同一時區；連 Wi-Fi；iCloud 已登入；關閉低耗電模式。**點點任務設定頁的「啟用 iCloud 同步」兩台都是開的**：關著的話「立即同步並檢查狀態」按不下去（`SettingsView.swift:1899`），家庭同步也整個停（`CloudKitSyncService.swift:336-339`）。摘要的偏好設定區會印 `iCloudSyncEnabled`，沒有這個 key 就是預設的開。
 - [ ] 5. A 的雲端共享卡有時間、沒紅字；B 是中性說明「你是用家庭代碼加入的家長。建立家庭的裝置所做的變更會同步到這台；在這台做的修改目前只保存在這台裝置。」A 按一次【A 同步】（這時是 1.16 路線，照 §3.3 用【重讀開關】）。
-- [ ] 6. 記下真實小孩基準：Angela、Patty 的目前與累積星星；A 與 B 各自的「每日完成獎勵」開關與顆數（設定 → 獎勵設定；**這個設定不跨 Apple ID 同步**，快照只帶扣星上限，`SnapshotSchema.swift:65-66`、`:600-603`，兩台可能不同）；兩台總覽「今天的進度」裡 Angela、Patty 是否已全部完成（第 13 步的前提之一）。
+- [ ] 6. 記下真實小孩基準：Angela、Patty 的目前與累積星星；A 與 B 各自的「每日完成獎勵」開關與顆數（設定 → 獎勵設定；**這個設定不跨 Apple ID 同步**，快照只帶扣星上限，`SnapshotSchema.swift:65-66`、`:600-603`，兩台可能不同）；兩台總覽的今日進度裡 Angela、Patty 是否已全部完成（第 13 步的前提之一；手繪塗鴉與經典簡約是每個小孩一張列卡「已通過 N · 待審核 N · 共 N」，糖果貼紙與清爽繪本是「今天的進度」區的小卡「完成 N 個」「還有 N 個」）。
 - [ ] 7. B 平常有沒有另一位家長在用。有的話先讓他知道：第 2 步會把 B 在單向期間做的、沒有傳回 A 的修改從 B 移除（有備份）。
 - [ ] 8. 備份：【備份 A】【備份 B】（照 §3.4，先滑掉 App）→ 摘要存成 `base-A.summary.txt`、`base-B.summary.txt`；看 B 摘要的「全勤」區，記下 Angela、Patty 今天領過沒；A「匯出家庭資料」「日記備份」、B「匯出家庭資料」存到 Mac；記下旅行回憶的趟數與照片數。
 - [ ] 9. Console 快照（§3.5 全部）：預期 family-FSXLS3UC5F 沒有 ext 欄位、沒有 tombstone、FamilyMember 查詢 0 筆、appconfig-v1 值正確。
@@ -502,7 +502,7 @@ diff ~/DianDianTest117/<基準那一份>.summary.txt "$OUT.summary.txt"
   1. 「獎勵」tab → 點「測試獎勵17」→「編輯獎勵」→ 花費改成 4 →「儲存」。（檢視畫面會列在「這台改過」）
   2. 「獎勵」tab →「測試獎勵17b」左滑刪除 → 確認「將從獎勵目錄移除「測試獎勵17b」，小孩將無法再兌換。」→「刪除獎勵」。（「這台刪掉的」）
   3. 「任務」tab →「＋」→「自訂任務」→「B單向任務17」、簡單 (1星)、指派給測試寶17乙、每天 →「建立」。（「只有這台有」）
-  4. 【切小孩 測試寶17】→「獎勵」→「測試獎勵17」→「我要換」→「確定要兌換嗎？」→「兌換」。（「只有這台有」的兌換與「星星」差異）
+  4. 【切小孩 測試寶17】→「獎勵」→ 點「測試獎勵17」那張卡（糖果貼紙與清爽繪本的卡上寫「我要換」；手繪塗鴉的卡沒有這個字，整張卡都能點）→「確定要兌換嗎？」→「兌換」。（「只有這台有」的兌換與「星星」差異）
   5. 回家長 →【B 同步】；A【A 同步】（都是 1.16 路線）。
 - **預期**：A 完全看不到這四件事：測試獎勵17 花費仍是 2、測試獎勵17b 還在、沒有 B單向任務17、沒有兌換請求。B 沒有任何提示框，雲端共享卡仍是中性說明。
 - **星星**：測試寶17 A＝4／B＝0；測試寶17乙 3／3；Angela、Patty＝基準。
@@ -591,7 +591,7 @@ diff ~/DianDianTest117/<基準那一份>.summary.txt "$OUT.summary.txt"
   1. B「任務」→「＋」→「自訂任務」→「B新任務17」、普通 (2星)、指派給測試寶17乙、每天 →「建立」。
   2. B「獎勵」→「測試獎勵17」→「編輯獎勵」→ 花費 2 改成 3 →「儲存」。
   3. B 設定 → 資料管理 →「已封存的任務與獎勵」→ 任務範本「B單向任務17」→「重新上架」。再到「任務」→「＋」→「選用範本」→ 選「B單向任務17」→ 指派給測試寶17乙、每天 →「建立」。
-  4. B【切小孩 測試寶17】→「獎勵」→「測試獎勵17」→「我要換」→「兌換」（3 顆）→ 回家長 →【B 同步】。
+  4. B【切小孩 測試寶17】→「獎勵」→ 點「測試獎勵17」那張卡（糖果貼紙與清爽繪本的卡上是「我要換」）→「兌換」（3 顆）→ 回家長 →【B 同步】。
   5. A【A 同步】，看任務 tab、獎勵 tab、總覽。
 - **預期（A）**：
   - 測試寶17乙的區塊多了「B新任務17」與「B單向任務17」。「B單向任務17」會到 A，是因為重新上架把它的更新時間推到捨棄之後，捨棄清單只擋捨棄當下那一版（規格 §6.2）。
@@ -708,7 +708,7 @@ diff ~/DianDianTest117/<基準那一份>.summary.txt "$OUT.summary.txt"
 - **操作**：【備份 A】【備份 B】＋摘要（照 §3.4，先滑掉 App）＋和中途備份 1 比。重開 App 後照 §3.4 第 4 點檢查。
 - **看兩件事**，兩條都成立才做 8-2：
   1. B 摘要的「全勤」區：Angela、Patty 都是「今天沒領」。
-  2. B 的總覽「今天的進度」：Angela、Patty 都還有沒完成的任務（摘要「今天的任務紀錄」可以參考，但以畫面為準）。
+  2. B 的總覽今日進度（手繪塗鴉與經典簡約是每個小孩一張列卡，糖果貼紙與清爽繪本是「今天的進度」區）：Angela、Patty 都還有沒完成的任務（摘要「今天的任務紀錄」可以參考，但以畫面為準）。
 - 任何一條不成立 → **跳過第 13 步**（8-2 整段不做，附錄 A 照「跳過第 13 步」換算），直接到 8-3。
 - **預期差異**（和中途備份 1 比）：乙在 A 上仍在、在 B 上沒有；測試寶17 是 9；Angela、Patty（含逐人明細、全勤）不變。
 
@@ -795,7 +795,7 @@ diff ~/DianDianTest117/<基準那一份>.summary.txt "$OUT.summary.txt"
 - **10-3 B 關**：B【同步實驗室】→「跟隨遠端開關」→「立刻重讀開關」→「完成」。家庭記錄在 10-1 已經是 off，所以 B 改回跟隨是安全的。
   - 預期（規格 §7.3「開啟變成關閉」）：B 的測試寶17 回到 12（含待套用事件的「虛的星星」還原成家庭資料，`CloudKitSyncService.swift:629-640`、`:2084-2119`）；雲端共享卡「雙向同步暫停中，有 1 筆星星變動暫停傳回。」（只算還沒有結局的事件，`:645-650`）；`override: none`；`state:` 變成 `role=member activated=false gen=0`；ext 那一行 `ext on=false gen=0 epoch=<E1> offEpoch=<E1>`。
   - **卡片不會回到中性說明**「你是用家庭代碼加入的家長…」：啟用過的成員走 1.16 路線時，每一輪都重新算出暫停提示，而且它排在成員狀態卡的第一順位，冷啟動後也一樣（`CloudKitSyncService.swift:645-650`、`SettingsView.swift:1393-1401`）。判斷 B 已回到 1.16 行為，看 `activated=false`。
-- **10-4 關閉期間的修改**：B【切小孩 測試寶17】→ 再兌換一次「測試獎勵17」（3 顆）。預期：B＝9；A 仍是 12，1.16 行為下傳不過去。B 的卡片仍是「雙向同步暫停中，有 1 筆星星變動暫停傳回。」（B 的記錄器在 10-3 已停，`CloudKitSyncService.swift:641`；關閉期間的兌換不記事件，筆數不變）。
+- **10-4 關閉期間的修改**：B【切小孩 測試寶17】→ 再兌換一次「測試獎勵17」（3 顆；10-2 那筆還在等確認，卡上是「等爸媽確認」，照樣點整張卡 →「確定要兌換嗎？」→「兌換」；只有 (2) 會受理，(3) 起點了沒反應）。預期：B＝9；A 仍是 12，1.16 行為下傳不過去。B 的卡片仍是「雙向同步暫停中，有 1 筆星星變動暫停傳回。」（B 的記錄器在 10-3 已停，`CloudKitSyncService.swift:641`；關閉期間的兌換不記事件，筆數不變）。
 - **10-5 換世代（E2 在這一步出現）**：Console 開發者模式 → appconfig-v1 的 generation 從 0 改成 1（memberSyncEnabled 維持 0）→ Save → 用名字重新抓取，確認 generation＝1、**memberSyncEnabled 仍是 0**。**先 A 後 B**：A【重讀開關】**兩次**（第一次寫出新 generation 並換世代，第二次才讀得到）；A 做完之後 B【重讀開關】一次。兩台的遠端開關摘要都是 `on=false gen=1 minBuild=0 heldHours=24`。
   - 預期（這個順序已由 `CreatorRouteTests.testScriptOrderBumpWhileOffThenReopenKeepsTheSecondEpoch` 驗過，`CreatorRouteTests.swift:1637-1672`）：**A 在第一次重讀就換世代。** A 手上是新鮮、可信的 AppConfig，generation 1 大於記錄上的 0，這一輪 1.16 路線上的開關寫入把 `{on: false, generation: 1}` 和新的 epoch 一起寫出去（`AppConfigSwitch.swift:247-258`；`CreatorPublishPlanner.swift:138-153`、`:754-780`；`FamilyRecordExtras.swift:216-230`）。A 的覆寫是「跟隨」或「強制關閉」都一樣（覆寫＝關也帶 generation，`AppConfigSwitch.swift:241-246`）。A 第二次重讀之後、B 重讀之後，兩台 ext 那一行都是 `ext on=false gen=1 epoch=<E2> offEpoch=<E1>`：epoch 換成新值，offEpoch 仍是 E1（關閉那一刻的世代沒變，`AppConfigSwitch.swift:289-293`）。兩者不同＝關閉之後換過世代，10-6 才開得起來。Console 的 `extEpoch` 變成新值，**抄下來，記為 E2**（和 E1 不同；前 8 碼等於 ext 那一行的 epoch）。星星都不變（A 12，B 9）；B 的卡片仍是「雙向同步暫停中，有 1 筆星星變動暫停傳回。」。
   - 失敗時：A 第二次重讀之後 ext 那一行仍是 `gen=0`、Console 的 extEpoch 仍是 E1 → 先看 A 的遠端開關狀態：不是「可信」、或摘要不是 `gen=1` → Console 重新抓取確認 generation 真的是 1，A 再按「立刻重讀開關」兩次；摘要已是 `gen=1`、ext 仍是 `gen=0` → A 沒寫出去（看雲端共享卡有沒有紅字）→ 截圖回報，先不要做 10-6。

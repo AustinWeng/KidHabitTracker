@@ -5,18 +5,19 @@
 > 設計正本：`design_canvas/project/` 的 `B-{picker,today,rewards,me,parent}.dc.html` 與 `C-{picker,today,rewards,me,parent}.dc.html`（共 10 張，390×844）。
 > 程式正本：`KidHabitTracker/Utilities/{DoodleTheme,ColorTheme,FontTheme,ParentUIStyle}.swift`、`Views/Doodle/*.swift`。
 > 本文件的所有 hex 值都直接取自 10 張設計稿；標「推導」的是設計稿沒畫到、依同一規則補齊的值（主要是綠色與紫色主題在 B 的深色環、C 的淡描邊）。
+> **2026-09-25 更新（Austin 2026-09-24 定案：1.16 的「手繪塗鴉」加回來當第四種風格）**：家長四選一（手繪塗鴉、糖果貼紙、清爽繪本、經典簡約），小孩三選一（手繪塗鴉、糖果貼紙、清爽繪本）。所有人沒選過時預設手繪塗鴉（升級與全新安裝都是，不做升級偵測）；1.16 家長選過經典簡約的升級後維持經典簡約。手繪塗鴉一律照 1.16 原樣（走 1.17 本來就保留的 1.16 手繪 A 畫法，元件用 `isLegacyLook` 判斷），唯一的文字例外是主題色名稱四種風格統一（「主題顏色」、粉紅／藍色／綠色／紫色）。§1–§3 仍是 B／C 兩種新風格的規格（§3 的「現行」欄就是手繪塗鴉的畫法）；結論摘要、§4、§5 已改成四種風格。實作在分支 `claude/1.17-doodle` 的 2324f83～30cb237。
 
 ## 結論摘要
 
 1. **最省工的路線是「先換 token，再換元件，最後補手寫畫面」**：`theme.ink` 在 45 個檔案出現 310 次、`doodleCardStyle` 60 次、`parentFont/parentInk` 600 多次，只要讓 `DoodleTheme` 依「風格×顏色」回傳新色票，再改 `DoodleCard`／`DoodleButtonStyle` 等約 20 個共用元件的畫法，就能覆蓋八成畫面。
-2. **兩種風格和 1.8 的「經典簡約」是三選一，不是取代**（Austin 2026-09-20 確認保留經典簡約）：家長端保留 `.classic`（1.8 承諾給不愛可愛風的家長），把原本的「手繪塗鴉 A」換成 B／C 兩個新選項。小孩端只有 B／C。
-3. **風格和顏色都存在每個人自己的 UserDefaults key**（沿用 `doodlePalette.<ownerID>` 的做法），新增 `visualStyle.<ownerID>`；沒存過值時小孩預設 B、家長預設 C、選人畫面預設 B。
-4. **必須個別改的手寫樣式集中在 5 個畫面**：TodayView 的任務卡（含已完成的 0.65 半透明遮罩）、RewardShopView 的獎勵卡（買不起的 0.55 半透明）、MyProfileView 的 6 張系統白卡、ProfilePickerView 的選人卡、DashboardView 的小孩進度卡（要改用各小孩自己的顏色）。
+2. **四種風格並存，不是取代**：B／C 是新增的選項，1.8 的「經典簡約」保留（Austin 2026-09-20 確認，1.8 承諾給不愛可愛風的家長），1.16 的「手繪塗鴉 A」也保留、照 1.16 原樣（Austin 2026-09-24 定案；原本的規劃是用 B／C 取代它）。家長四選一：手繪塗鴉、糖果貼紙、清爽繪本、經典簡約；小孩三選一：手繪塗鴉、糖果貼紙、清爽繪本（經典簡約只給家長）。
+3. **風格和顏色都存在每個人自己的 UserDefaults key**（沿用 `doodlePalette.<ownerID>` 的做法），新增 `visualStyle.<ownerID>`；沒存過值時**所有人預設手繪塗鴉**（小孩、家長、選人畫面都是，升級與全新安裝一樣，不做升級偵測）；1.16 家長選過經典簡約的升級後維持經典簡約。規則與升級對照表見 §4.1、§4.5。
+4. **必須個別改的手寫樣式集中在 5 個畫面**（B／C 用；手繪塗鴉照 1.16 原樣，這些手寫樣式原封保留）：TodayView 的任務卡（含已完成的 0.65 半透明遮罩）、RewardShopView 的獎勵卡（買不起的 0.55 半透明）、MyProfileView 的 6 張系統白卡、ProfilePickerView 的選人卡、DashboardView 的小孩進度卡（要改用各小孩自己的顏色）。
 
 ```
                  ┌──────────── 每個人自己的設定（UserDefaults）────────────┐
                  │ doodlePalette.<id> = pink|blue|green|purple  （既有）    │
-                 │ visualStyle.<id>   = candy|storybook|classic （新增）    │
+                 │ visualStyle.<id> = doodle|candy|storybook|classic（新增）│
                  └───────────────────────────┬──────────────────────────────┘
                                              │ ThemeManager.bind(ownerID, role)
                                              ▼
@@ -30,6 +31,8 @@
      DoodleButtonStyle、Pill…）      Color.doodleInk：自動拿到         style == .classic 時注入
      依 visualStyle 分支畫法          新墨色、新底色（第 0 批）          \.parentUIStyle = .classic
 ```
+
+四種風格怎麼分到三種畫法（1.17 新畫法、1.16 手繪 A、1.8 原生）見 §4.5 的分支圖：手繪塗鴉走 1.16 手繪 A，`DoodleTheme` 回 1.16 色票，上圖「自動拿到新墨色」只發生在 B／C。
 
 ---
 
@@ -214,13 +217,13 @@ C 的已完成狀態跟主題色走（主題 `tint` 底＋`tintBorder` 邊＋`bu
 | 分頁列文字 | 13（選中 900） | 12（選中 900） | — |
 | 數字 | Fredoka 17–24／700 | Fredoka 17–24／600–700 | `.styleNumber(size)` |
 
-現行 `ParentFontSpec`（`ParentUIStyle.swift:90-160`）的 `doodleFont` 分支改為上表的 B／C 字型，`classicFont` 分支不動；這樣家長頁 316 個 `.parentFont(...)` 呼叫端不必逐一修改。
+現行 `ParentFontSpec`（`ParentUIStyle.swift:90-160`）的 `doodleFont` 分支改為上表的 B／C 字型，`classicFont` 分支不動；這樣家長頁 316 個 `.parentFont(...)` 呼叫端不必逐一修改。（實作與 2026-09-24 定案後：`doodleFont` 保留給手繪塗鴉與 ParentTabView 之外的經典簡約，維持 1.16 手寫字；B／C 另走 `styleFont(_:)`，見 `Utilities/ParentUIStyle.swift:224-230`。）
 
 ---
 
 ## 3. 元件對照（現有元件在兩種風格下怎麼畫）
 
-「現行」指 1.16 的手繪 A 風格（墨線＋硬陰影＋格線紙）。所有元件新增讀取 `@Environment(\.visualStyle)`；家長端 `parentUIStyle == .classic` 的分支原封不動保留。
+「現行」指 1.16 的手繪 A 風格（墨線＋硬陰影＋格線紙）。所有元件新增讀取 `@Environment(\.visualStyle)`；家長端 `parentUIStyle == .classic` 的分支原封不動保留。**2026-09-24 定案後，「現行」這一欄就是第四種風格「手繪塗鴉」的畫法**：照 1.16 原樣保留，元件用 `isLegacyLook`（手繪塗鴉，或 ParentTabView 之外的經典簡約）判斷要不要走它（§4.5）；下表的 B／C 兩欄只在糖果貼紙、清爽繪本生效。
 
 | 元件（檔案:行號） | 現行 | B 糖果貼紙 | C 清爽繪本 |
 |---|---|---|---|
@@ -245,7 +248,7 @@ C 的已完成狀態跟主題色走（主題 `tint` 底＋`tintBorder` 邊＋`bu
 | `DoodleSpeechBubble`（`DoodleDecor.swift:254-310`） | 墨框＋硬陰影 | 白底圓角 20＋藍柔影，左側 45° 小尖角 | 白底圓角 18＋1.5px 邊＋左側尖角同邊 |
 | `DashedStarRing`（`DoodleDecor.swift:404-430`） | 墨色虛線圈＋四色小星 | 拿掉（選人卡頭像直接放在糖果卡上） | 拿掉（頭像放在 108pt 高的 `tint` 圓角框中） |
 | `DoodlePaletteSwitcher`（`DoodlePaletteSwitcher.swift:6-82`） | 漸層方塊＋勾勾 | 依 `B-me`：白底圓角 24 容器，4 個 56pt 糖果色圓（4px 白邊），選中＝墨色 3px 外環＋中央白色勾勾 | 依 `C-me`：`warmGray` 容器，4 個 50pt `button` 色圓，選中＝雙環（底色 3px＋墨色 5.5px）＋白勾 |
-| `ParentStyleSwitcher`（`:91-216`） | 手繪 vs 經典兩張預覽 | 改成新的 `VisualStyleSwitcher`：小孩端兩張卡（糖果貼紙／清爽繪本），家長端三張（多一張經典簡約）；選中卡 B＝4px 墨框＋「使用中」墨色膠囊，C＝`tint` 底＋2.5px `button` 框＋`text` 色「使用中」 | 同左 |
+| `ParentStyleSwitcher`（`:91-216`） | 手繪 vs 經典兩張預覽 | 改成新的 `VisualStyleSwitcher`：小孩端三張卡（手繪塗鴉／糖果貼紙／清爽繪本，一列），家長端四張（多一張經典簡約，2×2）；選中卡 B＝4px 墨框＋「使用中」墨色膠囊，C＝`tint` 底＋2.5px `button` 框＋`text` 色「使用中」。手繪塗鴉與經典簡約家長端改畫 1.16 `ParentStyleSwitcher` 的卡（§4.4） | 同左 |
 | `DoodleTabBarStyler`（`Views/Child/ChildTabView.swift:60-100`）、`ParentTabBarStyler`（`Utilities/ParentUIStyle.swift:249-278`） | UIKit 外觀：`paper` 底＋墨色頂線 | UIKit 可先做到：白底、無頂線、選中 `candy` 圓角底（`selectionIndicatorImage`）、墨色字；完整浮動分頁列要自訂 TabBar（見第 5 節第 4 批） | 白底、`#ECE6DC` 頂線、選中 `tint` 底＋`button` 圖示＋`text` 字；家長端選中 `warmGray`＋墨色 |
 | `CelebrationView`（`Views/Child/TodayView.swift:755-803`） | 夜空遮罩＋`paper` 卡＋墨框＋旋轉 −2.5° | 夜空遮罩保留；卡片改白底＋4px 白邊＋黃柔影、不旋轉；按鈕 `.primary` | 卡片白底＋1.5px 邊；按鈕 `.darkInk` |
 | `WigglyText`（`WigglyText.swift`）、`ScatteredStars`（`DoodleDecor.swift:35`）、`DoodleCloud`／`DoodleRainbow`／`DoodleSun`（`DoodleDecor.swift:144-250`） | 手繪裝飾 | 保留 `WigglyText`（慶祝用）；雲／彩虹／太陽不用 | 不用 |
@@ -268,13 +271,13 @@ C 的已完成狀態跟主題色走（主題 `tint` 底＋`tintBorder` 邊＋`bu
 | 604-614 | 56pt 類別圖示圓＋3px 墨框 | 46pt、無框；待完成用 `categoryTint`，已完成／審核中改白圓（B） |
 | 620-622 | 任務名 `doodleDisplay(19)`＋已完成**刪除線** | 18/900（B）／17/900（C），**拿掉刪除線**（設計稿用顏色與徽章表示完成） |
 | 626-631 | 星星 `theme.gold` SF Symbol | B：`#FFB800`＋墨色外框；C：`#FFB930` |
-| 660 | **`.opacity(task.status == .approved ? 0.65 : 1.0)` 半透明灰遮罩** | **刪除**；已完成改由整張卡換色表示（B 萊姆綠、C 主題淡底） |
+| 660 | **`.opacity(task.status == .approved ? 0.65 : 1.0)` 半透明灰遮罩** | **B／C 刪除**；已完成改由整張卡換色表示（B 萊姆綠、C 主題淡底）。手繪塗鴉照 1.16 保留 0.65（實作：`TodayView.swift:904` 只在 `isLegacyLook` 路） |
 | 662-688 `statusBadge` | 手寫字、`theme.orange/green/red` 文字色 | B：「完成了！」13/900 墨色、「審核中…」13/900 墨色；C：「完成了！」主題 `text`、「審核中…」`#FFF4D6` 膠囊＋`#8A5A00` |
 | 690-752 `statusView` 六種狀態 | 48pt 色圓＋3px 墨框＋硬陰影 | 依 1.5 節「完成按鈕／已完成／審核中」；`rejected`（重做）與 `partial`、`expired` 設計稿沒畫，建議：退回＝B `#FFE0EC` 底卡＋`#A3173F` 迴轉鈕，C 白卡＋1.5px `#FFD0DA`＋`#B0254A`；部分完成＝B `#FFC98A` 卡、C `#FFF1E3` 卡＋半顆星；過期＝B／C 皆白卡＋`inkSoft` 時鐘，**不可再用半透明** |
 
 **TodayAgreementCard（`Views/Child/AgreementNoticeView.swift:330-398`）**：338-342 寫死暖橘五色、2.5px 框、硬陰影、旋轉 −0.4°。B 改 `#FFC98A` 填色＋4px 白邊＋橘柔影＋白色扣星膠囊；C 改 `agreement` 色組（`#FFF7E3`／`#FBE2A6`／`#6B5A3A`／`#A0421A`）＋白色圓形圖示。已補救（綠）狀態：B `#9BE38F`、C `#E2F7F1`＋`#0E7C66`。
 
-**RewardShopView（`Views/Child/RewardShopView.swift`）**
+**RewardShopView（`Views/Child/RewardShopView.swift`）**：下表是 B／C 的 `styledBody`；手繪塗鴉與經典簡約走 1.16 原樣的 `legacyBody`（塗鴉分支 WP-C，00ed38e），只接上 1.17 的行為修正、畫面不變（§4.5）。
 
 | 行號 | 現況 | 要改成 |
 |---|---|---|
@@ -283,15 +286,15 @@ C 的已完成狀態跟主題色走（主題 `tint` 底＋`tintBorder` 邊＋`bu
 | 345-367 `balanceHeader` | `DoodleCard(tilt:-1.5)`＋星寶＋大數字 | 設計稿把星星數移到頂列膠囊，標題列改「星寶＋獎勵商店＋用星星換好玩的！」 |
 | 393-420 `insufficientStarsToast` | `DoodleCard(tilt:-1)` | 新卡片樣式，不旋轉 |
 | 440-489 `RewardCardView` | 買得起 `theme.pink`、買不起 `creamDeep`、旋轉 ±1.5°、圖示 2.5px 墨框、價格膠囊 2px 墨框 | B：卡片依獎勵輪替糖果色（黃／粉／藍／紫），白色 52pt 圖示圓，白色價格膠囊，白色「我要換」膠囊鈕；C：白卡＋64pt 高圖示框，底色依清單順序輪替四色淡底（`#E7F0FF`／`#FFEDF1`／`#E2F7F1`／`#F1EAFF`）、圖示用對應深色（`#1F63CC`／`#C92F55`／`#0E7C66`／`#6B3FD6`），不吃主題色（實作：`VisualStyle.swift:407-427`）＋價格標疊右上角＋外框「我要換」鈕 |
-| 487 | **買不起 `.opacity(0.55)`** | **刪除**；改成卡底部「還差 N 顆」＋進度條（B 白底＋主題 `ringStrong`；C `hero` 底＋`vivid`），卡片維持可點（沿用 S2.2.4 的提示 toast） |
-| （新增） | 無「已申請」狀態卡 | 已申請的獎勵：B `#7FD8FF` 卡＋`reviewPill`；C 暖黃虛線卡＋`#FFF4D6` 等待膠囊 |
+| 487 | **買不起 `.opacity(0.55)`** | **B／C 刪除**；改成卡底部「還差 N 顆」＋進度條（B 白底＋主題 `ringStrong`；C `hero` 底＋`vivid`），卡片維持可點（沿用 S2.2.4 的提示 toast）。手繪塗鴉照 1.16 保留 0.55（`LegacyRewardCardView`，`RewardShopView.swift:1240`） |
+| （新增） | 無「已申請」狀態卡 | 已申請的獎勵：B `#7FD8FF` 卡＋`reviewPill`；C 暖黃虛線卡＋`#FFF4D6` 等待膠囊。手繪塗鴉照 1.16 不畫標記，只擋重複申請（已申請的卡點了不轉發） |
 
-**MyProfileView（`Views/Child/MyProfileView.swift`）**：這頁 6 處仍是系統白卡＋黑色陰影，和兩種新風格都不搭，需要整頁改寫成 `B-me`／`C-me` 結構。
+**MyProfileView（`Views/Child/MyProfileView.swift`）**：這頁 6 處仍是系統白卡＋黑色陰影，和兩種新風格都不搭，需要整頁改寫成 `B-me`／`C-me` 結構。下表是 B／C 的 `styledBody`；手繪塗鴉與經典簡約走 1.16 原樣的 `legacyBody`（塗鴉分支 WP-B，670cd08），風格切換卡放在 1.16 主題配色卡的位置（約定之後、徽章之前）。
 
 | 行號 | 現況 | 要改成 |
 |---|---|---|
 | 27 | `DoodleAtmosphere()` | 新背景 |
-| 55 | `DoodlePaletteSwitcher()` | 上方新增「畫面風格」兩卡選擇（`VisualStyleSwitcher`），下方「主題顏色」 |
+| 55 | `DoodlePaletteSwitcher()` | 上方新增「畫面風格」三卡選擇（`VisualStyleSwitcher`：手繪塗鴉／糖果貼紙／清爽繪本），下方「主題顏色」 |
 | 121-187 `profileHeader` | 系統字、`pencil.circle.fill`、179-182 系統白膠囊＋灰框 | B：`candy` 個人卡（高 112）＋白色年齡／累積星膠囊；C：白卡＋88pt `tint` 頭像框＋暖灰年齡膠囊＋淡黃累積膠囊 |
 | 189-214、216-259、261-331、333-373、375-402 | 本週總覽、等級、統計、約定、徽章五區都是 `Color(.systemBackground)` 圓角 14–16＋黑色 5% 陰影（210-212、255-257、369-371、398-400） | 全部換 `doodleCardStyle()`；等級進度條 233-240 改 `ringTrack`／`ringStrong`（B）或 `track`／`vivid`（C）；徽章未獲得 388 的 `.gray.opacity(0.3)` 改 `inkSoft` 40% 描線 |
 | 674-699 `StatCard` | 系統字＋`systemBackground` 圓角 12 | 共用新卡樣式；數字用 Fredoka |
@@ -353,49 +356,98 @@ C 的已完成狀態跟主題色走（主題 `tint` 底＋`tintBorder` 邊＋`bu
 
 ## 4. 風格切換的資料模型
 
+> 2026-09-25 改寫成四種風格（Austin 2026-09-24 定案：1.16 的手繪塗鴉加回來當第四種風格，所有人預設手繪塗鴉）。程式行號以分支 `claude/1.17-doodle` 的 30cb237 為準，路徑省略 `KidHabitTracker/`。§4.1–§4.4 的編號和主題沒動（程式註解有引用），升級規則與畫法分支放在新增的 §4.5。
+
 ### 4.1 型別與儲存
 
 ```swift
-/// 1.17：畫面風格。小孩端只有 candy / storybook；家長端多一個 classic（1.8 經典簡約）。
-enum VisualStyle: String, CaseIterable, Identifiable {
+/// 1.17：畫面風格（Utilities/VisualStyle.swift:24-35、:84-86）。
+/// 家長四選一；小孩三選一（沒有經典簡約）。allCases 的順序＝切換卡的順序。
+enum VisualStyle: String, CaseIterable, Identifiable, Sendable {
+    case doodle      // 1.16 手繪塗鴉 A（原樣；所有人沒選過時的預設）
     case candy       // B 糖果貼紙
     case storybook   // C 清爽繪本
-    case classic     // 原生 iOS（僅家長端可選）
+    case classic     // 1.8 經典簡約（僅家長端可選）
     var id: String { rawValue }
-    static let childChoices: [VisualStyle] = [.candy, .storybook]
-    static let parentChoices: [VisualStyle] = [.candy, .storybook, .classic]
+    static let childChoices: [VisualStyle] = [.doodle, .candy, .storybook]
+    static let parentChoices: [VisualStyle] = [.doodle, .candy, .storybook, .classic]
+    var isLegacyLook: Bool { self == .classic || self == .doodle }   // 見 §4.5
 }
 ```
 
-| 項目 | 建議 |
+| 項目 | 規則（程式位置） |
 |---|---|
-| UserDefaults key | `visualStyle.<ownerID>`，與既有 `doodlePalette.<ownerID>` 同一套 ownerID（`profile.id.uuidString`；沒有登入者時是 `"default"`） |
-| 預設值 | 小孩 profile：`.candy`；家長 profile：`.storybook`；`"default"`（選人畫面、新手引導、PIN 閘門）：`.candy` |
-| 遷移 | 首次讀到家長 profile 沒有 `visualStyle.<id>` 時，看舊的全域 key `parentUIStyle`：`classic` → 寫入 `.classic`；`doodle` 或不存在 → `.storybook`。小孩一律從 `.candy` 開始。舊 key 保留不刪，方便 1.16 回滾 |
-| 同步 | 和 `doodlePalette` 一樣只存本機、不進 CloudKit（每台裝置各自設定，避免 1.17 同步範圍擴大） |
-| DEBUG 截圖掛鉤 | 仿 `-screenshotPalette=`（`DoodleTheme.swift:198-208`）新增 `-screenshotVisualStyle=candy|storybook|classic`，強制覆寫（實作：`DoodleTheme.swift:388`） |
+| 名稱 | App 內字串逐字（`Localizable.xcstrings`，zh-Hant／en／ja）：手繪塗鴉／Doodle／らくがき風、糖果貼紙／Candy Stickers／キャンディシール、清爽繪本／Storybook／すっきり絵本、經典簡約／Classic／クラシック（`displayName`，`Utilities/VisualStyle.swift:88-95`）。手繪塗鴉與經典簡約和 1.16 `ParentUIStyle` 共用同一個 key |
+| UserDefaults key | `visualStyle.<ownerID>`（`Utilities/VisualStyle.swift:38-40`），與既有 `doodlePalette.<ownerID>` 同一套 ownerID（`profile.id.uuidString`；沒有登入者時是 `"default"`） |
+| 預設值（沒存過值） | **所有角色都是手繪塗鴉**：小孩、家長、`"default"`（選人畫面、新手引導、PIN 閘門）（`defaultStyle(for:)` 一律回 `.doodle`，`Utilities/VisualStyle.swift:45-47`）。升級與全新安裝一樣，不做升級偵測、不加安裝旗標；糖果貼紙、清爽繪本純可選 |
+| 遷移 | 家長第一次讀到自己沒有 `visualStyle.<id>` 時，看 1.16 的全域 key `parentUIStyle`：`classic` → 寫入 `.classic`；`doodle` 或不存在 → 寫入 `.doodle`。小孩與 `"default"` 不看舊 key、也不寫入（預設值隨時推得回來）（`resolveStored`，`Utilities/VisualStyle.swift:61-73`；`migrateAndLoadStyle`，`Utilities/DoodleTheme.swift:404-416`）。舊 key 保留不刪，方便回滾 1.16。對照表見 §4.5 |
+| 夾法 | 經典簡約只給家長：小孩與 `"default"` 拿到 `.classic`（截圖掛鉤強制指定、或資料被改壞）一律退回手繪塗鴉（`clamped(for:)`，`Utilities/VisualStyle.swift:51-54`；`chooseStyle` 寫入前也先夾）。手繪塗鴉每個角色都能選 |
+| 同步 | 和 `doodlePalette` 一樣只存本機、不進 CloudKit（每台裝置、每個人各自設定，避免 1.17 同步範圍擴大） |
+| DEBUG 截圖掛鉤 | `-screenshotVisualStyle=` 接 `doodle`／`candy`／`storybook`／`classic`，強制覆寫（`classic` 只套用在家長，小孩與選人畫面夾回 `doodle`）；1.8 的舊掛鉤 `-screenshotParentStyle=` 接 `classic`／`doodle`，只影響家長：`classic` → 經典簡約、`doodle` → 手繪塗鴉，有 `-screenshotVisualStyle=` 時以它為準（`Utilities/DoodleTheme.swift:376-397`） |
 
-### 4.2 ThemeManager 擴充（`Utilities/DoodleTheme.swift:170-228`）
+### 4.2 ThemeManager 擴充（`Utilities/DoodleTheme.swift:315` 起）
 
-- 新增 `private(set) var style: VisualStyle`；`bind(ownerID:role:)` 多帶 `UserRole?`，用來決定沒存過值時的預設。`DoodleThemeHost`（`:247-260`）改為傳 `appState.currentProfile?.role`。
-- 新增 `chooseStyle(_:)`，寫入 `visualStyle.<currentOwnerID>` 並更新 `ActiveDoodleTheme`。
-- 新增 `static func storedStyle(forOwnerID:role:)`，給家長端畫小孩卡、選人畫面畫各小孩卡時使用（對應既有 `storedPalette(forOwnerID:)`）。
-- `ActiveDoodleTheme.set(_:)` 改收 `(style, palette)`，讓 `Color.doodleInk`、`Color.appPrimary` 等 24 處舊別名也拿到新色。
+- `private(set) var style: VisualStyle`（`:320`；初始值 `.doodle` 只是佔位，init 立刻 load `"default"` 蓋掉）。`bind(ownerID:role:)`（`:349`）多帶 `UserRole?`，決定沒存過值時怎麼解：每個角色都是手繪塗鴉，家長另外看 1.16 的 `parentUIStyle`。`DoodleThemeHost`（`:500` 起）傳 `appState.currentProfile?.role`，並注入 `\.visualStyle`、`\.doodleTheme`、`\.styleTokens`、`\.doodlePalette`。
+- `chooseStyle(_:)`（`:366`）：先依角色夾（小孩選經典簡約 → 手繪塗鴉），再寫入 `visualStyle.<currentOwnerID>` 並更新 `ActiveDoodleTheme`。
+- `static func storedStyle(forOwnerID:role:)`（`:448`）：唯讀，給選人畫面畫各小孩卡、家長總覽畫小孩進度卡時使用（對應既有 `storedPalette(forOwnerID:)`）；家長還沒遷移時回傳遷移「會得到」的值，不寫入。
+- `ActiveDoodleTheme.set(style:palette:)`（`:490`）收 `(style, palette)`，讓 `Color.doodleInk`、`Color.appPrimary` 等 24 處舊別名也拿到同一組值；手繪塗鴉與經典簡約下逐值等於 1.16。
 
 ### 4.3 和 DoodlePalette／DoodleTheme／ParentUIStyle 的關係
 
-- `DoodlePalette` 維持四個 case，不改 rawValue（已存資料不需遷移）。顯示名稱已改成設計稿用語：粉紅／藍色／綠色／紫色（`DoodleTheme.swift:11-14`，1.16 是粉紅／粉藍／粉綠／粉紫）；切換卡標題也從「主題配色」改為「主題顏色」（`DoodlePaletteSwitcher.swift:30、126`）。
-- `DoodleTheme` 改由 `DoodleTheme.resolve(style:palette:)` 產生：`ink`、`inkSoft`、`paper`、`cream`、`bgBase`、`primary`、`yellow`、`gold`、`lime`、`green`、`red` 等欄位依第 1 節填值（例如 C 的 `primary` = `button` 色，B 的 `primary` = `candy` 色；`paper`／`cream` 兩者皆 `#FFFFFF`）。這一步讓 310 處 `theme.ink` 不改一行就換成新墨色。
-- 新增 `StyleTokens` 結構（第 1 節的完整欄位：`candy`／`vivid`／`button`／`text`／`tint`／`tintBorder`／`track`／`hero`／`shadowRGB`、狀態色組、`cardBorder`、`cardShadow`、圓角表），用 `\.styleTokens` 注入；新元件讀它，舊元件照舊讀 `\.doodleTheme`。
-- `ParentUIStyle` 環境值保留：家長選 `.classic` 時 `ParentTabView`（`Views/Parent/ParentTabView.swift:15-22、69-70`）照舊注入 `.classic`，其餘情況注入 `.doodle`，實際 B／C 由 `\.visualStyle` 決定。`ParentUIStyle.storageKey` 改為唯讀遷移來源。
+- `DoodlePalette` 維持四個 case，不改 rawValue（已存資料不需遷移）。**主題色名稱四種風格統一**：切換卡標題「主題顏色」（1.16 是「主題配色」）、顏色名稱粉紅／藍色／綠色／紫色（1.16 是粉紅／粉藍／粉綠／粉紫）（`Utilities/DoodleTheme.swift:11-14`、`Views/Doodle/DoodlePaletteSwitcher.swift:30`、`:126`）。手繪塗鴉與經典簡約也跟著改，這是兩者「照 1.16 原樣」唯一的文字例外（§5.2）。
+- `DoodleTheme.resolve(style:palette:)`（`Utilities/DoodleTheme.swift:126-133`）：手繪塗鴉與經典簡約回 `legacy(palette)`＝1.16 色票原封不動；糖果貼紙、清爽繪本依第 1 節填值（`ink`、`inkSoft`、`paper`、`cream`、`bgBase`、`primary`、`yellow`、`gold`、`lime`、`green`、`red` 等；例如 C 的 `primary` = 淡描邊色、B 的 `primary` = `candy` 色；`paper`／`cream` 兩者皆 `#FFFFFF`），B／C 共 8 組在第一次存取時算好快取。這一步讓 310 處 `theme.ink` 不改一行就在 B／C 換成新墨色。
+- `StyleTokens`（`Utilities/VisualStyle.swift:128` 起；第 1 節的完整欄位：`candy`／`vivid`／`button`／`text`／`tint`／`tintBorder`／`track`／`hero`／`shadowRGB`、狀態色組、`cardBorder`、`cardShadow`、圓角表），用 `\.styleTokens` 注入；新元件讀它，舊元件照舊讀 `\.doodleTheme`。手繪塗鴉與經典簡約是同一組由 1.16 色票推出的值（只有 `style` 標籤不同，`:210`），只讓新元件在這兩種風格下不至於拿到空值，1.16 手繪 A 的畫面本身不讀它。
+- `ParentUIStyle` 環境值保留：家長選經典簡約時 `ParentTabView` 注入 `\.parentUIStyle = .classic`（`Views/Parent/ParentTabView.swift:31-33`、`:92`），其餘三種（手繪塗鴉、糖果貼紙、清爽繪本）注入 `.doodle`，實際畫法由 `\.visualStyle` 決定（`VisualStyle.parentUIStyle`，`Utilities/VisualStyle.swift:77-79`）。字型修飾器在手繪塗鴉與 ParentTabView 之外的經典簡約用 1.16 手寫字（`Utilities/ParentUIStyle.swift:228`）。`ParentUIStyle.storageKey`（`:36`）改為唯讀遷移來源。
 
 ### 4.4 切換入口
 
 | 誰 | 位置 | 內容 |
 |---|---|---|
-| 小孩 | 「我的」頁（`MyProfileView.swift:55` 原 `DoodlePaletteSwitcher` 位置，移到個人卡下方） | 「畫面風格」兩張預覽卡（副標「只會改變你的畫面」）＋「主題顏色」四個圓點；即時生效、輕觸覺回饋 |
-| 家長 | 設定 → 外觀（`SettingsView.swift:706-711`，取代 `DoodlePaletteSwitcher`＋`ParentStyleSwitcher`） | 「家長畫面風格」三張卡（糖果貼紙／清爽繪本／經典簡約）＋「主題顏色」；說明文字改為「只改變你自己的畫面；每個小孩在自己的『我的』頁各自選」 |
-| 選人畫面 | 不提供切換 | 固定用 `"default"` 的風格（預設 B）；每張小孩卡用該小孩自己的主題色 |
+| 小孩 | 「我的」頁。糖果貼紙／清爽繪本（`styledBody`）放在個人卡下方（`Views/Child/MyProfileView.swift:128`）；手繪塗鴉（`legacyBody`，1.16 版面）放在 1.16 主題配色卡的位置：約定之後、徽章之前（`:599`） | 「畫面風格」三張卡（手繪塗鴉／糖果貼紙／清爽繪本，一列）＋「主題顏色」；說明「只會改變你的畫面」（B／C 在標題右側，塗鴉路在卡片下方）；即時生效、輕觸覺回饋 |
+| 家長 | 設定 → 外觀（`Views/Parent/SettingsView.swift:2907-2931` `SettingsAppearanceSection`） | 「家長畫面風格」四張卡 2×2（手繪塗鴉／糖果貼紙／清爽繪本／經典簡約）＋「主題顏色」；卡片下方說明「只改變你自己的畫面；每個小孩在自己的「我的」頁各自選。」 |
+| 選人畫面 | 不提供切換 | 固定用 `"default"` 的風格（預設手繪塗鴉）；每張小孩卡用該小孩自己的主題色 |
+
+切換卡本身是 `VisualStyleSwitcher`（`Views/Doodle/DoodlePaletteSwitcher.swift:228` 起）：
+
+- **兩條畫法**（`bodyVariant`，`:264-266`）：手繪塗鴉（`isLegacyLook`）與經典簡約的家長端畫 1.16 `ParentStyleSwitcher` 的卡——emoji＋名稱＋一行說明（🎨 手繪塗鴉「格線紙與手寫感」、🍬 糖果貼紙「糖果色的圓貼紙」、📖 清爽繪本「白底淡彩繪本感」、⚙️ 經典簡約「原生 iOS 樣式」），選中是墨框加粗＋右上墨色＋黃勾勾；經典簡約家長端的描邊與勾勾改原生顏色、卡上只放名稱。糖果貼紙／清爽繪本畫 1.17 的預覽卡（§3 表）。
+- **排法**（`rows(for:)`，`:270-275`）：三張以內一列；四張（家長）2×2。B／C 的 137×100 縮圖四張一列每張只剩約 74pt，所以家長端一定是 2×2。
+- **手繪塗鴉的縮圖**是 1.16 預覽原樣（格線紙＋淡藍線＋奶油色墨框卡、硬陰影、−2°），顏色跟目前的主題色（`DoodleTheme.legacy(palette)`）、不讀環境值（`VisualStylePreview` `:564` 起、`VisualStylePreviewCanvas` `:631` 起）。
+
+### 4.5 升級規則與畫法分支（2026-09-25 新增）
+
+**升級規則**（App Store 使用者從 1.16.0 直接升上 1.17；不做升級偵測，全新安裝等同「沒存過值」）：
+
+| 1.16 時的狀態 | 升上 1.17 之後 |
+|---|---|
+| 家長在設定選過「經典簡約」（`parentUIStyle`＝`classic`） | 經典簡約 |
+| 家長沒切過，或選「手繪塗鴉」（`parentUIStyle` 不存在或＝`doodle`） | 手繪塗鴉 |
+| 小孩（1.16 的小孩端沒有風格可選） | 手繪塗鴉 |
+| 選人畫面、新手引導、PIN 閘門（`"default"`） | 手繪塗鴉 |
+| 全新安裝 | 所有人手繪塗鴉 |
+| 主題色（`doodlePalette.<id>`） | 不變；只有名稱統一（§4.3） |
+
+單元測試鎖住這張表：`KidHabitTrackerTests/VisualStyleTests.swift` 的 `testResolveStoredTable`、`testDefaultStyleIsDoodleForEveryRole`、`testLegacyClassicParentMigratesToClassic`、`testLegacyDoodleParentStaysDoodle`、`testChildCannotChooseClassic`、`testChildCanChooseDoodle`。
+
+> **TestFlight 裝過 1.17.0 (1)／(2) 的裝置不照上表**：(1)／(2) 沒選過時是小孩糖果貼紙、家長清爽繪本，家長第一次進家長模式就把遷移結果寫進 `visualStyle.<id>`（清爽繪本；1.16 選過經典簡約的是經典簡約）。升到手繪塗鴉版之後照存值走，這些家長維持清爽繪本；小孩只要沒在「我的」頁選過就沒有存值，會變成手繪塗鴉。這是「不做升級偵測」的直接結果，只影響 TestFlight 測試員（mchiao、sunfly）的裝置；要在這些手機上看家長的手繪塗鴉，到設定 → 外觀手動選。
+
+**畫法分支**（`Utilities/VisualStyle.swift:15-20` 檔頭註解；元件一律照這個順序判斷）：
+
+```
+visualStyle.<ownerID>（沒存值 → 手繪塗鴉；家長舊 key parentUIStyle=classic → 經典簡約）
+        │
+        ├─ candy / storybook ────────────────────► 1.17 新畫法（本文件 §1–§3）
+        │
+        └─ doodle / classic（isLegacyLook）
+                 │
+                 ├─ 在 ParentTabView 內，而且是經典簡約 ──► 1.8 原生 iOS（\.parentUIStyle = .classic）
+                 │
+                 └─ 其餘 ─────────────────────────────► 1.16 手繪 A：DoodleTheme.legacy(palette)、
+                                                         Gaegu／Caveat、墨框硬陰影、格線紙、傾斜
+```
+
+- `isLegacyLook`（`Utilities/VisualStyle.swift:84-86`）＝手繪塗鴉，或家長選了經典簡約但畫面在 ParentTabView 之外（PIN 閘門、選人頁、各 sheet）。元件判斷要不要走新畫法一律用它，不直接比 `== .classic`（`VisualStyleTests.testNoComponentComparesVisualStyleToClassicDirectly` 守住）。
+- **手繪塗鴉照 1.16 原樣、和 B／C 刻意不同的地方**（驗收時不要當成走樣）：已完成任務卡 0.65 半透明（`Views/Child/TodayView.swift:904`）；買不起的獎勵卡 0.55 半透明（`Views/Child/RewardShopView.swift:1240`）；家長分頁列「審核」沒有未讀數字徽章（`Views/Parent/ParentTabView.swift:37-38`）；總覽的「離開家長模式」箭頭在左上（B／C 在右上，`Views/Parent/DashboardView.swift:179`）；總覽的小孩是一人一張列卡「已通過 N · 待審核 N · 共 N」（B／C 是「今天的進度」兩欄小卡，`:770` 起）；小孩「我的」與「獎勵商店」整頁是 1.16 的 `legacyBody`（`Views/Child/MyProfileView.swift:31-49`、`Views/Child/RewardShopView.swift:130-148`），沒有 B／C 的「累積 N 顆」膠囊、「本週星星」兩格、「已申請」橫幅、「我要換」按鈕。
+- **1.17 的行為修正在手繪塗鴉照樣接上、畫面不變**：獎勵共同順序 `sortedInCatalogOrder()`、使用者資料的圖示經 `Image(storedSymbol:)`、生日膠囊 44pt 命中區、獎勵卡整張合併朗讀、兌換與存檔走 `StarEventRecorder`、已申請的獎勵卡點了不再轉發（擋重複申請，卡片不畫標記）。
 
 ---
 
@@ -412,33 +464,37 @@ enum VisualStyle: String, CaseIterable, Identifiable {
 | **4. 選人＋家長總覽＋切換器** | ProfilePickerView、DashboardView（每個小孩用自己的顏色）、`VisualStyleSwitcher`、設定外觀區 | 入口與家長首頁 | 4 個檔 |
 | **5. 長尾畫面** | 日記四頁、旅行與分享、成長、約定、刪除家庭、週／月總覽、PIN 輸入 | 剩餘約 20 個檔的手寫墨框與系統白卡 | 逐檔 |
 | **6.（可選）B 浮動分頁列** | 自訂 TabBar（隱藏系統列＋底部浮動條）；iOS 26 的系統分頁列是 Liquid Glass，外觀代理能改的有限，需實機確認 | 小孩端與家長端分頁列 | 2 個檔 |
+| **7. 手繪塗鴉加回（2026-09-24 追加，分支 `claude/1.17-doodle`）** | WP-A 2324f83：`VisualStyle.doodle`、預設與遷移、101 處 `visualStyle ==/!= .classic` 換成 `isLegacyLook`、兩處走樣、測試；WP-B 670cd08：「我的」補回 1.16 `legacyBody`；WP-C 00ed38e：「獎勵商店」補回 1.16 `legacyBody`；WP-D 5559643：切換卡的塗鴉卡與縮圖、家長四張 2×2；7d86aa9：rebase 到 839c63a（真機堆疊修正）後縮圖拆 struct、型別深度絆線；30cb237：主題色卡日文名稱不在字中間折行 | 所有人預設的畫面（照 1.16 原樣）、兩個切換入口 | 63 個檔（含測試與本文件；多數檔只是 `isLegacyLook` 的一兩行替換） |
 
-建議合併順序：0 → 1 → 3 → 4 → 2 → 5 → 6。第 0＋1 批做完就能截到「大致正確」的兩種風格，先給 Austin 看方向再往下做。
+建議合併順序：0 → 1 → 3 → 4 → 2 → 5 → 6。第 0＋1 批做完就能截到「大致正確」的兩種風格，先給 Austin 看方向再往下做。第 7 批在 0–5 都合併之後才做（2026-09-24 開工，之後 rebase 到 1.17.0 (2) 的 839c63a）。
 
 ### 5.2 截圖驗收清單
 
-截圖指令參數：`-screenshotVisualStyle=candy|storybook|classic`、`-screenshotPalette=pink|blue|green|purple`、`-screenshotTab=0..3`、`-screenshotParentStyle=`（遷移前相容）。每張截圖與對應的 `*.dc.html` 並排比對。
+截圖指令參數：`-screenshotVisualStyle=doodle|candy|storybook|classic`、`-screenshotPalette=pink|blue|green|purple`、`-screenshotTab=0..3`、`-screenshotParentStyle=classic|doodle`（1.8 舊掛鉤，只影響家長）。B／C 每張截圖與對應的 `*.dc.html` 並排比對；手繪塗鴉對 1.16 上架版的基準截圖比對。
 
-**矩陣（必截）**：2 風格 × 4 顏色 × 下列 5 個畫面 = 40 張；家長端再加 `classic` × 4 顏色 × 總覽＝4 張。
+**矩陣（必截）**：2 風格 × 4 顏色 × 下列 5 個畫面 = 40 張；家長端再加 `classic` × 4 顏色 × 總覽＝4 張。手繪塗鴉另外用同一套取景對 1.16 上架版的基準逐像素比（1.16 基準共 22 張，藍／紫兩色，含「我的」與「獎勵商店」），容許差異只有日期與相對時間、示範資料順序、動畫相位、設定頁外觀區與「我的」頁的畫面風格卡（卡數、主題色名稱，見本節最後第二項的例外）；B／C 與經典簡約對加回塗鴉之前的 build 比，期望沒有差異。
 
 | 畫面 | 要確認的狀態 |
 |---|---|
 | 選人畫面 | 4 個小孩各自顏色、3 個以上小孩的分排（`a407232`）不被截掉、家長管理按鈕 |
 | 今天 | 待完成、已完成、審核中、退回、部分完成、過期六種任務卡同時出現；約定橫幅；連續天數；全完成後進度卡可點重播煙火 |
 | 獎勵 | 買得起、已申請、還差 N 顆三種卡；本週收支；星星不足 toast |
-| 我的 | 風格兩卡（選中與未選中）、顏色四點（選中外環）、換頭像列、約定記錄 |
+| 我的 | 風格三卡（選中與未選中）、顏色四點（選中外環）、換頭像列、約定記錄 |
 | 家長總覽 | 兩個以上小孩各用自己的顏色、待審核橫幅、另一台裝置刪除確認、旅行／成長入口、分頁列未讀徽章 |
 
 **逐項檢查**
 
-- [ ] 全畫面找不到墨色硬陰影（offset 實心複製）與卡片旋轉（B 的星寶、完成徽章、選人標題除外）。
-- [ ] TodayView 已完成卡不再半透明（`TodayView.swift:660` 已刪），RewardCardView 買不起卡不再半透明（`RewardShopView.swift:487` 已刪）。
+- [ ] 糖果貼紙／清爽繪本的畫面找不到墨色硬陰影（offset 實心複製）與卡片旋轉（B 的星寶、完成徽章、選人標題除外）。手繪塗鴉與經典簡約照 1.16 本來就有，不算。
+- [ ] 糖果貼紙／清爽繪本：TodayView 已完成卡不再半透明、RewardCardView 買不起卡不再半透明（原 `TodayView.swift:660`、`RewardShopView.swift:487`）。手繪塗鴉照 1.16 保留 0.65／0.55（§4.5）。
 - [ ] 糖果色卡片上沒有 `#4A5578` 次要字（粉底只有 3.82）；C 粉／綠 `button` 色上沒有白色文字（只允許白色勾勾圖示）。
 - [ ] 綠色主題 B 的「已完成」、藍色主題 B 的「審核中」仍能靠徽章與文字分辨。
-- [ ] 小孩 A 切成 C、小孩 B 維持 B、家長選經典簡約：三人互不影響；關掉 App 重開後保持。
-- [ ] 1.16 升級上來的家長：原本選 `classic` 的仍是經典簡約，原本 `doodle`（或沒切過）的維持手繪塗鴉；小孩全部是手繪塗鴉、主題色不變。全新安裝也一樣：所有人預設手繪塗鴉（不做升級偵測），糖果貼紙／清爽繪本純可選。
+- [ ] 小孩甲切成 C、小孩乙維持預設的手繪塗鴉、家長選經典簡約：三人互不影響；關掉 App 重開後保持。
+- [ ] 升級與全新安裝照 §4.5 的表：1.16 家長選過 `classic` 的仍是經典簡約，原本 `doodle`（或沒切過）的維持手繪塗鴉；小孩與選人畫面全部是手繪塗鴉、主題色不變；全新安裝所有人預設手繪塗鴉（不做升級偵測），糖果貼紙／清爽繪本純可選。TestFlight 裝過 1.17.0 (1)／(2) 的家長維持清爽繪本是預期結果（§4.5 註）。
+- [ ] 切換卡：家長設定頁四張 2×2、小孩「我的」三張一列；塗鴉路是 1.16 的卡（emoji＋名稱＋一行說明，選中勾勾墨色＋黃），塗鴉縮圖跟主題色；四種風格互切即時生效，切回手繪塗鴉時畫面回到 1.16 的樣子；375pt 寬、英文、日文都不截字，日文名稱不在字中間折行。
+- [ ] 手繪塗鴉的家長分頁列「審核」沒有未讀數字徽章（照 1.16）；糖果貼紙／清爽繪本才有。
 - [ ] 切換風格時分頁列即時換樣式（沿用 `restyleExistingTabBars` 手法），不會跳回第一個分頁、不會關掉已開的 sheet。
 - [ ] 繁體中文所有標題沒有缺字（不可用 Zen Maru 當繁中字型）；日文介面維持 Zen Maru。
 - [ ] 所有可點元件 ≥ 44×44；VoiceOver 念得出「已完成」「等爸媽確認」「還差 N 顆」。
-- [ ] 家長端 `classic` 分支的**版面與畫法**和 1.16 逐像素一致（回歸）。**例外（Austin 2026-09-20 確認）**：產品用語三種風格統一——主題色名稱「粉藍／粉綠／粉紫」改為「藍色／綠色／紫色」（粉紅不變）、區塊標題「主題配色」改為「主題顏色」，經典簡約也跟著改（`Utilities/DoodleTheme.swift:11-14`、`Views/Doodle/DoodlePaletteSwitcher.swift:126`）。
-- [ ] 驗收由 fresh subagent 對照 10 張設計稿進行，不由實作者自驗。
+- [ ] 真機主執行緒堆疊只有 1 MB（模擬器 8 MB 測不到，1.17.0 (1) 就是在這裡當機）：模擬器用 `-Xlinker -stack_size 0x80000`（512 KB）建置，四種風格各走一次主要畫面不當機；`MainThreadStackGuardTests` 的型別深度門檻全過。
+- [ ] 手繪塗鴉（小孩、家長、選人畫面）與家長端經典簡約的**版面與畫法**和 1.16 逐像素一致（回歸）。**例外（Austin 2026-09-20 確認，2026-09-24 起手繪塗鴉同樣適用）**：產品用語四種風格統一——主題色名稱「粉藍／粉綠／粉紫」改為「藍色／綠色／紫色」（粉紅不變）、區塊標題「主題配色」改為「主題顏色」（`Utilities/DoodleTheme.swift:11-14`、`Views/Doodle/DoodlePaletteSwitcher.swift:126`）；畫面風格卡從 1.16 的兩張（手繪／經典）變成小孩三張、家長四張 2×2。1.17 的行為修正（§4.5 最後一項）不改畫面。
+- [ ] 驗收由 fresh subagent 進行（B／C 對照 10 張設計稿、手繪塗鴉對照 1.16 基準），不由實作者自驗。

@@ -1,21 +1,38 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-09-24
-> 目前版本：**1.16.0 (2) 已上架（2026-09-19 13:31 手動發布，READY_FOR_SALE）**，兩機實測紀錄見 TWO_PHONE_TEST_1.16.md｜前一版 1.13.0（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節｜**1.17.0 (1)**（提交 8bc5538）已於 2026-09-24 02:56 上傳 TestFlight，完整實測通過才送審，見最上面「1.17.0」節
+> 上次更新：2026-09-25
+> 目前版本：**1.16.0 (2) 已上架（2026-09-19 13:31 手動發布，READY_FOR_SALE）**，兩機實測紀錄見 TWO_PHONE_TEST_1.16.md｜前一版 1.13.0（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節｜**1.17.0**：(1)（提交 8bc5538，2026-09-24 02:56 上傳 TestFlight）真機一進家長頁就當機、不送審；(2)（839c63a，當機修正）2026-09-25 03:02 上傳 TestFlight；**送審改出 (3)＝手繪塗鴉加回來、所有人預設塗鴉的版本**（分支 claude/1.17-doodle），完整實測與 (3) 介面冒煙都通過才送審，見最上面「1.17.0」節
 > 下次打開時請說：「**繼續上架點點任務**」
 
 ---
 
-## 1.17.0 雙風格介面＋跨 Apple ID 雙向同步（開關關閉）（2026-09-24 已上傳 TestFlight，build 1，尚未送審）
+## 1.17.0 四種介面風格（手繪塗鴉加回、所有人預設塗鴉）＋跨 Apple ID 雙向同步（開關關閉）（TestFlight 已有 build 1、2；送審預定 build 3，尚未送審）
 
-> **送審 build**：1.17.0 (1)，提交 8bc5538（分支 claude/1.17），2026-09-24 02:56 上傳 TestFlight（Upload succeeded）。之後只動文件的提交不影響這個 build。
+> **送審 build**：預定 **1.17.0 (3)**＝手繪塗鴉加回來的版本（分支 claude/1.17-doodle，目前 30cb237；獨立驗收通過、併回 claude/1.17、版號改 3 之後打包）。(1)（提交 8bc5538，分支 claude/1.17，2026-09-24 02:56 上傳 TestFlight）真機當機，不送審；(2)（提交 839c63a，2026-09-25 03:02 上傳 TestFlight，Upload succeeded）是當機修正版，用來跑三機實測。只動文件的提交不影響任何 build。
 > **正式簽章**：Apple Distribution（team 4LBU4C8HPU）；entitlements aps-environment=production、icloud-container-environment=Production、兩個容器（`iCloud.com.austinweng.KidHabitTracker` 與 `iCloud.com.austinweng.KidHabitTracker.travel`）；Info.plist ITSAppUsesNonExemptEncryption=false。
 
 ### 發布策略
-- **完整實測通過才送審**：三機實測（TWO_PHONE_TEST_1.17.md，當天照 RUNSHEET_1.17.md 走）全部通過之後才送審。
+- **完整實測通過才送審**：三機實測（TWO_PHONE_TEST_1.17.md，當天照 RUNSHEET_1.17.md 走）在 (2) 上跑。**(3) 的同步程式與 (2) 相同，(3) 只做介面冒煙，不重跑實測腳本**（839c63a..30cb237 改的是畫面、風格模型、字串、測試與專案檔，`Services/`、`Models/` 一行都沒改）。**實測一定要在 (2) 上跑完**：(3) 起已申請、等家長確認的獎勵點了不再受理（擋重複申請，5559643 與 00ed38e），實測腳本 10-4「再兌換一次」只有 (2) 做得到；實測做完之前 A、B 不要更新到 (3)。實測與 (3) 的介面冒煙都通過之後才送 (3)。
 - releaseType **MANUAL**：審核通過後由 Austin 手動發布。
-- **審核備註走 B 路線**：揭露雙向同步，並承諾開放給 App Store 使用者之前，先送一版開啟狀態、審核員可以實測的版本。草稿在本機實測資料夾 `~/DianDianTest117/asc117/`（REVIEW_NOTES_1.17_B.md，中文對照 REVIEW_NOTES_1.17_B_zh.md），**Austin 9/24 過目後定稿**；APPSTORE_REVIEW_NOTES.md 等定稿後再更新。
+- **審核備註走 B 路線**：揭露雙向同步由伺服器端開關控制、目前關閉，並承諾開放給 App Store 使用者之前，先送一版開啟狀態、審核員可以實測的版本（承諾句一字不動）。草稿在本機實測資料夾 `~/DianDianTest117/asc117/`（REVIEW_NOTES_1.17_B.md，中文對照 REVIEW_NOTES_1.17_B_zh.md），**Austin 過目後定稿**；2026-09-25 已把 New in 1.17 那句（selectable → two more interface styles）與 LOOK & FEEL 兩行改成四種風格、預設手繪塗鴉。APPSTORE_REVIEW_NOTES.md 等定稿後再更新。
 - 遠端開關（appconfig-v1 的 memberSyncEnabled）在 1.17 上架期間一律是 0；雙向同步等下一版才打開。
+
+### 1.17.0 (1) 真機當機與 (2) 的修正
+- **症狀**：TestFlight 1.17.0 (1) 在 Austin 的 iPhone 15 Pro（iOS 27.0）一進家長頁就當機：`EXC_BAD_ACCESS`／`KERN_PROTECTION_FAILURE`，位址在主執行緒堆疊的保護頁，也就是主執行緒堆疊溢位。
+- **原因**：家長畫面的 SwiftUI 型別巢狀太深。設定頁 `SettingsView.listWithSheet` 的 closure 把十個 `some View` 區塊的值攤在同一個 frame（Release 實測 378 KB），再加上 runtime `decodeMangledType` 解型別的遞迴（44 幀），撞到真機 1 MB 的主執行緒堆疊。iOS 27 的 TabView 在家長頁第一次渲染時就把每個分頁建起來，所以還沒點設定就當。模擬器的主執行緒堆疊是 8 MB，單元測試與截圖都測不到。
+- **修正（69c7da0）**：SettingsView、DashboardView、TaskManagementView、ApprovalQueueView、RewardManagementView、TravelMemoryView、AgreementSheetView 七個家長畫面的區塊改成同檔的 private struct 子 View（不用 AnyView），父層只持有小 struct 值。型別深度：設定頁 74 → 50 層、ModifiedContent 372 → 63；總覽 48 → 21；約定 42 → 16；旅行 45 → 19。驗證：用 `-Xlinker -stack_size 0x80000`（512 KB，比真機更嚴）建置，Debug 與 ReleaseHooks、iOS 26.5 與 27.0、16 個畫面 × 3 種風格共 192 個案例全部畫出畫面；正式 Release 512 KB 手動走新手引導 → PIN → 總覽 → 審核 → 任務 → 獎勵 → 設定不當；全套 1,434 支測試 0 失敗；新增 `MainThreadStackGuardTests`（容器只有 struct、沒有 AnyView、型別深度門檻）。
+- **(2)（839c63a）**：只改版號（build 1 → 2）與 RUNSHEET_1.17.md（開工條件改成 build 至少 (2)；P4 裝好 B 之後先做當機冒煙：家長五個分頁、設定頁捲到底、旅行回憶與約定頁）。2026-09-25 03:02 上傳 TestFlight。
+- **之後加畫面或加分支的 View**：真機主執行緒堆疊只有 1 MB，要用 512 KB 堆疊的模擬器建置走一遍；`MainThreadStackGuardTests` 的深度門檻不要隨手調高。
+
+### 手繪塗鴉加回（Austin 2026-09-24 定案）與 (3) 的計畫
+- **定案**：1.16 的「手繪塗鴉」加回來當第四種風格，一律照 1.16 原樣。家長四選一（手繪塗鴉、糖果貼紙、清爽繪本、經典簡約），小孩三選一（手繪塗鴉、糖果貼紙、清爽繪本）。所有人預設手繪塗鴉（升級與全新安裝都是）；1.16 家長選過經典簡約的，升級後維持經典簡約；不做升級偵測。主題色名稱統一為「主題顏色」「粉紅／藍色／綠色／紫色」。規格見 DESIGN_1.17_STYLES.md §4（升級規則在 §4.5）。
+- **實作**（分支 claude/1.17-doodle，已 rebase 到 839c63a）：2324f83 WP-A（`VisualStyle.doodle`、預設與遷移、`isLegacyLook` 全面替換、兩處走樣、測試）；670cd08 WP-B（小孩「我的」補回 1.16 版面）；00ed38e WP-C（「獎勵商店」補回 1.16 版面，兌換照走 `StarEventRecorder`）；5559643 WP-D（畫面風格切換卡的塗鴉卡與縮圖、家長四張 2×2、糖果貼紙／清爽繪本的獎勵卡擋重複申請）；7d86aa9（rebase 後的合併修正：縮圖拆 struct、塗鴉畫面的型別深度絆線）；30cb237（主題色卡的日文名稱不在字中間折行）。
+- **開發線已驗證**（提交訊息）：512 KB 主執行緒堆疊閘門 19 個畫面 × 四種風格，Debug 與 ReleaseHooks × iOS 26.5／27.0 四組都 76/76；全套 1,469 支測試 0 失敗（1 支照舊跳過）；Release 乾淨建置 0 個 Swift 警告；手繪塗鴉的「我的」「獎勵商店」對 1.16 基準截圖（藍／紫）只剩 Dynamic Island、背景裝飾飄移、動畫相位與半像素進位的差異。**獨立驗收（對 30cb237）進行中。**
+- **(3) 的步驟**：
+  1. 30cb237 獨立驗收通過（有必修就先修）。
+  2. 併回 claude/1.17；`CURRENT_PROJECT_VERSION` 改 3、xcodegen 重生；Release archive → 上傳 TestFlight。內部群組「測試」會自動拿到每個 build：上傳前確認三機實測已經在 (2) 做完；還沒做完的話，A、B 的 TestFlight 先關掉自動更新，免得實測中途被更新成 (3)。
+  3. 真機介面冒煙（**不重跑三機實測腳本**）：手繪塗鴉下，家長五個分頁、設定頁捲到底、旅行回憶與約定頁；小孩四個分頁，「我的」捲到畫面風格卡、「獎勵商店」申請一次兌換再由家長處理；設定 → 外觀四張卡、「我的」三張卡各切一次再切回手繪塗鴉。任何閃退就停，手機接 Mac 拉當機紀錄。
+  4. 注意：裝過 (1)／(2) 而且進過家長頁的手機，家長的風格已經被 (1)／(2) 存成清爽繪本（1.16 選過經典簡約的是經典簡約），升到 (3) 會照存值維持；小孩沒選過的才會變手繪塗鴉（DESIGN_1.17_STYLES.md §4.5 註）。所以在這兩支手機上要到設定 → 外觀手動選手繪塗鴉才看得到家長的塗鴉；「從 1.16 直接升上來、家長預設塗鴉」要用沒裝過 (1)／(2) 的裝置或模擬器（保留 1.16 資料覆蓋安裝）驗。App Store 使用者是從 1.16 直接升，不受影響。
 
 ### CloudKit（主容器 Production，**部署在上傳前**）
 - [x] **Development 補欄位（2026-09-23）**：補上 1.17 會寫入、Development 還沒有的 18 個欄位（FamilySync 10 個、FamilyMember 8 個）。缺欄位在開關關閉時看不出來，要到建立者第一次寫擴充欄位、或成員第一次寫成員記錄時才整筆被拒（設定頁紅字「雲端服務設定中，請稍後再試或聯絡開發者」）；Production 的 Console 不能加欄位，只能回 Development 補好再部署。
@@ -29,12 +46,13 @@
   **坑**：App Manager 金鑰 `CW4SRXXJ36` 寫群組（PATCH betaGroups、DELETE 測試員關聯）會回 403 FORBIDDEN_ERROR，要改用 **Admin 金鑰 `AX4U24N8CU`**。唯讀盤點照樣可以用 App Manager 金鑰。
 
 ### 送審 checklist
-- [ ] 三機實測（TWO_PHONE_TEST_1.17.md）全部通過。
-- [ ] 商店截圖 60 張。
-- [ ] 描述改一句（【家長這邊】介面風格那一行，三語；草稿在本機實測資料夾 `~/DianDianTest117/asc117/DESCRIPTION_1.17_draft.md`）。
-- [ ] What's New 用版本 A（APPSTORE_COPY_1.17.md 第一節，不提雙向同步）。
-- [ ] 審核備註 B 定稿。
-- [ ] 用 asc_push_117.py 推素材。
+- [ ] 三機實測（TWO_PHONE_TEST_1.17.md）在 (2) 上全部通過。
+- [ ] 塗鴉分支 30cb237 獨立驗收通過 → 併回 claude/1.17 → 1.17.0 (3) 上傳 TestFlight → 真機介面冒煙通過（上面「(3) 的步驟」）。
+- [ ] 商店截圖 60 張：**Austin 還沒決定**沿用現有的新風格截圖（小孩糖果貼紙、家長清爽繪本），或改拍手繪塗鴉；兩案利弊見 APPSTORE_COPY_1.17.md 第九節。決定之前不推截圖。
+- [ ] 描述改一句（【家長這邊】介面風格那一行改成四種，三語；草稿在本機實測資料夾 `~/DianDianTest117/asc117/DESCRIPTION_1.17_draft.md`，2026-09-25 已改）。
+- [ ] What's New 用版本 A（APPSTORE_COPY_1.17.md 第一節，2026-09-25 已改成四種風格，不提雙向同步）。
+- [ ] 審核備註 B 定稿（2026-09-25 已把 New in 1.17 那句與 LOOK & FEEL 兩行改成四種風格、預設手繪塗鴉；承諾句沒動）。
+- [ ] 用 asc_push_117.py 推素材：`--build 3`；`--copy-file` 指到 repo 的 APPSTORE_COPY_1.17.md（腳本預設讀同層的 `docs117/APPSTORE_COPY_1.17.md`：暫存資料夾那份是搬進 repo 前的三種風格舊稿，本機實測資料夾那份已改名成 `docs117_搬進repo前舊版_勿用`，不帶這個參數會讀到舊稿或讀不到）；`--notes-file` 指到審核備註定稿；`--with-description`；推廣文字要換成 APPSTORE_COPY_1.17.md 第二節的新版就加 `--with-promo`（不加會留著 1.16 的推廣文字）；`--shots-dir` 指到決定好的那組截圖。先 dry-run 看過再 `--apply`。
 - [ ] 送審。
 
 ### 已知延到下一版
