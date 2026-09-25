@@ -1,7 +1,7 @@
 # App Store Connect — App Review Notes（點點任務 v1.17.0：跨 Apple ID 雙向同步開啟送審）
 
 > **版本脈絡**：App Store 現在是 **1.16.0 (2)**（2026-09-19 上架）；**1.17.0 從未上架**。送審 build 是 **1.17.0 (4)**（5bff3e2；雙機實測後若出了 build 5 就是 5）。**Austin 2026-09-25 定案：1.17.0 以「跨 Apple ID 雙向同步已開啟」的狀態送審**——送審時 Production 的 appconfig-v1＝{memberSyncEnabled 1, generation 1（實測做了 10-6b 是 2）, minBuild 4, heldChildDeletionHours 24}，審核期間與上架後都不動（出事照 SUBMISSION.md 1.17.0 節的緊急關閉）。
-> **貼到 ASC 的是英文純文字版**（本檔「ASC 貼上版」）：**3,949 字元**（換行以 CRLF 計 3,983），低於 ASC 4,000 字元上限（python 驗證；非 ASCII 字元只有按鈕原文裡的「—」「“”」與「…」）。`asc_push_117.py` 預設就讀這一節。**中文對照**在最後一節，只給 Austin 核對，不貼。
+> **貼到 ASC 的是英文純文字版**（本檔「ASC 貼上版」）：**3,929 字元**（換行以 CRLF 計 3,963），低於 ASC 4,000 字元上限（python 驗證；非 ASCII 字元只有按鈕原文裡的「—」「“”」與「…」）。`asc_push_117.py` 預設就讀這一節。**中文對照**在最後一節，只給 Austin 核對，不貼。
 > **作廢**：B 版（開關關閉＋「開放前先送一版開啟狀態」的承諾，暫存資料夾 `asc117/REVIEW_NOTES_1.17_B.md`、`_B_zh.md`）從未送出，改寫成本檔的開啟版；2026-09-23 的草稿（APPSTORE_COPY_1.17.md 舊第四節）也作廢。1.16.0 的貼上版與舊文紀錄在 `git show 5bff3e2:APPSTORE_REVIEW_NOTES.md`。
 > 「Demo Account」維持不需要（`demoAccountRequired = false`）；聯絡人欄位沿用 1.16.0。**附操作影片、不提供示範家庭代碼**（Austin 2026-09-25 照計畫 D7 定案）：影片在雙機實測段 9B 用測試小孩「測試寶17」錄（TWO_PHONE_TEST_1.17.md），送審時由 Austin 在 ASC「App 審查資訊」（App Review Information）的附件上傳。不給真實家庭代碼（孩子的名字、生日、成長紀錄都看得到，成員身分還能刪資料，代碼換不了）；也不準備專用示範家庭（核准要有人即時在建立者裝置按「允許」，審核員的 memberId 事先不知道）。審核員要求時再約時段。
 > 本檔所有按鈕文字都在 2026-09-25 對照 build 4 的 `Localizable.xcstrings` en 譯文確認過（「字串對照」一節）。
@@ -19,10 +19,10 @@
 
 - **是什麼**：不同 Apple ID 的家長（或孩子用自己 Apple ID 的 iPad）用家庭代碼加入之後，在那台做的修改（任務、獎勵、孩子送出的任務、加扣的星星、刪除）會寫進公開資料庫裡**自己的成員記錄**（record type `FamilyMember`，`_world` 讀不到、`_icloud` 可讀可建、只有自己改得動）；建立家庭的那台回到前景時讀取、合併、套用星星事件、再發布到家庭記錄。成員從不寫家庭記錄。1.16 只有單向（加入的那台的修改只留在那台），這正是 Austin 朋友回報的問題（小孩在另一個 Apple ID 的 iPad 交任務，建立家庭的手機收不到星星），1.17 修好了。
 - **遠端開關**：公開資料庫的 `AppConfig` 記錄 `appconfig-v1`，只有開發者帳號（`_1095e3d7…`）改得動，App 讀取時驗證建立者與最後修改者。只有 build ≥ minBuild 的 1.17 會照它打開；1.16 以前完全不讀。**審核期間一直是開的。**緊急關閉之後所有 1.17 回到 1.16 的單向同步，不刪任何東西。
-- **單一裝置**看得到的：建立家庭之後的頭一兩輪同步，建立者就會寫出開關、改走建立者路線（寫開之後同一次同步會補跑一輪；沒看到就關掉 App 再打開一次），設定 →「家長帳號共享」多出「家庭成員」「這台裝置的名稱」兩列。一台裝置時名單是空的，其他行為和 1.16 相同。
+- **單一裝置**看得到的：建立家庭之後的頭一兩輪同步，建立者就會寫出開關、改走建立者路線（寫開之後同一次同步會補跑一輪；沒看到就關掉 App 再打開一次），設定 →「家長帳號共享」多出「家庭成員」「這台裝置的名稱」兩列（有刪除紀錄時另有「最近刪除（30 天）」）。一台裝置時名單是空的，其他行為和 1.16 相同。
 - **兩台裝置**（不同 Apple ID）：步驟見貼上版 1–6。第 2 步 B 進「家長管理」會自動跳出全螢幕「開始雙向同步之前」（全新安裝的 B 沒有單向期間的修改，直接顯示「這台已經開始雙向同步了。」→「好」）；第 3 步 A 的「總覽」最上方也會出現「「…」想同步修改」橫幅，點了直接到「家庭成員」。新成員查詢在自動同步時有 10 分鐘節流，手動「立即同步並檢查狀態」或打開「家庭成員」頁不受限制。
 - **不是即時**：沒有推播；App 打開或回到前景時才同步（回前景有 60 秒節流）。審核員看不到立刻的變化時，關掉 App 再打開，或按「立即同步並檢查狀態」。
-- **審核員可能看到的其他畫面**（都是照實的提示，不是錯誤）：加入的裝置時鐘比實際快 5 分鐘以上時，設定頁的雲端共享卡會提示打開「自動設定」（已知限制：這時家長退回的任務可能跑回待審核，1.17.1 正式修）；另一位家長刪了東西時，建立者的總覽有「…刪除了 N 項」橫幅與「最近刪除（30 天）」；另一位家長刪了小孩時，延後 24 小時才發布（橫幅「「…」將在 N 分鐘後從全家刪除」）。
+- **審核員可能看到的其他畫面**（都是照實的提示，不是錯誤）：加入的裝置時鐘比實際快 5 分鐘以上時，設定頁的雲端共享卡會提示打開「自動設定」（已知限制：這時家長退回的任務可能跑回待審核，1.17.1 正式修）；另一位家長刪了東西時，建立者的總覽有「…刪除了 N 項」橫幅與「最近刪除（30 天）」；另一位家長刪了小孩時，延後 24 小時才發布（總覽橫幅「「…」將在 N 小時後從全家刪除」，最後一小時改成分鐘）。
 - **程式與測試依據**：`TwoAppleIDFriendScenarioTests`（兩個 Apple ID 的端到端，17 支）；Production 上的實機證據是雙機實測（TWO_PHONE_TEST_1.17.md 段 2、段 9B）。
 
 ---
@@ -157,7 +157,7 @@ Info.plist 只有兩個 usage description：
 
 **對照結果（處理前）**：
 1. **Photos or Videos 的用途勾成 Analytics，應改成 App Functionality**。App 沒有任何分析，這個勾選和審核備註「No analytics」互相矛盾。
-2. xcprivacy 有 Device ID，公開標籤沒有 Identifiers。程式碼確認：`CloudKitSyncService` 把 `syncDeviceId`（identifierForVendor 衍生值）寫進 public DB family record 與 tombstone 的 `deviceName` 欄位（CloudKitSyncService.swift:279、:360），開發者從 Console 讀得到，所以 xcprivacy 是對的、標籤少了。建議標籤補 **Identifiers → Device ID**（Not Linked、App Functionality）。
+2. xcprivacy 有 Device ID，公開標籤沒有 Identifiers。程式碼確認：`CloudKitSyncService` 把 `syncDeviceId`（identifierForVendor 衍生值）寫進 public DB family record 與 tombstone 的 `deviceName` 欄位（CloudKitSyncService.swift:279、:360，1.16 的行號；build 4 是 :774、:2854），開發者從 Console 讀得到，所以 xcprivacy 是對的、標籤少了。建議標籤補 **Identifiers → Device ID**（Not Linked、App Functionality）。
 3. 舊版本檔曾列 Health（身高體重），xcprivacy 與公開標籤都沒有。程式碼確認：public DB 的家庭快照**包含**小孩生日與成長紀錄（`SnapshotSchema` 的 `birthDate`、`growthRecords`），不是只在私有庫。現行標籤只能靠「Other User Content」涵蓋；是否另列 **Health**（Not Linked、App Functionality）由 Austin 決定，建議列上，與「成長紀錄」的行銷主打一致、也避免被認定漏報。
 
 **1.16 對 App Privacy 的影響：無新增類型**。旅行照片、地點、座標、一句話回憶只存在本機與家庭成員自己的 iCloud（建立者私有庫的共享 zone），開發者無法存取，不構成 Apple 定義的「收集」；公開庫快照只多一個分享連結。SUBMISSION.md 與 TRAVEL_SHARE_1.16_SPEC 說的「維持不收集資料」，實際意思是「沒有新增收集」，公開標籤本來就不是「Data Not Collected」。
@@ -202,7 +202,6 @@ Info.plist 只有兩個 usage description：
 | 關閉 iCloud 同步並保留這台的資料 | Turn Off iCloud Sync and Keep This Device's Data | FamilyMembership.swift（FamilyDeletedNotice，同一個 Apple ID 發出的刪除） |
 | 正在從 iCloud 載入你的資料…／先不等了，直接開始 | Loading your data from iCloud…／Don't Wait, Start Now | Views/Launch/ICloudImportWaitingView.swift |
 | 打開 iCloud 同步？ | Turn On iCloud Sync? | SettingsView |
-
 | 立即同步並檢查狀態 | Sync Now & Check Status | SettingsView（1.17：只在雙向路線上順帶跑家庭同步） |
 | 家庭成員／允許 | Family Members／Allow | SettingsView、FamilyMembersView（1.17） |
 | 這台裝置的名稱／這台的暱稱 | This Device's Name／This Device's Nickname | TwoWaySyncSettingsViews（1.17：前者只在建立者、後者只在成員） |
@@ -219,7 +218,7 @@ Info.plist 只有兩個 usage description：
 
 ## ASC 貼上版（英文，App Review Information → Notes）
 
-3,949 字元（換行以 CRLF 計 3,983）。`asc_push_117.py push --notes-file <本檔>` 讀的就是下面這個區塊（標題含「ASC 貼上版」的第一個程式碼區塊）。
+3,929 字元（換行以 CRLF 計 3,963）。`asc_push_117.py push --notes-file <本檔>` 讀的就是下面這個區塊（標題含「ASC 貼上版」的第一個程式碼區塊）。
 
 ```
 DotDot Tasks is a family chore and star-reward app with no account system and no server of ours: data stays on the device and in CloudKit (see ICLOUD). No demo account is needed. No ads, analytics, tracking or third-party SDKs.
@@ -227,16 +226,16 @@ DotDot Tasks is a family chore and star-reward app with no account system and no
 New in 1.17: two-way family sync between parents on different Apple IDs (ON for review, below), two more interface styles, and a "Who's playing?" layout fix for 3+ children. Builds on 1.14-1.16.
 
 TWO-WAY FAMILY SYNC (1.17, new; ON for review)
-Parents with different Apple IDs (or a child's iPad on its own Apple ID) can now all edit shared family data: each device that joined with the family code uploads its changes, and the family creator's device merges and publishes them. The creator first allows each joined device. Sync is not real-time: it runs when the app opens or returns to the foreground (at most once a minute), so each step takes seconds to minutes.
-Kill switch: a configuration record in our CloudKit public database that only our developer account can modify (the app checks its creator and last modifier). It is ON and stays ON during review; we would turn it off only in an emergency (falls back to 1.16 one-way sync; nothing is deleted).
-One device: after the first sync, Settings > "Family Sharing" shows "Family Members" and "This Device's Name" (if not, close and reopen the app once).
+Parents on different Apple IDs (or a child's iPad on its own Apple ID) can now all edit shared family data: each device that joined with the family code uploads its changes; the creator's device merges and publishes them. The creator first allows each joined device. Sync is not real-time: it runs when the app opens or returns to the foreground (at most once a minute), so each step takes seconds to minutes.
+Kill switch: a config record in our CloudKit public database that only our developer account can modify (the app checks its creator and last modifier). It is ON and stays ON during review; we would turn it off only in an emergency (falls back to 1.16 one-way sync; nothing is deleted).
+One device: after a sync or two, Settings > "Family Sharing" shows "Family Members" and "This Device's Name" (if not, close and reopen the app once).
 Two devices, different Apple IDs, both signed in to iCloud (B freshly installed):
 1. B: "Join a Family" > A's code (A: Settings > "Family Sharing" > "Family Code"); B then sets its own parent PIN (not 0000).
-2. B: "Parent Zone" > PIN. The two-way sync screen opens by itself: with nothing to review it says "Two-way sync is now on for this device." > "OK"; otherwise enter the PIN, review the list > "I Understand — Start Two-Way Sync".
+2. B: "Parent Zone" > PIN. The two-way sync screen opens by itself (if not, reopen the app): with nothing to review it says "Two-way sync is now on for this device." > "OK"; otherwise enter the PIN, review the list > "I Understand — Start Two-Way Sync".
 3. A: Settings > "Family Sharing" > "Family Members" > "Allow" > PIN 0000. (The Overview also shows "“…” wants to sync changes".)
 4. B: "Who's playing?" > a child > "Today" > tap a task's check circle.
 5. A: Settings > "Sync Now & Check Status", then "Review" > "Approve".
-6. B: reopen the app after a minute: the task shows as approved and the child's stars went up. Parent edits on B reach A the same way.
+6. B: reopen the app after a minute: the task is approved and the child's stars went up. Parent edits on B reach A the same way.
 A short screen recording of steps 4-6 (joined iPad and creator iPhone) is attached.
 
 LOOK & FEEL (1.17)
@@ -256,7 +255,7 @@ PERMISSIONS (none new)
 Microphone and speech recognition (voice diary), notifications. No location, photo library or camera.
 
 DATA DELETION (5.1.1(v))
-Creator's device: Settings > About & Privacy > "Delete Entire Family" (PIN + family code). Joined parents: "Leave Family and Clear This Device", which also deletes that device's sync record from the public database. Other devices show "This Family Was Deleted" and clear nothing without the parent PIN.
+Creator's device: Settings > About & Privacy > "Delete Entire Family" (PIN + family code). Joined parents: "Leave Family and Clear This Device", which also deletes that device's public sync record. Other devices show "This Family Was Deleted" and clear nothing without the parent PIN.
 ```
 
 ## 審核備註中文對照（不貼到 ASC）
@@ -269,16 +268,16 @@ Creator's device: Settings > About & Privacy > "Delete Entire Family" (PIN + fam
 1.17 的新內容：不同 Apple ID 的家長之間的雙向家庭同步（送審時已開啟，見下）、多兩種介面風格、「誰在使用？」在 3 個以上小孩時的排版修正。其他沿用 1.14–1.16。
 
 雙向家庭同步（1.17 新功能；送審時已開啟）
-不同 Apple ID 的家長（或孩子用自己 Apple ID 的 iPad）現在都能修改家庭共用資料：每一台用家庭代碼加入的裝置上傳自己的修改，由建立家庭的那台合併後發布。建立家庭的那台要先允許每一台加入的裝置。同步不是即時的：App 打開或回到前景時才同步（最多一分鐘一次），所以每一步要幾秒到幾分鐘。
+不同 Apple ID 的家長（或孩子用自己 Apple ID 的 iPad）現在都能修改家庭共用資料：每一台用家庭代碼加入的裝置上傳自己的修改；建立家庭的那台合併後發布。建立家庭的那台要先允許每一台加入的裝置。同步不是即時的：App 打開或回到前景時才同步（最多一分鐘一次），所以每一步要幾秒到幾分鐘。
 遠端開關（kill switch）：我們 CloudKit 公開資料庫裡的一筆設定記錄，只有我們的開發者帳號改得動（App 會檢查它的建立者與最後修改者）。審核期間是開的、也會一直開著；只有緊急時我們才會關掉（關掉之後回到 1.16 的單向同步，不刪任何東西）。
-一台裝置：第一次同步之後，「設定 > 家長帳號共享」會出現「家庭成員」與「這台裝置的名稱」（沒有的話，關掉 App 再打開一次）。
+一台裝置：一兩輪同步之後，「設定 > 家長帳號共享」會出現「家庭成員」與「這台裝置的名稱」（沒有的話，關掉 App 再打開一次）。
 兩台裝置、不同 Apple ID、都登入 iCloud（B 全新安裝）：
 1. B：「加入現有家庭」> 輸入 A 的代碼（A：設定 >「家長帳號共享」>「家庭代碼」）；B 接著設定自己的家長 PIN（不能是 0000）。
-2. B：「家長管理」> PIN。雙向同步的畫面會自己跳出來：沒有要檢視的東西時顯示「這台已經開始雙向同步了。」>「好」；有的話輸入 PIN、看過清單 >「我知道了，開始雙向同步」。
+2. B：「家長管理」> PIN。雙向同步的畫面會自己跳出來（沒有的話重新打開 App）：沒有要檢視的東西時顯示「這台已經開始雙向同步了。」>「好」；有的話輸入 PIN、看過清單 >「我知道了，開始雙向同步」。
 3. A：設定 >「家長帳號共享」>「家庭成員」>「允許」> PIN 0000。（總覽也會出現「「…」想同步修改」。）
 4. B：「誰在使用？」> 選一位小孩 >「今天」> 點一個任務的圓形勾勾。
 5. A：設定 >「立即同步並檢查狀態」，再到「審核」>「通過」。
-6. B：過一分鐘後重新打開 App：任務顯示已通過、小孩的星星增加了。家長在 B 上的修改也用同樣的方式傳到 A。
+6. B：過一分鐘後重新打開 App：任務已通過、小孩的星星增加了。家長在 B 上的修改也用同樣的方式傳到 A。
 附上第 4–6 步的簡短螢幕錄影（加入的 iPad 與建立家庭的 iPhone）。
 
 介面風格（1.17）
@@ -298,5 +297,5 @@ ICLOUD
 麥克風與語音辨識（語音日記）、通知。沒有定位、相簿或相機。
 
 資料刪除（5.1.1(v)）
-建立家庭的裝置：設定 >「關於與隱私」>「刪除整個家庭」（PIN＋家庭代碼）。加入的家長：「離開家庭並清除這台裝置」，這也會刪掉那台留在公開資料庫的同步記錄。其他裝置會顯示「這個家庭已被刪除」，沒有家長 PIN 不會清除任何東西。
+建立家庭的裝置：設定 >「關於與隱私」>「刪除整個家庭」（PIN＋家庭代碼）。加入的家長：「離開家庭並清除這台裝置」，這也會刪掉那台在公開資料庫的同步記錄。其他裝置會顯示「這個家庭已被刪除」，沒有家長 PIN 不會清除任何東西。
 ```

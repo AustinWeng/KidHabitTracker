@@ -15,7 +15,7 @@
 - **1.17.0 以雙向同步開啟的狀態送審**：送審時 Production appconfig-v1＝{memberSyncEnabled 1, generation 1（雙機實測做了 10-6b 是 2）, minBuild 4, heldChildDeletionHours 24}。審核期間與上架後都不動；出事照下面「緊急關閉」。原本的 B 路線（開關關閉送審＋「開放前先送一版開啟狀態」的承諾）從未送出，作廢。
 - **雙機實測通過才送審**：`TWO_PHONE_TEST_1.17.md`（2026-09-25 改寫：B＝家裡的 iPad、登入太太的 Apple ID；太太的手機實測期間不開點點任務；正式遠端開關；段 10 預演緊急關閉之後維持開啟；段 9B 朋友情境＋錄審核影片），當天照 `RUNSHEET_1.17.md`。
 - releaseType **MANUAL**；**一次全部發布，不分階段**（Austin 定案）；送審前不另做家庭試用（風險靠遠端開關，實測段 10 預演過）。
-- **審核備註**＝開啟版（`APPSTORE_REVIEW_NOTES.md` 的「ASC 貼上版」3,949 字元，中文對照在同檔）；**附操作影片、不提供示範家庭**。
+- **審核備註**＝開啟版（`APPSTORE_REVIEW_NOTES.md` 的「ASC 貼上版」3,929 字元，中文對照在同檔）；**附操作影片、不提供示範家庭**。
 - **What's New**（三語以雙向同步開頭、寫明朋友的問題修好了、加隱私句）、**推廣文字**（以雙向同步開頭）、**描述**（兩行，網頁手改）、**隱私**（標籤加 User ID、政策補一句）：`APPSTORE_COPY_1.17.md`。
 - **商店截圖沿用現有 60 張**（小孩糖果貼紙、家長清爽繪本）。
 
@@ -42,7 +42,7 @@
 - 實測中途緊急停止而收在「關」：記錄上 offEpoch＝epoch，重開一定要先把 generation 加 1，否則建立者會被重開防護擋住、全家停在關（`AppConfigSwitch.swift:278-286`）。
 
 ### 緊急關閉（審核期間與上架後）
-1. Console 開發者模式（**不按 Act as iCloud Account**）→ Production → Public → AppConfig → `appconfig-v1` → `memberSyncEnabled` 改 0 → Save → 重新抓取，確認 Modified By 是 `_1095e3d7…`。
+1. **誰改**：Austin 自己改；由 Claude 改的話要 Austin 當場授權（緊急時 Austin 直接改、改完告訴 Claude）。Console 開發者模式（**不按 Act as iCloud Account**）→ Production → Public → AppConfig → `appconfig-v1` → `memberSyncEnabled` 改 0 → Save → 重新抓取，確認其他三欄沒變、Modified By 是 `_1095e3d7…`。
 2. 生效速度：任何 1.17 裝置**讀到**新鮮、可信的 0 就立刻走 1.16 路線（`AppConfigSwitch.swift:144`）；讀取時機是冷啟動與回前景，而且快取超過 1 小時才真的重讀，讀到的新值下一輪同步生效——**最長約 1 小時＋使用者下次開 App＋再一輪同步**。建立者下一輪把家庭記錄寫成關，之後讀不到 AppConfig 的裝置也照記錄停。
 3. 關閉那一輪：建立者 outbox 裡效果已在上傳的事件同一次記進已套用；成員把星星還原成家庭資料、顯示「雙向同步暫停中，有 N 筆星星變動暫停傳回」；**不刪任何東西**。
 4. 審核中被關：審核員看到的會和備註不同 → 到 Resolution Center 說明，或在 ASC 撤回送審（Developer Reject）修好再送。

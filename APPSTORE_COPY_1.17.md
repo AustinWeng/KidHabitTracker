@@ -175,7 +175,7 @@ Two-way sync is here: parents and a child's iPad on any Apple ID can now edit fa
 1. 先照 SUBMISSION.md 用 `asc_push_117.py push --build 4 --with-promo … --apply` 建好 1.17.0 版本記錄（新建時 ASC 會把 1.16.0 的描述複製過來）。
 2. App Store Connect →「App」→ 點點任務 → 左側 iOS 的「1.17.0 準備提交」（Prepare for Submission）→ 右上的語言選單選「繁體中文」→「描述」（Description）欄：找到第 40 行「- 兩種介面風格：手繪塗鴉或經典簡約」換成下面完整新版的第 40 行；第 41 行「- 跨裝置同步，家庭代碼可讓另一位家長一起管理」換成第 41 行 →「儲存」（Save）。最省事的做法是整欄清空、貼上下面「完整新版」的整段。
 3. 語言選單切「英文（美國）」與「日文」，照做。
-4. Mac 上跑 `python3 asc_push_117.py verify --build 4`：三語「描述 … 與第三節完整新版一致」都要 PASS（逐字比對，行尾空白與換行不算）。
+4. Mac 上跑 `python3 asc_push_117.py verify --build 4`：三語「描述 … 與第三節完整新版一致」都要 PASS（逐字比對；只忽略換行格式 CRLF／LF 與整段頭尾的空白，**每一行行尾多出的空白仍會判成不一致**）。
 
 ### 完整新版
 
@@ -345,7 +345,7 @@ Big touch targets let kids as young as 4 check off tasks on their own. For iPhon
 
 ## 四、審核備註（App Review Information → Notes）
 
-**定稿在 `APPSTORE_REVIEW_NOTES.md`**：英文「ASC 貼上版」3,949 字元（換行以 CRLF 計 3,983，上限 4,000）、「審核備註中文對照」。重點：
+**定稿在 `APPSTORE_REVIEW_NOTES.md`**：英文「ASC 貼上版」3,929 字元（換行以 CRLF 計 3,963，上限 4,000）、「審核備註中文對照」。重點：
 - 開場（無帳號、無自有伺服器、無廣告追蹤）不變。
 - **TWO-WAY FAMILY SYNC（1.17, new; ON for review）**：功能說明 → 遠端開關（kill switch：只有開發者帳號改得動、審核期間一直開著、緊急才關、關了回 1.16 單向、不刪東西）→ 一台裝置看得到什麼 → 兩個 Apple ID 的六步（B 加入並設定自己的 PIN、B 進家長管理自動跳出雙向同步畫面、A 在家庭成員允許〔總覽也有橫幅〕、B 上的小孩交任務、A 同步後審核通過、B 回到 App 看到通過與星星）→ 附第 4–6 步的錄影。
 - ICLOUD 段照實寫：加入者還沒合併的修改也存在公開資料庫（知道代碼、登入 iCloud 的人讀得到），家庭記錄以 App 專屬的 CloudKit 使用者 ID 與家長取的暱稱列出加入的裝置。
@@ -369,7 +369,7 @@ Big touch targets let kids as young as 4 check off tasks on their own. For iPhon
 3. 在「識別碼」（Identifiers）底下勾「使用者 ID」（User ID）。**原本勾的五種保持勾選**（Device ID、Photos or Videos、Health、Name、Other User Content）→「儲存」（Save）。
 4. 回到頁面，清單多了「使用者 ID」→ 點它的「設定」（Set Up User ID）：
    - 用途（How is this data used?）：只勾「App 功能」（App Functionality）→「下一步」（Next）。
-   - 「是否與使用者的身分連結？」（Is User ID linked to the user's identity?）：**建議選「是」**。理由：Apple 的定義裡，資料在收集前沒有拿掉使用者 ID 之類的識別碼就算「與身分連結」，而 User ID 本身就是帳號層級的識別碼、原樣寫進名單。選「否」的理由是它是 Apple 在這個 App 容器裡指派的代號、我們無法對應到真實的人，和另外五種一樣都只用來同步家庭資料——**這一題由 Austin 決定**（見本檔最後「待決」）。
+   - 「是否與使用者的身分連結？」（Is User ID linked to the user's identity?）：**建議選「否」**，和 1.16 已發佈的另外五種一致（全部 Not Linked）。理由：這個 ID 是 Apple 在這個 App 的 iCloud 容器裡指派的代號，我們無法把它對應到真實的人或 Apple ID，也只用來同步家庭資料。**另一個選項「是」**：照 Apple 的定義，資料收集前沒有拿掉使用者 ID 之類的識別碼就算「與身分連結」，User ID 本身就是帳號層級的識別碼；但選「是」就要照同一個理由重新評估另外五種（成員記錄的名字含這個 ID，名單把它和暱稱放在一起），產品頁會變成多種「與你連結」的資料。**這一題由 Austin 決定**（見本檔最後「待決」）。
    - 「是否用於追蹤？」（Do you or your third-party partners use user ID for tracking purposes?）：「否」（No）→「儲存」（Save）。
 5. 頁面右上「發佈」（Publish）。
 6. 截圖存證；上架後到 App Store 的產品頁確認「App 隱私權」區塊多了「識別碼」。
@@ -380,23 +380,21 @@ PrivacyInfo.xcprivacy 目前列 4 種（Name、Other User Content、Photos or Vi
 
 **政策在哪裡**：只有外部網址 https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0（privacypolicies.com 產生的英文頁面，App 內設定頁與 ASC 的 Privacy Policy URL 都連到它）；repo 與本機（含 `~/Git`）都沒有原始檔。2026-09-25 唯讀看過一次：標題 “Privacy Policy for KidHabitTracker”、最後更新 2026-04-14，章節是 Interpretation and Definitions／Collecting and Using Your Personal Data／Children's Privacy／Links to Other Websites／Changes to this Privacy Policy／Contact Us，**完全沒有提到 iCloud、家庭代碼或同步**。
 
-**建議放的位置**：“Collecting and Using Your Personal Data” 底下新增一個小標 **Family Sync (iCloud)**。
-
-**那一句（成員名單，Austin 定案要補的）**
+**建議放的位置**：“Collecting and Using Your Personal Data” 底下新增一個小標 **Family Sync (iCloud)**，下面三段**一起補**（現行政策連家庭快照都沒寫，只補成員名單那一句會沒有前提；2026-09-25 獨立驗收的必修）。第二段的第一句就是 Austin 定案要補的「成員名單」那一句。
 
 ```
-If other parents or devices join your family with the family code, the family record also keeps a list of the joined devices, identified by an app-specific iCloud user ID assigned by Apple and the nickname a parent gives each device, and anyone who has your family code can read this list.
+Family sync (iCloud). DotDot Tasks has no server of its own: your family's data stays on your devices and syncs through Apple iCloud. If you are signed in to iCloud and iCloud sync is on (the default), a copy of your family's data is kept in the app's iCloud public database under your family code so that other parents can join. It includes family members' names, children's birthdays and growth records (height and weight), tasks, stars and rewards, but not the parent PIN, photos or diaries. Anyone who knows your family code can read this copy, whether or not they are signed in to iCloud, so share the code only with family.
+
+If other parents or devices join with the family code (two-way sync, version 1.17 and later), the family record also keeps a list of the joined devices, identified by an app-specific iCloud user ID assigned by Apple and the nickname a parent gives each device, together with a summary of items they deleted in the last 30 days (type, title, time and who deleted it). Anyone who knows your family code can read this list. Changes made on a joined device are kept in the same public database until the device that created the family merges them; anyone signed in to iCloud who knows the family code can read them.
+
+We do not access this data or use it for anything other than syncing your family.
 ```
 
-中文：其他家長或裝置用家庭代碼加入你的家庭時，家庭記錄也會保存一份加入裝置的清單，以 Apple 指派、只在這個 App 使用的 iCloud 使用者 ID 與家長替每台裝置取的暱稱表示；知道家庭代碼的人都讀得到這份清單。
+中文（給 Austin 核對）：**家庭同步（iCloud）。** 點點任務沒有自己的伺服器：你們家的資料存在你們的裝置上，透過 Apple iCloud 同步。有登入 iCloud 而且「iCloud 同步」開著（預設是開的）時，家庭資料的一份副本會以家庭代碼存在 App 的 iCloud 公開資料庫，讓其他家長能加入；內容包括家庭成員的名字、孩子的生日與成長紀錄（身高體重）、任務、星星與獎勵，不含家長 PIN、照片與日記。知道家庭代碼的人，不論有沒有登入 iCloud，都讀得到這份副本，所以代碼請只給家人。
+**其他家長或裝置用家庭代碼加入時（雙向同步，1.17 起），家庭記錄也會保存一份加入裝置的清單，以 Apple 指派、只在這個 App 使用的 iCloud 使用者 ID 與家長替每台裝置取的暱稱表示，**並附上它們最近 30 天刪除項目的摘要（種類、標題、時間與刪除者）；知道家庭代碼的人都讀得到這份清單。加入的裝置做的修改，在建立家庭的那台合併之前也存在同一個公開資料庫，登入 iCloud 又知道家庭代碼的人讀得到。
+我們不會存取這些資料，也不會拿來做同步家庭以外的任何用途。
 
-**建議一起補的背景（選用；政策現在連家庭快照都沒寫）**
-
-```
-DotDot Tasks has no server of its own: your family's data stays on your devices and syncs through Apple iCloud. When you use a family code, a copy of your family's data (without the parent PIN, photos or diaries) is kept in the app's iCloud public database so that other parents can join. With two-way sync, a joined device's changes are also kept there until the device that created the family merges them, and anyone who is signed in to iCloud and has your family code can read them. We do not access this data.
-```
-
-中文：點點任務沒有自己的伺服器：你們家的資料存在你們的裝置上，透過 Apple iCloud 同步。使用家庭代碼時，家庭資料的一份副本（不含家長 PIN、照片與日記）存在 App 的 iCloud 公開資料庫，讓其他家長能加入。開了雙向同步之後，加入的裝置的修改在建立家庭的那台合併之前也存在那裡，登入 iCloud 又知道家庭代碼的人讀得到。我們不會存取這些資料。
+**依據**：家庭代碼在建立家庭時就產生（`ProfilePickerView.swift:813`）；「iCloud 同步」預設開（`FamilyMembership.swift:937-941`）；家庭記錄 `_world` Read、成員記錄 `_icloud` Read（規格 §2.3、§2.4）；快照內容與不含的東西（APPSTORE_REVIEW_NOTES.md「CloudKit 同步」一節）；名單是 `extRosterJSON`（memberId＝userRecordName、暱稱、狀態），刪除摘要是 `extDeletionLogJSON`（最近 30 天由成員發起的刪除：種類、標題、時間、`byMemberId`、`byLabel`，規格 §2.3 第 237 行；`FamilyRecordExtras.swift:736-747`）。
 
 **發布方式（Austin 自己做）**：登入 privacypolicies.com → 找到 KidHabitTracker 這份政策 → 編輯，在上述位置加一段 → 儲存並更新線上版（網址不變，ASC 與 App 內的連結都不用改）→ 打開上面的網址確認新段落與「最後更新」日期。
 
@@ -434,7 +432,7 @@ DotDot Tasks has no server of its own: your family's data stays on your devices 
 | whatsNew（送審版） | 1,021（CRLF 1,042） | 3,015（CRLF 3,036） | 1,450（CRLF 1,471） | 4,000 |
 | promotionalText | 100 | 159 | 117 | 170 |
 | description（完整新版） | 1,377（CRLF 1,425） | 3,551（CRLF 3,599） | 1,718（CRLF 1,766） | 4,000 |
-| reviewNotes（英文貼上版） | — | 3,949（CRLF 3,983） | — | 4,000 |
+| reviewNotes（英文貼上版） | — | 3,929（CRLF 3,963） | — | 4,000 |
 
 上一版的數字（作廢）：whatsNew 版本 A 275／725／374、推廣文字 102／168／112、描述 1,336／3,422／1,658、審核備註 B 版 3,955。
 
@@ -448,4 +446,4 @@ DotDot Tasks has no server of its own: your family's data stays on your devices 
 
 ## 待決（需要 Austin 決定）
 
-- **User ID 的「是否與使用者身分連結」**（5.1 第 4 步）：建議「是」；另一個選項「否」的理由也寫在 5.1。其餘都已定案。
+- **User ID 的「是否與使用者身分連結」**（5.1 第 4 步）：建議「否」（和 1.16 的另外五種一致）；選「是」就要一併重新評估另外五種，理由都寫在 5.1。其餘都已定案。
