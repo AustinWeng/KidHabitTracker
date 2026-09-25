@@ -49,6 +49,8 @@ struct MemberActivationView: View {
     }
 
     @Environment(\.modelContext) private var modelContext
+    // 雙向開啟 WP-Q：卡片拆成檔案下方的 struct 子 View 後，父層 body 不再直接讀 `theme`。照舊宣告：
+    // 主題色切換時，這一頁本身和拆之前同一個時機重畫。
     @Environment(\.doodleTheme) private var theme
     @Environment(\.visualStyle) private var visualStyle
 
@@ -69,25 +71,22 @@ struct MemberActivationView: View {
     var body: some View {
         ScrollViewReader { scrollProxy in
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
-                switch coordinator.phase {
-                case .idle, .scanning:
-                    scanningCard
-                case .locked:
-                    lockedCard
-                case .review:
-                    reviewBody
-                case .activating:
-                    activatingCard
-                case .activated:
-                    activatedCard
-                case .declined:
-                    declinedCard
-                case .failed(let message):
-                    failedCard(message)
-                }
-            }
+            // 雙向開啟 WP-Q（512 KB 主執行緒堆疊閘門：這一頁在 Debug 與 iOS 26.5／27.0 都溢位）：內容拆成檔案下方的
+            // struct，這個 closure 只持有它們的輸入值（幾個 Binding／closure），卡片內容等 SwiftUI 各自呼叫 body
+            // 才在另一個 frame 產生（1.17.0 (1) 真機當機的同一種修法）。畫面、修飾子順序、動作都和拆之前相同。
+            MemberActivationContent(
+                coordinator: coordinator,
+                nickname: $nickname,
+                showPINGate: $showPINGate,
+                showDiaryExport: $showDiaryExport,
+                showPrivacyInfo: $showPrivacyInfo,
+                onExportBackup: exportBackup,
+                onStart: startTwoWaySync,
+                onDecline: declineTwoWaySync,
+                onRetry: retryPrepare,
+                onActivatedDone: finishAfterActivation,
+                onFinished: onFinished
+            )
             .parentInk()
             .padding(.horizontal, 24)
             .padding(.bottom, 32)
@@ -152,9 +151,125 @@ struct MemberActivationView: View {
         .environment(\.parentUIStyle, visualStyle.parentUIStyle)
     }
 
-    // MARK: - 標題
+    // MARK: - 動作（按鈕在下方的 struct 裡，動作留在這裡：狀態與協調器都在這一層）
 
-    private var header: some View {
+    /// 要點 5：「先匯出備份」是獨立按鈕；就算不按，開始時也會自動存一份。
+    private func exportBackup() {
+        exportData = coordinator.exportableBackupData(family: family, profiles: profiles)
+        showExporter = exportData != nil
+    }
+
+    /// 「我知道了，開始雙向同步」。暱稱先存：④ 寫成員記錄時就帶上（`MemberRecordLabel.stored`），
+    /// 建立家庭的那支手機第一次看到這台就認得出是誰。
+    private func startTwoWaySync() {
+        saveNicknameIfChanged()
+        Task { await coordinator.activate(family: family, profiles: profiles, context: modelContext) }
+    }
+
+    /// 「暫時不要，維持單向」。
+    private func declineTwoWaySync() {
+        coordinator.decline()
+        onFinished()
+    }
+
+    /// 失敗卡的「再試一次」。
+    private func retryPrepare() {
+        Task { await coordinator.prepare(family: family, profiles: profiles, context: modelContext) }
+    }
+
+    /// 啟用完成卡的「好」：暱稱先存再收起（報告是空的時候暱稱只剩那張卡能取，PR7 驗收必修 3）。
+    private func finishAfterActivation() {
+        saveNicknameIfChanged()
+        onFinished()
+    }
+
+    // MARK: - 小工具
+
+    /// 暱稱真的改了才寫（`MemberRecordLabel.set` 會修剪空白、空字串＝清掉）。
+    private func saveNicknameIfChanged() {
+        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != (MemberRecordLabel.stored(code: coordinator.code) ?? "") else { return }
+        MemberRecordLabel.set(trimmed, code: coordinator.code)
+    }
+
+    private func prepareIfNeeded() async {
+        #if DEBUG
+        // 截圖驗證鉤子（simctl 截得到、點不到）：-screenshotMemberActivation（App 分支樹的直接入口）
+        // 與 -screenshotMemberActivationCover（ParentTabView 自動跳出的正式路徑）直接餵一份假報告，
+        // 不碰 CloudKit。正式流程不會走到這裡。
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-screenshotMemberActivation") || args.contains("-screenshotMemberActivationCover") {
+            coordinator.previewReview(MemberActivationCoordinator.sampleReport)
+            return
+        }
+        #endif
+        guard coordinator.phase == .idle else { return }
+        await coordinator.prepare(family: family, profiles: profiles, context: modelContext)
+    }
+}
+
+// MARK: - 內容（雙向開啟 WP-Q：從 MemberActivationView 的計算屬性拆成 struct 子 View）
+//
+// 真機主執行緒只有 1 MB。以前每一張卡是 `some View` 計算屬性，ScrollView 的 closure 要把整頁（四區、星星、
+// 暱稱、按鈕）的 view 值攤在自己的 frame 上，型別也深到 runtime 第一次實例化時遞迴很多層——512 KB 閘門在
+// `closure #1 in closure #1 in closure #1 in MemberActivationView.body.getter` 撞到 guard page。
+// 拆成 nominal struct 後外層只存輸入值，卡片內容等 SwiftUI 各自呼叫 body 才在另一個 frame 產生。
+// view 程式碼原樣搬過來，只把讀父層狀態的地方改成輸入值。
+
+/// 標題＋依 `phase` 切換的那一張卡。
+private struct MemberActivationContent: View {
+    let coordinator: MemberActivationCoordinator
+    @Binding var nickname: String
+    @Binding var showPINGate: Bool
+    @Binding var showDiaryExport: Bool
+    @Binding var showPrivacyInfo: Bool
+    let onExportBackup: () -> Void
+    let onStart: () -> Void
+    let onDecline: () -> Void
+    let onRetry: () -> Void
+    let onActivatedDone: () -> Void
+    let onFinished: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            MemberActivationHeader(mode: coordinator.mode)
+            switch coordinator.phase {
+            case .idle, .scanning:
+                MemberActivationProgressCard(text: "正在比對這台和家庭的資料…")
+            case .locked:
+                MemberActivationLockedCard(onUnlock: { showPINGate = true })
+            case .review:
+                MemberActivationReviewBody(
+                    coordinator: coordinator,
+                    nickname: $nickname,
+                    showDiaryExport: $showDiaryExport,
+                    showPrivacyInfo: $showPrivacyInfo,
+                    onExportBackup: onExportBackup,
+                    onStart: onStart,
+                    onDecline: onDecline
+                )
+            case .activating:
+                MemberActivationProgressCard(text: "正在存備份、把這台對齊家庭資料…")
+            case .activated:
+                MemberActivationActivatedCard(backupURL: coordinator.backupURL, nickname: $nickname,
+                                              onDone: onActivatedDone)
+            case .declined:
+                MemberActivationDeclinedCard(onDone: onFinished)
+            case .failed(let message):
+                MemberActivationFailedCard(message: message, onRetry: onRetry, onLater: onFinished)
+            }
+        }
+    }
+}
+
+// MARK: 標題
+
+private struct MemberActivationHeader: View {
+    let mode: MemberActivationMode
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
         VStack(spacing: 12) {
             DoodleIconBadge(
                 systemName: "arrow.triangle.2.circlepath.icloud.fill",
@@ -174,16 +289,26 @@ struct MemberActivationView: View {
     }
 
     private var title: String {
-        switch coordinator.mode {
+        switch mode {
         case .firstTime, .secondDevice: return String(localized: "開始雙向同步之前")
         case .generationChanged: return String(localized: "重新開始雙向同步之前")
         }
     }
+}
 
-    // MARK: - 四區 ＋ 小孩區
+// MARK: 四區 ＋ 小孩區
 
-    @ViewBuilder
-    private var reviewBody: some View {
+/// review 階段的整段內容（接在標題下面，和標題同一個 VStack 的間距）。
+private struct MemberActivationReviewBody: View {
+    let coordinator: MemberActivationCoordinator
+    @Binding var nickname: String
+    @Binding var showDiaryExport: Bool
+    @Binding var showPrivacyInfo: Bool
+    let onExportBackup: () -> Void
+    let onStart: () -> Void
+    let onDecline: () -> Void
+
+    var body: some View {
         // 要點 1：開頭就寫「不會補送」與「會從這台移除」。
         Text(introText)
             .parentFont(.doodleHandwrite(16))
@@ -191,50 +316,26 @@ struct MemberActivationView: View {
             .fixedSize(horizontal: false, vertical: true)
 
         if coordinator.mode == .generationChanged && coordinator.pendingStarEventCount > 0 {
-            Label {
-                Text("這台有 \(coordinator.pendingStarEventCount) 筆星星變動還沒傳回去，這些也不會補送。")
-                    .parentFont(.doodleHeadline(16))
-                    .parentInk()
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: "star.slash.fill")
-                    .accessibilityHidden(true)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .doodleCardStyle(background: theme.red.opacity(0.3),
-                             classicBackground: Color.appDangerFill.opacity(0.35))
-            .doodleShadowOffsetPadding()
+            MemberActivationPendingStarsNotice(count: coordinator.pendingStarEventCount)
         }
 
-        section(title: String(localized: "只有這台有"), items: coordinator.report.localOnly)
-        section(title: String(localized: "這台改過"), items: coordinator.report.locallyEdited)
-        section(title: String(localized: "這台刪掉的"), items: coordinator.report.locallyDeleted)
-        starSection
+        MemberActivationChangeSection(title: String(localized: "只有這台有"), items: coordinator.report.localOnly)
+        MemberActivationChangeSection(title: String(localized: "這台改過"), items: coordinator.report.locallyEdited)
+        MemberActivationChangeSection(title: String(localized: "這台刪掉的"), items: coordinator.report.locallyDeleted)
+        MemberActivationStarSection(diffs: coordinator.report.starDiffs)
 
-        if !coordinator.report.localOnlyChildren.isEmpty { localOnlyChildrenCard }
+        if !coordinator.report.localOnlyChildren.isEmpty {
+            MemberActivationLocalOnlyChildrenCard(children: coordinator.report.localOnlyChildren,
+                                                  onExportDiary: { showDiaryExport = true })
+        }
 
         // PR7 驗收必修 3（§2.4）：第一次啟用時就能取暱稱——建立家庭那支手機的核准卡靠它認人。
-        nicknameCard
+        MemberActivationNicknameCard(nickname: $nickname)
             .id("activationNickname")
 
-        VStack(alignment: .leading, spacing: 8) {
-            Text(Self.backupHint)
-            // 要點 4：不寫這一句，家長會以為之後改這些項目也送不出去。
-            Text("開始之後，你在這台做的新修改都會正常傳回。")
-            // PR7 §5：F14／F23 隱私照實說明頁（§6 啟用畫面 footer 入口）。
-            Button {
-                showPrivacyInfo = true
-            } label: {
-                Text("關於家庭同步資料").underline()
-            }
-            .buttonStyle(.plain)
-        }
-        .parentFont(.doodleBody(13))
-        .parentInkSoft()
-        .fixedSize(horizontal: false, vertical: true)
+        MemberActivationReviewFooter(onPrivacyInfo: { showPrivacyInfo = true })
 
-        actionButtons
+        MemberActivationActionButtons(onExportBackup: onExportBackup, onStart: onStart, onDecline: onDecline)
     }
 
     private var introText: String {
@@ -248,10 +349,40 @@ struct MemberActivationView: View {
             return String(localized: "雙向同步重新打開了。停用期間這台有 \(count) 項修改沒有傳給建立家庭的那支手機。1.17 不會補送這些修改：繼續之後，這台會改成和家庭的共同資料一致，下面這些修改會從這台移除。")
         }
     }
+}
 
-    /// 要點 2：筆數 ＋ 前幾個名稱，可以展開成完整清單。
-    @ViewBuilder
-    private func section(title: String, items: [LegacyChangeItem]) -> some View {
+/// §6.5 換世代：這台還有沒傳回去的星星變動（也不會補送）。
+private struct MemberActivationPendingStarsNotice: View {
+    let count: Int
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Label {
+            Text("這台有 \(count) 筆星星變動還沒傳回去，這些也不會補送。")
+                .parentFont(.doodleHeadline(16))
+                .parentInk()
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "star.slash.fill")
+                .accessibilityHidden(true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.red.opacity(0.3),
+                         classicBackground: Color.appDangerFill.opacity(0.35))
+        .doodleShadowOffsetPadding()
+    }
+}
+
+/// 要點 2：筆數 ＋ 前幾個名稱，可以展開成完整清單。
+private struct MemberActivationChangeSection: View {
+    let title: String
+    let items: [LegacyChangeItem]
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
         if !items.isEmpty {
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 6) {
@@ -276,7 +407,7 @@ struct MemberActivationView: View {
                     Text("\(title)（\(items.count)）")
                         .parentFont(.doodleTitle(17))
                         .parentInk()
-                    Text(preview(of: items))
+                    Text(preview)
                         .parentFont(.doodleBody(12))
                         .parentInkSoft()
                 }
@@ -288,15 +419,27 @@ struct MemberActivationView: View {
         }
     }
 
-    /// 要點 3：星星一定要寫出兩個數字。
-    @ViewBuilder
-    private var starSection: some View {
-        if !coordinator.report.starDiffs.isEmpty {
+    private var preview: String {
+        let names = items.prefix(3).map(\.title)
+        return items.count > names.count
+            ? names.joined(separator: "、") + "…"
+            : names.joined(separator: "、")
+    }
+}
+
+/// 要點 3：星星一定要寫出兩個數字。
+private struct MemberActivationStarSection: View {
+    let diffs: [StarDiffItem]
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        if !diffs.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("星星（\(coordinator.report.starDiffs.count)）")
+                Text("星星（\(diffs.count)）")
                     .parentFont(.doodleTitle(17))
                     .parentInk()
-                ForEach(coordinator.report.starDiffs) { diff in
+                ForEach(diffs) { diff in
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(diff.childName)：這台 \(diff.localStars) 顆，家庭資料 \(diff.canonicalStars) 顆")
                             .parentFont(.doodleBody(14))
@@ -317,21 +460,28 @@ struct MemberActivationView: View {
             .doodleShadowOffsetPadding()
         }
     }
+}
 
-    /// §6.3：句子照抄規格。這一區的小孩**不會被移除**，所以不能混進上面四區的數字。
-    private var localOnlyChildrenCard: some View {
+/// §6.3：句子照抄規格。這一區的小孩**不會被移除**，所以不能混進上面四區的數字。
+private struct MemberActivationLocalOnlyChildrenCard: View {
+    let children: [LegacyChangeItem]
+    let onExportDiary: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("只在這台的小孩")
                 .parentFont(.doodleTitle(17))
                 .parentInk()
-            ForEach(coordinator.report.localOnlyChildren) { child in
+            ForEach(children) { child in
                 Text("「\(child.title)」只在這台。1.17 不會把他送到其他裝置；他會留在這台，但不會同步。你也可以先匯出他的日記，再刪除。")
                     .parentFont(.doodleBody(14))
                     .parentInk()
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button {
-                showDiaryExport = true
+                onExportDiary()
             } label: {
                 Label("匯出日記", systemImage: "book.closed.fill")
                     .frame(maxWidth: .infinity)
@@ -344,9 +494,15 @@ struct MemberActivationView: View {
                          classicBackground: theme.yellow.opacity(0.2))
         .doodleShadowOffsetPadding()
     }
+}
 
-    /// §2.4 成員暱稱：開始前（review）與啟用完成卡共用。
-    private var nicknameCard: some View {
+/// §2.4 成員暱稱：開始前（review）與啟用完成卡共用。
+private struct MemberActivationNicknameCard: View {
+    @Binding var nickname: String
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(MemberNicknameText.sectionTitle)
                 .parentFont(.doodleTitle(17))
@@ -366,15 +522,43 @@ struct MemberActivationView: View {
         .doodleCardStyle(background: theme.cream)
         .doodleShadowOffsetPadding()
     }
+}
 
-    // MARK: - 按鈕
+/// 備份的位置、「新修改會正常傳回」、隱私說明頁入口。
+private struct MemberActivationReviewFooter: View {
+    let onPrivacyInfo: () -> Void
 
-    private var actionButtons: some View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(MemberActivationView.backupHint)
+            // 要點 4：不寫這一句，家長會以為之後改這些項目也送不出去。
+            Text("開始之後，你在這台做的新修改都會正常傳回。")
+            // PR7 §5：F14／F23 隱私照實說明頁（§6 啟用畫面 footer 入口）。
+            Button {
+                onPrivacyInfo()
+            } label: {
+                Text("關於家庭同步資料").underline()
+            }
+            .buttonStyle(.plain)
+        }
+        .parentFont(.doodleBody(13))
+        .parentInkSoft()
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+// MARK: 按鈕
+
+private struct MemberActivationActionButtons: View {
+    let onExportBackup: () -> Void
+    let onStart: () -> Void
+    let onDecline: () -> Void
+
+    var body: some View {
         VStack(spacing: 10) {
             // 要點 5：「先匯出備份」是獨立按鈕；就算不按，開始時也會自動存一份。
             Button {
-                exportData = coordinator.exportableBackupData(family: family, profiles: profiles)
-                showExporter = exportData != nil
+                onExportBackup()
             } label: {
                 Label("先匯出備份", systemImage: "square.and.arrow.up")
                     .frame(maxWidth: .infinity)
@@ -382,10 +566,7 @@ struct MemberActivationView: View {
             .buttonStyle(.doodle(.ghost, fullWidth: true))
 
             Button {
-                // 暱稱先存：④ 寫成員記錄時就帶上（`MemberRecordLabel.stored`），建立家庭的那支手機
-                // 第一次看到這台就認得出是誰。
-                saveNicknameIfChanged()
-                Task { await coordinator.activate(family: family, profiles: profiles, context: modelContext) }
+                onStart()
             } label: {
                 Text("我知道了，開始雙向同步")
                     .frame(maxWidth: .infinity)
@@ -393,8 +574,7 @@ struct MemberActivationView: View {
             .buttonStyle(.doodle(.primary, fullWidth: true))
 
             Button {
-                coordinator.decline()
-                onFinished()
+                onDecline()
             } label: {
                 Text("暫時不要，維持單向")
                     .frame(maxWidth: .infinity)
@@ -407,28 +587,39 @@ struct MemberActivationView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
+}
 
-    // MARK: - 其他狀態
+// MARK: 其他狀態
 
-    private var scanningCard: some View {
+/// 比對中／啟用中（轉圈＋一句說明）。
+private struct MemberActivationProgressCard: View {
+    let text: LocalizedStringKey
+
+    var body: some View {
         VStack(spacing: 12) {
             ProgressView()
-            Text("正在比對這台和家庭的資料…")
+            Text(text)
                 .parentFont(.doodleBody(14))
                 .parentInk()
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 40)
     }
+}
 
-    private var lockedCard: some View {
+private struct MemberActivationLockedCard: View {
+    let onUnlock: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("這台裝置有一些修改沒有傳給建立家庭的那支手機。請家長輸入 PIN，看看有哪些。")
                 .parentFont(.doodleHandwrite(16))
                 .parentInk()
                 .fixedSize(horizontal: false, vertical: true)
             Button {
-                showPINGate = true
+                onUnlock()
             } label: {
                 Label("輸入家長 PIN", systemImage: "lock.shield.fill")
                     .frame(maxWidth: .infinity)
@@ -440,19 +631,16 @@ struct MemberActivationView: View {
         .doodleCardStyle(background: theme.paper)
         .doodleShadowOffsetPadding()
     }
+}
 
-    private var activatingCard: some View {
-        VStack(spacing: 12) {
-            ProgressView()
-            Text("正在存備份、把這台對齊家庭資料…")
-                .parentFont(.doodleBody(14))
-                .parentInk()
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 40)
-    }
+private struct MemberActivationActivatedCard: View {
+    let backupURL: URL?
+    @Binding var nickname: String
+    let onDone: () -> Void
 
-    private var activatedCard: some View {
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("這台已經開始雙向同步了。")
                 .parentFont(.doodleTitle(17))
@@ -461,20 +649,19 @@ struct MemberActivationView: View {
                 .parentFont(.doodleBody(14))
                 .parentInk()
                 .fixedSize(horizontal: false, vertical: true)
-            if let url = coordinator.backupURL {
+            if let url = backupURL {
                 Text("備份檔：\(url.lastPathComponent)")
                     .parentFont(.doodleBody(13))
                     .parentInkSoft()
-                Text(Self.backupHint)
+                Text(MemberActivationView.backupHint)
                     .parentFont(.doodleBody(13))
                     .parentInkSoft()
                     .fixedSize(horizontal: false, vertical: true)
             }
             // 報告是空的時候不會經過 review（直接啟用），暱稱只剩這裡能取（PR7 驗收必修 3）。
-            nicknameCard
+            MemberActivationNicknameCard(nickname: $nickname)
             Button {
-                saveNicknameIfChanged()
-                onFinished()
+                onDone()
             } label: {
                 Text("好").frame(maxWidth: .infinity)
             }
@@ -485,8 +672,14 @@ struct MemberActivationView: View {
         .doodleCardStyle(background: theme.paper)
         .doodleShadowOffsetPadding()
     }
+}
 
-    private var declinedCard: some View {
+private struct MemberActivationDeclinedCard: View {
+    let onDone: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("這台維持單向同步。")
                 .parentFont(.doodleTitle(17))
@@ -496,7 +689,7 @@ struct MemberActivationView: View {
                 .parentInk()
                 .fixedSize(horizontal: false, vertical: true)
             Button {
-                onFinished()
+                onDone()
             } label: {
                 Text("好").frame(maxWidth: .infinity)
             }
@@ -507,8 +700,16 @@ struct MemberActivationView: View {
         .doodleCardStyle(background: theme.paper)
         .doodleShadowOffsetPadding()
     }
+}
 
-    private func failedCard(_ message: String) -> some View {
+private struct MemberActivationFailedCard: View {
+    let message: String
+    let onRetry: () -> Void
+    let onLater: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label {
                 Text(message)
@@ -520,13 +721,13 @@ struct MemberActivationView: View {
                     .accessibilityHidden(true)
             }
             Button {
-                Task { await coordinator.prepare(family: family, profiles: profiles, context: modelContext) }
+                onRetry()
             } label: {
                 Text("再試一次").frame(maxWidth: .infinity)
             }
             .buttonStyle(.doodle(.primary, fullWidth: true))
             Button {
-                onFinished()
+                onLater()
             } label: {
                 Text("稍後再說").frame(maxWidth: .infinity)
             }
@@ -537,36 +738,5 @@ struct MemberActivationView: View {
         .doodleCardStyle(background: theme.red.opacity(0.3),
                          classicBackground: Color.appDangerFill.opacity(0.35))
         .doodleShadowOffsetPadding()
-    }
-
-    // MARK: - 小工具
-
-    private func preview(of items: [LegacyChangeItem]) -> String {
-        let names = items.prefix(3).map(\.title)
-        return items.count > names.count
-            ? names.joined(separator: "、") + "…"
-            : names.joined(separator: "、")
-    }
-
-    /// 暱稱真的改了才寫（`MemberRecordLabel.set` 會修剪空白、空字串＝清掉）。
-    private func saveNicknameIfChanged() {
-        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed != (MemberRecordLabel.stored(code: coordinator.code) ?? "") else { return }
-        MemberRecordLabel.set(trimmed, code: coordinator.code)
-    }
-
-    private func prepareIfNeeded() async {
-        #if DEBUG
-        // 截圖驗證鉤子（simctl 截得到、點不到）：-screenshotMemberActivation（App 分支樹的直接入口）
-        // 與 -screenshotMemberActivationCover（ParentTabView 自動跳出的正式路徑）直接餵一份假報告，
-        // 不碰 CloudKit。正式流程不會走到這裡。
-        let args = ProcessInfo.processInfo.arguments
-        if args.contains("-screenshotMemberActivation") || args.contains("-screenshotMemberActivationCover") {
-            coordinator.previewReview(MemberActivationCoordinator.sampleReport)
-            return
-        }
-        #endif
-        guard coordinator.phase == .idle else { return }
-        await coordinator.prepare(family: family, profiles: profiles, context: modelContext)
     }
 }

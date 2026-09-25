@@ -37,9 +37,11 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
 
         let review = try source("KidHabitTracker/Views/Parent/MemberActivationView.swift")
         XCTAssertTrue(review.contains("MemberRecordLabel.set(trimmed, code: coordinator.code)"), "§6 畫面也能取")
-        let start = try XCTUnwrap(review.range(of: "saveNicknameIfChanged()\n                Task { await coordinator.activate("),
+        // 雙向開啟 WP-Q：按鈕拆進 struct（512 KB 堆疊），動作留在父層的 `startTwoWaySync`。
+        let start = try XCTUnwrap(review.range(of: "saveNicknameIfChanged()\n        Task { await coordinator.activate("),
                                   "開始之前先存：④ 寫記錄時就帶上")
         XCTAssertNotNil(start)
+        XCTAssertTrue(review.contains("onStart: startTwoWaySync,"), "「我知道了，開始雙向同步」接的是同一個動作")
         XCTAssertFalse(review.contains("UIDevice"))
 
         // 規格 §2.4 的服務層：寫記錄時讀的就是這一個 key。

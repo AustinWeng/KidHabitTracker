@@ -109,8 +109,26 @@ struct RewardManagementView: View {
     /// F30：開關關閉期間，扣星還沒算進家庭星星的兌換（卡上的、被略過的）也反灰（`RedemptionDenyHold`）。
     /// 開關從沒開過的家庭兩個來源都是空的，這裡恆為 nil（畫面與行為逐行等於 1.16）。
     private func denyBlock(_ redemption: RewardRedemption) -> RedemptionDenyGate.Block? {
-        CloudKitSyncService.shared.redemptionDenyBlock(redemptionId: redemption.id)
+        #if DEBUG
+        if let forced = Self.screenshotDenyBlock { return forced }
+        #endif
+        return CloudKitSyncService.shared.redemptionDenyBlock(redemptionId: redemption.id)
     }
+
+    #if DEBUG
+    /// 截圖掛鉤（WP-Q）：`-screenshotDenyBlocked=card|paused` 讓待處理兌換的「拒絕」反灰並顯示那一種說明
+    /// （假狀態；四種風格的畫法與 512 KB 堆疊閘門用）。
+    private static var screenshotDenyBlock: RedemptionDenyGate.Block? {
+        let args = ProcessInfo.processInfo.arguments
+        guard args.contains("-screenshotMode"),
+              let arg = args.first(where: { $0.hasPrefix("-screenshotDenyBlocked=") }) else { return nil }
+        switch arg.dropFirst("-screenshotDenyBlocked=".count) {
+        case "card": return .onCard
+        case "paused": return .switchPaused
+        default: return nil
+        }
+    }
+    #endif
 
     private func handleRedemption(_ redemption: RewardRedemption, approved: Bool) {
         // Mirror the ApprovalQueueView guards: a rapid double-tap (or a

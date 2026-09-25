@@ -726,6 +726,12 @@ struct SettingsView: View {
                     showFamilyMembers = true
                 }
             }
+            // 雙向開啟 WP-Q：同步實驗室（正式入口要連點版本列＋家長 PIN，simctl 點不到；512 KB 堆疊閘門用）。
+            if args.contains("-screenshotPush=syncLab") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    showSyncLab = true
+                }
+            }
             // 1.17 PR7（§1.2）：成員端「等待允許」狀態卡（取景搭配 -screenshotScroll=sync）。
             if args.contains("-screenshotMemberWaiting") {
                 syncService.memberRosterStatus = MemberRosterStatus.pending

@@ -138,6 +138,13 @@ final class MainThreadStackGuardTests: XCTestCase {
         ("DoodlePaletteSwitcher", DoodlePaletteSwitcher.Body.self),
         ("VisualStylePreview", VisualStylePreview.Body.self),
         ("VisualStylePreviewCanvas", VisualStylePreviewCanvas.Body.self),
+        // 雙向開啟 WP-Q：開關打開之後所有人都會看到的雙向同步畫面（512 KB 主執行緒堆疊閘門的雙向畫面清單）。
+        ("MemberActivationView", MemberActivationView.Body.self),
+        ("FamilyMembersView", FamilyMembersView.Body.self),
+        ("RecentDeletionsView", RecentDeletionsView.Body.self),
+        ("SyncConfirmationCardsView", SyncConfirmationCardsView.Body.self),
+        ("RemovedFromFamilyView", RemovedFromFamilyView.Body.self),
+        ("SyncLabView", SyncLabView.Body.self),
     ]
 
     /// 只印出來（`[bodyTypeMetrics]` 開頭），供修前／修後比較；門檻在下一支。
@@ -203,6 +210,27 @@ final class MainThreadStackGuardTests: XCTestCase {
         }
     }
 
+    /// 雙向開啟 WP-Q：開關打開之後所有人都會看到的雙向同步畫面，512 KB 閘門（Debug，iOS 26.5／27.0，四種風格，
+    /// 根畫面入口與家長區自動跳出兩條路）溢位過的那一頁：body 型別不能再長回去。
+    ///
+    /// | 畫面 | 雙向開啟前（WP-H） | 拆成 struct 後 | 門檻 |
+    /// |---|---|---|---|
+    /// | MemberActivationView（§6「開始雙向同步之前」） | 深度 43、ModifiedContent 199 | 18、18 | 26、40 |
+    ///
+    /// 其餘雙向畫面在同一個閘門都過（`testPrintBodyTypeMetrics` 印得到數字），沒有設門檻。
+    func testTwoWaySyncScreensBodyTypesStayShallow() {
+        let limits: [(label: String, type: Any.Type, depth: Int, modifiedContent: Int)] = [
+            ("MemberActivationView", MemberActivationView.Body.self, 26, 40),
+        ]
+        for limit in limits {
+            let metrics = Self.bodyTypeMetrics(limit.type)
+            XCTAssertLessThanOrEqual(metrics.depth, limit.depth,
+                                     "\(limit.label) 的 body 型別巢狀深度 \(metrics.depth) 超過 \(limit.depth)：區塊請寫成 struct")
+            XCTAssertLessThanOrEqual(metrics.modifiedContent, limit.modifiedContent,
+                                     "\(limit.label) 的 body 疊了 \(metrics.modifiedContent) 層 ModifiedContent，超過 \(limit.modifiedContent)：區塊請寫成 struct")
+        }
+    }
+
     /// 其他家長分頁與 1.17 的兩個大頁：容器裡只有 struct。
     func testOtherParentScreensSplitIntoStructs() throws {
         let expectations: [(file: String, parent: String, structs: [String])] = [
@@ -218,6 +246,13 @@ final class MainThreadStackGuardTests: XCTestCase {
             ("KidHabitTracker/Views/Parent/AgreementSheetView.swift", "AgreementSheetView",
              ["AgreementNewForm", "AgreementFormHeader", "AgreementReasonCard", "AgreementDeductionCard",
               "AgreementMakeupCard"]),
+            // 雙向開啟 WP-Q：§6「開始雙向同步之前」在 512 KB 閘門溢位（Debug，iOS 26.5／27.0，四種風格）。
+            ("KidHabitTracker/Views/Parent/MemberActivationView.swift", "MemberActivationView",
+             ["MemberActivationContent", "MemberActivationHeader", "MemberActivationReviewBody",
+              "MemberActivationPendingStarsNotice", "MemberActivationChangeSection", "MemberActivationStarSection",
+              "MemberActivationLocalOnlyChildrenCard", "MemberActivationNicknameCard", "MemberActivationReviewFooter",
+              "MemberActivationActionButtons", "MemberActivationProgressCard", "MemberActivationLockedCard",
+              "MemberActivationActivatedCard", "MemberActivationDeclinedCard", "MemberActivationFailedCard"]),
         ]
         for expectation in expectations {
             let text = try source(expectation.file)
@@ -227,5 +262,12 @@ final class MainThreadStackGuardTests: XCTestCase {
             }
             XCTAssertFalse(text.contains("AnyView("), "\(expectation.file) 不應用 AnyView")
         }
+        // §6 畫面本體：卡片不可以退回 `some View` 計算屬性／函式（型別會攤進 ScrollView 的 closure）。
+        let activation = try topLevelType(named: "MemberActivationView",
+                                          in: try source("KidHabitTracker/Views/Parent/MemberActivationView.swift"))
+        let cardProperty = try NSRegularExpression(pattern: #"private (var|func) [A-Za-z]+(\(.*\))?( -> some View|: some View)"#)
+        XCTAssertEqual(cardProperty.numberOfMatches(in: activation, range: NSRange(activation.startIndex..., in: activation)), 0,
+                       "MemberActivationView 本體不應再有卡片的 `some View` 計算屬性或函式")
+        XCTAssertTrue(activation.contains("MemberActivationContent("))
     }
 }
