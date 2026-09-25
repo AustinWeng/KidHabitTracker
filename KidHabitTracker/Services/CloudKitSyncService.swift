@@ -1774,7 +1774,8 @@ final class CloudKitSyncService {
     /// * **寫完之後記錄仍是「開」、世代也不變**（低於 minBuild、拿不到身分、還沒釘住——記錄器還在記這個家庭也算這一種），
     ///   上傳的星星卻有小孩交代不出來（不論這台有沒有待結算的事件：沒有的話，交代不出來的就是別台鏡射進來、事件還在
     ///   它 outbox 的變動）：下一輪建立者路線會用同一個世代把沒結算的事件再套一次，所以整次不結算、也不替這次寫入更新
-    ///   雜湊，留給 §4.7 在下一輪標出來（不讓它無聲通過）。
+    ///   雜湊，留給 §4.7 在下一輪標出來（不讓它無聲通過）。這種情況結算**只認一般假設**，不拿這台自己的舊世代事件去對
+    ///   數字（規格 §9 F27 (f)；`LegacyUploadSettlement.settle` 的 `recordStaysOn`）。
     /// * 記錄器還在記這個家庭、這台也沒有待結算的事件：既有行為（實測前必修 E；本機可能含還沒 commit 的變動）。
     ///
     /// 寫完之後記錄是「關」（關閉那一輪、關閉期間），或這一次寫開關（重開這一次一定換過世代，§7.3「由關轉開一定要換過
@@ -1790,8 +1791,14 @@ final class CloudKitSyncService {
         // 有鏡像才算「被舊版重建」（沒有鏡像＝這台第一次啟用，見 noteCreatorRound）。
         if stateWrite != nil, state.extrasRebuilt, publishContext.mirror != nil { creatorExtrasRebuilt = true }
         let parked = PendingChildDeletions.ids().union(vault.childIds(code: code, now: publishContext.now))
+        let recorderActive = StarEventRecorder.shared.session?.code == code
+        let recordStaysOn = state.extras.syncState?.on != false
+        // 規格 §9 F27 (f)：這一次不寫開關、寫完之後記錄仍是開（或記錄器還在記）＝同一個世代，結算只認一般假設。
+        // 和 `writePlan` 的「仍是開」同一個判斷（writesSwitch 為假時的 recorderActive || recordStaysOn）。
+        let staysOnAfterWrite = stateWrite == nil && (recorderActive || recordStaysOn)
         let settlement = LegacyUploadSettlement.settle(state: state, snapshot: snapshot,
                                                        ownEvents: starOutbox.committedEvents(code: code),
+                                                       recordStaysOn: staysOnAfterWrite,
                                                        now: publishContext.now)
         func extras(stateOnly: Bool, settlement: LegacyUploadSettlement?) -> LegacyUploadExtras {
             LegacyUploadExtras(stateOnly: stateOnly, state: state, context: publishContext, parked: parked,
@@ -1799,8 +1806,8 @@ final class CloudKitSyncService {
         }
         // 寫哪幾個欄位由純函式判斷（性質測試呼叫同一個）。
         switch LegacyUploadSettlement.writePlan(writesSwitch: stateWrite != nil,
-                                                recorderActive: StarEventRecorder.shared.session?.code == code,
-                                                recordStaysOn: state.extras.syncState?.on != false,
+                                                recorderActive: recorderActive,
+                                                recordStaysOn: recordStaysOn,
                                                 settlement: settlement) {
         case .legacyOnly: return nil
         case .stateOnly: return extras(stateOnly: true, settlement: settlement)

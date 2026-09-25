@@ -832,6 +832,7 @@ enum CreatorStateOnlyPublish {
 ///   H1  帳本照一般規則算這台自己的待套用事件（目前世代的收下、舊世代的等確認、配對規則照走）→ V1
 ///   H2  同上，但把這台自己的舊世代事件也當成家長核准過 → V2
 ///       （換世代之後這台還沒發布過：舊世代事件的效果還在本機，例如這台在關閉與換世代期間都沒上線）
+///       **寫完之後記錄仍是開、世代不變時不試 H2**（`recordStaysOn`，規格 §9 F27 (f)）：見 `settle` 的說明。
 ///   U ＝ V1 或 U ＝ V2           → 那一種收下的事件記進 A；配對規則略過的記成 skipped（效果不在 U）
 ///   U ＝ V1＋Σδ(X) 或 V2＋Σδ(X) → X＝那一種裡被配對規則扣住的扣退事件（跟著略過、等配對的另一筆）：本機含了帳本
 ///                                這一輪不會套用的效果（例如扣星已被略過的兌換、這台按了拒絕）。照 1.16 上傳就是淨多：
@@ -890,17 +891,28 @@ struct LegacyUploadSettlement: Sendable {
     static func settle(state: CreatorServerState,
                        snapshot: FamilySnapshotData,
                        ownEvents: [StarEvent],
+                       recordStaysOn: Bool,
                        now: Date,
                        calendar: Calendar = .current) -> LegacyUploadSettlement {
         settle(base: state.baseline, extras: state.extras, epoch: state.epoch, snapshot: snapshot,
-               ownEvents: ownEvents, decodeIssues: state.decodeIssues, now: now, calendar: calendar)
+               ownEvents: ownEvents, recordStaysOn: recordStaysOn, decodeIssues: state.decodeIssues,
+               now: now, calendar: calendar)
     }
 
+    /// - Parameter recordStaysOn: 這一次寫入**不寫開關**、寫完之後記錄仍是開、世代不變（低於 minBuild、拿不到身分、
+    ///   還沒釘住；記錄器還在記這個家庭也算）——和 `writePlan` 判斷「仍是開」的是同一件事（呼叫端算一次、兩邊共用）。
+    ///   為真時**只試一般假設（H1）**，不拿「這台自己的舊世代事件當成家長核准過」（H2）去對數字（規格 §9 F27 (f)）：
+    ///   舊世代事件在同一個世代本來就上卡、讓家長決定，不必在這裡結算；拿它去對，會碰巧對上同一個 Apple ID 另一台鏡射來的
+    ///   同額變動（例如這台舊世代的 +9 效果早就在家庭資料裡、另一台隔天核准同一個任務又 +9），宣稱完全交代得出來而更新
+    ///   雜湊——另一台的事件之後在同一個世代再套用一次，淨多、沒有卡片。對不上就整次交代不出來，`writePlan` 留給 §4.7
+    ///   在下一輪標出來（多一張卡、少一次無聲重複）。寫開關的那幾種（關閉那一輪、關閉期間換世代、重開）照舊兩種都試：
+    ///   寫完之後記錄是關、或這一次就換世代，沒結算的事件之後一定是舊世代、上卡預設略過。
     static func settle(base: ServerBaseline,
                        extras: FamilyRecordExtras,
                        epoch: String,
                        snapshot: FamilySnapshotData,
                        ownEvents: [StarEvent],
+                       recordStaysOn: Bool,
                        decodeIssues: [String] = [],
                        now: Date,
                        calendar: Calendar = .current) -> LegacyUploadSettlement {
@@ -944,15 +956,16 @@ struct LegacyUploadSettlement: Sendable {
                 now: now, knownChildIds: known, clockPolicy: .advanceWhenChanged, calendar: calendar))
         }
         let ordinary = run(approving: [])
-        let ownOldGenerationApproved = run(approving: Set(pending.map(\.id)))
+        // F27 (f)：記錄仍是開、世代不變時只試 H1（見上面 `recordStaysOn` 的說明）。
+        let hypotheses = recordStaysOn ? [ordinary] : [ordinary, run(approving: Set(pending.map(\.id)))]
         let childOf = Dictionary(pending.map { ($0.id, $0.child) }, uniquingKeysWith: { first, _ in first })
 
         var corrected: [UUID: StarsValue] = [:]
         for child in pendingChildren.sorted(by: ExtBinary.less) {
             guard let upload = uploaded[child] else { continue }
             var settled = false
-            for (result, rewrite) in [(ordinary, false), (ownOldGenerationApproved, false),
-                                      (ordinary, true), (ownOldGenerationApproved, true)] {
+            // 順序照舊：先不改寫（H1、H2），再改寫（H1、H2）。
+            for (result, rewrite) in hypotheses.map({ ($0, false) }) + hypotheses.map({ ($0, true) }) {
                 // 夾到 0 的小孩不結算（夾掉的那一段沒有紀錄可寫，照 1.16 上傳、交給建立者路線處理）。
                 guard !result.clamped.contains(where: { $0.child == child }) else { continue }
                 let value = result.values[child] ?? base.values[child] ?? .zero

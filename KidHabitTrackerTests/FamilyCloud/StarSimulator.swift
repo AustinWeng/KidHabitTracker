@@ -2254,9 +2254,12 @@ final class StarSimulator {
         extras.dailyBonus = server.register
         extras.epoch = recordEpoch
         extras.syncState = server.syncState
+        // 記錄是開、這台卻走 1.16 路線又沒有要寫的開關：低於 minBuild（模型裡只有這一種；這一輪一開始就停了記錄器）。
+        // 產品碼的 `legacyUploadExtras` 把同一個判斷傳給結算（F27 (f)：只認一般假設）與 `writePlan`。
+        let recordOnWithoutWrite = server.syncOn && gate.stateWrite == nil
         let settlement = LegacyUploadSettlement.settle(
             base: serverBaseline(), extras: extras, epoch: rotateTo ?? server.epoch, snapshot: exported,
-            ownEvents: device.outbox, now: now, calendar: device.calendar)
+            ownEvents: device.outbox, recordStaysOn: recordOnWithoutWrite, now: now, calendar: device.calendar)
         // 寫哪幾個欄位：記錄上沒有 extEpoch、這一輪也不寫開關 → 只寫 1.16 的四個 key（`legacyUploadExtras` 的第一個 guard）；
         // 其餘由正式的 `LegacyUploadSettlement.writePlan` 判斷（這一輪一開始就停了記錄器，recorderActive＝false）。
         let plan: LegacyUploadSettlement.WritePlan = gate.stateWrite == nil && recordEpoch == nil
@@ -2272,7 +2275,6 @@ final class StarSimulator {
         }
         let uploaded = snapshotStars(used?.snapshot ?? exported)
         let raw = snapshotStars(exported)
-        let recordOnWithoutWrite = server.syncOn && gate.stateWrite == nil
         if recordOnWithoutWrite {
             // 記錄是開、這台卻走 1.16 路線又沒有要寫的開關：低於 minBuild（模型裡只有這一種）。
             stats.minBuildUploads += 1

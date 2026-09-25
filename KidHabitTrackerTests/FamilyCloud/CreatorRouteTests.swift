@@ -1995,6 +1995,62 @@ final class CreatorRouteTests: XCTestCase {
                        "§4.7：那一台之後照同一個世代套用自己的 +3 之前，家長就有卡片可以處理")
     }
 
+    /// 規格 §9 F27 (f)（性質測試排查種子 15434）的接線：這台低於 minBuild（記錄仍是開、同一個世代），outbox 有一筆
+    /// **舊世代**的 +9（效果早就在家庭資料：基準 20 已含它，事件在卡上等家長決定）與目前世代的扣星 −5，本機另外混了
+    /// 同一個 Apple ID 另一台隔天核准同一個任務、鏡射進來的 +9（事件在那一台的 outbox）→ 本機 24／29。
+    /// 修正前：結算拿「舊世代當成核准過」碰巧對上數字，兩筆記進 A、雜湊跟著更新，另一台之後在同一個世代把自己的 +9
+    /// 再套一次（淨多 9、沒有卡片）。修正後只認一般假設：對不上 → 只寫 1.16 的四個 key，升級後由 §4.7 標出來。
+    ///
+    /// 負向對照：`legacyUploadExtras` 傳給結算的 `recordStaysOn` 恆為 false（或 `settle` 不看它）→ 多寫雜湊與 A，這一支必紅。
+    func testBelowMinBuildRoundDoesNotSettleOldGenerationEventsAgainstAMirroredChange() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        try setStars(kid, 20, in: world)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, generation: 1)
+        // 舊世代（ep-0）記下的 +9：效果早就在家庭資料裡（基準 20 已含它），本機不再動。
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: "ep-0", by: StarEvent.creatorAuthor),
+                                          generation: 0, role: FamilySyncRoute.creator.diagnosticName)
+        let oldAward = StarEventRecorder.shared.record { session in
+            StarEvent.general(src: StarEventSource.taskAward(assignmentId: UUID(), day: "20260921"), child: kid.id,
+                              dCur: 9, dTot: 9, ep: session.epoch, by: session.by)
+        }
+        XCTAssertEqual(oldAward, .recorded)
+        StarEventRecorder.shared.commit()
+        // 目前世代（ep-1）的扣星 −5：本機 20 → 15。
+        activateCreatorRecorderForTest()
+        try recordStarChange(kid, src: StarEventSource.penaltyApply(penaltyId: UUID()), dCur: -5, in: world)
+        // 另一台建立者裝置的 +9（事件在它的 outbox）經私有庫鏡射進來：本機 15／20 → 24／29。
+        kid.currentStars += 9
+        kid.totalStarsEarned += 9
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+        saveTrustedConfig(on: true, generation: 1, minBuild: 999)
+        let service = makeService(gateway)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        XCTAssertNil(service.twoWaySyncRoute, "低於 minBuild：1.16 路線")
+        XCTAssertEqual(Set(outbox.committedEvents(code: code).map(\.ep)), ["ep-0", epoch],
+                       "前提：舊世代的 +9 與目前世代的 −5 都還在這台 outbox")
+        let writes = await gateway.savedFields
+        let write = try XCTUnwrap(writes.last)
+        XCTAssertEqual(Set(write.fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"],
+                       "記錄仍是開：只認一般假設，對不上 → 不結算、不更新雜湊（修正前多寫雜湊與 A）")
+        let applied = try await serverApplied(gateway)
+        XCTAssertTrue(applied.entries.isEmpty, "修正前：兩筆都記進 A，另一台的 +9 之後在同一個世代再套一次")
+        let canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 24, "照 1.16 上傳本機（既有行為）")
+
+        saveTrustedConfig(on: true, generation: 1, minBuild: 0)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        XCTAssertEqual(service.creatorLegacyOverwrite?.changedStars, true,
+                       "§4.7：上一次寫 dataJSON 的沒有交代清楚，家長有卡片可以處理（修正前這一輪什麼都看不出來）")
+    }
+
     /// **必修二的改寫**：本機含了一筆帳本不會套用的退回——扣星已經被家長略過（已決定清單），這台卻按了拒絕（退回 +4，
     /// 還在 outbox）。開關關閉那一輪照 1.16 上傳就是把這 4 顆送進家庭資料（淨多 4）。改成：上傳的星星群組換成帳本的值
     /// （10），寫入成功之後本機也拿掉那 4 顆；退回先留在 outbox，下一輪本機不再含它的效果時才記成略過。
