@@ -3,6 +3,8 @@
 #
 # 只讀：先把資料庫複製到暫存資料夾再查，不碰備份本身；暫存資料夾在結束時（含中途失敗）自動刪掉。
 # 輸出可以直接 diff。欄位名稱依 ee5f005 的 SwiftData store（和 1.16 相同，1.17 沒改主 store 的 schema）。
+# 2026-09-25 對照 build 4（5bff3e2）：0f09c2f 之後 Models/ 只多了兩個排序用的 extension（沒有新欄位），查詢不用改；
+# 偏好設定多列 F30 的 RedemptionDenyHold.<代碼>（開關關閉期間仍擋「拒絕」的扣星清單）。
 #
 # 容器版面自動判斷（devicectl 的 --destination 會不會多套一層，兩種都接受）：
 #   <資料夾>/Library/Application Support/           ← --source "Library" --destination "<資料夾>/Library" 沒多套
@@ -175,7 +177,7 @@ KEEP = re.compile(r"^(familyCode|familyRole|familyCreator\..+|iCloudSyncEnabled|
                   r"|MemberSyncDebugOverride|AppConfigCache|MemberSyncState\..+|UnexplainedStars\..+"
                   r"|StarSiblingWriters\..+|SkippedStarEventsNotice\..+|SelfWrittenStars\..+"
                   r"|SeenExtrasRebuilt\..+|SeenExpiredStarEvents\..+|RemovedNoticeAcknowledged\..+"
-                  r"|MemberDiscovery\..+|LegacyOverwrite\..+|memberRecordLabel\..+"
+                  r"|MemberDiscovery\..+|LegacyOverwrite\..+|memberRecordLabel\..+|RedemptionDenyHold\..+"
                   r"|pendingRemoteChildDeletions|pendingMemberRecordCleanup|pendingWholeFamilyDeletion"
                   r"|familyDeletedNotice)$")
 with open(sys.argv[1], "rb") as fh:
@@ -194,5 +196,5 @@ for key in sorted(k for k in prefs if KEEP.match(k)):
     print(f"{key} = {show(prefs[key])}")
 PY
 else
-  plutil -p "$PL" | grep -E '"(familyCode|familyRole|familyCreator\.[^"]*|iCloudSyncEnabled|travelShareEnabled|MemberSyncDebugOverride|AppConfigCache|MemberSyncState\.[^"]*|UnexplainedStars\.[^"]*|StarSiblingWriters\.[^"]*|SkippedStarEventsNotice\.[^"]*|SelfWrittenStars\.[^"]*|SeenExtrasRebuilt\.[^"]*|SeenExpiredStarEvents\.[^"]*|RemovedNoticeAcknowledged\.[^"]*|MemberDiscovery\.[^"]*|LegacyOverwrite\.[^"]*|memberRecordLabel\.[^"]*|pendingRemoteChildDeletions|pendingMemberRecordCleanup|pendingWholeFamilyDeletion|familyDeletedNotice)"' | cut -c1-200 || true
+  plutil -p "$PL" | grep -E '"(familyCode|familyRole|familyCreator\.[^"]*|iCloudSyncEnabled|travelShareEnabled|MemberSyncDebugOverride|AppConfigCache|MemberSyncState\.[^"]*|UnexplainedStars\.[^"]*|StarSiblingWriters\.[^"]*|SkippedStarEventsNotice\.[^"]*|SelfWrittenStars\.[^"]*|SeenExtrasRebuilt\.[^"]*|SeenExpiredStarEvents\.[^"]*|RemovedNoticeAcknowledged\.[^"]*|MemberDiscovery\.[^"]*|LegacyOverwrite\.[^"]*|memberRecordLabel\.[^"]*|RedemptionDenyHold\.[^"]*|pendingRemoteChildDeletions|pendingMemberRecordCleanup|pendingWholeFamilyDeletion|familyDeletedNotice)"' | cut -c1-200 || true
 fi
