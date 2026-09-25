@@ -18,7 +18,7 @@
 | **新：F31（G2）時鐘偏快** | 加入的裝置時鐘比伺服器快 5 分鐘以上時，建立者的退回會跑回待審核；1.17.0 只在那台設定頁提示打開「自動設定」，正式修法排 1.17.1 | `SYNC_1.17_SPEC.md` §9 F31；`KidHabitTracker/Views/Parent/TwoWaySyncSettingsViews.swift:189-201` |
 | **Guideline 2.1 當機風險**（開關開著時審核員一定會看到雙向畫面） | 已處理：26 個雙向畫面加進 512 KB 主執行緒堆疊閘門（四種風格 × Debug／ReleaseHooks × iOS 26.5／27.0），§6「開始雙向同步之前」拆成 struct；build 4 的雙向閘門 104/104 | bba3e72；SUBMISSION.md 1.17.0 節 |
 | **Guideline 2.3.1（遠端開關）** | 審核備註主動揭露遠端開關、審核期間是開的、只在緊急時關；不給示範家庭、附操作影片 | `APPSTORE_REVIEW_NOTES.md`「ASC 貼上版」 |
-| **Guideline 5.1.1 隱私** | App 隱私標籤要加 Identifiers → User ID（成員名單寫出 CloudKit userRecordName）；隱私權政策（privacypolicies.com，外部）補一句成員名單說明；審核備註 ICLOUD 段照實寫 | `APPSTORE_COPY_1.17.md` 第五節 |
+| **Guideline 5.1.1 隱私** | App 隱私標籤要加 Identifiers → User ID（成員名單寫出 CloudKit userRecordName）；隱私權政策（privacypolicies.com，外部）補一段家庭同步說明（含成員名單那一句）；審核備註 ICLOUD 段照實寫 | `APPSTORE_COPY_1.17.md` 第五節 |
 | PrivacyInfo.xcprivacy | 列 4 種（Name、Other User Content、Photos or Videos、Device ID），比 App Store 標籤少 Health 與新的 User ID；是打包在 App 裡的檔案，這次只動文件，**下一個需要重新打包的 build 順手補齊，不擋送審** | `KidHabitTracker/Resources/PrivacyInfo.xcprivacy` |
 | 本檔 §3 的 AppTransaction／覆寫判斷 | 不變：沒存過覆寫值的裝置（App Store 使用者、審核員）一次都不讀 AppTransaction；覆寫只有允許名單（mchiao、sunfly）在 TestFlight／Xcode 上存得進去 | `AppConfigSwitch.swift:504-523` |
 

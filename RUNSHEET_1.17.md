@@ -1,5 +1,5 @@
 # 點點任務 1.17 實測速查表（雙機實測當天用：A＋家裡的 iPad、正式遠端開關、build 4）
-> **來源**：同資料夾 `TWO_PHONE_TEST_1.17.md`（2026-09-25 改寫版，1181 行，SHA-1 `dfed40e1810ed21f998198b7214eed2ae0e6fdf6`，下稱「腳本」）。本表把腳本濃縮成當天照著做的版本，步驟、預期與停止條件都沿用腳本；要查理由、程式依據時，照每段標的「腳本 §x」去查。
+> **來源**：同資料夾 `TWO_PHONE_TEST_1.17.md`（2026-09-25 改寫版，1181 行，SHA-1 `82492ca76ca11133133c4e91f2b8c9351244c75a`，下稱「腳本」）。本表把腳本濃縮成當天照著做的版本，步驟、預期與停止條件都沿用腳本；要查理由、程式依據時，照每段標的「腳本 §x」去查。
 > **舊速查表**（B＝太太的手機、同步實驗室強制開啟、09:30–18:15）在 `git show 5bff3e2:RUNSHEET_1.17.md`，已作廢。
 > **怎麼用**：每一段照「做 → 看到 → 通過 → 停」走。「R0–R7」是腳本 §9 的退回步驟，精簡版在本表第七節。**Console 寫入 C1–C8 每一次都要 Austin 當場授權**（第八節）。
 > **記號**：A＝主手機（mchiao，建立者）；B＝家裡的 iPad（sunfly＝太太的 Apple ID，成員；2-3 起暱稱「家裡的 iPad」）；W＝太太的手機（也是 sunfly，**全程不開點點任務**）；Mac。17＝測試寶17，乙＝測試寶17乙。星星寫「目前／累積」，「17 A 4／B 4」指兩台的目前星星。
@@ -389,7 +389,7 @@ bk1() {      # bk1 A|B 這次標籤 [上一次標籤]：只拉一台（重拉用
 1. **最後對齊**：【一輪來回】到 iPad「這台的修改都已送出，和家庭資料一致」、A `confirm=0 unexplained=0`。
 2. **確認送審狀態（不改任何東西）**：兩台 `override: none`、摘要 `on=true gen=1 minBuild=4 heldHours=24`（10-6b：gen=2）、ext `on=true gen=1 epoch=<E2>`（10-6b：gen=2 E3）、沒有 offEpoch、`state:` creator／member 都 `activated=true`；A 有「家庭成員」、iPad 已允許；Console appconfig **{1, 1, 4, 24}**（10-6b：{1, 2, 4, 24}）、Modified By `_1095e3d7…`、家庭記錄 Modified By mchiao、沒有 tombstone、FamilyMember 1 筆。**這就是送審狀態，之後不動。**
 3. **清測試資料**（兩台雙向；**全程唯一沒有退路的一步**；做過 9B-4 要在改回時間 15 分鐘後）：A 小孩管理 →「測試寶17」垃圾桶 → 確認框**先截圖、當場給 Claude 核對**、名字一字不差才「刪除」；乙同樣 → iPad【B 同步】→ 兩段式卡片核對名字 →「刪除」→ 確認框再核對 →「刪除」→ A 刪獎勵 17、17b、17c →（選做）範本 →【一輪來回】。
-4. **最終備份**：`bk2 final base` → 重開檢查。**必須相同**：Angela、Patty 的目前與累積、「全勤」兩列、「真實小孩逐人明細」每一行、成長紀錄／日記／約定／等級筆數、旅行三筆數與三欄。**預期不同**：刪除標記變大；已封存的測試項目；A 的 `SyncOutbox/` 各檔與 `DeletionVault/`；iPad 的 `SyncOutbox/FSXLS3UC5F.json`（committed 0）與兩個 `PreActivationBackup/`；偏好多 `AppConfigCache`、`MemberSyncState.FSXLS3UC5F`（activated true）、iPad 的 `memberRecordLabel.FSXLS3UC5F`；兩台**沒有** `MemberSyncDebugOverride`；A **沒有** `LegacyOverwrite.FSXLS3UC5F`。iPad 的真實小孩在 base 時如果和 A 不同（P4 看過的 W 單向修改），final 時等於 A 的值——段 2 已同意，不算失敗。
+4. **最終備份**：`bk2 final base` → 重開檢查。**必須相同**：Angela、Patty 的目前與累積、「全勤」兩列、「真實小孩逐人明細」每一行、成長紀錄／日記／約定／等級筆數、旅行三筆數與三欄。**預期不同**：刪除標記變大；已封存的測試項目；A 的 `SyncOutbox/` 各檔與 `DeletionVault/`；iPad 的 `SyncOutbox/FSXLS3UC5F.json`（committed 0）與兩個 `PreActivationBackup/`；偏好多 `AppConfigCache`、`MemberSyncState.FSXLS3UC5F`（activated true）、iPad 的 `memberRecordLabel.FSXLS3UC5F`；兩台**沒有** `MemberSyncDebugOverride`；A **沒有** `LegacyOverwrite.FSXLS3UC5F`。iPad 的真實小孩在 base 時如果和 A 不同（段 0 比對、Austin 已同意的 W／iPad 單向修改），final 時等於 A 的值——不算失敗。
 5. **Console 最終快照**（同第 2 項），截圖。
 6. **裝置**：A、iPad 留在 build 4、自動更新維持關閉、不刪 App、自動鎖定改回原設定。iPad 之後照常給家裡用。
 7. **W**：照腳本 §1.5「實測後」（建議同一天升 build 4、做第二台的簡短檢視）；在那之前 W 仍不開點點任務。
@@ -475,7 +475,7 @@ Console（這段有做才填）：Cn=__｜extEpoch=____｜FamilyMember __ 筆｜
 | 標籤 | 和誰比 | 預期差異 | 一定不能變 |
 |---|---|---|---|
 | pre | — | 第一份（build 4、開關 0），只看成功判定；記下 pre-A 與 pre-B 真實小孩的差異 | — |
-| base | pre | 前一晚家裡照常用，真實小孩可能變了（只當參考）；`AppConfigCache` 摘要 `minBuild 4` | —（從 base 起才是基準） |
+| base | pre | 前一晚 A 照常用，真實小孩可能變了（只當參考；iPad 前一晚不用點點任務，base-B 比 pre-B 多出的真實修改要指出）；`AppConfigCache` 摘要 `minBuild 4` | —（從 base 起才是基準） |
 | s1 | base | 多兩位測試寶、3 個獎勵、約 13 筆範本與指派、今天的任務紀錄；iPad 另外多 1 筆兌換、少 1 個啟用中獎勵、多 1 個範本與指派；17 A 4／4、iPad 0／4；乙 3／3 | Angela、Patty（逐人明細、全勤）；其他筆數 |
 | s2 | s1 | A：今天的任務紀錄可能暫時多幾筆、`SyncOutbox/FSXLS3UC5F.creator.json` 出現、偏好 `MemberSyncState.FSXLS3UC5F`；iPad：`PreActivationBackup/` 1 個檔、`SyncOutbox/FSXLS3UC5F.json`（committed 0）、1-3 的單向修改消失、17 變 4／4、`memberRecordLabel.FSXLS3UC5F`；iPad 的真實小孩變成等於 A（如果 pre 時不同） | A 的真實小孩與其他筆數 |
 | m1（選做） | s2 | A 刪除標記 bytes 變大、`DeletionVault/` 1 個檔；17 1／4；乙 3／3 | Angela、Patty |
@@ -523,7 +523,7 @@ Console（這段有做才填）：Cn=__｜extEpoch=____｜FamilyMember __ 筆｜
 
 ### 九.7 要當場看的截圖
 
-- 2-3 檢視畫面整頁：清單只有測試資料＋P4 已同意的項目，才讓 Austin 按「我知道了，開始雙向同步」。
+- 2-3 檢視畫面整頁：清單只有測試資料＋段 0 比對、Austin 已同意的項目，才讓 Austin 按「我知道了，開始雙向同步」。
 - 2-1 iPad 的 G6 字樣；2-4 A 的總覽橫幅。
 - 同步實驗室診斷（ext 那一行連同讀取時間、`override:`、`state:`）：2-2、10-1、10-3、10-5、10-6、10-6b、10-7、收尾第 2 項。A 寫關的那幾步看的是**第二次重讀之後**那張。
 - 每一次 Console 寫入之後的重新抓取畫面（值、Modified By）。

@@ -722,7 +722,7 @@ A、iPad 都滑掉 App →（Mac 貼好 `RUNSHEET_1.17.md` 三.4 的小工具、
 - **10-4 關閉期間的修改**：iPad【切小孩 測試寶17】→ 點「測試獎勵17」→ 不受理（10-1 那筆還在等確認，同一個獎勵點了沒反應；build 3 起擋重複申請）→ 改點「測試獎勵17c」→「確定要兌換嗎？」→「兌換」（3 顆）。
   - **預期**：iPad 17＝7；A 仍是 10（1.16 行為下傳不過去）；iPad 卡片仍是「…有 1 筆星星變動暫停傳回。」（關閉期間的兌換不記事件）。
   - **通過**：iPad 7、暫停筆數仍是 1。
-- **10-5 換世代（E2 在這一步出現）**：【Console 寫入 C6｜需要 Austin 當場授權】generation 0→1（memberSyncEnabled 維持 0）→ **先 A 後 iPad**：A【重讀開關】**兩次**（第一次寫出新 generation 並換世代，第二次才讀得到）→ iPad【重讀開關】一次。
+- **10-5 換世代（E2 在這一步出現）**：【Console 寫入 C6｜需要 Austin 當場授權】generation 0→1（memberSyncEnabled 維持 0）→ **先 A 後 iPad**：A【重讀開關】**兩次**（第一次寫出新 generation 並換世代；以第二次之後的結果為準）→ iPad【重讀開關】一次。
   - **預期**：兩台遠端開關摘要 `on=false gen=1 minBuild=4 heldHours=24`；兩台 ext 那一行 `ext on=false gen=1 epoch=<E2> offEpoch=<E1>`（epoch 換成新值、offEpoch 仍是 E1）。Console 的 `extEpoch` 變成新值，**抄下來當 E2**。星星都不變（A 10、iPad 7）。
   - **通過**：E2 和 E1 不同，而且 offEpoch 仍是 E1（兩者不同＝關閉之後換過世代，10-6 才開得起來）。
   - **失敗時**：A 第二次重讀之後仍是 `gen=0` → Console 重新抓取確認 generation 真的是 1、A 的摘要是 `gen=1` → 再重讀兩次；還是沒換 → 截圖回報，**先不要做 10-6**。
@@ -852,7 +852,7 @@ xcodebuild test -project KidHabitTracker.xcodeproj -scheme KidHabitTracker \
   - 【一輪來回】。
 - [ ] 4. **最終備份與比對**：`bk2 final base`（拉容器時做第 5 項）→ 重開 → 重開檢查。
   - **必須相同**（和 base 比）：Angela、Patty 的目前與累積星星；「全勤」區這兩位的兩列；「真實小孩逐人明細」的每一行；成長紀錄、日記、約定、等級筆數；旅行三個筆數與家庭的旅行三欄。
-  - **預期不同**：刪除標記 bytes 變大；範本與獎勵多出已封存的測試項目；A 多了 `SyncOutbox/FSXLS3UC5F.json`、`.creator.json`、`.deletions.json` 與 `DeletionVault/`；iPad 多了 `SyncOutbox/FSXLS3UC5F.json`（事件 committed 0）與 `PreActivationBackup/` 的兩個檔（2-3、10-7）；偏好設定多了 `AppConfigCache`、`MemberSyncState.FSXLS3UC5F`（`activated` 是 true、generation 1 或 2）等；iPad 多了 `memberRecordLabel.FSXLS3UC5F`（「家裡的 iPad」）；`MemberSyncDebugOverride` 兩台都**沒有**；A **不應該**有 `LegacyOverwrite.FSXLS3UC5F`。**iPad 的真實小孩**：base 時如果和 A 不同（W 的單向修改，P4 看過），final 時會等於 A 的值——這是段 2 已同意的移除，不是失敗。
+  - **預期不同**：刪除標記 bytes 變大；範本與獎勵多出已封存的測試項目；A 多了 `SyncOutbox/FSXLS3UC5F.json`、`.creator.json`、`.deletions.json` 與 `DeletionVault/`；iPad 多了 `SyncOutbox/FSXLS3UC5F.json`（事件 committed 0）與 `PreActivationBackup/` 的兩個檔（2-3、10-7）；偏好設定多了 `AppConfigCache`、`MemberSyncState.FSXLS3UC5F`（`activated` 是 true、generation 1 或 2）等；iPad 多了 `memberRecordLabel.FSXLS3UC5F`（「家裡的 iPad」）；`MemberSyncDebugOverride` 兩台都**沒有**；A **不應該**有 `LegacyOverwrite.FSXLS3UC5F`。**iPad 的真實小孩**：base 時如果和 A 不同（段 0 比對、Austin 已同意的 W／iPad 單向修改），final 時會等於 A 的值——這是已同意的移除，不是失敗。
   - 上面兩張清單以外的任何差異都算失敗，回報。
 - [ ] 5. **Console 最終快照**：同第 2 項的 Console 三行，截圖。
 - [ ] 6. **裝置**：A、iPad 留在 TestFlight 1.17.0 (4)、「自動更新」維持關閉（送審 build 定案前不要被更新）；**不要刪 App**。兩台「自動鎖定」改回原本的設定。iPad 之後照常給家裡用：它就是「用家庭代碼加入、另一個 Apple ID 的小孩 iPad」，雙向開著。

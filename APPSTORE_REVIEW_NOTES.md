@@ -8,7 +8,7 @@
 
 > **送審前待辦（1.17.0）**
 > 1. App 隱私標籤加 **Identifiers → User ID**（App 功能、不追蹤），點擊步驟在 APPSTORE_COPY_1.17.md 第五節。
-> 2. 隱私權政策（privacypolicies.com 的外部頁面，本機沒有原始檔）補一句成員名單說明：擬稿在 APPSTORE_COPY_1.17.md 第五節，**由 Austin 自己發布**。
+> 2. 隱私權政策（privacypolicies.com 的外部頁面，本機沒有原始檔）補一段家庭同步說明（含成員名單那一句）：擬稿在 APPSTORE_COPY_1.17.md 第五節，**由 Austin 自己發布**。
 > 3. 上傳操作影片（上面）。
 > 4. 描述兩行在 ASC 網頁手改（APPSTORE_COPY_1.17.md 第三節）。
 > 5. 送審前在 Console 核對 appconfig-v1＝{1, 1（或 2）, 4, 24}，而且 minBuild 不大於送審 build。

@@ -16,7 +16,7 @@
 - **雙機實測通過才送審**：`TWO_PHONE_TEST_1.17.md`（2026-09-25 改寫：B＝家裡的 iPad、登入太太的 Apple ID；太太的手機實測期間不開點點任務；正式遠端開關；段 10 預演緊急關閉之後維持開啟；段 9B 朋友情境＋錄審核影片），當天照 `RUNSHEET_1.17.md`。
 - releaseType **MANUAL**；**一次全部發布，不分階段**（Austin 定案）；送審前不另做家庭試用（風險靠遠端開關，實測段 10 預演過）。
 - **審核備註**＝開啟版（`APPSTORE_REVIEW_NOTES.md` 的「ASC 貼上版」3,929 字元，中文對照在同檔）；**附操作影片、不提供示範家庭**。
-- **What's New**（三語以雙向同步開頭、寫明朋友的問題修好了、加隱私句）、**推廣文字**（以雙向同步開頭）、**描述**（兩行，網頁手改）、**隱私**（標籤加 User ID、政策補一句）：`APPSTORE_COPY_1.17.md`。
+- **What's New**（三語以雙向同步開頭、寫明朋友的問題修好了、加隱私句）、**推廣文字**（以雙向同步開頭）、**描述**（兩行，網頁手改）、**隱私**（標籤加 User ID、政策補一段家庭同步說明）：`APPSTORE_COPY_1.17.md`。
 - **商店截圖沿用現有 60 張**（小孩糖果貼紙、家長清爽繪本）。
 
 ### build 號與 minBuild（**1.17 起跨版本不歸 1**）
@@ -76,7 +76,7 @@
 - [ ] `asc_push_117.py push --build 4 --with-promo --shots-dir <60 張那一組>` 先 dry-run 看過（腳本 2026-09-25 已改：預設讀 repo 的 `APPSTORE_COPY_1.17.md` 與 `APPSTORE_REVIEW_NOTES.md`；What's New 沒有「雙向同步」、備註不是開啟版就擋；`--with-description` 會中止）→ 再加 `--notes-file <repo>/APPSTORE_REVIEW_NOTES.md --apply`。**repo 要先合併 claude/1.17-twoway**，不然預設路徑讀到的是舊文案（腳本會擋）。
 - [ ] 描述兩行在 ASC 網頁手改（APPSTORE_COPY_1.17.md 第三節）→ `asc_push_117.py verify --build 4` 全部 PASS（含三語描述、推廣文字、備註、build 4）。
 - [ ] App 隱私標籤加 Identifiers → User ID（APPSTORE_COPY_1.17.md 第五節；「是否與身分連結」Austin 決定）→ 發佈。
-- [ ] 隱私權政策補成員名單那一句（APPSTORE_COPY_1.17.md 第五節；Austin 在 privacypolicies.com 自己發布）。
+- [ ] 隱私權政策補一段家庭同步說明（四段，含成員名單那一句與旅行共享；APPSTORE_COPY_1.17.md 5.2；Austin 在 privacypolicies.com 自己發布）。
 - [ ] 審核影片上傳到「App 審查資訊」的附件（腳本不處理附件）。
 - [ ] Console 最後核對：minBuild ≤ 送審 build、開關是 1。
 - [ ] `asc_push_117.py submit --build 4` 先 dry-run → `--apply`。
