@@ -1,62 +1,94 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-09-25
-> 目前版本：**1.16.0 (2) 已上架（2026-09-19 13:31 手動發布，READY_FOR_SALE）**，兩機實測紀錄見 TWO_PHONE_TEST_1.16.md｜前一版 1.13.0（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節｜**1.17.0**：(1)（提交 8bc5538，2026-09-24 02:56 上傳 TestFlight）真機一進家長頁就當機、不送審；(2)（839c63a，當機修正）2026-09-25 03:02 上傳 TestFlight；**送審改出 (3)＝手繪塗鴉加回來、所有人預設塗鴉的版本**（分支 claude/1.17-doodle），完整實測與 (3) 介面冒煙都通過才送審，見最上面「1.17.0」節
+> 上次更新：2026-09-25（晚上：1.17.0 改成雙向同步開啟送審）
+> 目前版本：**1.16.0 (2) 已上架（2026-09-19 13:31 手動發布，READY_FOR_SALE）**，兩機實測紀錄見 TWO_PHONE_TEST_1.16.md｜前一版 1.13.0（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節｜**1.17.0**：**送審 build 4（5bff3e2，2026-09-25 21:43 VALID）＝跨 Apple ID 雙向同步開啟版，Austin 2026-09-25 定案開著送審**；(1) 真機當機、(2)(3) 是開關關閉版，都不送審。雙機實測（B＝家裡的 iPad）通過才送審，見最上面「1.17.0」節
 > 下次打開時請說：「**繼續上架點點任務**」
 
 ---
 
-## 1.17.0 四種介面風格（手繪塗鴉加回、所有人預設塗鴉）＋跨 Apple ID 雙向同步（開關關閉）（TestFlight 已有 build 1、2；送審預定 build 3，尚未送審）
+## 1.17.0 四種介面風格＋跨 Apple ID 雙向同步（**開關開啟送審**）（TestFlight 已有 build 1–4；送審 build 4，尚未送審）
 
-> **送審 build**：預定 **1.17.0 (3)**＝手繪塗鴉加回來的版本（分支 claude/1.17-doodle，目前 30cb237；獨立驗收通過、併回 claude/1.17、版號改 3 之後打包）。(1)（提交 8bc5538，分支 claude/1.17，2026-09-24 02:56 上傳 TestFlight）真機當機，不送審；(2)（提交 839c63a，2026-09-25 03:02 上傳 TestFlight，Upload succeeded）是當機修正版，用來跑三機實測。只動文件的提交不影響任何 build。
-> **正式簽章**：Apple Distribution（team 4LBU4C8HPU）；entitlements aps-environment=production、icloud-container-environment=Production、兩個容器（`iCloud.com.austinweng.KidHabitTracker` 與 `iCloud.com.austinweng.KidHabitTracker.travel`）；Info.plist ITSAppUsesNonExemptEncryption=false。
+> **送審 build**：**1.17.0 (4)**（提交 5bff3e2，2026-09-25 21:40 上傳、21:43 VALID，只在內部群組「測試」）＝雙向同步開啟版：F27 (e)(f)、F30 拒絕鈕、G1 總覽「有裝置想同步修改」橫幅、G5 狀態改了之後補一輪同步、G6 成員等待字樣、G2 時鐘偏快提示（F31）、雙向畫面的 512 KB 堆疊閘門；合併後全套 1,512 支 0 失敗、2,000 序列 0 紅、Release 0 警告、雙向閘門 104/104，獨立驗收 PASS。(1) 真機當機；(2)(3) 是開關關閉版的同步程式（沒有上述修正）——三個都不送審，也被 minBuild 4 擋在雙向之外。雙機實測後如果有修正出 build 5，送審就是 5（下面的 `--build` 都跟著改）。只動文件的提交不影響任何 build。
+> **正式簽章**：Apple Distribution（team 4LBU4C8HPU）；entitlements aps-environment=production、icloud-container-environment=Production、兩個容器（`iCloud.com.austinweng.KidHabitTracker` 與 `iCloud.com.austinweng.KidHabitTracker.travel`）；Info.plist ITSAppUsesNonExemptEncryption=false。上傳一律帶 API 金鑰（Xcode 帳號登入失效時不帶會失敗；寫法見暫存資料夾 `build117b4/upload_b4.sh`）。
 
-### 發布策略
-- **完整實測通過才送審**：三機實測（TWO_PHONE_TEST_1.17.md，當天照 RUNSHEET_1.17.md 走）在 (2) 上跑。**(3) 的同步程式與 (2) 相同，(3) 只做介面冒煙，不重跑實測腳本**（839c63a..30cb237 改的是畫面、風格模型、字串、測試與專案檔，`Services/`、`Models/` 一行都沒改）。**實測一定要在 (2) 上跑完**：(3) 起已申請、等家長確認的獎勵點了不再受理（擋重複申請，5559643 與 00ed38e），實測腳本 10-4「再兌換一次」只有 (2) 做得到；實測做完之前 A、B 不要更新到 (3)。實測與 (3) 的介面冒煙都通過之後才送 (3)。
-- releaseType **MANUAL**：審核通過後由 Austin 手動發布。
-- **審核備註走 B 路線**：揭露雙向同步由伺服器端開關控制、目前關閉，並承諾開放給 App Store 使用者之前，先送一版開啟狀態、審核員可以實測的版本（承諾句一字不動）。草稿在本機實測資料夾 `~/DianDianTest117/asc117/`（REVIEW_NOTES_1.17_B.md，中文對照 REVIEW_NOTES_1.17_B_zh.md），**Austin 過目後定稿**；2026-09-25 已把 New in 1.17 那句（selectable → two more interface styles）與 LOOK & FEEL 兩行改成四種風格、預設手繪塗鴉。APPSTORE_REVIEW_NOTES.md 等定稿後再更新。
-- 遠端開關（appconfig-v1 的 memberSyncEnabled）在 1.17 上架期間一律是 0；雙向同步等下一版才打開。
+### 發布策略（Austin 2026-09-25 定案，取代 B 路線）
+- **1.17.0 以雙向同步開啟的狀態送審**：送審時 Production appconfig-v1＝{memberSyncEnabled 1, generation 1（雙機實測做了 10-6b 是 2）, minBuild 4, heldChildDeletionHours 24}。審核期間與上架後都不動；出事照下面「緊急關閉」。原本的 B 路線（開關關閉送審＋「開放前先送一版開啟狀態」的承諾）從未送出，作廢。
+- **雙機實測通過才送審**：`TWO_PHONE_TEST_1.17.md`（2026-09-25 改寫：B＝家裡的 iPad、登入太太的 Apple ID；太太的手機實測期間不開點點任務；正式遠端開關；段 10 預演緊急關閉之後維持開啟；段 9B 朋友情境＋錄審核影片），當天照 `RUNSHEET_1.17.md`。
+- releaseType **MANUAL**；**一次全部發布，不分階段**（Austin 定案）；送審前不另做家庭試用（風險靠遠端開關，實測段 10 預演過）。
+- **審核備註**＝開啟版（`APPSTORE_REVIEW_NOTES.md` 的「ASC 貼上版」3,949 字元，中文對照在同檔）；**附操作影片、不提供示範家庭**。
+- **What's New**（三語以雙向同步開頭、寫明朋友的問題修好了、加隱私句）、**推廣文字**（以雙向同步開頭）、**描述**（兩行，網頁手改）、**隱私**（標籤加 User ID、政策補一句）：`APPSTORE_COPY_1.17.md`。
+- **商店截圖沿用現有 60 張**（小孩糖果貼紙、家長清爽繪本）。
+
+### build 號與 minBuild（**1.17 起跨版本不歸 1**）
+- 1.17.0 送審 build 從 **4** 起；之後每次上傳 +1，**換新版也不歸 1**（例如 1.17.1 從當時 ASC 上最大的 build 號 +1 起）。原因：遠端開關的 minBuild 只比 `CFBundleVersion` 的整數（`AppConfigSwitch.swift:42-50`、`:146-147`），1.17.1 如果照舊慣例歸 1，所有更新到 1.17.1 的人都會低於 minBuild 4、雙向靜默關閉（建立者裝置還會出假的舊版覆寫卡）。
+- **每次上傳前核對三個數字**：ASC 上所有版本最大的 build 號 < 這次的 build；`project.yml` 的 `CURRENT_PROJECT_VERSION`；appconfig-v1 的 minBuild ≤ 這次的 build（不然送審 build 自己就被擋在雙向之外，審核員看不到功能）。
+- **minBuild＝4**；之後只有「這個 build 修了雙向的安全問題」才調高。上架前（只有 Austin 的 A 與 iPad 是 1.17）可以開著調，條件是兩台都已經在新 build；**上架後一律照「緊急關閉」第 5 步三個一起改，禁止「開關開著、只調 minBuild」**（建立者裝置還在舊 build 時會出假的舊版覆寫卡，規格 §13 第 3 項）。
+- testflight 上傳 skill 的版號步驟還寫著「換新版歸 1」：要改是持久設定，另開 PR、改之前先問 Austin（計畫 D10）。
+
+### Console 開啟程序（Production `appconfig-v1`；每一次寫入都要 Austin 當場授權）
+
+| 步 | 什麼時候 | 改什麼 | 之後的值 {開關, gen, minBuild, 時數} |
+|---|---|---|---|
+| E0 | 實測前一天 | 不改 Console：A、iPad 裝 build 4、TestFlight 自動更新關掉、同步實驗室的本機覆寫選回「跟隨遠端開關」（覆寫會蓋過 minBuild）；太太的手機如果是 TestFlight 1.17 也一樣 | {0, 0, 0, 24} |
+| E1 | 實測前一天（腳本 P5、C1） | minBuild 0→4（沒有任何行為改變，先把 TestFlight (1)(2)(3) 擋在門外） | {0, 0, 4, 24} |
+| E2 | 實測段 2（C2） | memberSyncEnabled 0→1（generation 維持 0）——全世界只有 FSXLS3UC5F 的建立者跑 build 4 | {1, 0, 4, 24} |
+| — | 實測 6-0～段 9（C3、C4） | heldChildDeletionHours 24→1→24 | {1, 0, 4, 24} |
+| E3 | 實測段 10（C5–C7；選做 C8） | 緊急關閉預演：memberSyncEnabled 1→0 → generation 0→1 → memberSyncEnabled 0→1（C8：再關一次、generation 1→2＋開） | {1, 1, 4, 24}（C8：{1, 2, 4, 24}） |
+| E4 | 實測後有修正要出 build 5 | 先讓 A、iPad 都更新到 5 → 修的是雙向安全問題才把 minBuild 調成 5（上架前才可以開著調） | — |
+| E5 | 送審前 | 不改：核對 {1, 1 或 2, minBuild ≤ 送審 build, 24}，截圖存證 | 同上 |
+| E6 | 審核期間、上架後 | **不動**（除非照下面緊急關閉） | 同上 |
+
+- 為什麼 E2 的 generation 用 0：第一次打開（記錄上沒有 extSyncState）直接寫當下的值，不需要加大；generation 只有「變大」才換世代，而且全世界一起換（每個開著的家庭的待套用事件都會變成舊世代卡、預設略過）。**上架後除了「關掉再重開」，不要動 generation。**
+- 實測中途緊急停止而收在「關」：記錄上 offEpoch＝epoch，重開一定要先把 generation 加 1，否則建立者會被重開防護擋住、全家停在關（`AppConfigSwitch.swift:278-286`）。
+
+### 緊急關閉（審核期間與上架後）
+1. Console 開發者模式（**不按 Act as iCloud Account**）→ Production → Public → AppConfig → `appconfig-v1` → `memberSyncEnabled` 改 0 → Save → 重新抓取，確認 Modified By 是 `_1095e3d7…`。
+2. 生效速度：任何 1.17 裝置**讀到**新鮮、可信的 0 就立刻走 1.16 路線（`AppConfigSwitch.swift:144`）；讀取時機是冷啟動與回前景，而且快取超過 1 小時才真的重讀，讀到的新值下一輪同步生效——**最長約 1 小時＋使用者下次開 App＋再一輪同步**。建立者下一輪把家庭記錄寫成關，之後讀不到 AppConfig 的裝置也照記錄停。
+3. 關閉那一輪：建立者 outbox 裡效果已在上傳的事件同一次記進已套用；成員把星星還原成家庭資料、顯示「雙向同步暫停中，有 N 筆星星變動暫停傳回」；**不刪任何東西**。
+4. 審核中被關：審核員看到的會和備註不同 → 到 Resolution Center 說明，或在 ASC 撤回送審（Developer Reject）修好再送。
+5. 重開：修好 → 新 build（跨版本不歸 1）→ Austin 的裝置更新 → **同一次存檔把 minBuild＝新 build、generation 加 1、memberSyncEnabled 1 三個一起改**。沒加 generation，建立者不會重開。
+6. 資料修正：「最近刪除」復原、延遲中按撤銷、兩段式卡片按保留；星星用確認卡（轉成調整事件）；匯入家庭資料救不回刪除。
+7. 重開之後會出現的卡片：舊世代事件卡（預設略過）、F25／F27 的已知例外。
 
 ### 1.17.0 (1) 真機當機與 (2) 的修正
-- **症狀**：TestFlight 1.17.0 (1) 在 Austin 的 iPhone 15 Pro（iOS 27.0）一進家長頁就當機：`EXC_BAD_ACCESS`／`KERN_PROTECTION_FAILURE`，位址在主執行緒堆疊的保護頁，也就是主執行緒堆疊溢位。
-- **原因**：家長畫面的 SwiftUI 型別巢狀太深。設定頁 `SettingsView.listWithSheet` 的 closure 把十個 `some View` 區塊的值攤在同一個 frame（Release 實測 378 KB），再加上 runtime `decodeMangledType` 解型別的遞迴（44 幀），撞到真機 1 MB 的主執行緒堆疊。iOS 27 的 TabView 在家長頁第一次渲染時就把每個分頁建起來，所以還沒點設定就當。模擬器的主執行緒堆疊是 8 MB，單元測試與截圖都測不到。
-- **修正（69c7da0）**：SettingsView、DashboardView、TaskManagementView、ApprovalQueueView、RewardManagementView、TravelMemoryView、AgreementSheetView 七個家長畫面的區塊改成同檔的 private struct 子 View（不用 AnyView），父層只持有小 struct 值。型別深度：設定頁 74 → 50 層、ModifiedContent 372 → 63；總覽 48 → 21；約定 42 → 16；旅行 45 → 19。驗證：用 `-Xlinker -stack_size 0x80000`（512 KB，比真機更嚴）建置，Debug 與 ReleaseHooks、iOS 26.5 與 27.0、16 個畫面 × 3 種風格共 192 個案例全部畫出畫面；正式 Release 512 KB 手動走新手引導 → PIN → 總覽 → 審核 → 任務 → 獎勵 → 設定不當；全套 1,434 支測試 0 失敗；新增 `MainThreadStackGuardTests`（容器只有 struct、沒有 AnyView、型別深度門檻）。
-- **(2)（839c63a）**：只改版號（build 1 → 2）與 RUNSHEET_1.17.md（開工條件改成 build 至少 (2)；P4 裝好 B 之後先做當機冒煙：家長五個分頁、設定頁捲到底、旅行回憶與約定頁）。2026-09-25 03:02 上傳 TestFlight。
-- **之後加畫面或加分支的 View**：真機主執行緒堆疊只有 1 MB，要用 512 KB 堆疊的模擬器建置走一遍；`MainThreadStackGuardTests` 的深度門檻不要隨手調高。
+- **症狀**：TestFlight 1.17.0 (1) 在 Austin 的 iPhone 15 Pro（iOS 27.0）一進家長頁就當機：主執行緒堆疊溢位。
+- **原因與修正（69c7da0）**：家長畫面的 SwiftUI 型別巢狀太深，撞到真機 1 MB 的主執行緒堆疊；七個家長畫面拆成 struct 子 View，並加 `MainThreadStackGuardTests`。細節見 `git show 5bff3e2:SUBMISSION.md`。
+- **之後加畫面或加分支的 View**：要用 512 KB 堆疊的模擬器建置走一遍（build 4 已把 26 個雙向畫面加進閘門）；`MainThreadStackGuardTests` 的深度門檻不要隨手調高。
 
-### 手繪塗鴉加回（Austin 2026-09-24 定案）與 (3) 的計畫
-- **定案**：1.16 的「手繪塗鴉」加回來當第四種風格，一律照 1.16 原樣。家長四選一（手繪塗鴉、糖果貼紙、清爽繪本、經典簡約），小孩三選一（手繪塗鴉、糖果貼紙、清爽繪本）。所有人預設手繪塗鴉（升級與全新安裝都是）；1.16 家長選過經典簡約的，升級後維持經典簡約；不做升級偵測。主題色名稱統一為「主題顏色」「粉紅／藍色／綠色／紫色」。規格見 DESIGN_1.17_STYLES.md §4（升級規則在 §4.5）。
-- **實作**（分支 claude/1.17-doodle，已 rebase 到 839c63a）：2324f83 WP-A（`VisualStyle.doodle`、預設與遷移、`isLegacyLook` 全面替換、兩處走樣、測試）；670cd08 WP-B（小孩「我的」補回 1.16 版面）；00ed38e WP-C（「獎勵商店」補回 1.16 版面，兌換照走 `StarEventRecorder`）；5559643 WP-D（畫面風格切換卡的塗鴉卡與縮圖、家長四張 2×2、糖果貼紙／清爽繪本的獎勵卡擋重複申請）；7d86aa9（rebase 後的合併修正：縮圖拆 struct、塗鴉畫面的型別深度絆線）；30cb237（主題色卡的日文名稱不在字中間折行）。
-- **開發線已驗證**（提交訊息）：512 KB 主執行緒堆疊閘門 19 個畫面 × 四種風格，Debug 與 ReleaseHooks × iOS 26.5／27.0 四組都 76/76；全套 1,469 支測試 0 失敗（1 支照舊跳過）；Release 乾淨建置 0 個 Swift 警告；手繪塗鴉的「我的」「獎勵商店」對 1.16 基準截圖（藍／紫）只剩 Dynamic Island、背景裝飾飄移、動畫相位與半像素進位的差異。**獨立驗收（對 30cb237）進行中。**
-- **(3) 的步驟**：
-  1. 30cb237 獨立驗收通過（有必修就先修）。
-  2. 併回 claude/1.17；`CURRENT_PROJECT_VERSION` 改 3、xcodegen 重生；Release archive → 上傳 TestFlight。內部群組「測試」會自動拿到每個 build：上傳前確認三機實測已經在 (2) 做完；還沒做完的話，A、B 的 TestFlight 先關掉自動更新，免得實測中途被更新成 (3)。
-  3. 真機介面冒煙（**不重跑三機實測腳本**）：手繪塗鴉下，家長五個分頁、設定頁捲到底、旅行回憶與約定頁；小孩四個分頁，「我的」捲到畫面風格卡、「獎勵商店」申請一次兌換再由家長處理；設定 → 外觀四張卡、「我的」三張卡各切一次再切回手繪塗鴉。任何閃退就停，手機接 Mac 拉當機紀錄。
-  4. 注意：裝過 (1)／(2) 而且進過家長頁的手機，家長的風格已經被 (1)／(2) 存成清爽繪本（1.16 選過經典簡約的是經典簡約），升到 (3) 會照存值維持；小孩沒選過的才會變手繪塗鴉（DESIGN_1.17_STYLES.md §4.5 註）。所以在這兩支手機上要到設定 → 外觀手動選手繪塗鴉才看得到家長的塗鴉；「從 1.16 直接升上來、家長預設塗鴉」要用沒裝過 (1)／(2) 的裝置或模擬器（保留 1.16 資料覆蓋安裝）驗。App Store 使用者是從 1.16 直接升，不受影響。
+### 手繪塗鴉加回（Austin 2026-09-24 定案）
+- 1.16 的「手繪塗鴉」加回來當第四種風格，所有人預設手繪塗鴉；1.16 家長選過經典簡約的升級後維持經典簡約。規格見 DESIGN_1.17_STYLES.md §4（升級規則 §4.5）；(3)（d59e97e）時已驗收，build 4 沿用。
+- 裝過 (1)／(2) 而且進過家長頁的手機，家長風格已存成清爽繪本，升級照存值維持；App Store 使用者從 1.16 直接升，不受影響。
 
 ### CloudKit（主容器 Production，**部署在上傳前**）
-- [x] **Development 補欄位（2026-09-23）**：補上 1.17 會寫入、Development 還沒有的 18 個欄位（FamilySync 10 個、FamilyMember 8 個）。缺欄位在開關關閉時看不出來，要到建立者第一次寫擴充欄位、或成員第一次寫成員記錄時才整筆被拒（設定頁紅字「雲端服務設定中，請稍後再試或聯絡開發者」）；Production 的 Console 不能加欄位，只能回 Development 補好再部署。
-- [x] **22:04 部署到 Production**：FamilySync 加 11 個 ext 欄位（含 9/19 就在 Development 的 extEpoch，都沒有索引）；新增 FamilyMember（14 欄，只有 familyCode 是 QUERYABLE）、AppConfig（5 欄）兩個型別。權限：FamilyMember `_icloud` Read＋Create、`_creator` Write、`_world` 無；AppConfig `_world`／`_icloud` Read、`_creator` Write；FamilySync 維持 `_world` Read、`_icloud` Create、`_creator` Write。Changes 分頁沒有任何 Delete／Remove，部署後讀回三個型別的欄位、索引、權限都符合預期。FamilySync 四個 1.16 舊欄位的自動索引（1.16 稽核 A2）刻意不在這次部署，之後另外單獨部署。
-  **坑（Diff View 的假刪除）**：新型別依字母序排在舊型別前面時（FamilyMember 排在 FamilySync 前），文字 diff 會把舊型別顯示成「−」行（這次是 `RECORD TYPE FamilySync (` 和四個舊欄位，共 5 行），實際上沒有刪除。要看 Changes 分頁的語意清單有沒有 Delete／Remove，部署後再讀回舊欄位、索引與權限，確認都沒變。
-- [x] **22:10 建立 appconfig-v1**（Console 開發者模式，沒有按 Act As iCloud Account）：memberSyncEnabled 0、generation 0、minBuild 0、heldChildDeletionHours 24，note 留空。Created By 與 Modified By 都是 Austin 的 `_1095e3d78c9d7b880c11aa725ed5f173`，和 AppConfigSwitch.swift 寫死的值逐字相同。
-- 報告在本機實測資料夾：`~/DianDianTest117/SCHEMA_AUDIT_1.17.md`（部署前稽核）、`~/DianDianTest117/DEPLOY_1.17_REPORT.md`（部署與建立紀錄，含完整 Diff View 對照）。
+- [x] **2026-09-23 22:04 部署到 Production**：FamilySync 加 11 個 ext 欄位；新增 FamilyMember（14 欄，只有 familyCode 是 QUERYABLE）、AppConfig（5 欄）。權限：FamilyMember `_icloud` Read＋Create、`_creator` Write、`_world` 無；AppConfig `_world`／`_icloud` Read、`_creator` Write；FamilySync 維持 `_world` Read、`_icloud` Create、`_creator` Write。**坑（Diff View 的假刪除）**：新型別依字母序排在舊型別前面時，文字 diff 會把舊型別顯示成「−」行，實際沒有刪除；要看 Changes 分頁的語意清單。
+- [x] **2026-09-23 22:10 建立 appconfig-v1**（Console 開發者模式）：{0, 0, 0, 24}，Created By 與 Modified By 都是 `_1095e3d78c9d7b880c11aa725ed5f173`。之後照上面的 Console 開啟程序改。
+- 報告在本機實測資料夾：`~/DianDianTest117/SCHEMA_AUDIT_1.17.md`、`~/DianDianTest117/DEPLOY_1.17_REPORT.md`。
 
 ### TestFlight
-- [x] **2026-09-24 00:44 清理外部群組「Family」**（Austin 授權，經 App Store Connect API）：移出 3 位非本人測試員（只移出群組）、關閉不限人數的公開連結，只剩 sunfly。內部群組「測試」（mchiao、sunfly）照常自動拿到每個 build，沒有改動。紀錄在本機實測資料夾 `~/DianDianTest117/asc117/family_cleanup/`。
-  **坑**：App Manager 金鑰 `CW4SRXXJ36` 寫群組（PATCH betaGroups、DELETE 測試員關聯）會回 403 FORBIDDEN_ERROR，要改用 **Admin 金鑰 `AX4U24N8CU`**。唯讀盤點照樣可以用 App Manager 金鑰。
+- [x] **2026-09-24 00:44 清理外部群組「Family」**（Austin 授權）：只剩 sunfly、公開連結關閉。內部群組「測試」（mchiao＝Austin、sunfly＝太太）照常自動拿到每個 build。**坑**：App Manager 金鑰寫群組會回 403，要改用 Admin 金鑰；唯讀盤點照樣可以用 App Manager 金鑰。
+- [x] **build 4：2026-09-25 21:43 VALID**，只在內部群組「測試」（沒有加進 Family）。
+- **iPad 裝 build 4**：TestFlight 用這台 App Store（媒體與購買項目）的帳號；家裡 iPad 的 App Store 帳號是 sunfly 或 mchiao 就直接裝；是別的帳號時建議暫時改登 sunfly，不建議為它在 ASC 加測試員（腳本 §1.6）。
 
 ### 送審 checklist
-- [ ] 三機實測（TWO_PHONE_TEST_1.17.md）在 (2) 上全部通過。
-- [ ] 塗鴉分支 30cb237 獨立驗收通過 → 併回 claude/1.17 → 1.17.0 (3) 上傳 TestFlight → 真機介面冒煙通過（上面「(3) 的步驟」）。
-- [ ] 商店截圖 60 張：**Austin 還沒決定**沿用現有的新風格截圖（小孩糖果貼紙、家長清爽繪本），或改拍手繪塗鴉；兩案利弊見 APPSTORE_COPY_1.17.md 第九節。決定之前不推截圖。
-- [ ] 描述改一句（【家長這邊】介面風格那一行改成四種，三語；草稿在本機實測資料夾 `~/DianDianTest117/asc117/DESCRIPTION_1.17_draft.md`，2026-09-25 已改）。
-- [ ] What's New 用版本 A（APPSTORE_COPY_1.17.md 第一節，2026-09-25 已改成四種風格，不提雙向同步）。
-- [ ] 審核備註 B 定稿（2026-09-25 已把 New in 1.17 那句與 LOOK & FEEL 兩行改成四種風格、預設手繪塗鴉；承諾句沒動）。
-- [ ] 用 asc_push_117.py 推素材：`--build 3`；`--copy-file` 指到 repo 的 APPSTORE_COPY_1.17.md（腳本預設讀同層的 `docs117/APPSTORE_COPY_1.17.md`：暫存資料夾那份是搬進 repo 前的三種風格舊稿，本機實測資料夾那份已改名成 `docs117_搬進repo前舊版_勿用`，不帶這個參數會讀到舊稿或讀不到）；`--notes-file` 指到審核備註定稿；`--with-description`；推廣文字要換成 APPSTORE_COPY_1.17.md 第二節的新版就加 `--with-promo`（不加會留著 1.16 的推廣文字）；`--shots-dir` 指到決定好的那組截圖。先 dry-run 看過再 `--apply`。
-- [ ] 送審。
+- [ ] 雙機實測（TWO_PHONE_TEST_1.17.md）通過；收尾後 Console＝{1, 1（或 2）, 4, 24}；太太的手機照腳本 §1.5 處理。
+- [ ] 審核影片剪好（段 9B 錄的，沒有 Angela、Patty 的名字或頭像）。
+- [ ] 重跑一次唯讀的 `asc_state_117.py`（`ASC_STATE_1.17.md` 是 9/23 的盤點）。
+- [ ] `asc_push_117.py push --build 4 --with-promo --shots-dir <60 張那一組>` 先 dry-run 看過（腳本 2026-09-25 已改：預設讀 repo 的 `APPSTORE_COPY_1.17.md` 與 `APPSTORE_REVIEW_NOTES.md`；What's New 沒有「雙向同步」、備註不是開啟版就擋；`--with-description` 會中止）→ 再加 `--notes-file <repo>/APPSTORE_REVIEW_NOTES.md --apply`。**repo 要先合併 claude/1.17-twoway**，不然預設路徑讀到的是舊文案（腳本會擋）。
+- [ ] 描述兩行在 ASC 網頁手改（APPSTORE_COPY_1.17.md 第三節）→ `asc_push_117.py verify --build 4` 全部 PASS（含三語描述、推廣文字、備註、build 4）。
+- [ ] App 隱私標籤加 Identifiers → User ID（APPSTORE_COPY_1.17.md 第五節；「是否與身分連結」Austin 決定）→ 發佈。
+- [ ] 隱私權政策補成員名單那一句（APPSTORE_COPY_1.17.md 第五節；Austin 在 privacypolicies.com 自己發布）。
+- [ ] 審核影片上傳到「App 審查資訊」的附件（腳本不處理附件）。
+- [ ] Console 最後核對：minBuild ≤ 送審 build、開關是 1。
+- [ ] `asc_push_117.py submit --build 4` 先 dry-run → `--apply`。
+- [ ] 審核通過 → Austin 手動發布（一次全部）→ 上架後每天看 Crash 與 Console 的 Usage；回覆朋友的步驟草稿在本機實測資料夾 `~/DianDianTest117/NEXT_TWOWAY_PLAN.md` 附錄。
 
-### 已知延到下一版
-- 開啟雙向之前必做的事（F27 (e)(f)、F30、低於 minBuild 的假舊版卡、build 號跨版本遞增、審核備註 B 路線的承諾等），見 SYNC_1.17_SPEC.md §13「開啟雙向前必做（下一版）」。
+### 上架時的已知限制（規格 §9）
+- **F31（G2）**：加入的裝置時鐘比伺服器快 5 分鐘以上時，建立者的「退回」會跑回待審核；1.17.0 在那台的設定頁提示打開「自動設定」，正式修法排 1.17.1。
+- **F27**：(e)(f) 已修；(a)–(d) 與排查種子 3028（(e) 的殘留，模擬器「半鏡射」比實際寬鬆才走得到）記為已知限制，都要開關關掉再重開或建立者 Apple ID 有兩台才碰得到。
+- **假舊版卡**：只在「開著時調高 minBuild、建立者還在舊 build」出現；runbook 禁止這種做法（程式修正排 1.17.1）。
+- **G3**：加入的裝置第一次啟用時，單向期間沒傳出去的修改不補送（畫面照實寫、先自動備份）。**G4**：不是即時。
+- 同一個 Apple ID 新舊版並存（例如 iPhone 更新了、iPad 還是 1.16）會陸續出「舊版覆寫」「無法解釋差異」卡；What's New 已請大家更新所有裝置。
+- 家裡有 1.13 裝置而成員刪了小孩：延遲 24 小時才發布、刪除確認頁有警語，1.13 收到後仍會硬刪。
 
 ---
 
@@ -359,7 +391,7 @@ External Group「Family」的 2 位測試者要等 Apple Beta Review 通過（~2
 ```bash
 cd "/Users/austinweng/Library/CloudStorage/GoogleDrive-mchiao.weng@gmail.com/我的雲端硬碟/Claude/獎勵app"
 
-# 1. Bump CURRENT_PROJECT_VERSION in project.yml
+# 1. Bump CURRENT_PROJECT_VERSION in project.yml（1.17 起跨版本不歸 1、永遠比 ASC 上最大的 build 大；見 1.17.0 節「build 號與 minBuild」）
 # 2. 重新生成 xcodeproj
 xcodegen generate
 

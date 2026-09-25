@@ -5,7 +5,24 @@
 > 檢查方式：`app-store-preflight-skills` 的 Required Reason API／Privacy Manifest 規則 ＋ 直接讀原始碼比對 `SYNC_1.17_SPEC.md`。
 > 檢查日期：2026-09-23。
 
-## 目前狀態（2026-09-24 對照最終程式更新）
+## 2026-09-25 現況：1.17.0 改成「雙向同步開啟」送審（build 4）
+
+**範圍變更**：Austin 2026-09-25 決定 1.17.0 以跨 Apple ID 雙向同步**已開啟**的狀態送審（送審 build 1.17.0 (4)＝5bff3e2；Production appconfig-v1 送審時是 {1, 1 或 2, 4, 24}）。下面 2026-09-24 那一節「已知、延到下一版修的三項（都不影響 1.17 上架期間）」的前提（上架期間開關一律是關的）**不再成立**，改成下表。
+
+| 項目 | 2026-09-25 現況 | 依據 |
+|---|---|---|
+| 版號 | 1.17.0 (4)。**build 號從 1.17 起跨版本不歸 1**（本檔 §5 原本照舊慣例建議「換新版歸 1」，已不適用）：minBuild 只比 `CFBundleVersion` 的整數，歸 1 會讓新版全部低於 minBuild 4、雙向靜默關閉 | `project.yml:33-34`；`KidHabitTracker/Services/FamilyCloud/AppConfigSwitch.swift:42-50`、`:146-147`；SUBMISSION.md 1.17.0 節 |
+| F27 (e)(f) | 已修（fb504ec、528d72a）；排查種子 3028 是 (e) 的殘留，記為已知限制（模擬器「半鏡射」比實際寬鬆才走得到） | `SYNC_1.17_SPEC.md` §9 F27 |
+| F30（關閉期間拒絕兌換） | 已修（eeb2975）：關閉期間仍保留還在舊世代卡上的扣星 id，「拒絕」照樣反灰並說明原因 | `SYNC_1.17_SPEC.md` §9 F30；雙機實測 10-6、10-6b |
+| 低於 minBuild 時的假舊版卡 | 採 runbook：上架後一律先 kill switch，修好後 minBuild、generation 加 1、開三個一起改，**禁止「開關開著只調 minBuild」**；程式修正排 1.17.1 | SUBMISSION.md 1.17.0 節「緊急關閉」；`SYNC_1.17_SPEC.md` §13 第 3 項 |
+| **新：F31（G2）時鐘偏快** | 加入的裝置時鐘比伺服器快 5 分鐘以上時，建立者的退回會跑回待審核；1.17.0 只在那台設定頁提示打開「自動設定」，正式修法排 1.17.1 | `SYNC_1.17_SPEC.md` §9 F31；`KidHabitTracker/Views/Parent/TwoWaySyncSettingsViews.swift:189-201` |
+| **Guideline 2.1 當機風險**（開關開著時審核員一定會看到雙向畫面） | 已處理：26 個雙向畫面加進 512 KB 主執行緒堆疊閘門（四種風格 × Debug／ReleaseHooks × iOS 26.5／27.0），§6「開始雙向同步之前」拆成 struct；build 4 的雙向閘門 104/104 | bba3e72；SUBMISSION.md 1.17.0 節 |
+| **Guideline 2.3.1（遠端開關）** | 審核備註主動揭露遠端開關、審核期間是開的、只在緊急時關；不給示範家庭、附操作影片 | `APPSTORE_REVIEW_NOTES.md`「ASC 貼上版」 |
+| **Guideline 5.1.1 隱私** | App 隱私標籤要加 Identifiers → User ID（成員名單寫出 CloudKit userRecordName）；隱私權政策（privacypolicies.com，外部）補一句成員名單說明；審核備註 ICLOUD 段照實寫 | `APPSTORE_COPY_1.17.md` 第五節 |
+| PrivacyInfo.xcprivacy | 列 4 種（Name、Other User Content、Photos or Videos、Device ID），比 App Store 標籤少 Health 與新的 User ID；是打包在 App 裡的檔案，這次只動文件，**下一個需要重新打包的 build 順手補齊，不擋送審** | `KidHabitTracker/Resources/PrivacyInfo.xcprivacy` |
+| 本檔 §3 的 AppTransaction／覆寫判斷 | 不變：沒存過覆寫值的裝置（App Store 使用者、審核員）一次都不讀 AppTransaction；覆寫只有允許名單（mchiao、sunfly）在 TestFlight／Xcode 上存得進去 | `AppConfigSwitch.swift:504-523` |
+
+## 2026-09-24 的現況（開關關閉送審時，保留作紀錄）
 
 **原本「要修」的兩項（§2 裝置名稱、§5 版號）都已解決，目前沒有已知的送審阻擋項。** 本檔原本檢查的是分支 `claude/1.17-ui25` 當時的內容（9abeaf8＋PR3–PR7）；之後主線又有 ee5f005、adf211e、c1b54cb 與 **0f09c2f**（「實測前必修第三輪」修正：重開防護只擋建立者裝置、建立者照 1.16 上傳時的結算）。**0f09c2f 已經獨立驗收 PASS**（本機實測資料夾 `~/DianDianTest117/REOPEN_VERDICT.md`：本輪兩項必修都修好；全新建置的 Release 0 個 Swift 警告；指定的 170 支測試 0 失敗）。下表是最終程式的現況，行號以提交 0f09c2f 為準（2026-09-24 逐一核對過；介面分支 claude/1.17-ui25 合併後，`SettingsView.swift` 等被它改到的檔行號會再位移）；下面 §1 到 §6 保留當時的檢查紀錄，裡面的行號是當時 `claude/1.17-ui25`（9abeaf8＋PR3–PR7）的。
 
@@ -129,6 +146,8 @@ RecentDeletionsView 顯示：「完整資料存在『iPhone』，請在那台裝
 ---
 
 ## 5. 版號 MARKETING_VERSION／CURRENT_PROJECT_VERSION — ⚠️ 要修（送審前必做）
+
+> **2026-09-25 更正**：下面「換新版時 CURRENT_PROJECT_VERSION 一律歸 1」的慣例從 1.17 起**停用**——遠端開關的 minBuild 比的是 build 號整數，1.17.0 送審 build 是 4，之後永遠往上加、跨版本不歸 1（見本檔開頭現況表與 SUBMISSION.md 1.17.0 節）。
 
 - 現值：`project.yml:33-34`
   ```yaml
