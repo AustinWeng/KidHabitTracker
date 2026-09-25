@@ -122,6 +122,65 @@ final class FamilySyncRouteTests: XCTestCase {
         XCTAssertTrue(FamilySyncRoute.member.usesMemberSyncPaths)
     }
 
+    // MARK: - 成員等建立家庭的那支手機寫出開關（規格 §8「1.16 建立者＋1.17 成員、開關開」）
+
+    private let switchOn = ExtSyncState(on: true, generation: 1,
+                                        decidedAt: Date(timeIntervalSince1970: 1_700_000_000))
+    private let switchOff = ExtSyncState(on: false, generation: 1,
+                                         decidedAt: Date(timeIntervalSince1970: 1_700_000_000))
+
+    /// 開關從沒開過的家庭：這一輪沒有要寫的開關（AppConfig 是關、讀不到、過期、這台低於 minBuild）或要寫的是
+    /// 「關」——27 種身分組合一律不提示。「開關關閉時行為和 1.16 相同」在這個提示上的窮舉證明。
+    func testMemberNeverWaitsForTheCreatorWhenTheSwitchWasNeverTurnedOn() {
+        var combinations = 0
+        for stateWrite in [nil, switchOff] {
+            for pinned in identities {
+                for recordCreator in identities {
+                    for who in identities {
+                        combinations += 1
+                        XCTAssertFalse(FamilySyncRoute.memberAwaitsCreatorSwitchOn(
+                            effectiveOn: false, recordSyncState: nil, stateWrite: stateWrite,
+                            pinnedCreator: pinned, recordCreatorResolved: recordCreator, me: who),
+                                       "write=\(String(describing: stateWrite?.on)) pinned=\(pinned ?? "nil") creator=\(recordCreator ?? "nil") me=\(who ?? "nil")")
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(combinations, 54)
+    }
+
+    /// 開關由 AppConfig 打開、記錄上還沒有 extSyncState：只有照身分會走成員路線的那一種才提示
+    /// （成員常常解不出建立者實名，記錄的建立者是 nil 也算成員）。
+    func testMemberWaitsForTheCreatorOnlyWhenItWouldTakeTheMemberRoute() {
+        func awaits(pinned: String?, recordCreator: String?, me who: String?) -> Bool {
+            FamilySyncRoute.memberAwaitsCreatorSwitchOn(
+                effectiveOn: false, recordSyncState: nil, stateWrite: switchOn,
+                pinnedCreator: pinned, recordCreatorResolved: recordCreator, me: who)
+        }
+        XCTAssertTrue(awaits(pinned: other, recordCreator: other, me: me), "用代碼加入的另一個 Apple ID")
+        XCTAssertTrue(awaits(pinned: other, recordCreator: nil, me: me), "解不出建立者實名的成員")
+        XCTAssertFalse(awaits(pinned: me, recordCreator: me, me: me),
+                       "建立家庭的 Apple ID（含同一個 Apple ID 的第二台）自己會寫開關，不是在等別人")
+        XCTAssertFalse(awaits(pinned: me, recordCreator: other, me: me), "釘選不符：有自己的提示")
+        XCTAssertFalse(awaits(pinned: other, recordCreator: me, me: me), "釘選不符：有自己的提示")
+        XCTAssertFalse(awaits(pinned: nil, recordCreator: other, me: me), "還沒釘住：不知道是不是成員")
+        XCTAssertFalse(awaits(pinned: other, recordCreator: other, me: nil), "拿不到身分：不知道是不是成員")
+        XCTAssertFalse(awaits(pinned: other, recordCreator: other, me: ""), "空字串不算身分")
+    }
+
+    /// 建立者已經寫過開關（開或關）、或這台已經有效開啟：不是這個提示該管的（成員路線與「暫停中」各有自己的狀態）。
+    func testMemberDoesNotWaitOnceTheRecordCarriesTheSwitch() {
+        for recordState in [switchOn, switchOff] {
+            XCTAssertFalse(FamilySyncRoute.memberAwaitsCreatorSwitchOn(
+                effectiveOn: false, recordSyncState: recordState, stateWrite: switchOn,
+                pinnedCreator: other, recordCreatorResolved: other, me: me), "記錄上 on=\(recordState.on)")
+        }
+        XCTAssertFalse(FamilySyncRoute.memberAwaitsCreatorSwitchOn(
+            effectiveOn: true, recordSyncState: nil, stateWrite: switchOn,
+            pinnedCreator: other, recordCreatorResolved: other, me: me),
+                       "已經有效開啟（例如覆寫＝開）：成員路線自己判斷要不要等")
+    }
+
     /// 診斷 log 的代號不可以帶 Apple ID 或家庭代碼。
     func testDiagnosticNamesCarryNoIdentifiers() {
         let names = [FamilySyncRoute.legacy, .creator, .member, .haltedPinMismatch,

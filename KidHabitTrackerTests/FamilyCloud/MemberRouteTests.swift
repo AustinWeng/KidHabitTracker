@@ -257,6 +257,84 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertFalse(StarEventRecorder.shared.isRecording, "沒啟用就不記事件")
     }
 
+    /// §8「1.16 建立者＋1.17 成員、開關開」：AppConfig 已經是新鮮而且驗證過的 1，家庭記錄上卻還沒有 extSyncState
+    /// （建立家庭的那支手機還是 1.16，或更新之後還沒同步過）。成員不因自己讀到 1 就開（§7.3），照 1.16 路線同步、
+    /// 寫回被拒——設定頁要講「建立家庭的那支手機更新到最新版後…」，不是 1.16 的中性說明。
+    ///
+    /// 旗標要撐過整輪（1.16 路線每一輪都會經過 `clearTwoWayRouteStatus`），第二輪也還在；
+    /// 不多任何雲端呼叫（身分本來就是為了 state-only 的判斷問的）。
+    ///
+    /// 負向對照（驗收時手動跑）：把 `noteTwoWaySyncRoute` 裡設旗標的那一行移到 `clearTwoWayRouteStatus` 之前、
+    /// 清的那一步也不跳過這個旗標 → 這一支必翻紅。
+    func testSwitchOnButCreatorHasNotWrittenItYetShowsTheWaitingTextOnTheLegacyRoute() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.seedFamilyRecord(name: familyName, fields: try snapshotFields(of: world), creator: creator)
+        await gateway.rejectWrites(with: .permissionFailure)   // 正式 CloudKit：成員寫不進 family-<code>
+        saveTrustedConfig(on: true, generation: 1)
+
+        let service = CloudKitSyncService(gateway: gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(uploaded)
+        XCTAssertNil(service.twoWaySyncRoute, "仍是 1.16 路線")
+        XCTAssertTrue(service.memberWaitingForCreatorUpgrade, "設定頁講「建立家庭的那支手機更新到最新版後…」")
+        XCTAssertTrue(service.memberUploadNotAllowed, "寫回照 1.16 被拒（狀態卡的等待說明優先顯示）")
+        let calls = await gateway.calls
+        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "currentUserRecordName",
+                               "saveFamilyRecord", "currentUserRecordName"],
+                       "身分是 state-only 判斷本來就問的；提示不多任何呼叫")
+        let memberWrites = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(memberWrites, 0, "開關還沒生效：不寫成員記錄")
+        XCTAssertFalse(StarEventRecorder.shared.isRecording, "不記事件")
+        XCTAssertNil(MemberSyncState.load(code: code))
+        let after = await gateway.fields(of: familyName)
+        XCTAssertNil(after[FamilyRecordExtras.Key.syncState], "成員不替建立者寫開關")
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(service.memberWaitingForCreatorUpgrade, "第二輪仍在（不會被 1.16 路線的收尾清掉）")
+
+        // 建立家庭的那支手機更新並同步了：記錄上有開關、epoch 與（空的）名單 → 這台改走成員路線，
+        // 等待說明收掉、換成 §6 檢視。
+        await seedFamilyForMemberRoute(gateway, world: world, rosterStatus: MemberRosterStatus.pending)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(service.twoWaySyncRoute, .member)
+        XCTAssertFalse(service.memberWaitingForCreatorUpgrade)
+        XCTAssertTrue(service.memberNeedsActivationReview)
+    }
+
+    /// 同一個情境的反面：開關是關（或從沒讀成功過）、這台自己低於 minBuild——都不提示，而且呼叫序列和 1.16
+    /// 逐字相同（連身分都不問）。低於 minBuild 時要更新的是這台，講「更新建立家庭的那支手機」是錯的。
+    func testNoWaitingTextWhenTheSwitchIsOffOrThisBuildIsBelowMinBuild() async throws {
+        for scenario in 0..<3 {
+            let label: String
+            switch scenario {
+            case 0:
+                label = "AppConfig 是關"
+                saveTrustedConfig(on: false, generation: 0)
+            case 1:
+                label = "從沒讀成功過"
+                AppConfigCache.clear(in: .standard)
+            default:
+                label = "這台低於 minBuild"
+                saveTrustedConfig(on: true, generation: 1, minBuild: 999_999)
+            }
+            let world = try makeWorld()
+            let gateway = FakeFamilyCloudGateway()
+            await gateway.seedFamilyRecord(name: familyName, fields: try snapshotFields(of: world), creator: creator)
+            await gateway.rejectWrites(with: .permissionFailure)
+
+            let service = CloudKitSyncService(gateway: gateway)
+            _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+            XCTAssertFalse(service.memberWaitingForCreatorUpgrade, label)
+            XCTAssertTrue(service.memberUploadNotAllowed, label)
+            let calls = await gateway.calls
+            XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "saveFamilyRecord", "currentUserRecordName"],
+                           "\(label)：1.16 的序列（最後一個身分查詢是 1.16 就有的「寫回被拒」判斷）")
+        }
+    }
+
     /// §6：沒有 activation（第一次）就停在檢視，維持 1.16 的單向行為。
     func testActivationReviewBlocksTheWriteUntilItIsDone() async throws {
         let world = try makeWorld()
@@ -1449,6 +1527,18 @@ final class MemberRouteTests: XCTestCase {
         var fields = (try? snapshotFields(of: world)) ?? [:]
         for (key, value) in extras.encodedFields() { fields[key] = value }
         await gateway.seedFamilyRecord(name: familyName, fields: fields, creator: creator)
+    }
+
+    /// 本機快取一份新鮮、驗證通過的 AppConfig（同步路徑只讀這份快取，§7.3）。
+    private func saveTrustedConfig(on: Bool, generation: Int64, minBuild: Int64 = 0) {
+        AppConfigCache(
+            config: AppConfigDTO(memberSyncEnabled: on, generation: generation, minBuild: minBuild,
+                                 heldChildDeletionHours: 24, note: nil, updatedAt: Date(),
+                                 creatorUserRecordName: AppConfigSwitch.trustedOwnerRecordName,
+                                 lastModifiedUserRecordName: AppConfigSwitch.trustedOwnerRecordName),
+            verdict: AppConfigSwitch.Verdict.trusted.storageValue, fetchedAt: Date(),
+            lastKnownMinBuild: minBuild, lastKnownGeneration: generation
+        ).save(to: .standard)
     }
 
     /// 伺服器上已經有的「自己的那一筆」。`activation` 傳 nil＝記錄上還沒有啟用狀態（§6 沒做完）。

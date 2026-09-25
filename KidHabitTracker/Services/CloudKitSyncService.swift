@@ -71,8 +71,9 @@ final class CloudKitSyncService {
     var familyDataSizeWarning = false
     /// 1.17 §2.2：釘住的建立者和記錄目前的建立者不一致 → 雙向同步暫停（行為回到 1.16）。
     var memberSyncHaltedPinMismatch = false
-    /// 1.17 §8：建立家庭的那支手機還不是 1.17（family-<code> 沒有 extEpoch 或沒有名單）。
-    /// 這台不寫成員記錄、不記事件，顯示等待說明。
+    /// 1.17 §8：建立家庭的那支手機還不是 1.17（family-<code> 沒有 extEpoch 或沒有名單），
+    /// 或開關已經由 AppConfig 打開、那支手機卻還沒寫出 extSyncState（還是 1.16，或更新後還沒同步過；
+    /// 這台走 1.16 路線，見 `noteTwoWaySyncRoute`）。這台不寫成員記錄、不記事件，顯示等待說明。
     var memberWaitingForCreatorUpgrade = false
     /// 1.17 §3.1 步驟 4：被建立者移出家庭（名單 status＝removed）。停止寫入、刪自己的記錄。
     var memberRemovedFromFamily = false
@@ -618,7 +619,8 @@ final class CloudKitSyncService {
             if gate.route != .legacy, memberPausedStarEvents != nil { memberPausedStarEvents = nil }
             // PR7 驗收（必修 5／6）：記下這一輪的雙向路線；回到 1.16 路線時把只屬於雙向路線的畫面狀態
             // 收掉（§6 檢視入口、成員狀態、家庭成員入口…）。開關從沒開過的家庭每一個都是初始值，一行都不寫。
-            noteTwoWaySyncRoute(gate.route)
+            // 成員在等建立家庭的那支手機寫出開關時，「等建立家庭的那支手機更新」的旗標在這裡設（§8）。
+            noteTwoWaySyncRoute(gate.route, memberAwaitsCreatorSwitchOn: gate.awaitsCreatorSwitchOn)
             switch gate.route {
             case .legacy, .waitingForIdentity, .waitingForPin, .haltedPinMismatch:
                 noteMemberSyncHalted(gate.route == .haltedPinMismatch)
@@ -895,6 +897,16 @@ final class CloudKitSyncService {
         if let me = gate.me, !me.isEmpty, let pinnedCreator, !pinnedCreator.isEmpty {
             gate.isVerifiedCreator = (pinnedCreator == me && recordCreator == me)
         }
+        // 開關由 AppConfig 打開、建立家庭的那支手機還沒寫出 extSyncState、這台是成員 → 設定頁要講「等建立家庭的
+        // 那支手機」。用的都是上面已經拿到的值，不多任何呼叫；旗標在 `noteTwoWaySyncRoute` 才落地。
+        gate.awaitsCreatorSwitchOn = FamilySyncRoute.memberAwaitsCreatorSwitchOn(
+            effectiveOn: gate.effectiveOn,
+            recordSyncState: gate.extras.syncState,
+            stateWrite: gate.creatorStateWrite,
+            pinnedCreator: pinnedCreator,
+            recordCreatorResolved: recordCreator,
+            me: gate.me
+        )
         print("[FamilySync] route=\(gate.route.diagnosticName)")
         return gate
     }
@@ -912,13 +924,21 @@ final class CloudKitSyncService {
     /// PR7 驗收（必修 5／6）：這一輪走到哪條路線。雙向路線記下來；回到 1.16 路線（開關關了、
     /// 或釘選不符而暫停）時收掉只屬於雙向路線的畫面狀態；拿不到身分、還沒釘住這類暫時狀態不動
     /// （下一輪就會恢復，中途把畫面收掉會一閃一閃）。
-    private func noteTwoWaySyncRoute(_ route: FamilySyncRoute) {
+    ///
+    /// `memberAwaitsCreatorSwitchOn`（`FamilySyncRoute.memberAwaitsCreatorSwitchOn`）：開關已經由 AppConfig
+    /// 打開、建立家庭的那支手機還沒寫出 extSyncState、這台是成員。這時這台走的是 1.16 路線，設定頁的成員
+    /// 狀態卡改講「建立家庭的那支手機更新到最新版後，才能開始雙向同步」（`memberWaitingForCreatorUpgrade`），
+    /// 不然只剩 1.16 的中性說明、看不出要去更新那支手機。**一定要在 `clearTwoWayRouteStatus` 之後才設**：
+    /// 1.16 路線每一輪都會經過它，先設的話同一輪就被清掉。清的那一步也跳過這個旗標，值沒變就不寫。
+    /// 開關從沒開過的家庭這個參數恆為 false，和原本逐行相同。
+    private func noteTwoWaySyncRoute(_ route: FamilySyncRoute, memberAwaitsCreatorSwitchOn: Bool = false) {
         switch route {
         case .member, .creator:
             if twoWaySyncRoute != route { twoWaySyncRoute = route }
         case .legacy, .haltedPinMismatch:
             if twoWaySyncRoute != nil { twoWaySyncRoute = nil }
-            clearTwoWayRouteStatus()
+            clearTwoWayRouteStatus(keepingMemberWaitingForCreator: memberAwaitsCreatorSwitchOn)
+            if memberAwaitsCreatorSwitchOn, !memberWaitingForCreatorUpgrade { memberWaitingForCreatorUpgrade = true }
         case .waitingForIdentity, .waitingForPin:
             break
         }
@@ -934,8 +954,10 @@ final class CloudKitSyncService {
     /// * 不在這裡的：`memberPausedStarEvents`（S12）與 `memberSyncHaltedPinMismatch` 本來就是 1.16
     ///   路線上的提示；刪除相關（延遲清單、刪除紀錄、橫幅、最近刪除）、舊版覆寫與重建卡有自己的
     ///   持久層與既有守門（PR6b／PR7 設計），這裡不改它們的行為。
-    private func clearTwoWayRouteStatus() {
-        if memberWaitingForCreatorUpgrade { memberWaitingForCreatorUpgrade = false }
+    /// * `keepingMemberWaitingForCreator`：這一輪成員仍在等建立家庭的那支手機寫出開關（`noteTwoWaySyncRoute`
+    ///   接著會設這個旗標），這裡就不清它，免得同一輪先清再設。
+    private func clearTwoWayRouteStatus(keepingMemberWaitingForCreator: Bool = false) {
+        if memberWaitingForCreatorUpgrade, !keepingMemberWaitingForCreator { memberWaitingForCreatorUpgrade = false }
         if memberRemovedFromFamily { memberRemovedFromFamily = false }
         if memberNeedsActivationReview { memberNeedsActivationReview = false }
         if memberUploadState != .idle { memberUploadState = .idle }
@@ -963,6 +985,9 @@ final class CloudKitSyncService {
         /// 釘住的建立者＝自己而且記錄的建立者＝自己（`resolveMemberRoute` 填）。
         /// 和 `route == .creator` 的差別：後者還要求 `effectiveOn`；state-only 發布（§7.1 C）看這個。
         var isVerifiedCreator = false
+        /// 成員在等建立家庭的那支手機寫出開關（`FamilySyncRoute.memberAwaitsCreatorSwitchOn`；
+        /// `resolveMemberRoute` 填，只有開關由 AppConfig 打開、記錄上還沒有 extSyncState 時才可能是 true）。
+        var awaitsCreatorSwitchOn = false
         /// 實測前必修 A (a)：這台存過本機除錯覆寫，環境或身分卻還沒讀到——這一輪不能判斷開關，整輪不做。
         var overrideNotReady = false
     }
