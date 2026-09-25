@@ -254,6 +254,50 @@ final class AppConfigSwitchTests: XCTestCase {
         XCTAssertNil(unverifiable.verifiedConfig)
     }
 
+    /// 雙向開啟 G5：AppConfig 讀回來之後要不要補一輪同步（純函式）。和上一輪閘門用的快取內容不同、而且可能改變
+    /// 這個家庭的開關判斷才補；**開關從沒開過的家庭而 AppConfig 也不是開**，判斷一定不變，不補（逐行等於 1.16）。
+    ///
+    /// 負向對照：`needsFollowUpSync` 拿掉「開關從沒開過、AppConfig 也不是開就不補」→ 第三個斷言翻紅；
+    /// 拿掉「和上一輪一樣就不補」→ 第二個斷言翻紅。
+    func testFollowUpSyncOnlyWhenTheSwitchInputsChangeInAWayThatCanMatter() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func inputs(enabled: Bool, generation: Int64 = 1, minBuild: Int64 = 0, fetchedAt: Date = now) -> AppConfigGateInputs {
+            AppConfigGateInputs(cache: AppConfigCache(config: config(enabled: enabled, minBuild: minBuild, generation: generation),
+                                                      verdict: "trusted", fetchedAt: fetchedAt,
+                                                      lastKnownMinBuild: minBuild, lastKnownGeneration: generation),
+                                now: now)
+        }
+        let off = inputs(enabled: false)
+        XCTAssertFalse(AppConfigGateInputs.needsFollowUpSync(usedByLastGate: nil, now: inputs(enabled: true),
+                                                             familyEverOpened: true),
+                       "這次開 App 還沒跑過閘門：接下來那一輪自然用新的快取")
+        XCTAssertFalse(AppConfigGateInputs.needsFollowUpSync(usedByLastGate: off, now: off, familyEverOpened: true),
+                       "和上一輪用的一樣：不補")
+        XCTAssertFalse(AppConfigGateInputs.needsFollowUpSync(usedByLastGate: off, now: inputs(enabled: false, generation: 4, minBuild: 2),
+                                                             familyEverOpened: false),
+                       "鐵則：開關從沒開過的家庭、AppConfig 仍是關：判斷不會變，不多跑一輪")
+        XCTAssertTrue(AppConfigGateInputs.needsFollowUpSync(usedByLastGate: off, now: inputs(enabled: true),
+                                                            familyEverOpened: false),
+                      "Austin 打開開關：從沒開過的家庭也要補一輪（建立者寫開）")
+        XCTAssertTrue(AppConfigGateInputs.needsFollowUpSync(usedByLastGate: inputs(enabled: true), now: off,
+                                                            familyEverOpened: true),
+                      "kill switch：開過的家庭補一輪（建立者馬上寫關）")
+        XCTAssertTrue(AppConfigGateInputs.needsFollowUpSync(usedByLastGate: inputs(enabled: true, generation: 1),
+                                                            now: inputs(enabled: true, generation: 2), familyEverOpened: true),
+                      "換世代")
+        let stale = inputs(enabled: true, fetchedAt: now.addingTimeInterval(-7_200))
+        XCTAssertFalse(stale.fresh)
+        XCTAssertTrue(AppConfigGateInputs.needsFollowUpSync(usedByLastGate: stale, now: inputs(enabled: true),
+                                                            familyEverOpened: true),
+                      "上一輪用的是過期的快取（建立者寫不了開關）：讀到新鮮的就補")
+        let unverifiable = AppConfigGateInputs(cache: AppConfigCache(config: nil, verdict: "unverifiable", fetchedAt: now),
+                                               now: now)
+        XCTAssertFalse(unverifiable.verified)
+        XCTAssertNil(unverifiable.memberSyncEnabled, "沒有可信的設定值：開關那一半是空的")
+        XCTAssertFalse(AppConfigGateInputs.needsFollowUpSync(usedByLastGate: off, now: unverifiable, familyEverOpened: false),
+                       "從沒開過的家庭讀到不可信的記錄：不補")
+    }
+
     // MARK: - 4b. §5.4 的延遲時數（6b 設計 §6.1、P5）
 
     /// 缺欄位 ＝ 24（不是 0）；驗證通過的值優先（過期也可用）；沒有就退回最後一次驗證通過的值；

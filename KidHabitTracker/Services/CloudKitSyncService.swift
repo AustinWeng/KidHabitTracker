@@ -242,6 +242,21 @@ final class CloudKitSyncService {
     /// on completion so the newest mutation still gets pushed.
     private var syncInFlight = false
     private var followUpRequested = false
+    /// 雙向開啟 G5：這一輪改了「下一輪才生效」的雙向狀態——建立者把開關寫開（state-only 寫入之後，下一輪才走
+    /// 建立者路線：讀成員、發現查詢）、或家長在「家庭成員」按的「允許」寫進了名單（這一輪的合併關卡用的還是舊名單）。
+    /// `startSyncTask` 在這一輪結束後補跑一輪，不必等下一次回前景或下一個修改。只有 `performSync` 裡那兩個
+    /// 寫入成功的地方會設；開關從沒開過的家庭走不到那兩處，永遠是 false。
+    @ObservationIgnored
+    private var stateChangeFollowUp = false
+    /// 一次同步最多補幾輪（正常情況補一輪就收斂；上限只是防任何意外的來回）。
+    private static let maxStateChangeFollowUps = 2
+    /// 雙向開啟 G5：同步閘門上一次判斷開關時用的 AppConfig 快取（nil＝這次開 App 還沒跑過閘門）。
+    @ObservationIgnored
+    private var lastGateAppConfigInputs: AppConfigGateInputs?
+    /// 雙向開啟 G5：AppConfig 讀回來之後要補一輪同步、而這時沒有同步在跑——App 的根畫面看到這個數字變了就排一輪
+    /// （`ContentView` 的 `.onChange`；服務自己拿不到 family／context）。開關從沒開過、AppConfig 也不是開的家庭
+    /// 永遠不會加（`AppConfigGateInputs.needsFollowUpSync`）。
+    private(set) var appConfigSyncRequests = 0
     /// in-flight 那一輪的 Task（syncAndWait 直接 await 它，不用輪詢）。回傳值＝這輪
     /// 最後一次 performSync 有沒有把 merged 快照上傳成功。
     private var syncTask: Task<Bool, Never>?
@@ -302,6 +317,23 @@ final class CloudKitSyncService {
     func refreshAppConfigIfStale() async {
         startDebugOverrideResolution()
         await appConfigReader.refreshIfStale()
+        requestSyncIfAppConfigChanged()
+    }
+
+    /// 雙向開啟 G5：AppConfig 讀回來的值和上一輪同步閘門用的不同（開關、generation、minBuild、快取從過期變新鮮），
+    /// 而且可能改變這個家庭的開關判斷 → 補一輪同步，新值馬上生效（`AppConfigGateInputs.needsFollowUpSync`）。
+    /// 有同步在跑就掛 followUp（那一輪做完再跑一次）；沒有就讓 App 的根畫面排一輪（`appConfigSyncRequests`）。
+    /// 開關從沒開過的家庭而 AppConfig 也不是開：什麼都不做（逐行等於 1.16）。
+    private func requestSyncIfAppConfigChanged() {
+        guard AppConfigGateInputs.needsFollowUpSync(usedByLastGate: lastGateAppConfigInputs,
+                                                    now: AppConfigGateInputs(cache: AppConfigCache.load()),
+                                                    familyEverOpened: lastFamilySwitchReading?.snapshot != nil)
+        else { return }
+        if syncInFlight {
+            followUpRequested = true
+        } else {
+            appConfigSyncRequests += 1
+        }
     }
 
     // MARK: - 本機除錯覆寫的環境與身分（§7.3 最後一列；實測前必修 A）
@@ -464,12 +496,20 @@ final class CloudKitSyncService {
             }
             var uploaded = false
             var pass = mode
+            var stateChangeFollowUps = 0
             repeat {
                 followUpRequested = false
+                stateChangeFollowUp = false
                 uploaded = await performSync(family: family, profiles: profiles, context: context, code: code, mode: pass)
                 // 建立者修復只做第一輪；之後掛上的 followUp 走一般閘門。
                 pass = .normal
+                // 雙向開啟 G5：這一輪把開關寫開、或把「允許」寫進名單 → 補跑一輪讓它馬上生效（有上限）。
+                if stateChangeFollowUp, stateChangeFollowUps < Self.maxStateChangeFollowUps {
+                    stateChangeFollowUps += 1
+                    followUpRequested = true
+                }
             } while followUpRequested
+            stateChangeFollowUp = false
             return uploaded
         }
         syncTask = task
@@ -746,6 +786,11 @@ final class CloudKitSyncService {
                     if let rewrites = legacyExt?.settlement?.rewrites, !rewrites.isEmpty {
                         finishLegacyRewrites(rewrites, family: family, profiles: profiles, context: context, code: code)
                     }
+                    // 雙向開啟 G5：這一次寫入把開關寫開（第一次打開、或換世代重開）——下一輪才走建立者路線（讀成員、
+                    // 發現查詢），補跑一輪。寫關不必補（下一輪一樣是 1.16 路線）。
+                    if legacyExt?.stateOnly == true, creatorStateWrite?.on == true {
+                        stateChangeFollowUp = true
+                    }
                     if isNewRecord {
                         // WP1：這台建立了 family-<code>（新家庭第一次上傳、或建立者修復）——
                         // 釘住自己是建立者（還沒釘才寫）。
@@ -809,6 +854,8 @@ final class CloudKitSyncService {
         guard let serverRecord, let decoded else { return FamilySyncGateState() }
         let (extras, decodeIssues) = decoded
         let cache = AppConfigCache.load()
+        // 雙向開啟 G5：記下這一輪判斷開關用的快取；AppConfig 之後讀回不同的值時補一輪（`requestSyncIfAppConfigChanged`）。
+        lastGateAppConfigInputs = AppConfigGateInputs(cache: cache)
         // 實測前必修第三輪（必修一）：重開防護只對建立者裝置生效（`isCreatorDevice`）。成員選強制開啟時照原本的
         // 成員路線走——成員的事件只經過帳本進家庭資料，不會被重複套用。
         let creatorDevice = isCreatorDevice(serverRecord: serverRecord, code: code)
@@ -1681,6 +1728,14 @@ final class CloudKitSyncService {
         // PR7 §3.4：這一輪真的寫出去的家長決定出清；await 期間才進佇列的留到下一輪。
         if !consumedDecisions.isEmpty {
             pendingRosterDecisions.removeAll { consumedDecisions.contains($0) }
+            // 雙向開啟 G5：「允許」這一次才寫進名單，這一輪的合併關卡用的還是舊名單（那台還是 pending）——
+            // 補跑一輪，那台的修改馬上合併，不必等下一次同步。
+            let written = FamilyRoster(outcome.extras.roster)
+            if consumedDecisions.contains(where: {
+                $0.decision == .allow && written.status(memberId: $0.memberId) == MemberRosterStatus.active
+            }) {
+                stateChangeFollowUp = true
+            }
         }
         if let discoveryOutcome {
             MemberDiscoveryThrottle.noteSuccess(code: code, outcome: discoveryOutcome, now: now)
@@ -2661,6 +2716,7 @@ final class CloudKitSyncService {
         creatorRebuiltNoticeEpoch = nil
         creatorEpoch = nil
         if lastFamilySwitchReading != nil { lastFamilySwitchReading = nil }
+        lastGateAppConfigInputs = nil
         if debugOverrideStall != nil { debugOverrideStall = nil }
         if switchReopenBlocked { switchReopenBlocked = false }
         if hadPreviousFamily {
@@ -2712,6 +2768,7 @@ final class CloudKitSyncService {
     /// §7.3 隱藏選單的［立刻重讀開關］：不看新鮮度的 force 重讀。
     func refreshAppConfigNow() async {
         await appConfigReader.refresh()
+        requestSyncIfAppConfigChanged()
     }
 
     /// 實測前必修第二輪（建議二）：設定頁同步卡的［清除開關覆寫］（家長 PIN 之後才呼叫）。

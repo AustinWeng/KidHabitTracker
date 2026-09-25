@@ -420,6 +420,112 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
         XCTAssertEqual(en.localizedString(forKey: old, value: "MISSING", table: nil), "MISSING")
     }
 
+    // MARK: - 雙向開啟 G1：總覽「有裝置想同步修改」橫幅
+
+    /// 名單上等待允許、家長還沒在「家庭成員」頁按過決定的成員才算；一台寫暱稱（沒取就是「未命名的裝置」，
+    /// 和核准卡同一句）、兩台以上寫台數。開關關閉（`creatorRoster` 是 nil）或沒有人在等 → nil（一格都不長）。
+    ///
+    /// 負向對照：`MemberJoinRequestSummary.pending` 不扣掉決定佇列裡的成員 → 這一支必紅（按了允許、還沒送出的那台
+    /// 仍然出現在橫幅上）。
+    func testMemberRequestSummaryCountsPendingMembersWithoutAQueuedDecision() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func member(_ id: String, _ status: String, label: String? = nil) -> FamilyRosterPayload.Member {
+            FamilyRosterPayload.Member(memberId: id, recordName: "family-X-m-\(id)", label: label,
+                                       status: status, firstSeenAt: now)
+        }
+        XCTAssertNil(MemberJoinRequestSummary.pending(in: nil, queuedMemberIds: []), "開關關閉：沒有名單")
+        XCTAssertNil(MemberJoinRequestSummary.pending(
+            in: FamilyRosterPayload(members: [member("a", MemberRosterStatus.active, label: "iPad")]),
+            queuedMemberIds: []), "沒有人在等")
+
+        let one = MemberJoinRequestSummary.pending(
+            in: FamilyRosterPayload(members: [member("a", MemberRosterStatus.pending, label: "小倢的 iPad"),
+                                              member("b", MemberRosterStatus.active, label: "iPhone")]),
+            queuedMemberIds: [])
+        XCTAssertEqual(one, MemberJoinRequestSummary(count: 1, singleLabel: "小倢的 iPad"))
+        XCTAssertEqual(one?.title, String(localized: "「\("小倢的 iPad")」想同步修改"))
+        let unnamed = MemberJoinRequestSummary.pending(
+            in: FamilyRosterPayload(members: [member("a", MemberRosterStatus.pending, label: "")]), queuedMemberIds: [])
+        XCTAssertEqual(unnamed?.title, String(localized: "「\(String(localized: "未命名的裝置"))」想同步修改"))
+
+        let two = FamilyRosterPayload(members: [member("a", MemberRosterStatus.pending, label: "iPad"),
+                                                member("c", MemberRosterStatus.pending),
+                                                member("d", MemberRosterStatus.removed)])
+        XCTAssertEqual(MemberJoinRequestSummary.pending(in: two, queuedMemberIds: []),
+                       MemberJoinRequestSummary(count: 2, singleLabel: nil))
+        XCTAssertEqual(MemberJoinRequestSummary(count: 2, singleLabel: nil).title,
+                       String(localized: "有 \(2) 台裝置想同步修改"))
+        XCTAssertEqual(MemberJoinRequestSummary.pending(in: two, queuedMemberIds: ["c"]),
+                       MemberJoinRequestSummary(count: 1, singleLabel: "iPad"), "按了允許、還沒送出的不算")
+        XCTAssertNil(MemberJoinRequestSummary.pending(in: two, queuedMemberIds: ["a", "c"]))
+    }
+
+    /// 接線：總覽 VStack 裡有橫幅（獨立 struct，走 `DashboardBannerContent` 的四種風格畫法）；點了切到「設定」分頁、
+    /// 由 `SettingsView` 推「家庭成員」（`pendingFamilyMembersPush`，設定頁建好沒建好都接得到）；新文案三語齊全。
+    func testMemberRequestBannerOpensFamilyMembersFromTheDashboard() throws {
+        let dashboard = try source("KidHabitTracker/Views/Parent/DashboardView.swift")
+        XCTAssertTrue(dashboard.contains("if let request = MemberJoinRequestSummary.pending(\n                        in: syncService.creatorRoster,"),
+                      "資料來源是建立者路線寫的名單（開關關閉時是 nil）")
+        XCTAssertTrue(dashboard.contains("MemberJoinRequestBanner(request: request)"))
+        let banner = try body(of: "private struct MemberJoinRequestBanner: View {", in: dashboard, until: "\n}\n")
+        XCTAssertTrue(banner.contains("DashboardBannerContent("), "四種風格共用總覽橫幅的畫法")
+        XCTAssertTrue(banner.contains("Self.open(appState)"))
+        XCTAssertTrue(banner.contains("appState.pendingFamilyMembersPush = true"))
+        XCTAssertTrue(banner.contains("appState.selectedParentTab = 4"), "切到「設定」分頁")
+        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        let push = try body(of: ".onChange(of: appState.pendingFamilyMembersPush, initial: true)", in: settings,
+                            until: "showFamilyMembers = true\n")
+        XCTAssertTrue(push.contains("appState.pendingFamilyMembersPush = false"))
+        XCTAssertTrue(push.contains("showFamilyMembers = true"), "推的是設定頁原本的「家庭成員」")
+        let appState = try source("KidHabitTracker/App/AppState.swift")
+        XCTAssertTrue(appState.contains("var pendingFamilyMembersPush = false"))
+        XCTAssertTrue(try body(of: "func logout() {", in: appState, until: "\n    }\n").contains("pendingFamilyMembersPush = false"),
+                      "離開家長區時收掉")
+
+        let catalog = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("KidHabitTracker/Resources/Localizable.xcstrings")))
+            as? [String: Any]
+        let strings = catalog?["strings"] as? [String: Any]
+        for key in ["有 %lld 台裝置想同步修改", "在「家庭成員」允許之後，才會合併那邊的修改", "去查看", "「%@」想同步修改"] {
+            let localizations = (strings?[key] as? [String: Any])?["localizations"] as? [String: Any]
+            for language in ["en", "ja", "zh-Hant"] {
+                let entry = localizations?[language] as? [String: Any]
+                let translated = (entry?["stringUnit"] as? [String: Any])?["state"] as? String == "translated"
+                    || entry?["variations"] != nil
+                XCTAssertTrue(translated, "\(language)：\(key)")
+            }
+        }
+        for lproj in ["en", "ja"] {
+            let bundle = try XCTUnwrap(Bundle(path: try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"))))
+            let subtitle = bundle.localizedString(forKey: "在「家庭成員」允許之後，才會合併那邊的修改", value: "MISSING", table: nil)
+            XCTAssertTrue(subtitle.contains(bundle.localizedString(forKey: "家庭成員", value: "MISSING", table: nil)),
+                          "\(lproj)：副標講的頁面名稱＝設定頁那一列")
+        }
+    }
+
+    // MARK: - 雙向開啟 G5：AppConfig 讀回來之後補一輪同步
+
+    /// 服務拿不到 family／context：沒有同步在跑時由 App 的根畫面排一輪（`appConfigSyncRequests`）。
+    /// 讀取時機（冷啟動、回前景、同步實驗室的重讀）都經過 `requestSyncIfAppConfigChanged`。
+    func testAppConfigFollowUpSyncIsWiredToTheRootView() throws {
+        let app = try source("KidHabitTracker/App/KidHabitTrackerApp.swift")
+        let root = try body(of: "struct ContentView: View {", in: app, until: "\n}\n")
+        XCTAssertTrue(root.contains(".modifier(AppConfigFollowUpSync(halted: isHaltedForRelaunch, family: families.first, profiles: allProfiles))"),
+                      "根畫面掛上（不論現在是哪一頁）")
+        let hook = try body(of: "private struct AppConfigFollowUpSync: ViewModifier {", in: app, until: "\n}\n")
+        XCTAssertTrue(hook.contains(".onChange(of: CloudKitSyncService.shared.appConfigSyncRequests)"))
+        XCTAssertTrue(hook.contains("CloudKitSyncService.shared.sync(family: family, profiles: profiles, context: modelContext)"))
+        XCTAssertTrue(hook.contains("guard !halted"))
+        let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
+        for marker in ["func refreshAppConfigIfStale() async {", "func refreshAppConfigNow() async {"] {
+            XCTAssertTrue(try body(of: marker, in: sync, until: "\n    }\n").contains("requestSyncIfAppConfigChanged()"), marker)
+        }
+        let gate = try body(of: "private func noteFamilySyncGate(", in: sync, until: "\n    }\n")
+        XCTAssertTrue(gate.contains("lastGateAppConfigInputs = AppConfigGateInputs(cache: cache)"), "閘門記下這一輪用的快取")
+        XCTAssertFalse(gate.contains("await"), "閘門仍是同步函式（F15）")
+    }
+
     // MARK: - 原始碼比對輔助
 
     private func source(_ relativePath: String) throws -> String {

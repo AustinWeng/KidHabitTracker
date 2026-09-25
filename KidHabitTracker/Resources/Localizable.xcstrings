@@ -28423,6 +28423,90 @@
         }
       }
     },
+    "有 %lld 台裝置想同步修改": {
+      "comment": "1.17 雙向開啟 G1：總覽「有裝置想同步修改」橫幅標題（兩台以上；%lld＝等待允許的裝置數。一台時用「「%@」想同步修改」）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld device wants to sync its changes"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld devices want to sync their changes"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld台の端末が変更の同期を求めています"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 %lld 台裝置想同步修改"
+          }
+        }
+      }
+    },
+    "在「家庭成員」允許之後，才會合併那邊的修改": {
+      "comment": "1.17 雙向開啟 G1：總覽「有裝置想同步修改」橫幅副標（點了到「設定 → 家庭成員」）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Their changes are merged only after you allow them in Family Members"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「家族のメンバー」で許可すると、その端末の変更の反映が始まります"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在「家庭成員」允許之後，才會合併那邊的修改"
+          }
+        }
+      }
+    },
+    "去查看": {
+      "comment": "1.17 雙向開啟 G1：總覽「有裝置想同步修改」橫幅的深墨膠囊（糖果貼紙／清爽繪本）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認する"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去查看"
+          }
+        }
+      }
+    },
     "首次出現：%@": {
       "comment": "1.17 §3.4 家庭成員（PR7）；核准卡；%@=時間",
       "extractionState": "manual",

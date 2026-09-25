@@ -1015,6 +1015,10 @@ final class CreatorRouteTests: XCTestCase {
     /// 雞生蛋的解：記錄上還沒有 extSyncState、這台手上有新鮮且驗證過的 AppConfig 說「開」
     /// → 走 1.16 的 read-merge-write，只多寫開關欄位（state-only），不讀成員、不套事件。
     /// 下一輪 extSyncState.on 已經在記錄上 → 才走完整的建立者路線。
+    ///
+    /// 雙向開啟 G5：「下一輪」現在在**同一次同步**裡補跑（`stateChangeFollowUp`）——以前要等下一次回前景或下一個修改，
+    /// 開關剛打開時審核員與家長要多開關幾次 App。負向對照：拿掉 state-only 寫開之後的 `stateChangeFollowUp = true`
+    /// → 第一次同步只有前四個呼叫、記錄器沒開，這一支必紅。
     func testStateOnlyPublishTurnsTheSwitchOnThenTheNextRoundTakesTheCreatorRoute() async throws {
         let world = try makeWorld()
         let gateway = FakeFamilyCloudGateway()
@@ -1027,8 +1031,12 @@ final class CreatorRouteTests: XCTestCase {
 
         XCTAssertTrue(uploaded)
         let calls = await gateway.calls
-        XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "currentUserRecordName", "saveFamilyRecord"],
+        XCTAssertEqual(Array(calls.prefix(4)), ["fetchFamilyRecord", "fetchFamilyRecord", "currentUserRecordName", "saveFamilyRecord"],
                        "state-only：和 1.16 只差一次身分查詢，不讀成員、不查詢")
+        XCTAssertEqual(Array(calls.dropFirst(4)),
+                       ["fetchFamilyRecord", "fetchFamilyRecord", "currentUserRecordName", "queryMemberRecords", "saveFamilyRecord"],
+                       "G5：同一次同步補跑一輪完整的建立者路線（名單空 → 只有發現查詢）")
+        XCTAssertTrue(StarEventRecorder.shared.isRecording, "G5：開關寫開的那一次同步就啟用了記錄器")
         let after = await gateway.fields(of: familyName)
         let state = try JSONDecoder.snapshotDecoder.decode(ExtSyncState.self,
                                                            from: try XCTUnwrap(after[FamilyRecordExtras.Key.syncState]?.dataValue))
@@ -1040,19 +1048,20 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertEqual(after[FamilyRecordExtras.Key.dataHash]?.stringValue, FamilyRecordExtras.hash(ofDataJSON: dataJSON),
                        "§4.7：只要有 extEpoch 就維護 extDataHash")
         XCTAssertNotNil(after[FamilyRecordExtras.Key.starsWritten])
-        XCTAssertFalse(StarEventRecorder.shared.isRecording, "state-only 不啟用記錄器（effectiveOn 仍是 false）")
         XCTAssertFalse(service.creatorExtrasRebuilt, "第一次開啟不是「被舊版重建」")
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        XCTAssertEqual(StarEventRecorder.shared.session?.epoch, newEpoch, "epoch 一律取伺服器上的")
+        XCTAssertEqual(MemberSyncState.load(code: code)?.role, FamilySyncRoute.creator.diagnosticName)
 
+        // 之後一般的一輪：開關已經在記錄上、不必再寫，不多補（發現查詢在 10 分鐘節流內）。
         await gateway.reset()
         let second = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
 
         XCTAssertTrue(second)
         let secondCalls = await gateway.calls
-        XCTAssertEqual(secondCalls, ["fetchFamilyRecord", "fetchFamilyRecord", "currentUserRecordName", "queryMemberRecords", "saveFamilyRecord"],
-                       "第二輪：完整的建立者路線（名單空 → 只有發現查詢）")
+        XCTAssertEqual(secondCalls, ["fetchFamilyRecord", "fetchFamilyRecord", "currentUserRecordName", "saveFamilyRecord"],
+                       "一般的建立者路線一輪，沒有補跑")
         XCTAssertTrue(StarEventRecorder.shared.isRecording)
-        XCTAssertEqual(StarEventRecorder.shared.session?.epoch, newEpoch, "epoch 一律取伺服器上的")
-        XCTAssertEqual(MemberSyncState.load(code: code)?.role, FamilySyncRoute.creator.diagnosticName)
     }
 
     /// 關閉方向：AppConfig 說「關」（kill switch）時 effectiveOn 已經是 false，建立者仍然要把
@@ -1087,6 +1096,8 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertEqual(kid.currentStars, 0, "成員的事件沒被套用")
         XCTAssertFalse(StarEventRecorder.shared.isRecording, "設計 §7.2：route 退回 legacy → deactivate")
         XCTAssertEqual(MemberSyncState.load(code: code)?.activated, false)
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 1, "G5：寫關不補跑（下一輪一樣是 1.16 路線）")
     }
 
     /// §3.6 的建立者 guard：整個家庭被刪掉時，建立者自己沒有成員記錄，不該多打網路呼叫去找。
@@ -2342,6 +2353,107 @@ final class CreatorRouteTests: XCTestCase {
         _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
         canonical = try await serverSnapshot(gateway)
         XCTAssertEqual(canonical.children.first?.currentStars, 12, "扣過的星星退回來：淨額 0")
+    }
+
+    // MARK: - 17. 雙向開啟 G5：狀態改了之後補一輪同步
+
+    /// **允許之後補一輪**：家長按［允許］→ 這一輪發布把名單寫成 active，但這一輪的合併關卡用的還是舊名單（pending：
+    /// 只記最後出現時間、不合併）。以前要等下一次同步才合併那台的修改（探針：按「允許」的那一輪不會合併內容）；
+    /// 現在同一次同步補跑一輪，成員的 +5 在這一次 `syncAndWait` 裡就進了家庭資料。
+    ///
+    /// 負向對照：拿掉 `performCreatorSync` 裡「允許寫進名單 → stateChangeFollowUp」→ 這一次同步之後 +5 還沒套用，必紅。
+    func testAllowingAPendingMemberMergesItsChangesInTheSameSync() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.pending)])
+        let event = memberEvent(child: kid.id, delta: 5)
+        await gateway.setMemberRecord(memberRecord(events: [event]))
+        saveTrustedConfig(on: true, generation: 1)
+        MemberDiscoveryThrottle.save(MemberDiscoveryThrottle.State(lastQueryAt: Date()), code: code)
+        let service = makeService(gateway)
+        let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: world.family))
+        service.enqueueRosterDecision(.allow, memberId: member, proof: proof)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(uploaded)
+        let roster = try await serverRoster(gateway)
+        XCTAssertEqual(roster.status(memberId: member), MemberRosterStatus.active)
+        let applied = try await serverApplied(gateway)
+        XCTAssertTrue(applied.contains(event.id), "G5：允許的那一次同步就合併了那台的事件（修正前要等下一次同步）")
+        XCTAssertEqual(kid.currentStars, 5)
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 2, "寫名單那一輪＋補跑的一輪")
+
+        // 沒有新的決定：一般的一輪，不再補。
+        await gateway.reset()
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let nextSaves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(nextSaves, 1)
+    }
+
+    /// **AppConfig 讀回來之後補一輪**：開關從沒開過的家庭、AppConfig 原本是關，這一輪照 1.16 同步（閘門記下用的是「關」）。
+    /// 之後 Austin 在 Console 打開、這台讀回「開」（冷啟動與回前景的讀取、同步實驗室的重讀都一樣）——以前要等下一次回前景
+    /// 或下一個修改才輪到開關生效；現在沒有同步在跑時請 App 的根畫面排一輪（`appConfigSyncRequests`），那一輪寫開、
+    /// 再補一輪走建立者路線。
+    ///
+    /// 負向對照：`refreshAppConfigNow` 拿掉 `requestSyncIfAppConfigChanged()`（或閘門不記 `lastGateAppConfigInputs`）→
+    /// 請求數停在 0，這一支必紅。
+    func testAppConfigTurnedOnAfterTheRoundAsksForAnotherSync() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await gateway.seedFamilyRecord(name: familyName, fields: try snapshotFields(of: world), creator: me)
+        saveTrustedConfig(on: false, generation: 0)
+        let service = makeService(gateway)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertNil(service.twoWaySyncRoute, "前提：開關關、1.16 路線")
+        XCTAssertEqual(service.appConfigSyncRequests, 0)
+
+        await gateway.setAppConfig(trustedAppConfig(on: true, generation: 0))
+        await service.refreshAppConfigNow()
+
+        XCTAssertEqual(service.appConfigSyncRequests, 1, "讀回的開關和上一輪用的不同：請 App 排一輪")
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let state = try await serverSyncState(gateway)
+        XCTAssertTrue(state.on, "排的那一輪把開關寫開")
+        XCTAssertEqual(service.twoWaySyncRoute, .creator, "同一次同步補跑建立者路線")
+
+        // 再讀一次、值沒變：不再請求。
+        await service.refreshAppConfigNow()
+        XCTAssertEqual(service.appConfigSyncRequests, 1)
+    }
+
+    /// **鐵則**：開關從沒開過的家庭，AppConfig 讀回來仍是關（只有 generation 或 minBuild 變了）→ 不請求任何一輪，
+    /// 寫出去的仍然只有 1.16 的四個 key、呼叫序列不變（1.16 根本不讀 AppConfig）。
+    ///
+    /// 負向對照：`AppConfigGateInputs.needsFollowUpSync` 拿掉「開關從沒開過、AppConfig 也不是開就不補」→ 請求數變 1，必紅。
+    func testAppConfigChangesThatKeepANeverOpenedFamilyOffAskForNothing() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await gateway.seedFamilyRecord(name: familyName, fields: try snapshotFields(of: world), creator: me)
+        saveTrustedConfig(on: false, generation: 0)
+        let service = makeService(gateway)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        await gateway.setAppConfig(trustedAppConfig(on: false, generation: 3, minBuild: 2))
+        await service.refreshAppConfigNow()
+
+        XCTAssertEqual(service.appConfigSyncRequests, 0, "判斷不會變：不多跑一輪")
+        let writes = await gateway.savedFields
+        XCTAssertEqual(writes.count, 1)
+        XCTAssertEqual(Set(try XCTUnwrap(writes.last).fields.keys), ["familyCode", "dataJSON", "updatedAt", "deviceName"])
+    }
+
+    /// Console 上的 AppConfig（驗證會過：建立者與最後修改者都是寫死的擁有者）。
+    private func trustedAppConfig(on: Bool, generation: Int64, minBuild: Int64 = 0) -> AppConfigDTO {
+        AppConfigDTO(memberSyncEnabled: on, generation: generation, minBuild: minBuild,
+                     heldChildDeletionHours: 24, note: nil, updatedAt: Date(),
+                     creatorUserRecordName: AppConfigSwitch.trustedOwnerRecordName,
+                     lastModifiedUserRecordName: AppConfigSwitch.trustedOwnerRecordName)
     }
 
     // MARK: F30 的測試輔助

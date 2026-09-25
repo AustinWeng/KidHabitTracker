@@ -476,6 +476,8 @@ struct ContentView: View {
             guard !isHaltedForRelaunch else { return }
             regenerateTodaysTasks()
         }
+        // 雙向開啟 G5：AppConfig 讀回來的開關和上一輪同步用的不同 → 補一輪同步（見 `AppConfigFollowUpSync`）。
+        .modifier(AppConfigFollowUpSync(halted: isHaltedForRelaunch, family: families.first, profiles: allProfiles))
         .onChange(of: pendingChildDeletionsRaw) { _, raw in
             if let current = appState.currentProfile, current.role == .child,
                PendingChildDeletions.parse(raw).contains(current.id) {
@@ -851,4 +853,23 @@ struct ContentView: View {
         }
     }
     #endif
+}
+
+/// 雙向開啟 G5：AppConfig 讀回來的開關和上一輪同步用的不同（冷啟動、回前景、同步實驗室的重讀）→ 補一輪同步，
+/// 新值馬上生效。服務自己拿不到 family／context，由根畫面排；有同步在跑時服務直接掛 followUp，不會走到這裡。
+/// 開關從沒開過、AppConfig 也不是開的家庭，`appConfigSyncRequests` 永遠不會變。
+/// 獨立成 ViewModifier：`ContentView.body` 的修飾子鏈已經接近型別檢查的時間上限，不再往鏈上直接加 closure。
+private struct AppConfigFollowUpSync: ViewModifier {
+    /// `ContentView.isHaltedForRelaunch`：等重新開啟完成清除的期間什麼都不做（不寫 store）。
+    let halted: Bool
+    let family: Family?
+    let profiles: [UserProfile]
+    @Environment(\.modelContext) private var modelContext
+
+    func body(content: Content) -> some View {
+        content.onChange(of: CloudKitSyncService.shared.appConfigSyncRequests) { _, _ in
+            guard !halted, let family else { return }
+            CloudKitSyncService.shared.sync(family: family, profiles: profiles, context: modelContext)
+        }
+    }
 }

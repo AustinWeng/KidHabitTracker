@@ -23,6 +23,10 @@ final class AppState {
     /// 這次開 App 之後家長關過一次檢視（完成、暫時不要、稍後再說）：不再**自動**跳出，
     /// 設定頁入口照樣進得去。只在記憶體：下次開 App 還需要檢視就再跳一次。
     var memberActivationReviewDismissedThisSession = false
+    /// 雙向開啟 G1：總覽的「有裝置想同步修改」橫幅 → 切到「設定」分頁並推「家庭成員」。橫幅設 true、
+    /// `SettingsView` 消費後清掉（設定頁可能已經建好，也可能等切過去才建，兩種都接得到）。
+    /// 開關關閉時橫幅不會出現，沒有任何一條路會把它設成 true。
+    var pendingFamilyMembersPush = false
 
     var isLoggedIn: Bool {
         currentProfile != nil
@@ -58,5 +62,6 @@ final class AppState {
         scrollToAgreementsToken = nil
         // 家長區整棵收起來了，§6 檢視的 cover 也跟著收（下次進家長區再依條件自動跳出）。
         showMemberActivationReview = false
+        pendingFamilyMembersPush = false
     }
 }

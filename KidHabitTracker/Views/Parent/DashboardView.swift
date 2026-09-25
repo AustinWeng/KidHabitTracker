@@ -130,6 +130,14 @@ struct DashboardView: View {
                                 childId: child.id, in: syncService.creatorDeletionLog))
                     }
 
+                    // 雙向開啟 G1：用家庭代碼加入的裝置等這台允許（名單上是 pending）。點了到「設定 → 家庭成員」。
+                    // 開關關閉時 `creatorRoster` 永遠 nil（只有建立者路線會設）→ 一格都不長。
+                    if let request = MemberJoinRequestSummary.pending(
+                        in: syncService.creatorRoster,
+                        queuedMemberIds: Set(syncService.pendingRosterDecisions.map(\.memberId))) {
+                        MemberJoinRequestBanner(request: request)
+                    }
+
                     // Pending approvals banner
                     if !pendingApprovals.isEmpty {
                         PendingApprovalBanner(pendingCount: pendingApprovals.count)
@@ -250,6 +258,30 @@ struct DashboardView: View {
                                           heldUntil: tombstoneAt.addingTimeInterval(24 * 3_600),
                                           byMemberId: "_member_demo", byLabel: mom)
                         ]
+                    }
+                }
+                // 雙向開啟 G1：-screenshotMemberRequestBanner 撥出「「媽媽的 iPhone」想同步修改」橫幅（假名單，不碰檔案）；
+                // =two 是兩台的那一種；=open 再過一秒照點橫幅的同一條路切到「設定 → 家庭成員」
+                // （simctl 截得到、點不到）。
+                if ProcessInfo.processInfo.arguments.contains("-screenshotMode"),
+                   let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("-screenshotMemberRequestBanner") }) {
+                    let now = Date()
+                    var members: [FamilyRosterPayload.Member] = [
+                        .init(memberId: "member-demo-pending", recordName: "demo-pending",
+                              label: String(localized: "媽媽的 iPhone"), status: MemberRosterStatus.pending,
+                              firstSeenAt: now.addingTimeInterval(-600))
+                    ]
+                    if arg.hasSuffix("=two") {
+                        members.append(.init(memberId: "member-demo-pending-2", recordName: "demo-pending-2",
+                                             label: "iPad mini", status: MemberRosterStatus.pending,
+                                             firstSeenAt: now.addingTimeInterval(-300)))
+                    }
+                    syncService.twoWaySyncRoute = .creator
+                    syncService.creatorRoster = FamilyRosterPayload(members: members)
+                    if arg.hasSuffix("=open") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                            MemberJoinRequestBanner.open(appState)
+                        }
                     }
                 }
                 // 1.17 PR7 §2：-screenshotSyncCards=rebuilt|legacy|unexplained|oldgen|clamp
@@ -583,6 +615,65 @@ private struct PendingRedemptionBanner: View {
             )
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// 雙向開啟 G1：總覽「有裝置想同步修改」橫幅要顯示的內容（純判定）。
+///
+/// 名單上 `pending`、家長還沒在「家庭成員」頁按過決定（決定佇列裡沒有它）的成員。一台時標題寫那台的暱稱
+/// （沒取就是「未命名的裝置」，和「家庭成員」頁的核准卡同一句），兩台以上寫台數。
+struct MemberJoinRequestSummary: Equatable {
+    let count: Int
+    /// 只有一台時是那台的暱稱（沒取＝nil）；兩台以上是 nil。
+    let singleLabel: String?
+
+    static func pending(in roster: FamilyRosterPayload?, queuedMemberIds: Set<String>) -> MemberJoinRequestSummary? {
+        let waiting = FamilyRoster(roster).members.filter {
+            $0.status == MemberRosterStatus.pending && !queuedMemberIds.contains($0.memberId)
+        }
+        guard !waiting.isEmpty else { return nil }
+        let label = waiting.count == 1 ? waiting[0].label.flatMap { $0.isEmpty ? nil : $0 } : nil
+        return MemberJoinRequestSummary(count: waiting.count, singleLabel: label)
+    }
+
+    var title: String {
+        guard count == 1 else { return String(localized: "有 \(count) 台裝置想同步修改") }
+        let name = singleLabel ?? String(localized: "未命名的裝置")
+        return String(localized: "「\(name)」想同步修改")
+    }
+
+    static var subtitle: String { String(localized: "在「家庭成員」允許之後，才會合併那邊的修改") }
+}
+
+/// 雙向開啟 G1：「有裝置想同步修改」橫幅——點了切到「設定」分頁並推「家庭成員」（核准卡在那一頁）。
+/// 四種風格走 `DashboardBannerContent`：手繪塗鴉／經典簡約是 1.16 的橫幅畫法（圖示章＋手寫標題＋橘色卡），
+/// 糖果貼紙／清爽繪本是黃貼紙卡＋深墨膠囊（和「待審核」同一組）。
+private struct MemberJoinRequestBanner: View {
+    let request: MemberJoinRequestSummary
+
+    @Environment(AppState.self) private var appState
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Button {
+            Self.open(appState)
+        } label: {
+            DashboardBannerContent(
+                icon: "person.badge.clock.fill",
+                title: request.title,
+                subtitle: MemberJoinRequestSummary.subtitle,
+                tint: theme.orange,
+                kind: .review,
+                action: String(localized: "去查看")
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 切到「設定」分頁，由 `SettingsView` 推「家庭成員」（`AppState.pendingFamilyMembersPush`）。
+    static func open(_ appState: AppState) {
+        appState.pendingFamilyMembersPush = true
+        appState.selectedParentTab = 4
     }
 }
 

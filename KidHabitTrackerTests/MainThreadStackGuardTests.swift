@@ -64,7 +64,9 @@ final class MainThreadStackGuardTests: XCTestCase {
         let parent = try topLevelType(named: "DashboardView", in: text)
         for name in ["ChildrenProgressSection", "WeeklySummaryCard", "GrowthCard", "TravelCard",
                      "AgreementCard", "MonthlyHistoryCard", "RedemptionHistorySection",
-                     "PendingApprovalBanner", "PendingRedemptionBanner", "CloudKitFallbackBanner"] {
+                     "PendingApprovalBanner", "PendingRedemptionBanner", "CloudKitFallbackBanner",
+                     // 雙向開啟 G1：「有裝置想同步修改」橫幅（也是獨立 struct）。
+                     "MemberJoinRequestBanner"] {
             XCTAssertTrue(parent.contains("\(name)("), "DashboardView 應該呼叫 \(name)")
             XCTAssertTrue(text.contains("private struct \(name): View"), "\(name) 應該是獨立的 struct")
         }

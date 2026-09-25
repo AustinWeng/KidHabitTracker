@@ -241,6 +241,13 @@ struct SettingsView: View {
         NavigationStack {
             listWithFilePorts
                 .onAppear(perform: handleOnAppear)
+                // 雙向開啟 G1：總覽的「有裝置想同步修改」橫幅 → 這一頁推「家庭成員」。設定頁可能在切過來之前就建好了
+                // （iOS 27 的 TabView），也可能切過來才建，所以 `initial: true`。開關關閉時橫幅不出現，旗標永遠是 false。
+                .onChange(of: appState.pendingFamilyMembersPush, initial: true) { _, pending in
+                    guard pending else { return }
+                    appState.pendingFamilyMembersPush = false
+                    showFamilyMembers = true
+                }
         }
     }
 

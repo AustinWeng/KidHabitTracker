@@ -386,6 +386,40 @@ struct AppConfigCache: Codable, Sendable, Equatable {
     }
 }
 
+// MARK: - 雙向開啟 G5：AppConfig 讀回來之後要不要補一輪同步
+
+/// 同步閘門判斷開關時用到的 AppConfig 快取內容（`effectiveOn`／`creatorStateDecision` 的快取那一半）。
+/// 閘門每一輪記下一份；App 冷啟動與回前景讀回 AppConfig 之後拿新的一份來比——不同就表示上一輪是用舊的值判斷的，
+/// 補一輪同步讓新值馬上生效（以前要等下一次回前景或下一個修改，開關剛打開時建立者要多開關幾次 App）。
+struct AppConfigGateInputs: Sendable, Equatable {
+    var verified: Bool
+    var fresh: Bool
+    var memberSyncEnabled: Bool?
+    var generation: Int64?
+    var minBuild: Int64?
+
+    init(cache: AppConfigCache?, now: Date = .now) {
+        let config = cache?.verifiedConfig
+        verified = config != nil
+        fresh = cache?.isFresh(now: now) ?? false
+        memberSyncEnabled = config?.memberSyncEnabled
+        generation = config?.generation
+        minBuild = config?.minBuild ?? cache?.lastKnownMinBuild
+    }
+
+    /// 讀回來的快取（`now`）和上一輪閘門用的（`usedByLastGate`）不同、而且可能改變這個家庭的開關判斷時才補一輪。
+    ///
+    /// **開關從沒開過的家庭**（上一輪讀到的記錄上沒有 ext 欄位）而 AppConfig 也不是開：閘門的判斷一定不變
+    /// （記錄上沒有 extSyncState 而 AppConfig 是關 → 什麼都不寫、`effectiveOn` 是假），**不多跑一輪**——
+    /// 逐行等於 1.16（1.16 根本不讀 AppConfig）。
+    static func needsFollowUpSync(usedByLastGate: AppConfigGateInputs?, now: AppConfigGateInputs,
+                                  familyEverOpened: Bool) -> Bool {
+        // 這次開 App 還沒跑過閘門：接下來那一輪自然用新的快取。
+        guard let usedByLastGate, usedByLastGate != now else { return false }
+        return familyEverOpened || now.memberSyncEnabled == true
+    }
+}
+
 // MARK: - 讀取（唯一碰 gateway 的地方）
 
 /// §7.3 的讀取時機：冷啟動；回前景時快取超過 1 小時。
