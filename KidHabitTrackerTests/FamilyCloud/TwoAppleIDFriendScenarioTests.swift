@@ -32,6 +32,8 @@ import XCTest
 /// | 負向：開關關閉＝1.16 單向；名單 pending 不合併；iPad 低於 minBuild 維持 1.16 | `…_switchOffKeepsItOneWay`、`…_pendingMemberIsNotMerged`、`…_belowMinBuildMemberStaysLegacy` |
 /// | 開關已開、媽媽手機還沒寫出開關：iPad 講「等建立家庭的那支手機」 | `testFriendScenario_memberSeesWaitingTextWhileCreatorHasNotTurnedOn` |
 /// | 已知限制：iPad 時鐘快超過 5 分鐘時退回會彈回（釘住現況） | `testFriendScenario_fastMemberClock_…` 兩支 |
+/// | G5：媽媽手機寫開、按允許的那一次同步就補跑一輪（不必再回前景一次） | `stageA`、`testFriendScenario_pendingMemberIsNotMerged` |
+/// | F30：iPad 兌換的扣星在媽媽手機上卡時媽媽手機的「拒絕」反灰；持久清單只在媽媽手機 | `testFriendScenario_redemptionDenyHoldStaysOnTheCreatorPhone` |
 @MainActor
 final class TwoAppleIDFriendScenarioTests: XCTestCase {
 
@@ -65,7 +67,9 @@ final class TwoAppleIDFriendScenarioTests: XCTestCase {
          MemberDiscoveryThrottle.key(code: code), MemberRecordLabel.key(for: code),
          LegacyOverwriteStore.key(code: code), SeenExtrasRebuilt.key(code: code),
          CreatorDeviceLabel.key(for: code), RemovedNoticeAcknowledged.key(code: code),
-         FamilyDeletedNotice.key]
+         FamilyDeletedNotice.key,
+         // F30：「拒絕」反灰的持久清單，只有建立者路線發布成功時寫（每台自己的）。
+         RedemptionDenyHold.key(code: code)]
     }
 
     private struct World {
@@ -648,7 +652,9 @@ final class TwoAppleIDFriendScenarioTests: XCTestCase {
     }
 
     /// 做完 §6 但媽媽還沒按允許（名單 pending）：內容不合併、事件不套用，名單只記 lastSeenAt；
-    /// 允許之後最晚下一輪就合併。
+    /// 允許之後同一次同步就合併（G5：允許寫進名單之後補跑一輪）。
+    ///
+    /// 負向對照：拿掉 G5「允許寫進名單之後補跑一輪」（`stateChangeFollowUp`）→ 9-5 那一次同步還看不到 iPad 的提交，這一支必紅。
     func testFriendScenario_pendingMemberIsNotMerged() async throws {
         let p = try await stageA()
         try await stageB(p)
@@ -675,13 +681,14 @@ final class TwoAppleIDFriendScenarioTests: XCTestCase {
 
         let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: p.creator.world.family))
         p.creator.service.enqueueRosterDecision(.allow, memberId: memberId, proof: proof)
-        _ = await sync(p.creator, "9-5 媽媽手機送出允許")
+        _ = await sync(p.creator, "9-5 媽媽手機送出允許（同一次同步補跑一輪）")
         let allowed = try await serverRoster()
         XCTAssertEqual(allowed.status(memberId: memberId), MemberRosterStatus.active)
-        // 允許的那一輪本身用的是這一輪開始時讀到的名單（pending）；允許之後補不補一輪同步不在這裡釘，
-        // 只要求最晚下一輪就合併。
-        _ = await sync(p.creator, "9-6 媽媽手機合併 active 成員")
-        XCTAssertEqual(p.creator.instance(s.instance1)?.status, .submitted, "active 之後才合併")
+        // 允許的那一輪本身用的是這一輪開始時讀到的名單（pending）；G5：允許寫進名單之後同一次同步補跑一輪，
+        // 那一輪就合併 iPad 的提交（以前要等下一次回前景或下一個修改）。
+        XCTAssertEqual(p.creator.instance(s.instance1)?.status, .submitted, "G5：允許的那一次同步就合併 iPad 的提交")
+        _ = await sync(p.creator, "9-6 媽媽手機再一輪")
+        XCTAssertEqual(p.creator.instance(s.instance1)?.status, .submitted, "之後照常是 submitted")
     }
 
     /// 只有 iPad 低於 minBuild（Austin 用 minBuild 擋掉有問題的 build）：iPad 維持 1.16（不寫成員記錄、
@@ -873,9 +880,54 @@ final class TwoAppleIDFriendScenarioTests: XCTestCase {
         XCTAssertEqual(finalKid.currentStars, base.currentStars, "星星不受影響")
     }
 
+    // MARK: - 10. F30：「拒絕」反灰的持久清單是每台自己的
+
+    /// iPad 上小孩兌換、媽媽手機還沒合併時 Austin 在 Console 加了 generation（開著換世代）：iPad 的扣星變成舊世代，
+    /// 在媽媽手機上卡（預設略過）。媽媽手機「拒絕」這筆兌換要反灰，持久清單（`RedemptionDenyHold`，F30）記在媽媽手機；
+    /// iPad 是成員裝置，沒有舊世代卡、從來不寫這份清單，iPad 的「拒絕」不受媽媽手機的清單影響。
+    ///
+    /// 負向對照：`perDeviceKeys` 拿掉 `RedemptionDenyHold.key` → 兩台共用同一份清單，iPad 讀到媽媽手機的扣星，這一支必紅。
+    func testFriendScenario_redemptionDenyHoldStaysOnTheCreatorPhone() async throws {
+        let p = try await bringUp()
+        let s = p.seed
+        let firstEpoch = try await serverEpoch()
+
+        let spend = try await redeem(s.rewardId, child: s.kidId, on: p.ipad)
+        let parts = spend.src.split(separator: ":")
+        let redemptionId = try XCTUnwrap(parts.count == 3 ? UUID(uuidString: String(parts[1])) : nil,
+                                         "前置：扣星的來源是 rdm:<兌換 id>:spend")
+        _ = await sync(p.ipad, "13-1 iPad 送出兌換")
+        let onRecord = await memberRecordEventIds()
+        XCTAssertTrue(onRecord.contains(spend.id), "前置：扣星在成員記錄上")
+
+        // 媽媽手機合併之前開著換世代：iPad 的扣星變成舊世代、上卡。
+        setConfig(on: true, generation: 2)
+        _ = await sync(p.creator, "13-2 媽媽手機換世代")
+        XCTAssertEqual(p.creator.service.twoWaySyncRoute, .creator)
+        let secondEpoch = try await serverEpoch()
+        XCTAssertNotEqual(secondEpoch, firstEpoch, "前置：換世代")
+        XCTAssertTrue(p.creator.service.creatorPendingConfirmations.contains { $0.id == spend.id },
+                      "前置：iPad 的舊世代扣星在媽媽手機上卡")
+        await switchTo(p.creator)
+        XCTAssertEqual(RedemptionDenyHold.load(code: code), [spend.id], "持久清單記在媽媽手機")
+        XCTAssertEqual(p.creator.service.redemptionDenyBlock(redemptionId: redemptionId), .onCard, "媽媽手機的拒絕反灰")
+
+        await switchTo(p.ipad)
+        XCTAssertTrue(RedemptionDenyHold.load(code: code).isEmpty, "iPad 沒有媽媽手機的清單")
+        XCTAssertNil(p.ipad.service.redemptionDenyBlock(redemptionId: redemptionId),
+                     "iPad 沒有舊世代卡，拒絕不受媽媽手機的清單影響")
+        _ = await sync(p.ipad, "13-3 iPad 看到新世代")
+        XCTAssertEqual(p.ipad.service.twoWaySyncRoute, .member)
+        XCTAssertTrue(RedemptionDenyHold.load(code: code).isEmpty, "成員路線從來不寫這份清單")
+
+        await switchTo(p.creator)
+        XCTAssertEqual(RedemptionDenyHold.load(code: code), [spend.id], "切回媽媽手機：清單還在")
+    }
+
     // MARK: - 兩台裝置的搭建（開關打開之後的一次性步驟）
 
-    /// 媽媽手機（1.16 建的家庭）讀到開關 → state-only 寫出開關＋epoch＋空名單 → 建立者路線；iPad 以代碼加入。
+    /// 媽媽手機（1.16 建的家庭）讀到開關 → state-only 寫出開關＋epoch＋空名單 → 同一次同步補跑一輪建立者路線（G5）；
+    /// iPad 以代碼加入。
     private func stageA() async throws -> Pair {
         setConfig(on: true, generation: 1)
         let creatorWorld = try makeWorld()
@@ -883,11 +935,14 @@ final class TwoAppleIDFriendScenarioTests: XCTestCase {
         let creator = try makeDevice("creator", me: creatorId, world: creatorWorld, role: .creator)
         try await seedLegacyFamilyRecord(from: creatorWorld)
 
-        let first = await sync(creator, "A1 媽媽手機 state-only（寫開關＋epoch）")
+        let first = await sync(creator, "A1 媽媽手機 state-only（寫開關＋epoch）＋補跑建立者路線")
         XCTAssertTrue(first)
         let state = try await serverSyncState()
         XCTAssertTrue(state.on, "前置：extSyncState.on")
-        let second = await sync(creator, "A2 媽媽手機建立者路線第一輪")
+        // G5：寫開的那一次同步就補跑一輪建立者路線，媽媽手機不必再回前景一次。
+        XCTAssertEqual(creator.service.twoWaySyncRoute, .creator, "G5：寫開的那一次同步就走到建立者路線")
+        XCTAssertTrue(StarEventRecorder.shared.isRecording, "G5：寫開的那一次同步就啟用建立者記錄器")
+        let second = await sync(creator, "A2 媽媽手機再一輪（一般的建立者路線）")
         XCTAssertTrue(second)
         XCTAssertEqual(creator.service.twoWaySyncRoute, .creator, "前置：建立者路線")
         XCTAssertTrue(StarEventRecorder.shared.isRecording, "前置：建立者記錄器啟用")

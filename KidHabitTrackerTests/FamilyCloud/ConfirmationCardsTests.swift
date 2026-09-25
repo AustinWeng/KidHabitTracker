@@ -279,7 +279,8 @@ final class ConfirmationCardsTests: XCTestCase {
                               encoding: .utf8)
         XCTAssertTrue(sync.contains("RedemptionDenyHold.replace(RedemptionDenyHold.held(pendingConfirmations: creatorPendingConfirmations,"),
                       "寫入點：建立者路線發布成功之後（noteCreatorRound）")
-        let clear = try XCTUnwrap(sync.range(of: "private func clearTwoWayRouteStatus() {"))
+        // 只比對到函式名＋左括號：成員等建立家庭的手機寫出開關時，這個函式多了一個參數（`keepingMemberWaitingForCreator`）。
+        let clear = try XCTUnwrap(sync.range(of: "private func clearTwoWayRouteStatus("))
         let clearBody = sync[clear.upperBound...].prefix(1_500)
         XCTAssertFalse(clearBody.contains("RedemptionDenyHold"), "回到 1.16 路線時不清持久清單")
         let keys = ["這筆兌換的扣星還在總覽的卡片上等你決定，決定之後才能拒絕。",
