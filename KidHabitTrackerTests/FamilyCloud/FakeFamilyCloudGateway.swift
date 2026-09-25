@@ -68,6 +68,11 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
     /// 批次讀時**這一筆**要回的錯誤（逐筆 partialFailure）。once 版丟完就清。
     private var memberFetchErrorOnce: [String: FamilyCloudError] = [:]
     private var memberFetchErrorAlways: [String: FamilyCloudError] = [:]
+    /// 模擬正式權限「FamilySync 只有記錄的建立者寫得動」（`_creator`＝Write，1.16 起）：打開之後，
+    /// 寫一筆已經存在、不是目前身分建的 family-<code>（含 tombstone）一律回 `permissionFailure`；
+    /// 記錄還不存在（新建）照樣放行。**預設關閉**——既有測試的 Fake 不擋權限；兩個 Apple ID 的端到端
+    /// 測試（`TwoAppleIDFriendScenarioTests`）打開它，成員照 1.16 寫回就會像正式環境一樣被拒。
+    private(set) var enforceCreatorWrite = false
 
     // MARK: 紀錄
 
@@ -122,6 +127,7 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
         memberRecords[dto.recordName] = stored
     }
     func setMe(_ name: String?) { me = name }
+    func setEnforceCreatorWrite(_ enabled: Bool) { enforceCreatorWrite = enabled }
     func setIdentityFailures(_ count: Int) { identityFailuresRemaining = count }
     func setDelay(_ duration: Duration) { delay = duration }
     func setErrorOnce(_ method: String, _ error: FamilyCloudError) { errorOnce[method] = error }
@@ -225,6 +231,7 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
         fields: [String: FamilyFieldValue]
     ) async throws -> FamilyRecordDTO {
         try await begin("saveFamilyRecord")
+        if let rejection = creatorWriteRejection(name) { throw rejection }
         savedFields.append(SavedWrite(name: name, fields: fields, overwrite: false))
         saveBaseTokens.append(base?.writeToken)
 
@@ -277,6 +284,7 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
 
     func saveOverwritingFamilyRecord(name: String, fields: [String: FamilyFieldValue]) async throws {
         try await begin("saveOverwritingFamilyRecord")
+        if let rejection = creatorWriteRejection(name) { throw rejection }
         savedFields.append(SavedWrite(name: name, fields: fields, overwrite: true))
         overwrittenNames.append(name)
         // 強制覆寫：不看 change tag，衝突也照寫（1.16 saveOverwriting 的語意）。
@@ -423,6 +431,16 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
         if delay > .zero { try? await Task.sleep(for: delay) }
         if let error = errorOnce.removeValue(forKey: method) { throw error }
         if let error = errorAlways[method] { throw error }
+    }
+
+    /// `enforceCreatorWrite` 打開時，寫這一筆要回的錯誤；nil＝放行。記錄的建立者是 `__defaultOwner__`
+    /// （`CKCurrentUserDefaultName`）＝目前身分自己建的。
+    private func creatorWriteRejection(_ name: String) -> FamilyCloudError? {
+        guard enforceCreatorWrite, let record = records[name] else { return nil }
+        let owner = record.creator == CKCurrentUserDefaultName ? me : record.creator
+        if let owner, owner == me { return nil }
+        return FamilyCloudError(code: .permissionFailure,
+                                message: "Fake: only the record creator may write \(name).")
     }
 
     private func dto(name: String, record: FakeRecord) -> FamilyRecordDTO {
