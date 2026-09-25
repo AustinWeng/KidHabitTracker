@@ -618,6 +618,10 @@ struct SimStats {
     var generationBumpsWhileOff = 0
     /// 成員在家庭記錄是「關」的時候強制開啟、照成員路線同步的輪數。
     var memberForcedOnRounds = 0
+    /// 規格 §13 第 6 項：上面那一種裡，家庭記錄關閉之後**還沒換過世代**（`offEpoch`＝目前 epoch）、Austin 也還沒把 generation
+    /// 加 1 的輪數——建立者裝置在同一個狀況會被重開防護擋下（`AppConfigSwitch.overrideReopenBlocked`），成員不擋。「只擋建立者」
+    /// 的條件拿掉的話，這一種輪數會變成 0；`memberForcedOnRounds` 只會變少（關閉之後換過世代的那幾輪本來就不擋），所以要另外計。
+    var memberForcedOnWhileClosedSameEpoch = 0
     /// 低於 minBuild 的建立者裝置照 1.16 上傳的輪數：整次結算（雜湊跟著更新）、交代不出來而留給 §4.7。
     var minBuildUploads = 0
     var minBuildSettledUploads = 0
@@ -692,6 +696,7 @@ struct SimStats {
         reopens += other.reopens
         generationBumpsWhileOff += other.generationBumpsWhileOff
         memberForcedOnRounds += other.memberForcedOnRounds
+        memberForcedOnWhileClosedSameEpoch += other.memberForcedOnWhileClosedSameEpoch
         minBuildUploads += other.minBuildUploads
         minBuildSettledUploads += other.minBuildSettledUploads
         minBuildLeftToLegacy += other.minBuildLeftToLegacy
@@ -2068,7 +2073,13 @@ final class StarSimulator {
             }
         case .member117:
             if gate.effectiveOn {
-                if !server.syncOn { stats.memberForcedOnRounds += 1 }
+                if !server.syncOn {
+                    stats.memberForcedOnRounds += 1
+                    // 規格 §13 第 6 項：關閉之後還沒換過世代、generation 也還沒加（模型自己看記錄與 Console，不問重開防護）。
+                    if server.offEpoch != nil, server.offEpoch == server.epochOrNil, appConfig.generation <= server.generation {
+                        stats.memberForcedOnWhileClosedSameEpoch += 1
+                    }
+                }
                 syncMember(device)
             } else {
                 syncMemberLegacy(device)

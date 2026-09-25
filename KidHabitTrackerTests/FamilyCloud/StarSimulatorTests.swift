@@ -199,7 +199,7 @@ final class StarSimulatorTests: XCTestCase {
           配對排程：兌換後立刻拒絕 \(total.scheduleRedeemDeny)、扣星延遲上傳 \(total.scheduleDelayedDebit)、約定補救與撤銷 \(total.schedulePenaltyPair)、家長交錯按 \(total.scheduleParentAlternate)、§6.5 換世代檢視 \(total.scheduleReview)
           開關關閉那一輪照 1.16 上傳：關開關 \(total.switchOffs) 次、寫「關」的那一輪 \(total.offRounds)（outbox 還有沒發布的事件 \(total.offRoundsWithPending)）、建立者 1.16 上傳 \(total.legacyUploads) 次
           結算記進 A \(total.settledEvents) 筆、改寫上傳 \(total.settlementRewrites) 個小孩；效果照 1.16 進了家庭資料、沒結算 \(total.absorbedUnsettled) 筆；結算的數字碰巧對上別的東西 \(total.settlementCoincidences) 次
-          重開防護擋下 \(total.reopenBlocked) 次、重開（換世代）\(total.reopens) 次、關閉中加 generation \(total.generationBumpsWhileOff) 次、成員強制開啟照成員路線同步 \(total.memberForcedOnRounds) 輪
+          重開防護擋下 \(total.reopenBlocked) 次、重開（換世代）\(total.reopens) 次、關閉中加 generation \(total.generationBumpsWhileOff) 次、成員強制開啟照成員路線同步 \(total.memberForcedOnRounds) 輪（其中記錄關閉之後還沒換過世代 \(total.memberForcedOnWhileClosedSameEpoch) 輪）
           低於 minBuild 的建立者 1.16 上傳 \(total.minBuildUploads) 次（整次結算 \(total.minBuildSettledUploads)、留給 §4.7 \(total.minBuildLeftToLegacy)）
           1.16 最後寫入者勝的落差：上傳值比出處多 \(total.lwwDriftMore)、少 \(total.lwwDriftLess) 個小孩（F27）
           F27（§9 已知限制）放行：同一組結局不同 淨少 \(total.f27Lose)／淨多 \(total.f27More)；沒結算的舊世代扣退跟著配對再套用一次 扣星（淨少）\(total.f27FollowLose)／退回（淨多）\(total.f27FollowMore)；記錄仍是開、結算碰巧對上而在同一個世代再套用 \(total.f27CoincidenceReapplies)
@@ -222,7 +222,13 @@ final class StarSimulatorTests: XCTestCase {
             XCTAssertGreaterThan(total.reopenBlocked, 0, "隨機序列沒有走到「沒加 generation 就重開、被擋下」")
             XCTAssertGreaterThan(total.reopens, 0, "隨機序列沒有走到「加了 generation 之後重開」")
             XCTAssertGreaterThan(total.memberForcedOnRounds, 0, "隨機序列沒有走到「成員在記錄是關的時候強制開啟」")
+            // 規格 §13 第 6 項：重開防護只擋建立者（`overrideReopenBlocked` 的 `isCreatorDevice`）。只看上一條不夠——拿掉「只擋
+            // 建立者」時它只會變少（關閉之後換過世代的那幾輪本來就不擋），這一條才會掉到 0。
+            XCTAssertGreaterThan(total.memberForcedOnWhileClosedSameEpoch, 0,
+                                 "隨機序列沒有走到「記錄是關、關閉之後還沒換過世代時，成員強制開啟照成員路線」（重開防護只擋建立者）")
             XCTAssertGreaterThan(total.minBuildSettledUploads, 0, "隨機序列沒有走到「低於 minBuild 的上傳完全交代得出來、結算」")
+            // 規格 §9 F27 (e)：同一批裡同一個還沒有結局的退回有成員的一份、也有建立者在最後一次關閉之前記的一份（那條規則的輸入）。
+            XCTAssertGreaterThan(total.f27eBatches, 0, "隨機序列沒有走到「建立者在關閉之前記的退回與成員的一份同一批」（F27 (e)）")
         }
     }
 
