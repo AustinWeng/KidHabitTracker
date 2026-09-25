@@ -59,7 +59,9 @@ final class ConfirmationCardsTests: XCTestCase {
          // PR7 驗收 UI 接線：成員狀態卡的兩個一次性提示（被略過、過期）。
          SkippedStarEventsNotice.key(code: code),
          SeenExpiredStarEvents.key(code: code),
-         SeenExtrasRebuilt.key(code: code)]
+         SeenExtrasRebuilt.key(code: code),
+         // F30：開關關閉期間擋住「拒絕」的持久清單（建立者路線每輪寫）。
+         RedemptionDenyHold.key(code: code)]
     }
 
     override func setUp() async throws {
@@ -172,29 +174,129 @@ final class ConfirmationCardsTests: XCTestCase {
                        "只看這筆兌換的扣星")
     }
 
-    /// 實測前必修 C：畫面真的接到 `RedemptionDenyGate`——按鈕反灰、說明文字三語齊全，
+    /// F30（規格 §9、§13 第 7 項）：開關關閉期間擋住「拒絕」的持久清單——卡片上的扣星（只收兌換的扣星）、
+    /// 被略過而兌換還在等處理的扣星；已套用（在 A）、家長按過［套用］、兌換已經處理掉的都不收。
+    ///
+    /// 負向對照：`held` 拿掉第二種（被略過的扣星）→ 這一支與 `CreatorRouteTests` 的
+    /// `testF30SkippedSpendOfAStillPendingRedemptionCannotBeDeniedWhileTheSwitchIsOff` 翻紅。
+    func testRedemptionDenyHoldKeepsCardSpendsAndSkippedSpendsOfPendingRedemptions() {
+        let child = UUID()
+        let onCard = UUID(), refundOnCard = UUID(), skipped = UUID(), skippedButApplied = UUID()
+        let skippedButHandled = UUID(), approvedOnCard = UUID(), neverAnEvent = UUID()
+        func spendId(_ redemption: UUID) -> UUID {
+            StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption))
+        }
+        let card = [
+            StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: onCard), child: child,
+                              dCur: -3, dTot: 0, ep: oldEpoch, by: member),
+            StarEvent.general(src: StarEventSource.rewardRefund(redemptionId: refundOnCard), child: child,
+                              dCur: 3, dTot: 0, ep: oldEpoch, by: member),
+            StarEvent.general(src: StarEventSource.penaltyApply(penaltyId: UUID()), child: child,
+                              dCur: -2, dTot: 0, ep: oldEpoch, by: member),
+            StarEvent.general(src: "adj:\(UUID().uuidString)", child: child, dCur: -1, dTot: 0,
+                              ep: oldEpoch, by: member)
+        ]
+        var applied = AppliedStarEventSet()
+        applied.insert(spendId(skippedButApplied), firstSeenDay: 1)
+        var decided = DecidedStarEventSet()
+        decided.record(spendId(skipped), .skipped, day: 1)
+        decided.record(spendId(skippedButApplied), .skipped, day: 1)
+        decided.record(spendId(skippedButHandled), .skipped, day: 1)
+        decided.record(spendId(approvedOnCard), .applied, day: 1)
+
+        let held = RedemptionDenyHold.held(
+            pendingConfirmations: card,
+            requestedRedemptionIds: [onCard, skipped, skippedButApplied, approvedOnCard, neverAnEvent],
+            applied: applied, decided: decided)
+
+        XCTAssertEqual(held, [spendId(onCard), spendId(skipped)],
+                       "卡片上的兌換扣星＋被略過、兌換還在等處理的扣星；其他都不收")
+        XCTAssertTrue(RedemptionDenyHold.held(pendingConfirmations: [], requestedRedemptionIds: [UUID()],
+                                              applied: AppliedStarEventSet(), decided: DecidedStarEventSet()).isEmpty,
+                      "開關關閉時代的兌換（沒有扣星事件）不擋")
+        XCTAssertTrue(RedemptionDenyHold.isRedemptionSpend(StarEventSource.rewardSpend(redemptionId: UUID())))
+        XCTAssertFalse(RedemptionDenyHold.isRedemptionSpend(StarEventSource.rewardRefund(redemptionId: UUID())))
+        XCTAssertFalse(RedemptionDenyHold.isRedemptionSpend("rdm:not-a-uuid:spend"))
+
+        // 持久層：值沒變不寫、空的就移除 key、只動這個代碼。
+        RedemptionDenyHold.replace(held, code: code)
+        XCTAssertEqual(RedemptionDenyHold.load(code: code), held)
+        XCTAssertTrue(RedemptionDenyHold.load(code: "OTHERCODE9").isEmpty)
+        RedemptionDenyHold.replace([], code: code)
+        XCTAssertNil(UserDefaults.standard.object(forKey: RedemptionDenyHold.key(code: code)))
+    }
+
+    /// F30 的閘門：在建立者路線上只看記憶體裡的卡片（實測前必修 C 的原樣）；不在建立者路線上（開關關閉、這次開 App
+    /// 還沒跑完一輪）再加看持久清單。說明文字：卡片那一種／暫停中那一種（家庭記錄上的開關是關時）。
+    ///
+    /// 負向對照：`block` 拿掉持久清單那一段 → 這一支與 `CreatorRouteTests.testF30…` 兩支翻紅。
+    func testDenyGateReadsTheHeldListOnlyOffTheCreatorRoute() {
+        let redemption = UUID()
+        let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption))
+        let spend = StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: redemption), child: UUID(),
+                                      dCur: -3, dTot: 0, ep: oldEpoch, by: member)
+        XCTAssertEqual(RedemptionDenyGate.block(redemptionId: redemption, pendingConfirmations: [spend],
+                                                heldSpendIds: [], onCreatorRoute: true, syncPaused: false),
+                       .onCard)
+        XCTAssertNil(RedemptionDenyGate.block(redemptionId: redemption, pendingConfirmations: [],
+                                              heldSpendIds: [spendId], onCreatorRoute: true, syncPaused: false),
+                     "建立者路線上：家長剛在卡上決定（記憶體已收掉）就能拒絕，退回記成事件、由帳本配對")
+        XCTAssertEqual(RedemptionDenyGate.block(redemptionId: redemption, pendingConfirmations: [],
+                                                heldSpendIds: [spendId], onCreatorRoute: false, syncPaused: true),
+                       .switchPaused, "開關關閉期間：看持久清單")
+        XCTAssertEqual(RedemptionDenyGate.block(redemptionId: redemption, pendingConfirmations: [],
+                                                heldSpendIds: [spendId], onCreatorRoute: false, syncPaused: false),
+                       .onCard, "這次開 App 還沒跑完一輪：照卡片那一種說明")
+        XCTAssertNil(RedemptionDenyGate.block(redemptionId: redemption, pendingConfirmations: [],
+                                              heldSpendIds: [UUID()], onCreatorRoute: false, syncPaused: true),
+                     "只看這筆兌換的扣星")
+        XCTAssertNil(RedemptionDenyGate.block(redemptionId: redemption, pendingConfirmations: [],
+                                              heldSpendIds: [], onCreatorRoute: false, syncPaused: false),
+                     "開關從沒開過的家庭：兩個來源都是空的")
+
+        // 服務層接線：開關從沒開過（沒有卡片、沒有清單、沒跑過雙向路線）→ 可以拒絕。
+        let service = CloudKitSyncService(gateway: FakeFamilyCloudGateway(), outbox: outbox, creatorStore: store)
+        XCTAssertNil(service.redemptionDenyBlock(redemptionId: redemption))
+        RedemptionDenyHold.replace([spendId], code: code)
+        XCTAssertEqual(service.redemptionDenyBlock(redemptionId: redemption), .onCard,
+                       "冷啟動還沒跑完一輪：照持久清單擋")
+    }
+
+    /// 實測前必修 C＋F30：畫面真的接到閘門——按鈕反灰、兩種說明文字三語齊全，
     /// `handleRedemption` 在按鈕之外再擋一次。
     func testRedemptionRowGreysOutDenyThroughTheGate() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let view = try String(contentsOf: root.appendingPathComponent("KidHabitTracker/Views/Parent/RewardManagementView.swift"),
                               encoding: .utf8)
-        XCTAssertTrue(view.contains("RedemptionDenyGate.isBlocked(redemptionId: redemption.id"))
-        XCTAssertTrue(view.contains("denyBlocked: denyBlocked(redemption)"))
-        XCTAssertTrue(view.contains(".disabled(denyBlocked)"))
-        XCTAssertTrue(view.contains("if !approved, denyBlocked(redemption) { return }"))
-        let key = "這筆兌換的扣星還在總覽的卡片上等你決定，決定之後才能拒絕。"
-        XCTAssertTrue(view.contains("Text(\"\(key)\")"))
+        XCTAssertTrue(view.contains("CloudKitSyncService.shared.redemptionDenyBlock(redemptionId: redemption.id)"))
+        XCTAssertFalse(view.contains("pendingConfirmations: CloudKitSyncService.shared.creatorPendingConfirmations"),
+                       "F30：不再只看記憶體裡的卡片")
+        XCTAssertTrue(view.contains("denyBlock: denyBlock(redemption)"))
+        XCTAssertTrue(view.contains(".disabled(denyBlock != nil)"))
+        XCTAssertTrue(view.contains("if !approved, denyBlock(redemption) != nil { return }"))
+        let sync = try String(contentsOf: root.appendingPathComponent("KidHabitTracker/Services/CloudKitSyncService.swift"),
+                              encoding: .utf8)
+        XCTAssertTrue(sync.contains("RedemptionDenyHold.replace(RedemptionDenyHold.held(pendingConfirmations: creatorPendingConfirmations,"),
+                      "寫入點：建立者路線發布成功之後（noteCreatorRound）")
+        let clear = try XCTUnwrap(sync.range(of: "private func clearTwoWayRouteStatus() {"))
+        let clearBody = sync[clear.upperBound...].prefix(1_500)
+        XCTAssertFalse(clearBody.contains("RedemptionDenyHold"), "回到 1.16 路線時不清持久清單")
+        let keys = ["這筆兌換的扣星還在總覽的卡片上等你決定，決定之後才能拒絕。",
+                    "雙向同步暫停中：這筆兌換的星星還沒從孩子的星星扣掉，現在拒絕會多還給孩子。等雙向同步恢復之後再拒絕。"]
         let catalog = try JSONSerialization.jsonObject(
             with: Data(contentsOf: root.appendingPathComponent("KidHabitTracker/Resources/Localizable.xcstrings")))
             as? [String: Any]
         let strings = catalog?["strings"] as? [String: Any]
-        let entry = strings?[key] as? [String: Any]
-        let localizations = entry?["localizations"] as? [String: Any]
-        for language in ["en", "ja", "zh-Hant"] {
-            let unit = (localizations?[language] as? [String: Any])?["stringUnit"] as? [String: Any]
-            XCTAssertEqual(unit?["state"] as? String, "translated", language)
-            XCTAssertFalse((unit?["value"] as? String ?? "").isEmpty, language)
+        for key in keys {
+            XCTAssertTrue(view.contains("String(localized: \"\(key)\")"), key)
+            let entry = strings?[key] as? [String: Any]
+            let localizations = entry?["localizations"] as? [String: Any]
+            for language in ["en", "ja", "zh-Hant"] {
+                let unit = (localizations?[language] as? [String: Any])?["stringUnit"] as? [String: Any]
+                XCTAssertEqual(unit?["state"] as? String, "translated", "\(language)：\(key)")
+                XCTAssertFalse((unit?["value"] as? String ?? "").isEmpty, language)
+            }
         }
     }
 

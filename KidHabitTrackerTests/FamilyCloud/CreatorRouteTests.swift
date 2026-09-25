@@ -61,7 +61,9 @@ final class CreatorRouteTests: XCTestCase {
          MemberDiscoveryThrottle.key(code: code),
          MemberRecordLabel.key(for: code),
          // 實測前必修 E：舊版覆寫的持久層（建立者路線偵測到才寫）。
-         LegacyOverwriteStore.key(code: code)]
+         LegacyOverwriteStore.key(code: code),
+         // F30：開關關閉期間擋住「拒絕」的持久清單（建立者路線每輪寫）。
+         RedemptionDenyHold.key(code: code)]
     }
 
     override func setUp() async throws {
@@ -2215,6 +2217,204 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertEqual(canonical.children.first?.currentStars, 3, "修正前：建立者路線把 outbox 那一筆再套一次 → 6")
         XCTAssertNil(service.creatorLegacyOverwrite)
         XCTAssertEqual(kid.currentStars, 3)
+    }
+
+    // MARK: - 16. F30：開關關閉期間，扣星還沒算進家庭星星的兌換不能拒絕（規格 §9、§13 第 7 項）
+
+    /// **F30**：扣星還在舊世代卡上時關掉開關，關閉期間家長想拒絕同一筆兌換，換世代重開後卡片照預設略過。
+    /// ```
+    ///  R1 開：合併成員的舊世代扣星 −3（上卡），拒絕反灰                                     canonical 12
+    ///  R2 kill switch：寫關、卡片清掉；拒絕仍反灰（暫停中）→ 家長按拒絕被擋，再一輪 1.16 上傳      12
+    ///  R3 generation 加 1、開：state-only 寫開並換世代，再一輪建立者路線：同一張卡又出現           12
+    ///  R4 卡片照預設略過並發布；再按拒絕（建立者路線，退回記成事件）→ 退回跟著扣星略過            12
+    /// ```
+    /// 修正前（規格 §9 F30 記的探針）：R2 的拒絕不反灰，記錄器停著、退回不是事件，照 1.16 上傳 12 → 15；
+    /// R3 同一張卡又出現，R4 照預設略過停在 15（正確是 12，多 3）。
+    ///
+    /// 負向對照：`RedemptionDenyGate.block` 不看持久清單（或 `noteCreatorRound` 不寫 `RedemptionDenyHold`）→
+    /// R2 的拒絕成功、canonical 停在 15，這一支必紅。
+    func testF30DenyOfASpendOnTheOldGenerationCardStaysBlockedWhileTheSwitchIsOff() async throws {
+        let f30 = try await f30World()
+        let (world, kid, redemption, spend, gateway, service) = (f30.world, f30.kid, f30.redemption, f30.spend,
+                                                                f30.gateway, f30.service)
+        // R1：卡片上有這筆兌換的扣星。
+        XCTAssertEqual(service.creatorPendingConfirmations.map(\.id), [spend.id])
+        XCTAssertEqual(service.redemptionDenyBlock(redemptionId: redemption.id), .onCard)
+        XCTAssertEqual(RedemptionDenyHold.load(code: code), [spend.id], "發布成功之後存下持久清單")
+        var canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 12)
+
+        // R2：kill switch。
+        saveTrustedConfig(on: false, generation: 1)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let closed = try await serverSyncState(gateway)
+        XCTAssertFalse(closed.on)
+        XCTAssertNil(service.twoWaySyncRoute)
+        XCTAssertTrue(service.creatorPendingConfirmations.isEmpty, "回到 1.16 路線：記憶體裡的卡片清掉")
+        XCTAssertFalse(StarEventRecorder.shared.isRecording, "記錄器停了：這時拒絕，退回不會是事件")
+        XCTAssertEqual(service.redemptionDenyBlock(redemptionId: redemption.id), .switchPaused,
+                       "修正前：卡片清掉之後就不反灰")
+        let deniedWhileOff = try parentDenies(redemption, kid: kid, service: service, in: world)
+        XCTAssertFalse(deniedWhileOff, "關閉期間拒絕照樣反灰")
+        XCTAssertEqual(redemption.status, .requested)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 12, "修正前：關閉期間的拒絕照 1.16 上傳 → 15")
+
+        // R3：generation 加 1、開關打開 → 換世代重開，同一張卡又出現。
+        try await reopenWithANewGeneration(f30)
+        XCTAssertEqual(service.creatorPendingConfirmations.map(\.id), [spend.id], "同一張卡又出現")
+        XCTAssertEqual(service.redemptionDenyBlock(redemptionId: redemption.id), .onCard)
+
+        // R4：卡片照預設略過；發布之後拒絕（建立者路線上，退回記成事件、跟著扣星略過）。
+        let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: world.family))
+        XCTAssertTrue(service.recordOldGenerationDecision(ids: [spend.id], decision: .skipped, proof: proof))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertNil(service.redemptionDenyBlock(redemptionId: redemption.id),
+                     "開著：退回會記成事件、由帳本跟著扣星略過，可以拒絕")
+        let denied = try parentDenies(redemption, kid: kid, service: service, in: world)
+        XCTAssertTrue(denied)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 12, "淨額 0（修正前停在 15）")
+        XCTAssertEqual(kid.currentStars, 12)
+        let refundId = StarEventLedger.eventId(src: StarEventSource.rewardRefund(redemptionId: redemption.id))
+        let fields = await gateway.fields(of: familyName)
+        XCTAssertEqual(DecidedStarEventSet.unpack(fields[FamilyRecordExtras.Key.decidedStarEvents]?.dataValue)
+            .decision(for: refundId), .skipped, "退回跟著扣星略過")
+        XCTAssertTrue(RedemptionDenyHold.load(code: code).isEmpty, "兌換處理掉之後清單也清掉")
+    }
+
+    /// F30 的同一類（這一輪找到的）：家長先在舊世代卡上按［略過］（扣星永遠不進家庭資料），兌換還在等處理時開關被關掉，
+    /// 關閉期間拒絕 → 退回照 1.16 進家庭資料，淨多 cost 顆（開著時拒絕沒事：退回跟著扣星略過）。
+    ///
+    /// 負向對照：`RedemptionDenyHold.held` 拿掉「被略過的扣星」→ 關閉期間拒絕成功、canonical 15，這一支必紅。
+    func testF30SkippedSpendOfAStillPendingRedemptionCannotBeDeniedWhileTheSwitchIsOff() async throws {
+        let f30 = try await f30World()
+        let (world, kid, redemption, spend, gateway, service) = (f30.world, f30.kid, f30.redemption, f30.spend,
+                                                                f30.gateway, f30.service)
+        let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: world.family))
+        XCTAssertTrue(service.recordOldGenerationDecision(ids: [spend.id], decision: .skipped, proof: proof))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(service.creatorPendingConfirmations.isEmpty)
+        XCTAssertNil(service.redemptionDenyBlock(redemptionId: redemption.id), "開著：可以拒絕（退回會跟著略過）")
+        XCTAssertEqual(RedemptionDenyHold.load(code: code), [spend.id], "被略過、兌換還在等處理：關閉期間要擋")
+
+        saveTrustedConfig(on: false, generation: 1)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(service.redemptionDenyBlock(redemptionId: redemption.id), .switchPaused)
+        let deniedWhileOff = try parentDenies(redemption, kid: kid, service: service, in: world)
+        XCTAssertFalse(deniedWhileOff)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        var canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 12, "修正前：關閉期間的拒絕照 1.16 上傳 → 15")
+
+        try await reopenWithANewGeneration(f30)
+        XCTAssertNil(service.redemptionDenyBlock(redemptionId: redemption.id), "重開之後可以拒絕")
+        XCTAssertTrue(try parentDenies(redemption, kid: kid, service: service, in: world))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 12)
+        XCTAssertEqual(kid.currentStars, 12)
+    }
+
+    /// 修正不過度擋：卡片上按［套用］、發布成功（扣星已進家庭資料，12 → 9）之後，關閉期間照 1.16 拒絕是對的（9 → 12），
+    /// 持久清單已經把它拿掉，拒絕不反灰。
+    ///
+    /// 負向對照：`RedemptionDenyHold.held` 不看 A（被套用的也留在清單）→ 關閉期間反灰，這一支必紅。
+    func testF30HoldIsReleasedOnceTheCardIsAppliedSoDenyingWhileOffStillWorks() async throws {
+        let f30 = try await f30World()
+        let (world, kid, redemption, spend, gateway, service) = (f30.world, f30.kid, f30.redemption, f30.spend,
+                                                                f30.gateway, f30.service)
+        let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: world.family))
+        XCTAssertTrue(service.recordOldGenerationDecision(ids: [spend.id], decision: .applied, proof: proof))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        var canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 9, "套用：扣星進家庭資料")
+        XCTAssertTrue(RedemptionDenyHold.load(code: code).isEmpty, "扣星在 A：不再擋")
+
+        saveTrustedConfig(on: false, generation: 1)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertNil(service.redemptionDenyBlock(redemptionId: redemption.id))
+        XCTAssertTrue(try parentDenies(redemption, kid: kid, service: service, in: world), "關閉期間照 1.16 拒絕")
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 12, "扣過的星星退回來：淨額 0")
+    }
+
+    // MARK: F30 的測試輔助
+
+    private struct F30World {
+        let world: World
+        let kid: UserProfile
+        let redemption: RewardRedemption
+        let spend: StarEvent
+        let gateway: FakeFamilyCloudGateway
+        let service: CloudKitSyncService
+    }
+
+    /// 家庭 12 顆；成員 B 在舊世代（ep-0）兌換 3 顆，兌換本身已經合併進這台（`requested`），扣星事件在 B 的成員記錄上。
+    /// 開關開、generation 1、epoch ep-1；跑完 R1（建立者路線，扣星上舊世代卡）才回傳。
+    private func f30World() async throws -> F30World {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        try setStars(kid, 12, in: world)
+        let reward = Reward(family: world.family, title: "測試獎勵", iconName: "gift", cost: 3, tier: .small)
+        world.context.insert(reward)
+        let redemption = RewardRedemption(reward: reward, redeemedBy: kid)
+        world.context.insert(redemption)
+        try world.context.save()
+        let spend = StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: redemption.id), child: kid.id,
+                                      dCur: -3, dTot: 0, ep: "ep-0", by: member)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)])
+        await gateway.setMemberRecord(memberRecord(events: [spend]))
+        saveTrustedConfig(on: true, generation: 1)
+        let service = makeService(gateway)
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(uploaded, "前置：R1 發布成功")
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        return F30World(world: world, kid: kid, redemption: redemption, spend: spend, gateway: gateway, service: service)
+    }
+
+    /// generation 加 1、開關打開（Console 的重開順序），同步到建立者路線跑過一輪。
+    private func reopenWithANewGeneration(_ f30: F30World) async throws {
+        saveTrustedConfig(on: true, generation: 2)
+        for _ in 0..<2 where f30.service.twoWaySyncRoute != .creator {
+            _ = await f30.service.syncAndWait(family: f30.world.family, profiles: f30.world.profiles,
+                                              context: f30.world.context)
+        }
+        let reopened = try await serverSyncState(f30.gateway)
+        XCTAssertTrue(reopened.on)
+        XCTAssertEqual(reopened.generation, 2)
+        XCTAssertEqual(f30.service.twoWaySyncRoute, .creator)
+        let reopenedEpoch = await f30.gateway.fields(of: familyName)[FamilyRecordExtras.Key.epoch]?.stringValue
+        XCTAssertNotEqual(reopenedEpoch, epoch, "重開換了世代")
+    }
+
+    /// 家長在獎勵管理按「拒絕」，照 `RewardManagementView.handleRedemption` 的順序：閘門反灰就什麼都不做（回 false）；
+    /// 否則記錄器開著就記退回事件，本機加回星星、存檔、commit。
+    private func parentDenies(_ redemption: RewardRedemption, kid: UserProfile, service: CloudKitSyncService,
+                              in world: World) throws -> Bool {
+        guard redemption.status == .requested else { return false }
+        if service.redemptionDenyBlock(redemptionId: redemption.id) != nil { return false }
+        redemption.status = .denied
+        let outcome = StarEventRecorder.shared.record(writing: kid) { session in
+            StarEvent.general(src: StarEventSource.rewardRefund(redemptionId: redemption.id), child: kid.id,
+                              dCur: redemption.pointsSpent, dTot: 0, ep: session.epoch, by: session.by)
+        }
+        XCTAssertNotEqual(outcome, .failed)
+        kid.currentStars += redemption.pointsSpent
+        kid.updatedAt = Date()
+        kid.starsUpdatedAt = Date()
+        redemption.resolvedAt = Date()
+        redemption.updatedAt = Date()
+        try world.context.save()
+        StarEventRecorder.shared.commit()
+        return true
     }
 
     // MARK: 必修二的測試輔助

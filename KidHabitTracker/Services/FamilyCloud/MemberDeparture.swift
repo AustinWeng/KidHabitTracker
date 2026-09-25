@@ -147,6 +147,8 @@ struct MemberDeparture {
         // PR7 驗收必修 6：成員狀態卡的兩個一次性提示（被略過、過期）也是這個代碼的本機狀態。
         SkippedStarEventsNotice.clear(code: code, in: defaults)
         SeenExpiredStarEvents.clear(code: code, in: defaults)
+        // F30：開關關閉期間擋住「拒絕」的持久清單（建立者路線寫的）。
+        RedemptionDenyHold.clear(code: code, in: defaults)
     }
 }
 

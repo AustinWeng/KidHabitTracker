@@ -79,12 +79,103 @@ struct OldGenerationGroup: Identifiable, Sendable, Equatable {
 /// 帳本那一側已經保證不會多退（`StarEventLedger.apply` 讓退回等扣星的結局：扣星略過 → 退回也略過），
 /// 這一道是讓家長看得懂：先在卡片上決定這筆扣星（套用或略過），再回來拒絕。
 /// 只看得到建立者裝置上的卡片（成員裝置沒有舊世代卡，靠帳本那一側）。
-/// 開關關閉時卡片來源永遠是空的，恆為 false。
+///
+/// **開關關閉期間（F30，規格 §9、§13 第 7 項）**：回到 1.16 路線那一輪記憶體裡的卡片被清掉
+/// （`clearTwoWayRouteStatus`），記錄器也停了——這時拒絕，退回不會變成事件，本機加回的星星照 1.16 上傳進
+/// 家庭資料；扣星卻從來沒有進過家庭資料（還在卡上、或被家長略過），重開之後照預設略過就淨多 cost 顆。
+/// 所以不在建立者路線上時，改看建立者路線最後一次發布成功時留下的持久清單（`RedemptionDenyHold`）。
+/// 在建立者路線上只看記憶體裡的卡片（和之前完全一樣）：那時拒絕會記成退回事件，由帳本的配對規則處理。
+/// 開關從沒開過的家庭：卡片與持久清單都是空的，恆為 nil（畫面與行為逐行等於 1.16）。
 enum RedemptionDenyGate {
+
+    /// 「拒絕」為什麼反灰（決定說明文字）。
+    enum Block: Sendable, Equatable {
+        /// 扣星還在總覽的舊世代卡上等家長決定。
+        case onCard
+        /// 雙向同步暫停中（這次開 App 跑過的上一輪走 1.16 路線），扣星還沒算進家庭的星星：等恢復之後再拒絕。
+        case switchPaused
+    }
+
     static func isBlocked(redemptionId: UUID, pendingConfirmations: [StarEvent]) -> Bool {
         guard !pendingConfirmations.isEmpty else { return false }
         let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemptionId))
         return pendingConfirmations.contains { $0.id == spendId }
+    }
+
+    /// - Parameters:
+    ///   - pendingConfirmations: 記憶體裡的舊世代卡（`creatorPendingConfirmations`）。
+    ///   - heldSpendIds: `RedemptionDenyHold` 的持久清單（扣星事件 id）。
+    ///   - onCreatorRoute: 這台上一輪走的是建立者路線（`twoWaySyncRoute == .creator`）：只看記憶體。
+    ///   - syncPaused: 這次開 App 已經跑過一輪、而且不在雙向路線上（決定說明文字；還沒跑完一輪就照卡片那一種）。
+    static func block(redemptionId: UUID, pendingConfirmations: [StarEvent], heldSpendIds: Set<UUID>,
+                      onCreatorRoute: Bool, syncPaused: Bool) -> Block? {
+        if isBlocked(redemptionId: redemptionId, pendingConfirmations: pendingConfirmations) { return .onCard }
+        guard !onCreatorRoute, !heldSpendIds.isEmpty else { return nil }
+        let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemptionId))
+        guard heldSpendIds.contains(spendId) else { return nil }
+        return syncPaused ? .switchPaused : .onCard
+    }
+}
+
+// MARK: - F30：開關關閉期間也擋住「拒絕」的持久清單
+
+/// `RedemptionDenyHold.<code>`（UserDefaults，扣星事件 id 的字串陣列）：建立者路線**最後一次發布成功**時，
+/// 哪些兌換的扣星還沒算進家庭的星星——開關關閉期間拒絕它們，退回會照 1.16 直接加進家庭資料，淨多 cost 顆。
+///
+/// 兩種（`held`）：
+///   1. 還在舊世代卡上等家長決定的扣星（這一輪的 `needsConfirmation`，F30 本身）；
+///   2. 家長已經在卡上略過、兌換卻還在等處理（本機是 `requested`）的扣星：扣星永遠不會進家庭資料，
+///      開關開著時拒絕，退回跟著扣星略過（淨額 0）；關閉期間拒絕就是淨多。
+///
+/// 只有 `noteCreatorRound`（發布成功之後）整份取代；家長在卡上按了決定，要等下一次發布成功才從清單拿掉——
+/// 決定綁 epoch，還沒發布就關掉開關、換世代重開，同一張卡會再出現，這段期間照樣要擋。
+/// 開關關閉期間不會改它（建立者路線不跑），重開後第一次發布成功就換成新的一份。
+/// 離開、只清除這台、刪除整個家庭時跟著清（`MemberDeparture.clearLocalSyncState`）。
+/// 開關從沒開過的家庭這個 key 從來沒被寫過。
+enum RedemptionDenyHold {
+
+    static func key(code: String) -> String { "RedemptionDenyHold.\(code)" }
+
+    static func load(code: String, in defaults: UserDefaults = .standard) -> Set<UUID> {
+        guard !code.isEmpty, let raw = defaults.stringArray(forKey: key(code: code)) else { return [] }
+        return Set(raw.compactMap { UUID(uuidString: $0) })
+    }
+
+    /// 值真的改變才寫；空的就移除 key。
+    static func replace(_ ids: Set<UUID>, code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        guard ids != load(code: code, in: defaults) else { return }
+        if ids.isEmpty {
+            defaults.removeObject(forKey: key(code: code))
+        } else {
+            defaults.set(ids.sorted(by: ExtBinary.less).map(\.uuidString), forKey: key(code: code))
+        }
+    }
+
+    static func clear(code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        defaults.removeObject(forKey: key(code: code))
+    }
+
+    /// 建立者路線發布成功之後的清單（純函式）。
+    /// - Parameters:
+    ///   - pendingConfirmations: 這一輪的舊世代卡（已扣掉這一次寫入已決定的）。
+    ///   - requestedRedemptionIds: 本機還在等處理（`requested`）的兌換。
+    ///   - applied／decided: 這一次寫出去的 A 與已決定清單。
+    static func held(pendingConfirmations: [StarEvent], requestedRedemptionIds: [UUID],
+                     applied: AppliedStarEventSet, decided: DecidedStarEventSet) -> Set<UUID> {
+        var ids = Set(pendingConfirmations.filter { isRedemptionSpend($0.src) }.map(\.id))
+        for redemption in requestedRedemptionIds {
+            let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption))
+            if decided.decision(for: spendId) == .skipped, !applied.contains(spendId) { ids.insert(spendId) }
+        }
+        return ids
+    }
+
+    /// `rdm:<UUID>:spend`（`StarEventSource.rewardSpend`）。約定的扣星不在這裡：它的退回（撤銷／補救）沒有反灰的按鈕。
+    static func isRedemptionSpend(_ src: String) -> Bool {
+        let parts = src.split(separator: ":", omittingEmptySubsequences: false)
+        return parts.count == 3 && parts[0] == "rdm" && parts[2] == "spend" && UUID(uuidString: String(parts[1])) != nil
     }
 }
 

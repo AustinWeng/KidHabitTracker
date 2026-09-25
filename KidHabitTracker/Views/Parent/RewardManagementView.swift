@@ -40,7 +40,7 @@ struct RewardManagementView: View {
             RewardManagementList(
                 pendingRedemptions: pendingRedemptions,
                 activeRewards: activeRewards,
-                denyBlocked: { denyBlocked($0) },
+                denyBlock: { denyBlock($0) },
                 onDecision: { redemption, approved in
                     handleRedemption(redemption, approved: approved)
                 },
@@ -106,10 +106,10 @@ struct RewardManagementView: View {
     }
 
     /// 實測前必修 C：這筆兌換的扣星還在總覽的舊世代卡上等家長決定——「拒絕」先反灰。
-    /// 開關關閉時卡片來源永遠是空的，這裡恆為 false（畫面與行為逐行等於 1.16）。
-    private func denyBlocked(_ redemption: RewardRedemption) -> Bool {
-        RedemptionDenyGate.isBlocked(redemptionId: redemption.id,
-                                     pendingConfirmations: CloudKitSyncService.shared.creatorPendingConfirmations)
+    /// F30：開關關閉期間，扣星還沒算進家庭星星的兌換（卡上的、被略過的）也反灰（`RedemptionDenyHold`）。
+    /// 開關從沒開過的家庭兩個來源都是空的，這裡恆為 nil（畫面與行為逐行等於 1.16）。
+    private func denyBlock(_ redemption: RewardRedemption) -> RedemptionDenyGate.Block? {
+        CloudKitSyncService.shared.redemptionDenyBlock(redemptionId: redemption.id)
     }
 
     private func handleRedemption(_ redemption: RewardRedemption, approved: Bool) {
@@ -118,7 +118,7 @@ struct RewardManagementView: View {
         // which would refund the stars twice on deny.
         guard redemption.status == .requested else { return }
         // 實測前必修 C：按鈕反灰之外再擋一次（卡片可能在畫面還沒重畫前出現）。
-        if !approved, denyBlocked(redemption) { return }
+        if !approved, denyBlock(redemption) != nil { return }
         if approved {
             redemption.status = .approved
             // 1.12.2：「第一次兌換」等徽章需要在這裡判定。
@@ -236,7 +236,7 @@ struct RewardManagementView: View {
 private struct RewardManagementList: View {
     let pendingRedemptions: [RewardRedemption]
     let activeRewards: [Reward]
-    let denyBlocked: (RewardRedemption) -> Bool
+    let denyBlock: (RewardRedemption) -> RedemptionDenyGate.Block?
     let onDecision: (RewardRedemption, Bool) -> Void
     let onEdit: (Reward) -> Void
     let onDelete: (IndexSet) -> Void
@@ -248,7 +248,7 @@ private struct RewardManagementList: View {
             if !pendingRedemptions.isEmpty {
                 PendingRedemptionsSection(
                     pendingRedemptions: pendingRedemptions,
-                    denyBlocked: denyBlocked,
+                    denyBlock: denyBlock,
                     onDecision: onDecision
                 )
             }
@@ -270,7 +270,7 @@ private struct RewardManagementList: View {
 /// 待處理兌換請求區塊。
 private struct PendingRedemptionsSection: View {
     let pendingRedemptions: [RewardRedemption]
-    let denyBlocked: (RewardRedemption) -> Bool
+    let denyBlock: (RewardRedemption) -> RedemptionDenyGate.Block?
     let onDecision: (RewardRedemption, Bool) -> Void
 
     /// Subscribes this section to palette switches (card fills below).
@@ -280,7 +280,7 @@ private struct PendingRedemptionsSection: View {
         Section {
             ForEach(pendingRedemptions, id: \.id) { redemption in
                 RedemptionRequestRow(redemption: redemption,
-                                     denyBlocked: denyBlocked(redemption)) { approved in
+                                     denyBlock: denyBlock(redemption)) { approved in
                     onDecision(redemption, approved)
                 }
                 .padding(14)
@@ -358,8 +358,9 @@ private struct RewardManagementToolbar: ToolbarContent {
 struct RedemptionRequestRow: View {
     let redemption: RewardRedemption
     /// 實測前必修 C：扣星還在總覽的舊世代卡上等決定時，「拒絕」反灰並說明原因
-    /// （`RedemptionDenyGate`）。預設 false：版面和 1.16 完全相同。
-    var denyBlocked = false
+    /// （`RedemptionDenyGate`）；F30：雙向同步暫停中、扣星還沒算進家庭星星時也反灰，說明換一句。
+    /// 預設 nil：版面和 1.16 完全相同。
+    var denyBlock: RedemptionDenyGate.Block?
     let onDecision: (Bool) -> Void
     /// Subscribes this row to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
@@ -395,9 +396,9 @@ struct RedemptionRequestRow: View {
                     DoodleActionLabel(text: String(localized: "拒絕"), fill: theme.red)
                 }
                 .buttonStyle(.borderless)
-                .disabled(denyBlocked)
+                .disabled(denyBlock != nil)
                 // 1.17：40% 半透明只留給經典簡約；B／C 由 DoodleActionLabel 自己畫實色停用樣式（§5.2）。
-                .classicDisabledOpacity(denyBlocked, 0.4)
+                .classicDisabledOpacity(denyBlock != nil, 0.4)
 
                 Button {
                     onDecision(true)
@@ -407,13 +408,23 @@ struct RedemptionRequestRow: View {
                 .buttonStyle(.borderless)
             }
 
-            if denyBlocked {
-                Text("這筆兌換的扣星還在總覽的卡片上等你決定，決定之後才能拒絕。")
+            if let denyBlock {
+                Text(Self.denyBlockText(denyBlock))
                     .parentFont(.doodleBody(12))
                     .parentInkSoft()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    /// 反灰的說明：卡片上等決定（實測前必修 C）／雙向同步暫停中（F30）。
+    static func denyBlockText(_ block: RedemptionDenyGate.Block) -> String {
+        switch block {
+        case .onCard:
+            return String(localized: "這筆兌換的扣星還在總覽的卡片上等你決定，決定之後才能拒絕。")
+        case .switchPaused:
+            return String(localized: "雙向同步暫停中：這筆兌換的星星還沒從孩子的星星扣掉，現在拒絕會多還給孩子。等雙向同步恢復之後再拒絕。")
         }
     }
 }

@@ -137,6 +137,8 @@ final class CloudKitSyncService {
     /// 1.17 PR7（§4.6 第 2 條）：這一輪 `ep ≠ extEpoch`、等家長確認的事件（預設［略過］）。
     /// 跨輪穩定：事件本體留在成員記錄／outbox（I5），每輪重算都會再出現，所以不持久化。
     /// 開關關閉時 `noteCreatorRound` 沒有呼叫點，永遠是空陣列（舊世代事件卡的唯一守門）。
+    /// 兌換「拒絕」的反灰另外有一份持久清單（`RedemptionDenyHold`，F30）：回到 1.16 路線時這裡被清掉，
+    /// 關閉期間要靠那一份。
     var creatorPendingConfirmations: [StarEvent] = []
     /// 1.17 PR7（§4.3／§2.4）：還沒看過的「星星夾到 0」紀錄（來自 `creatorDeletionLog`，
     /// kind＝starsClamped）。看過寫進 `seenBanners`（`dismissClampAlert`）。
@@ -1164,6 +1166,21 @@ final class CloudKitSyncService {
         return true
     }
 
+    /// 實測前必修 C＋F30：獎勵管理「待處理兌換請求」那一列的「拒絕」要不要反灰（nil＝可以拒絕）。
+    /// 在建立者路線上只看記憶體裡的舊世代卡（和之前相同）；其他時候（開關關閉、釘選不符、這次開 App 還沒跑完
+    /// 一輪）加看持久清單 `RedemptionDenyHold`——關閉期間記錄器停著，拒絕的退回不會變成事件（規格 §9 F30）。
+    /// 開關從沒開過的家庭兩個來源都是空的，恆為 nil。
+    func redemptionDenyBlock(redemptionId: UUID) -> RedemptionDenyGate.Block? {
+        let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
+        // 「暫停中」的說明：這次開 App 已經讀過家庭記錄（跑過一輪），而且上一輪不在雙向路線上
+        // （開關關閉那一輪、關閉期間、釘選不符）。還沒跑完一輪（冷啟動）就照卡片那一種說明。
+        return RedemptionDenyGate.block(redemptionId: redemptionId,
+                                        pendingConfirmations: creatorPendingConfirmations,
+                                        heldSpendIds: RedemptionDenyHold.load(code: code),
+                                        onCreatorRoute: twoWaySyncRoute == .creator,
+                                        syncPaused: lastFamilySwitchReading != nil && twoWaySyncRoute == nil)
+    }
+
     /// §4.6 第 1 條資訊卡［知道了］（純告知，不改資料，所以不需要 PIN）。
     func acknowledgeExtrasRebuilt(code: String) {
         SeenExtrasRebuilt.acknowledge(code: code)
@@ -1672,7 +1689,8 @@ final class CloudKitSyncService {
         memberUploadNotAllowed = false
         deletionStats.detected = lastDetected.count
         noteCreatorRound(state: lastState, plan: lastPlan, fetch: fetched, outcome: outcome, report: report,
-                         hadMirror: publishContext.mirror != nil, deletions: deletionStats)
+                         hadMirror: publishContext.mirror != nil, deletions: deletionStats,
+                         requestedRedemptionIds: Self.requestedRedemptionIds(of: family.profiles ?? profiles))
 
         // ⑧ 只有 family-<code> 的條件寫入成功才回 true（`syncAndWait` 的語意不變；旅行共享的
         //    owner 選舉靠它）。
@@ -1691,11 +1709,19 @@ final class CloudKitSyncService {
         var vaulted = 0
     }
 
+    /// F30（`RedemptionDenyHold`）：本機還在等家長處理的兌換（`requested`）。
+    private static func requestedRedemptionIds(of profiles: [UserProfile]) -> [UUID] {
+        profiles.filter { $0.role == .child && !$0.isDeleted }
+            .flatMap { $0.redemptions ?? [] }
+            .filter { !$0.isDeleted && $0.status == .requested }
+            .map(\.id)
+    }
+
     /// 建立者這一輪的診斷欄位（設定頁與 PR7 的卡片用）。**不含家庭代碼、不含 Apple ID**。
     private func noteCreatorRound(state: CreatorServerState?, plan: MemberMergeGate.MergePlan?,
                                   fetch: MemberRecordStore.BatchFetch?, outcome: CreatorPublishOutcome,
                                   report: CreatorPublishCommit.Report, hadMirror: Bool,
-                                  deletions: CreatorDeletionRoundStats) {
+                                  deletions: CreatorDeletionRoundStats, requestedRedemptionIds: [UUID]) {
         // §4.6 第 1 條的兩種情況只有鏡像分得出來：這台從沒寫過 ext（沒有鏡像）就是第一次啟用，
         // 不是「被舊版重建」——第一次開啟不該跳「成員需要重新允許」的卡片。
         creatorExtrasRebuilt = (state?.extrasRebuilt ?? false) && hadMirror
@@ -1718,6 +1744,13 @@ final class CloudKitSyncService {
         creatorEpoch = outcome.epoch
         creatorPendingConfirmations = outcome.plan.result.needsConfirmation
             .filter { outcome.extras.decided.decision(for: $0.id) == nil }
+        // F30（規格 §9、§13 第 7 項）：開關關閉期間也要擋住「拒絕」的兌換，整份換成這一次寫出去之後的狀態
+        // （卡片上的扣星、被略過而兌換還在等處理的扣星）。`clearTwoWayRouteStatus` 不清它。
+        RedemptionDenyHold.replace(RedemptionDenyHold.held(pendingConfirmations: creatorPendingConfirmations,
+                                                           requestedRedemptionIds: requestedRedemptionIds,
+                                                           applied: outcome.extras.applied,
+                                                           decided: outcome.extras.decided),
+                                   code: outcome.code)
         // PR7 §3.4：設定頁「家庭成員」讀的名單＝這一輪成功寫出去的 extRosterJSON。
         creatorRoster = outcome.extras.roster
         creatorMembersNeedingUpgrade = plan?.skipNotes(.needsUpgrade).count ?? 0

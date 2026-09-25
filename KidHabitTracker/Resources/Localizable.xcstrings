@@ -33043,6 +33043,30 @@
         }
       }
     },
+    "雙向同步暫停中：這筆兌換的星星還沒從孩子的星星扣掉，現在拒絕會多還給孩子。等雙向同步恢復之後再拒絕。": {
+      "comment": "1.17 F30：開關關閉期間兌換「拒絕」反灰時的說明（扣星還沒算進家庭的星星：還在舊世代卡上、或已被略過）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two-way sync is paused. The stars for this redemption haven’t been taken off your child’s stars yet, so declining now would give back stars that were never taken. Decline it after two-way sync resumes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期は一時停止中です。この交換のほしはまだお子さまのほしから差し引かれていないため、いま却下すると差し引いていないほしまで戻ってしまいます。双方向同期が再開してから却下してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雙向同步暫停中：這筆兌換的星星還沒從孩子的星星扣掉，現在拒絕會多還給孩子。等雙向同步恢復之後再拒絕。"
+          }
+        }
+      }
+    },
     "這台裝置的名稱": {
       "comment": "1.17 實測前必修 B：建立者替這台取名（設定頁列標題、輸入框標題；也出現在「最近刪除」頁尾與隱私頁的路徑）",
       "extractionState": "manual",
