@@ -1218,3 +1218,27 @@ extension MemberRecordStore {
         }
     }
 }
+
+// MARK: - 1.17.0 WP-G：成員裝置時鐘偏快提示（規格 §9 F31）
+
+/// 成員裝置的時鐘比伺服器快多少（只做提示，**不改任何合併規則**；正式修法排 1.17.1）。
+///
+/// 建立者把成員快照的時間戳夾到 `modificationDate＋300`（`MemberMergeGate.clockSkewAllowance`，含
+/// `submittedAt`），成員本機留著沒夾的 `submittedAt`；快超過這個門檻時，`SnapshotMergeService` 會把家長的
+/// 「退回」判成「退回後重新提交」，退回的任務跑回待審核。這裡只量「本機開始寫成員記錄的時間」和
+/// 「伺服器記下的 `modificationDate`」差多少：資料來源是既有同步流程拿得到的伺服器時間，不另外打網路。
+/// 開始寫入的時間一定早於伺服器收到的時間，所以網路延遲只會讓估計**偏小**（寧可漏報、不誤報）。
+enum MemberClockSkew {
+    /// 門檻＝建立者的夾限（快到這個程度以上，退回才可能彈回）。
+    static var threshold: TimeInterval { MemberMergeGate.clockSkewAllowance }
+
+    /// 快超過門檻時回快了幾秒；沒超過、或伺服器沒給時間時回 nil。
+    static func aheadBy(localWriteStartedAt: Date, serverModifiedAt: Date?) -> TimeInterval? {
+        guard let serverModifiedAt else { return nil }
+        let ahead = localWriteStartedAt.timeIntervalSince(serverModifiedAt)
+        return ahead > threshold ? ahead : nil
+    }
+
+    /// 提示裡的「約 N 分鐘」（四捨五入，至少 1）。
+    static func minutes(_ ahead: TimeInterval) -> Int { max(1, Int((ahead / 60).rounded())) }
+}

@@ -175,6 +175,7 @@ struct TwoWaySyncNoticesView: View {
     @MainActor
     static func hasAny(_ service: CloudKitSyncService) -> Bool {
         MemberRecordProblem.message(for: service.memberRecordDiagnostic) != nil
+            || clockAheadMinutes(service) != nil
             || service.memberExpiredStarEvents > 0
             || service.memberSkippedStarEvents > 0
             || service.creatorMembersNeedingUpgrade > 0
@@ -182,10 +183,21 @@ struct TwoWaySyncNoticesView: View {
             || service.creatorRefusedAtCapacity > 0
     }
 
+    /// 1.17.0 WP-G（規格 §9 F31）：成員路線量到這台時鐘快超過 5 分鐘時的「約 N 分鐘」。
+    /// **只在這一輪真的走成員路線時**才有值：開關關閉、1.16 路線、建立者路線、時鐘正常一律 nil。
+    @MainActor
+    static func clockAheadMinutes(_ service: CloudKitSyncService) -> Int? {
+        guard service.twoWaySyncRoute == .member, let ahead = service.memberClockAheadBy else { return nil }
+        return MemberClockSkew.minutes(ahead)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let problem = MemberRecordProblem.message(for: syncService.memberRecordDiagnostic) {
                 notice(problem, icon: "exclamationmark.icloud.fill")
+            }
+            if let minutes = Self.clockAheadMinutes(syncService) {
+                notice(TwoWaySyncNoticeText.clockAhead(minutes), icon: "clock.arrow.circlepath")
             }
             if syncService.memberExpiredStarEvents > 0 {
                 dismissableNotice(TwoWaySyncNoticeText.expired(syncService.memberExpiredStarEvents),
@@ -243,6 +255,11 @@ struct TwoWaySyncNoticesView: View {
 
 /// 提示文案（純函式，測試直接比對）。
 enum TwoWaySyncNoticeText {
+    /// WP-G（F31）：成員裝置時鐘偏快。1.17.0 只提示，正式修法排 1.17.1。
+    static func clockAhead(_ minutes: Int) -> String {
+        String(localized: "這台的時間比實際快約 \(minutes) 分鐘，家長退回的任務可能會跑回待審核。請到「設定 → 一般 → 日期與時間」打開「自動設定」。")
+    }
+
     static func expired(_ count: Int) -> String {
         String(localized: "有 \(count) 筆星星變動超過 90 天沒能傳回，已不再嘗試。")
     }

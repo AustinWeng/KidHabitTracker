@@ -89,6 +89,13 @@ final class CloudKitSyncService {
     /// 1.17：成員記錄這一輪的診斷代號。**不含家庭代碼、不含 Apple ID**（PR3 的 log 規則）。
     /// 設定頁把 too-large／quota 兩種翻成家長看得懂的一句（`MemberRecordProblem`，§3.1）。
     var memberRecordDiagnostic: String?
+    /// 1.17.0 WP-G（規格 §9 F31）：成員路線量到這台時鐘比伺服器快超過 5 分鐘時，快了幾秒（`MemberClockSkew`）。
+    /// 設定頁同步卡據此提示「到日期與時間打開自動設定」。只有成員路線會設、回到 1.16 路線時收掉
+    /// （`clearTwoWayRouteStatus`）；開關從沒開過的家庭永遠是 nil。
+    var memberClockAheadBy: TimeInterval?
+    /// WP-G：這台上一次成功寫入成員記錄的 recordChangeTag 與本機開始寫入的時間。下一輪讀回同一版記錄時
+    /// 再用伺服器的 modificationDate 量一次（寫入當下拿到的值之後才被伺服器改寫的情況也量得到）。
+    @ObservationIgnored private var memberLastWrite: (tag: String, startedAt: Date)?
     /// 1.17 PR7 驗收（必修 5／6）：上一輪真的走到的雙向路線（`.member`／`.creator`）。
     /// 回到 1.16 路線（`.legacy`／`.haltedPinMismatch`）時是 nil，拿不到身分之類的暫時狀態不動。
     /// **開關從沒開過的家庭永遠是 nil**（`FamilySyncRoute.decide` 第一行 `guard effectiveOn`）——
@@ -1012,6 +1019,8 @@ final class CloudKitSyncService {
         if memberUploadState != .idle { memberUploadState = .idle }
         if memberRosterStatus != nil { memberRosterStatus = nil }
         if memberRecordDiagnostic != nil { memberRecordDiagnostic = nil }
+        if memberClockAheadBy != nil { memberClockAheadBy = nil }
+        memberLastWrite = nil
         if memberExpiredStarEvents != 0 { memberExpiredStarEvents = 0 }
         if memberSkippedStarEvents != 0 { memberSkippedStarEvents = 0 }
         if creatorRoster != nil { creatorRoster = nil }
@@ -1338,6 +1347,11 @@ final class CloudKitSyncService {
             return false
         }
         memberRecordDiagnostic = nil
+        // WP-G（F31）：讀回的是這台上一次寫的那一版 → 用伺服器記下的時間再量一次時鐘偏差。
+        if let last = memberLastWrite, let existing, existing.recordChangeTag == last.tag {
+            memberClockAheadBy = MemberClockSkew.aheadBy(localWriteStartedAt: last.startedAt,
+                                                         serverModifiedAt: existing.modificationDate)
+        }
 
         // §6：這個 Apple ID 在目前世代還沒有 activation，或這台還沒完成檢視。
         // 檢視畫面（`MemberActivationView`：ParentTabView 自動跳出的全螢幕、設定頁可重新進入）
@@ -1416,6 +1430,7 @@ final class CloudKitSyncService {
         let applied = gate.extras.applied
         let decided = gate.extras.decided
         let saved: MemberRecordDTO?
+        let writeStartedAt = Date()
         do {
             saved = try await store.save(plan: plan, code: code, me: me,
                                          maxRetries: Self.maxConflictRetries) { fresher in
@@ -1443,6 +1458,12 @@ final class CloudKitSyncService {
         guard UserDefaults.standard.string(forKey: "familyCode") == code else { return false }
         memberUploadNotAllowed = false
         memberUploadState = saved == nil ? .upToDate(at: now) : .submittedWaitingForMerge(at: now)
+        // WP-G（F31）：寫入成功就拿伺服器回來的 modificationDate 對本機開始寫入的時間（只提示，不改合併）。
+        if let saved, let tag = saved.recordChangeTag {
+            memberLastWrite = (tag, writeStartedAt)
+            memberClockAheadBy = MemberClockSkew.aheadBy(localWriteStartedAt: writeStartedAt,
+                                                         serverModifiedAt: saved.modificationDate)
+        }
         // ⑧ F12：成員路線的每一條出口都是 false。
         return false
     }
@@ -2697,6 +2718,8 @@ final class CloudKitSyncService {
         memberUploadState = .idle
         memberPausedStarEvents = nil
         memberRecordDiagnostic = nil
+        memberClockAheadBy = nil
+        memberLastWrite = nil
         twoWaySyncRoute = nil
         memberExpiredStarEvents = 0
         memberSkippedStarEvents = 0

@@ -33510,6 +33510,42 @@
           }
         }
       }
+    },
+    "這台的時間比實際快約 %lld 分鐘，家長退回的任務可能會跑回待審核。請到「設定 → 一般 → 日期與時間」打開「自動設定」。": {
+      "comment": "設定頁同步卡：成員裝置時鐘比伺服器快超過 5 分鐘（1.17.0 WP-G／F31）；n=分鐘",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This device's clock is about %lld minute fast, so tasks a parent sent back may go back to Pending Review. Go to Settings → General → Date & Time and turn on Set Automatically."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "This device's clock is about %lld minutes fast, so tasks a parent sent back may go back to Pending Review. Go to Settings → General → Date & Time and turn on Set Automatically."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末の時刻が実際より約 %lld 分進んでいるため、保護者が差し戻したタスクが「承認待ち」に戻ることがあります。「設定 → 一般 → 日付と時刻」で「自動設定」をオンにしてください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台的時間比實際快約 %lld 分鐘，家長退回的任務可能會跑回待審核。請到「設定 → 一般 → 日期與時間」打開「自動設定」。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

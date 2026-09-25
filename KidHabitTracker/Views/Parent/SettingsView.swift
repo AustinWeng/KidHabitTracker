@@ -750,6 +750,7 @@ struct SettingsView: View {
                 syncService.memberRecordDiagnostic = MemberRecordProblem.tooLargeCode
                 syncService.memberExpiredStarEvents = 2
                 syncService.memberSkippedStarEvents = 3
+                syncService.memberClockAheadBy = 600   // WP-G：時鐘偏快提示（512 KB 堆疊閘門一起走）
                 MemberRecordLabel.set(String(localized: "媽媽的 iPhone"), code: familyCode)
             }
             // 1.17 PR7 驗收必修 6：建立者端——成員版本比這台新、容量診斷（取景 -screenshotScroll=familyCode）

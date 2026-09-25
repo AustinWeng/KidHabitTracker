@@ -32,6 +32,7 @@ import XCTest
 /// | 負向：開關關閉＝1.16 單向；名單 pending 不合併；iPad 低於 minBuild 維持 1.16 | `…_switchOffKeepsItOneWay`、`…_pendingMemberIsNotMerged`、`…_belowMinBuildMemberStaysLegacy` |
 /// | 開關已開、媽媽手機還沒寫出開關：iPad 講「等建立家庭的那支手機」 | `testFriendScenario_memberSeesWaitingTextWhileCreatorHasNotTurnedOn` |
 /// | 已知限制：iPad 時鐘快超過 5 分鐘時退回會彈回（釘住現況） | `testFriendScenario_fastMemberClock_…` 兩支 |
+/// | WP-G（F31）：快錶時 iPad 設定頁出現時鐘偏快提示；時鐘正常、開關關閉、建立者都不出現 | `…_fastMemberClock_rejectionBouncesBackEndToEnd`、`…_rejectOnCreatorShowsRejectedOnMember`、`…_switchOffKeepsItOneWay`、`testClockAheadNotice_thresholdAndRouteGate` |
 /// | G5：媽媽手機寫開、按允許的那一次同步就補跑一輪（不必再回前景一次） | `stageA`、`testFriendScenario_pendingMemberIsNotMerged` |
 /// | F30：iPad 兌換的扣星在媽媽手機上卡時媽媽手機的「拒絕」反灰；持久清單只在媽媽手機 | `testFriendScenario_redemptionDenyHoldStaysOnTheCreatorPhone` |
 @MainActor
@@ -247,6 +248,10 @@ final class TwoAppleIDFriendScenarioTests: XCTestCase {
         // iPad 下一輪：本機是 rejected、原因跟著過來（不被自己的 submitted 蓋回）。
         _ = await sync(p.ipad, "2-4 iPad 拿到退回")
         XCTAssertEqual(p.ipad.instance(s.instance1)?.status, .rejected, "iPad 要顯示退回")
+        // WP-G 負向：時鐘正常（伺服器時間＝本機時間）時，成員路線上也不出現時鐘偏快提示。
+        XCTAssertEqual(p.ipad.service.twoWaySyncRoute, .member, "前置：iPad 走成員路線")
+        XCTAssertNil(p.ipad.service.memberClockAheadBy, "WP-G：時鐘正常不提示")
+        XCTAssertNil(TwoWaySyncNoticesView.clockAheadMinutes(p.ipad.service))
         XCTAssertEqual(p.ipad.instance(s.instance1)?.rejectionReason, "再試一次")
 
         // 逼成員記錄重寫一次（小孩交另一個任務）：媽媽手機再合併也不會把退回翻回 submitted。
@@ -629,7 +634,11 @@ final class TwoAppleIDFriendScenarioTests: XCTestCase {
         let ipad = try await joinIPad(seed: seed)
         try await submit(XCTUnwrap(ipad.instance(seed.instance1)), on: ipad)
         callsBefore = await gateway.calls.count
+        // WP-G 負向：開關關閉時即使留著量到的偏快值，也不提示（1.16 路線一律收掉）。
+        ipad.service.memberClockAheadBy = 600
         let ipadUploaded = await sync(ipad, "8-2 iPad 提交（1.16 路線）")
+        XCTAssertNil(ipad.service.memberClockAheadBy, "WP-G：1.16 路線收掉時鐘偏快值")
+        XCTAssertNil(TwoWaySyncNoticesView.clockAheadMinutes(ipad.service), "WP-G：開關關閉不提示")
         calls = Array(await gateway.calls.dropFirst(callsBefore))
         XCTAssertFalse(ipadUploaded)
         XCTAssertEqual(calls, ["fetchFamilyRecord", "fetchFamilyRecord", "saveFamilyRecord", "currentUserRecordName"],
@@ -868,6 +877,13 @@ final class TwoAppleIDFriendScenarioTests: XCTestCase {
         _ = await sync(p.ipad, "12-4 iPad 合併退回")
         XCTAssertEqual(p.ipad.instance(s.instance1)?.status, .submitted,
                        "已知限制：退回在 iPad 被判成重新提交，小孩仍看到等待審核")
+        // WP-G（F31）：iPad 讀回自己那一版成員記錄，用伺服器的 modificationDate 量出快了約一小時 → 設定頁提示。
+        // 負向對照：`MemberClockSkew.aheadBy` 一律回 nil（拿掉偵測）→ 這三行必紅。
+        let ahead = try XCTUnwrap(p.ipad.service.memberClockAheadBy, "WP-G：iPad 量到時鐘偏快")
+        XCTAssertEqual(ahead, 3600, accuracy: 120)
+        XCTAssertEqual(TwoWaySyncNoticesView.clockAheadMinutes(p.ipad.service), 60)
+        XCTAssertTrue(TwoWaySyncNoticesView.hasAny(p.ipad.service), "設定頁同步卡要放提示這一塊")
+        XCTAssertNil(TwoWaySyncNoticesView.clockAheadMinutes(p.creator.service), "建立者不提示")
 
         try await submit(XCTUnwrap(p.ipad.instance(s.instance2)), on: p.ipad, clock: fastClock.addingTimeInterval(30))
         _ = await sync(p.ipad, "12-5 iPad 交第二個任務（成員記錄重寫）")
@@ -878,6 +894,30 @@ final class TwoAppleIDFriendScenarioTests: XCTestCase {
         XCTAssertTrue(queue.contains { $0.id == s.instance1 }, "已知限制：退回過的任務重新出現在待審核")
         let finalKid = try await serverKid(s.kidId)
         XCTAssertEqual(finalKid.currentStars, base.currentStars, "星星不受影響")
+    }
+
+    /// WP-G（F31）：門檻＝建立者夾限 300 秒（剛好 300 不提示、301 提示）；伺服器沒給時間不提示；
+    /// 只有這一輪走成員路線才顯示（建立者路線、1.16 路線即使有值也不顯示）。
+    func testClockAheadNotice_thresholdAndRouteGate() {
+        let server = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        XCTAssertNil(MemberClockSkew.aheadBy(localWriteStartedAt: server.addingTimeInterval(300), serverModifiedAt: server))
+        XCTAssertNil(MemberClockSkew.aheadBy(localWriteStartedAt: server.addingTimeInterval(-900), serverModifiedAt: server),
+                     "本機比伺服器慢：不是這個缺口")
+        XCTAssertNil(MemberClockSkew.aheadBy(localWriteStartedAt: server.addingTimeInterval(3600), serverModifiedAt: nil))
+        XCTAssertEqual(MemberClockSkew.aheadBy(localWriteStartedAt: server.addingTimeInterval(301), serverModifiedAt: server), 301)
+        XCTAssertEqual(MemberClockSkew.minutes(301), 5)
+        XCTAssertEqual(MemberClockSkew.minutes(10), 1, "至少 1 分鐘")
+
+        let service = CloudKitSyncService(gateway: gateway)   // 不同步，只看設定頁的守門
+        service.memberClockAheadBy = 600
+        service.twoWaySyncRoute = nil
+        XCTAssertNil(TwoWaySyncNoticesView.clockAheadMinutes(service), "1.16 路線不顯示")
+        service.twoWaySyncRoute = .creator
+        XCTAssertNil(TwoWaySyncNoticesView.clockAheadMinutes(service), "建立者路線不顯示")
+        service.twoWaySyncRoute = .member
+        XCTAssertEqual(TwoWaySyncNoticesView.clockAheadMinutes(service), 10)
+        service.memberClockAheadBy = nil
+        XCTAssertNil(TwoWaySyncNoticesView.clockAheadMinutes(service), "時鐘正常不顯示")
     }
 
     // MARK: - 10. F30：「拒絕」反灰的持久清單是每台自己的
