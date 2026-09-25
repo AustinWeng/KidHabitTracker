@@ -359,7 +359,7 @@ Big touch targets let kids as young as 4 check off tasks on their own. For iPhon
 
 ### 5.1 App 隱私標籤：加 Identifiers → User ID（點擊步驟給 Austin）
 
-**為什麼要加**：開關打開之後，家庭記錄（`_world` 可讀）的成員名單 `extRosterJSON` 會寫出每一位加入者的 CloudKit userRecordName（帳號層級的 ID），成員記錄的名字 `family-<代碼>-m-<userRecordName>` 也含它。上一版文件把它算進 Device ID、結論是不用改；Austin 2026-09-25 照計畫 D12 改成照實加 User ID。其他五種（Device ID、Photos or Videos、Health、Name、Other User Content）維持 1.16 的答案。
+**為什麼要加**：開關打開之後，家庭記錄（`_world` 可讀）的成員名單 `extRosterJSON` 會寫出每一位加入者的 CloudKit userRecordName（帳號層級的 ID），成員記錄的名字 `family-<代碼>-m-<userRecordName>` 也含它；1.16 起快照的 `travelOwnerRecordName`（開始共享旅行那位家長）也是同一種 ID，這次一併涵蓋。上一版文件把它算進 Device ID、結論是不用改；Austin 2026-09-25 照計畫 D12 改成照實加 User ID。其他五種（Device ID、Photos or Videos、Health、Name、Other User Content）維持 1.16 的答案。
 
 **什麼時候做**：送審當天、按「提交審核」之前。App 隱私的變更不跟版本走、發佈後立即生效（1.16 的經驗），提早發佈會讓上架中的 1.16 也顯示 User ID（多報、不違規）。
 
@@ -383,21 +383,21 @@ PrivacyInfo.xcprivacy 目前列 4 種（Name、Other User Content、Photos or Vi
 **建議放的位置**：“Collecting and Using Your Personal Data” 底下新增一個小標 **Family Sync (iCloud)**，下面四段**一起補**（現行政策連家庭快照都沒寫，只補成員名單那一句會沒有前提；2026-09-25 兩輪獨立驗收的必修）。第三段的第一句就是 Austin 定案要補的「成員名單」那一句。
 
 ```
-Family sync (iCloud). DotDot Tasks has no server of its own: your family's data stays on your devices and syncs through Apple iCloud. If you are signed in to iCloud and iCloud sync is on (the default), a copy of your family's data is kept in the app's iCloud public database under your family code so that other parents can join. It includes the family's name, children's names, birthdays and growth records (height and weight), tasks, stars and rewards, and a device identifier used for syncing, but not the parent PIN, photos or diaries. Anyone who knows your family code can read this copy, whether or not they are signed in to iCloud, so share the code only with family.
+Family sync (iCloud). DotDot Tasks has no server of its own: your family's data stays on your devices and syncs through Apple iCloud. If you are signed in to iCloud and iCloud sync is on (the default), a copy of your family's data is kept in the app's iCloud public database under your family code so that other parents can join. It includes the family's name, children's names, genders, birthdays and growth records (height and weight), tasks, stars and rewards, and a device identifier used for syncing, but not the parent PIN, photos or diaries. Anyone who knows your family code can read this copy, whether or not they are signed in to iCloud, so share the code only with family.
 
-If a parent has started Travel Memories sharing, this copy also contains a link to the shared trips. The trips and their photos are stored in the iCloud account of the parent who started sharing, and anyone signed in to iCloud who knows your family code can view and edit them.
+If a parent has started Travel Memories sharing, this copy also contains a link to the shared trips and the app-specific iCloud user ID of the parent who started sharing. The trips and their photos are stored in that parent's iCloud account, and anyone signed in to iCloud who knows your family code can view and edit them.
 
 If other parents or devices join with the family code (two-way sync, version 1.17 and later), the family record also keeps a list of the joined devices, identified by an app-specific iCloud user ID assigned by Apple and the nickname a parent gives each device, together with a summary of items they deleted in the last 30 days (type, title, time and who deleted it). Anyone who knows your family code can read this list. Changes made on a joined device are kept in the same public database until the device that created the family merges them; anyone signed in to iCloud who knows the family code can read them.
 
 We do not access this data or use it for anything other than syncing your family.
 ```
 
-中文（給 Austin 核對）：**家庭同步（iCloud）。** 點點任務沒有自己的伺服器：你們家的資料存在你們的裝置上，透過 Apple iCloud 同步。有登入 iCloud 而且「iCloud 同步」開著（預設是開的）時，家庭資料的一份副本會以家庭代碼存在 App 的 iCloud 公開資料庫，讓其他家長能加入；內容包括家庭名稱、孩子的名字、生日與成長紀錄（身高體重）、任務、星星與獎勵，以及同步用的裝置識別碼，不含家長 PIN、照片與日記。知道家庭代碼的人，不論有沒有登入 iCloud，都讀得到這份副本，所以代碼請只給家人。
-有家長開始共享「旅行回憶」時，這份副本也會帶著共享旅行的連結。旅行與照片存在開始共享那位家長的 iCloud，登入 iCloud 又知道家庭代碼的人都能看、也能修改。
+中文（給 Austin 核對）：**家庭同步（iCloud）。** 點點任務沒有自己的伺服器：你們家的資料存在你們的裝置上，透過 Apple iCloud 同步。有登入 iCloud 而且「iCloud 同步」開著（預設是開的）時，家庭資料的一份副本會以家庭代碼存在 App 的 iCloud 公開資料庫，讓其他家長能加入；內容包括家庭名稱、孩子的名字、性別、生日與成長紀錄（身高體重）、任務、星星與獎勵，以及同步用的裝置識別碼，不含家長 PIN、照片與日記。知道家庭代碼的人，不論有沒有登入 iCloud，都讀得到這份副本，所以代碼請只給家人。
+有家長開始共享「旅行回憶」時，這份副本也會帶著共享旅行的連結，以及開始共享那位家長的 iCloud 使用者 ID（只在這個 App 使用）。旅行與照片存在那位家長的 iCloud，登入 iCloud 又知道家庭代碼的人都能看、也能修改。
 **其他家長或裝置用家庭代碼加入時（雙向同步，1.17 起），家庭記錄也會保存一份加入裝置的清單，以 Apple 指派、只在這個 App 使用的 iCloud 使用者 ID 與家長替每台裝置取的暱稱表示，**並附上它們最近 30 天刪除項目的摘要（種類、標題、時間與刪除者）；知道家庭代碼的人都讀得到這份清單。加入的裝置做的修改，在建立家庭的那台合併之前也存在同一個公開資料庫，登入 iCloud 又知道家庭代碼的人讀得到。
 我們不會存取這些資料，也不會拿來做同步家庭以外的任何用途。
 
-**依據**：家庭代碼在建立家庭時就產生（`ProfilePickerView.swift:813`）；「iCloud 同步」預設開（`FamilyMembership.swift:937-941`）；家庭記錄 `_world` Read、成員記錄 `_icloud` Read（規格 §2.3、§2.4）；快照有家庭名稱與小孩（`SnapshotSchema.swift` 的 `familyName`、`ChildSnap`，沒有家長的名字），不含 PIN（同檔的 PRIVACY 註解）；同步用的裝置識別碼寫在家庭記錄的 `deviceName` 欄位（`CloudKitSyncService.swift:774`、`:2854`，App 隱私標籤的 Device ID）；旅行共享連結在快照裡（`SnapshotSchema.swift:75`），共享區域拿到連結就能讀寫（`TravelShareGateway.swift:289`），1.16 規格明訂要照實寫（`TRAVEL_SHARE_1.16_SPEC.md:95`）；名單是 `extRosterJSON`（memberId＝userRecordName、暱稱、狀態），刪除摘要是 `extDeletionLogJSON`（最近 30 天由成員發起的刪除：種類、標題、時間、`byMemberId`、`byLabel`，規格 §2.3 第 237 行；`FamilyRecordExtras.swift:735-747`）。
+**依據**：家庭代碼在建立家庭時就產生（`ProfilePickerView.swift:813`）；「iCloud 同步」預設開（`FamilyMembership.swift:937-941`）；家庭記錄 `_world` Read、成員記錄 `_icloud` Read（規格 §2.4 第 272 行、附錄 B）；快照有家庭名稱與小孩（`SnapshotSchema.swift` 的 `familyName`、`ChildSnap`：名字、性別、生日、成長紀錄，沒有家長的名字），不含 PIN（同檔的 PRIVACY 註解）；同步用的裝置識別碼寫在家庭記錄的 `deviceName` 欄位（`CloudKitSyncService.swift:774`、`:2854`，App 隱私標籤的 Device ID）；旅行共享連結與開始共享那位家長的 iCloud 使用者 ID 在快照裡（`SnapshotSchema.swift:75`、`:78` 的 `travelOwnerRecordName`，1.16 起就有），共享區域拿到連結就能讀寫（`TravelShareGateway.swift:289`），1.16 規格明訂要照實寫（`TRAVEL_SHARE_1.16_SPEC.md:95`）；名單是 `extRosterJSON`（memberId＝userRecordName、暱稱、狀態），刪除摘要是 `extDeletionLogJSON`（最近 30 天由成員發起的刪除：種類、標題、時間、`byMemberId`、`byLabel`，規格 §2.3 第 237 行；`FamilyRecordExtras.swift:735-747`）。
 
 **發布方式（Austin 自己做）**：登入 privacypolicies.com → 找到 KidHabitTracker 這份政策 → 編輯，在上述位置加一個小標與四段 → 儲存並更新線上版（網址不變，ASC 與 App 內的連結都不用改）→ 打開上面的網址確認新段落與「最後更新」日期。
 
