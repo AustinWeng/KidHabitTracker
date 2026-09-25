@@ -744,10 +744,10 @@ final class AppConfigSwitchTests: XCTestCase {
         // 衝突重試：較新的記錄已經被另一台關掉（offEpoch＝E0）→ 以那一筆為準。
         let resolved = ExtSyncState(on: false, generation: 1, decidedAt: .now)
             .resolvingOffEpoch(against: ExtSyncState(on: false, generation: 1, decidedAt: .now, offEpoch: "E0"),
-                               recordEpoch: "E9")
+                               recordEpoch: "E9", writtenEpoch: "E9")
         XCTAssertEqual(resolved.offEpoch, "E0")
         XCTAssertNil(ExtSyncState(on: true, generation: 1, decidedAt: .now)
-            .resolvingOffEpoch(against: closedAtE1, recordEpoch: "E1").offEpoch)
+            .resolvingOffEpoch(against: closedAtE1, recordEpoch: "E1", writtenEpoch: "E1").offEpoch)
 
         // 線上格式：沒有 offEpoch 就不寫這個 key（舊版 1.17 解碼一樣過）。
         let data = try? JSONEncoder.snapshotEncoder.encode(open)
@@ -757,6 +757,96 @@ final class AppConfigSwitchTests: XCTestCase {
             try? JSONDecoder.snapshotDecoder.decode(ExtSyncState.self, from: $0)
         }
         XCTAssertEqual(withOff, closedAtE1, "一來一回不掉")
+    }
+
+    /// 規格 §9 F27 (e)：開關的關閉紀錄（`closedEpochs`／`epochsSinceClose`）在每一次寫開關時以這一筆記錄為準續帶。
+    /// ```
+    ///  開著換世代 E1→E2（沒關過）      → 兩個欄位都沒有（線上格式不多 key）
+    ///  由開轉關（E2）                 → closed [E2]、since []
+    ///  關閉期間加 generation（E2→E3）   → closed [E2]、since [E3]
+    ///  重開、不換世代（10-5 之後的 10-6） → 照樣留著
+    ///  開著加 generation（E3→E4）       → since [E3, E4]
+    ///  再關一次（E4）、重開換世代（E5）  → closed [E2, E4]、since [E5]
+    /// ```
+    /// `closeHistory.isBeforeLastClose`：關閉之後才出現的 epoch 是 false，其餘（含更舊、掉出清單的）是 true；沒關過一律 false。
+    ///
+    /// 負向對照：由開轉關時不記（`closed.append` 拿掉）→ 這一支必紅，帳本那一條規則永遠不會作用。
+    func testCloseHistoryIsRecordedAtEveryCloseAndCarriedAcrossReopens() throws {
+        let t = Date(timeIntervalSince1970: 1_790_000_000)
+        func write(_ on: Bool, _ generation: Int64, over recorded: ExtSyncState?, recordEpoch: String?,
+                   writtenEpoch: String?) -> ExtSyncState {
+            ExtSyncState(on: on, generation: generation, decidedAt: t)
+                .resolvingOffEpoch(against: recorded, recordEpoch: recordEpoch, writtenEpoch: writtenEpoch)
+        }
+        let opened = ExtSyncState(on: true, generation: 1, decidedAt: t)
+        let rotatedOpen = write(true, 2, over: opened, recordEpoch: "E1", writtenEpoch: "E2")
+        XCTAssertNil(rotatedOpen.closedEpochs, "沒關過：不記")
+        XCTAssertNil(rotatedOpen.epochsSinceClose)
+        let neverClosedText = String(data: try JSONEncoder.snapshotEncoder.encode(rotatedOpen), encoding: .utf8) ?? ""
+        XCTAssertFalse(neverClosedText.contains("closedEpochs"), "從沒關過的家庭線上格式不多任何 key")
+        XCTAssertFalse(neverClosedText.contains("epochsSinceClose"))
+        XCTAssertFalse(rotatedOpen.closeHistory.isBeforeLastClose("E1"), "沒關過：沒有任何 epoch 算關閉之前")
+
+        let closed = write(false, 2, over: rotatedOpen, recordEpoch: "E2", writtenEpoch: "E2")
+        XCTAssertEqual(closed.closedEpochs, ["E2"])
+        XCTAssertEqual(closed.epochsSinceClose, [])
+        XCTAssertEqual(closed.offEpoch, "E2")
+        let bumpedWhileOff = write(false, 3, over: closed, recordEpoch: "E2", writtenEpoch: "E3")
+        XCTAssertEqual(bumpedWhileOff.closedEpochs, ["E2"])
+        XCTAssertEqual(bumpedWhileOff.epochsSinceClose, ["E3"], "關閉期間換的世代在關閉之後")
+        let reopened = write(true, 3, over: bumpedWhileOff, recordEpoch: "E3", writtenEpoch: "E3")
+        XCTAssertNil(reopened.offEpoch)
+        XCTAssertEqual(reopened.closedEpochs, ["E2"], "重開之後照樣留著（offEpoch 清掉了）")
+        XCTAssertEqual(reopened.epochsSinceClose, ["E3"])
+        let bumpedWhileOn = write(true, 4, over: reopened, recordEpoch: "E3", writtenEpoch: "E4")
+        XCTAssertEqual(bumpedWhileOn.epochsSinceClose, ["E3", "E4"])
+        XCTAssertTrue(bumpedWhileOn.closeHistory.isBeforeLastClose("E2"), "關閉那一刻的 epoch")
+        XCTAssertTrue(bumpedWhileOn.closeHistory.isBeforeLastClose("E1"), "關閉之前開著換掉的 epoch 也算（只看 closedEpochs 不夠）")
+        XCTAssertFalse(bumpedWhileOn.closeHistory.isBeforeLastClose("E3"))
+        XCTAssertFalse(bumpedWhileOn.closeHistory.isBeforeLastClose("E4"))
+
+        let closedAgain = write(false, 4, over: bumpedWhileOn, recordEpoch: "E4", writtenEpoch: "E4")
+        XCTAssertEqual(closedAgain.closedEpochs, ["E2", "E4"])
+        XCTAssertEqual(closedAgain.epochsSinceClose, [])
+        XCTAssertTrue(closedAgain.closeHistory.isBeforeLastClose("E3"), "再關一次：之前的都在最後一次關閉之前")
+        let reopenedRotating = write(true, 5, over: closedAgain, recordEpoch: "E4", writtenEpoch: "E5")
+        XCTAssertEqual(reopenedRotating.closedEpochs, ["E2", "E4"])
+        XCTAssertEqual(reopenedRotating.epochsSinceClose, ["E5"])
+        XCTAssertFalse(reopenedRotating.closeHistory.isBeforeLastClose("E5"))
+        XCTAssertTrue(reopenedRotating.closeHistory.isBeforeLastClose("E4"))
+
+        // 線上格式一來一回不掉。
+        let roundTrip = try JSONDecoder.snapshotDecoder.decode(ExtSyncState.self,
+                                                                from: JSONEncoder.snapshotEncoder.encode(reopenedRotating))
+        XCTAssertEqual(roundTrip, reopenedRotating)
+
+        // 這一版之前就關了（記錄上是關、有 offEpoch、沒有關閉紀錄），關閉期間換過一次世代（E9），這一次重開再換（E10）。
+        let legacyClosed = ExtSyncState(on: false, generation: 7, decidedAt: t, offEpoch: "E0")
+        let migrated = write(true, 8, over: legacyClosed, recordEpoch: "E9", writtenEpoch: "E10")
+        XCTAssertEqual(migrated.closedEpochs, ["E0"])
+        XCTAssertEqual(migrated.epochsSinceClose, ["E9", "E10"])
+        XCTAssertTrue(migrated.closeHistory.isBeforeLastClose("E0"))
+        XCTAssertFalse(migrated.closeHistory.isBeforeLastClose("E9"))
+
+        // 上限：關閉紀錄留最近 5 筆；關閉之後的 epoch 留最近 64 筆（掉出去的被當成關閉之前：保守）。
+        var state = opened
+        var epochNumber = 1
+        for _ in 0 ..< 7 {
+            state = write(false, state.generation, over: state, recordEpoch: "C\(epochNumber)", writtenEpoch: "C\(epochNumber)")
+            epochNumber += 1
+            state = write(true, state.generation + 1, over: state, recordEpoch: "C\(epochNumber - 1)",
+                          writtenEpoch: "C\(epochNumber)")
+        }
+        XCTAssertEqual(state.closedEpochs?.count, ExtSyncState.closedEpochLimit)
+        XCTAssertEqual(state.closedEpochs?.last, "C7")
+        for _ in 0 ..< ExtSyncState.epochsSinceCloseLimit + 2 {
+            state = write(true, state.generation + 1, over: state, recordEpoch: "C\(epochNumber)",
+                          writtenEpoch: "C\(epochNumber + 1)")
+            epochNumber += 1
+        }
+        XCTAssertEqual(state.epochsSinceClose?.count, ExtSyncState.epochsSinceCloseLimit)
+        XCTAssertTrue(state.closeHistory.isBeforeLastClose("C8"), "掉出清單的關閉之後 epoch：保守當成關閉之前")
+        XCTAssertFalse(state.closeHistory.isBeforeLastClose("C\(epochNumber)"))
     }
 
     /// 同步閘門的覆寫讀法（必修 A (a)）：讀不到環境或身分是 `.notReady`，**不是** `.none`——

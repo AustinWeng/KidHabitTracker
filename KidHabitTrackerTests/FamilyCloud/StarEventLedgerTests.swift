@@ -1092,6 +1092,81 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertEqual(result.skippedDuplicateInBatch.count, 1)
     }
 
+    /// 規格 §9 F27 (e)（性質測試排查種子 3028 那一類）：同一筆退回有成員記的一份（重開之後拒絕、目前世代），也有建立者
+    /// **在最後一次關閉之前**記的一份（舊世代）——建立者那一份的效果可能已經在關閉期間照 1.16 上傳進了家庭資料。整個 id 照
+    /// 建立者的舊世代退回處理：扣星早就扣過 → 上卡（建立者那一份代表），成員那一份是批內重複，這一輪一顆都不加。
+    /// 家長按［略過］（預設）→ 兩份都落在已決定；按［套用］→ 只套用一次。
+    /// 建立者那一份的 `ep` 可以是關閉那一刻的 epoch，也可以是更早、關閉之前開著就換掉的 epoch（只看 closedEpochs 抓不到）。
+    ///
+    /// 負向對照：第二趟不看關閉紀錄（`preCloseCreatorCreditIds` 恆空）→ 兩種 ep 都照成員的規則套用（10），這一支必紅。
+    func testRefundWithAPreCloseCreatorCopyGoesToTheCardEvenWhenAMemberAlsoRecordedIt() {
+        let redemption = UUID()
+        let spendId = spend(child: childA, redemption: redemption, cost: 4).id
+        // 最後一次關閉在 EPOCH-C；關閉之後換過一次（重開換世代）＝目前的 EPOCH-1。
+        let history = SwitchCloseHistory(closedEpochs: ["EPOCH-C"], epochsSinceClose: [epoch])
+        let memberCopy = refund(child: childA, redemption: redemption, cost: 4, by: "member-1")
+        for creatorEpoch in ["EPOCH-C", "EPOCH-B"] {
+            let creatorCopy = refund(child: childA, redemption: redemption, cost: 4, ep: creatorEpoch)
+            // 成員那一份先到（成員記錄的伺服器時間比建立者這一輪的 now 早）。
+            let candidates = [DatedStarEvent(event: memberCopy, serverSeenAt: t(-60)),
+                              DatedStarEvent(event: creatorCopy, serverSeenAt: now)]
+            var card = input(base: baseline([(childA, 10, 40)]), candidates: candidates, applied: appliedSet(spendId))
+            card.closeHistory = history
+            let result = StarEventLedger.apply(card)
+            XCTAssertEqual(result.values[childA]?.currentStars, 10, "\(creatorEpoch)：不照成員的規則自動套用（修正前 14）")
+            XCTAssertTrue(result.appliedOrder.isEmpty, creatorEpoch)
+            XCTAssertEqual(result.needsConfirmation.map(\.id), [creatorCopy.id], "\(creatorEpoch)：整個 id 上卡，建立者那一份代表")
+            XCTAssertEqual(result.needsConfirmation.first?.isMemberAuthored, false)
+            XCTAssertEqual(result.skippedDuplicateInBatch.map(\.id), [memberCopy.id], "成員那一份是批內重複（每一筆候選都有桶子）")
+
+            // 家長按［略過］（預設）→ 下一輪兩份都已決定，一顆都不加。
+            var skipped = input(base: baseline([(childA, 10, 40)]), candidates: candidates, applied: appliedSet(spendId),
+                                decided: decidedSet((creatorCopy.id, .skipped)))
+            skipped.closeHistory = history
+            let afterSkip = StarEventLedger.apply(skipped)
+            XCTAssertEqual(afterSkip.values[childA]?.currentStars, 10)
+            XCTAssertEqual(afterSkip.skippedAlreadyDecided.count, 2)
+
+            // 家長按［套用］→ 只套用一次。
+            var approved = input(base: baseline([(childA, 10, 40)]), candidates: candidates, applied: appliedSet(spendId),
+                                 approvedOldGenerationIds: [creatorCopy.id])
+            approved.closeHistory = history
+            let afterApply = StarEventLedger.apply(approved)
+            XCTAssertEqual(afterApply.values[childA]?.currentStars, 14)
+            XCTAssertEqual(afterApply.appliedOrder, [creatorCopy.id])
+        }
+    }
+
+    /// 同一條規則的另一側：建立者那一份是**最後一次關閉之後**才記的（`ep` 在關閉之後的 epoch 裡，之後開著又換過世代），
+    /// 或這個家庭沒關過——它的效果不可能在關閉期間照 1.16 上傳過，照舊「有一份是成員記的就照成員的規則」（跟著已扣過的
+    /// 扣星套用、不上卡）。
+    func testRefundWithACreatorCopyRecordedAfterTheLastCloseStillFollowsTheMemberRule() {
+        let redemption = UUID()
+        let spendId = spend(child: childA, redemption: redemption, cost: 4).id
+        let memberCopy = refund(child: childA, redemption: redemption, cost: 4, by: "member-1")
+        let creatorCopy = refund(child: childA, redemption: redemption, cost: 4, ep: "EPOCH-R")
+        let candidates = [DatedStarEvent(event: memberCopy, serverSeenAt: t(-60)),
+                          DatedStarEvent(event: creatorCopy, serverSeenAt: now)]
+        for history in [SwitchCloseHistory(closedEpochs: ["EPOCH-C"], epochsSinceClose: ["EPOCH-R", epoch]), .none] {
+            var afterClose = input(base: baseline([(childA, 6, 40)]), candidates: candidates, applied: appliedSet(spendId))
+            afterClose.closeHistory = history
+            let result = StarEventLedger.apply(afterClose)
+            XCTAssertEqual(result.values[childA]?.currentStars, 10)
+            XCTAssertTrue(result.needsConfirmation.isEmpty)
+            XCTAssertEqual(result.appliedOrder, [memberCopy.id])
+        }
+    }
+
+    /// `SwitchCloseHistory.isBeforeLastClose`：沒關過一律 false；關過 → 關閉之後才出現的 epoch 是 false，其餘是 true。
+    func testSwitchCloseHistoryJudgesEpochsBeforeTheLastClose() {
+        XCTAssertFalse(SwitchCloseHistory.none.isBeforeLastClose("E1"))
+        let history = SwitchCloseHistory(closedEpochs: ["E2"], epochsSinceClose: ["E3", "E4"])
+        XCTAssertTrue(history.isBeforeLastClose("E2"), "關閉那一刻")
+        XCTAssertTrue(history.isBeforeLastClose("E1"), "更早")
+        XCTAssertFalse(history.isBeforeLastClose("E3"))
+        XCTAssertFalse(history.isBeforeLastClose("E4"))
+    }
+
     /// 兩個方向的對應表逐字對稱：每一個退回 src 的配對扣星，它的配對退回裡一定有這個 src，反之亦然。
     func testPairedCreditsIsTheExactInverseOfPairedDebit() {
         let redemption = UUID()

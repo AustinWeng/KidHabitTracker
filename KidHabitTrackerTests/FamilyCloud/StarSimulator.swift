@@ -467,6 +467,11 @@ private struct SimServer {
     /// 開著、沒有關閉或 minBuild 期間發生（`episodeActive`），重建後由建立者路線還原（既有的簡化）。
     var syncOn = true
     var offEpoch: String?
+    /// 規格 §9 F27 (e)：extSyncState 的關閉紀錄（`closedEpochs`／`epochsSinceClose`），和 on／offEpoch 同一次寫入、由正式的
+    /// `ExtSyncState.resolvingOffEpoch` 維護。舊版重建不洗掉（同 on／offEpoch 的既有簡化；產品碼的舊版重建會把整個
+    /// extSyncState 洗掉，關閉紀錄跟著沒了——雙重事故，列在規格的已知限制）。
+    var closedEpochs: [String]?
+    var epochsSinceClose: [String]?
     var changeTag = 0
     var modified: Date
     /// 舊版重建記錄之後仍然有 dataJSON，但 ext* 全空（§4.6 第 1 條）。
@@ -474,7 +479,8 @@ private struct SimServer {
 
     /// 記錄上的 extSyncState（給正式的 `AppConfigSwitch` 判斷用）。
     var syncState: ExtSyncState {
-        ExtSyncState(on: syncOn, generation: generation, decidedAt: modified, offEpoch: offEpoch)
+        ExtSyncState(on: syncOn, generation: generation, decidedAt: modified, offEpoch: offEpoch,
+                     closedEpochs: closedEpochs, epochsSinceClose: epochsSinceClose)
     }
 
     /// 記錄上的 extEpoch（舊版重建洗掉之後是 nil）。
@@ -635,6 +641,10 @@ struct SimStats {
     /// 排程：關開關那一輪 outbox 還有事件、低於 minBuild 那一輪 outbox 還有事件。
     var scheduleOffRound = 0
     var scheduleMinBuild = 0
+    /// 規格 §9 F27 (e)：同一批裡同一個還沒有結局的退回 id 有成員記的一份、也有建立者在最後一次關閉之前記的舊世代一份（整個 id
+    /// 照建立者的舊世代退回處理的輸入）；其中建立者那一份的效果已經照 1.16 進了家庭資料、沒結算的（擋下的重複加星）。
+    var f27eBatches = 0
+    var f27eUploaded = 0
 
     mutating func add(_ other: SimStats) {
         starActions += other.starActions
@@ -696,6 +706,8 @@ struct SimStats {
         deliberateReapplies += other.deliberateReapplies
         scheduleOffRound += other.scheduleOffRound
         scheduleMinBuild += other.scheduleMinBuild
+        f27eBatches += other.f27eBatches
+        f27eUploaded += other.f27eUploaded
     }
 }
 
@@ -850,6 +862,10 @@ final class StarSimulator {
     /// 效果照 1.16 進了家庭資料的那一次上傳，那個小孩的結算數字碰巧對上了別的東西（受測程式因此宣稱「完全交代得出來」、
     /// 更新了雜湊）：記錄仍是開時，這些事件之後會在同一個世代被自動再套用，沒有 §4.7 的卡片（F27 的一種，計數）。
     private var absorbedViaCoincidence: Set<UUID> = []
+    /// 規格 §9 F27 (e) 的標準答案那一半（**模型自己記**，不問受測程式的 `closedEpochs`）：每個 epoch 出現的順序，以及最後
+    /// 一次由開轉關時記錄上的 epoch 在這個順序裡的位置（`modelRecordedBeforeLastClose`）。
+    private var epochTimeline: [String] = []
+    private var lastCloseTimelineIndex: Int?
 
     /// 被重放的舊成員記錄，下一輪建立者同步時一起當候選。
     private var replayQueue: [DatedStarEvent] = []
@@ -898,6 +914,7 @@ final class StarSimulator {
 
     private func setUpWorld() {
         server.epoch = "EP-\(rng.uuid().uuidString.prefix(8))"
+        noteEpoch(server.epoch)
 
         for _ in 0 ..< config.childCount {
             let id = rng.uuid()
@@ -2075,9 +2092,12 @@ final class StarSimulator {
     /// 寫出 extSyncState（和這一次條件寫入的其他欄位同一次）：`offEpoch` 以這一筆記錄重算（`resolvingOffEpoch`），
     /// 換世代就換 epoch、還沒進 A 的事件一律變成舊世代。
     private func applySyncStateWrite(_ write: ExtSyncState, rotateTo: String?, by device: SimDevice) {
-        let resolved = write.resolvingOffEpoch(against: server.syncState, recordEpoch: server.epochOrNil)
+        let resolved = write.resolvingOffEpoch(against: server.syncState, recordEpoch: server.epochOrNil,
+                                               writtenEpoch: rotateTo ?? server.epochOrNil)
         let wasOn = server.syncOn
         if !resolved.on && wasOn {
+            // F27 (e) 的模型那一半：關閉那一刻記錄上的 epoch（這一次寫入的換世代之前）。
+            lastCloseTimelineIndex = epochTimeline.firstIndex(of: server.epoch)
             stats.offRounds += 1
             let pending = device.outbox.filter {
                 !$0.isMemberAuthored && !server.applied.contains($0.id) && server.decided.decision(for: $0.id) == nil
@@ -2087,9 +2107,12 @@ final class StarSimulator {
         }
         server.syncOn = resolved.on
         server.offEpoch = resolved.offEpoch
+        server.closedEpochs = resolved.closedEpochs
+        server.epochsSinceClose = resolved.epochsSinceClose
         server.generation = max(server.generation, resolved.generation)
         if let to = rotateTo {
             server.epoch = to
+            noteEpoch(to)
             stats.generationFlips += 1
             if !resolved.on { stats.generationBumpsWhileOff += 1 }
             markInFlightEventsAsOldGeneration()
@@ -2620,7 +2643,9 @@ final class StarSimulator {
             // 套用端用的是「這台建立者裝置自己的行事曆」（PR6a 會傳 `.current`）。
             // M1 之後曆法被正規化掉、只剩時區有作用；M1 之前，建立者公曆／成員民國曆時
             // 暫存器 cutoff 的字串比大小會把成員的全勤事件判成過期（F2，星星遺失）。
-            calendar: device.calendar
+            calendar: device.calendar,
+            // 規格 §9 F27 (e)：記錄上的關閉紀錄（正式的 `ExtSyncState.closeHistory`）。
+            closeHistory: server.syncState.closeHistory
         )
         // §4.8 的比對對象（planner 的 `ownExpected`）：B ＋ 這台自己的事件，A／已決定／暫存器用套用前的那一份。
         let ownExpected = StarEventLedger.displayValues(StarApplyInput(
@@ -2634,7 +2659,9 @@ final class StarSimulator {
             now: now,
             knownChildIds: knownChildIds,
             clockPolicy: .keepCanonical,
-            calendar: device.calendar))
+            calendar: device.calendar,
+            closeHistory: server.syncState.closeHistory))
+        noteF27eBatch(copies: copies)
         return SimCreatorRound(result: StarEventLedger.apply(input), copies: copies,
                                baseline: base.values, ownExpected: ownExpected)
     }
@@ -2665,6 +2692,46 @@ final class StarSimulator {
             + parts.joined(separator: "；")
     }
 
+    // MARK: F27 (e) 的模型那一半
+
+    private func noteEpoch(_ epoch: String) {
+        guard !epoch.isEmpty, !epochTimeline.contains(epoch) else { return }
+        epochTimeline.append(epoch)
+    }
+
+    /// 模型判斷：在 `ep` 記下的建立者事件是不是在最後一次由開轉關之前（或那一刻）記的——那時還沒發布的話，效果可能跟著
+    /// 關閉期間的 1.16 上傳進了家庭資料。用模型自己記的 epoch 順序（`epochTimeline`）與關閉位置，不問受測程式。
+    private func modelRecordedBeforeLastClose(_ ep: String) -> Bool {
+        guard let close = lastCloseTimelineIndex else { return false }
+        guard let index = epochTimeline.firstIndex(of: ep) else { return true }
+        return index <= close
+    }
+
+    /// 覆蓋率計數：這一批裡同一個**還沒有結局**的退回 id（不在 A、也沒被決定過）同時有成員記的一份、和建立者在最後一次關閉
+    /// 之前記的舊世代一份——F27 (e) 那條規則真的要決定它的一批。`f27eUploaded`：其中建立者那一份的效果已經照 1.16 上傳進了
+    /// 家庭資料、沒結算（修正前照成員的規則自動套用＝重複加星，這條規則擋下的正是這一種）。只看模型自己的配對群組、關閉紀錄與出處。
+    private func noteF27eBatch(copies: [UUID: [StarEvent]]) {
+        for (id, list) in copies {
+            guard let key = groupOfEvent[id], id != key else { continue }       // 只算退回（群組的 key 是扣星）
+            guard !server.applied.contains(id), server.decided.decision(for: id) == nil else { continue }
+            guard list.contains(where: \.isMemberAuthored),
+                  list.contains(where: { !$0.isMemberAuthored && $0.ep != server.epoch && modelRecordedBeforeLastClose($0.ep) })
+            else { continue }
+            stats.f27eBatches += 1
+            if absorbedLog[id] != nil, settledLog[id] == nil { stats.f27eUploaded += 1 }
+        }
+    }
+
+    /// 失敗訊息用：每一份副本是誰記的、哪個世代（模型判斷是不是在最後一次關閉之前）。
+    private func describeCopies(_ list: [StarEvent]) -> String {
+        list.map { event in
+            let who = event.isMemberAuthored ? "成員" : "建立者"
+            let when = event.ep == server.epoch ? "目前世代"
+                : (modelRecordedBeforeLastClose(event.ep) ? "舊世代、關閉之前" : "舊世代、關閉之後")
+            return "\(who) \(event.ep.prefix(11))〔\(when)〕"
+        }.joined(separator: "／")
+    }
+
     /// 規格 §9 F25（§4.9 已知例外，待 Austin 決定）——(P2) 唯一放行的「全部套用之後又略過一筆」。條件全部要成立：
     ///   · 略過的是退回（扣星永遠不放行：退回生效、扣星略過＝淨多星，沒有任何例外），而且是家長（或收斂時的
     ///     預設）按的［略過］；
@@ -2679,7 +2746,12 @@ final class StarSimulator {
     private func isF25Exempt(_ id: UUID, group: SimPairGroup, byParent: Bool, batch: [StarEvent],
                              decided: DecidedStarEventSet) -> Bool {
         guard id != group.debitId, byParent else { return false }
-        guard !batch.isEmpty, batch.allSatisfy({ !$0.isMemberAuthored && $0.ep != server.epoch }) else { return false }
+        guard !batch.isEmpty else { return false }
+        // 副本全是建立者的舊世代事件（F25 本來的條件）；或（規格 §9 F27 (e)）其中一份是建立者在**最後一次關閉之前**記的
+        // 舊世代事件——那一份讓整個 id 照建立者的舊世代退回處理，成員那幾份跟著它上卡（模型自己的判斷，不問受測程式）。
+        let creatorOld = batch.filter { !$0.isMemberAuthored && $0.ep != server.epoch }
+        guard creatorOld.count == batch.count || creatorOld.contains(where: { modelRecordedBeforeLastClose($0.ep) })
+        else { return false }
         guard !settledTogetherEligible.contains(id) else { return false }
         guard !approvedAppliedLog.contains(group.debitId), decided.decision(for: group.debitId) != .applied,
               server.decided.decision(for: group.debitId) != .applied else { return false }
@@ -2778,7 +2850,8 @@ final class StarSimulator {
             failures.append("(L1) 第 \(step) 步 \(device.label) 套用了事件 \(short(id))〔\(role)／\(how)"
                             + "／上傳時純粹＝\(absorbedPure[id].map { "\($0)" } ?? "—")〕，但它的效果在第 \(uploadedAt) 步已經"
                             + (settledLog[id] != nil ? "由結算記進 A" : "照 1.16 上傳進了家庭資料（沒結算）")
-                            + "——重複套用（ep＝\(copies[id]?.first?.ep ?? "?")、目前 epoch＝\(server.epoch)）。動作＝\(describe)")
+                            + "——重複套用（ep＝\(copies[id]?.first?.ep ?? "?")、目前 epoch＝\(server.epoch)；"
+                            + "這一批的副本＝\(describeCopies(copies[id] ?? []))）。動作＝\(describe)")
             return
         }
 
@@ -3420,6 +3493,11 @@ final class StarSimulator {
                                                       newEpoch: { fresh })
         guard case .create(let epoch, let reason) = decision else { return }
         server.epoch = epoch
+        // 規格 §9 F27 (e)：新建的 epoch 算「最後一次關閉之後」（關閉紀錄照正式規則續帶）。
+        let history = server.syncState.resolvingOffEpoch(against: server.syncState, recordEpoch: nil, writtenEpoch: epoch)
+        server.closedEpochs = history.closedEpochs
+        server.epochsSinceClose = history.epochsSinceClose
+        noteEpoch(epoch)
         server.applied = device.appliedMirror
         server.decided = device.decidedMirror
         // §4.6 只寫了還原 A 與 extDecidedStarEvents。全勤暫存器不一起還原的話，
@@ -3454,7 +3532,17 @@ final class StarSimulator {
             extSyncState: ExtSyncState(on: true, generation: server.generation - 1, decidedAt: now),
             configGeneration: server.generation, newEpoch: { fresh })
         guard case .rotate(_, let to, _) = decision else { return }
+        // 規格 §9 F27 (e)：開著時加 generation 是一次寫開關（同一次條件寫入），關閉紀錄照正式規則續帶——之前關過的話，
+        // 新的 epoch 記進「關閉之後」。
+        let recorded = ExtSyncState(on: server.syncOn, generation: server.generation - 1, decidedAt: server.modified,
+                                    offEpoch: server.offEpoch, closedEpochs: server.closedEpochs,
+                                    epochsSinceClose: server.epochsSinceClose)
+        let history = ExtSyncState(on: true, generation: server.generation, decidedAt: now)
+            .resolvingOffEpoch(against: recorded, recordEpoch: server.epochOrNil, writtenEpoch: to)
+        server.closedEpochs = history.closedEpochs
+        server.epochsSinceClose = history.epochsSinceClose
         server.epoch = to
+        noteEpoch(to)
         server.changeTag += 1
         server.modified = now
         stats.generationFlips += 1

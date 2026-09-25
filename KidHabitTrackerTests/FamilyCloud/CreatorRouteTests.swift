@@ -2051,6 +2051,89 @@ final class CreatorRouteTests: XCTestCase {
                        "§4.7：上一次寫 dataJSON 的沒有交代清楚，家長有卡片可以處理（修正前這一輪什麼都看不出來）")
     }
 
+    /// 規格 §9 F27 (e)（性質測試排查種子 3028 那一類）的端到端：
+    /// ```
+    ///  R0  兌換 −4 早就扣過（扣星在 A）；這台拒絕：退回 +4 進 outbox（ep-1），本機 6 → 10；另一台鏡射來 +1 → 11
+    ///  R1  kill switch：寫「關」、照 1.16 上傳 11——那個小孩交代不出來，退回沒結算；關閉紀錄記下 ep-1
+    ///  R2  Austin 加 generation、重開：換世代（關閉之後的 epoch 記下新的那一個）
+    ///  R3  成員也拒絕同一筆兌換（同一個退回 id、目前世代）；這台的建立者路線兩份都在 → 整個 id 上卡，canonical 維持 11
+    ///  R4  家長照預設［略過］→ 已決定清單記略過，canonical 11（扣星 −4、退回 +4 各一次，淨額 0）
+    /// ```
+    /// 修正前 R3 照「有一份是成員記的就照成員的規則」自動套用 → 15（淨多 4、沒有卡片）。
+    ///
+    /// 負向對照：由開轉關時不記關閉紀錄（或帳本第二趟不看它）→ R3 變成 15，這一支必紅。
+    func testRefundUploadedThroughTheOffRoundIsNotAppliedAgainWhenAMemberAlsoRejectsAfterReopen() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        try setStars(kid, 6, in: world)
+        let redemption = UUID()
+        let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption))
+        let refundSrc = StarEventSource.rewardRefund(redemptionId: redemption)
+        let refundId = StarEventLedger.eventId(src: refundSrc)
+        var spendApplied = AppliedStarEventSet()
+        spendApplied.insert(spendId, firstSeenDay: ExtDay.day(for: canonicalClock))
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member, status: MemberRosterStatus.active)],
+                                generation: 1, applied: spendApplied)
+        // R0：這台拒絕（退回 +4 在 outbox），另一台鏡射來的 +1 沒有事件。
+        activateCreatorRecorderForTest()
+        try recordStarChange(kid, src: refundSrc, dCur: 4, in: world)
+        kid.currentStars += 1
+        kid.totalStarsEarned += 1
+        kid.starsUpdatedAt = Date()
+        try world.context.save()
+        let service = makeService(gateway)
+
+        // R1：kill switch。
+        saveTrustedConfig(on: false, generation: 1)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        var state = try await serverSyncState(gateway)
+        XCTAssertFalse(state.on)
+        XCTAssertEqual(state.closedEpochs, [epoch], "由開轉關：記下那一刻的 epoch")
+        var canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 11, "照 1.16 上傳：退回的 +4 與鏡射的 +1 都進了家庭資料")
+        var applied = try await serverApplied(gateway)
+        XCTAssertFalse(applied.contains(refundId), "那個小孩交代不出來：退回沒結算")
+        XCTAssertEqual(outbox.committedEvents(code: code).map(\.id), [refundId])
+
+        // R2：加 generation、重開 → 換世代。
+        saveTrustedConfig(on: true, generation: 2)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        state = try await serverSyncState(gateway)
+        XCTAssertTrue(state.on)
+        let reopenedFields = await gateway.fields(of: familyName)
+        let reopenedEpoch = try XCTUnwrap(reopenedFields[FamilyRecordExtras.Key.epoch]?.stringValue)
+        XCTAssertNotEqual(reopenedEpoch, epoch)
+        XCTAssertEqual(state.closedEpochs, [epoch], "重開之後關閉紀錄照樣留著")
+        XCTAssertEqual(state.epochsSinceClose, [reopenedEpoch])
+
+        // R3：成員也拒絕同一筆兌換；這台的建立者路線。
+        let memberRefund = StarEvent.general(src: refundSrc, child: kid.id, dCur: 4, dTot: 0, ep: reopenedEpoch, by: member)
+        XCTAssertEqual(memberRefund.id, refundId)
+        var record = memberRecord(events: [memberRefund], tag: "tag-2")
+        record.epoch = reopenedEpoch
+        await gateway.setMemberRecord(record)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(service.twoWaySyncRoute, .creator)
+        canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 11, "修正前：照成員的規則自動套用 → 15（淨多 4、沒有卡片）")
+        applied = try await serverApplied(gateway)
+        XCTAssertFalse(applied.contains(refundId))
+        XCTAssertEqual(service.creatorPendingConfirmations.map(\.id), [refundId], "整個 id 上卡（建立者那一份代表）")
+
+        // R4：家長照預設［略過］。
+        let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: world.family))
+        _ = service.recordOldGenerationDecision(ids: [refundId], decision: .skipped, proof: proof)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let fields = await gateway.fields(of: familyName)
+        XCTAssertEqual(DecidedStarEventSet.unpack(fields[FamilyRecordExtras.Key.decidedStarEvents]?.dataValue)
+            .decision(for: refundId), .skipped)
+        canonical = try await serverSnapshot(gateway)
+        XCTAssertEqual(canonical.children.first?.currentStars, 11, "兌換＋拒絕淨額 0")
+        XCTAssertTrue(service.creatorPendingConfirmations.isEmpty)
+    }
+
     /// **必修二的改寫**：本機含了一筆帳本不會套用的退回——扣星已經被家長略過（已決定清單），這台卻按了拒絕（退回 +4，
     /// 還在 outbox）。開關關閉那一輪照 1.16 上傳就是把這 4 顆送進家庭資料（淨多 4）。改成：上傳的星星群組換成帳本的值
     /// （10），寫入成功之後本機也拿掉那 4 顆；退回先留在 outbox，下一輪本機不再含它的效果時才記成略過。
@@ -2393,12 +2476,14 @@ final class CreatorRouteTests: XCTestCase {
                                    on: Bool = true,
                                    creator: String? = nil,
                                    decided: DecidedStarEventSet = DecidedStarEventSet(),
-                                   offEpoch: String? = nil) async {
+                                   offEpoch: String? = nil,
+                                   applied: AppliedStarEventSet = AppliedStarEventSet()) async {
         var fields = (try? snapshotFields(of: world)) ?? [:]
         let data = fields["dataJSON"]?.dataValue ?? Data()
         let exported = FamilySnapshotData(from: world.family, profiles: world.profiles, hiddenChildIds: [])
         var extras = FamilyRecordExtras()
         extras.decided = decided
+        extras.applied = applied
         extras.syncState = ExtSyncState(on: on, generation: generation, decidedAt: canonicalClock, offEpoch: offEpoch)
         extras.epoch = epoch
         extras.roster = FamilyRosterPayload(members: members)

@@ -586,6 +586,8 @@ enum CreatorPublishPlanner {
         })
 
         let approvals = content.approvals?.epoch == state.epoch ? content.approvals : nil
+        // 規格 §9 F27 (e)：這一筆記錄上的關閉紀錄（建立者在最後一次關閉之前記的退回，整個 id 照建立者的舊世代退回處理）。
+        let closeHistory = state.extras.syncState?.closeHistory ?? .none
         let result = StarEventLedger.apply(StarApplyInput(
             base: state.baseline,                       // ← B 永遠是伺服器值（型別層面保證）
             candidates: candidates,
@@ -598,7 +600,8 @@ enum CreatorPublishPlanner {
             now: context.now,
             knownChildIds: content.knownChildIds,
             clockPolicy: .advanceWhenChanged,           // ← 建立者上傳用
-            calendar: context.calendar))
+            calendar: context.calendar,
+            closeHistory: closeHistory))
 
         // §4.8 的比對對象：B ＋ **這台自己的事件**（不含成員的），和成員路線 `recalculateLocalStars`
         // 同一個算法（`displayValues` 只吃自己的事件、時鐘照 canonical）。A／已決定／暫存器用
@@ -616,7 +619,8 @@ enum CreatorPublishPlanner {
             now: context.now,
             knownChildIds: content.knownChildIds,
             clockPolicy: .keepCanonical,
-            calendar: context.calendar))
+            calendar: context.calendar,
+            closeHistory: closeHistory))
 
         // ---- 步驟 6：匯出、覆寫星星、更新 ext、一次條件寫入 ----------------------
         let snapshot = overwritingStars(content.snapshot, with: result.values)
@@ -679,8 +683,10 @@ enum CreatorPublishPlanner {
         if let held = content.heldTombstones { extras.heldTombstones = held }
         if let syncState = context.syncStateToWrite {
             // 實測前必修第二輪（建議一）：關閉那一刻的 epoch 以這一次要寫的記錄重算（衝突重試時是較新的那一筆）。
+            // 規格 §9 F27 (e)：關閉紀錄（`closedEpochs`／`epochsSinceClose`）也以這一筆記錄為準續帶，這一次換世代就記進去。
             extras.syncState = syncState.resolvingOffEpoch(against: state.extras.syncState,
-                                                           recordEpoch: state.extras.epoch)
+                                                           recordEpoch: state.extras.epoch,
+                                                           writtenEpoch: state.epoch)
         }
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
         // parked 小孩的基準暫存跟著每一次寫入走（設計 §5.5）；B 已含上一輪留下的暫存，所以會一直帶到
@@ -762,8 +768,10 @@ enum CreatorStateOnlyPublish {
         extras.epoch = state.epoch
         if let syncState = context.syncStateToWrite {
             // 實測前必修第二輪（建議一）：由開轉關時記下這一筆記錄上的 epoch（`offEpoch`），衝突重試時跟著換。
+            // 規格 §9 F27 (e)：關閉紀錄同一次續帶——由開轉關記下這一刻的 epoch，關閉期間與重開換世代記進「關閉之後」。
             extras.syncState = syncState.resolvingOffEpoch(against: state.extras.syncState,
-                                                           recordEpoch: state.extras.epoch)
+                                                           recordEpoch: state.extras.epoch,
+                                                           writtenEpoch: state.epoch)
         }
         // §7.3 最後一列：只要記錄上有 extEpoch，每次寫 dataJSON 都維護 extDataHash 與 extStarsWritten，
         // 暫時關閉的 1.17 才不會被下一輪誤判成「舊版覆寫了星星」（§4.7）。

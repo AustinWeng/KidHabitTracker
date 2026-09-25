@@ -1017,6 +1017,57 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertEqual(outcome.plan.consumedApprovals, [oldCopy.id])
     }
 
+    /// 規格 §9 F27 (e)（性質測試排查種子 3028 的最小序列）：這台拒絕了一筆早就扣過的兌換（退回 +4，在最後一次關閉之前記的，
+    /// ep-0）；關閉那一輪照 1.16 上傳時那個小孩交代不出來、退回沒結算，效果已經在家庭資料（基準 10＝6＋4）。重開（換世代
+    /// ep-1）之後成員也拒絕同一筆兌換（同一個退回 id、目前世代）。同一輪兩份都在：整個 id 上卡（建立者那一份代表），V＝10；
+    /// 家長照預設［略過］→ 那一次寫入記成略過，之後兩份都已決定。兌換＋拒絕淨額 0。
+    ///
+    /// 負向對照：planner 不把記錄上的關閉紀錄交給帳本（或帳本第二趟不看它）→ 照成員的規則自動套用 V＝14，這一支必紅。
+    func testRefundUploadedDuringACloseIsCardedWhenAMemberAlsoRejectsAfterReopen() async throws {
+        let redemption = UUID()
+        let spendId = StarEventLedger.eventId(src: StarEventSource.rewardSpend(redemptionId: redemption))
+        var applied = AppliedStarEventSet()
+        applied.insert(spendId, firstSeenDay: ExtDay.day(for: at(-86_400)))
+        // 記錄上的開關：關過一次（關閉那一刻是 ep-0），重開那一次換到 ep-1。
+        let reopened = ExtSyncState(on: true, generation: 2, decidedAt: at(-3_600),
+                                    closedEpochs: ["ep-0"], epochsSinceClose: [epoch])
+        let gateway = await seeded(serverStars: [childA: 10], applied: applied,
+                                   extraFields: [FamilyRecordExtras.Key.syncState:
+                                                    .data(try JSONEncoder.snapshotEncoder.encode(reopened))])
+        let creatorCopy = refundEvent(child: childA, cost: 4, ep: "ep-0", redemption: redemption)
+        let memberCopy = DatedStarEvent(
+            event: StarEvent.general(src: StarEventSource.rewardRefund(redemptionId: redemption), child: childA,
+                                     dCur: 4, dTot: 0, ep: epoch, by: member, at: at(-60), now: at(-60)),
+            serverSeenAt: at(-60))
+        XCTAssertEqual(creatorCopy.id, memberCopy.event.id, "同一筆兌換的拒絕＝同一個退回 id")
+
+        let first = try await publish(gateway, record: try await gateway.fetchFamilyRecord(name: familyName),
+                                      content: content(localStars: [childA: 10], outbox: [creatorCopy],
+                                                       memberEvents: [memberCopy]))
+        XCTAssertEqual(first.values[childA]?.currentStars, 10, "修正前：照成員的規則自動套用 → 14（淨多 4）")
+        XCTAssertFalse(first.extras.applied.contains(creatorCopy.id))
+        XCTAssertEqual(first.plan.result.needsConfirmation.map(\.id), [creatorCopy.id], "整個 id 上卡，建立者那一份代表")
+        XCTAssertEqual(first.extras.syncState?.closedEpochs, ["ep-0"], "記錄上的關閉紀錄原樣續帶")
+
+        // 家長照預設［略過］：那一次寫入記成略過。
+        XCTAssertTrue(store.recordDecision([creatorCopy.id], decision: .skipped, code: code, epoch: epoch))
+        var decide = content(localStars: [childA: 10], outbox: [creatorCopy], memberEvents: [memberCopy])
+        decide.approvals = store.loadApprovals(code: code, epoch: epoch)
+        let second = try await publish(gateway, record: try await gateway.fetchFamilyRecord(name: familyName),
+                                       content: decide)
+        XCTAssertEqual(second.values[childA]?.currentStars, 10)
+        XCTAssertEqual(second.extras.decided.decision(for: creatorCopy.id), .skipped)
+        XCTAssertEqual(second.plan.consumedApprovals, [creatorCopy.id])
+
+        // 之後兩份都已決定：一顆都不加、不再上卡。扣星 −4 在 A、退回 +4 照 1.16 進過一次 → 淨額 0。
+        let third = try await publish(gateway, record: try await gateway.fetchFamilyRecord(name: familyName),
+                                      content: content(localStars: [childA: 10], outbox: [creatorCopy],
+                                                       memberEvents: [memberCopy]))
+        XCTAssertEqual(third.values[childA]?.currentStars, 10)
+        XCTAssertTrue(third.plan.result.needsConfirmation.isEmpty)
+        XCTAssertEqual(third.plan.result.skippedAlreadyDecided.count, 2)
+    }
+
     // MARK: - 實測前必修第三輪（必修二）：建立者裝置照 1.16 上傳時的結算（`LegacyUploadSettlement`）
 
     /// H1：上傳的星星＝伺服器基準＋這台自己目前世代的事件 → 那幾筆記進 A（不帶 δ），上傳的快照一個位元都不變。

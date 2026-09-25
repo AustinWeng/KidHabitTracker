@@ -445,6 +445,10 @@ struct StarApplyInput: Sendable {
     var clockPolicy: StarClockPolicy
     /// 全勤的日期換算曆法，和記錄端用的是同一套（`DailyBonusRegister.dayKey`）。
     var calendar: Calendar
+    /// 規格 §9 F27 (e)：這一筆記錄上的開關關閉紀錄（`ExtSyncState.closeHistory`）。第二趟用它判斷建立者記的退回是不是在
+    /// 最後一次關閉之前記的。建立者路線傳記錄上的值；其他呼叫端（結算、成員重算、顯示）候選裡沒有「同一個退回 id
+    /// 另有成員的一份」，傳不傳結果都一樣，預設 `.none`（照舊）。
+    var closeHistory: SwitchCloseHistory
 
     init(base: ServerBaseline,
          candidates: [DatedStarEvent],
@@ -457,7 +461,8 @@ struct StarApplyInput: Sendable {
          now: Date = .now,
          knownChildIds: Set<UUID>,
          clockPolicy: StarClockPolicy = .advanceWhenChanged,
-         calendar: Calendar = .current) {
+         calendar: Calendar = .current,
+         closeHistory: SwitchCloseHistory = .none) {
         self.base = base
         self.candidates = candidates
         self.applied = applied
@@ -470,6 +475,7 @@ struct StarApplyInput: Sendable {
         self.knownChildIds = knownChildIds
         self.clockPolicy = clockPolicy
         self.calendar = calendar
+        self.closeHistory = closeHistory
     }
 }
 
@@ -728,12 +734,25 @@ enum StarEventLedger {
         // 同一筆退回可能同時有成員與建立者各記一份（兩邊都按了拒絕：同一個 src ⇒ 同一個 id）。只要有一份是
         // 成員記的，就照成員的規則——兩份各走各的規則會讓同一個 id 一份上卡片、一份被套用。
         let memberCreditIds = Set(credits.filter { $0.dated.event.isMemberAuthored }.map(\.dated.event.id))
+        // 規格 §9 F27 (e)（開啟雙向前必修）：例外是建立者那一份在**最後一次關閉之前**記的（舊世代、`ep` 不是關閉之後才
+        // 出現的 epoch，`SwitchCloseHistory.isBeforeLastClose`）——它的效果可能已經在關閉期間照 1.16 上傳進了家庭資料
+        // （那一次交代不出來、沒結算），照成員的規則自動套用就是再加一次（性質測試排查種子 3028 的那一類，淨多 cost 顆）。
+        // 這種 id **整個**照建立者的舊世代退回處理（F25：扣星更早就扣過的上卡、預設略過；跟著同一輪收下或核准的扣星、
+        // 扣星已被略過、扣星還在等，都照建立者那一份的規則）；成員那幾份由建立者那一份代表（批內重複），家長在卡上的
+        // 決定就是整個 id 的結局。代價同 F25 (1)：效果其實沒上傳過時，預設略過淨少（寧可少）。
+        let preCloseCreatorCreditIds = Set(credits.filter { credit in
+            let event = credit.dated.event
+            return !event.isMemberAuthored && event.ep != input.epoch && input.closeHistory.isBeforeLastClose(event.ep)
+        }.map(\.dated.event.id))
         for credit in credits {
             let event = credit.dated.event
             if acceptedIds.contains(event.id) || pairSkippedIds.contains(event.id) {
                 result.skippedDuplicateInBatch.append(event); continue
             }
-            let memberAuthored = memberCreditIds.contains(event.id)
+            if event.isMemberAuthored, preCloseCreatorCreditIds.contains(event.id) {
+                result.skippedDuplicateInBatch.append(event); continue
+            }
+            let memberAuthored = memberCreditIds.contains(event.id) && !preCloseCreatorCreditIds.contains(event.id)
             switch pairedDebitStatus(credit.debitId, input: input, acceptedIds: acceptedIds,
                                      pairSkippedIds: pairSkippedIds, candidateIds: candidateIds) {
             case .skipped:

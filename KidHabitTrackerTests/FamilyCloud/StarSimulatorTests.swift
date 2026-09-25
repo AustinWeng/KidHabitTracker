@@ -205,6 +205,7 @@ final class StarSimulatorTests: XCTestCase {
           F27（§9 已知限制）放行：同一組結局不同 淨少 \(total.f27Lose)／淨多 \(total.f27More)；沒結算的舊世代扣退跟著配對再套用一次 扣星（淨少）\(total.f27FollowLose)／退回（淨多）\(total.f27FollowMore)；記錄仍是開、結算碰巧對上而在同一個世代再套用 \(total.f27CoincidenceReapplies)
           家長刻意再套用 \(total.deliberateReapplies)（同一組跟著再套用 \(total.deliberateGroupReapplies)）；淨額 0 的整組一起再套用 \(total.groupNetZeroReapplies)；同一個 id 兩個 Apple ID 都做過、不記吸收 \(total.ambiguousDuplicates)
           排程：關開關那一輪 outbox 還有事件 \(total.scheduleOffRound)、minBuild 調高那一輪 outbox 還有事件 \(total.scheduleMinBuild)
+          F27 (e)：同一批裡同一個還沒有結局的退回有成員的一份、也有建立者在最後一次關閉之前記的一份 \(total.f27eBatches) 次（其中建立者那一份的效果已經照 1.16 進了家庭資料 \(total.f27eUploaded) 次）
         """)
         XCTAssertTrue(failedSeeds.isEmpty,
                       "\(label)有 \(failedSeeds.count) 個序列失敗（\(byInvariant)），前三個：\n\n"

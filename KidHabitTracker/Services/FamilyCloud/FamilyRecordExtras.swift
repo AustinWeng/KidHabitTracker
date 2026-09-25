@@ -262,20 +262,89 @@ struct ExtSyncState: Codable, Sendable, Equatable {
     /// optional、沒有值就不寫出：舊版 1.17 解碼時忽略不認得的 key（synthesized Codable），1.16 根本不讀
     /// 這個欄位。舊資料沒有這個值＝不知道關閉時的世代，重開時保守地要求 generation 加 1。
     var offEpoch: String?
+    /// 規格 §9 F27 (e)（開啟雙向前必修）：最近幾次**由開轉關那一刻**記錄上的 extEpoch（舊的在前，最多
+    /// `closedEpochLimit` 筆）。**重開之後照樣留著**（`offEpoch` 重開就清掉）——帳本要靠它判斷一筆建立者記的退回
+    /// 是不是在某一次關閉之前記的（`SwitchCloseHistory.isBeforeLastClose`）。nil＝這個家庭（在這一版起）沒有關過。
+    var closedEpochs: [String]?
+    /// 同上：**最後一次關閉之後**才出現的 epoch（關閉期間換世代、重開換世代、之後開著時加 generation；舊的在前，
+    /// 最多 `epochsSinceCloseLimit` 筆，每次關閉都從頭算）。一個 epoch 不在這裡、而這個家庭關過，就是在最後一次關閉之前
+    /// （或關閉那一刻）就有的——在那個 epoch 記下、還沒發布的建立者事件，效果可能已經在關閉期間照 1.16 上傳進了家庭資料。
+    /// 單看 `closedEpochs` 不夠：事件記下之後、關閉之前還可能開著換過世代（開著時加 generation），它的 `ep` 就不是
+    /// 關閉那一刻的 epoch。超過上限時最舊的掉出去＝被當成「關閉之前」（保守：上卡、預設略過，寧可少）——所以上限要遠大於
+    /// 兩次關閉之間實際會換世代的次數（每一次換世代都是 Austin 在 Console 手動加 generation）。
+    var epochsSinceClose: [String]?
 
-    init(on: Bool, generation: Int64, decidedAt: Date, offEpoch: String? = nil) {
+    /// 兩個清單的上限（在既有的 Bytes 欄位 JSON 裡，每筆約 40 B；關閉之後的 epoch 最多約 2.5 KB）。
+    static let closedEpochLimit = 5
+    static let epochsSinceCloseLimit = 64
+
+    init(on: Bool, generation: Int64, decidedAt: Date, offEpoch: String? = nil,
+         closedEpochs: [String]? = nil, epochsSinceClose: [String]? = nil) {
         self.on = on
         self.generation = generation
         self.decidedAt = decidedAt
         self.offEpoch = offEpoch
+        self.closedEpochs = closedEpochs
+        self.epochsSinceClose = epochsSinceClose
     }
 
     /// 真的要寫進**這一筆**記錄時的值：`offEpoch` 以這一筆記錄上的開關與 epoch 重算
     /// （`AppConfigSwitch.offEpochToWrite`）。衝突重試換成較新的記錄時，關閉那一刻的 epoch 要跟著換。
-    func resolvingOffEpoch(against recorded: ExtSyncState?, recordEpoch: String?) -> ExtSyncState {
+    ///
+    /// 規格 §9 F27 (e)：同時續帶並更新關閉紀錄（`closedEpochs`／`epochsSinceClose`），以這一筆記錄為準：
+    /// * 由開轉關：記下這一刻記錄上的 epoch（`recordEpoch`），「關閉之後的 epoch」從頭算。
+    /// * 這一次寫入換了世代（`writtenEpoch` ≠ `recordEpoch`）而這個家庭關過：新的 epoch 記進「關閉之後」。
+    /// * 記錄是關、卻沒有關閉紀錄（這一版之前就關了）：補一筆——關閉那一刻的 epoch 取 `offEpoch`；現在的 epoch
+    ///   和它不同＝關閉期間換過世代，那個 epoch 算「關閉之後」。
+    /// 從沒關過的家庭兩個欄位都不寫（值是 nil，JSON 不多任何 key）。
+    ///
+    /// - Parameter writtenEpoch: 這一次寫入要寫的 extEpoch（`CreatorServerState.epoch`：換世代、§4.6 新建之後的值）。
+    func resolvingOffEpoch(against recorded: ExtSyncState?, recordEpoch: String?,
+                           writtenEpoch: String?) -> ExtSyncState {
         var copy = self
         copy.offEpoch = AppConfigSwitch.offEpochToWrite(current: recorded, desiredOn: on, currentEpoch: recordEpoch)
+        var closed = recorded?.closedEpochs ?? []
+        var since = recorded?.epochsSinceClose ?? []
+        if let recorded, !recorded.on, recorded.closedEpochs == nil {
+            let closedAt = recorded.offEpoch ?? recordEpoch ?? ""
+            closed = [closedAt]
+            since = []
+            if let recordEpoch, !recordEpoch.isEmpty, recordEpoch != closedAt { since = [recordEpoch] }
+        }
+        if recorded?.on == true, !on {
+            closed.append(recordEpoch ?? "")
+            since = []
+        }
+        if !closed.isEmpty, let writtenEpoch, !writtenEpoch.isEmpty, writtenEpoch != recordEpoch,
+           !since.contains(writtenEpoch) {
+            since.append(writtenEpoch)
+        }
+        copy.closedEpochs = closed.isEmpty ? nil : Array(closed.suffix(Self.closedEpochLimit))
+        copy.epochsSinceClose = closed.isEmpty ? nil : Array(since.suffix(Self.epochsSinceCloseLimit))
         return copy
+    }
+
+    /// 帳本用的關閉紀錄（規格 §9 F27 (e)）。
+    var closeHistory: SwitchCloseHistory {
+        SwitchCloseHistory(closedEpochs: closedEpochs ?? [], epochsSinceClose: epochsSinceClose ?? [])
+    }
+}
+
+/// 規格 §9 F27 (e)：開關的關閉紀錄（`ExtSyncState.closedEpochs`／`epochsSinceClose`）——帳本
+/// （`StarEventLedger.apply` 第二趟）用來判斷一筆**建立者記的**退回是不是在最後一次關閉之前記的。
+/// 純值：帳本不必知道整個開關狀態。
+struct SwitchCloseHistory: Sendable, Equatable {
+    var closedEpochs: [String]
+    var epochsSinceClose: [String]
+
+    /// 沒有關閉紀錄（沒關過、或這一版之前關過又重開）：沒有任何 epoch 算「關閉之前」，帳本照舊。
+    static let none = SwitchCloseHistory(closedEpochs: [], epochsSinceClose: [])
+
+    /// 在 `epoch` 記下的事件是不是在**最後一次關閉之前**（或關閉那一刻）記的：這個家庭關過，而 `epoch` 不是
+    /// 最後一次關閉之後才出現的。比紀錄更舊、已經掉出清單的 epoch 也算（保守）。
+    func isBeforeLastClose(_ epoch: String) -> Bool {
+        guard !closedEpochs.isEmpty else { return false }
+        return !epochsSinceClose.contains(epoch)
     }
 }
 
