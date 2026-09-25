@@ -369,7 +369,7 @@ Big touch targets let kids as young as 4 check off tasks on their own. For iPhon
 3. 在「識別碼」（Identifiers）底下勾「使用者 ID」（User ID）。**原本勾的五種保持勾選**（Device ID、Photos or Videos、Health、Name、Other User Content）→「儲存」（Save）。
 4. 回到頁面，清單多了「使用者 ID」→ 點它的「設定」（Set Up User ID）：
    - 用途（How is this data used?）：只勾「App 功能」（App Functionality）→「下一步」（Next）。
-   - 「是否與使用者的身分連結？」（Is User ID linked to the user's identity?）：**建議選「否」**，和 1.16 已發佈的另外五種一致（全部 Not Linked）。理由：這個 ID 是 Apple 在這個 App 的 iCloud 容器裡指派的代號，我們無法把它對應到真實的人或 Apple ID，也只用來同步家庭資料。**另一個選項「是」**：照 Apple 的定義，資料收集前沒有拿掉使用者 ID 之類的識別碼就算「與身分連結」，User ID 本身就是帳號層級的識別碼；但選「是」就要照同一個理由重新評估另外五種（成員記錄的名字含這個 ID，名單把它和暱稱放在一起），產品頁會變成多種「與你連結」的資料。**這一題由 Austin 決定**（見本檔最後「待決」）。
+   - 「是否與使用者的身分連結？」（Is User ID linked to the user's identity?）：**選「否」**（Austin 2026-09-26 決定），和 1.16 已發佈的另外五種一致（全部 Not Linked）。理由：這個 ID 是 Apple 在這個 App 的 iCloud 容器裡指派的代號，我們無法把它對應到真實的人或 Apple ID，也只用來同步家庭資料。**另一個選項「是」**：照 Apple 的定義，資料收集前沒有拿掉使用者 ID 之類的識別碼就算「與身分連結」，User ID 本身就是帳號層級的識別碼；但選「是」就要照同一個理由重新評估另外五種（成員記錄的名字含這個 ID，名單把它和暱稱放在一起），產品頁會變成多種「與你連結」的資料。**這一題由 Austin 決定**（見本檔最後「待決」）。
    - 「是否用於追蹤？」（Do you or your third-party partners use user ID for tracking purposes?）：「否」（No）→「儲存」（Save）。
 5. 頁面右上「發佈」（Publish）。
 6. 截圖存證；上架後到 App Store 的產品頁確認「App 隱私權」區塊多了「識別碼」。
@@ -447,6 +447,6 @@ We do not access this data or use it for anything other than syncing your family
 
 ---
 
-## 待決（需要 Austin 決定）
+## 已決（Austin 2026-09-26）
 
-- **User ID 的「是否與使用者身分連結」**（5.1 第 4 步）：建議「否」（和 1.16 的另外五種一致）；選「是」就要一併重新評估另外五種，理由都寫在 5.1。其餘都已定案。
+- **User ID 的「是否與使用者身分連結」**（5.1 第 4 步）：**選「否」**（和 1.16 的另外五種一致）；選「是」就要一併重新評估另外五種，理由都寫在 5.1。其餘都已定案。

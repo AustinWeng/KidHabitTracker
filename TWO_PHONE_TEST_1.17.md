@@ -109,7 +109,7 @@
 
 **實測中**：W 不開點點任務。W 萬一被打開了：立刻滑掉，記下時間，回報（下一次備份比對 iPad 摘要時特別看真實小孩那幾列）。
 
-**實測後（收尾之後，開關維持開啟）**：三選一，**建議 (1)**。
+**實測後（收尾之後，開關維持開啟）**：三選一，**Austin 已選 (1)**（2026-09-26）。
 - **(1) 同一天把 W 升到 TestFlight build 4**（sunfly 是內部測試員）：先確認 A 已經合併 iPad 的最後修改（收尾第 1 項做完、A 的畫面看得到），再在 W 開 App → 進家長管理 → 會跳出「第二台」模式的 §6；沒有新差異就不要 PIN、直接加入，名單不用再允許一次（同一個 memberId）。有差異就逐項看（多半是 iPad 上還沒處理的星星差）再決定。這一步順便補了規格 §11.3 第 14 步「成員 Apple ID 的第二台」的實機證據。W 會一直是 TestFlight 版，1.17 上架後從 App Store 更新即可。依據：`MemberActivationFlow.swift:398-409`；`ParentTabView.swift:117-151`；`MemberActivationTests.swift:266-292`。
 - (2) W 一直不開點點任務，等 1.17 上架從 App Store 更新（更新後同樣會跳第二台的 §6）。
 - (3) W 照常用 1.16：**不建議**。她的內容修改會經 iPad 送到 A，但加扣的星星會在 iPad 反覆出「無法解釋的差異」卡，A 之後又改到同一個小孩時還可能被無聲蓋掉（推論，`SnapshotMergeService.swift:942-944`）。
@@ -135,7 +135,7 @@
   5. 預期：程式先確認兩邊至少有一位相同的小孩，才寫入代碼、把角色清成未知（不同 Apple ID 在設定頁推定為成員）。W 加入家庭時已被要求設 0000 以外的 PIN，所以通常不會跳「設定家長 PIN」；**萬一跳出來**（共用的 PIN 還是 0000），新 PIN 會存在兩台共用的家庭資料、經鏡射連 W 一起改，所以設成和 W 相同、太太知道的 PIN（`SettingsView.swift:1768-1778`）。雲端共享卡變成中性說明「你是用家庭代碼加入的家長。建立家庭的裝置所做的變更會同步到這台；在這台做的修改目前只保存在這台裝置。」
 - **iPad 原本裝著點點任務、但是別的家庭或別的帳號**：停，回報。
 
-**iPad 和 Mac 配對**：用線接 Mac、解鎖 iPad、按「信任這台電腦」→ Mac 上 `xcrun devicectl list devices` 看得到 iPad 的 Identifier。A 的 TestFlight 版容器拉得下來（9/25 實測）；iPad 如果回報要開「開發者模式」（Developer Mode），要不要開由 Austin 決定（設定 → 隱私權與安全性 → 開發者模式，會重新開機）；不開就沒有 iPad 的容器備份，不開測（§0.1 第 8 項）。
+**iPad 和 Mac 配對**：用線接 Mac、解鎖 iPad、按「信任這台電腦」→ Mac 上 `xcrun devicectl list devices` 看得到 iPad 的 Identifier。A 的 TestFlight 版容器拉得下來（9/25 實測）；iPad 如果回報要開「開發者模式」（Developer Mode）：**Austin 已同意開**（2026-09-26）。設定 → 隱私權與安全性 → 開發者模式 → 開啟，iPad 會重新開機，開機後再按一次「開啟」確認；實測收尾後可以關掉。開了還是拉不下容器，就沒有 iPad 的備份，不開測（§0.1 第 8 項）。
 
 ### 1.7 這次涵蓋什麼
 
@@ -393,7 +393,7 @@ zsh ~/DianDianTest117/ddsummary.sh "$OUT" > "$OUT.summary.txt"; echo "摘要結�
 
 A、iPad 都滑掉 App →（Mac 貼好 `RUNSHEET_1.17.md` 三.4 的小工具、DA／DB 填好）→ `bk2 pre` → 照 §3.5 第 3 點判定成功（**第一次最重要**：版面那一行、家庭一列、Angela 與 Patty）→ 重開兩台。另外兩台各做一次「匯出家庭資料」（設定 → 資料管理 →「匯出家庭資料」→ 存到「檔案」→ 從「檔案」App AirDrop 到 Mac），A 另做「日記備份」（分享 → AirDrop 到 Mac）。**這些只做分析用**（§9 R5）。
 
-- iPad 拉不下來（例如要開發者模式而 Austin 決定不開）：不開測。
+- iPad 拉不下來（開了開發者模式還是不行）：不開測。
 - 比對 `pre-A` 與 `pre-B` 兩份摘要的「真實小孩逐人明細」：不同的地方就是 W／iPad 上沒傳到 A 的單向修改，段 2 的 §6 清單會列出它們（§1.5）。先讓 Claude 看過、Austin 決定能不能接受。
 
 ### P5 【Console 寫入 C1｜需要 Austin 當場授權】minBuild 0→4（約 5 分）
@@ -856,7 +856,7 @@ xcodebuild test -project KidHabitTracker.xcodeproj -scheme KidHabitTracker \
   - 上面兩張清單以外的任何差異都算失敗，回報。
 - [ ] 5. **Console 最終快照**：同第 2 項的 Console 三行，截圖。
 - [ ] 6. **裝置**：A、iPad 留在 TestFlight 1.17.0 (4)、「自動更新」維持關閉（送審 build 定案前不要被更新）；**不要刪 App**。兩台「自動鎖定」改回原本的設定。iPad 之後照常給家裡用：它就是「用家庭代碼加入、另一個 Apple ID 的小孩 iPad」，雙向開著。
-- [ ] 7. **W**：照 §1.5「實測後」處理（建議同一天升 build 4、做第二台的簡短檢視）。在那之前 W 仍然不開點點任務。
+- [ ] 7. **W**：照 §1.5「實測後」處理（Austin 已決定：同一天升 build 4、做第二台的簡短檢視）。在那之前 W 仍然不開點點任務。
 - [ ] 8. **影片**：`~/DianDianTest117/shots/review_video_1.17.mp4` 已剪好、沒有 Angela、Patty 的名字或頭像（Claude 抽格檢查）。
 - [ ] 9. 填 §11 的紀錄，截圖整理到 `~/DianDianTest117/shots/`；備份資料夾留到 1.17 上架後兩週。
 

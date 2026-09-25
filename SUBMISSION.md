@@ -75,7 +75,7 @@
 - [ ] 重跑一次唯讀的 `asc_state_117.py`（`ASC_STATE_1.17.md` 是 9/23 的盤點）。
 - [ ] `asc_push_117.py push --build 4 --with-promo --shots-dir <60 張那一組>` 先 dry-run 看過（腳本 2026-09-25 已改：預設讀 repo 的 `APPSTORE_COPY_1.17.md` 與 `APPSTORE_REVIEW_NOTES.md`；What's New 沒有「雙向同步」、備註不是開啟版就擋；`--with-description` 會中止）→ 再加 `--notes-file <repo>/APPSTORE_REVIEW_NOTES.md --apply`。**repo 要先合併 claude/1.17-twoway**，不然預設路徑讀到的是舊文案（腳本會擋）。
 - [ ] 描述兩行在 ASC 網頁手改（APPSTORE_COPY_1.17.md 第三節）→ `asc_push_117.py verify --build 4` 全部 PASS（含三語描述、推廣文字、備註、build 4）。
-- [ ] App 隱私標籤加 Identifiers → User ID（APPSTORE_COPY_1.17.md 第五節；「是否與身分連結」Austin 決定）→ 發佈。
+- [ ] App 隱私標籤加 Identifiers → User ID（APPSTORE_COPY_1.17.md 第五節；「是否與身分連結」選「否」（Austin 9/26 決定））→ 發佈。
 - [ ] 隱私權政策補一段家庭同步說明（四段，含成員名單那一句與旅行共享；APPSTORE_COPY_1.17.md 5.2；Austin 在 privacypolicies.com 自己發布）。
 - [ ] 審核影片上傳到「App 審查資訊」的附件（腳本不處理附件）。
 - [ ] Console 最後核對：minBuild ≤ 送審 build、開關是 1。
