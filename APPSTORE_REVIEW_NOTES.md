@@ -151,7 +151,7 @@ Info.plist 只有兩個 usage description：
 - Analytics：User Content → **Photos or Videos**
 - App Functionality：Contact Info → **Name**；User Content → **Other User Content**
 
-**PrivacyInfo.xcprivacy 宣告**（全部 Linked = No、Tracking = No、Purpose = App Functionality）：Name、Other User Content、Photos or Videos、**Device ID**。
+**PrivacyInfo.xcprivacy 宣告**（2026-09-28 build 11 候選；全部 Linked = Yes、Tracking = No、Purpose = App Functionality）：Name、Other User Content、Photos or Videos、Device ID、Health、User ID。原始 CloudKit 帳號代號與家庭代碼、家庭快照仍可關聯，不符合收集前匿名化；Apple 的身分定義包含帳號與裝置。上段「目前四種」及下方 Not Linked 均為歷史狀態，不是本次送審指示。ASC 公開標籤修正正待使用者確認，尚未發布；政策的家庭同步缺漏與未滿 16 歲排除文字也尚未結案。
 
 **2026-09-19 12:3x 已處理並發布**（ASC 網頁；App Privacy 的資料類型變更立即生效，不需新版本）：現在是 Data Not Linked to You → Identifiers（Device ID）、User Content（Photos or Videos、Other User Content）、Health & Fitness（Health）、Contact Info（Name），全部 Used for App Functionality、不用於追蹤。以下是處理前的對照紀錄：
 

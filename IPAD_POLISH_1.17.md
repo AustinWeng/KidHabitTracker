@@ -1,0 +1,71 @@
+# 1.17 iPad 操作介面收尾
+
+## 變更
+
+- iPad 家長 PIN 改用專用面板：直向上下布局、橫向左右布局，完整視窗數字鍵 96 pt，短視窗 80 pt，窄視窗保持至少 44 pt；可捲動並支援 Dynamic Type。
+- iPad 寶寶／家長分類改為底部大按鈕導覽，保留 TabView selection、原頁面 NavigationStack 與捲動狀態。iPhone 繼續原生分類列與原 PIN 布局。
+- 塗鴉返回／回總覽按鈕改紙色底與細框，適用 iPhone、iPad；動作不變。
+- 設定頁同步技術資訊改為預設收合的「同步診斷」，需要時展開；上次檢查、重要問題提示與舊版旅行清理重試仍顯示在收合區外。
+- Localization 已補齊：本輪新增「同步診斷」、iCloud 備份暫時無法使用提示、「分類導覽」與待審核數量四筆字串，繁體中文／英文／日文皆已提供翻譯；三語實際畫面與 VoiceOver 驗收尚未完成。
+- 送審版本 A 的三語 What's New 已加入 iPad PIN 直橫布局、大分類按鈕與設定技術資訊收合，並更新 LF／CRLF 精確字元數；既定雙向同步、隱私文案及版本 B 未變更。
+- `ICloudImportWaitingView.swift` 的 `-screenshotImportWaitSkip` 已限制在 `#if DEBUG`，Release 的 `showSkip` 預設為 false；正式匯入等待流程不變。
+- 補齊既有發佈清單要求的 Health、User ID Privacy Manifest 宣告，無新增資料蒐集流程。本機候選六項 Health、User ID、Name、Other User Content、Photos or Videos、Device ID 的 `NSPrivacyCollectedDataTypeLinked` 均已為 true；Tracking 均為 false、Purpose 均為 App Functionality。此為本機實值，ASC 公開隱私標籤待使用者確認，尚未發布，不宣稱合規結案。
+- ASC 2026-09-28 唯讀查詢共 54 個 build，歷史最大 build 10；本次 1.17.0 使用 build 11，符合專案跨版本遞增規則。
+
+## 已執行驗證
+
+- iPad 13 吋 iOS 27 Simulator：PIN 輸入、刪除、一次錯碼提示、正確解鎖通過。
+- 寶寶今天／獎勵／日記／我的四分類逐項切換；回到我的保留捲動位置；頁末內容可完整捲出。
+- 家長分類按鈕一般字級約 122 × 68 pt，寶寶約 134 × 68 pt；已消除審核圖示誤帶 selected 無障礙屬性。
+- iPad mini iOS 27：直向、橫向 PIN 全鍵可見；家長五分類可見。
+- 最大輔助字體：按鍵數字與刪除鍵可放大、底部分類可橫向捲動。最終 iPad mini 日文 AX 截圖已核對：ScaledMetric 標題完整換行，0–9 與刪除鍵均完整可見（`ipadmini_pin_ja_ax_final.png`）。
+- iPhone 17 Pro iOS 26.5：原生分類列保留，PIN 仍為既有 72 pt 鍵盤。
+- ParentManagementFixTests：14 passed、0 failed、0 skipped；含 PIN lockout policy。
+- Full tests r2：1,507 passed、0 failed、5 skipped（總數 1,512）；以 `xcresulttool get test-results summary` 讀取 `ui117_full_tests_r2.xcresult` 確認，結果為 Passed，裝置為 iPhone 17 Pro UI117／iOS 26.5 Simulator。5 項 skipped 不算已驗證通過。
+- 截圖掛鉤修正後新增 `SyncSafetyReviewTests.testImportWaitScreenshotShortcutIsDebugOnly`，檢查參數僅在 DEBUG 分支、Release 預設 `showSkip = false`，並保留正常等待。以 `xcresulttool get test-results summary` 讀取 `ui117_syncsafety_final.xcresult`，target suite 為 23 passed、0 failed、0 skipped；此為新增測試後的定向驗證，不併入前次 full tests 數字。
+- iPad mini 設定「同步診斷」收合／展開已由主 agent 實際點擊；fresh 核對兩張 final 截圖，收合時隱藏技術內容，展開時可見本機儲存與旅行共享診斷。這組畫面未涵蓋真實同步錯誤警告。
+- fresh 目視 mini 英文 PIN 橫向與日文 gate 橫向 final 截圖：左右布局、標題／說明、0–9 與刪除鍵完整可見，英文預設 PIN 提示亦完整；設定收合／展開 final 截圖的卡片內容無文字溢出。單張設定截圖仍不能證明捲到底後清單完全避開底部分類列。
+- ReleaseHooks 512 KB 堆疊閘門 r2：主 agent 回報 session60618 exit 0、76/76 PASS、0 FAIL。fresh 讀取輸出目錄的 build.log，確認 Release 組態、DEBUG 掛鉤及 `-stack_size 0x80000`，並核對 candy／storybook／classic／doodle 各 19 張、共 76 張截圖；目錄未另存執行結果摘要，PASS 數字與 exit code 依主 agent 的 session 回報記錄。此閘門不取代 PIN、Dynamic Type 或實際點擊驗收。
+- fresh diff 確認截圖掛鉤修正僅新增 4 行條件編譯；`skipDelay = .seconds(12)`、`.task` 等待、取消時 return 與最後 `showSkip = true` 均未修改。r2 archive 與其正式 export IPA 的 binary 掛鉤掃描均已通過，詳見下段。
+- 驗證只用 Simulator 合成資料；未更動真實家庭資料。
+
+## 正式本機 export 最終驗證（2026-09-28，未上傳）
+
+- 來源程式 commit：`abe90a8b2bb18646f36edf8b3844bf903d7cb6aa`。主 agent 回報 r2 archive 及 app-store-connect 本機 export 均成功；fresh 驗證的是實際 `export_r2/KidHabitTracker.ipa`，未重新 export。
+- PASS：解包 App 的版本／build 為 `1.17.0 / 11`，Bundle ID 為 `com.austinweng.KidHabitTracker`。
+- PASS：`codesign --verify --deep --strict` exit 0；簽章為 `Apple Distribution: Maochiao Weng (4LBU4C8HPU)`，Team 為 `4LBU4C8HPU`。
+- PASS：實際簽章 entitlements 為 `get-task-allow=false`、`aps-environment=production`、`com.apple.developer.icloud-container-environment=Production`，iCloud service 為 CloudKit；containers 恰為 `iCloud.com.austinweng.KidHabitTracker` 與 `iCloud.com.austinweng.KidHabitTracker.travel`。
+- PASS（封裝實值）：Privacy Manifest 恰含 Health、UserID、Name、OtherUserContent、PhotosorVideos、DeviceID 六項，全部 Linked=true、Tracking=false、Purpose=AppFunctionality。全域 Tracking=false、TrackingDomains 為空；required-reason API 為 UserDefaults／CA92.1、FileTimestamp／C617.1。此結果不代表 ASC 公開隱私標籤已確認或發布，也不作合規結論。
+- PASS（靜態 binary 檢查）：`strings -a` 未找到 `-screenshotImportWaitSkip`、`-screenshotMode`、`-screenshotGallery`、`DoodleComponentGallery`、`GalleryFullPage`，亦無任何 `-screenshot` 參數字串；`otool -arch arm64 -l` 顯示 `LC_MAIN stacksize=0`，未殘留 512 KB 測試覆寫。
+- IPA SHA-256：`6221cb656dea8b3faa6e7b9f1ddd9baf0304de6af8ac1359fa4245ff5b654fe2`。以上驗證只對應此 IPA；後續重匯出須重新核對。
+- archive 先前的 Apple Development 簽章為 export 前中間狀態，不列為產品缺陷；正式 IPA 已重簽並通過上述 Distribution／Production 檢查。
+
+## 證據位置（本機，不隨 Git 發布）
+
+- `/Users/austinweng/DianDianTest117/release117b11/KidHabitTracker_v1.17.0_b11_r2.xcarchive`
+- `/Users/austinweng/DianDianTest117/release117b11/export_r2/KidHabitTracker.ipa`
+- `/Users/austinweng/DianDianTest117/release117b11/export_r2/verify-7t9Mr0/Payload/KidHabitTracker.app`（本次新 mktemp 解包目錄；Info.plist、PrivacyInfo.xcprivacy、簽章與 executable 實值來源）
+- `/Users/austinweng/DianDianTest117/ui117_parent_tests.xcresult`
+- `/Users/austinweng/DianDianTest117/ui117_full_tests_r2.xcresult`
+- `/Users/austinweng/DianDianTest117/ui117_syncsafety_final.xcresult`
+- `/Users/austinweng/DianDianTest117/ui117_stack_release_r2/`（build.log 與四風格共 76 張截圖；執行結果見主 agent session60618）
+- `/Users/austinweng/DianDianTest117/shots/ipadmini_pin_ja_ax_final.png`
+- `/Users/austinweng/DianDianTest117/shots/ipadmini_pin_en_landscape_final.png`
+- `/Users/austinweng/DianDianTest117/shots/ipadmini_gate_ja_landscape_final.png`
+- `/Users/austinweng/DianDianTest117/shots/ipadmini_settings_collapsed_final.png`
+- `/Users/austinweng/DianDianTest117/shots/ipadmini_settings_expanded_final.png`
+- `/Users/austinweng/DianDianTest117/shots/ipad_ui_pin_portrait_v3.png`
+- `/Users/austinweng/DianDianTest117/shots/ipad_ui_pin_landscape_v2.png`
+- `/Users/austinweng/DianDianTest117/shots/ipad_ui_child_today_v2.png`
+- `/Users/austinweng/DianDianTest117/shots/ipad_ui_child_profile_scrolled_v2.png`
+- `/Users/austinweng/DianDianTest117/shots/ipad_ui_pin_accessibility_v3.png`
+- `/Users/austinweng/DianDianTest117/shots/ipadmini_ui_pin_portrait_v3.png`
+- `/Users/austinweng/DianDianTest117/shots/ipadmini_ui_pin_landscape_v3.png`
+- `/Users/austinweng/DianDianTest117/shots/iphone_ui_parent_v3.png`
+- `/Users/austinweng/DianDianTest117/shots/iphone_ui_pin_v3.png`
+
+## 尚未宣稱通過
+
+Split View 窄視窗實際操作、四風格完整視覺細節矩陣，以及新 build 雙實機 UI 驗證仍待完成。真實同步錯誤警告顯示、Localization 完整三語畫面及 VoiceOver 亦尚未全部驗收；上述 full tests 與 ReleaseHooks 閘門結果只對應各自已執行的版本，後續修改不能直接沿用為通過。
+
+正式 r2 archive 與本機 export 已完成，IPA 檢查結果見上段；尚未 upload，不代表 ASC 處理或送審已完成。封裝 manifest 六項 Linked=true 已核對，ASC 公開隱私標籤仍待使用者確認、尚未發布，不宣稱合規通過。送審仍需原 SUBMISSION.md 的段 10 與隱私／素材門檻結案。
