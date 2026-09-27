@@ -93,15 +93,11 @@ struct ParentTabView: View {
                 }
                 .tag(4)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if UIDevice.current.userInterfaceIdiom == .pad {
-                TabletTabBar(
-                    selection: $appState.selectedParentTab,
-                    area: .parent,
-                    approvalBadge: pendingApprovalBadge
-                )
-            }
-        }
+        .modifier(TabletBottomNavigation(
+            selection: $appState.selectedParentTab,
+            area: .parent,
+            approvalBadge: pendingApprovalBadge
+        ))
         .tint(parentUIStyle == .classic ? Color.appPrimary : Color.doodleInk)
         .environment(\.parentUIStyle, parentUIStyle)
         .onAppear {

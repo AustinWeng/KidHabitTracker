@@ -235,14 +235,17 @@ struct TodayView: View {
             .onAppear {
                 #if DEBUG
                 // 慶祝動畫驗證鉤子（比照 -screenshotMode / -screenshotTab）：
-                // fireworks＝直接呈現全完成慶祝 overlay；fountain＝循環播放星星噴泉；
+                // fireworks＝先核可今日任務，再呈現與背景進度一致的慶祝畫面；
+                // fountain＝循環播放星星噴泉；
                 // complete＝今日任務全數改為已核可 —— 資料變成全 approved 後
                 // 會經 autoCelebrateIfNeeded 自動放一次煙火（同正式邏輯），
                 // dismiss 後可驗 100% 進度卡＋「點我再看煙火」提示。
                 let args = ProcessInfo.processInfo.arguments
                 if let arg = args.first(where: { $0.hasPrefix("-screenshotCelebration=") }) {
                     switch String(arg.dropFirst("-screenshotCelebration=".count)) {
-                    case "fireworks": showCelebration = true
+                    case "fireworks":
+                        approveAllTodaysTasks()
+                        showCelebration = allTasksDone
                     case "fountain": fountainLoopMode = true
                     case "complete": approveAllTodaysTasks()
                     default: break
@@ -739,7 +742,7 @@ struct TodayView: View {
     }()
 
     #if DEBUG
-    /// -screenshotCelebration=complete：把今日任務全部改為已核可
+    /// -screenshotCelebration=complete / fireworks：把今日任務全部改為已核可
     /// （比照 DataSeeder demo 口徑補 reviewedAt / pointsAwarded），
     /// 讓進度卡的 100% 態＋「點我再看煙火」提示入鏡。
     /// 只改資料、不自動彈慶祝 —— overlay 本身由 fireworks 鉤子驗。

@@ -53,11 +53,7 @@ struct ChildTabView: View {
                 }
                 .tag(3)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if UIDevice.current.userInterfaceIdiom == .pad {
-                TabletTabBar(selection: $appState.selectedChildTab, area: .child)
-            }
-        }
+        .modifier(TabletBottomNavigation(selection: $appState.selectedChildTab, area: .child))
         .tint(Color.doodleInk)
         .onAppear { DoodleTabBarStyler.apply() }
         .onChange(of: doodlePalette) { DoodleTabBarStyler.apply() }
@@ -74,6 +70,27 @@ struct TabletSystemTabBarVisibility: ViewModifier {
     func body(content: Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             content.toolbar(.hidden, for: .tabBar)
+        } else {
+            content
+        }
+    }
+}
+
+/// Reserve actual layout height: a TabView can ignore safe-area insets applied
+/// outside its navigation stacks, leaving fixed bottom content behind the bar.
+struct TabletBottomNavigation: ViewModifier {
+    @Binding var selection: Int
+    let area: TabletTabBar.Area
+    var approvalBadge: Int = 0
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            VStack(spacing: 0) {
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                TabletTabBar(selection: $selection, area: area, approvalBadge: approvalBadge)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         } else {
             content
         }
