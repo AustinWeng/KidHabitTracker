@@ -1,5 +1,19 @@
 # 1.17 iPad 操作介面收尾
 
+## 2026-09-28 最新 r3 狀態（優先於下方歷史）
+
+- **候選程式：`53df57f`，1.17.0 build 11。** `TabletBottomNavigation` 改以 VStack 實際預留底欄高度（actual bar height），Parent／Child 共用；不再依賴 TabView 外的 safeAreaInset。DEBUG fireworks 先 `approveAllTodaysTasks()`，再設 `showCelebration = allTasksDone`，避免全完成提示與背景進度矛盾。
+- **Fresh code PASS（限定三檔 diff）**：ChildTabView／ParentTabView／TodayView 未見具體阻擋；iPhone 分支回傳原 content，TabView selection／tags 與 NavigationStack 未改，裝置類型分支不隨旋轉／視窗寬度切換。大字級仍按底欄實際高度布局並保留橫向捲動備援；fixture 呼叫與 helper 均有 DEBUG guard，正式 Release 不含此修改。
+- **13 吋直橫／清單 render PASS（底部無遮擋）**：地圖直向摘要 y1142–1235、bar y1272；橫向摘要 y798–891、bar y928；家長總覽捲到底的最後拒絕記錄 y836–850、bar y928（座標依主 agent 實點回報）。fresh 目視直橫地圖、家長總覽與小孩頁末，摘要、末列及卡片底緣均完整在 bar 上方。這些是混語合成資料幾何圖，**不作正式商店素材 PASS**。
+- **Full tests r3：1512 passed／0 failed／1 skipped，共 1513，Passed；主 agent 回報 exit 0。** 本 context 唯讀 `xcresulttool` 已核對 `/Users/austinweng/DianDianTest117/ui117_full_tests_r3.xcresult`（iPhone 17 Pro UI117／iOS 26.5），runtime warnings 為空。唯一 skip：`StarSimulatorTests/testStarProperty_exploreRange()`，原因「沒有設 STAR_PROPERTY_RANGE（排查用，驗收只看 1…2000）」；不是執行失敗，也不算該項通過。
+- **r3 archive／export 已成功，實際 IPA fresh 驗證 PASS（Schrodinger）**：版本 1.17.0／11；`codesign --verify --deep --strict --all-architectures`、Apple Distribution、Production iCloud 兩個既有 container／APS、get-task-allow=false；六項 Linked=true／Tracking=false／AppFunctionality；binary 無 `-screenshot`，LC_MAIN stacksize=0。本輪已唯讀核對下列 verification.log；程式 commit 依建置交接指定，不從 IPA 反推。
+- r3 IPA SHA-256：`dfcf2cdf5a778b7fe977fc43cc85922040142dccf626c398032a1159576f34e3`。證據：`/Users/austinweng/DianDianTest117/release117b11/export_r3/verify-7Q47xPW2/verification.log`；僅適用該 IPA，不代表已上傳。
+- **r3 mini ReleaseHooks 512 KB 四風格 stack76 仍進行中，最新回報 13/76、0 fail，尚非全數 PASS。** 新 30 張 iPad 商店素材逐語重種重拍進行中，尚未最終視覺驗收。**r2 非最終候選，其 IPA／76 張 PASS 不得移植為 r3 PASS。**
+- **送審狀態**：privacy 公開六項 Linked Yes／外部政策確認與發布仍 pending，Production 段 10 尚未做，逐次寫入仍須確認；**未 upload／未 submit，releaseType MANUAL**。一般 upload／metadata／submit 已獲授權，門檻通過後直接進行，不重問一般流程授權。
+- **限制仍保留**：本輪 r3 未實測最大 AX／Split View、完整 VoiceOver 或新 build 雙實機 UI；舊版相關畫面驗證不可當新修改的全面驗收。
+
+本輪幾何證據位於 `/Users/austinweng/DianDianTest117/shots/`：`ipad_map_inset_r3_retry.png`、`ipad_map_landscape_inset_r3.png`、`ipad_parent_bottom_inset_r3.png`、`ipad_child_bottom_inset_r3.png`。
+
 ## 變更
 
 - iPad 家長 PIN 改用專用面板：直向上下布局、橫向左右布局，完整視窗數字鍵 96 pt，短視窗 80 pt，窄視窗保持至少 44 pt；可捲動並支援 Dynamic Type。
@@ -12,7 +26,7 @@
 - 補齊既有發佈清單要求的 Health、User ID Privacy Manifest 宣告，無新增資料蒐集流程。本機候選六項 Health、User ID、Name、Other User Content、Photos or Videos、Device ID 的 `NSPrivacyCollectedDataTypeLinked` 均已為 true；Tracking 均為 false、Purpose 均為 App Functionality。此為本機實值，ASC 公開隱私標籤待使用者確認，尚未發布，不宣稱合規結案。
 - ASC 2026-09-28 唯讀查詢共 54 個 build，歷史最大 build 10；本次 1.17.0 使用 build 11，符合專案跨版本遞增規則。
 
-## 已執行驗證
+## 先前已執行驗證（r2 等歷史；不替代上述 r3 結果）
 
 - iPad 13 吋 iOS 27 Simulator：PIN 輸入、刪除、一次錯碼提示、正確解鎖通過。
 - 寶寶今天／獎勵／日記／我的四分類逐項切換；回到我的保留捲動位置；頁末內容可完整捲出。
@@ -29,7 +43,7 @@
 - fresh diff 確認截圖掛鉤修正僅新增 4 行條件編譯；`skipDelay = .seconds(12)`、`.task` 等待、取消時 return 與最後 `showSkip = true` 均未修改。r2 archive 與其正式 export IPA 的 binary 掛鉤掃描均已通過，詳見下段。
 - 驗證只用 Simulator 合成資料；未更動真實家庭資料。
 
-## 正式本機 export 最終驗證（2026-09-28，未上傳）
+## r2 正式本機 export 驗證（歷史，非最終候選，未上傳）
 
 - 來源程式 commit：`abe90a8b2bb18646f36edf8b3844bf903d7cb6aa`。主 agent 回報 r2 archive 及 app-store-connect 本機 export 均成功；fresh 驗證的是實際 `export_r2/KidHabitTracker.ipa`，未重新 export。
 - PASS：解包 App 的版本／build 為 `1.17.0 / 11`，Bundle ID 為 `com.austinweng.KidHabitTracker`。
@@ -68,4 +82,4 @@
 
 Split View 窄視窗實際操作、四風格完整視覺細節矩陣，以及新 build 雙實機 UI 驗證仍待完成。真實同步錯誤警告顯示、Localization 完整三語畫面及 VoiceOver 亦尚未全部驗收；上述 full tests 與 ReleaseHooks 閘門結果只對應各自已執行的版本，後續修改不能直接沿用為通過。
 
-正式 r2 archive 與本機 export 已完成，IPA 檢查結果見上段；尚未 upload，不代表 ASC 處理或送審已完成。封裝 manifest 六項 Linked=true 已核對，ASC 公開隱私標籤仍待使用者確認、尚未發布，不宣稱合規通過。送審仍需原 SUBMISSION.md 的段 10 與隱私／素材門檻結案。
+正式 r2 archive 與本機 export 的歷史結果見上段，但 r2 已不是最終候選。r3 archive／export 與 IPA fresh 驗證已通過；stack76 最新回報 13/76、0 fail，仍進行中，新 30 圖亦仍進行中。尚未 upload／submit，不代表 ASC 處理或送審已完成。r3 IPA 六項 Linked=true 等實值依頂部 verification.log 獨立核對，未沿用 r2 結果。ASC 公開隱私標籤仍待使用者確認、尚未發布，不宣稱合規通過；送審仍需 SUBMISSION.md 的段 10 與隱私／素材門檻結案，releaseType 維持 MANUAL。

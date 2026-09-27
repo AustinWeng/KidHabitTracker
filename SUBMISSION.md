@@ -1,6 +1,6 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-09-28（build 11 本機候選；六項 Linked Yes 公開變更待確認，未發布）
+> 上次更新：2026-09-28（r3 `53df57f`／build 11；full tests、限定 code／render、IPA fresh PASS；stack76、新 30 圖進行中，隱私與段 10 pending）
 > 目前版本：**1.16.0 (2) 已上架（2026-09-19 13:31 手動發布，READY_FOR_SALE）**，兩機實測紀錄見 TWO_PHONE_TEST_1.16.md｜前一版 1.13.0（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節｜**1.17.0 最新為 build 11 本機候選，未上傳、未送審**；9/25 的 build 4（5bff3e2，當日 21:43 VALID）保留為歷史基準，開著雙向送審的策略不變。最新門檻見下方「1.17.0」節。
 > 下次打開時請說：「**繼續上架點點任務**」
 
@@ -8,7 +8,16 @@
 
 ## 1.17.0 四種介面風格＋跨 Apple ID 雙向同步（**開關開啟送審**）（最新候選 build 11，未上傳、未送審）
 
-### 2026-09-28 最新狀態（優先於下方 9/25 歷史）
+### 2026-09-28 最新 r3 狀態（優先於下方 r2／9/25 歷史）
+
+- **程式基準 `53df57f`／1.17.0 build 11**：Parent／Child 的 TabletBottomNavigation 以 VStack 實際預留 bar 高度；TodayView 的 DEBUG fireworks 先核可今日任務，再依 allTasksDone 顯示。Fresh 三檔 code 驗收 PASS，iPhone 原 content、導航身分、大字級布局機制與 DEBUG guard 未見阻擋。
+- **13 吋直橫地圖及親子清單底部 render PASS**：摘要、最末拒絕記錄及小孩徽章卡底緣均在 bar 上方，無遮擋；主 agent 已實點／捲到底，fresh 目視四張 r3 幾何圖確認。混語測試圖不是正式 marketing 素材；本輪未補做最大 AX／Split View。
+- **Full r3：1512 passed／0 failed／1 skipped，total 1513，Passed／exit 0**。`/Users/austinweng/DianDianTest117/ui117_full_tests_r3.xcresult` 已唯讀 fresh 核對；唯一 skip 是 `StarSimulatorTests/testStarProperty_exploreRange()`：「沒有設 STAR_PROPERTY_RANGE（排查用，驗收只看 1…2000）」。
+- **r3 archive／export 已成功，IPA fresh PASS（Schrodinger）**：1.17.0／11、`codesign --verify --deep --strict --all-architectures`、Distribution、Production iCloud 兩 container／APS、get-task-allow=false、六項 Linked=true／Tracking=false／AppFunctionality、binary 無 `-screenshot`、LC_MAIN stacksize=0。SHA-256：`dfcf2cdf5a778b7fe977fc43cc85922040142dccf626c398032a1159576f34e3`；已唯讀核對 `/Users/austinweng/DianDianTest117/release117b11/export_r3/verify-7Q47xPW2/verification.log`。
+- **mini 512 KB 四風格 stack76 最新回報 13/76、0 fail，仍進行中；新 30 張 iPad 素材逐語重拍進行中**，均不得先填全數 PASS。r2 封裝雖曾通過，**不是最終候選，不得上傳 r2**。
+- **privacy／Production 段 10 仍 pending；未 upload／未 submit；releaseType MANUAL**。使用者已授權門檻通過後直接 upload／metadata／submit，不重問一般流程授權；新增公開六項 Linked Yes、外部政策發布及 Production 每次寫入仍各自確認。詳見 IPAD_POLISH_1.17.md 最新段與下方 checklist。
+
+### 2026-09-28 r2 收尾狀態（歷史；進行中事項以最新 r3 段為準）
 
 - **1.17.0 build 11 是本機候選，尚未 upload、尚未 submit。** 主 agent 唯讀盤點 ASC 全歷史 54 個 build、最大號 10，故候選使用 11。**r2 archive／export 已成功、封裝驗證通過，包含六項 linked=true manifest，但不是最終 ready／可上傳候選**。歷史產物：`/Users/austinweng/DianDianTest117/release117b11/KidHabitTracker_v1.17.0_b11_r2.xcarchive` 與 `export_r2/`；新 UI 修正需 **r3 重驗／重包**。
 - **新 UI／素材待驗**：fresh 商店圖驗收發現 iPad 自訂 bar 遮住旅行頁固定摘要及總覽底部文字。主 agent 已將 TabView 外 safeAreaInset 改為獨立 TabletBottomNavigation VStack 實際預留高度，正在 build／待 render；Schrodinger 另在修 DEBUG 慶祝 fixture，讓 allcomplete 與背景 2/6 一致。**不得上傳 r2 IPA，須新 render 驗收與 r3 封裝驗證通過。**
@@ -84,8 +93,12 @@
 **目前候選 build 11 未 upload、1.17 未 submit。使用者已授權門檻通過後直接執行 upload／metadata／submit，不重問一般流程授權。待確認僅新增的公開六項 Linked Yes／外部政策發布，以及既有 Production 每次寫入；驗收、素材與段 10 等既有門檻仍須完成。以下是待辦，不是已完成紀錄。**
 
 - [ ] 雙機實測（TWO_PHONE_TEST_1.17.md）通過；**段 10 尚未做**；收尾後核對 Console＝{1, 1（或 2）, minBuild ≤ 送審 build, 24}，不得將預期值當已觀測狀態；太太的手機照腳本 §1.5 處理。
-- [ ] 新 TabletBottomNavigation build/render 驗收旅行固定摘要、總覽底部無遮擋；慶祝 fixture 的 allcomplete／背景一致。iPad 素材完成三語、尺寸與內容驗收後，再選定最終素材目錄。
-- [ ] **r2 封裝驗證通過但屬舊候選，不得 upload。** 新 UI 避遮擋修正完成後須 **r3 重驗／重包**，再次核對六項 linked=true manifest 與最終程式修正；候選驗收及適用門檻通過後依既有授權直接 upload 並確認 VALID，**不重問上傳授權，目前尚未上傳**。
+- [x] r3 `53df57f` 三檔 fresh code 與 13 吋直橫地圖／親子清單底部幾何 render PASS；DEBUG 慶祝 fixture 程式已改為先核可再依全完成狀態呈現。
+- [x] Full tests r3：1512 passed／0 failed／1 skipped；唯一 skip 為未設定 STAR_PROPERTY_RANGE 的 `testStarProperty_exploreRange()`。
+- [ ] 新 30 張 iPad 商店素材逐語重拍中；完成三語、尺寸、慶祝狀態與內容視覺驗收後，再選定最終素材目錄。幾何圖 PASS 不代替此項。
+- [x] r3 archive／export 成功，實際 IPA fresh PASS；版本、簽章、Production entitlements、六項 linked=true manifest 與正式 binary 等實值及 SHA-256 已記於最新段。
+- [ ] r3 mini stack76 完成全數驗證（最新回報 13/76、0 fail，仍進行中）。
+- [ ] 候選驗收及適用門檻通過後依既有授權直接 upload r3 並確認 VALID，**不重問上傳授權，目前尚未上傳**；r2 是舊候選，不得 upload。
 - [ ] 審核影片剪好（段 9B 錄的，沒有 Angela、Patty 的名字或頭像）。
 - [ ] 重跑一次唯讀的 `asc_state_117.py`（`ASC_STATE_1.17.md` 是 9/23 的盤點）。
 - [ ] `asc_push_117.py push --build 11 --with-promo --shots-dir <已驗收的最終素材目錄>` 先 dry-run 看過（腳本 2026-09-25 已改：預設讀 repo 的 `APPSTORE_COPY_1.17.md` 與 `APPSTORE_REVIEW_NOTES.md`；What's New 沒有「雙向同步」、備註不是開啟版就擋；`--with-description` 會中止）→ 門檻通過後依既有 metadata 授權加 `--notes-file <repo>/APPSTORE_REVIEW_NOTES.md --apply`，不重問。核對執行 repo 含 claude/1.17-twoway 與最新候選文案，避免讀到舊內容。

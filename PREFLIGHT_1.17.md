@@ -1,18 +1,23 @@
 # 1.17 App Store 送審前檢查（Preflight）
 
-## 2026-09-28 最新候選：1.17.0 build 11（未上傳、未送審）
+## 2026-09-28 最新 r3 候選：53df57f／1.17.0 build 11（未上傳、未送審）
 
 本節優先於下方歷史檢查。**使用者已授權門檻通過後直接 upload／metadata／submit，不重問一般流程授權。** 新增六項 Linked Yes 公開變更、外部政策發布及 Production 每次寫入仍須各自確認；候選產出不代表驗收／送審門檻已清除。
 
 | 項目 | 最新狀態 |
 |---|---|
-| 候選版本 | build 11；主 agent 唯讀盤點 ASC 全歷史 54 個 build、最大 build 號為 10。r2 archive／export 已成功、封裝驗證通過且含六項 linked=true manifest（`/Users/austinweng/DianDianTest117/release117b11/*r2*`）；但新 UI 避遮擋修正需 **r3 重驗／重包**，r2 IPA 不是最終 ready、不得 upload。build 11 尚未 upload，1.17 尚未 submit。 |
+| 候選版本／封裝 | r3 `53df57f`／build 11；主 agent 唯讀盤點 ASC 全歷史 54 個 build、最大 build 號為 10。**r3 archive／export 成功，IPA fresh PASS（Schrodinger）**。r2 已非最終候選，不得 upload；本輪 r3 結果來自獨立實值驗證，未沿用 r2。 |
+| r3 IPA fresh 證據 | 1.17.0／11；`codesign --verify --deep --strict --all-architectures`、Distribution、Production iCloud 兩 container／APS、get-task-allow=false；六項 Linked=true／Tracking=false／AppFunctionality；binary 無 `-screenshot`、LC_MAIN stacksize=0。已唯讀核對 `/Users/austinweng/DianDianTest117/release117b11/export_r3/verify-7Q47xPW2/verification.log`；SHA-256：`dfcf2cdf5a778b7fe977fc43cc85922040142dccf626c398032a1159576f34e3`。 |
+| Full tests r3 | **1512 passed／0 failed／1 skipped，total 1513，Passed／exit 0**。`/Users/austinweng/DianDianTest117/ui117_full_tests_r3.xcresult` 已唯讀 fresh 核對；唯一 skip：`StarSimulatorTests/testStarProperty_exploreRange()`，原因「沒有設 STAR_PROPERTY_RANGE（排查用，驗收只看 1…2000）」；runtime warnings 為空。 |
+| Fresh code | 三檔 diff PASS：Parent／Child 的 TabletBottomNavigation 以 VStack 預留 actual bar height，iPhone 回傳原 content，導覽 selection／tags 不變，大字級仍按實際高度布局；TodayView fireworks 先 approveAllTodaysTasks 再 showCelebration=allTasksDone，呼叫與 helper 均有 DEBUG guard。 |
+| r3 stack gate | mini ReleaseHooks 512 KB 四風格 **stack76 進行中，最新回報 13/76、0 fail**，尚未宣稱全數 PASS；r2 的 76/76 只是歷史結果。 |
 | 隱私分類 | **Name、Other User Content、Photos or Videos、Device ID、Health、User ID：六項 Linked Yes／App Functionality／Not Tracking。** 本機候選 manifest 已修正。 |
 | 分類依據與歷史 | userRecordName 與 FamilyMember 的 memberId／familyCode／dataJSON、FamilySync 名單及旅行共享資料可關聯，收集前未去識別；匿名代號不等於不連結。9/26 User ID Linked No 決定保留為歷史，已被技術證據指出不符，**不可作操作指示**。檔案與行號見 APPSTORE_COPY_1.17.md §5.1。 |
 | 公開 App Privacy | 事實結論已接受；六項 Linked Yes 公開變更待使用者確認，**未寫入／未發布**。本機 manifest 不能替代公開標籤。 |
 | 外部政策 | 最新 curl 據主 agent 回報仍為 Last updated April 14，無 Family Sync；「不服務 16 歲以下」模板與家長管理兒童資料用途矛盾，**pending、送審前必處理**。本機 PRIVACY_POLICY_1.17_DRAFT.md 未核准／未發布，待產品持有人／法律確認。 |
-| iPad 商店素材／UI | Fresh 商店圖發現自訂 bar 遮住旅行固定摘要與總覽底部文字。主 agent 已把 TabView 外 safeAreaInset 改為獨立 TabletBottomNavigation VStack 預留實際高度，正在 build／待 render；DEBUG 慶祝 fixture 的 allcomplete／背景 2/6 一致性另在修正。新圖、UI 與 r3 封裝均待驗，不能以 r2 封裝 PASS 替代。 |
+| iPad render／商店素材 | **13 吋直橫地圖、家長總覽及小孩頁末 fresh render PASS**：摘要、末列與卡片底緣完整在 bar 上方；主 agent 實點／捲到底亦通過。混語幾何圖不代表正式素材 PASS；**新 30 圖逐語重拍進行中**，尚未最終視覺驗收。本輪最大 AX／Split View 未實測。 |
 | 雙機實測 | **段 10 未做**，不得以單元測試或 UI PASS 代替緊急關閉預演。 |
+| 送審／發布 | privacy／Production 段 10 仍 pending；**未 upload／未 submit，releaseType MANUAL**，審核後不自動發布。 |
 
 下方 9/23–9/25 的 build、結論及行號保留歷史上下文；現行候選與尚未完成門檻以本節及 SUBMISSION.md checklist 為準。
 
