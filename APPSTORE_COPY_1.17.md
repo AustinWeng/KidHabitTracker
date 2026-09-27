@@ -1,5 +1,9 @@
 # 1.17.0 App Store 文案（三語，雙向同步開啟送審版）
 
+> **2026-09-28 最新狀態（優先於下方歷史紀錄）**：目前為 **1.17.0 build 11 本機候選**，尚未上傳（upload）、尚未送審（submit）。六項隱私類型應為 **Linked Yes／App Functionality／Not Tracking**，本機候選 manifest 已修正；公開 ASC 標籤變更已向使用者請示，**待確認，未發布**。9/26 的 Linked No 判斷已被技術證據指出不符，不可作操作指示。
+> **未完成門檻與已授權範圍**：外部政策缺 Family Sync 說明且有「不服務 16 歲以下」模板矛盾，仍 pending；iPad 商店素材更新待驗；雙機實測段 10 未做。使用者已授權門檻通過後直接 upload／metadata／submit，不重問一般流程授權；新增公開六項 Linked Yes、外部政策發布與 Production 逐次寫入仍須各自確認。
+> **最新候選失效／重驗狀態**：r2 封裝驗證通過且含新隱私 manifest，但 fresh 商店圖驗收發現 iPad 自訂 bar 遮住旅行固定摘要及總覽底部文字。主 agent 已改為獨立 `TabletBottomNavigation` VStack 實際預留高度，正在 build／待 render；DEBUG 慶祝 fixture 的 allcomplete／背景 2/6 一致性亦在修正。**r2 IPA 是舊候選，不能標最終 ready 或拿去 upload；新 UI 修正須 r3 重驗／重包。**
+
 > **2026-09-25 改寫**（Austin 當天定案：1.17.0 以「跨 Apple ID 雙向同步已開啟」的狀態送審）。**本文件是定稿候選，沒有寫入 ASC**，也沒有動任何原始碼。
 > 上一版（四種風格、What's New 不提雙向同步、審核備註走 B 路線、截圖兩案並列）在 `git show 5bff3e2:APPSTORE_COPY_1.17.md`，整份作廢；它的查證表與風格段落的依據仍然有效，本檔只保留要用到的。
 > 按鈕與頁面名稱逐一對照 build 4（5bff3e2）的 `KidHabitTracker/Resources/Localizable.xcstrings`（第六節）。字數用 python `len()`；三語都沒有 BMP 以外的字元，UTF-16 數與 `len()` 相同；「換行以 CRLF 計」另外列（`asc_push_117.py` 取三者最大值比上限）。
@@ -13,18 +17,18 @@
 4. **描述＝草稿加雙向同步一句**：三語都要換兩行（第 40 行介面風格、第 41 行跨裝置同步），**在 ASC 網頁手改**（D14；腳本一語只能換一行，這一版改成腳本不寫描述）。
 5. **審核備註改寫成「送審時已開啟」版，中英兩份**：定稿在 `APPSTORE_REVIEW_NOTES.md`（「ASC 貼上版」與「審核備註中文對照」）；**附操作影片、不提供示範家庭**（D7）。B 版作廢。
 6. **隱私**：政策補一段家庭同步說明（含 Austin 定案的成員名單那一句）；App 隱私標籤照實加 **Identifiers → User ID**（App 功能、不追蹤）（D12）。第五節。
-7. **商店截圖沿用現有 60 張**（小孩糖果貼紙、家長清爽繪本），不重拍。
+7. **歷史決定（9/25）**：商店截圖原定沿用現有 60 張（小孩糖果貼紙、家長清爽繪本）、不重拍；9/28 因 iPad UI 更新，iPad 素材改為更新待驗，依第八節。
 8. **一次全部發布，不分階段**（releaseType MANUAL，審核通過後由 Austin 手動發布）。
 
 ---
 
 ## 一、What's New（此版本的新功能，上限 4,000 字元）
 
-依據：計畫 §5.3 的三語草稿，加上 (a) 第一條「修正」（朋友的問題）；(b) 第三條改成先講總覽的提示（G1 總覽橫幅已在 build 4 實作：建立家庭那支手機的「總覽」最上方出現「「…」想同步修改」，點了直接到「家庭成員」）；(c) 最後一條隱私句（寫法照 1.16 What's New 的隱私句，內容照 App 內「關於家庭同步資料」頁：還沒合併的修改存在公開資料庫、知道代碼又登入 iCloud 的人讀得到）。「延後一天」依據送審時 heldChildDeletionHours＝24，之後改時數要跟著改。空一行之後的「新增兩種畫面風格…」到結尾，和上一版的版本 A 逐字相同（python 核對）。
+依據：計畫 §5.3 的三語草稿，加上 (a) 第一條「修正」（朋友的問題）；(b) 第三條改成先講總覽的提示（G1 總覽橫幅已在 build 4 實作：建立家庭那支手機的「總覽」最上方出現「「…」想同步修改」，點了直接到「家庭成員」）；(c) 最後一條隱私句（寫法照 1.16 What's New 的隱私句，內容照 App 內「關於家庭同步資料」頁：還沒合併的修改存在公開資料庫、知道代碼又登入 iCloud 的人讀得到）。「延後一天」依據送審時 heldChildDeletionHours＝24，之後改時數要跟著改。原有風格段與選人畫面條目沿用上一版版本 A；2026-09-28 在「也包含」追加 iPad PIN 直橫布局、大分類按鈕及設定同步技術資訊收合，既定雙向同步與隱私文案不變。
 
 ### 版本 A：送審用（雙向同步開啟版）
 
-**zh-Hant（繁體中文，主要語言）　1,021 字元**
+**zh-Hant（繁體中文，主要語言）　1,098 字元**
 
 ```
 家長之間的雙向同步來了：另一位家長不論用哪個 Apple ID 加入，在自己裝置上做的修改，現在也會同步給全家
@@ -49,9 +53,11 @@
 
 也包含：
 - 「誰在使用？」選人畫面：家裡有 3 個以上小孩時，卡片改成自動換行、置中排列，不會再被擠壓變形或看不到內容
+- iPad 家長 PIN 採專用直向／橫向布局，孩子與家長都有更好點的大分類按鈕
+- 設定頁的同步技術資訊預設收合，需要時再展開，重要問題提示仍會顯示
 ```
 
-**en-US（English）　3,015 字元**
+**en-US（English）　3,241 字元**
 
 ```
 Two-way sync between parents: whichever Apple ID the other parent joins with, the changes they make on their own device now reach the whole family.
@@ -76,9 +82,11 @@ Look & Feel
 
 Also in this release:
 - The "Who's playing?" picker: with 3 or more kids, cards now wrap onto centered rows instead of getting squeezed or cut off
+- iPad gets a dedicated parent PIN layout for portrait and landscape, plus larger navigation buttons for kids and parents
+- Technical sync details in Settings now stay collapsed until needed; important warnings remain visible
 ```
 
-**ja（日本語）　1,450 字元**
+**ja（日本語）　1,560 字元**
 
 ```
 保護者どうしの双方向同期に対応：もうひとりの保護者がどのApple IDで参加しても、その端末での変更が家族みんなに届くようになりました
@@ -103,6 +111,8 @@ Also in this release:
 
 このバージョンには次も含まれます：
 - 「だれがつかう？」画面：お子さんが3人以上いる家庭でも、カードが自動で折り返して中央にそろい、つぶれたり見えなくなったりしなくなりました
+- iPadの保護者PIN画面が縦向き・横向き専用レイアウトに対応。子ども・保護者のタブも大きなボタンで選びやすくなりました
+- 設定の同期に関する技術情報は必要なときだけ展開できます。重要な警告は引き続き表示されます
 ```
 
 ### 舊的版本 A（只講風格）與版本 B（「準備中」）
@@ -172,10 +182,10 @@ Two-way sync is here: parents and a child's iPad on any Apple ID can now edit fa
 
 ### 網頁手改步驟（Austin）
 
-1. 先照 SUBMISSION.md 用 `asc_push_117.py push --build 4 --with-promo … --apply` 建好 1.17.0 版本記錄（新建時 ASC 會把 1.16.0 的描述複製過來）。
+1. 待候選驗收、build 11 上傳及適用門檻完成後，依使用者既有 metadata 授權，照 SUBMISSION.md 用 `asc_push_117.py push --build 11 --with-promo …` dry-run，再加 `--apply` 建好 1.17.0 版本記錄（新建時 ASC 會把 1.16.0 的描述複製過來），不重問一般寫入授權。新增隱私標籤／政策公開變更仍依第五節各自確認。
 2. App Store Connect →「App」→ 點點任務 → 左側 iOS 的「1.17.0 準備提交」（Prepare for Submission）→ 右上的語言選單選「繁體中文」→「描述」（Description）欄：找到第 40 行「- 兩種介面風格：手繪塗鴉或經典簡約」換成下面完整新版的第 40 行；第 41 行「- 跨裝置同步，家庭代碼可讓另一位家長一起管理」換成第 41 行 →「儲存」（Save）。最省事的做法是整欄清空、貼上下面「完整新版」的整段。
 3. 語言選單切「英文（美國）」與「日文」，照做。
-4. Mac 上跑 `python3 asc_push_117.py verify --build 4`：三語「描述 … 與第三節完整新版一致」都要 PASS（逐字比對；只忽略換行格式 CRLF／LF 與整段頭尾的空白，**每一行行尾多出的空白仍會判成不一致**）。
+4. Mac 上跑 `python3 asc_push_117.py verify --build 11`：三語「描述 … 與第三節完整新版一致」都要 PASS（逐字比對；只忽略換行格式 CRLF／LF 與整段頭尾的空白，**每一行行尾多出的空白仍會判成不一致**）。
 
 ### 完整新版
 
@@ -357,28 +367,34 @@ Big touch targets let kids as young as 4 check off tasks on their own. For iPhon
 
 ## 五、隱私
 
-### 5.1 App 隱私標籤：加 Identifiers → User ID（點擊步驟給 Austin）
+### 5.1 App 隱私標籤：六項 Linked Yes（待使用者確認公開，未發布）
 
-**為什麼要加**：開關打開之後，家庭記錄（`_world` 可讀）的成員名單 `extRosterJSON` 會寫出每一位加入者的 CloudKit userRecordName（帳號層級的 ID），成員記錄的名字 `family-<代碼>-m-<userRecordName>` 也含它；1.16 起快照的 `travelOwnerRecordName`（開始共享旅行那位家長）也是同一種 ID，這次一併涵蓋。上一版文件把它算進 Device ID、結論是不用改；Austin 2026-09-25 照計畫 D12 改成照實加 User ID。其他五種（Device ID、Photos or Videos、Health、Name、Other User Content）維持 1.16 的答案。
+**技術結論（2026-09-28）**：CloudKit userRecordName 是帳號層級識別碼；`FamilyMember` 的 recordName、memberId、familyCode 與 dataJSON，以及 `FamilySync.extRosterJSON`，可把帳號與家庭資料連結。收集前沒有移除識別碼或切斷這些關聯；canonicalize／hash 是同步比對，不是匿名化。旅行 CKShare 的家庭、旅程、地點與照片關聯也仍保留。因此 **Name、Other User Content、Photos or Videos、Device ID、Health、User ID 六項均應 Linked Yes**，不是只新增 User ID，其餘五項維持 No。
 
-**什麼時候做**：送審當天、按「提交審核」之前。App 隱私的變更不跟版本走、發佈後立即生效（1.16 的經驗），提早發佈會讓上架中的 1.16 也顯示 User ID（多報、不違規）。
+依據：`KidHabitTracker/Services/FamilyCloud/FamilyCloudGateway.swift:135-140`（取原始 recordName）；`MemberRecordStore.swift:34`、`:761-780`（記錄名稱與身分、家庭、快照同存）、`:327-346`（排序及 hash 未移除識別碼）；`FamilyRecordExtras.swift:681-710`（名單）；`KidHabitTracker/Services/SnapshotSchema.swift:462-489`（孩子及成長資料）；`KidHabitTracker/Services/TravelShare/TravelShareCodec.swift:250-280`（照片關聯）。Apple 的 identity 包含帳號／裝置，並不要求知道真實姓名，見 [Data linked to the user](https://developer.apple.com/app-store/app-privacy-details/#data-linked-to-the-user)。
+
+**什麼時候做**：事實結論已接受，公開六項 Linked Yes 的變更仍待使用者明確確認，**目前不寫入、不發布**。取得授權後須在送審前完成。App 隱私標籤不跟版本走，發布會影響當前產品頁，不能把本機候選修正視為公開更新已完成。
 
 **步驟**（ASC 中文介面的字樣以畫面為準，括號是英文介面）：
 1. App Store Connect →「App」→ 點點任務 → 左側「一般」（General）底下的「App 隱私權」（App Privacy）。
 2. 「資料類型」（Data Types）旁邊的「編輯」（Edit）。
 3. 在「識別碼」（Identifiers）底下勾「使用者 ID」（User ID）。**原本勾的五種保持勾選**（Device ID、Photos or Videos、Health、Name、Other User Content）→「儲存」（Save）。
-4. 回到頁面，清單多了「使用者 ID」→ 點它的「設定」（Set Up User ID）：
+4. 回到頁面，設定「使用者 ID」，並逐項檢查／更新另外五項：
    - 用途（How is this data used?）：只勾「App 功能」（App Functionality）→「下一步」（Next）。
-   - 「是否與使用者的身分連結？」（Is User ID linked to the user's identity?）：**選「否」**（Austin 2026-09-26 決定），和 1.16 已發佈的另外五種一致（全部 Not Linked）。理由：這個 ID 是 Apple 在這個 App 的 iCloud 容器裡指派的代號，我們無法把它對應到真實的人或 Apple ID，也只用來同步家庭資料。**另一個選項「是」**：照 Apple 的定義，資料收集前沒有拿掉使用者 ID 之類的識別碼就算「與身分連結」，User ID 本身就是帳號層級的識別碼；但選「是」就要照同一個理由重新評估另外五種（成員記錄的名字含這個 ID，名單把它和暱稱放在一起），產品頁會變成多種「與你連結」的資料。**這一題由 Austin 決定**（見本檔最後「待決」）。
+   - 「是否與使用者的身分連結？」（Is this data linked to the user's identity?）：上述六項均選「是」（Yes）。舊 No 的理由不符實際資料關聯；待確認的是公開變更授權，不是任選事實分類。
    - 「是否用於追蹤？」（Do you or your third-party partners use user ID for tracking purposes?）：「否」（No）→「儲存」（Save）。
-5. 頁面右上「發佈」（Publish）。
-6. 截圖存證；上架後到 App Store 的產品頁確認「App 隱私權」區塊多了「識別碼」。
+5. 六項答案核對完畢且取得公開發布授權，才按頁面右上「發佈」（Publish）。
+6. 截圖存證；核對產品頁六項均列為與使用者連結、用途 App 功能、不追蹤。
 
-PrivacyInfo.xcprivacy 目前列 4 種（Name、Other User Content、Photos or Videos、Device ID），沒有 Health 也沒有 User ID；它是打包在 App 裡的檔案，這次只動文件、不重打包，下一個需要重新打包的 build 順手補齊（不擋送審）。
+2026-09-28 build 11 本機候選的 PrivacyInfo.xcprivacy 已修正：上述六種皆 Linked Yes／App Functionality／Not Tracking。r2 archive／export 已成功、封裝驗證通過且包含六項 linked=true manifest（`/Users/austinweng/DianDianTest117/release117b11/*r2*`），但新發現的 iPad bar 遮擋修正尚未在 r2 內，**需 r3 重驗／重包，不得上傳 r2**。ASC 公開六項標籤仍待使用者確認、尚未發布，不能以本機 manifest 取代。
 
 ### 5.2 隱私權政策要補的一段（家庭同步，含成員名單那一句；擬稿，**不發布**）
 
-**政策在哪裡**：只有外部網址 https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0（privacypolicies.com 產生的英文頁面，App 內設定頁與 ASC 的 Privacy Policy URL 都連到它）；repo 與本機（含 `~/Git`）都沒有原始檔。2026-09-25 唯讀看過一次：標題 “Privacy Policy for KidHabitTracker”、最後更新 2026-04-14，章節是 Interpretation and Definitions／Collecting and Using Your Personal Data／Children's Privacy／Links to Other Websites／Changes to this Privacy Policy／Contact Us，**完全沒有提到 iCloud、家庭代碼或同步**。
+**2026-09-28 待處理門檻**：主 agent 最新唯讀 curl 仍見 Last updated April 14，沒有 Family Sync；原 Children's Privacy 的「不服務 16 歲以下」模板與家長管理兒童資料的實際用途矛盾，必須一併確認並修訂，不能只追加下方四段就結案。此為送審門檻，不阻止 UI 驗收或本機封存候選；政策尚未發布。
+
+**本機替換草稿**：PRIVACY_POLICY_1.17_DRAFT.md（2026-09-28，未核准／未發布，待產品持有人／法律確認）。下方四段保留原擬稿上下文，不代表已完成整份政策審查；不可直接以「不會存取」推定公有庫技術上不可存取。
+
+**已發布政策在哪裡**：外部網址 https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0（privacypolicies.com 產生的英文頁面，App 內設定頁與 ASC 的 Privacy Policy URL 都連到它）；repo 沒有該線上頁的原始檔，本機新 draft 不是已發布版本。2026-09-25 唯讀看過一次：標題 “Privacy Policy for KidHabitTracker”、最後更新 2026-04-14，章節是 Interpretation and Definitions／Collecting and Using Your Personal Data／Children's Privacy／Links to Other Websites／Changes to this Privacy Policy／Contact Us，**完全沒有提到 iCloud、家庭代碼或同步**。
 
 **建議放的位置**：“Collecting and Using Your Personal Data” 底下新增一個小標 **Family Sync (iCloud)**，下面四段**一起補**（現行政策連家庭快照都沒寫，只補成員名單那一句會沒有前提；2026-09-25 兩輪獨立驗收的必修）。第三段的第一句就是 Austin 定案要補的「成員名單」那一句。
 
@@ -399,7 +415,7 @@ We do not access this data or use it for anything other than syncing your family
 
 **依據**：家庭代碼在建立家庭時就產生（`ProfilePickerView.swift:813`）；「iCloud 同步」預設開（`FamilyMembership.swift:937-941`）；家庭記錄 `_world` Read、成員記錄 `_icloud` Read（規格 §2.4 第 272 行、附錄 B）；快照有家庭名稱與小孩（`SnapshotSchema.swift` 的 `familyName`、`ChildSnap`：名字、性別、生日、成長紀錄，沒有家長的名字），不含 PIN（同檔的 PRIVACY 註解）；同步用的裝置識別碼寫在家庭記錄的 `deviceName` 欄位（`CloudKitSyncService.swift:774`、`:2854`，App 隱私標籤的 Device ID）；旅行共享連結與開始共享那位家長的 iCloud 使用者 ID 在快照裡（`SnapshotSchema.swift:75`、`:78` 的 `travelOwnerRecordName`，1.16 起就有），共享區域拿到連結就能讀寫（`TravelShareGateway.swift:289`），1.16 規格明訂要照實寫（`TRAVEL_SHARE_1.16_SPEC.md:95`）；名單是 `extRosterJSON`（memberId＝userRecordName、暱稱、狀態），刪除摘要是 `extDeletionLogJSON`（最近 30 天由成員發起的刪除：種類、標題、時間、`byMemberId`、`byLabel`，規格 §2.3 第 237 行；`FamilyRecordExtras.swift:735-747`）。
 
-**發布方式（Austin 自己做）**：登入 privacypolicies.com → 找到 KidHabitTracker 這份政策 → 編輯，在上述位置加一個小標與四段 → 儲存並更新線上版（網址不變，ASC 與 App 內的連結都不用改）→ 打開上面的網址確認新段落與「最後更新」日期。
+**發布方式（待確認，由 Austin 自己做）**：先完成整份替換草稿的待核實事項、產品持有人／法律確認並取得發布授權，才登入 privacypolicies.com 更新 KidHabitTracker 政策（沿用網址）。發布後確認家庭同步、兒童資料及更新日期，不能只追加四段而留下矛盾模板。**目前不發布。**
 
 ### 5.3 1.17 新增的雲端資料盤點
 
@@ -432,7 +448,7 @@ We do not access this data or use it for anything other than syncing your family
 
 | 欄位 | zh-Hant | en-US | ja | 上限 |
 |---|---|---|---|---|
-| whatsNew（送審版） | 1,021（CRLF 1,042） | 3,015（CRLF 3,036） | 1,450（CRLF 1,471） | 4,000 |
+| whatsNew（送審版） | 1,098（CRLF 1,121） | 3,241（CRLF 3,264） | 1,560（CRLF 1,583） | 4,000 |
 | promotionalText | 100 | 159 | 117 | 170 |
 | description（完整新版） | 1,377（CRLF 1,425） | 3,551（CRLF 3,599） | 1,718（CRLF 1,766） | 4,000 |
 | reviewNotes（英文貼上版） | — | 3,929（CRLF 3,963） | — | 4,000 |
@@ -443,10 +459,12 @@ We do not access this data or use it for anything other than syncing your family
 
 ## 八、商店截圖
 
-**沿用現有 60 張**（Austin 2026-09-25 定案；三語 × iPhone 6.9 吋／iPad 13 吋 × 10 張，小孩畫面糖果貼紙、家長畫面清爽繪本，存在本機實測資料夾 `~/DianDianTest117/shots117/final/`）。上一版第九節的兩案比較已經不需要。推素材時 `asc_push_117.py` 的 `--shots-dir` 指到那一組。
+**2026-09-28：iPad 商店素材更新待驗，尚未上傳。** Fresh 素材驗收發現自訂 bar 遮住旅行固定摘要與總覽底部文字；主 agent 已改實際預留底欄高度，待新 build/render 與 r3 驗收。DEBUG 慶祝 fixture 的 allcomplete 與背景 2/6 亦待修正重截。送出前須核對三語、尺寸、內容與最終 iPad UI，再選定 `--shots-dir`，不得沿用有遮擋／fixture 不一致的圖或自動沿用舊目錄。
+
+歷史：Austin 2026-09-25 原定沿用現有 60 張（三語 × iPhone 6.9 吋／iPad 13 吋 × 10 張，小孩畫面糖果貼紙、家長畫面清爽繪本，`~/DianDianTest117/shots117/final/`）。保留作素材基準，非最終 iPad 素材已通過的證據。
 
 ---
 
-## 已決（Austin 2026-09-26）
+## 歷史決定（Austin 2026-09-26；Linked No 已被 9/28 技術查核否定）
 
-- **User ID 的「是否與使用者身分連結」**（5.1 第 4 步）：**選「否」**（和 1.16 的另外五種一致）；選「是」就要一併重新評估另外五種，理由都寫在 5.1。其餘都已定案。
+- 9/26 曾決定 User ID 選「否」，理由是 CloudKit 代號無法對應真實姓名／Apple ID，並與原五項 No 保持一致。**僅保留歷史，不可作操作指示**：9/28 查核確認 account/device identity 及家庭資料關聯未在收集前去識別，故六項應 Linked Yes（5.1）。事實結論已接受，公開標籤變更仍待使用者確認、未發布。

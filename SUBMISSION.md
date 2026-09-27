@@ -1,12 +1,22 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-09-25（晚上：1.17.0 改成雙向同步開啟送審）
-> 目前版本：**1.16.0 (2) 已上架（2026-09-19 13:31 手動發布，READY_FOR_SALE）**，兩機實測紀錄見 TWO_PHONE_TEST_1.16.md｜前一版 1.13.0（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節｜**1.17.0**：**送審 build 4（5bff3e2，2026-09-25 21:43 VALID）＝跨 Apple ID 雙向同步開啟版，Austin 2026-09-25 定案開著送審**；(1) 真機當機、(2)(3) 是開關關閉版，都不送審。雙機實測（B＝家裡的 iPad）通過才送審，見最上面「1.17.0」節
+> 上次更新：2026-09-28（build 11 本機候選；六項 Linked Yes 公開變更待確認，未發布）
+> 目前版本：**1.16.0 (2) 已上架（2026-09-19 13:31 手動發布，READY_FOR_SALE）**，兩機實測紀錄見 TWO_PHONE_TEST_1.16.md｜前一版 1.13.0（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節｜**1.17.0 最新為 build 11 本機候選，未上傳、未送審**；9/25 的 build 4（5bff3e2，當日 21:43 VALID）保留為歷史基準，開著雙向送審的策略不變。最新門檻見下方「1.17.0」節。
 > 下次打開時請說：「**繼續上架點點任務**」
 
 ---
 
-## 1.17.0 四種介面風格＋跨 Apple ID 雙向同步（**開關開啟送審**）（TestFlight 已有 build 1–4；送審 build 4，尚未送審）
+## 1.17.0 四種介面風格＋跨 Apple ID 雙向同步（**開關開啟送審**）（最新候選 build 11，未上傳、未送審）
+
+### 2026-09-28 最新狀態（優先於下方 9/25 歷史）
+
+- **1.17.0 build 11 是本機候選，尚未 upload、尚未 submit。** 主 agent 唯讀盤點 ASC 全歷史 54 個 build、最大號 10，故候選使用 11。**r2 archive／export 已成功、封裝驗證通過，包含六項 linked=true manifest，但不是最終 ready／可上傳候選**。歷史產物：`/Users/austinweng/DianDianTest117/release117b11/KidHabitTracker_v1.17.0_b11_r2.xcarchive` 與 `export_r2/`；新 UI 修正需 **r3 重驗／重包**。
+- **新 UI／素材待驗**：fresh 商店圖驗收發現 iPad 自訂 bar 遮住旅行頁固定摘要及總覽底部文字。主 agent 已將 TabView 外 safeAreaInset 改為獨立 TabletBottomNavigation VStack 實際預留高度，正在 build／待 render；Schrodinger 另在修 DEBUG 慶祝 fixture，讓 allcomplete 與背景 2/6 一致。**不得上傳 r2 IPA，須新 render 驗收與 r3 封裝驗證通過。**
+- **本機候選 manifest 已修正**：Name、Other User Content、Photos or Videos、Device ID、Health、User ID 六項均 **Linked Yes／App Functionality／Not Tracking**。固定 CloudKit userRecordName 能與家庭及資料關聯，未在收集前匿名化；9/26 的 User ID Linked No 決定已被技術證據指出不符，僅保留歷史，**不得再當操作指示**。證據見 APPSTORE_COPY_1.17.md §5.1。
+- **一般送審流程已授權**：使用者已明確表示「跑完就直接進行送審流程，頁面我已經開好登入」；門檻通過後直接 upload／metadata／submit，**不重問一般上傳或送審授權**。新增的公開六項 Linked Yes 變更與外部政策發布仍待確認；Production 開關仍每次寫入另行確認。本機修正不等於 ASC 公開標籤已更新。
+- **送審門檻仍未完成**：外部政策最新 curl 據主 agent 回報仍是 Last updated April 14、缺 Family Sync；「不服務 16 歲以下」模板與實際用途矛盾，pending。iPad 商店素材更新待驗；雙機實測**段 10 未做**。這些不阻止 UI 驗收／本機封存候選，但不可據此宣稱可送審。
+
+### 2026-09-25 build 4 歷史基準（非目前送審 build）
 
 > **送審 build**：**1.17.0 (4)**（提交 5bff3e2，2026-09-25 21:40 上傳、21:43 VALID，只在內部群組「測試」）＝雙向同步開啟版：F27 (e)(f)、F30 拒絕鈕、G1 總覽「有裝置想同步修改」橫幅、G5 狀態改了之後補一輪同步、G6 成員等待字樣、G2 時鐘偏快提示（F31）、雙向畫面的 512 KB 堆疊閘門；合併後全套 1,512 支 0 失敗、2,000 序列 0 紅、Release 0 警告、雙向閘門 104/104，獨立驗收 PASS。(1) 真機當機；(2)(3) 是開關關閉版的同步程式（沒有上述修正）——三個都不送審，也被 minBuild 4 擋在雙向之外。雙機實測後如果有修正出 build 5，送審就是 5（下面的 `--build` 都跟著改）。只動文件的提交不影響任何 build。
 > **正式簽章**：Apple Distribution（team 4LBU4C8HPU）；entitlements aps-environment=production、icloud-container-environment=Production、兩個容器（`iCloud.com.austinweng.KidHabitTracker` 與 `iCloud.com.austinweng.KidHabitTracker.travel`）；Info.plist ITSAppUsesNonExemptEncryption=false。上傳一律帶 API 金鑰（Xcode 帳號登入失效時不帶會失敗；寫法見暫存資料夾 `build117b4/upload_b4.sh`）。
@@ -14,10 +24,10 @@
 ### 發布策略（Austin 2026-09-25 定案，取代 B 路線）
 - **1.17.0 以雙向同步開啟的狀態送審**：送審時 Production appconfig-v1＝{memberSyncEnabled 1, generation 1（雙機實測做了 10-6b 是 2）, minBuild 4, heldChildDeletionHours 24}。審核期間與上架後都不動；出事照下面「緊急關閉」。原本的 B 路線（開關關閉送審＋「開放前先送一版開啟狀態」的承諾）從未送出，作廢。
 - **雙機實測通過才送審**：`TWO_PHONE_TEST_1.17.md`（2026-09-25 改寫：B＝家裡的 iPad、登入太太的 Apple ID；太太的手機實測期間不開點點任務；正式遠端開關；段 10 預演緊急關閉之後維持開啟；段 9B 朋友情境＋錄審核影片），當天照 `RUNSHEET_1.17.md`。
-- releaseType **MANUAL**；**一次全部發布，不分階段**（Austin 定案）；送審前不另做家庭試用（風險靠遠端開關，實測段 10 預演過）。
+- releaseType **MANUAL**；**一次全部發布，不分階段**（Austin 定案）；送審前不另做家庭試用（風險靠遠端開關；段 10 緊急關閉預演是既有門檻，9/28 尚未做，不可當已通過）。
 - **審核備註**＝開啟版（`APPSTORE_REVIEW_NOTES.md` 的「ASC 貼上版」3,929 字元，中文對照在同檔）；**附操作影片、不提供示範家庭**。
 - **What's New**（三語以雙向同步開頭、寫明朋友的問題修好了、加隱私句）、**推廣文字**（以雙向同步開頭）、**描述**（兩行，網頁手改）、**隱私**（標籤加 User ID、政策補一段家庭同步說明）：`APPSTORE_COPY_1.17.md`。
-- **商店截圖沿用現有 60 張**（小孩糖果貼紙、家長清爽繪本）。
+- **商店截圖**：9/25 原定沿用 60 張（小孩糖果貼紙、家長清爽繪本）；9/28 iPad UI 已更新，**iPad 商店素材更新待驗**，不可直接沿用舊目錄作最終素材。
 
 ### build 號與 minBuild（**1.17 起跨版本不歸 1**）
 - 1.17.0 送審 build 從 **4** 起；之後每次上傳 +1，**換新版也不歸 1**（例如 1.17.1 從當時 ASC 上最大的 build 號 +1 起）。原因：遠端開關的 minBuild 只比 `CFBundleVersion` 的整數（`AppConfigSwitch.swift:42-50`、`:146-147`），1.17.1 如果照舊慣例歸 1，所有更新到 1.17.1 的人都會低於 minBuild 4、雙向靜默關閉（建立者裝置還會出假的舊版覆寫卡）。
@@ -70,16 +80,21 @@
 - **iPad 裝 build 4**：TestFlight 用這台 App Store（媒體與購買項目）的帳號；家裡 iPad 的 App Store 帳號是 sunfly 或 mchiao 就直接裝；是別的帳號時建議暫時改登 sunfly，不建議為它在 ASC 加測試員（腳本 §1.6）。
 
 ### 送審 checklist
-- [ ] 雙機實測（TWO_PHONE_TEST_1.17.md）通過；收尾後 Console＝{1, 1（或 2）, 4, 24}；太太的手機照腳本 §1.5 處理。
+
+**目前候選 build 11 未 upload、1.17 未 submit。使用者已授權門檻通過後直接執行 upload／metadata／submit，不重問一般流程授權。待確認僅新增的公開六項 Linked Yes／外部政策發布，以及既有 Production 每次寫入；驗收、素材與段 10 等既有門檻仍須完成。以下是待辦，不是已完成紀錄。**
+
+- [ ] 雙機實測（TWO_PHONE_TEST_1.17.md）通過；**段 10 尚未做**；收尾後核對 Console＝{1, 1（或 2）, minBuild ≤ 送審 build, 24}，不得將預期值當已觀測狀態；太太的手機照腳本 §1.5 處理。
+- [ ] 新 TabletBottomNavigation build/render 驗收旅行固定摘要、總覽底部無遮擋；慶祝 fixture 的 allcomplete／背景一致。iPad 素材完成三語、尺寸與內容驗收後，再選定最終素材目錄。
+- [ ] **r2 封裝驗證通過但屬舊候選，不得 upload。** 新 UI 避遮擋修正完成後須 **r3 重驗／重包**，再次核對六項 linked=true manifest 與最終程式修正；候選驗收及適用門檻通過後依既有授權直接 upload 並確認 VALID，**不重問上傳授權，目前尚未上傳**。
 - [ ] 審核影片剪好（段 9B 錄的，沒有 Angela、Patty 的名字或頭像）。
 - [ ] 重跑一次唯讀的 `asc_state_117.py`（`ASC_STATE_1.17.md` 是 9/23 的盤點）。
-- [ ] `asc_push_117.py push --build 4 --with-promo --shots-dir <60 張那一組>` 先 dry-run 看過（腳本 2026-09-25 已改：預設讀 repo 的 `APPSTORE_COPY_1.17.md` 與 `APPSTORE_REVIEW_NOTES.md`；What's New 沒有「雙向同步」、備註不是開啟版就擋；`--with-description` 會中止）→ 再加 `--notes-file <repo>/APPSTORE_REVIEW_NOTES.md --apply`。**repo 要先合併 claude/1.17-twoway**，不然預設路徑讀到的是舊文案（腳本會擋）。
-- [ ] 描述兩行在 ASC 網頁手改（APPSTORE_COPY_1.17.md 第三節）→ `asc_push_117.py verify --build 4` 全部 PASS（含三語描述、推廣文字、備註、build 4）。
-- [ ] App 隱私標籤加 Identifiers → User ID（APPSTORE_COPY_1.17.md 第五節；「是否與身分連結」選「否」（Austin 9/26 決定））→ 發佈。
-- [ ] 隱私權政策補一段家庭同步說明（四段，含成員名單那一句與旅行共享；APPSTORE_COPY_1.17.md 5.2；Austin 在 privacypolicies.com 自己發布）。
+- [ ] `asc_push_117.py push --build 11 --with-promo --shots-dir <已驗收的最終素材目錄>` 先 dry-run 看過（腳本 2026-09-25 已改：預設讀 repo 的 `APPSTORE_COPY_1.17.md` 與 `APPSTORE_REVIEW_NOTES.md`；What's New 沒有「雙向同步」、備註不是開啟版就擋；`--with-description` 會中止）→ 門檻通過後依既有 metadata 授權加 `--notes-file <repo>/APPSTORE_REVIEW_NOTES.md --apply`，不重問。核對執行 repo 含 claude/1.17-twoway 與最新候選文案，避免讀到舊內容。
+- [ ] 門檻通過後依既有 metadata 授權在 ASC 網頁手改描述（APPSTORE_COPY_1.17.md 第三節），不重問 → `asc_push_117.py verify --build 11` 全部 PASS（含三語描述、推廣文字、備註、build 11）。
+- [ ] 取得使用者公開變更同意後，App 隱私標籤六項均設 **Linked Yes／App Functionality／Not Tracking**（含新增 User ID，APPSTORE_COPY_1.17.md §5.1），核對後才發布；**目前待確認、未發布**。9/26 No 不可沿用。
+- [ ] 隱私權政策補 Family Sync、公有庫風險、成員名單與旅行共享，並處理 **under-16 模板矛盾**；本機替換草稿見 PRIVACY_POLICY_1.17_DRAFT.md，尚待產品持有人／法律確認。取得發布授權後由 Austin 發布，再唯讀核對線上內容與更新日期（目前 pending；APPSTORE_COPY_1.17.md §5.2）。
 - [ ] 審核影片上傳到「App 審查資訊」的附件（腳本不處理附件）。
 - [ ] Console 最後核對：minBuild ≤ 送審 build、開關是 1。
-- [ ] `asc_push_117.py submit --build 4` 先 dry-run → `--apply`。
+- [ ] 上述門檻全部完成後，`asc_push_117.py submit --build 11` 先 dry-run → 依使用者既有授權直接 `--apply`，**不重問一般 submit 授權；目前未送審**。新增隱私公開變更與 Production 寫入的獨立門檻不能略過。
 - [ ] 審核通過 → Austin 手動發布（一次全部）→ 上架後每天看 Crash 與 Console 的 Usage；回覆朋友的步驟草稿在本機實測資料夾 `~/DianDianTest117/NEXT_TWOWAY_PLAN.md` 附錄。
 
 ### 上架時的已知限制（規格 §9）

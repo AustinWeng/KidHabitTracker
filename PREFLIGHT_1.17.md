@@ -1,11 +1,27 @@
 # 1.17 App Store 送審前檢查（Preflight）
 
+## 2026-09-28 最新候選：1.17.0 build 11（未上傳、未送審）
+
+本節優先於下方歷史檢查。**使用者已授權門檻通過後直接 upload／metadata／submit，不重問一般流程授權。** 新增六項 Linked Yes 公開變更、外部政策發布及 Production 每次寫入仍須各自確認；候選產出不代表驗收／送審門檻已清除。
+
+| 項目 | 最新狀態 |
+|---|---|
+| 候選版本 | build 11；主 agent 唯讀盤點 ASC 全歷史 54 個 build、最大 build 號為 10。r2 archive／export 已成功、封裝驗證通過且含六項 linked=true manifest（`/Users/austinweng/DianDianTest117/release117b11/*r2*`）；但新 UI 避遮擋修正需 **r3 重驗／重包**，r2 IPA 不是最終 ready、不得 upload。build 11 尚未 upload，1.17 尚未 submit。 |
+| 隱私分類 | **Name、Other User Content、Photos or Videos、Device ID、Health、User ID：六項 Linked Yes／App Functionality／Not Tracking。** 本機候選 manifest 已修正。 |
+| 分類依據與歷史 | userRecordName 與 FamilyMember 的 memberId／familyCode／dataJSON、FamilySync 名單及旅行共享資料可關聯，收集前未去識別；匿名代號不等於不連結。9/26 User ID Linked No 決定保留為歷史，已被技術證據指出不符，**不可作操作指示**。檔案與行號見 APPSTORE_COPY_1.17.md §5.1。 |
+| 公開 App Privacy | 事實結論已接受；六項 Linked Yes 公開變更待使用者確認，**未寫入／未發布**。本機 manifest 不能替代公開標籤。 |
+| 外部政策 | 最新 curl 據主 agent 回報仍為 Last updated April 14，無 Family Sync；「不服務 16 歲以下」模板與家長管理兒童資料用途矛盾，**pending、送審前必處理**。本機 PRIVACY_POLICY_1.17_DRAFT.md 未核准／未發布，待產品持有人／法律確認。 |
+| iPad 商店素材／UI | Fresh 商店圖發現自訂 bar 遮住旅行固定摘要與總覽底部文字。主 agent 已把 TabView 外 safeAreaInset 改為獨立 TabletBottomNavigation VStack 預留實際高度，正在 build／待 render；DEBUG 慶祝 fixture 的 allcomplete／背景 2/6 一致性另在修正。新圖、UI 與 r3 封裝均待驗，不能以 r2 封裝 PASS 替代。 |
+| 雙機實測 | **段 10 未做**，不得以單元測試或 UI PASS 代替緊急關閉預演。 |
+
+下方 9/23–9/25 的 build、結論及行號保留歷史上下文；現行候選與尚未完成門檻以本節及 SUBMISSION.md checklist 為準。
+
 > 檢查範圍：分支 `claude/1.17-ui25` 當時的內容（等於主線 `9abeaf8` ＋ PR3–PR7 同步程式碼）。
 > 唯讀檢查，未編譯、未跑模擬器、未做任何 git 操作、未修改原始碼。
 > 檢查方式：`app-store-preflight-skills` 的 Required Reason API／Privacy Manifest 規則 ＋ 直接讀原始碼比對 `SYNC_1.17_SPEC.md`。
 > 檢查日期：2026-09-23。
 
-## 2026-09-25 現況：1.17.0 改成「雙向同步開啟」送審（build 4）
+## 2026-09-25 歷史現況：1.17.0 改成「雙向同步開啟」送審（當時 build 4）
 
 **範圍變更**：Austin 2026-09-25 決定 1.17.0 以跨 Apple ID 雙向同步**已開啟**的狀態送審（送審 build 1.17.0 (4)＝5bff3e2；Production appconfig-v1 送審時是 {1, 1 或 2, 4, 24}）。下面 2026-09-24 那一節「已知、延到下一版修的三項（都不影響 1.17 上架期間）」的前提（上架期間開關一律是關的）**不再成立**，改成下表。
 
@@ -19,7 +35,7 @@
 | **Guideline 2.1 當機風險**（開關開著時審核員一定會看到雙向畫面） | 已處理：26 個雙向畫面加進 512 KB 主執行緒堆疊閘門（四種風格 × Debug／ReleaseHooks × iOS 26.5／27.0），§6「開始雙向同步之前」拆成 struct；build 4 的雙向閘門 104/104 | bba3e72；SUBMISSION.md 1.17.0 節 |
 | **Guideline 2.3.1（遠端開關）** | 審核備註主動揭露遠端開關、審核期間是開的、只在緊急時關；不給示範家庭、附操作影片 | `APPSTORE_REVIEW_NOTES.md`「ASC 貼上版」 |
 | **Guideline 5.1.1 隱私** | App 隱私標籤要加 Identifiers → User ID（成員名單寫出 CloudKit userRecordName）；隱私權政策（privacypolicies.com，外部）補一段家庭同步說明（含成員名單那一句）；審核備註 ICLOUD 段照實寫 | `APPSTORE_COPY_1.17.md` 第五節 |
-| PrivacyInfo.xcprivacy | 列 4 種（Name、Other User Content、Photos or Videos、Device ID），比 App Store 標籤少 Health 與新的 User ID；是打包在 App 裡的檔案，這次只動文件，**下一個需要重新打包的 build 順手補齊，不擋送審** | `KidHabitTracker/Resources/PrivacyInfo.xcprivacy` |
+| PrivacyInfo.xcprivacy | 2026-09-28 最新補註：build 11 本機候選六種皆 Linked Yes／App Functionality／Not Tracking；ASC 公開變更待使用者確認，外部政策 pending。詳見本檔頂部最新候選狀態 | `KidHabitTracker/Resources/PrivacyInfo.xcprivacy`；`APPSTORE_COPY_1.17.md` §5.1 |
 | 本檔 §3 的 AppTransaction／覆寫判斷 | 不變：沒存過覆寫值的裝置（App Store 使用者、審核員）一次都不讀 AppTransaction；覆寫只有允許名單（mchiao、sunfly）在 TestFlight／Xcode 上存得進去 | `AppConfigSwitch.swift:504-523` |
 
 ## 2026-09-24 的現況（開關關閉送審時，保留作紀錄）
@@ -47,7 +63,7 @@
 
 TestFlight 實測（`TWO_PHONE_TEST_1.17.md` §0.1 最後一段）也走不到這三項：全程只按「同意」，關閉期間 A 不動星星、明寫不按「拒絕」，也不改 minBuild。
 
-## 結論摘要
+## 2026-09-23 原始結論摘要（歷史，非目前送審判定）
 
 6 項裡 **1 項是確認的功能失效（要修）、1 項是送審前必做但目前無風險（要修）、1 項是可做可不做的小建議、3 項 OK**。最嚴重的是 §2：UIDevice 裝置顯示名稱在「同一位家長兩台同型號裝置」時無法區分，會讓「最近刪除」的復原指引失效。
 
