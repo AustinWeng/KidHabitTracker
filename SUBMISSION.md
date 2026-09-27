@@ -1,6 +1,6 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-09-28（r3 `53df57f`／build 11；full tests、限定 code／render、IPA fresh PASS；stack76、新 30 圖進行中，隱私與段 10 pending）
+> 上次更新：2026-09-28（r3 `53df57f`／build 11；full tests、限定 code／render、IPA fresh、stack 76/76 PASS；三語 raw 30 張目視 PASS、原生 final60 像素／來源／尺寸 PASS、RGBA 提示未解／ASC 接受待上傳確認，影片本機剪好／未上傳附件，隱私與段 10 pending）
 > 目前版本：**1.16.0 (2) 已上架（2026-09-19 13:31 手動發布，READY_FOR_SALE）**，兩機實測紀錄見 TWO_PHONE_TEST_1.16.md｜前一版 1.13.0（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節｜**1.17.0 最新為 build 11 本機候選，未上傳、未送審**；9/25 的 build 4（5bff3e2，當日 21:43 VALID）保留為歷史基準，開著雙向送審的策略不變。最新門檻見下方「1.17.0」節。
 > 下次打開時請說：「**繼續上架點點任務**」
 
@@ -14,7 +14,11 @@
 - **13 吋直橫地圖及親子清單底部 render PASS**：摘要、最末拒絕記錄及小孩徽章卡底緣均在 bar 上方，無遮擋；主 agent 已實點／捲到底，fresh 目視四張 r3 幾何圖確認。混語測試圖不是正式 marketing 素材；本輪未補做最大 AX／Split View。
 - **Full r3：1512 passed／0 failed／1 skipped，total 1513，Passed／exit 0**。`/Users/austinweng/DianDianTest117/ui117_full_tests_r3.xcresult` 已唯讀 fresh 核對；唯一 skip 是 `StarSimulatorTests/testStarProperty_exploreRange()`：「沒有設 STAR_PROPERTY_RANGE（排查用，驗收只看 1…2000）」。
 - **r3 archive／export 已成功，IPA fresh PASS（Schrodinger）**：1.17.0／11、`codesign --verify --deep --strict --all-architectures`、Distribution、Production iCloud 兩 container／APS、get-task-allow=false、六項 Linked=true／Tracking=false／AppFunctionality、binary 無 `-screenshot`、LC_MAIN stacksize=0。SHA-256：`dfcf2cdf5a778b7fe977fc43cc85922040142dccf626c398032a1159576f34e3`；已唯讀核對 `/Users/austinweng/DianDianTest117/release117b11/export_r3/verify-7Q47xPW2/verification.log`。
-- **mini 512 KB 四風格 stack76 最新回報 13/76、0 fail，仍進行中；新 30 張 iPad 素材逐語重拍進行中**，均不得先填全數 PASS。r2 封裝雖曾通過，**不是最終候選，不得上傳 r2**。
+- **r3 mini ReleaseHooks 512 KB 四風格 stack：76/76 PASS、0 FAIL，主 agent session 20942 exit 0。** Fresh 唯讀核對 `/Users/austinweng/DianDianTest117/ui117_stack_release_r3/RESULT.md`、build.log（Release 加 DEBUG 掛鉤、`-stack_size 0x80000`、BUILD SUCCEEDED）及 candy／storybook／classic／doodle 各 19 張、共 76 張 PNG；執行數與 exit code 依主 agent session 紀錄，不由截圖數反推。此閘門僅驗 launch／render 與程序存活，不代替完整視覺、AX／Split View 或 Production 同步驗收。
+- **新 iPad raw 素材：zh-Hant／en-US／ja 各 10 張，共 30 張已逐張 fresh 目視 PASS。** 批次 `/Users/austinweng/DianDianTest117/shots117/ipad_b11/runs/20260928-022246-457714/raw/` 下各語系 `ipad13` 的直接 10 張 PNG（忽略 attempts）：02 地圖摘要、08 可見約定列文字無遮擋，09 慶祝背景為 100%／6/6；三組均未見混語示範資料、截斷或白頁。**ja 08 僅取景到「あおい」列，不宣稱呈現整頁底部。原生 final60 已驗像素／來源／尺寸，保留為素材來源；RGBA 為未解提示，實際 ASC 接受待上傳確認，不能將警告視為必然拒絕。** r2 封裝雖曾通過，**不是最終候選，不得上傳 r2**。
+- **原生 final60 像素／來源／尺寸 PASS（ASC 實際接受尚未確認）**：`/Users/austinweng/DianDianTest117/shots117/ipad_b11/runs/20260928-022246-457714/final60` 的 60 檔均與來源及同層 `final60_sources.json` 所列 SHA-256 一致；zh-Hant／en-US／ja 每語各 10 張 iPhone 1320×2868、10 張 iPad 2064×2752。PNG 原生模式實為 30 張 iPhone RGB、30 張 iPad RGBA；所有 RGBA 的 alpha min=max=255，未改圖或重編碼。**原生 final60 已驗像素／來源／尺寸，保留為素材來源；RGBA 為未解提示，實際 ASC 接受待上傳確認，不能將警告視為必然拒絕。** **格式副本均不採用，不再擴大轉碼**（依主 agent 回報）：pngcrush 首張 decompression failure、產物僅 186 bytes；ImageIO 首張雖為 color_type=2，但 profile chunks 由 sRGB 改成 gAMA／cHRM，未達本輪 metadata 完全一致要求。raw／原 final60 未變，程式 source `53df57f` 不變。
+- **原 final60 dry-run：0 errors／31 warnings，主 agent 回報 exit 0**；已唯讀核對 `/Users/austinweng/DianDianTest117/asc117/preflight_b11_r3_final60.log`。30 項為原生 iPad RGBA alpha 通道，另 1 項為 review notes/en 的 U+201C／U+201D 彎引號（主 agent 人眼確認合法）。本次未帶 `--build`（11 尚未 upload），log 明載未掛 build、沒有送出任何寫入；31 項均為提示，不是已觀察到的 ASC 拒絕；尚未 upload，不能宣稱 ASC 實際接受，含 build 11 的後續檢查仍未完成。
+- **審核影片本機已剪好**：`/Users/austinweng/DianDianTest117/shots/review_video_1.17.mp4`，93.5 秒；Maxwell fresh 抽幀驗收 PASS、未見真實孩子（依主 agent 回報）。本 context 唯讀核對時長與 SHA-256：`d13bc8e1fb5aa1e143c26443ea30d2c1536ea563407d413109eefa0e7e9655f7`。**尚未上傳 ASC「App 審查資訊」附件。**
 - **privacy／Production 段 10 仍 pending；未 upload／未 submit；releaseType MANUAL**。使用者已授權門檻通過後直接 upload／metadata／submit，不重問一般流程授權；新增公開六項 Linked Yes、外部政策發布及 Production 每次寫入仍各自確認。詳見 IPAD_POLISH_1.17.md 最新段與下方 checklist。
 
 ### 2026-09-28 r2 收尾狀態（歷史；進行中事項以最新 r3 段為準）
@@ -36,7 +40,7 @@
 - releaseType **MANUAL**；**一次全部發布，不分階段**（Austin 定案）；送審前不另做家庭試用（風險靠遠端開關；段 10 緊急關閉預演是既有門檻，9/28 尚未做，不可當已通過）。
 - **審核備註**＝開啟版（`APPSTORE_REVIEW_NOTES.md` 的「ASC 貼上版」3,929 字元，中文對照在同檔）；**附操作影片、不提供示範家庭**。
 - **What's New**（三語以雙向同步開頭、寫明朋友的問題修好了、加隱私句）、**推廣文字**（以雙向同步開頭）、**描述**（兩行，網頁手改）、**隱私**（標籤加 User ID、政策補一段家庭同步說明）：`APPSTORE_COPY_1.17.md`。
-- **商店截圖**：9/25 原定沿用 60 張（小孩糖果貼紙、家長清爽繪本）；9/28 iPad UI 已更新，**iPad 商店素材更新待驗**，不可直接沿用舊目錄作最終素材。
+- **商店截圖**：9/25 原定沿用 60 張（小孩糖果貼紙、家長清爽繪本）；9/28 iPad UI 更新後的拍攝／驗收結果及最終素材狀態，**以頂部「最新 r3 狀態」為準**，不可直接沿用舊目錄作最終素材。
 
 ### build 號與 minBuild（**1.17 起跨版本不歸 1**）
 - 1.17.0 送審 build 從 **4** 起；之後每次上傳 +1，**換新版也不歸 1**（例如 1.17.1 從當時 ASC 上最大的 build 號 +1 起）。原因：遠端開關的 minBuild 只比 `CFBundleVersion` 的整數（`AppConfigSwitch.swift:42-50`、`:146-147`），1.17.1 如果照舊慣例歸 1，所有更新到 1.17.1 的人都會低於 minBuild 4、雙向靜默關閉（建立者裝置還會出假的舊版覆寫卡）。
@@ -95,11 +99,13 @@
 - [ ] 雙機實測（TWO_PHONE_TEST_1.17.md）通過；**段 10 尚未做**；收尾後核對 Console＝{1, 1（或 2）, minBuild ≤ 送審 build, 24}，不得將預期值當已觀測狀態；太太的手機照腳本 §1.5 處理。
 - [x] r3 `53df57f` 三檔 fresh code 與 13 吋直橫地圖／親子清單底部幾何 render PASS；DEBUG 慶祝 fixture 程式已改為先核可再依全完成狀態呈現。
 - [x] Full tests r3：1512 passed／0 failed／1 skipped；唯一 skip 為未設定 STAR_PROPERTY_RANGE 的 `testStarProperty_exploreRange()`。
-- [ ] 新 30 張 iPad 商店素材逐語重拍中；完成三語、尺寸、慶祝狀態與內容視覺驗收後，再選定最終素材目錄。幾何圖 PASS 不代替此項。
+- [x] 新 iPad raw 素材三語各 10 張，共 30 張逐張 fresh 目視 PASS（02／08 無可見文字遮擋，09 為 100%／6/6，無混語、截斷或白頁）；ja 08 只到「あおい」列，不宣稱頁底。
+- [x] 原生 final60 像素／來源／尺寸驗證：60 檔 source／manifest／final SHA 一致，三語各 10 iPhone／10 iPad，檔案逐位元一致（像素未變）且尺寸正確；30 RGB＋30 RGBA（alpha 全 255），證據與目錄見頂部。
+- [ ] 上傳原生 final60 後確認 ASC 實際接受；RGBA 提示尚未解決，不等於必然拒絕。pngcrush／ImageIO 格式副本均不採用，不再轉碼；本機素材已完成查核，未上傳不勾此項。
 - [x] r3 archive／export 成功，實際 IPA fresh PASS；版本、簽章、Production entitlements、六項 linked=true manifest 與正式 binary 等實值及 SHA-256 已記於最新段。
-- [ ] r3 mini stack76 完成全數驗證（最新回報 13/76、0 fail，仍進行中）。
+- [x] r3 mini ReleaseHooks 512 KB 四風格 stack：76/76 PASS、0 FAIL；主 agent session 20942 exit 0。Fresh 已核對 RESULT.md、build.log 與四風格各 19 張 PNG；執行數依主 agent session 紀錄。
 - [ ] 候選驗收及適用門檻通過後依既有授權直接 upload r3 並確認 VALID，**不重問上傳授權，目前尚未上傳**；r2 是舊候選，不得 upload。
-- [ ] 審核影片剪好（段 9B 錄的，沒有 Angela、Patty 的名字或頭像）。
+- [x] 審核影片剪好：本機 93.5 秒，Maxwell fresh 抽幀 PASS、未見真實孩子（主 agent 回報）；本 context 已核對時長與 SHA-256，檔案及雜湊見頂部最新段。僅本機完成，未上傳 ASC 附件。
 - [ ] 重跑一次唯讀的 `asc_state_117.py`（`ASC_STATE_1.17.md` 是 9/23 的盤點）。
 - [ ] `asc_push_117.py push --build 11 --with-promo --shots-dir <已驗收的最終素材目錄>` 先 dry-run 看過（腳本 2026-09-25 已改：預設讀 repo 的 `APPSTORE_COPY_1.17.md` 與 `APPSTORE_REVIEW_NOTES.md`；What's New 沒有「雙向同步」、備註不是開啟版就擋；`--with-description` 會中止）→ 門檻通過後依既有 metadata 授權加 `--notes-file <repo>/APPSTORE_REVIEW_NOTES.md --apply`，不重問。核對執行 repo 含 claude/1.17-twoway 與最新候選文案，避免讀到舊內容。
 - [ ] 門檻通過後依既有 metadata 授權在 ASC 網頁手改描述（APPSTORE_COPY_1.17.md 第三節），不重問 → `asc_push_117.py verify --build 11` 全部 PASS（含三語描述、推廣文字、備註、build 11）。
