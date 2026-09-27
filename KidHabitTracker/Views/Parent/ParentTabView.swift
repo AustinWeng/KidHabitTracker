@@ -47,6 +47,7 @@ struct ParentTabView: View {
         @Bindable var appState = appState
         TabView(selection: $appState.selectedParentTab) {
             DashboardView()
+                .modifier(TabletSystemTabBarVisibility())
                 .onAppear {
                     #if DEBUG
                     let args = ProcessInfo.processInfo.arguments
@@ -64,6 +65,7 @@ struct ParentTabView: View {
                 .tag(0)
 
             ApprovalQueueView()
+                .modifier(TabletSystemTabBarVisibility())
                 .tabItem {
                     Label("審核", systemImage: "checkmark.circle.fill")
                 }
@@ -71,22 +73,34 @@ struct ParentTabView: View {
                 .tag(1)
 
             TaskManagementView()
+                .modifier(TabletSystemTabBarVisibility())
                 .tabItem {
                     Label("任務", systemImage: "list.bullet.clipboard.fill")
                 }
                 .tag(2)
 
             RewardManagementView()
+                .modifier(TabletSystemTabBarVisibility())
                 .tabItem {
                     Label("獎勵", systemImage: "gift.fill")
                 }
                 .tag(3)
 
             SettingsView()
+                .modifier(TabletSystemTabBarVisibility())
                 .tabItem {
                     Label("設定", systemImage: "gearshape.fill")
                 }
                 .tag(4)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                TabletTabBar(
+                    selection: $appState.selectedParentTab,
+                    area: .parent,
+                    approvalBadge: pendingApprovalBadge
+                )
+            }
         }
         .tint(parentUIStyle == .classic ? Color.appPrimary : Color.doodleInk)
         .environment(\.parentUIStyle, parentUIStyle)

@@ -12,6 +12,7 @@ struct ChildTabView: View {
         @Bindable var appState = appState
         TabView(selection: $appState.selectedChildTab) {
             TodayView()
+                .modifier(TabletSystemTabBarVisibility())
                 .tabItem {
                     Label("今天", systemImage: "sun.max.fill")
                 }
@@ -29,6 +30,7 @@ struct ChildTabView: View {
                 }
 
             RewardShopView()
+                .modifier(TabletSystemTabBarVisibility())
                 .tabItem {
                     Label("獎勵", systemImage: "gift.fill")
                 }
@@ -38,22 +40,206 @@ struct ChildTabView: View {
             // 「我的」順移到 tag 3 —— 跳「我的」的呼叫端
             // （TodayAgreementCard、-screenshotAgreement=records）已同步改 3。
             DiaryListView()
+                .modifier(TabletSystemTabBarVisibility())
                 .tabItem {
                     Label("日記", systemImage: "book.fill")
                 }
                 .tag(2)
 
             MyProfileView()
+                .modifier(TabletSystemTabBarVisibility())
                 .tabItem {
                     Label("我的", systemImage: "person.fill")
                 }
                 .tag(3)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                TabletTabBar(selection: $appState.selectedChildTab, area: .child)
+            }
         }
         .tint(Color.doodleInk)
         .onAppear { DoodleTabBarStyler.apply() }
         .onChange(of: doodlePalette) { DoodleTabBarStyler.apply() }
         // 1.17：切換畫面風格時也即時重畫分頁列（墨色與紙色隨風格變）。
         .onChange(of: visualStyle) { DoodleTabBarStyler.apply() }
+    }
+}
+
+/// Apply to each tab's content: toolbar preferences travel up to its TabView.
+/// Hiding only a UITabBar does not remove iPadOS 26's top tab presentation.
+/// The device check is stable across Split View resizing, preserving navigation state.
+struct TabletSystemTabBarVisibility: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            content.toolbar(.hidden, for: .tabBar)
+        } else {
+            content
+        }
+    }
+}
+
+/// Shared by both roles. Kept in this existing compilation unit so the iPad
+/// polish does not require changing project.pbxproj while other work is underway.
+struct TabletTabBar: View {
+    enum Area { case child, parent }
+
+    private struct Item: Identifiable {
+        let id: Int
+        let title: LocalizedStringKey
+        let symbol: String
+    }
+
+    @Binding var selection: Int
+    let area: Area
+    var approvalBadge: Int = 0
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+    @Environment(\.doodleTheme) private var theme
+    @ScaledMetric(relativeTo: .body) private var roomyWidth: CGFloat = 88
+    @ScaledMetric(relativeTo: .body) private var compactWidth: CGFloat = 44
+    @ScaledMetric(relativeTo: .body) private var minimumHeight: CGFloat = 68
+
+    private var items: [Item] {
+        if area == .child {
+            return [
+                Item(id: 0, title: "今天", symbol: "sun.max.fill"),
+                Item(id: 1, title: "獎勵", symbol: "gift.fill"),
+                Item(id: 2, title: "日記", symbol: "book.fill"),
+                Item(id: 3, title: "我的", symbol: "person.fill")
+            ]
+        }
+        return [
+            Item(id: 0, title: "總覽", symbol: "chart.bar.fill"),
+            Item(id: 1, title: "審核", symbol: "checkmark.circle.fill"),
+            Item(id: 2, title: "任務", symbol: "list.bullet.clipboard.fill"),
+            Item(id: 3, title: "獎勵", symbol: "gift.fill"),
+            Item(id: 4, title: "設定", symbol: "gearshape.fill")
+        ]
+    }
+
+    private var isClassicParent: Bool { area == .parent && parentStyle == .classic }
+    private var surface: Color {
+        isClassicParent ? Color(uiColor: .secondarySystemBackground)
+            : (visualStyle.isLegacyLook ? theme.paper : tokens.surface)
+    }
+    private var selectedFill: Color {
+        if isClassicParent { return theme.primary.opacity(0.16) }
+        if visualStyle.isLegacyLook { return theme.primary.opacity(0.25) }
+        return visualStyle == .candy ? tokens.candy
+            : (area == .parent ? tokens.warmGray : tokens.tint)
+    }
+    private var selectedInk: Color {
+        if isClassicParent { return theme.primaryText }
+        return visualStyle == .storybook && area == .child ? tokens.button : tokens.ink
+    }
+    private var selectedText: Color {
+        visualStyle == .storybook && area == .child ? tokens.text : selectedInk
+    }
+    private var inactiveInk: Color {
+        isClassicParent ? Color(uiColor: .secondaryLabel) : tokens.inkSoft
+    }
+    private var borderInk: Color {
+        if isClassicParent { return Color(uiColor: .separator) }
+        return visualStyle == .doodle ? theme.ink : tokens.cardBorder
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(minimumWidth: roomyWidth)
+            // A narrow Split View keeps all destinations visible whenever they fit.
+            row(minimumWidth: max(44, compactWidth))
+            // Large accessibility text can outgrow even the compact row.
+            // Scrolling preserves labels and touch targets instead of clipping them.
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    row(minimumWidth: roomyWidth)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .onAppear { proxy.scrollTo(selection, anchor: .center) }
+                .onChange(of: selection) { _, value in
+                    proxy.scrollTo(value, anchor: .center)
+                }
+            }
+        }
+        .padding(6)
+        .background(surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .strokeBorder(
+                    borderInk,
+                    lineWidth: visualStyle == .doodle ? 2 : 1
+                )
+                .allowsHitTesting(false)
+        }
+        .shadow(color: tokens.ink.opacity(0.10), radius: 12, y: 4)
+        .frame(maxWidth: area == .child ? 560 : 640)
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("分類導覽")
+    }
+
+    private func row(minimumWidth: CGFloat) -> some View {
+        HStack(spacing: 4) {
+            ForEach(items) { item in
+                tabButton(item, minimumWidth: minimumWidth)
+            }
+        }
+    }
+
+    private func tabButton(_ item: Item, minimumWidth: CGFloat) -> some View {
+        let selected = selection == item.id
+        let badge = area == .parent && item.id == 1 ? approvalBadge : 0
+        return Button {
+            selection = item.id
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: item.symbol)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(selected ? selectedInk : inactiveInk)
+                    .overlay(alignment: .topTrailing) {
+                        if badge > 0 {
+                            Text(badge > 99 ? "99+" : String(badge))
+                                .font(.caption2.bold())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(tokens.dangerBadge, in: Capsule())
+                                .fixedSize()
+                                .offset(x: 15, y: -8)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                Text(item.title)
+                    .font(.subheadline.weight(selected ? .heavy : .semibold))
+                    .foregroundStyle(selected ? selectedText : inactiveInk)
+                    .fixedSize(horizontal: true, vertical: true)
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 10)
+            .frame(minWidth: minimumWidth, maxWidth: .infinity, minHeight: minimumHeight)
+            .background(
+                selected ? selectedFill : Color.clear,
+                in: RoundedRectangle(cornerRadius: tokens.tabItemRadius, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: tokens.tabItemRadius, style: .continuous)
+                    .strokeBorder(selected ? selectedInk : Color.clear, lineWidth: 2)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(item.title))
+        .accessibilityValue(badge > 0 ? Text("\(badge) 項待審核") : Text(""))
+        .accessibilityRemoveTraits(selected ? [] : .isSelected)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("tablet.\(area == .child ? "child" : "parent").tab.\(item.id)")
+        .id(item.id)
     }
 }
 

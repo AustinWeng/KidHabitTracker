@@ -14,7 +14,11 @@ struct ICloudImportWaitingView: View {
     static let skipDelay: Duration = .seconds(12)
 
     /// 截圖鉤子 `-screenshotImportWaitSkip`：直接顯示出口按鈕。
+    #if DEBUG
     @State private var showSkip = ProcessInfo.processInfo.arguments.contains("-screenshotImportWaitSkip")
+    #else
+    @State private var showSkip = false
+    #endif
 
     var body: some View {
         VStack(spacing: 20) {
