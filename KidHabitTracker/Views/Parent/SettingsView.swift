@@ -50,7 +50,7 @@ struct WholeFamilyDeletionInfo: Identifiable, Equatable {
 
 struct SettingsView: View {
     /// Hosted Privacy Policy URL (also set in App Store Connect metadata).
-    static let privacyPolicyURL = URL(string: "https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0")!
+    static let privacyPolicyURL = URL(string: "https://austinweng.github.io/diandian/privacy/")!
 
     @Environment(AppState.self) private var appState
     /// 1.17.0 (2) 起各區塊 struct 自己讀 `\.doodleTheme`／`\.parentUIStyle`；父層留著這兩個訂閱，
@@ -3993,7 +3993,16 @@ private struct SettingsSyncSection: View {
             .disabled(isCheckingSync || !iCloudSyncEnabled)
             .settingsCardRow(background: theme.paper)
 
-            syncDiagnosticsCard
+            SettingsSyncDiagnosticsCard(
+                lastSyncCheck: lastSyncCheck,
+                syncDiagnostics: syncDiagnostics,
+                legacyCleanupError: legacyCleanupError,
+                isRetryingLegacyCleanup: isRetryingLegacyCleanup,
+                onRetryLegacyCleanup: onRetryLegacyCleanup,
+                iCloudSyncEnabled: iCloudSyncEnabled,
+                travelShareEnabled: travelShareEnabled,
+                familyCode: familyCode
+            )
         } header: {
             DoodleSectionHeader(text: String(localized: "iCloud 同步"))
         } footer: {
@@ -4027,128 +4036,6 @@ private struct SettingsSyncSection: View {
         return String(localized: "iCloud 同步已停用，資料僅儲存於本機。重新啟用後需重啟 App 才能生效。")
     }
 
-    /// Sync diagnostics card: last-check time, zone diagnostics and the
-    /// local-store status share one cream card. The store block (S2.2.1)
-    /// stays visible without tapping 立即同步 — the Dashboard fallback
-    /// banner deep-links here expecting the reason to already be on screen.
-    @ViewBuilder
-    private var syncDiagnosticsCard: some View {
-        let storeStatus = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitStatusKey)
-        // 1.16 PR1：CloudKit 初始化錯誤與本機（Travel.store）初始化錯誤分兩個 key
-        // （工廠保證同時只有一個有值），同一行「錯誤詳情」顯示；哪一種看狀態列。
-        let initError = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitInitErrorKey)
-            ?? UserDefaults.standard.string(forKey: KidHabitTrackerApp.localStoreInitErrorKey)
-        if lastSyncCheck != nil || syncDiagnostics != nil || storeStatus != nil || initError != nil
-            || legacyCleanupError != nil {
-            VStack(alignment: .leading, spacing: 8) {
-                if let lastSyncCheck {
-                    HStack {
-                        Text("上次檢查")
-                            .parentFont(.doodleBody(12))
-                            .parentInkSoft()
-                        Spacer()
-                        Text(lastSyncCheck.formatted(date: .abbreviated, time: .shortened))
-                            .parentFont(.doodleBody(12))
-                            .parentInkSoft()
-                    }
-                }
-
-                if let diag = syncDiagnostics {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Image(systemName: diag.zoneExists ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                .foregroundStyle(diag.zoneExists ? Color.appSuccess : Color.appSecondary)
-                            Text(diag.summary)
-                                .parentFont(.doodleHandwrite(15))
-                                .parentInk()
-                        }
-                        if let hint = diag.hint {
-                            Text(hint)
-                                .parentFont(.doodleBody(12))
-                                .parentInkSoft()
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-
-                // Local-store diagnostics (S2.2.1): shown unconditionally.
-                if let storeStatus {
-                    Text("本機儲存：\(storeStatus)")
-                        .parentFont(.doodleBody(11))
-                        .parentInkSoft(0.8)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let initError {
-                    Text("錯誤詳情：\(initError)")
-                        .parentFont(.doodleBody(11))
-                        .foregroundStyle(Color.appDanger)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                legacyTravelCleanupBlock
-                travelShareDiagnosticsBlock
-            }
-            .settingsCardRow(background: theme.cream)
-        }
-    }
-
-    /// 1.16 搬遷 PR：主 store 的 1.15 舊旅行列刪不掉時才出現。連續失敗
-    /// `LegacyTravelMigration.maxCleanupAttempts` 次後自動重試會停掉，只剩這顆按鈕。
-    @ViewBuilder
-    private var legacyTravelCleanupBlock: some View {
-        if let legacyCleanupError {
-            VStack(alignment: .leading, spacing: 4) {
-                DoodleDashedLine()
-                    .padding(.vertical, 2)
-                Text("舊版旅行資料清理未完成：\(legacyCleanupError)")
-                    .parentFont(.doodleBody(11))
-                    .foregroundStyle(Color.appDanger)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button {
-                    onRetryLegacyCleanup()
-                } label: {
-                    Text(isRetryingLegacyCleanup ? "清理中…" : "重試清理")
-                        .parentFont(.doodleBody(12))
-                        .foregroundStyle(theme.blueText)
-                }
-                .buttonStyle(.plain)
-                .disabled(isRetryingLegacyCleanup)
-            }
-        }
-    }
-
-    /// 1.16 旅行共享診斷（角色／共享區域／參與者數／最後一輪）：只讀
-    /// TravelShareStatus.shared，不碰引擎內部。
-    private var travelShareDiagnosticsBlock: some View {
-        let status = TravelShareStatus.shared
-        let featureOn = iCloudSyncEnabled && travelShareEnabled
-        return VStack(alignment: .leading, spacing: 3) {
-            DoodleDashedLine()
-                .padding(.vertical, 2)
-            Text("旅行共享")
-                .parentFont(.doodleBody(12))
-                .parentInkSoft()
-            Text("角色：\(featureOn ? TravelShareUIText.roleText(status.role) : TravelShareUIText.diagnosticsPhaseText(.disabled))")
-                .parentFont(.doodleBody(11))
-                .parentInkSoft(0.8)
-            Text("共享區域：\(TravelShareUIText.zoneText(role: status.role, familyCode: familyCode))")
-                .parentFont(.doodleBody(11))
-                .parentInkSoft(0.8)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("參與者：\(status.participantCount) 位")
-                .parentFont(.doodleBody(11))
-                .parentInkSoft(0.8)
-            Text("最後一輪：\(status.lastSyncAt.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? String(localized: "尚未同步"))・\(TravelShareUIText.diagnosticsPhaseText(featureOn ? status.phase : .disabled))")
-                .parentFont(.doodleBody(11))
-                .parentInkSoft(0.8)
-                .fixedSize(horizontal: false, vertical: true)
-            if status.pendingUploadCount + status.pendingDownloadCount > 0 {
-                Text("待上傳 \(status.pendingUploadCount)・待下載 \(status.pendingDownloadCount)")
-                    .parentFont(.doodleBody(11))
-                    .parentInkSoft(0.8)
-            }
-        }
-    }
 
     // MARK: 旅行回憶家庭共享（1.16 PR2-U）
 
@@ -4257,6 +4144,220 @@ private struct SettingsSyncSection: View {
         .buttonStyle(.plain)
         .settingsCardRow(background: theme.paper)
         .id("settingsTravelShare")
+    }
+}
+
+// MARK: Sync diagnostics
+
+/// A separate View keeps diagnostic layout out of SettingsSyncSection's concrete
+/// body type. Only technical details collapse; failures and recovery stay visible.
+private struct SettingsSyncDiagnosticsCard: View {
+    let lastSyncCheck: Date?
+    let syncDiagnostics: CloudKitSharingService.SyncDiagnostics?
+    let legacyCleanupError: String?
+    let isRetryingLegacyCleanup: Bool
+    let onRetryLegacyCleanup: () -> Void
+    let iCloudSyncEnabled: Bool
+    let travelShareEnabled: Bool
+    let familyCode: String
+    @State private var diagnosticsExpanded = false
+    @Environment(\.doodleTheme) private var theme
+
+    @ViewBuilder
+    var body: some View {
+        let storeStatus = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitStatusKey)
+        let cloudKitError = UserDefaults.standard.string(forKey: KidHabitTrackerApp.cloudKitInitErrorKey)
+        let localStoreError = UserDefaults.standard.string(forKey: KidHabitTrackerApp.localStoreInitErrorKey)
+        let initError = cloudKitError ?? localStoreError
+        if lastSyncCheck != nil || syncDiagnostics != nil || storeStatus != nil || initError != nil
+            || legacyCleanupError != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                if let lastSyncCheck {
+                    HStack {
+                        Text("上次檢查")
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
+                        Spacer()
+                        Text(lastSyncCheck.formatted(date: .abbreviated, time: .shortened))
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
+                    }
+                }
+
+                // The Dashboard fallback banner links here. Keep the consequence
+                // visible without requiring the user to open technical diagnostics.
+                SettingsSyncDiagnosticWarning(
+                    hasCloudKitError: cloudKitError != nil,
+                    hasLocalStoreError: localStoreError != nil,
+                    storeStatus: storeStatus,
+                    diagnostics: syncDiagnostics
+                )
+                legacyTravelCleanupBlock
+
+                DisclosureGroup(isExpanded: $diagnosticsExpanded) {
+                    SettingsSyncTechnicalDetails(
+                        syncDiagnostics: syncDiagnostics,
+                        storeStatus: storeStatus,
+                        initError: initError,
+                        iCloudSyncEnabled: iCloudSyncEnabled,
+                        travelShareEnabled: travelShareEnabled,
+                        familyCode: familyCode
+                    )
+                    .padding(.top, 8)
+                } label: {
+                    Text("同步診斷")
+                        .parentFont(.doodleHandwrite(15))
+                        .parentInk()
+                }
+                .tint(theme.inkSoft)
+                .accessibilityIdentifier("settingsSyncDiagnostics")
+            }
+            .settingsCardRow(background: theme.cream)
+        }
+    }
+
+    /// 1.16 搬遷 PR：主 store 的 1.15 舊旅行列刪不掉時才出現。連續失敗
+    /// `LegacyTravelMigration.maxCleanupAttempts` 次後自動重試會停掉，只剩這顆按鈕。
+    @ViewBuilder
+    private var legacyTravelCleanupBlock: some View {
+        if let legacyCleanupError {
+            VStack(alignment: .leading, spacing: 4) {
+                DoodleDashedLine()
+                    .padding(.vertical, 2)
+                Text("舊版旅行資料清理未完成：\(legacyCleanupError)")
+                    .parentFont(.doodleBody(11))
+                    .foregroundStyle(Color.appDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    onRetryLegacyCleanup()
+                } label: {
+                    Text(isRetryingLegacyCleanup ? "清理中…" : "重試清理")
+                        .parentFont(.doodleBody(12))
+                        .foregroundStyle(theme.blueText)
+                }
+                .buttonStyle(.plain)
+                .disabled(isRetryingLegacyCleanup)
+            }
+        }
+    }
+
+}
+
+/// Plain-language warning is independent of disclosure state. No raw error or
+/// CloudKit schema instructions appear here; those remain in technical details.
+private struct SettingsSyncDiagnosticWarning: View {
+    let hasCloudKitError: Bool
+    let hasLocalStoreError: Bool
+    let storeStatus: String?
+    let diagnostics: CloudKitSharingService.SyncDiagnostics?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if hasCloudKitError {
+                Text("iCloud 同步未啟用")
+                    .parentFont(.doodleHandwrite(15))
+                    .foregroundStyle(Color.appDanger)
+                Text("這台的 iCloud 備份暫時無法使用，資料仍保存在本機。")
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if hasLocalStoreError, let storeStatus {
+                // Includes the existing warning that travel data will not be
+                // saved this launch; hiding it would conceal potential data loss.
+                Text(storeStatus)
+                    .parentFont(.doodleBody(12))
+                    .foregroundStyle(Color.appDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let diagnostics, !diagnostics.zoneExists {
+                Label("同步發生問題", systemImage: "exclamationmark.triangle.fill")
+                    .parentFont(.doodleHandwrite(15))
+                    .foregroundStyle(Color.appSecondary)
+                Text("請檢查網路連線，並確認 iCloud 已在系統設定中登入。")
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct SettingsSyncTechnicalDetails: View {
+    let syncDiagnostics: CloudKitSharingService.SyncDiagnostics?
+    let storeStatus: String?
+    let initError: String?
+    let iCloudSyncEnabled: Bool
+    let travelShareEnabled: Bool
+    let familyCode: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let diag = syncDiagnostics {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: diag.zoneExists ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(diag.zoneExists ? Color.appSuccess : Color.appSecondary)
+                        Text(diag.summary)
+                            .parentFont(.doodleHandwrite(15))
+                            .parentInk()
+                    }
+                    if let hint = diag.hint {
+                        Text(hint)
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+
+            // Technical store status stays available when diagnostics are expanded.
+            if let storeStatus {
+                Text("本機儲存：\(storeStatus)")
+                    .parentFont(.doodleBody(11))
+                    .parentInkSoft(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let initError {
+                Text("錯誤詳情：\(initError)")
+                    .parentFont(.doodleBody(11))
+                    .foregroundStyle(Color.appDanger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            travelShareDiagnosticsBlock
+        }
+    }
+
+    /// 1.16 旅行共享診斷（角色／共享區域／參與者數／最後一輪）：只讀
+    /// TravelShareStatus.shared，不碰引擎內部。
+    private var travelShareDiagnosticsBlock: some View {
+        let status = TravelShareStatus.shared
+        let featureOn = iCloudSyncEnabled && travelShareEnabled
+        return VStack(alignment: .leading, spacing: 3) {
+            DoodleDashedLine()
+                .padding(.vertical, 2)
+            Text("旅行共享")
+                .parentFont(.doodleBody(12))
+                .parentInkSoft()
+            Text("角色：\(featureOn ? TravelShareUIText.roleText(status.role) : TravelShareUIText.diagnosticsPhaseText(.disabled))")
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+            Text("共享區域：\(TravelShareUIText.zoneText(role: status.role, familyCode: familyCode))")
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("參與者：\(status.participantCount) 位")
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+            Text("最後一輪：\(status.lastSyncAt.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? String(localized: "尚未同步"))・\(TravelShareUIText.diagnosticsPhaseText(featureOn ? status.phase : .disabled))")
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+            if status.pendingUploadCount + status.pendingDownloadCount > 0 {
+                Text("待上傳 \(status.pendingUploadCount)・待下載 \(status.pendingDownloadCount)")
+                    .parentFont(.doodleBody(11))
+                    .parentInkSoft(0.8)
+            }
+        }
     }
 }
 
@@ -4627,5 +4728,3 @@ private struct SettingsSheetContent: View {
         }
     }
 }
-
-

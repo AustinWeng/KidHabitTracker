@@ -53,10 +53,59 @@ struct ParentPINGateSheet: View {
     private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
-        if isStyled {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            tabletBody
+        } else if isStyled {
             styledBody
         } else {
             legacyBody
+        }
+    }
+
+    private var tabletBody: some View {
+        NavigationStack {
+            TabletPINEntryContent(
+                title: "請家長幫忙",
+                subtitle: subtitle,
+                symbol: isInputDisabled ? "lock.slash.fill" : "lock.shield.fill",
+                filledCount: pin.count,
+                isDisabled: isInputDisabled,
+                onDigit: appendDigit,
+                onDelete: deleteDigit
+            ) {
+                tabletStatusMessage
+            } footer: {
+                EmptyView()
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .onAppear(perform: migrateLegacyLock)
+            .onReceive(cooldownTimer) { _ in tickCooldown() }
+        }
+    }
+
+    /// iPad 狀態文字隨 Dynamic Type 縮放；iPhone 保留原本的字型與版面。
+    @ViewBuilder
+    private var tabletStatusMessage: some View {
+        if let unlockAt = lockedUntil {
+            VStack(spacing: 4) {
+                Text("輸入錯誤次數過多")
+                    .font(.callout.weight(.semibold))
+                Text("請等待 \(cooldownSecondsLeft) 秒後重試")
+                    .font(.callout)
+                    .monospacedDigit()
+            }
+            .foregroundStyle(tokens.dangerText)
+            .onAppear { cooldownSecondsLeft = max(0, Int(unlockAt.timeIntervalSinceNow)) }
+        } else if showError {
+            Text("PIN 碼錯誤，請重試（剩餘嘗試：\(PINLockoutPolicy.remainingAttemptsBeforeCooldown(lockoutState))）")
+                .font(.callout)
+                .foregroundStyle(tokens.dangerText)
+                .multilineTextAlignment(.center)
         }
     }
 

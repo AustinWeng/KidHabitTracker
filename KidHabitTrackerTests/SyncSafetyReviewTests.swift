@@ -476,6 +476,16 @@ final class SyncSafetyReviewTests: XCTestCase {
         XCTAssertTrue(app.contains("ICloudImportWaitingView { importWait = .gaveUp }"), "按下後進 Onboarding 並帶出 gaveUpNote")
     }
 
+    func testImportWaitScreenshotShortcutIsDebugOnly() throws {
+        let view = try source("KidHabitTracker/Views/Launch/ICloudImportWaitingView.swift")
+        let debugBlock = view.components(separatedBy: "#if DEBUG").dropFirst().first?
+            .components(separatedBy: "#else").first ?? ""
+        XCTAssertTrue(debugBlock.contains("arguments.contains(\"-screenshotImportWaitSkip\")"))
+        XCTAssertTrue(view.contains("#else\n    @State private var showSkip = false\n    #endif"))
+        XCTAssertTrue(view.contains("try await Task.sleep(for: Self.skipDelay)"),
+                      "正式版仍依正常延遲提供出口")
+    }
+
     // MARK: - 三語
 
     func testAllFourthRoundCopyExistsInThreeLanguages() throws {

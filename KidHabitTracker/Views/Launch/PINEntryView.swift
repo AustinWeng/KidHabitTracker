@@ -143,10 +143,50 @@ struct PINEntryView: View {
     private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     var body: some View {
-        if isStyled {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            tabletBody
+        } else if isStyled {
             styledBody
         } else {
             legacyBody
+        }
+    }
+
+    private var tabletBody: some View {
+        NavigationStack {
+            TabletPINEntryContent(
+                title: "輸入家長 PIN",
+                symbol: lockedUntil != nil ? "lock.slash.fill" : "lock.fill",
+                filledCount: pin.count,
+                isDisabled: isInputDisabled,
+                onDigit: appendDigit,
+                onDelete: deleteDigit
+            ) {
+                if let unlockAt = lockedUntil {
+                    VStack(spacing: 6) {
+                        Text("輸入錯誤次數過多")
+                        Text("請等待 \(cooldownSecondsLeft) 秒後重試")
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(Color.appDanger)
+                    .onAppear { cooldownSecondsLeft = max(0, Int(unlockAt.timeIntervalSinceNow)) }
+                } else if showError {
+                    Text("PIN 碼錯誤，請重試（剩餘嘗試：\(PINLockoutPolicy.remainingAttemptsBeforeCooldown(lockoutState))）")
+                        .foregroundStyle(Color.appDanger)
+                }
+            } footer: {
+                if showsDefaultPINHint {
+                    Text("預設 PIN：0000")
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .onAppear(perform: onAppearMigration)
+            .onReceive(cooldownTimer) { _ in tickCooldown() }
         }
     }
 

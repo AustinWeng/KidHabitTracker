@@ -1,6 +1,98 @@
 {
   "sourceLanguage": "zh-Hant",
   "strings": {
+    "同步診斷": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync diagnostics"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期の診断"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步診斷"
+          }
+        }
+      }
+    },
+    "這台的 iCloud 備份暫時無法使用，資料仍保存在本機。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud backup is temporarily unavailable on this device. Your data is still saved locally."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスでは iCloud バックアップを一時的に利用できません。データはデバイス内に保存されています。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台的 iCloud 備份暫時無法使用，資料仍保存在本機。"
+          }
+        }
+      }
+    },
+    "分類導覽": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tab navigation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タブナビゲーション"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分類導覽"
+          }
+        }
+      }
+    },
+    "%lld 項待審核": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pending reviews"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld件の承認待ち"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 項待審核"
+          }
+        }
+      }
+    },
     "%.0f 歲": {
       "comment": "圖表 X 軸年齡標籤（跨度>3 年時整數）；String(format:)",
       "extractionState": "manual",

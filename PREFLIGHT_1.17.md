@@ -1,11 +1,34 @@
 # 1.17 App Store 送審前檢查（Preflight）
 
+## 2026-09-28 最新 r3 候選：53df57f／1.17.0 build 11（未上傳、未送審）
+
+本節優先於下方歷史檢查。**使用者已授權門檻通過後直接 upload／metadata／submit，不重問一般流程授權。** 新增六項 Linked Yes 公開變更、外部政策發布及 Production 每次寫入仍須各自確認；候選產出不代表驗收／送審門檻已清除。
+
+| 項目 | 最新狀態 |
+|---|---|
+| 候選版本／封裝 | r3 `53df57f`／build 11；主 agent 唯讀盤點 ASC 全歷史 54 個 build、最大 build 號為 10。**r3 archive／export 成功，IPA fresh PASS（Schrodinger）**。r2 已非最終候選，不得 upload；本輪 r3 結果來自獨立實值驗證，未沿用 r2。 |
+| r3 IPA fresh 證據 | 1.17.0／11；`codesign --verify --deep --strict --all-architectures`、Distribution、Production iCloud 兩 container／APS、get-task-allow=false；六項 Linked=true／Tracking=false／AppFunctionality；binary 無 `-screenshot`、LC_MAIN stacksize=0。已唯讀核對 `/Users/austinweng/DianDianTest117/release117b11/export_r3/verify-7Q47xPW2/verification.log`；SHA-256：`dfcf2cdf5a778b7fe977fc43cc85922040142dccf626c398032a1159576f34e3`。 |
+| Full tests r3 | **1512 passed／0 failed／1 skipped，total 1513，Passed／exit 0**。`/Users/austinweng/DianDianTest117/ui117_full_tests_r3.xcresult` 已唯讀 fresh 核對；唯一 skip：`StarSimulatorTests/testStarProperty_exploreRange()`，原因「沒有設 STAR_PROPERTY_RANGE（排查用，驗收只看 1…2000）」；runtime warnings 為空。 |
+| Fresh code | 三檔 diff PASS：Parent／Child 的 TabletBottomNavigation 以 VStack 預留 actual bar height，iPhone 回傳原 content，導覽 selection／tags 不變，大字級仍按實際高度布局；TodayView fireworks 先 approveAllTodaysTasks 再 showCelebration=allTasksDone，呼叫與 helper 均有 DEBUG guard。 |
+| r3 stack gate | **r3 mini ReleaseHooks 512 KB 四風格 stack：76/76 PASS、0 FAIL，主 agent session 20942 exit 0。** Fresh 唯讀核對 `/Users/austinweng/DianDianTest117/ui117_stack_release_r3/RESULT.md`、build.log（Release 加 DEBUG 掛鉤、`-stack_size 0x80000`、BUILD SUCCEEDED）及 candy／storybook／classic／doodle 各 19 張、共 76 張 PNG；執行數與 exit code 依主 agent session 紀錄，不由截圖數反推。此閘門僅驗 launch／render 與程序存活，不代替完整視覺、AX／Split View 或 Production 同步驗收。 |
+| 隱私分類 | **Name、Other User Content、Photos or Videos、Device ID、Health、User ID：六項 Linked Yes／App Functionality／Not Tracking。** 本機候選 manifest 已修正。 |
+| 分類依據與歷史 | userRecordName 與 FamilyMember 的 memberId／familyCode／dataJSON、FamilySync 名單及旅行共享資料可關聯，收集前未去識別；匿名代號不等於不連結。9/26 User ID Linked No 決定保留為歷史，已被技術證據指出不符，**不可作操作指示**。檔案與行號見 APPSTORE_COPY_1.17.md §5.1。 |
+| 公開 App Privacy | 事實結論已接受；六項 Linked Yes 公開變更待使用者確認，**未寫入／未發布**。本機 manifest 不能替代公開標籤。 |
+| 外部政策 | 最新 curl 據主 agent 回報仍為 Last updated April 14，無 Family Sync；「不服務 16 歲以下」模板與家長管理兒童資料用途矛盾，**pending、送審前必處理**。本機 PRIVACY_POLICY_1.17_DRAFT.md 未核准／未發布，待產品持有人／法律確認。 |
+| iPad render／商店素材 | **13 吋直橫地圖、家長總覽及小孩頁末 fresh render PASS**：摘要、末列與卡片底緣完整在 bar 上方；主 agent 實點／捲到底亦通過。混語幾何圖不代表正式素材 PASS；**新 iPad raw 素材：zh-Hant／en-US／ja 各 10 張，共 30 張已逐張 fresh 目視 PASS。** 批次 `/Users/austinweng/DianDianTest117/shots117/ipad_b11/runs/20260928-022246-457714/raw/` 下各語系 `ipad13` 的直接 10 張 PNG（忽略 attempts）：02 地圖摘要、08 可見約定列文字無遮擋，09 慶祝背景為 100%／6/6；三組均未見混語示範資料、截斷或白頁。**ja 08 僅取景到「あおい」列，不宣稱呈現整頁底部。原生 final60 已驗像素／來源／尺寸，保留為素材來源；RGBA 為未解提示，實際 ASC 接受待上傳確認，不能將警告視為必然拒絕。** 本輪最大 AX／Split View 未實測。 |
+| assembly60 本機核對 | **原生 final60 像素／來源／尺寸 PASS（ASC 實際接受尚未確認）**：`/Users/austinweng/DianDianTest117/shots117/ipad_b11/runs/20260928-022246-457714/final60` 的 60 檔均與來源及同層 `final60_sources.json` 所列 SHA-256 一致；zh-Hant／en-US／ja 每語各 10 張 iPhone 1320×2868、10 張 iPad 2064×2752。PNG 原生模式實為 30 張 iPhone RGB、30 張 iPad RGBA；所有 RGBA 的 alpha min=max=255，未改圖或重編碼。**原生 final60 已驗像素／來源／尺寸，保留為素材來源；RGBA 為未解提示，實際 ASC 接受待上傳確認，不能將警告視為必然拒絕。** **格式副本均不採用，不再擴大轉碼**（依主 agent 回報）：pngcrush 首張 decompression failure、產物僅 186 bytes；ImageIO 首張雖為 color_type=2，但 profile chunks 由 sRGB 改成 gAMA／cHRM，未達本輪 metadata 完全一致要求。raw／原 final60 未變，程式 source `53df57f` 不變。 |
+| 素材 dry-run | **原 final60 dry-run：0 errors／31 warnings，主 agent 回報 exit 0**；已唯讀核對 `/Users/austinweng/DianDianTest117/asc117/preflight_b11_r3_final60.log`。30 項為原生 iPad RGBA alpha 通道，另 1 項為 review notes/en 的 U+201C／U+201D 彎引號（主 agent 人眼確認合法）。本次未帶 `--build`（11 尚未 upload），log 明載未掛 build、沒有送出任何寫入；31 項均為提示，不是已觀察到的 ASC 拒絕；尚未 upload，不能宣稱 ASC 實際接受，含 build 11 的後續檢查仍未完成。 |
+| 雙機實測 | **段 10 未做**，不得以單元測試或 UI PASS 代替緊急關閉預演。 |
+| 送審／發布 | privacy／Production 段 10 仍 pending；**未 upload／未 submit，releaseType MANUAL**，審核後不自動發布。 |
+
+下方 9/23–9/25 的 build、結論及行號保留歷史上下文；現行候選與尚未完成門檻以本節及 SUBMISSION.md checklist 為準。
+
 > 檢查範圍：分支 `claude/1.17-ui25` 當時的內容（等於主線 `9abeaf8` ＋ PR3–PR7 同步程式碼）。
 > 唯讀檢查，未編譯、未跑模擬器、未做任何 git 操作、未修改原始碼。
 > 檢查方式：`app-store-preflight-skills` 的 Required Reason API／Privacy Manifest 規則 ＋ 直接讀原始碼比對 `SYNC_1.17_SPEC.md`。
 > 檢查日期：2026-09-23。
 
-## 2026-09-25 現況：1.17.0 改成「雙向同步開啟」送審（build 4）
+## 2026-09-25 歷史現況：1.17.0 改成「雙向同步開啟」送審（當時 build 4）
 
 **範圍變更**：Austin 2026-09-25 決定 1.17.0 以跨 Apple ID 雙向同步**已開啟**的狀態送審（送審 build 1.17.0 (4)＝5bff3e2；Production appconfig-v1 送審時是 {1, 1 或 2, 4, 24}）。下面 2026-09-24 那一節「已知、延到下一版修的三項（都不影響 1.17 上架期間）」的前提（上架期間開關一律是關的）**不再成立**，改成下表。
 
@@ -19,7 +42,7 @@
 | **Guideline 2.1 當機風險**（開關開著時審核員一定會看到雙向畫面） | 已處理：26 個雙向畫面加進 512 KB 主執行緒堆疊閘門（四種風格 × Debug／ReleaseHooks × iOS 26.5／27.0），§6「開始雙向同步之前」拆成 struct；build 4 的雙向閘門 104/104 | bba3e72；SUBMISSION.md 1.17.0 節 |
 | **Guideline 2.3.1（遠端開關）** | 審核備註主動揭露遠端開關、審核期間是開的、只在緊急時關；不給示範家庭、附操作影片 | `APPSTORE_REVIEW_NOTES.md`「ASC 貼上版」 |
 | **Guideline 5.1.1 隱私** | App 隱私標籤要加 Identifiers → User ID（成員名單寫出 CloudKit userRecordName）；隱私權政策（privacypolicies.com，外部）補一段家庭同步說明（含成員名單那一句）；審核備註 ICLOUD 段照實寫 | `APPSTORE_COPY_1.17.md` 第五節 |
-| PrivacyInfo.xcprivacy | 列 4 種（Name、Other User Content、Photos or Videos、Device ID），比 App Store 標籤少 Health 與新的 User ID；是打包在 App 裡的檔案，這次只動文件，**下一個需要重新打包的 build 順手補齊，不擋送審** | `KidHabitTracker/Resources/PrivacyInfo.xcprivacy` |
+| PrivacyInfo.xcprivacy | 2026-09-28 最新補註：build 11 本機候選六種皆 Linked Yes／App Functionality／Not Tracking；ASC 公開變更待使用者確認，外部政策 pending。詳見本檔頂部最新候選狀態 | `KidHabitTracker/Resources/PrivacyInfo.xcprivacy`；`APPSTORE_COPY_1.17.md` §5.1 |
 | 本檔 §3 的 AppTransaction／覆寫判斷 | 不變：沒存過覆寫值的裝置（App Store 使用者、審核員）一次都不讀 AppTransaction；覆寫只有允許名單（mchiao、sunfly）在 TestFlight／Xcode 上存得進去 | `AppConfigSwitch.swift:504-523` |
 
 ## 2026-09-24 的現況（開關關閉送審時，保留作紀錄）
@@ -47,7 +70,7 @@
 
 TestFlight 實測（`TWO_PHONE_TEST_1.17.md` §0.1 最後一段）也走不到這三項：全程只按「同意」，關閉期間 A 不動星星、明寫不按「拒絕」，也不改 minBuild。
 
-## 結論摘要
+## 2026-09-23 原始結論摘要（歷史，非目前送審判定）
 
 6 項裡 **1 項是確認的功能失效（要修）、1 項是送審前必做但目前無風險（要修）、1 項是可做可不做的小建議、3 項 OK**。最嚴重的是 §2：UIDevice 裝置顯示名稱在「同一位家長兩台同型號裝置」時無法區分，會讓「最近刪除」的復原指引失效。
 

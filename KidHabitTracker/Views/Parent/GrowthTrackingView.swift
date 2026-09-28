@@ -376,15 +376,15 @@ struct GrowthTrackingView: View {
     }
 }
 
-// MARK: - Doodle nav button (gold circle, ink border, hard shadow)
+// MARK: - Doodle nav button
 
-/// Round gold toolbar button in the doodle language — used for the back and
-/// add buttons on the growth page and the close button on its sheets.
+/// Shared toolbar button. Return/home actions use a light paper circle;
+/// add and close actions retain their existing doodle treatment.
 struct DoodleNavCircleButton: View {
     let systemName: String
     var accessibility: String = ""
     /// 1.15：放在內容區（非 toolbar）時系統不會補命中區——傳 44 讓可點範圍
-    /// 擴到 44×44，視覺仍是 34pt 的金圓鈕。nil = 維持原本（toolbar 用）。
+    /// 擴到 44×44，視覺仍是 34pt 圓鈕。nil = toolbar；返回類命中區一律至少 44pt。
     var hitSize: CGFloat? = nil
     var action: () -> Void
 
@@ -398,12 +398,24 @@ struct DoodleNavCircleButton: View {
     /// 1.17：B／C 的停用樣式由圓鈕自己畫（見 `styledButton`）。
     @Environment(\.isEnabled) private var isEnabled
 
+    /// 返回、回總覽與離開家長模式共用外觀，不影響新增、關閉或破壞性動作。
+    private var isReturnNavigation: Bool {
+        switch systemName {
+        case "chevron.left", "arrow.left", "house.fill": return true
+        default: return false
+        }
+    }
+
+    private var navigationHitSize: CGFloat? {
+        isReturnNavigation ? max(hitSize ?? 44, 44) : hitSize
+    }
+
     var body: some View {
         if parentStyle == .classic {
             Button(action: action) {
                 Image(systemName: systemName)
                     .fontWeight(.semibold)
-                    .frame(width: hitSize, height: hitSize)
+                    .frame(width: navigationHitSize, height: navigationHitSize)
                     .contentShape(Rectangle())
             }
             .tint(theme.primary)
@@ -413,15 +425,20 @@ struct DoodleNavCircleButton: View {
         } else {
             Button(action: action) {
                 Image(systemName: systemName)
-                    .font(.system(size: 14, weight: .heavy))
+                    .font(.system(size: 14, weight: isReturnNavigation ? .semibold : .heavy))
                     .parentInk()
                     .frame(width: 34, height: 34)
-                    .background(Circle().fill(theme.gold))
-                    .overlay(Circle().stroke(theme.ink, lineWidth: 2.5))
-                    .background(
-                        Circle().fill(theme.ink).offset(x: 2, y: 3)
+                    .background(Circle().fill(isReturnNavigation ? theme.paper : theme.gold))
+                    .overlay(
+                        Circle().stroke(
+                            theme.ink.opacity(isReturnNavigation ? 0.18 : 1),
+                            lineWidth: isReturnNavigation ? 1 : 2.5
+                        )
                     )
-                    .frame(width: hitSize, height: hitSize)
+                    .background(
+                        Circle().fill(isReturnNavigation ? Color.clear : theme.ink).offset(x: 2, y: 3)
+                    )
+                    .frame(width: navigationHitSize, height: navigationHitSize)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -437,6 +454,7 @@ struct DoodleNavCircleButton: View {
     ///   「玻璃圓裡再一顆白圓」（第 2 批前的 36pt 版），畫到 44pt 以上玻璃又會被撐成
     ///   橫向膠囊（實測）。iOS 17–25 沒有玻璃，才自己畫 44pt 白圓。導覽列的按鈕容器
     ///   會把影子切成方角，所以導覽列一律不加柔影。48 → 44 的原因見 DESIGN_1.17_STYLES.md §2.4 註。
+    ///   返回類圖示的 label 明確保留 44pt 命中區，不依賴系統補足；仍不額外畫圓底。
     ///
     /// 停用（成長紀錄沒有小孩、旅行資料打不開時的「+」）：圖示換次要色 `inkSoft`；自己畫圓的
     /// 版本再換實色淡底（B 分隔線藍、C 暖灰）、拿掉影子——和 PIN 鍵、步進鈕同一套。
@@ -449,9 +467,9 @@ struct DoodleNavCircleButton: View {
         if hitSize == nil, #available(iOS 26, *) {
             Button(action: action) {
                 Image(systemName: systemName)
-                    .font(.system(size: candy ? 18 : 17, weight: .heavy))
+                    .font(.system(size: candy ? 18 : 17, weight: isReturnNavigation ? .semibold : .heavy))
                     .foregroundStyle(iconColor)
-                    .frame(width: 36, height: 36)
+                    .frame(width: isReturnNavigation ? 44 : 36, height: isReturnNavigation ? 44 : 36)
                     .contentShape(Rectangle())
             }
             .buttonStyle(StylePressScaleButtonStyle())
@@ -467,7 +485,7 @@ struct DoodleNavCircleButton: View {
 
             Button(action: action) {
                 Image(systemName: systemName)
-                    .font(.system(size: candy ? 18 : 17, weight: .heavy))
+                    .font(.system(size: candy ? 18 : 17, weight: isReturnNavigation ? .semibold : .heavy))
                     .foregroundStyle(iconColor)
                     .frame(width: diameter, height: diameter)
                     .background(
