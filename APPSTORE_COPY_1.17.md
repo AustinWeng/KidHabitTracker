@@ -1,7 +1,7 @@
 # 1.17.0 App Store 文案（三語，雙向同步開啟送審版）
 
-> **2026-09-28 最新狀態（優先於下方歷史紀錄）**：目前為 **1.17.0 build 11 本機候選**，尚未上傳（upload）、尚未送審（submit）。六項隱私類型應為 **Linked Yes／App Functionality／Not Tracking**，本機候選 manifest 已修正；公開 ASC 標籤變更已向使用者請示，**待確認，未發布**。9/26 的 Linked No 判斷已被技術證據指出不符，不可作操作指示。
-> **未完成門檻與已授權範圍**：外部政策缺 Family Sync 說明且有「不服務 16 歲以下」模板矛盾，仍 pending；iPad 商店素材更新待驗；雙機實測段 10 未做。使用者已授權門檻通過後直接 upload／metadata／submit，不重問一般流程授權；新增公開六項 Linked Yes、外部政策發布與 Production 逐次寫入仍須各自確認。
+> **2026-09-28 最新狀態（優先於下方歷史紀錄）**：**1.17.0 build 11 的 r4 archive 已成功**，程式 commit `d196dbb`；目前匯出／fresh 封包驗證中，尚未上傳、尚未送審。七項隱私類型（含 Precise Location）的 **Linked Yes／App Functionality／Not Tracking 已在 ASC Publish**，頁面七项與預覽已核對；本機 manifest 同樣七項。9/26 的 Linked No 判斷作廢。
+> **未完成門檻與已授權範圍**：使用者已授權發布替換政策並批准 https://austinweng.github.io/diandian/privacy/；網站正在 fresh 渲染驗收，尚未發布。`final60_rgb_preserved` 已 fresh 通過 60 張像素／尺寸／格式及來源驗收。最新文案 dry-run 已通過（0 errors／1 合法彎引號提示、GET only），公開文案仍未推送。兩台仍 build 4；先上傳 build 11 覆蓋安裝後做新版雙實機與段 10 驗收，再送審。一般 upload／metadata／submit 已授權不重問；Production 逐次寫入仍在具體步驟確認。
 > **最新候選失效／重驗狀態**：r2 封裝驗證通過且含新隱私 manifest，但 fresh 商店圖驗收發現 iPad 自訂 bar 遮住旅行固定摘要及總覽底部文字。主 agent 已改為獨立 `TabletBottomNavigation` VStack 實際預留高度，正在 build／待 render；DEBUG 慶祝 fixture 的 allcomplete／背景 2/6 一致性亦在修正。**r2 IPA 是舊候選，不能標最終 ready 或拿去 upload；新 UI 修正須 r3 重驗／重包。**
 
 > **2026-09-25 改寫**（Austin 當天定案：1.17.0 以「跨 Apple ID 雙向同步已開啟」的狀態送審）。**本文件是定稿候選，沒有寫入 ASC**，也沒有動任何原始碼。
@@ -24,11 +24,11 @@
 
 ## 一、What's New（此版本的新功能，上限 4,000 字元）
 
-依據：計畫 §5.3 的三語草稿，加上 (a) 第一條「修正」（朋友的問題）；(b) 第三條改成先講總覽的提示（G1 總覽橫幅已在 build 4 實作：建立家庭那支手機的「總覽」最上方出現「「…」想同步修改」，點了直接到「家庭成員」）；(c) 最後一條隱私句（寫法照 1.16 What's New 的隱私句，內容照 App 內「關於家庭同步資料」頁：還沒合併的修改存在公開資料庫、知道代碼又登入 iCloud 的人讀得到）。「延後一天」依據送審時 heldChildDeletionHours＝24，之後改時數要跟著改。原有風格段與選人畫面條目沿用上一版版本 A；2026-09-28 在「也包含」追加 iPad PIN 直橫布局、大分類按鈕及設定同步技術資訊收合，既定雙向同步與隱私文案不變。
+依據：計畫 §5.3 的三語草稿，加上 (a) 第一條「修正」（朋友的問題）；(b) 第三條改成先講總覽的提示（G1 總覽橫幅已在 build 4 實作：建立家庭那支手機的「總覽」最上方出現「「…」想同步修改」，點了直接到「家庭成員」）；(c) 最後一條隱私句（寫法照 1.16 What's New 的隱私句，內容照 App 內「關於家庭同步資料」頁：還沒合併的修改存在公開資料庫、知道代碼又登入 iCloud 的人讀得到）。「延後一天」依據送審時 heldChildDeletionHours＝24，之後改時數要跟著改。原有風格段與選人畫面條目沿用上一版版本 A；2026-09-28 在「也包含」追加 iPad PIN 直橫布局、大分類按鈕及設定同步技術資訊收合。雙向同步文案不變；本輪僅更正隱私句，照實交代公有家庭代碼／分享連結的存取風險與無廣告、不追蹤。
 
 ### 版本 A：送審用（雙向同步開啟版）
 
-**zh-Hant（繁體中文，主要語言）　1,098 字元**
+**zh-Hant（繁體中文，主要語言）　1,153 字元**
 
 ```
 家長之間的雙向同步來了：另一位家長不論用哪個 Apple ID 加入，在自己裝置上做的修改，現在也會同步給全家
@@ -41,7 +41,7 @@
 - 同步不是即時的：兩邊打開或回到 App 時才會同步，可能要幾分鐘到幾小時才看得到，取決於兩邊什麼時候打開 App
 - 其他家長刪除的項目，可以在建立家庭那支手機的「最近刪除（30 天）」復原；其他家長刪除孩子時，會延後一天才發布給全家
 - 兩邊都需要登入 iCloud。請把家裡所有裝置都更新到最新版：沒更新的裝置無法把修改傳回來；1.16 之前的版本在其他家長刪除孩子時，可能直接永久刪掉那台上的紀錄（包括日記）
-- 隱私：加入的那台還沒合併的修改，和其他家庭資料一樣存在 App 的 iCloud 公開資料庫，拿到家庭代碼、登入 iCloud 的人就看得到，請只把代碼給家人；我們不會存取
+- 隱私：家庭快照存在 App 的 iCloud 公開資料庫，知道家庭代碼的人可讀；加入裝置的待合併修改也在公有庫，知道代碼並登入 iCloud 者可讀。快照包含旅行分享連結，持連結並登入 iCloud 者可加入讀寫照片與位置。代碼與連結請只給信任的人；沒有廣告、不用於跨 App 追蹤
 
 新增兩種畫面風格：「糖果貼紙」和「清爽繪本」，想換就換
 
@@ -57,7 +57,7 @@
 - 設定頁的同步技術資訊預設收合，需要時再展開，重要問題提示仍會顯示
 ```
 
-**en-US（English）　3,241 字元**
+**en-US（English）　3,318 字元**
 
 ```
 Two-way sync between parents: whichever Apple ID the other parent joins with, the changes they make on their own device now reach the whole family.
@@ -70,7 +70,7 @@ Two-way family sync
 - Sync isn't instant: it happens when each device opens the app or comes back to it, so changes can take from a few minutes to a few hours to show up
 - Items another parent deletes can be restored from Recently Deleted (30 days) on the phone that created the family, and a child deleted by another parent reaches the rest of the family a day later
 - Both devices need to be signed in to iCloud. Please update every device in your family to the latest version: devices that aren't updated can't send their changes back, and versions older than 1.16 may permanently delete a child's records, diary included, when another parent deletes that child
-- Privacy: like the rest of your family data, a joined device's changes that haven't been merged yet are kept in the app's iCloud public database, where anyone signed in to iCloud with your family code can read them, so share the code only with family. We never access it
+- Privacy: family snapshots are in the app's iCloud public database and readable with the family code; pending edits also require iCloud sign-in. The snapshot includes a travel share link: anyone signed in to iCloud with it can join and read/write photos and locations. Share codes and links only with people you trust. No ads or cross-app tracking
 
 Two new looks: Candy Stickers and Storybook, and kids can pick their own
 
@@ -86,7 +86,7 @@ Also in this release:
 - Technical sync details in Settings now stay collapsed until needed; important warnings remain visible
 ```
 
-**ja（日本語）　1,560 字元**
+**ja（日本語）　1,620 字元**
 
 ```
 保護者どうしの双方向同期に対応：もうひとりの保護者がどのApple IDで参加しても、その端末での変更が家族みんなに届くようになりました
@@ -99,7 +99,7 @@ Also in this release:
 - 同期はリアルタイムではありません。それぞれの端末でアプリを開いたときや戻ったときに同期するため、反映まで数分から数時間かかることがあります
 - ほかの保護者が削除した項目は、ファミリーを作成した端末の「最近削除した項目（30 日）」から復元できます。ほかの保護者によるお子さんの削除は、1日たってから家族に反映されます
 - 両方の端末でiCloudへのサインインが必要です。ご家族のすべての端末を最新バージョンに更新してください。更新していない端末は変更を送れません。また1.16より前のバージョンでは、ほかの保護者がお子さんを削除したときに、その端末の記録（日記を含む）がすぐに完全に削除されることがあります
-- プライバシー：ほかの家族データと同じく、参加した端末のまだまとめられていない変更はアプリのiCloud公開データベースに保存され、家族コードを知っていてiCloudにサインインしている人は見ることができます。コードはご家族だけに伝えてください。私たちがアクセスすることはありません
+- プライバシー：家族スナップショットはアプリのiCloud公開データベースに保存され、家族コードを知っている人が読めます。未反映の変更の読み取りにはiCloudへのサインインも必要です。スナップショットには旅の共有リンクが含まれ、リンクを持ちiCloudにサインインした人は参加して写真や位置情報を読み書きできます。コードとリンクは信頼できる人だけに伝えてください。広告やアプリをまたぐ追跡はありません
 
 新しいデザインが2つ登場：「キャンディシール」と「すっきり絵本」
 
@@ -145,9 +145,9 @@ Two-way sync is here: parents and a child's iPad on any Apple ID can now edit fa
 
 ---
 
-## 三、描述（Description，上限 4,000 字元）——這一版在 ASC 網頁手改兩行
+## 三、描述（Description，上限 4,000 字元）——完整新版含隱私更正
 
-**只改兩行**，三語都是全文的第 40、41 行（【家長這邊】清單的最後兩行），其他 47 行和 1.16.0 上架中的描述逐字相同（python 對 2026-09-23 從 ASC 讀回的 1.16.0 原文核對：只有第 40、41 行不同，行數 49 不變）。第 40 行是四種介面風格（和上一版文件相同）；第 41 行是這一版新加的雙向同步（計畫 §5.4 的三語句子）。
+**原改動為兩行**：三語全文的第 40、41 行（【家長這邊】清單的最後兩行）加入四種風格與雙向同步。本輪另外最小更正三語隱私句，移除「我們不會存取」等絕對承諾，交代公有家庭代碼／分享連結風險；其他行銷內容保留。主代理推送／核對時以「完整新版」全文為準，不能只更新第 40、41 行。
 
 ### 要在網頁手改的兩行
 
@@ -182,19 +182,19 @@ Two-way sync is here: parents and a child's iPad on any Apple ID can now edit fa
 
 ### 網頁手改步驟（Austin）
 
-1. 待候選驗收、build 11 上傳及適用門檻完成後，依使用者既有 metadata 授權，照 SUBMISSION.md 用 `asc_push_117.py push --build 11 --with-promo …` dry-run，再加 `--apply` 建好 1.17.0 版本記錄（新建時 ASC 會把 1.16.0 的描述複製過來），不重問一般寫入授權。新增隱私標籤／政策公開變更仍依第五節各自確認。
-2. App Store Connect →「App」→ 點點任務 → 左側 iOS 的「1.17.0 準備提交」（Prepare for Submission）→ 右上的語言選單選「繁體中文」→「描述」（Description）欄：找到第 40 行「- 兩種介面風格：手繪塗鴉或經典簡約」換成下面完整新版的第 40 行；第 41 行「- 跨裝置同步，家庭代碼可讓另一位家長一起管理」換成第 41 行 →「儲存」（Save）。最省事的做法是整欄清空、貼上下面「完整新版」的整段。
+1. 待候選驗收、build 11 上傳及適用門檻完成後，依使用者既有 metadata 授權，照 SUBMISSION.md 用 `asc_push_117.py push --build 11 --with-promo …` dry-run，再加 `--apply` 建好 1.17.0 版本記錄（新建時 ASC 會把 1.16.0 的描述複製過來），不重問一般寫入授權。隱私標籤／政策的最新授權與七項結論見第五節；本輪只修改本機來源。
+2. App Store Connect →「App」→ 點點任務 → 左側 iOS 的「1.17.0 準備提交」（Prepare for Submission）→ 右上的語言選單選「繁體中文」→「描述」（Description）欄：貼上下面「完整新版」的整段（含第 40、41 行與本輪隱私更正）→「儲存」（Save）。
 3. 語言選單切「英文（美國）」與「日文」，照做。
 4. Mac 上跑 `python3 asc_push_117.py verify --build 11`：三語「描述 … 與第三節完整新版一致」都要 PASS（逐字比對；只忽略換行格式 CRLF／LF 與整段頭尾的空白，**每一行行尾多出的空白仍會判成不一致**）。
 
 ### 完整新版
 
-**zh-Hant（繁體中文，主要語言）　1,377 字元**
+**zh-Hant（繁體中文，主要語言）　1,379 字元**
 
 ```
 孩子做任務賺星星，換你們約定好的獎勵
 還有旅行回憶、成長紀錄、語音日記
-不用註冊、沒有廣告，資料用 iCloud 同步、我們不會存取
+不用註冊、沒有廣告與跨 App 追蹤，資料用 iCloud 同步
 
 每天催小孩刷牙、寫作業、收玩具，催到自己心累？點點任務把每天的例行事變成一場賺星星的冒險：孩子完成任務、家長按下通過，星星就入帳，換成你們一起約定好的獎勵。任務之外，也幫你把童年好好收著——去過的地方、長高的曲線、孩子說過的話。
 
@@ -204,8 +204,8 @@ Two-way sync is here: parents and a child's iPad on any Apple ID can now edit fa
 - 每個地點蓋一枚回憶章，記下地名、日期，以及孩子當時幾歲
 - 寫一句話回憶，記下孩子的「第一次」——第一次看鯨鯊、第一次搭飛機
 - 沒有位置資訊的照片（截圖、轉傳）可以手動選地點
-- 全家共享：另一位家長用家庭代碼加入，旅行、地點與照片透過 iCloud 在兩支手機間同步；照片預設只在 Wi-Fi 下傳輸
-- 不需要相簿或定位權限；旅行資料存在這台裝置，開啟共享後存在建立共享那位家長的 iCloud，我們不會存取
+- 全家共享：另一位家長用家庭代碼加入，旅行、地點與照片透過 iCloud 共享；照片預設只在 Wi-Fi 下傳輸
+- 不需要相簿或定位權限；共享旅行資料存在建立共享那位家長的 iCloud，持分享連結並登入 iCloud 者可加入讀寫
 
 【成長紀錄】看見孩子一點一點長大
 - 記下身高、體重，自動換算 BMI
@@ -236,19 +236,19 @@ Two-way sync is here: parents and a child's iPad on any Apple ID can now edit fa
 
 【隱私優先】
 - 不需註冊帳號、沒有廣告、沒有分析追蹤、沒有第三方 SDK
-- 沒有我們自己的伺服器：資料存在你家的裝置，透過 Apple iCloud 同步；家庭代碼用的家庭快照（不含 PIN、照片、日記）存在 App 的 iCloud 公開資料庫。我們不會存取這些資料
+- 家庭快照（不含 PIN、照片、日記）存在 App 的 iCloud 公開資料庫，知道家庭代碼的人可讀。快照中的旅行分享連結可讓登入 iCloud 者加入讀寫照片與位置；代碼與連結請只給信任的人
 - 家長 PIN 只以加密雜湊保存，不會傳給另一位家長
 - 照片使用系統選擇器，App 不需要相簿存取權限
 
 觸控目標夠大，4 歲的小小孩也能自己操作。支援 iPhone 與 iPad。
 ```
 
-**en-US（English）　3,551 字元**
+**en-US（English）　3,581 字元**
 
 ```
 Tasks earn stars. Stars earn rewards you agreed on.
 Plus: Travel Memories, Growth Tracking, Voice Diary.
-No accounts. No ads. Syncs via iCloud, and we never access your data.
+No accounts. No ads or cross-app tracking. Syncs via iCloud.
 
 DotDot Tasks turns your family's daily routine into a star-earning adventure. Parents assign the tasks, kids check them off, and every approved task earns stars to spend in the family reward shop. Beyond tasks, it keeps the little things of childhood: the places you've been, how they've grown, and what they had to say.
 
@@ -258,8 +258,8 @@ TRAVEL MEMORIES: THE PLACES YOU'VE BEEN, AND HOW OLD THEY WERE
 - Each place gets a memory stamp with the place name, the date, and how old each child was
 - Add a one-line memory and note your child's firsts: first whale shark, first flight
 - Photos without location data (screenshots, forwarded pictures) can be placed by hand
-- Family sharing: the other parent joins with your family code, and trips, places and photos sync between both phones over iCloud. Photos move over Wi-Fi only by default
-- No photo library or location permission needed. Travel data stays on the device, and once shared it lives in the iCloud of the parent who started sharing. We never access it
+- Family sharing: the other parent joins with your family code, and trips, places and photos sync via iCloud. Photos move over Wi-Fi only by default
+- No photo library or location permission needed. Shared travel data lives in the share owner's iCloud; anyone signed in to iCloud with the link can join and read/write it
 
 GROWTH TRACKING: WATCH THEM GROW UP
 - Log height and weight; BMI is worked out for you
@@ -289,20 +289,20 @@ THE PARENT SIDE
 - Sync across devices. The other parent joins with your family code and, once the phone that created the family allows it, changes from both sides sync to the whole family, even with different Apple IDs
 
 PRIVACY FIRST
-- No accounts, no ads, no analytics, no third-party SDKs
-- No servers of our own: data stays on your family's devices and syncs through Apple iCloud. The family-code snapshot (no PIN, photos or diaries) is kept in the app's iCloud public database. We never access any of it
+- No accounts, no ads, no analytics, no tracking, no third-party SDKs
+- Family snapshots (no PIN, photos or diaries) are in the app's iCloud public database and readable with the family code. The snapshot's travel link lets signed-in iCloud users join and read/write photos and locations. Share codes and links only with people you trust
 - The parent PIN is stored only as a salted hash and is never shared with the other parent
 - Photos use the system picker only, so the app needs no photo library access
 
 Big touch targets let kids as young as 4 check off tasks on their own. For iPhone and iPad. Built by a parent, for parents.
 ```
 
-**ja（日本語）　1,718 字元**
+**ja（日本語）　1,733 字元**
 
 ```
 タスクでほしをためて、約束のごほうびと交換
 旅の思い出・成長記録・音声日記もひとつに
-登録不要・広告なし。iCloudで同期、私たちはアクセスしません
+登録不要・広告やアプリをまたぐ追跡なし。iCloudで同期
 
 ポチポチクエストは、毎日のおてつだいを「ほしをためるぼうけん」に変える親子アプリです。保護者がタスクを設定し、子どもがポチッと完了。承認されるとほしがもらえて、家族で決めたごほうびと交換できます。さらに、行った場所、背がのびていく曲線、その日に話したこと——子ども時代の「いま」もいっしょに残せます。
 
@@ -312,8 +312,8 @@ Big touch targets let kids as young as 4 check off tasks on their own. For iPhon
 - 場所ごとに「思い出スタンプ」を押して、地名・日付・そのときの子どもの年齢を記録
 - ひとことの思い出や、「はじめて」の記録——はじめてのジンベエザメ、はじめての飛行機——も残せます
 - 位置情報のない写真（スクリーンショットや転送された写真）は手動で場所を選べます
-- 家族で共有：もうひとりの保護者が家族コードで参加すると、旅・場所・写真がiCloud経由で2台のあいだで同期。写真は標準ではWi-Fiのときだけ転送します
-- 写真へのアクセス権限も位置情報の権限も不要。旅のデータは端末に保存され、共有を始めると共有を作成した保護者のiCloudに保存されます。私たちがアクセスすることはありません
+- 家族で共有：もうひとりの保護者が家族コードで参加すると、旅・場所・写真をiCloud経由で共有できます。写真は標準ではWi-Fiのときだけ転送します
+- 写真へのアクセス権限も位置情報の権限も不要。共有する旅のデータは作成した保護者のiCloudに保存され、リンクを持ちiCloudにサインインした人は参加して読み書きできます
 
 【成長記録】WHO成長曲線で子どもの成長を見守る
 - 身長・体重を記録すると、BMIも自動で計算
@@ -343,8 +343,8 @@ Big touch targets let kids as young as 4 check off tasks on their own. For iPhon
 - 複数デバイスで同期。もう一人の保護者が家族コードで参加し、ファミリーを作成した端末で許可すると、どちらの変更も家族全員に同期されます（Apple IDが異なっていても使えます）
 
 プライバシー最優先
-- アカウント不要・広告なし・解析なし・外部SDKなし
-- 私たちのサーバーはありません。データはご家族の端末に保存され、Apple iCloudで同期します。家族コード用の家族スナップショット（PIN・写真・日記は含みません）はアプリのiCloud公開データベースに保存されます。私たちがアクセスすることはありません
+- アカウント不要・広告なし・解析なし・追跡なし・外部SDKなし
+- 家族スナップショット（PIN・写真・日記は含みません）はアプリのiCloud公開データベースに保存され、家族コードを知っている人が読めます。含まれる旅の共有リンクを持ちiCloudにサインインした人は参加して写真や位置情報を読み書きできます。コードとリンクは信頼できる人だけに伝えてください
 - 保護者PINはハッシュ化して保存し、もうひとりの保護者には共有されません
 - 写真はシステムのピッカーのみ使用（写真ライブラリへのアクセス権限は不要）
 
@@ -355,8 +355,8 @@ Big touch targets let kids as young as 4 check off tasks on their own. For iPhon
 
 ## 四、審核備註（App Review Information → Notes）
 
-**定稿在 `APPSTORE_REVIEW_NOTES.md`**：英文「ASC 貼上版」3,929 字元（換行以 CRLF 計 3,963，上限 4,000）、「審核備註中文對照」。重點：
-- 開場（無帳號、無自有伺服器、無廣告追蹤）不變。
+**定稿在 `APPSTORE_REVIEW_NOTES.md`**：英文「ASC 貼上版」3,951 字元（換行以 CRLF 計 3,986，上限 4,000）、「審核備註中文對照」。重點：
+- 開場保留無示範帳號、無廣告追蹤，隱私段已依實際公有庫／旅行分享存取範圍更正。
 - **TWO-WAY FAMILY SYNC（1.17, new; ON for review）**：功能說明 → 遠端開關（kill switch：只有開發者帳號改得動、審核期間一直開著、緊急才關、關了回 1.16 單向、不刪東西）→ 一台裝置看得到什麼 → 兩個 Apple ID 的六步（B 加入並設定自己的 PIN、B 進家長管理自動跳出雙向同步畫面、A 在家庭成員允許〔總覽也有橫幅〕、B 上的小孩交任務、A 同步後審核通過、B 回到 App 看到通過與星星）→ 附第 4–6 步的錄影。
 - ICLOUD 段照實寫：加入者還沒合併的修改也存在公開資料庫（知道代碼、登入 iCloud 的人讀得到），家庭記錄以 App 專屬的 CloudKit 使用者 ID 與家長取的暱稱列出加入的裝置。
 - DATA DELETION 段補「離開家庭並清除這台裝置也會刪掉那台的同步記錄」。
@@ -367,34 +367,34 @@ Big touch targets let kids as young as 4 check off tasks on their own. For iPhon
 
 ## 五、隱私
 
-### 5.1 App 隱私標籤：六項 Linked Yes（待使用者確認公開，未發布）
+### 5.1 App 隱私標籤：七項 Linked Yes（本機已改，ASC 未由本輪推送）
 
-**技術結論（2026-09-28）**：CloudKit userRecordName 是帳號層級識別碼；`FamilyMember` 的 recordName、memberId、familyCode 與 dataJSON，以及 `FamilySync.extRosterJSON`，可把帳號與家庭資料連結。收集前沒有移除識別碼或切斷這些關聯；canonicalize／hash 是同步比對，不是匿名化。旅行 CKShare 的家庭、旅程、地點與照片關聯也仍保留。因此 **Name、Other User Content、Photos or Videos、Device ID、Health、User ID 六項均應 Linked Yes**，不是只新增 User ID，其餘五項維持 No。
+**技術結論（2026-09-28）**：CloudKit userRecordName 是帳號層級識別碼；`FamilyMember` 的 recordName、memberId、familyCode 與 dataJSON，以及 `FamilySync.extRosterJSON`，可把帳號與家庭資料連結。收集前沒有移除識別碼或切斷這些關聯；canonicalize／hash 是同步比對，不是匿名化。旅行 CKShare 的家庭、旅程、地點與照片關聯也仍保留，公有 snapshot 的 share URL 與 readWrite 形成開發者可加入並讀取精確座標的路徑。因此 **Name、Other User Content、Photos or Videos、Device ID、Health、User ID、Precise Location 七項均應 Linked Yes／App Functionality／Not Tracking**。日記音訊僅本機與同 Apple ID 私有庫，Audio Data 不另列；限定資料流與 Apple 官方來源見 PRIVACY_POLICY_1.17_DRAFT.md。
 
 依據：`KidHabitTracker/Services/FamilyCloud/FamilyCloudGateway.swift:135-140`（取原始 recordName）；`MemberRecordStore.swift:34`、`:761-780`（記錄名稱與身分、家庭、快照同存）、`:327-346`（排序及 hash 未移除識別碼）；`FamilyRecordExtras.swift:681-710`（名單）；`KidHabitTracker/Services/SnapshotSchema.swift:462-489`（孩子及成長資料）；`KidHabitTracker/Services/TravelShare/TravelShareCodec.swift:250-280`（照片關聯）。Apple 的 identity 包含帳號／裝置，並不要求知道真實姓名，見 [Data linked to the user](https://developer.apple.com/app-store/app-privacy-details/#data-linked-to-the-user)。
 
-**什麼時候做**：事實結論已接受，公開六項 Linked Yes 的變更仍待使用者明確確認，**目前不寫入、不發布**。取得授權後須在送審前完成。App 隱私標籤不跟版本走，發布會影響當前產品頁，不能把本機候選修正視為公開更新已完成。
+**什麼時候做**：使用者已批准原六項並接受定位結論；本機 manifest 已補第七項，主代理依既有授權完成送審前的公開標籤核對／更新。本輪只改本機來源，不操作 ASC。App 隱私標籤不跟版本走，不能把本機候選修正視為公開更新已完成。
 
 **步驟**（ASC 中文介面的字樣以畫面為準，括號是英文介面）：
 1. App Store Connect →「App」→ 點點任務 → 左側「一般」（General）底下的「App 隱私權」（App Privacy）。
 2. 「資料類型」（Data Types）旁邊的「編輯」（Edit）。
-3. 在「識別碼」（Identifiers）底下勾「使用者 ID」（User ID）。**原本勾的五種保持勾選**（Device ID、Photos or Videos、Health、Name、Other User Content）→「儲存」（Save）。
-4. 回到頁面，設定「使用者 ID」，並逐項檢查／更新另外五項：
+3. 在「識別碼」（Identifiers）底下勾「使用者 ID」（User ID），在「位置」（Location）底下勾「精確位置」（Precise Location）。**原本勾的五種保持勾選**（Device ID、Photos or Videos、Health、Name、Other User Content）→「儲存」（Save）。
+4. 回到頁面，逐項檢查／更新全部七项：
    - 用途（How is this data used?）：只勾「App 功能」（App Functionality）→「下一步」（Next）。
-   - 「是否與使用者的身分連結？」（Is this data linked to the user's identity?）：上述六項均選「是」（Yes）。舊 No 的理由不符實際資料關聯；待確認的是公開變更授權，不是任選事實分類。
+   - 「是否與使用者的身分連結？」（Is this data linked to the user's identity?）：上述七項均選「是」（Yes）。舊 No 的理由不符實際資料關聯。
    - 「是否用於追蹤？」（Do you or your third-party partners use user ID for tracking purposes?）：「否」（No）→「儲存」（Save）。
-5. 六項答案核對完畢且取得公開發布授權，才按頁面右上「發佈」（Publish）。
-6. 截圖存證；核對產品頁六項均列為與使用者連結、用途 App 功能、不追蹤。
+5. 主代理依既有公開發布授權，核對七項答案後按頁面右上「發佈」（Publish）；本輪未執行。
+6. 截圖存證；核對產品頁七項均列為與使用者連結、用途 App 功能、不追蹤。
 
-2026-09-28 build 11 本機候選的 PrivacyInfo.xcprivacy 已修正：上述六種皆 Linked Yes／App Functionality／Not Tracking。r2 archive／export 已成功、封裝驗證通過且包含六項 linked=true manifest（`/Users/austinweng/DianDianTest117/release117b11/*r2*`），但新發現的 iPad bar 遮擋修正尚未在 r2 內，**需 r3 重驗／重包，不得上傳 r2**。ASC 公開六項標籤仍待使用者確認、尚未發布，不能以本機 manifest 取代。
+2026-09-28 本機 PrivacyInfo.xcprivacy 已補為七類，全部 Linked Yes／App Functionality／Not Tracking；舊 r2 封裝含六項的紀錄不代表新增定位已進入封裝，**需由主代理重建／驗證，不得以本機來源取代封裝驗證**。本輪未 build、未推送 ASC。
 
-### 5.2 隱私權政策要補的一段（家庭同步，含成員名單那一句；擬稿，**不發布**）
+### 5.2 隱私權政策（已授權發布，本輪僅本機修改）
 
 **2026-09-28 待處理門檻**：主 agent 最新唯讀 curl 仍見 Last updated April 14，沒有 Family Sync；原 Children's Privacy 的「不服務 16 歲以下」模板與家長管理兒童資料的實際用途矛盾，必須一併確認並修訂，不能只追加下方四段就結案。此為送審門檻，不阻止 UI 驗收或本機封存候選；政策尚未發布。
 
-**本機替換草稿**：PRIVACY_POLICY_1.17_DRAFT.md（2026-09-28，未核准／未發布，待產品持有人／法律確認）。下方四段保留原擬稿上下文，不代表已完成整份政策審查；不可直接以「不會存取」推定公有庫技術上不可存取。
+**本機替換草稿**：PRIVACY_POLICY_1.17_DRAFT.md（使用者 2026-09-28 已授權發布，英文日期 September 28, 2026；本輪未外部發布）。新政策網址已批准為 https://austinweng.github.io/diandian/privacy/。下方四段保留原擬稿上下文，正式替換以完整 draft 英文區為準；技術查核與發布授權不是法律合規認證。
 
-**已發布政策在哪裡**：外部網址 https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0（privacypolicies.com 產生的英文頁面，App 內設定頁與 ASC 的 Privacy Policy URL 都連到它）；repo 沒有該線上頁的原始檔，本機新 draft 不是已發布版本。2026-09-25 唯讀看過一次：標題 “Privacy Policy for KidHabitTracker”、最後更新 2026-04-14，章節是 Interpretation and Definitions／Collecting and Using Your Personal Data／Children's Privacy／Links to Other Websites／Changes to this Privacy Policy／Contact Us，**完全沒有提到 iCloud、家庭代碼或同步**。
+**舊政策歷史網址**：https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0（privacypolicies.com 產生的英文頁面）；2026-09-25 唯讀記錄為標題 “Privacy Policy for KidHabitTracker”、最後更新 2026-04-14，**沒有提到 iCloud、家庭代碼或同步**。本輪 Settings 常數已改為新網址，ASC URL／網站實際發布由主代理處理，不能把本機修改記為已上線。
 
 **建議放的位置**：“Collecting and Using Your Personal Data” 底下新增一個小標 **Family Sync (iCloud)**，下面四段**一起補**（現行政策連家庭快照都沒寫，只補成員名單那一句會沒有前提；2026-09-25 兩輪獨立驗收的必修）。第三段的第一句就是 Austin 定案要補的「成員名單」那一句。
 
@@ -405,17 +405,17 @@ If a parent has started Travel Memories sharing, this copy also contains a link 
 
 If other parents or devices join with the family code (two-way sync, version 1.17 and later), the family record also keeps a list of the joined devices, identified by an app-specific iCloud user ID assigned by Apple and the nickname a parent gives each device, together with a summary of items they deleted in the last 30 days (type, title, time and who deleted it). Anyone who knows your family code can read this list. Changes made on a joined device are kept in the same public database until the device that created the family merges them; anyone signed in to iCloud who knows the family code can read them.
 
-We do not access this data or use it for anything other than syncing your family.
+Public records and sharing links allow access as described above. The app uses these flows for family synchronization and sharing, with no advertising or cross-app tracking.
 ```
 
 中文（給 Austin 核對）：**家庭同步（iCloud）。** 點點任務沒有自己的伺服器：你們家的資料存在你們的裝置上，透過 Apple iCloud 同步。有登入 iCloud 而且「iCloud 同步」開著（預設是開的）時，家庭資料的一份副本會以家庭代碼存在 App 的 iCloud 公開資料庫，讓其他家長能加入；內容包括家庭名稱、孩子的名字、性別、生日與成長紀錄（身高體重）、任務、星星與獎勵，以及同步用的裝置識別碼，不含家長 PIN、照片與日記。知道家庭代碼的人，不論有沒有登入 iCloud，都讀得到這份副本，所以代碼請只給家人。
 有家長開始共享「旅行回憶」時，這份副本也會帶著共享旅行的連結，以及開始共享那位家長的 iCloud 使用者 ID（只在這個 App 使用）。旅行與照片存在那位家長的 iCloud，登入 iCloud 又知道家庭代碼的人都能看、也能修改。
 **其他家長或裝置用家庭代碼加入時（雙向同步，1.17 起），家庭記錄也會保存一份加入裝置的清單，以 Apple 指派、只在這個 App 使用的 iCloud 使用者 ID 與家長替每台裝置取的暱稱表示，**並附上它們最近 30 天刪除項目的摘要（種類、標題、時間與刪除者）；知道家庭代碼的人都讀得到這份清單。加入的裝置做的修改，在建立家庭的那台合併之前也存在同一個公開資料庫，登入 iCloud 又知道家庭代碼的人讀得到。
-我們不會存取這些資料，也不會拿來做同步家庭以外的任何用途。
+公有記錄與分享連結具有上述可存取路徑。App 用這些資料流提供家庭同步與共享，沒有廣告或跨 App 追蹤。
 
 **依據**：家庭代碼在建立家庭時就產生（`ProfilePickerView.swift:813`）；「iCloud 同步」預設開（`FamilyMembership.swift:937-941`）；家庭記錄 `_world` Read、成員記錄 `_icloud` Read（規格 §2.4 第 272 行、附錄 B）；快照有家庭名稱與小孩（`SnapshotSchema.swift` 的 `familyName`、`ChildSnap`：名字、性別、生日、成長紀錄，沒有家長的名字），不含 PIN（同檔的 PRIVACY 註解）；同步用的裝置識別碼寫在家庭記錄的 `deviceName` 欄位（`CloudKitSyncService.swift:774`、`:2854`，App 隱私標籤的 Device ID）；旅行共享連結與開始共享那位家長的 iCloud 使用者 ID 在快照裡（`SnapshotSchema.swift:75`、`:78` 的 `travelOwnerRecordName`，1.16 起就有），共享區域拿到連結就能讀寫（`TravelShareGateway.swift:289`），1.16 規格明訂要照實寫（`TRAVEL_SHARE_1.16_SPEC.md:95`）；名單是 `extRosterJSON`（memberId＝userRecordName、暱稱、狀態），刪除摘要是 `extDeletionLogJSON`（最近 30 天由成員發起的刪除：種類、標題、時間、`byMemberId`、`byLabel`，規格 §2.3 第 237 行；`FamilyRecordExtras.swift:735-747`）。
 
-**發布方式（待確認，由 Austin 自己做）**：先完成整份替換草稿的待核實事項、產品持有人／法律確認並取得發布授權，才登入 privacypolicies.com 更新 KidHabitTracker 政策（沿用網址）。發布後確認家庭同步、兒童資料及更新日期，不能只追加四段而留下矛盾模板。**目前不發布。**
+**發布方式（使用者 2026-09-28 已授權）**：主代理以完整 draft 英文政策區發布至 https://austinweng.github.io/diandian/privacy/，確認家庭同步、兒童資料、更新日期與網址，再依流程更新 ASC。**本輪只改本機來源，未發布網站、未推送 ASC，也未執行 dry-run。**
 
 ### 5.3 1.17 新增的雲端資料盤點
 
@@ -448,10 +448,10 @@ We do not access this data or use it for anything other than syncing your family
 
 | 欄位 | zh-Hant | en-US | ja | 上限 |
 |---|---|---|---|---|
-| whatsNew（送審版） | 1,098（CRLF 1,121） | 3,241（CRLF 3,264） | 1,560（CRLF 1,583） | 4,000 |
+| whatsNew（送審版） | 1,153（CRLF 1,176） | 3,318（CRLF 3,341） | 1,620（CRLF 1,643） | 4,000 |
 | promotionalText | 100 | 159 | 117 | 170 |
-| description（完整新版） | 1,377（CRLF 1,425） | 3,551（CRLF 3,599） | 1,718（CRLF 1,766） | 4,000 |
-| reviewNotes（英文貼上版） | — | 3,929（CRLF 3,963） | — | 4,000 |
+| description（完整新版） | 1,379（CRLF 1,427） | 3,581（CRLF 3,629） | 1,733（CRLF 1,781） | 4,000 |
+| reviewNotes（英文貼上版） | — | 3,951（CRLF 3,986） | — | 4,000 |
 
 上一版的數字（作廢）：whatsNew 版本 A 275／725／374、推廣文字 102／168／112、描述 1,336／3,422／1,658、審核備註 B 版 3,955。
 
@@ -467,4 +467,4 @@ We do not access this data or use it for anything other than syncing your family
 
 ## 歷史決定（Austin 2026-09-26；Linked No 已被 9/28 技術查核否定）
 
-- 9/26 曾決定 User ID 選「否」，理由是 CloudKit 代號無法對應真實姓名／Apple ID，並與原五項 No 保持一致。**僅保留歷史，不可作操作指示**：9/28 查核確認 account/device identity 及家庭資料關聯未在收集前去識別，故六項應 Linked Yes（5.1）。事實結論已接受，公開標籤變更仍待使用者確認、未發布。
+- 9/26 曾決定 User ID 選「否」，理由是 CloudKit 代號無法對應真實姓名／Apple ID，並與原五項 No 保持一致。**僅保留歷史，不可作操作指示**：9/28 查核確認 account/device identity 及家庭資料關聯未在收集前去識別，原六項應 Linked Yes，另補 Precise Location 為七項（5.1）。使用者已批准原六項並接受定位結論；本輪沒有推送 ASC。

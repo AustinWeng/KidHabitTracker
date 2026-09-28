@@ -1,16 +1,16 @@
 # App Store Connect — App Review Notes（點點任務 v1.17.0：跨 Apple ID 雙向同步開啟送審）
 
-> **版本脈絡**：App Store 現在是 **1.16.0 (2)**（2026-09-19 上架）；**1.17.0 從未上架**。送審 build 是 **1.17.0 (4)**（5bff3e2；雙機實測後若出了 build 5 就是 5）。**Austin 2026-09-25 定案：1.17.0 以「跨 Apple ID 雙向同步已開啟」的狀態送審**——送審時 Production 的 appconfig-v1＝{memberSyncEnabled 1, generation 1（實測做了 10-6b 是 2）, minBuild 4, heldChildDeletionHours 24}，審核期間與上架後都不動（出事照 SUBMISSION.md 1.17.0 節的緊急關閉）。
-> **貼到 ASC 的是英文純文字版**（本檔「ASC 貼上版」）：**3,929 字元**（換行以 CRLF 計 3,963），低於 ASC 4,000 字元上限（python 驗證；非 ASCII 字元只有按鈕原文裡的「—」「“”」與「…」）。`asc_push_117.py` 預設就讀這一節。**中文對照**在最後一節，只給 Austin 核對，不貼。
+> **版本脈絡**：App Store 現在是 **1.16.0 (2)**（2026-09-19 上架）；**1.17.0 從未上架**。送審 build 以主代理完成本次隱私修正後的 build／驗證結果為準，舊 build 4／5 指示不再適用。**Austin 2026-09-25 定案：1.17.0 以「跨 Apple ID 雙向同步已開啟」的狀態送審**——送審時 Production 的 appconfig-v1＝{memberSyncEnabled 1, generation 1（實測做了 10-6b 是 2）, minBuild 4, heldChildDeletionHours 24}，審核期間與上架後都不動（出事照 SUBMISSION.md 1.17.0 節的緊急關閉）。
+> **貼到 ASC 的是英文純文字版**（本檔「ASC 貼上版」）：**3,951 字元**（換行以 CRLF 計 3,986），低於 ASC 4,000 字元上限（python 驗證；非 ASCII 字元只有按鈕原文裡的「—」「“”」與「…」）。`asc_push_117.py` 預設就讀這一節。**中文對照**在最後一節，只給 Austin 核對，不貼。
 > **作廢**：B 版（開關關閉＋「開放前先送一版開啟狀態」的承諾，暫存資料夾 `asc117/REVIEW_NOTES_1.17_B.md`、`_B_zh.md`）從未送出，改寫成本檔的開啟版；2026-09-23 的草稿（APPSTORE_COPY_1.17.md 舊第四節）也作廢。1.16.0 的貼上版與舊文紀錄在 `git show 5bff3e2:APPSTORE_REVIEW_NOTES.md`。
 > 「Demo Account」維持不需要（`demoAccountRequired = false`）；聯絡人欄位沿用 1.16.0。**附操作影片、不提供示範家庭代碼**（Austin 2026-09-25 照計畫 D7 定案）：影片在雙機實測段 9B 用測試小孩「測試寶17」錄（TWO_PHONE_TEST_1.17.md），送審時由 Austin 在 ASC「App 審查資訊」（App Review Information）的附件上傳。不給真實家庭代碼（孩子的名字、生日、成長紀錄都看得到，成員身分還能刪資料，代碼換不了）；也不準備專用示範家庭（核准要有人即時在建立者裝置按「允許」，審核員的 memberId 事先不知道）。審核員要求時再約時段。
 > 本檔所有按鈕文字都在 2026-09-25 對照 build 4 的 `Localizable.xcstrings` en 譯文確認過（「字串對照」一節）。
 
 > **送審前待辦（1.17.0）**
-> 1. App 隱私標籤加 **Identifiers → User ID**（App 功能、不追蹤），點擊步驟在 APPSTORE_COPY_1.17.md 第五節。
-> 2. 隱私權政策（privacypolicies.com 的外部頁面，本機沒有原始檔）補一段家庭同步說明（含成員名單那一句）：擬稿在 APPSTORE_COPY_1.17.md 第五節，**由 Austin 自己發布**。
+> 1. App 隱私標籤共七項：Name、Other User Content、Photos or Videos、Device ID、Health、User ID、Precise Location；全部 Linked Yes／App Functionality／Not Tracking。本機 manifest 已補定位，公開標籤由主代理核對與更新。
+> 2. 使用者 2026-09-28 已授權發布政策並批准新公開網址 https://austinweng.github.io/diandian/privacy/；英文正文與限定查核記錄見 PRIVACY_POLICY_1.17_DRAFT.md。本輪只更新本機網址與文件，未發布網站或操作 ASC。
 > 3. 上傳操作影片（上面）。
-> 4. 描述兩行在 ASC 網頁手改（APPSTORE_COPY_1.17.md 第三節）。
+> 4. 描述在 ASC 網頁貼上完整新版，含本輪隱私句更正（APPSTORE_COPY_1.17.md 第三節）。
 > 5. 送審前在 Console 核對 appconfig-v1＝{1, 1（或 2）, 4, 24}，而且 minBuild 不大於送審 build。
 
 ---
@@ -56,21 +56,21 @@
 4. **沒有 GPS 的照片**（模擬器內建照片、截圖、轉傳圖片）會出現橘色卡「N 張照片沒有位置資訊」（**N photos have no location info**）→「手動選地點」（**Pick a Place Manually**）→ 搜尋框「搜尋地點」（**Search places**，MapKit 搜尋）或「在地圖上選」（**Pick on the Map**）→ 點地圖放圖釘 →「用這個位置」（**Use This Location**）。**新旅行至少要有一個地點才能「儲存」（Save）**；還有沒位置的照片時按儲存會問「還有 N 張沒有位置的照片會被略過」→「仍要儲存」（**Save Anyway**）。
 5. 儲存後回到旅行頁：「地圖」（**Map**）上每個地點是一枚照片貼紙圖釘（`TravelPhotoPin`；回憶章在地點卡裡），點圖釘打開地點卡（多個地點合成的黃色數字釘，點一下會先拉近）；或「時間軸」（**Timeline**）→ 旅行 → 地點列。
 6. 地點卡：「當時」（**Back Then**，小孩有設生日才出現：設定 →「小孩管理」**Children** → 小孩 →「生日」）、「第一次」（**Firsts**）→「加一個第一次」（**Add a First**）、「照片」、「一句話回憶」（**One-Line Memory**，欄位提示「寫一句那天的回憶…」／*Write a line about that day…*；按 Return 或關卡時存檔）、「刪除這個地點」（**Delete This Place**）。
-7. 隱私文案（新增旅行 sheet 與地點卡底部）：「照片與地點只會存在這台裝置和你的 iCloud，不會上傳給我們。」
+7. 既有隱私 UI 文案（新增旅行 sheet 與地點卡底部）：「照片與地點只會存在這台裝置和你的 iCloud，不會上傳給我們。」這段引文不代表開發者技術上無法經公有分享連結存取；本輪不修改 UI。
 
 提醒審核員：模擬器或沒有 GPS 資訊的照片一定走第 4 步的手動選地點。
 
 ## 1.16 旅行回憶全家共享（Share Travel Memories with Family）
 
 - **選擇性功能**。完整測試需要**兩台登入不同 Apple ID 的裝置**；單一裝置下旅行回憶功能完整可用，共享只是多一條雲端路徑。
-- **同意閘門**：首次說明卡按「開始共享」之前，引擎不做任何雲端動作（`TravelShareSettings.hasConfirmedIntro`，含手動「重新同步」）。說明卡文案：旅行回憶存在建立共享那位家長的 iCloud、只與輸入相同家庭代碼的家長共享、「我們不會存取你的照片」，本機已有照片時另列「首次啟用會上傳 N 張照片（約 X MB）」。
+- **同意閘門**：首次說明卡按「開始共享」之前，引擎不做任何雲端動作（`TravelShareSettings.hasConfirmedIntro`，含手動「重新同步」）。既有說明卡文案包含「只與輸入相同家庭代碼的家長共享」及「我們不會存取你的照片」；實際持分享 URL 的 iCloud 使用者可加入 readWrite，不能把這些 UI 引文當作限定成員／開發者無法存取的保證。本機已有照片時另列「首次啟用會上傳 N 張照片（約 X MB）」。
 - **開關位置**：設定 →「iCloud 同步」區（**iCloud Sync**）→「旅行回憶家庭共享」（**Share Travel Memories with Family**）、「使用行動網路下載照片」（**Download Photos over Cellular**，預設關）、「共享狀態」（**Sharing Status** → 詳情頁「旅行回憶共享」／**Travel Sharing**：角色、參與者、「重新同步」**Sync Now**、建立者可移除參與者）。
 - **沒登入 iCloud／模擬器／截圖模式**：`TravelShareEnvironment.canUseCloudKit` 為 false，共享維持停用、不碰雲端，旅行回憶照常本機使用。
 - **兩台測試步驟**：A 機建立家庭時就產生 10 碼家庭代碼（設定 →「家長帳號共享」**Family Sharing** →「家庭代碼」**Family Code**）→ B 機（另一個 Apple ID，**全新安裝**）在首次開啟的「加入現有家庭」輸入代碼（已經有家庭的裝置要先離開目前的家庭，才能加入別的家庭；設定頁只會顯示「要先離開目前的家庭」）、設定自己的 PIN → 先在 **A 機**（建立家庭的 Apple ID）進旅行回憶按「開始共享」，A 成為共享的建立者（「我是建立者」／**I created the share**），照片存在 A 的 iCloud；再在 B 機按「開始共享」，B 透過家庭快照裡的分享連結自動 `accept`，不需要點連結（「已加入」／**Joined**）。1.16 起只有建立家庭的 Apple ID 能建立共享區域（公開庫權限怎麼設都一樣）；B 若先按，會顯示「等待建立家庭的家長在「旅行回憶」按「開始共享」」（**Waiting for the parent who created the family to tap Start sharing in Travel Memories**），到 A 按「開始共享」即可。
 - **資料路徑**：第二個 iCloud 容器 `iCloud.com.austinweng.KidHabitTracker.travel`，建立者私有庫的 zone `TravelShare-<家庭代碼>` 以 zone-wide `CKShare`（`publicPermission = .readWrite`）共享；另一位家長從 shared database 讀寫。**資料存在建立共享那位家長的 iCloud**（佔他的空間，空間不足有專用提示）。旅行名稱、筆記、一句話回憶、第一次、地名、行政區、經緯度、拍攝時間走 CloudKit `encryptedValues`。公開庫的家庭快照只多存分享連結與選舉欄位（`travelShareURL` 等 4 個 optional 欄位），不含旅行內容。
-- **開發者不經手、不存取**：沒有自有伺服器，旅行資料只在家庭成員自己的 iCloud 之間傳遞；對外文案一律用「我們不會存取」。
+- **開發者存取範圍**：沒有自有伺服器，但開發者可從公有 family record 取得分享 URL，再以 iCloud 帳號加入 shared zone 讀取資料；encryptedValues 會對有權限的參與者解密，不能據此宣稱開發者無法存取。
 - **網路**：照片上傳與下載批次預設只走 Wi-Fi（`allowsCellular` 預設 false；關閉時等 Wi-Fi，狀態列顯示「等待 Wi-Fi 再繼續傳照片」）。文字記錄不受限。
-- **App Privacy**：旅行資料不經開發者，不構成 Apple 定義的「收集」，1.16 **不新增**任何資料類型（現況與待修問題見最後一節）。
+- **App Privacy（2026-09-28 更正）**：旅行精確座標需申報 Precise Location；目前七類全部 Linked Yes／App Functionality／Not Tracking。公有分享 URL 與 readWrite 形成開發者可存取路徑，舊「不新增類型」判定不再適用。日記音訊僅本機／同 Apple ID 私有庫，Audio Data 不另申報。
 - **明講的限制**（TRAVEL_SHARE_1.16_SPEC §七）：照片存在建立者的 iCloud，他的空間滿了另一位就存不進去；同一地點同時編輯以較新者為準、刪除永遠贏；拿到家庭代碼的人就能看到旅行回憶（與其他家庭資料一致）。
 
 ## 既有功能（1.9–1.11，內容已對照程式碼修正）
@@ -104,7 +104,7 @@ Info.plist 只有兩個 usage description：
 - **麥克風**（`NSMicrophoneUsageDescription`）與**語音辨識**（`NSSpeechRecognitionUsageDescription`）：語音日記，辨識只在裝置端。
 - **通知**：每日任務提醒（本機排程，當天全部完成自動撤掉）與前景通知。
 - **相簿**：頭像、日記照片、旅行照片都用系統 `PhotosPicker`，App 本身不需要相簿權限，**沒有** `NSPhotoLibraryUsageDescription`，程式碼沒有 `PHPhotoLibrary`／`PHAsset`。
-- **定位**：**沒有**任何 `NSLocation*` key，程式碼沒有 `CLLocationManager`、地圖不顯示使用者位置。旅行回憶的位置只來自照片 EXIF 或手動選取；地名用 `CLGeocoder`／`MKLocalSearch`（不需授權）。
+- **定位**：**沒有**任何 `NSLocation*` key，程式碼沒有 `CLLocationManager`、地圖不顯示使用者位置。旅行回憶的位置只來自照片 EXIF 或手動選取；地名用 `CLGeocoder`／`MKLocalSearch`（不需授權）。不請求定位權限不等於不收集定位；旅行分享仍申報 Precise Location。
 - **相機**：不使用。
 - `UIBackgroundModes: remote-notification`：CloudKit 鏡射的靜音推播（既有）。
 - 無第三方 SDK、無廣告、無分析、無追蹤（`NSPrivacyTracking = false`）。
@@ -138,20 +138,20 @@ Info.plist 只有兩個 usage description：
 | Age Rating | 4+（1.14.0 版本記錄的「社群媒體」問卷已答否） |
 | Content Rights | Does not contain third-party content |
 | Uses Encryption | `ITSAppUsesNonExemptEncryption = false` 已寫入 Info.plist |
-| Privacy Policy URL | https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0 |
+| Privacy Policy URL | https://austinweng.github.io/diandian/privacy/（使用者 2026-09-28 批准；本輪未確認網站已發布） |
 | Support URL | mailto:mchiao.weng@gmail.com |
 | Marketing URL | 可留空 |
 
-## App Privacy — 現況與對照（2026-09-19 查公開頁；2026-09-25 補 1.17）
+## App Privacy — 本機候選與歷史對照（2026-09-28 更新）
 
-**1.17 要加一種：Identifiers → User ID**（App Functionality、不用於追蹤；Austin 2026-09-25 照計畫 D12 定案）。原因：開關打開之後，家庭記錄的成員名單（`_world` 可讀）會寫出每一位加入者的 CloudKit userRecordName，這是帳號層級的 ID；成員記錄的名字也含它。點擊步驟與「是否與使用者身分連結」的建議在 APPSTORE_COPY_1.17.md 第五節。其他五種（Device ID、Photos or Videos、Health、Name、Other User Content）不變。PrivacyInfo.xcprivacy 目前列 4 種（沒有 Health，也沒有 User ID），下一個需要重新打包的 build 順手補齊（不擋送審）。
+**1.17 七項宣告**：Identifiers → User ID 與 Location → Precise Location 均需列入，加上 Device ID、Photos or Videos、Health、Name、Other User Content，共七類。原六項的 Linked Yes 更正已獲使用者批准；2026-09-28 使用者接受 Precise Location 查核並指示補 manifest。家庭記錄的成員名單與 record name 包含 CloudKit userRecordName，分享 URL 又可讓 iCloud 使用者加入旅行共享，資料仍關聯家庭／帳號。本機 manifest 必須與重新封裝結果一致，由主代理負責 build／驗證。
 
 
-**ASC 現在公開的標籤**（apps.apple.com/us/app/id6762136582，1.13.0）：**Data Not Linked to You**（不是「Data Not Collected」）
+**2026-09-19 查核時的舊公開標籤**（apps.apple.com/us/app/id6762136582，1.13.0；歷史紀錄，不是本輪 ASC 現況）：**Data Not Linked to You**（不是「Data Not Collected」）
 - Analytics：User Content → **Photos or Videos**
 - App Functionality：Contact Info → **Name**；User Content → **Other User Content**
 
-**PrivacyInfo.xcprivacy 宣告**（2026-09-28 build 11 候選；全部 Linked = Yes、Tracking = No、Purpose = App Functionality）：Name、Other User Content、Photos or Videos、Device ID、Health、User ID。原始 CloudKit 帳號代號與家庭代碼、家庭快照仍可關聯，不符合收集前匿名化；Apple 的身分定義包含帳號與裝置。上段「目前四種」及下方 Not Linked 均為歷史狀態，不是本次送審指示。ASC 公開標籤修正正待使用者確認，尚未發布；政策的家庭同步缺漏與未滿 16 歲排除文字也尚未結案。
+**PrivacyInfo.xcprivacy 宣告**（2026-09-28 本機候選；全部 Linked = Yes、Tracking = No、Purpose = App Functionality）：Name、Other User Content、Photos or Videos、Device ID、Health、User ID、Precise Location，共七類；Audio Data 不另列。原始 CloudKit 帳號代號與家庭代碼、家庭快照仍可關聯，不符合收集前匿名化；Apple 的身分定義包含帳號與裝置。下方 Not Linked 均為歷史狀態，不是本次送審指示。使用者已授權政策發布與新公開網址；本輪未操作 ASC／網站，沒有把授權記為已發布。
 
 **2026-09-19 12:3x 已處理並發布**（ASC 網頁；App Privacy 的資料類型變更立即生效，不需新版本）：現在是 Data Not Linked to You → Identifiers（Device ID）、User Content（Photos or Videos、Other User Content）、Health & Fitness（Health）、Contact Info（Name），全部 Used for App Functionality、不用於追蹤。以下是處理前的對照紀錄：
 
@@ -160,7 +160,7 @@ Info.plist 只有兩個 usage description：
 2. xcprivacy 有 Device ID，公開標籤沒有 Identifiers。程式碼確認：`CloudKitSyncService` 把 `syncDeviceId`（identifierForVendor 衍生值）寫進 public DB family record 與 tombstone 的 `deviceName` 欄位（CloudKitSyncService.swift:279、:360，1.16 的行號；build 4 是 :774、:2854），開發者從 Console 讀得到，所以 xcprivacy 是對的、標籤少了。建議標籤補 **Identifiers → Device ID**（Not Linked、App Functionality）。
 3. 舊版本檔曾列 Health（身高體重），xcprivacy 與公開標籤都沒有。程式碼確認：public DB 的家庭快照**包含**小孩生日與成長紀錄（`SnapshotSchema` 的 `birthDate`、`growthRecords`），不是只在私有庫。現行標籤只能靠「Other User Content」涵蓋；是否另列 **Health**（Not Linked、App Functionality）由 Austin 決定，建議列上，與「成長紀錄」的行銷主打一致、也避免被認定漏報。
 
-**1.16 對 App Privacy 的影響：無新增類型**。旅行照片、地點、座標、一句話回憶只存在本機與家庭成員自己的 iCloud（建立者私有庫的共享 zone），開發者無法存取，不構成 Apple 定義的「收集」；公開庫快照只多一個分享連結。SUBMISSION.md 與 TRAVEL_SHARE_1.16_SPEC 說的「維持不收集資料」，實際意思是「沒有新增收集」，公開標籤本來就不是「Data Not Collected」。
+**2026-09-28 定位與音訊查核**：Precise Location = Yes。公有 family snapshot 含 travelShareURL，CKShare.publicPermission = readWrite；開發者可取得 URL、加入共享並讀取原始精確座標，加密欄位不消除這條存取路徑。Audio Data = No：日記音訊只在本機與同 Apple ID private CloudKit，未進公有 snapshot／旅行 share，辨識強制 on-device。依 [Apple App Privacy 定義](https://developer.apple.com/app-store/app-privacy-details/)、[分享 URL 權限](https://developer.apple.com/documentation/cloudkit/ckshare/publicpermission) 與[私有庫範圍](https://developer.apple.com/documentation/cloudkit/ckdatabase/scope/private) 作限定技術判定；完整資料流與官方來源見 PRIVACY_POLICY_1.17_DRAFT.md。這不是法律合規認證。
 
 ## 字串對照（zh-Hant → en，來源檔）
 
@@ -218,10 +218,10 @@ Info.plist 只有兩個 usage description：
 
 ## ASC 貼上版（英文，App Review Information → Notes）
 
-3,929 字元（換行以 CRLF 計 3,963）。`asc_push_117.py push --notes-file <本檔>` 讀的就是下面這個區塊（標題含「ASC 貼上版」的第一個程式碼區塊）。
+3,951 字元（換行以 CRLF 計 3,986）。`asc_push_117.py push --notes-file <本檔>` 讀的就是下面這個區塊（標題含「ASC 貼上版」的第一個程式碼區塊）。
 
 ```
-DotDot Tasks is a family chore and star-reward app with no account system and no server of ours: data stays on the device and in CloudKit (see ICLOUD). No demo account is needed. No ads, analytics, tracking or third-party SDKs.
+DotDot Tasks is a family chore and star-reward app using on-device storage and CloudKit. No demo account, ads, analytics, tracking or third-party SDKs.
 
 New in 1.17: two-way family sync between parents on different Apple IDs (ON for review, below), two more interface styles, and a "Who's playing?" layout fix for 3+ children. Builds on 1.14-1.16.
 
@@ -249,7 +249,8 @@ UNCHANGED SINCE 1.16
 Travel Memories (Overview > "Travel Memories" > "Add Trip"; no photo library or location permission), optional travel sharing between two Apple IDs, Voice Diary (on-device recognition). Notifications are requested on the first parent-area visit, never at launch.
 
 ICLOUD
-Data syncs via the user's private CloudKit database. The Family Code keeps a snapshot (no PIN, no photos) in the app's public database so another parent can join. With two-way sync, a joined device's not-yet-merged changes are kept there too (readable by iCloud users who know the code), and the family record lists joined devices by app-specific CloudKit user ID and parent-chosen nickname. We never access this data.
+Private CloudKit sync uses the same Apple ID; diary audio is private with on-device recognition. Public family snapshots and pending member edits contain profiles, growth data and member IDs/nicknames (no PIN or photos). The public snapshot exposes a travel link: any signed-in iCloud user with it can join and read/write photos and precise coordinates. Public records and linked shares are developer-accessible. 7 types: linked, App Functionality, no tracking.
+Policy: https://austinweng.github.io/diandian/privacy/
 
 PERMISSIONS (none new)
 Microphone and speech recognition (voice diary), notifications. No location, photo library or camera.
@@ -263,7 +264,7 @@ Creator's device: Settings > About & Privacy > "Delete Entire Family" (PIN + fam
 逐段對照上面的英文，給 Austin 核對內容用；按鈕名稱用 App 的繁中字樣。
 
 ```
-點點任務是家庭任務與星星獎勵的 App，沒有帳號系統，也沒有我們自己的伺服器：資料存在裝置與 CloudKit（見 ICLOUD）。不需要示範帳號。沒有廣告、分析、追蹤或第三方 SDK。
+點點任務是家庭任務與星星獎勵的 App，使用本機儲存與 CloudKit。不需要示範帳號，沒有廣告、分析、追蹤或第三方 SDK。
 
 1.17 的新內容：不同 Apple ID 的家長之間的雙向家庭同步（送審時已開啟，見下）、多兩種介面風格、「誰在使用？」在 3 個以上小孩時的排版修正。其他沿用 1.14–1.16。
 
@@ -291,7 +292,8 @@ Creator's device: Settings > About & Privacy > "Delete Entire Family" (PIN + fam
 旅行回憶（總覽 >「旅行回憶」>「新增旅行」；不需要相簿或定位權限）、兩個 Apple ID 之間選擇性的旅行共享、語音日記（語音辨識在裝置上）。通知只在第一次進家長區時請求，不會在啟動時請求。
 
 ICLOUD
-資料經使用者自己的 CloudKit 私有資料庫同步。家庭代碼在 App 的公開資料庫保留一份快照（不含 PIN、不含照片），讓另一位家長能加入。開了雙向同步之後，加入的裝置還沒被合併的修改也存在那裡（知道代碼、登入 iCloud 的人讀得到），家庭記錄也會列出加入的裝置：以 App 專屬的 CloudKit 使用者 ID 與家長自己取的暱稱表示。我們不會存取這些資料。
+私有 CloudKit 同步限同 Apple ID；日記音訊走私有庫，辨識在裝置上。公有家庭快照與待合併的成員修改包含個人資料、成長資料及成員 ID／暱稱（不含 PIN 或照片）。公有快照含旅行分享連結：持連結並登入 iCloud 者可加入，讀寫照片與精確座標。公有記錄與連結共享存在開發者可存取的路徑。七類均 Linked Yes、App Functionality、不追蹤。
+政策：https://austinweng.github.io/diandian/privacy/
 
 權限（沒有新增）
 麥克風與語音辨識（語音日記）、通知。沒有定位、相簿或相機。

@@ -1,13 +1,13 @@
 # 1.17 隱私權政策替換草稿
 
-> **2026-09-28 本機草稿：未核准、未發布，需要產品持有人／法律確認。** 對應 1.17.0 build 11 候選，不代表線上 privacypolicies.com、ASC 或 App 內容已更新。英文區供核准後替換原政策；不得連同本節、占位符或下方待核實事項直接發布。
+> **使用者已於 2026-09-28 授權發布本政策，並接受 Precise Location 需申報的限定技術結論；本輪尚未執行外部發布。** 對應 1.17.0 build 11 候選，不代表線上 privacypolicies.com、ASC 或已封裝 App 內容已更新。英文區供替換原政策；不得連同本節或下方內部查核／待核實事項直接發布。
 > 本稿依限定程式資料流查核撰寫，不是法律合規認證。未承諾 COPPA 合規、統一保留期限、立即刪除或已撤銷所有讀取權。移除原「不服務 16 歲以下」及無來源的自動 analytics／marketing 模板敘述；兒童相關法定義務仍須產品持有人與法律確認。
 
 ## 英文替換候選（以下至「英文候選結束」）
 
 # Privacy Policy for DotDot Tasks (KidHabitTracker)
 
-Last updated: [Insert the approved publication date]
+Last updated: September 28, 2026
 
 DotDot Tasks helps parents and guardians manage children's profiles, tasks, stars, rewards, growth records and family memories. This policy describes how these features store and share information. Parents and guardians set up and manage their family's use of the app.
 
@@ -65,15 +65,37 @@ For privacy questions or requests, email mchiao.weng@gmail.com. Describe the req
 
 ## 英文候選結束
 
-## 待核實／核准事項（繁中，非公開政策）
+## 發布授權與待核實事項（繁中，非公開政策）
 
 - **發布者與聯絡方式**：英文保留 2026-09-28 實際公開政策 Contact Us 的既有 email，未換新收件人。產品持有人仍需确认資料控制者的正式名稱、所在地，以及實際能處理的查詢、存取、更正與刪除請求流程。
 - **兒童資料義務**：由產品持有人與法律確認適用年齡、地區、家長同意機制及權利告知。家長設定／PIN 不等於已符合 COPPA 或其他兒童隱私法；不沿用 under-16 排除模板。
 - **刪除與保留**：需逐一確認本機清除、離開家庭、建立者刪家庭、成員移除、CKShare 停止共享、離線重試，以及 Apple 備份／他人匯出副本的差異。本稿未把程式中的個別清除或重試天數寫成全體資料保留期限，也未承諾即時刪除。
 - **公有庫權限**：本稿依程式、SYNC_1.17_SPEC.md 與已記錄的 Production 部署紀錄；本輪未碰 Console／ASC，沒有重新查伺服器權限。發布前仍須核對實際部署與這些存取描述一致。
-- **其他資料流與標籤完整性**：本輪只查家庭同步、旅行分享、相關本機／私有庫與日記辨識路徑；並非全 App／Apple 服務的資料盤點。地圖／地理編碼服務、支援聯絡及 Apple 平台診斷若需政策敘述，應先另查，不套用 analytics／marketing 模板。照片座標、音訊及私有 iCloud 資料在 App Privacy 的個別類型／收集範圍亦須另外核對；六項 linked Yes 的結論不等於其他類型已全部驗收。
-- **目前公開標籤狀態**：Name、Other User Content、Photos or Videos、Device ID、Health、User ID 六項應 Linked Yes／App Functionality／Not Tracking；本機候選 manifest 已修，公開變更待使用者同意，尚未發布。
-- **生效與替換**：填妥英文占位符、完成 fresh reader review 與產品持有人／法律確認後，才可另取得外部發布授權。移除本檔內部審查區再替換原 privacypolicies.com 政策；目前未操作外部網站。
+- **其他資料流與標籤完整性**：本輪只查家庭同步、旅行分享、相關本機／私有庫與日記辨識路徑；並非全 App／Apple 服務的資料盤點。地圖／地理編碼服務、支援聯絡及 Apple 平台診斷若需政策敘述，應先另查，不套用 analytics／marketing 模板。旅行精確座標與日記音訊的限定查核已記錄於下節；七項 linked Yes 的結論不等於其他類型已全部驗收。
+- **標籤與本機 manifest 狀態**：Name、Other User Content、Photos or Videos、Device ID、Health、User ID、Precise Location 七項應 Linked Yes／App Functionality／Not Tracking；使用者已批准原六項並接受定位結論，本機候選 manifest 已補定位。本輪未操作 ASC，公開標籤狀態由主代理依實際操作確認。
+- **生效與替換**：使用者已於 2026-09-28 授權發布，英文日期已填 September 28, 2026。發布時只替換英文政策區，移除本檔內部審查區；本輪未操作外部網站，亦未 build，主代理負責 build 與發布流程。發布授權不是法律合規認證，也不代表下列程式以外的資料流已查核。
+
+## 定位與音訊限定查核（2026-09-28，非政策正文）
+
+- **Precise Location：Yes，需額外申報。** TravelPlace 與 TravelPhoto 的經緯度以原始 Double 寫入 encryptedValues，沒有降低精度；旅行造訪／照片拍攝位置符合 Apple 的經緯度三位小數以上定位定義。FamilySnapshotData 把 travelShareURL 放入公有 FamilySync.dataJSON，而 CKShare.publicPermission 設為 readWrite。開發者可從公有 record 取得連結，再以 iCloud 帳號加入共享並讀取解密後的座標；encryptedValues 不會消除這條存取路徑。資料持續保存、仍關聯家庭／帳號，故申報 Linked Yes／App Functionality／Not Tracking。家庭成員本身不等於 third-party partner，結論依據是目前分享連結使開發者亦有可存取路徑。
+- **Audio Data：No，日記音訊不需額外申報。** DiaryEntry.audioData 僅保存在本機與同 Apple ID 的 private CloudKit 鏡射，未納入公有 Family snapshot 或 Travel 分享。辨識要求 requiresOnDeviceRecognition = true，不支援時不改走伺服器辨識。Apple 說私有庫紀錄不在 developer portal 對開發者可見，且開發者不需申報 Apple 自身蒐集的資料；在這條限定資料流中，音訊不符合 developer／partners 可存取的 collected 定義，並非依 optional disclosure 免揭露。
+
+```text
+旅行座標 -> encryptedValues / owner private zone -> CKShare -> 參與者可解密讀取
+公有 FamilySync.dataJSON -> travelShareURL -> 持連結的 iCloud 帳號可加入（readWrite）
+日記音訊 -> 本機 DiaryEntry -> 同 Apple ID private CloudKit；不進公有／旅行共享
+日記辨識 -> on-device；不支援時停用辨識
+```
+
+官方來源（Apple primary docs，2026-09-28 查核）：
+
+- [App Privacy Details](https://developer.apple.com/app-store/app-privacy-details/)：collect 的 developer／partners 存取與保存條件、Precise Location 定義、on-device 與 Apple 服務的申報指引。
+- [publicCloudDatabase](https://developer.apple.com/documentation/cloudkit/ckcontainer/publicclouddatabase)：公有資料庫可由 App 使用者讀取，內容可在 developer portal 存取。
+- [CKShare.publicPermission](https://developer.apple.com/documentation/cloudkit/ckshare/publicpermission)：權限高於 none 時，持分享 URL 的使用者可以加入。
+- [CKRecord.encryptedValues](https://developer.apple.com/documentation/cloudkit/ckrecord/encryptedvalues)：上傳前加密、下載後解密；共享參與者可取得對應存取能力。
+- [CKDatabase.Scope.private](https://developer.apple.com/documentation/cloudkit/ckdatabase/scope/private)：私有庫紀錄不對開發者的 developer portal 顯示。
+
+這是指定工作樹原始碼與官方定義的技術推論；本輪未存取使用者雲端資料、未重查 Production 權限，沒有宣稱法律合規認證。英文正文原已涵蓋 coordinates，本輪只填更新日期，不重寫其資料流描述。
 
 ## 限定程式證據（2026-09-28 工作樹，非政策正文）
 
@@ -91,4 +113,5 @@ For privacy questions or requests, email mchiao.weng@gmail.com. Describe the req
 | 日記資料及私有庫鏡射路徑 | `KidHabitTracker/Models/DiaryEntry.swift:4-37`；`KidHabitTracker/Services/ModelStoreLayout.swift:53`、`:72-79`；`KidHabitTracker/App/KidHabitTrackerApp.swift:147-163` |
 | 語音只做 on-device 辨識；不支援時不 fallback | `KidHabitTracker/Services/DiaryRecorderService.swift:394-409`、`:493-499` |
 | iCloud 手動停用與清除後重新加入不是同一語意 | `KidHabitTracker/Services/FamilyMembership.swift:909-940` |
-| 非追蹤用途與無廣告／分析 SDK 的限定核對 | `KidHabitTracker/Resources/PrivacyInfo.xcprivacy`（六項 functionality、linked=true、tracking=false）；`project.yml` 無第三方 package 依賴；產品碼關鍵字掃描未見 Firebase／AdSupport／AppTrackingTransparency／Mixpanel／Amplitude／GoogleMobileAds。這不代替完整封存依賴稽核。 |
+| 旅行定位與分享連結 | `KidHabitTracker/Services/TravelShare/TravelShareCodec.swift:266-267`、`:284-285`、`:338-339`、`:361-362`；`KidHabitTracker/Services/TravelShare/TravelShareGateway.swift:288-289`、`:361-365`；`KidHabitTracker/Services/SnapshotSchema.swift:75-78`、`:607-610`；`KidHabitTracker/Services/FamilyCloud/FamilyCloudGateway.swift:95`、`:325`、`:333` |
+| 非追蹤用途與無廣告／分析 SDK 的限定核對 | `KidHabitTracker/Resources/PrivacyInfo.xcprivacy`（七項 functionality、linked=true、tracking=false）；`project.yml` 無第三方 package 依賴；產品碼關鍵字掃描未見 Firebase／AdSupport／AppTrackingTransparency／Mixpanel／Amplitude／GoogleMobileAds。這不代替完整封存依賴稽核。 |
