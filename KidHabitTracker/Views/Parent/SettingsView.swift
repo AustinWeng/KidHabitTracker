@@ -50,7 +50,7 @@ struct WholeFamilyDeletionInfo: Identifiable, Equatable {
 
 struct SettingsView: View {
     /// Hosted Privacy Policy URL (also set in App Store Connect metadata).
-    static let privacyPolicyURL = URL(string: "https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0")!
+    static let privacyPolicyURL = URL(string: "https://austinweng.github.io/diandian/privacy/")!
 
     @Environment(AppState.self) private var appState
     /// 1.17.0 (2) 起各區塊 struct 自己讀 `\.doodleTheme`／`\.parentUIStyle`；父層留著這兩個訂閱，
