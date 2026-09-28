@@ -1,17 +1,24 @@
 # App Store Connect — App Review Notes（點點任務 v1.17.0：跨 Apple ID 雙向同步開啟送審）
 
+> **2026-09-28 最新 release 現況（優先於下方歷史規劃）**：source freeze `d196dbb`、docs 基準 `3f731d0`；r4 IPA SHA-256 前綴 `9fd044…`，build 11 已於 11:12 upload success 並為 VALID（ASC build id 前綴 `45ced0e9…`）。兩台 TestFlight 已更新 11；main 已實際核對兩台 TestFlight 版號及 A 的 App About 11。**使用者表示自行按送審；主上輪 GUI 已見 Waiting for Review，Manually release checked，已送審但未正式發布**。compiled source `d196dbb`／r4 未變，不重包。
+> **限定實機結果**：B 直向 PIN 96pt 集中／橫向左右布局；家長 122pt、小孩 134pt 分類均 ≥68pt，逐一 tap 與 scroll PASS，Doodle 淺色 back 44pt；fresh Godel 直橫 5+3 screens PASS。完整 VoiceOver／Split View 未做。
+> **已完成公開設定**：政策 Pages PR #1 已 merge `4910ca8`，live HTTP 200 與 main browser 正式 render proof 已完成；三語 policy／supportURL GUI 已 Save，七項 privacy types 已 Publish；完整新版 description 已在 GUI 儲存。同步操作說明原已加入三語公開 What's New，使用者再次提醒保留；英文 notes 正文保持 3,951 字元（CRLF 3,986），本輪不改公開正文。
+> **素材與送審現況**：Kant 最後唯讀驗收 PASS（32 checks／0 failed）：final60 商店素材、三語 public copy 與同步操作說明、3,951 notes exact／CRLF 3,986、video COMPLETE hash match、MANUAL／build 11 relation VALID。build 11 已 GUI 選定並 Save；使用者表示是自己按送審，主上輪 GUI 已見 1.17.0 build 11 Waiting for Review、Manually release checked。**已送審、未正式發布**；不歸功主 agent、不杜撰送審時間。Kant 本輪唯讀 API PASS：2026-09-28 16:51:38 台灣時間觀測 `WAITING_FOR_REVIEW`、selected build11 relation `45ced0e9-6fb3-41ce-b6d7-f1f54777f0b6`、releaseType `MANUAL`；1 GET／HTTP200。證據 `/private/tmp/asc-117-review-status.dS9nwP/review_status.json`；GUI `/Users/austinweng/DianDianTest117/shots/asc_117_b11_waiting_for_review.png`。此為核對時間，不是按鈕／送審時間。
+> **精確清理完成與測控交還（main／Gibbs 最新證據）**：使用者當場已同意精確刪除／封存 scope，清理已完成，Gibbs final clean A／B PASS／exit 0：測試孩子0、原19指派／54任務／2兌換／1成就／2連續紀錄均移除；14本輪17範本、測試獎勵17／17b／17c共3獎勵 inactive、可復原。真實孩子、roster、共用範本與舊 scope 排除項不變；held／pending／outbox events0、primary／Travel quick_check ok、activated=true／gen1／同E2，cache trusted on1／gen1／min4／held24、noOverride／noLegacy，B preactivation backup2。初版『兩筆本機刪除決策』額外門檻 FAIL 已保留，不宣稱完整雙孩子 tombstone 歷史 PASS。final clean 證據與精確範圍見 SUBMISSION.md 最新 r4 段。A4573 已 stop／exit 0，四次 copy exit 0、無 A 程序，iPhone 已交還正常使用，禁止再操作。此輪 B stop 為 connection refused；main 的 pgrep 核對兩機均無 xcodebuild／devicectl copy／DDRemote 測控程序。Gibbs 核對測控程序已全部停止（pgrep exit1）；B83805 session 已消失，最後退出碼未取得，不作 exit0 宣稱。這不是測試失敗，無需再重啟。
+> **Production 已執行項目與清理前 m5 證據**：C5／C6／C7 各自當場明確授權、Save 成功，最終 {memberSyncEnabled 1, generation 1, minBuild 4, heldChildDeletionHours 24}。A 舊世代卡／All Apply PIN／deny 恢復限定操作 PASS；B retry loadcontext 後經 PIN、3 項報告（測試17c 與兩個既有測試任務，無 star section），12:17 啟用成功並自動 `PreActivationBackupFSXLS3UC5F-20260928-121702.json`。main 先核對兩項 preprod 既存、核准時間僅 0.43／0.75 秒差、stars／delta 一致才接受對齊。A 批准原17 redemption、並行 restart 後 **Gibbs m5 fresh A／B PASS**：17 stars／lifetime 7／13、乙 3／3、真實孩子 0／0，兩 approved redemptions；B17c 消失、preactivation 1→2。兩 MemberState activated=true／gen1／同 E2，trusted cache on／gen1／min4／held24，committed／pending／outbox events 均 0，受保護資料與 roster 不變。B10-5 當時 cache on=0／無 lab 快照，不補稱該步 full PASS；C8 跳過，清理已完成（見上方 final clean），完整 VO／Split View 未做。細節、完整 E2 與 m5／Kant 證據見 SUBMISSION.md 最新 r4 段；**目前 GUI 已見 Waiting for Review，Kant 本輪 GET 已確認 WAITING_FOR_REVIEW／build11／MANUAL，尚未正式發布**。 Production 清理後 readonly：on1／gen1／min4／held24，changeTag `mue6kqzv`；證據 `/Users/austinweng/DianDianTest117/shots/cloud_final_after_cleanup_b11.png`。1512 passed／0 failed／1 optional skip 是 r3 local tests，不是 CI；完整 VO／Split View 未做，C8 skip。
+
 > **版本脈絡**：App Store 現在是 **1.16.0 (2)**（2026-09-19 上架）；**1.17.0 從未上架**。送審 build 以主代理完成本次隱私修正後的 build／驗證結果為準，舊 build 4／5 指示不再適用。**Austin 2026-09-25 定案：1.17.0 以「跨 Apple ID 雙向同步已開啟」的狀態送審**——送審時 Production 的 appconfig-v1＝{memberSyncEnabled 1, generation 1（實測做了 10-6b 是 2）, minBuild 4, heldChildDeletionHours 24}，審核期間與上架後都不動（出事照 SUBMISSION.md 1.17.0 節的緊急關閉）。
 > **貼到 ASC 的是英文純文字版**（本檔「ASC 貼上版」）：**3,951 字元**（換行以 CRLF 計 3,986），低於 ASC 4,000 字元上限（python 驗證；非 ASCII 字元只有按鈕原文裡的「—」「“”」與「…」）。`asc_push_117.py` 預設就讀這一節。**中文對照**在最後一節，只給 Austin 核對，不貼。
 > **作廢**：B 版（開關關閉＋「開放前先送一版開啟狀態」的承諾，暫存資料夾 `asc117/REVIEW_NOTES_1.17_B.md`、`_B_zh.md`）從未送出，改寫成本檔的開啟版；2026-09-23 的草稿（APPSTORE_COPY_1.17.md 舊第四節）也作廢。1.16.0 的貼上版與舊文紀錄在 `git show 5bff3e2:APPSTORE_REVIEW_NOTES.md`。
 > 「Demo Account」維持不需要（`demoAccountRequired = false`）；聯絡人欄位沿用 1.16.0。**附操作影片、不提供示範家庭代碼**（Austin 2026-09-25 照計畫 D7 定案）：影片在雙機實測段 9B 用測試小孩「測試寶17」錄（TWO_PHONE_TEST_1.17.md），送審時由 Austin 在 ASC「App 審查資訊」（App Review Information）的附件上傳。不給真實家庭代碼（孩子的名字、生日、成長紀錄都看得到，成員身分還能刪資料，代碼換不了）；也不準備專用示範家庭（核准要有人即時在建立者裝置按「允許」，審核員的 memberId 事先不知道）。審核員要求時再約時段。
 > 本檔所有按鈕文字都在 2026-09-25 對照 build 4 的 `Localizable.xcstrings` en 譯文確認過（「字串對照」一節）。
 
-> **送審前待辦（1.17.0）**
-> 1. App 隱私標籤共七項：Name、Other User Content、Photos or Videos、Device ID、Health、User ID、Precise Location；全部 Linked Yes／App Functionality／Not Tracking。本機 manifest 已補定位，公開標籤由主代理核對與更新。
-> 2. 使用者 2026-09-28 已授權發布政策並批准新公開網址 https://austinweng.github.io/diandian/privacy/；英文正文與限定查核記錄見 PRIVACY_POLICY_1.17_DRAFT.md。本輪只更新本機網址與文件，未發布網站或操作 ASC。
-> 3. 上傳操作影片（上面）。
-> 4. 描述在 ASC 網頁貼上完整新版，含本輪隱私句更正（APPSTORE_COPY_1.17.md 第三節）。
-> 5. 送審前在 Console 核對 appconfig-v1＝{1, 1（或 2）, 4, 24}，而且 minBuild 不大於送審 build。
+> **送審前現況對照（1.17.0，2026-09-28）**
+> 1. 已完成：七項隱私類型（Name、Other User Content、Photos or Videos、Device ID、Health、User ID、Precise Location）已在 ASC Publish；全部 Linked Yes／App Functionality／Not Tracking，本機 manifest 同樣七項。
+> 2. 已完成：新政策已在 https://austinweng.github.io/diandian/privacy/ 發布並取得 live 200／browser render proof，三語 policy／supportURL GUI 已 Save。PR #1 merge `4910ca8`；政策正文與限定查核文件本輪不修改。
+> 3. 已驗收：Kant 最後 GET 驗證 PASS；三語 iPad 各 10 張 01..10、30 張 iPhone 原 1.16 baseline checksum、影片 COMPLETE／hash match 均通過，三語公開正文與 notes exact 通過。
+> 4. 已儲存：三語完整新版 description（含隱私更正）已 GUI Save；三語公開 What's New 原已包含同步操作說明，不移除；build 11 已 GUI 選定並 Save、MANUAL，使用者自行按送審，主上輪 GUI 已見 Waiting for Review／Manually release checked；已送審、未正式發布，Kant 本輪 GET 已確認 WAITING_FOR_REVIEW／build11／MANUAL。
+> 5. 清理前 m5 與清理後 final clean 分別 PASS；精確 scope 已當場授權且清理完成，初版額外『兩筆本機刪除決策』FAIL 保留、不宣稱完整雙孩子 tombstone 歷史 PASS。Production 清理後 readonly {1, 1, 4, 24}、changeTag `mue6kqzv`。B10-5 原 lab 快照缺口、C8 skip、完整 VO／Split View 未做均保留；目前 Waiting for Review、未正式發布。
 
 ---
 
@@ -138,8 +145,8 @@ Info.plist 只有兩個 usage description：
 | Age Rating | 4+（1.14.0 版本記錄的「社群媒體」問卷已答否） |
 | Content Rights | Does not contain third-party content |
 | Uses Encryption | `ITSAppUsesNonExemptEncryption = false` 已寫入 Info.plist |
-| Privacy Policy URL | https://austinweng.github.io/diandian/privacy/（使用者 2026-09-28 批准；本輪未確認網站已發布） |
-| Support URL | mailto:mchiao.weng@gmail.com |
+| Privacy Policy URL | https://austinweng.github.io/diandian/privacy/（2026-09-28 Pages PR #1 merge `4910ca8`、live 200／正式 render proof 完成；三語 GUI 已 Save） |
+| Support URL | https://austinweng.github.io/diandian/privacy/（1.17 三語 GUI 現行值；頁面含聯絡 email，舊 mailto 不再是預期值） |
 | Marketing URL | 可留空 |
 
 ## App Privacy — 本機候選與歷史對照（2026-09-28 更新）

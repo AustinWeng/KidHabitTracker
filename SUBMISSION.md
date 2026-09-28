@@ -1,14 +1,32 @@
 # 點點任務 — App Store 上架進度
 
-> 上次更新：2026-09-28（r3 `53df57f`／build 11；full tests、限定 code／render、IPA fresh、stack 76/76 PASS；三語 raw 30 張目視 PASS、原生 final60 像素／來源／尺寸 PASS、RGBA 提示未解／ASC 接受待上傳確認，影片本機剪好／未上傳附件，隱私與段 10 pending）
-> 目前版本：**1.16.0 (2) 已上架（2026-09-19 13:31 手動發布，READY_FOR_SALE）**，兩機實測紀錄見 TWO_PHONE_TEST_1.16.md｜前一版 1.13.0（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節｜**1.17.0 最新為 build 11 本機候選，未上傳、未送審**；9/25 的 build 4（5bff3e2，當日 21:43 VALID）保留為歷史基準，開著雙向送審的策略不變。最新門檻見下方「1.17.0」節。
+> 上次更新：2026-09-28（compiled source `d196dbb`／r4 不變、不重包；限定測試與精確 scope 清理已完成，Gibbs final clean A／B PASS；使用者表示自行按送審，主上輪 GUI 已見 1.17.0 build 11 Waiting for Review、Manually release checked，已送審未正式發布；Kant 本輪 GET 已確認 WAITING_FOR_REVIEW／build11／MANUAL；測控程序全部停止，B83805 最後退出碼未取得、不宣稱 exit0，不杜撰送審時間／主 agent 提交）
+> 目前版本：**1.16.0 (2) 已上架（2026-09-19 13:31 手動發布，READY_FOR_SALE）**，兩機實測紀錄見 TWO_PHONE_TEST_1.16.md｜前一版 1.13.0（2026-09-03）｜**1.15.0 (1)(2)** 只留 TestFlight，不單獨上 App Store｜**1.16.0 (2)** 已於 2026-09-19 07:33 送審，**同日中午審核通過（PENDING_DEVELOPER_RELEASE）**（發布方式 MANUAL：兩支實機測試後才由 Austin 手動發布；1.14 iOS 27 修正＋1.15 旅行回憶＋1.16 旅行回憶全家共享＋家庭刪除與同步安全修正同車），見下方「1.16.0」節｜**1.17.0 build 11 r4 已上傳成功／VALID，兩台 TestFlight 已更新 11；使用者自行送審，主 GUI 已見 Waiting for Review，MANUAL，未正式發布**；9/25 的 build 4（5bff3e2，當日 21:43 VALID）保留為歷史基準，開著雙向送審的策略不變。最新門檻見下方「1.17.0」節。
 > 下次打開時請說：「**繼續上架點點任務**」
 
 ---
 
-## 1.17.0 四種介面風格＋跨 Apple ID 雙向同步（**開關開啟送審**）（最新候選 build 11，未上傳、未送審）
+## 1.17.0 四種介面風格＋跨 Apple ID 雙向同步（**開關開啟送審**）（r4 build 11 已 VALID，Waiting for Review，已送審未正式發布）
 
-### 2026-09-28 最新 r3 狀態（優先於下方 r2／9/25 歷史）
+### 2026-09-28 最新 r4 狀態與現況對照（優先於下方歷史）
+
+- **凍結基準與上傳**：source `d196dbb`、docs 基準 `3f731d0`；1.17.0 build 11 r4 IPA 已於 **11:12:22 upload success**，ASC 已 VALID（main 回報 build id 前綴 `45ced0e9…`）。實際 IPA：`/Users/austinweng/DianDianTest117/release117b11/export_r4/KidHabitTracker.ipa`；本輪重算 SHA-256：`9fd044f52fe6de99e09a518716526d817248393472fee3e02580278ffdab00da`。上傳證據：`/Users/austinweng/DianDianTest117/release117b11/upload_r4.log:72`。 compiled source `d196dbb`／r4 未變、不重包；1512 passed／0 failed／1 optional skip 屬 r3 local tests，不是 CI。
+- **雙機實際版本**：使用者已在兩台 TestFlight 更新 build 11；main 已實際核對兩台 TestFlight 版號及 A 的 App About 11。這是更新後實測結果，非預測版本。
+- **限定新版 UI 驗收**：B 直向 PIN 96pt 集中、橫向左右布局；家長分類 122pt、小孩分類 134pt，均 ≥68pt，逐一 tap 全部 PASS，scroll 成功；Doodle 淺色 back 44pt。fresh Godel 直橫 5+3 screens PASS。**完整 VoiceOver／Split View 未做，不宣稱通過**。
+- **政策發布與渲染**：GitHub Pages PR #1 merge `4910ca8`，https://austinweng.github.io/diandian/privacy/ 已 live HTTP 200，main browser 正式 render proof 完成。證據：`/Users/austinweng/DianDianTest117/shots/privacy117_live_20260928.png`。
+- **ASC 現況（main 實際回報）**：三語 policy／supportURL 已 GUI Save；七項 privacy types 已 Publish（Linked Yes／App Functionality／Not Tracking），本機 manifest 同樣七項。三語完整新版 description 已 GUI 儲存；同步操作說明原已加入三語公開 What's New，使用者再次提醒保留，本輪不改正文。notes 仍 **3,951 字元／CRLF 3,986 < 4,000**。前輪 doc3 current status 與 SupportURL／腳本文字 patch 均已 fresh Faraday PASS（main 回報）；本次新狀態須另交 fresh 驗收。build 11 已 GUI 選定並 Save，MANUAL，使用者表示自行按送審；主上輪 GUI 已見 1.17.0 build 11 Waiting for Review、Manually release checked。**已送審、未正式發布**；不寫主 agent 按 Submit、不杜撰提交時間。Kant 本輪唯讀 API PASS：2026-09-28 16:51:38 台灣時間觀測 `WAITING_FOR_REVIEW`、selected build11 relation `45ced0e9-6fb3-41ce-b6d7-f1f54777f0b6`、releaseType `MANUAL`；1 GET／HTTP200。證據 `/private/tmp/asc-117-review-status.dS9nwP/review_status.json`；GUI `/Users/austinweng/DianDianTest117/shots/asc_117_b11_waiting_for_review.png`。此為核對時間，不是按鈕／送審時間。
+- **商店素材最後驗收**：Kant 最後 GET 驗證 PASS；三語各 10 iPad／10 iPhone，共 60 張，六組均 01..10 順序正確、hash／size／COMPLETE／尺寸／RGB type2 各 10 通過。iPad 依 `final60_rgb_preserved`、30 iPhone 依原 1.16 baseline 核對，不將本機 PASS 代替 ASC 實際結果。
+- **影片與 metadata 最後驗收**：review video COMPLETE、hash／size match；三語 What's New／description／promotional text exact，三語同步操作說明 exact，notes 3,951／CRLF 3,986 exact；MANUAL、build 11 relation／VALID 通過。Kant 證據 `/private/tmp/asc-117-final-readonly.aTNLUb/final_verification.json`：32 checks／0 failed，overall_pass=true、16 唯讀 GET；當時 App Store state=PREPARE_FOR_SUBMISSION。Kant 未查 CloudKit minBuild，該值以主 Console／Gibbs 本機 cache 證據分別為準，不能視為 ASC 驗證範圍。
+- **Production Console（main 當場授權／實際保存回報）**：C5／C6／C7 各自明確當場分別授權、Save 成功；最終 {memberSyncEnabled 1, generation 1, minBuild 4, heldChildDeletionHours 24}。Gibbs preprod backup PASS、雙 SQLite OK，與 preinstall／resume 無新增差異；Godel B portrait／landscape fresh PASS。C8 optional 跳過。 清理後 Production 最後 readonly on1／gen1／min4／held24、changeTag `mue6kqzv`；截圖 `/Users/austinweng/DianDianTest117/shots/cloud_final_after_cleanup_b11.png`（main 證據）。
+- **A 10-6 限定操作（main 實測）**：舊世代 confirm 1 卡、−3；拒絕 disabled 並有 warning；All Apply 輸入 PIN 後 A 7，deny 恢復 PASS。A 批准原17 redemption 後並行 restart A／B，UI 7／7；終態 stars／lifetime 已另由下方 Gibbs m5 fresh 核對，不由 UI 數字推定。
+- **B 10-5／10-7 限定操作與對齊（main 實測）**：10-5 cache 仍 on=0，沒有 lab 快照，**不宣稱 full PASS**。normal 流程首次 loadcontext 失敗、retry 成功，經 PIN 後 report 只有 3 項：測試17c 與兩個 unexpected Task20260928，無 star section。main 先唯讀核對後確認兩項皆屬測試寶17 的任務17-5／17-9，preprod 已存在，核准時間僅 0.43／0.75 秒小數差，stars／delta 一致，才接受對齊 report。12:17 B reactivation 成功，自動備份 `PreActivationBackupFSXLS3UC5F-20260928-121702.json`。
+- **清理前 Gibbs m5 fresh 終態 A／B PASS**：4 次 targeted copy exit 0、A／B verify exit 0，兩台 primary／Travel SQLite quick_check=ok。17 stars／lifetime 均 7／13、乙 3／3、真實孩子 0／0；兩個 redemption 均 approved。B17c 已消失，B preactivation 1→2，新增備份時間 12:17:02。兩台 MemberState activated=true／generation=1、同 E2=`616E96A7-6BDD-41A5-96A5-C87E4DAAD3B0`；本機 cache trusted／on=true／gen1／min4／held24。committed／pending／outbox events 均 0；B 沒有 outbox file，A 保留空 E1 outbox（不能寫成兩台都沒有檔案）。noLegacy／noOverride，受保護 preprod 資料與 roster 不變。證據：`/Users/austinweng/DianDianTest117/m5_b11_A_vx_t3l9n/evidence/SUMMARY.md` 與 `/Users/austinweng/DianDianTest117/m5_b11_B_bn6pqno4/evidence/audit.redacted.json`。這是 App 保持運行下各來源各複製一次的 targeted-copy 驗收，非原子全 container 備份；cache 是本機證據，非 fresh server read。
+- **送審與發布現況**：使用者表示自行按送審，主上輪 GUI 已見 Waiting for Review、Manually release checked，**已送審、未正式發布**；Kant 本輪唯讀 API PASS：2026-09-28 16:51:38 台灣時間觀測 `WAITING_FOR_REVIEW`、selected build11 relation `45ced0e9-6fb3-41ce-b6d7-f1f54777f0b6`、releaseType `MANUAL`；1 GET／HTTP200。證據 `/private/tmp/asc-117-review-status.dS9nwP/review_status.json`；GUI `/Users/austinweng/DianDianTest117/shots/asc_117_b11_waiting_for_review.png`。此為核對時間，不是按鈕／送審時間。精確 scope 清理已完成、使用者當場授權，不再寫待確認。C8 optional 跳過、完整 VO／Split View 未做；B10-5 當時無 lab 快照限制不補稱 full PASS。
+- **精確清理完成／Gibbs final clean A／B PASS**：使用者當場已同意精確刪除／封存 scope，清理已完成，Gibbs final clean A／B PASS／exit 0：測試孩子0、原19指派／54任務／2兌換／1成就／2連續紀錄均移除；14本輪17範本、測試獎勵17／17b／17c共3獎勵 inactive、可復原。真實孩子、roster、共用範本與舊 scope 排除項不變；held／pending／outbox events0、primary／Travel quick_check ok、activated=true／gen1／同E2，cache trusted on1／gen1／min4／held24、noOverride／noLegacy，B preactivation backup2。初版『兩筆本機刪除決策』額外門檻 FAIL 已保留，不宣稱完整雙孩子 tombstone 歷史 PASS。授權 scope：測試寶17／測試寶17乙及其相關資料永久移除；14範本＝任務17-1～任務17-10、B單向任務17、B新任務17、任務17乙-0／任務17乙-1，與測試獎勵17／17b／17c 封存 inactive、可復原。兩個有真實孩子指派的非測試共用範本、舊測試任務／測試任務2／已 inactive 舊測試獎勵均排除且未變。證據 `/Users/austinweng/DianDianTest117/finalcleanup_b11_A_luv24y9m/evidence/SUMMARY_FINAL.md`、`/Users/austinweng/DianDianTest117/finalcleanup_b11_B_y6bolbii/evidence/audit.final.redacted.json`。cache 為本機證據、targeted copies 非原子 whole-container 快照。
+- **測控交還與程序狀態（main 最新回報）**：A4573 已 stop／exit 0，四次 copy exit 0、無 A 程序，iPhone 已交還正常使用，禁止再操作。此輪 B stop 為 connection refused；main 的 pgrep 核對兩機均無 xcodebuild／devicectl copy／DDRemote 測控程序。Gibbs 核對測控程序已全部停止（pgrep exit1）；B83805 session 已消失，最後退出碼未取得，不作 exit0 宣稱。這不是測試失敗，無需再重啟。
+- **證據適用範圍**：`/Users/austinweng/DianDianTest117/shots/113411_B.jpg` 是 B 橫向 PIN；`/Users/austinweng/DianDianTest117/shots/113747_A.jpg` 是 A 同步實驗室（可見 on=true、gen=0、minBuild=4、heldHours=24）。兩台 TestFlight 版號與 A About 11 依 main 的實際核對回報；本輪不操作裝置、瀏覽器或 Production。
+
+### 2026-09-28 r3 狀態（歷史；現況以最新 r4 對照為準）
 
 - **程式基準 `53df57f`／1.17.0 build 11**：Parent／Child 的 TabletBottomNavigation 以 VStack 實際預留 bar 高度；TodayView 的 DEBUG fireworks 先核可今日任務，再依 allTasksDone 顯示。Fresh 三檔 code 驗收 PASS，iPhone 原 content、導航身分、大字級布局機制與 DEBUG guard 未見阻擋。
 - **13 吋直橫地圖及親子清單底部 render PASS**：摘要、最末拒絕記錄及小孩徽章卡底緣均在 bar 上方，無遮擋；主 agent 已實點／捲到底，fresh 目視四張 r3 幾何圖確認。混語測試圖不是正式 marketing 素材；本輪未補做最大 AX／Split View。
@@ -21,7 +39,7 @@
 - **審核影片本機已剪好**：`/Users/austinweng/DianDianTest117/shots/review_video_1.17.mp4`，93.5 秒；Maxwell fresh 抽幀驗收 PASS、未見真實孩子（依主 agent 回報）。本 context 唯讀核對時長與 SHA-256：`d13bc8e1fb5aa1e143c26443ea30d2c1536ea563407d413109eefa0e7e9655f7`。**尚未上傳 ASC「App 審查資訊」附件。**
 - **privacy／Production 段 10 仍 pending；未 upload／未 submit；releaseType MANUAL**。使用者已授權門檻通過後直接 upload／metadata／submit，不重問一般流程授權；新增公開六項 Linked Yes、外部政策發布及 Production 每次寫入仍各自確認。詳見 IPAD_POLISH_1.17.md 最新段與下方 checklist。
 
-### 2026-09-28 r2 收尾狀態（歷史；進行中事項以最新 r3 段為準）
+### 2026-09-28 r2 收尾狀態（歷史；進行中事項以最新 r4 段為準）
 
 - **1.17.0 build 11 是本機候選，尚未 upload、尚未 submit。** 主 agent 唯讀盤點 ASC 全歷史 54 個 build、最大號 10，故候選使用 11。**r2 archive／export 已成功、封裝驗證通過，包含六項 linked=true manifest，但不是最終 ready／可上傳候選**。歷史產物：`/Users/austinweng/DianDianTest117/release117b11/KidHabitTracker_v1.17.0_b11_r2.xcarchive` 與 `export_r2/`；新 UI 修正需 **r3 重驗／重包**。
 - **新 UI／素材待驗**：fresh 商店圖驗收發現 iPad 自訂 bar 遮住旅行頁固定摘要及總覽底部文字。主 agent 已將 TabView 外 safeAreaInset 改為獨立 TabletBottomNavigation VStack 實際預留高度，正在 build／待 render；Schrodinger 另在修 DEBUG 慶祝 fixture，讓 allcomplete 與背景 2/6 一致。**不得上傳 r2 IPA，須新 render 驗收與 r3 封裝驗證通過。**
@@ -38,9 +56,9 @@
 - **1.17.0 以雙向同步開啟的狀態送審**：送審時 Production appconfig-v1＝{memberSyncEnabled 1, generation 1（雙機實測做了 10-6b 是 2）, minBuild 4, heldChildDeletionHours 24}。審核期間與上架後都不動；出事照下面「緊急關閉」。原本的 B 路線（開關關閉送審＋「開放前先送一版開啟狀態」的承諾）從未送出，作廢。
 - **雙機實測通過才送審**：`TWO_PHONE_TEST_1.17.md`（2026-09-25 改寫：B＝家裡的 iPad、登入太太的 Apple ID；太太的手機實測期間不開點點任務；正式遠端開關；段 10 預演緊急關閉之後維持開啟；段 9B 朋友情境＋錄審核影片），當天照 `RUNSHEET_1.17.md`。
 - releaseType **MANUAL**；**一次全部發布，不分階段**（Austin 定案）；送審前不另做家庭試用（風險靠遠端開關；段 10 緊急關閉預演是既有門檻，9/28 尚未做，不可當已通過）。
-- **審核備註**＝開啟版（`APPSTORE_REVIEW_NOTES.md` 的「ASC 貼上版」3,929 字元，中文對照在同檔）；**附操作影片、不提供示範家庭**。
-- **What's New**（三語以雙向同步開頭、寫明朋友的問題修好了、加隱私句）、**推廣文字**（以雙向同步開頭）、**描述**（兩行，網頁手改）、**隱私**（標籤加 User ID、政策補一段家庭同步說明）：`APPSTORE_COPY_1.17.md`。
-- **商店截圖**：9/25 原定沿用 60 張（小孩糖果貼紙、家長清爽繪本）；9/28 iPad UI 更新後的拍攝／驗收結果及最終素材狀態，**以頂部「最新 r3 狀態」為準**，不可直接沿用舊目錄作最終素材。
+- **審核備註**＝開啟版（`APPSTORE_REVIEW_NOTES.md` 的「ASC 貼上版」3,951 字元，CRLF 3,986，中文對照在同檔）；**附操作影片、不提供示範家庭**。
+- **What's New**（三語以雙向同步開頭、寫明朋友的問題修好了、加隱私句）、**推廣文字**（以雙向同步開頭）、**描述**（完整新版含隱私更正，GUI 儲存後逐字 verify）、**隱私**（標籤加 User ID、政策補一段家庭同步說明）：`APPSTORE_COPY_1.17.md`。
+- **商店截圖**：9/25 原定沿用 60 張（小孩糖果貼紙、家長清爽繪本）；9/28 iPad UI 更新後的拍攝／驗收結果及最終素材狀態，**以頂部「最新 r4 狀態」為準**，不可直接沿用舊目錄作最終素材。
 
 ### build 號與 minBuild（**1.17 起跨版本不歸 1**）
 - 1.17.0 送審 build 從 **4** 起；之後每次上傳 +1，**換新版也不歸 1**（例如 1.17.1 從當時 ASC 上最大的 build 號 +1 起）。原因：遠端開關的 minBuild 只比 `CFBundleVersion` 的整數（`AppConfigSwitch.swift:42-50`、`:146-147`），1.17.1 如果照舊慣例歸 1，所有更新到 1.17.1 的人都會低於 minBuild 4、雙向靜默關閉（建立者裝置還會出假的舊版覆寫卡）。
@@ -92,7 +110,25 @@
 - [x] **build 4：2026-09-25 21:43 VALID**，只在內部群組「測試」（沒有加進 Family）。
 - **iPad 裝 build 4**：TestFlight 用這台 App Store（媒體與購買項目）的帳號；家裡 iPad 的 App Store 帳號是 sunfly 或 mchiao 就直接裝；是別的帳號時建議暫時改登 sunfly，不建議為它在 ASC 加測試員（腳本 §1.6）。
 
-### 送審 checklist
+### 送審 checklist（r4 當前現況）
+
+- [x] r4 build 11 於 11:12 upload success，ASC VALID；兩台 TestFlight 更新 11，main 已確認實際版號與 A About 11。
+- [x] 新版直橫 PIN／分類逐一 tap／scroll 與 Doodle back 限定實測 PASS；fresh Godel 5+3 screens PASS，完整 VoiceOver／Split View 未做。
+- [x] 政策 Pages PR #1 merge `4910ca8`、live 200／正式 browser render proof 完成；ASC 三語 policy／supportURL Save、七項 Publish。
+- [x] 三語完整新版 description 已 GUI 儲存；三語公開 What's New 原有同步操作說明保留；英文 notes 正文 3,951／CRLF 3,986。
+- [x] main GUI 完成三語 iPad 各 10 張 01..10 上傳；30 張 iPhone 原 1.16 baseline checksum PASS。
+- [x] review video COMPLETE、hash match（main 實際回報）。
+- [x] C5／C6／C7 各自當場明確授權、Save 成功，最終 {1, 1, 4, 24}；B 12:17 reactivation 成功並自動備份；C8 optional 跳過。
+- [x] 清理前 Gibbs m5 fresh A／B PASS：17 stars／lifetime 7／13、乙 3／3、真實孩子 0／0；MemberState activated=true／gen1／同 E2、committed／pending／outbox events 0，受保護資料與 roster 不變。B10-5 當時無 lab 快照限制不補稱 full PASS。
+- [x] build 11 已 GUI 選定並 Save，MANUAL。
+- [x] Kant 最後唯讀 GET／metadata 核對 PASS：final60、三語 public copy／同步操作說明、3951 notes exact、影片 COMPLETE hash match、MANUAL／build 11 relation VALID，32 checks／0 failed。
+- [x] GUI 已見 1.17.0 build 11 Waiting for Review、Manually release checked；使用者表示自行按送審，非主 agent 提交、不杜撰時間；未正式發布。
+- [x] Kant 本輪唯讀 API PASS：台灣 2026-09-28 16:51:38 觀測 WAITING_FOR_REVIEW／selected build11 relation `45ced0e9-6fb3-41ce-b6d7-f1f54777f0b6`／releaseType MANUAL；1 GET／HTTP200。僅為驗證時間，不是送審按鈕時間。
+- [x] 使用者當場同意精確刪除／封存 scope，清理完成且 Gibbs final clean A／B PASS：測試孩子0，14範本／3獎勵 inactive可復原，真實孩子／roster／共用範本／舊 scope 項目不變；初版額外決策門檻 FAIL 保留，不宣稱完整雙孩子 tombstone 歷史 PASS。
+- [x] A4573 stop／exit0、四次copy exit0；無 A 程序，iPhone 交還正常用、不再操作。main pgrep 核對兩機均無測控程序。
+- [x] Gibbs pgrep exit1 確認測控程序已全部停止；B83805 session 消失、最後退出碼未取得，不作 B exit0 宣稱；不是測試失敗，無需重啟。C8 skip、完整 VO／Split View 未做。
+
+### 送審 checklist（r3 當時紀錄；現況以最新 r4 對照為準）
 
 **目前候選 build 11 未 upload、1.17 未 submit。使用者已授權門檻通過後直接執行 upload／metadata／submit，不重問一般流程授權。待確認僅新增的公開六項 Linked Yes／外部政策發布，以及既有 Production 每次寫入；驗收、素材與段 10 等既有門檻仍須完成。以下是待辦，不是已完成紀錄。**
 
@@ -398,7 +434,7 @@ External Group「Family」的 2 位測試者要等 Apple Beta Review 通過（~2
   - Promotional Text（170 字內）
   - Description（純文字，無 emoji — ASC 對 Description 的字元驗證嚴格）
   - Keywords：`任務,習慣,獎勵,兒童,星星,集點,家長,家庭,育兒,小孩`
-  - Support URL：`mailto:mchiao.weng@gmail.com`
+  - Support URL（1.5 歷史值）：`mailto:mchiao.weng@gmail.com`；1.17 三語 GUI 現行值為 `https://austinweng.github.io/diandian/privacy/`（頁面含聯絡 email，核對時不再預期 mailto）
   - Marketing URL：空
   - Privacy Policy URL：`https://www.privacypolicies.com/live/1362d73e-1319-4a7c-88e8-ca1e6eb9fdb0`
 - [ ] **截圖上傳**
