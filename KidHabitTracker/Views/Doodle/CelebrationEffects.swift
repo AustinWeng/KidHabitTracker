@@ -383,28 +383,28 @@ struct StarFountain: View {
 
 /// 金星到達星星數顯示處時浮出的小字 — 「待確認」＝提交待審、
 /// 家長核可才入帳。向上浮動漸出；Reduce Motion 時只做淡入淡出。
+///
+/// 1.17 雙風格（DESIGN_1.17_STYLES.md §5.2「全畫面找不到墨色硬陰影」）：
+/// candy／storybook 走平面畫法——去掉墨色 1.5pt 框與 radius 0 的硬陰影，
+/// 改風格字型＋柔影。語意是「等爸媽確認」，所以色票沿用今天頁
+/// 「審核中…」徽章（`TodayView.swift:938-948`）：B 白膠囊＋墨字、
+/// C `#FFF4D6` 淡黃膠囊＋`reviewText`。classic 維持 1.16 手繪畫法。
 struct PendingStarsFloatLabel: View {
     let text: String
     var onExpired: (() -> Void)?
 
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @State private var visible = false
     @State private var yOffset: CGFloat = 0
 
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
 
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
+
     var body: some View {
-        Text(text)
-            .font(.doodleHandwrite(14))
-            .foregroundStyle(theme.ink)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-                Capsule()
-                    .fill(theme.paper)
-                    .overlay(Capsule().stroke(theme.ink, lineWidth: 1.5))
-                    .shadow(color: theme.ink.opacity(0.3), radius: 0, x: 1.5, y: 2)
-            )
+        label
             .opacity(visible ? 1 : 0)
             .offset(y: yOffset)
             .onAppear {
@@ -421,6 +421,38 @@ struct PendingStarsFloatLabel: View {
                 try? await Task.sleep(for: .seconds(0.5))
                 onExpired?()
             }
+    }
+
+    @ViewBuilder
+    private var label: some View {
+        if isStyled {
+            let candy = visualStyle == .candy
+            Text(text)
+                .font(.styleTitle(candy ? 14 : 13))
+                .foregroundStyle(candy ? tokens.ink : tokens.reviewText)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule()
+                        .fill(candy ? tokens.surface : Color(hex: "FFF4D6"))
+                        .shadow(color: tokens.cardShadowColor,
+                                radius: candy ? 8 : 6,
+                                y: candy ? 4 : 3)
+                )
+        } else {
+            // 1.16 原樣（經典簡約）。
+            Text(text)
+                .font(.doodleHandwrite(14))
+                .foregroundStyle(theme.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(theme.paper)
+                        .overlay(Capsule().stroke(theme.ink, lineWidth: 1.5))
+                        .shadow(color: theme.ink.opacity(0.3), radius: 0, x: 1.5, y: 2)
+                )
+        }
     }
 }
 

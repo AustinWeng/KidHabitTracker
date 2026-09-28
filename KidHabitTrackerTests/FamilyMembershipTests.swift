@@ -740,8 +740,13 @@ final class FamilyMembershipTests: XCTestCase {
         XCTAssertTrue(app.contains("RemoteDeletionReaction.decide("))
         XCTAssertTrue(sync.contains("if await performRemoteDeletionCheck(code: code).status.isDeleted {\n            throw SyncError.familyDeleted"),
                       "加入家庭")
-        XCTAssertTrue(sync.contains("let deletionStatus = await remoteDeletionStatus(code: code)\n            if deletionStatus.isDeleted { return false }"),
-                      "同步閘門")
+        // 1.17 第 5 個 PR：這兩行之間插了 §3.6 的「先刪掉自己的成員記錄」（實測前必修 F 起：清理在
+        // `remoteDeletionCheck` 判定出已刪除時開始，這裡等它做完），所以不再相鄰。斷言拆成兩條，語意不變：
+        // 同步閘門用的仍然是 verified status，而且判定為已刪除就 return false。
+        XCTAssertTrue(sync.contains("let deletionStatus = await remoteDeletionStatus(code: code)"), "同步閘門")
+        XCTAssertTrue(sync.contains("if deletionStatus.isDeleted { return false }"), "同步閘門：已刪除就不上傳")
+        XCTAssertEqual(sync.components(separatedBy: "remoteDeletionStatus(code: code)").count - 1, 1,
+                       "同步閘門只查一次")
         XCTAssertTrue(sync.contains("guard await mayCreateFamilyRecord(code: code, mode: mode) else {"),
                       "資料記錄不見時先確認才建新記錄（不讓家庭以這台的 Apple ID 復活）")
     }
@@ -752,7 +757,9 @@ final class FamilyMembershipTests: XCTestCase {
         let fn = try XCTUnwrap(sync.range(of: "func markRemoteAsDeleted("))
         let rest = sync[fn.upperBound...]
         let preCheck = try XCTUnwrap(rest.range(of: "FamilyDeletionPolicy.cloudPermission("))
-        let save = try XCTUnwrap(rest.range(of: "try await saveOverwriting(tombstone)"))
+        // 1.17 第 3 個 PR：標記的強制覆寫搬進 gateway，字面值跟著改；斷言語意不變
+        // （權限預檢的三段仍然全部在寫出標記之前）。
+        let save = try XCTUnwrap(rest.range(of: "try await saveOverwritingTombstone("))
         XCTAssertLessThan(preCheck.lowerBound, save.lowerBound)
         let notPermitted = try XCTUnwrap(rest.range(of: "case .notPermitted:\n            return .notPermitted"))
         XCTAssertLessThan(notPermitted.lowerBound, save.lowerBound)

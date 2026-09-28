@@ -5,9 +5,6 @@ import StoreKit
 struct ApprovalQueueView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.requestReview) private var requestReview
-    /// Subscribes this view to palette switches so the Color.app* snapshot
-    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
-    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \TaskInstance.submittedAt) private var allTaskInstances: [TaskInstance]
     @Query private var families: [Family]
@@ -45,13 +42,22 @@ struct ApprovalQueueView: View {
     @State private var rejectionReason = ""
     @State private var saveError: String?
 
+    /// 1.17.0 (1)：空狀態、列表（含兩個區塊）、退回表單與工具列都是獨立的 struct（見下方
+    /// 「分頁子 View」），這裡只留 NavigationStack 和掛在它上面的修飾子——真機主執行緒堆疊只有 1 MB。
     var body: some View {
         NavigationStack {
             Group {
                 if pendingTasks.isEmpty && weekReviewedTasks.isEmpty {
-                    emptyState
+                    ApprovalEmptyState()
                 } else {
-                    taskList
+                    ApprovalTaskList(
+                        pendingTasks: pendingTasks,
+                        weekReviewedTasks: weekReviewedTasks,
+                        onAction: { action, task in
+                            handleAction(action, for: task)
+                        },
+                        onApprove: { approveTask($0) }
+                    )
                 }
             }
             .background { DoodlePaperBackground() }
@@ -59,141 +65,45 @@ struct ApprovalQueueView: View {
             .navigationBarTitleDisplayMode(.inline)
             .parentToolbarBackground()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
-                        appState.selectedParentTab = 0
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    Text("審核任務")
-                        .parentFont(.doodleTitle(20))
-                        .parentInk()
-                }
+                ApprovalQueueToolbar(onHome: { appState.selectedParentTab = 0 })
             }
             .sheet(isPresented: $showRejectSheet) {
-                rejectSheet
-            }
-            .alert("儲存失敗", isPresented: Binding(
-                get: { saveError != nil },
-                set: { if !$0 { saveError = nil } }
-            )) {
-                Button("重試") {
-                    do { try modelContext.save() } catch { saveError = error.localizedDescription }
-                }
-                Button("取消", role: .cancel) { saveError = nil }
-            } message: {
-                Text("儲存資料時發生錯誤，請重試。")
-            }
-        }
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 44))
-                .foregroundStyle(theme.green)
-            Text("沒有待審核的任務")
-                .parentFont(.doodleHandwrite(18))
-                .parentInk()
-            Text("小朋友提交任務後會出現在這裡")
-                .parentFont(.doodleBody(14))
-                .parentInkSoft()
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
-        .padding(.horizontal, 16)
-        .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var taskList: some View {
-        List {
-            if !pendingTasks.isEmpty {
-                Section {
-                    ForEach(pendingTasks, id: \.id) { task in
-                        ApprovalRow(task: task) { action in
-                            handleAction(action, for: task)
-                        }
-                        .padding(14)
-                        .doodleCardStyle(background: theme.cream)
-                        .doodleListRow()
-                    }
-                } header: {
-                    DoodleSectionHeader(text: String(localized: "待審核"))
-                }
-            }
-
-            if !weekReviewedTasks.isEmpty {
-                Section {
-                    ForEach(Array(weekReviewedTasks.enumerated()), id: \.element.id) { index, task in
-                        ReviewedTaskRow(
-                            task: task,
-                            onApprove: task.status == .rejected ? { approveTask(task) } : nil
-                        )
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .doodleCardStyle(
-                                background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
-                                cornerRadius: 16
-                            )
-                            .doodleListRow(vertical: 3)
-                    }
-                } header: {
-                    DoodleSectionHeader(text: String(localized: "本週已審核"))
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-    }
-
-    private var rejectSheet: some View {
-        NavigationStack {
-            ZStack {
-                DoodlePaperBackground()
-                VStack(spacing: 16) {
-                    DoodleFormCard(title: String(localized: "退回原因")) {
-                        TextField("告訴小朋友哪裡需要改進...", text: $rejectionReason)
-                            .parentFont(.doodleHandwrite(16))
-                            .parentInk()
-                            .doodleFieldBox(fill: theme.paper)
-                        Text("例如：碗還沒擦乾喔")
-                            .parentFont(.doodleBody(13))
-                            .parentInkSoft()
-                    }
-                    Spacer()
-                }
-                .padding(20)
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .parentToolbarBackground()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: String(localized: "取消")) {
+                ApprovalRejectSheet(
+                    rejectionReason: $rejectionReason,
+                    onCancel: {
                         showRejectSheet = false
                         rejectionReason = ""
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    Text("退回任務")
-                        .parentFont(.doodleTitle(20))
-                        .parentInk()
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    DoodleToolbarTextButton(text: String(localized: "確定退回"), fill: theme.red) {
+                    },
+                    onConfirm: {
                         if let task = rejectingTask {
                             rejectTask(task)
                         }
                         showRejectSheet = false
                         rejectionReason = ""
                     }
+                )
+            }
+            .alert("儲存失敗", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            )) {
+                Button("重試") {
+                    // 1.17：重試走的是和第一次存檔同一條路——成功才 commit，失敗就 discard。
+                    // 裸 `save()` 會讓星星落地而事件留在 `p` 永遠送不出去，下一輪重算再把它抹掉（F2）。
+                    do {
+                        try modelContext.save()
+                        StarEventRecorder.shared.commit()
+                    } catch {
+                        StarEventRecorder.shared.discard()
+                        saveError = error.localizedDescription
+                        if StarEventRecorder.shared.isRecording { modelContext.rollback() }
+                    }
                 }
+                Button("取消", role: .cancel) { saveError = nil }
+            } message: {
+                Text("儲存資料時發生錯誤，請重試。")
             }
         }
-        .presentationDetents([.medium])
     }
 
     private func handleAction(_ action: ApprovalAction, for task: TaskInstance) {
@@ -212,6 +122,8 @@ struct ApprovalQueueView: View {
         // 1.12.2：退回的任務可由家長改判通過（誤退回不再是死路）。
         // awardPoints 有 pointsAwarded == 0 守門，不會重複給星。
         guard task.status == .submitted || task.status == .rejected else { return }
+        // 1.17（§4.2）：星星事件寫不進 outbox 時要把這次核准整個回捲，所以先記下原狀態。
+        let previousStatus = task.status
         task.status = .approved
         task.rejectionReason = nil
         task.reviewedAt = Date()
@@ -227,6 +139,11 @@ struct ApprovalQueueView: View {
                         record: record, child: child,
                         makeupPointValue: task.makeupPointValue
                     )
+                    // 1.17：事件寫失敗時 redeemPenalty 什麼都沒改，這次核准整個放棄。
+                    guard !StarEventRecorder.shared.transactionFailed else {
+                        abortStarChange(restoring: previousStatus, on: task)
+                        return
+                    }
                     task.pointsAwarded = giveBack
                 }
                 // 補救任務也是「今天的任務」：完成後照常檢查全完成。
@@ -236,11 +153,20 @@ struct ApprovalQueueView: View {
                 }
             }
         } else if let child = task.assignment?.assignedTo {
-            PointsService.awardPoints(for: task, child: child)
+            guard PointsService.awardPoints(for: task, child: child) else {
+                abortStarChange(restoring: previousStatus, on: task)
+                return
+            }
             if TaskSchedulerService.allTasksCompletedToday(for: child) {
                 PointsService.updateStreak(for: child)
                 _ = PointsService.checkDailyBonus(for: child, family: families.first)
             }
+        }
+        // 1.17：全勤獎勵（checkDailyBonus）那一筆事件也可能寫失敗——一樣整個放棄，
+        // 星星寧可不加，也不要「加了卻沒有紀錄」（下一輪重算會把它抹掉，F2）。
+        guard !StarEventRecorder.shared.transactionFailed else {
+            abortStarChange(restoring: previousStatus, on: task)
+            return
         }
         // 1.12.2：成就徽章判定原本沒有任何呼叫點，整個徽章功能是死的。
         if let child = task.makeupChild ?? task.assignment?.assignedTo {
@@ -248,7 +174,21 @@ struct ApprovalQueueView: View {
         }
         suppressDailyReminderIfEveryoneDone()
         NotificationService.notifyChildTaskReviewed(taskTitle: task.taskTitle, approved: true)
-        do { try modelContext.save() } catch { saveError = error.localizedDescription }
+        do {
+            try modelContext.save()
+            StarEventRecorder.shared.commit()
+        } catch {
+            StarEventRecorder.shared.discard()
+            saveError = error.localizedDescription
+            // 1.17（§4.2「原子性」）：`discard()` 把事件丟掉了，星星也一定要跟著回捲，
+            // 否則星星留在記憶體、事件沒了，下一輪重算就把它抹掉（F2）。
+            // **開關關閉時逐行回到 1.16**：1.16 這裡是「顯示錯誤、保留記憶體變更、照樣同步」，
+            // 所以 rollback／return 只在真的有在記錄事件時才做。
+            if StarEventRecorder.shared.isRecording {
+                modelContext.rollback()
+                return
+            }
+        }
         if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
         // 延遲 1.5 秒讓核准的視覺回饋先落定，再讓系統評分框出場，
         // 避免兩個動作疊在同一瞬間。
@@ -260,12 +200,24 @@ struct ApprovalQueueView: View {
         }
     }
 
+    /// 1.17（§4.2「原子性」）：星星事件寫不進 outbox 時的回捲。
+    /// 「寫入失敗就不改星星」——已經改到 model 的部分用 `rollback()` 丟掉，
+    /// outbox 裡這次交易的事件也一起移除，這次核准完全沒有發生過。
+    private func abortStarChange(restoring status: TaskStatus, on task: TaskInstance) {
+        StarEventRecorder.shared.discard()
+        modelContext.rollback()
+        task.status = status
+        saveError = StarEventRecorder.shared.lastFailure
+    }
+
     /// S2.2.5: once EVERY child's tasks for today are approved, today's
     /// "還沒完成喔" reminder is pointless noise — withdraw it. Children with
     /// no tasks scheduled today don't block the check.
     private func suppressDailyReminderIfEveryoneDone() {
+        // 1.17：提醒裡的名字照家人順序（`sortedInFamilyOrder`），和設定頁排的提醒一致。
         let children = allProfiles.filter { $0.role == .child }
             .excludingPendingDeletion(pendingChildDeletionsRaw)
+            .sortedInFamilyOrder()
         guard !children.isEmpty else { return }
         let everyoneDone = children.allSatisfy { child in
             TaskSchedulerService.todaysTotalCount(for: child) == 0
@@ -291,11 +243,17 @@ struct ApprovalQueueView: View {
 
     private func partialApproveTask(_ task: TaskInstance) {
         guard task.status == .submitted else { return }
+        let previousStatus = task.status
         task.status = .partial
         task.reviewedAt = Date()
         task.updatedAt = Date()
         if let child = task.assignment?.assignedTo {
-            PointsService.awardPoints(for: task, child: child, partial: true)
+            // 1.17：部分完成和完成共用同一個事件 id（`asg:<指派>:<日期>:award`，§4.2），
+            // 所以兩台一台部分、一台完成時只套用一次。
+            guard PointsService.awardPoints(for: task, child: child, partial: true) else {
+                abortStarChange(restoring: previousStatus, on: task)
+                return
+            }
             // 1.13：部分通過也算結案——當天其餘都過時照樣更新連續天數、檢查
             // 每日獎勵（allTasksCompletedToday 已把 partial 視為完成）。
             if TaskSchedulerService.allTasksCompletedToday(for: child) {
@@ -304,9 +262,206 @@ struct ApprovalQueueView: View {
             }
             AchievementService.checkAchievements(for: child, in: modelContext)
         }
+        guard !StarEventRecorder.shared.transactionFailed else {
+            abortStarChange(restoring: previousStatus, on: task)
+            return
+        }
         suppressDailyReminderIfEveryoneDone()
-        do { try modelContext.save() } catch { saveError = error.localizedDescription }
+        do {
+            try modelContext.save()
+            StarEventRecorder.shared.commit()
+        } catch {
+            StarEventRecorder.shared.discard()
+            saveError = error.localizedDescription
+            // 同 `approveTask`：事件丟掉了，星星就不能留在記憶體裡（F2）。
+            // 開關關閉時不回捲、照樣同步，逐行等於 1.16。
+            if StarEventRecorder.shared.isRecording {
+                modelContext.rollback()
+                return
+            }
+        }
         if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
+    }
+}
+
+// MARK: - 分頁子 View（1.17.0 (1) 真機主執行緒堆疊溢位）
+//
+// iOS 27 的 TabView 第一次畫家長頁就把每個分頁的 NavigationStack 一起建起來，各分頁的 root
+// body 都在同一條很深的渲染堆疊上求值（真機主執行緒 1 MB）。區塊寫成 `some View` 計算屬性時，
+// 外層 closure 要把整張列表連同每一層修飾子的中間值都攤在自己的 frame 上，型別名稱也深到
+// runtime 第一次實例化時 `decodeMangledType` 要遞迴幾十層。拆成具名 struct 後父層只存這幾個
+// 小 struct 的值，區塊內容等 SwiftUI 呼叫各自的 `body` 才在另一個 frame 產生。畫面、修飾子
+// 順序、動作都和拆之前相同；狀態與動作函式仍留在 `ApprovalQueueView`。
+
+/// 沒有待審核、本週也沒有審核紀錄時的卡片。
+private struct ApprovalEmptyState: View {
+    /// Subscribes this card to palette switches (fills / icon color below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 44))
+                .foregroundStyle(theme.greenText)
+            Text("沒有待審核的任務")
+                .parentFont(.doodleHandwrite(18))
+                .parentInk()
+            Text("小朋友提交任務後會出現在這裡")
+                .parentFont(.doodleBody(14))
+                .parentInkSoft()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .padding(.horizontal, 16)
+        .doodleCardStyle(background: theme.cream)
+        .doodleShadowOffsetPadding()
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// 待審核＋本週已審核兩個區塊的列表（含列表本身的外觀修飾子）。
+private struct ApprovalTaskList: View {
+    let pendingTasks: [TaskInstance]
+    let weekReviewedTasks: [TaskInstance]
+    let onAction: (ApprovalAction, TaskInstance) -> Void
+    /// 退回的任務改判通過（1.12.2）。
+    let onApprove: (TaskInstance) -> Void
+
+    var body: some View {
+        List {
+            if !pendingTasks.isEmpty {
+                PendingApprovalSection(pendingTasks: pendingTasks, onAction: onAction)
+            }
+
+            if !weekReviewedTasks.isEmpty {
+                WeekReviewedSection(weekReviewedTasks: weekReviewedTasks, onApprove: onApprove)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+    }
+}
+
+/// 待審核區塊。
+private struct PendingApprovalSection: View {
+    let pendingTasks: [TaskInstance]
+    let onAction: (ApprovalAction, TaskInstance) -> Void
+
+    /// Subscribes this section to palette switches (card fills below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            ForEach(pendingTasks, id: \.id) { task in
+                ApprovalRow(task: task) { action in
+                    onAction(action, task)
+                }
+                .padding(14)
+                .doodleCardStyle(background: theme.cream)
+                .doodleListRow()
+            }
+        } header: {
+            DoodleSectionHeader(text: String(localized: "待審核"))
+        }
+    }
+}
+
+/// 本週已審核區塊（退回的任務可改判通過）。
+private struct WeekReviewedSection: View {
+    let weekReviewedTasks: [TaskInstance]
+    let onApprove: (TaskInstance) -> Void
+
+    /// Subscribes this section to palette switches (card fills below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            ForEach(Array(weekReviewedTasks.enumerated()), id: \.element.id) { index, task in
+                ReviewedTaskRow(
+                    task: task,
+                    onApprove: task.status == .rejected ? { onApprove(task) } : nil
+                )
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .doodleCardStyle(
+                        background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
+                        cornerRadius: 16
+                    )
+                    .doodleListRow(vertical: 3)
+            }
+        } header: {
+            DoodleSectionHeader(text: String(localized: "本週已審核"))
+        }
+    }
+}
+
+/// 退回任務的原因表單（sheet 內容）。退回原因存在 `ApprovalQueueView` 的狀態裡。
+private struct ApprovalRejectSheet: View {
+    @Binding var rejectionReason: String
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    /// Subscribes this sheet to palette switches (field fill / button hue below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                DoodlePaperBackground()
+                VStack(spacing: 16) {
+                    DoodleFormCard(title: String(localized: "退回原因")) {
+                        TextField("告訴小朋友哪裡需要改進...", text: $rejectionReason)
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                            .doodleFieldBox(fill: theme.paper)
+                        Text("例如：碗還沒擦乾喔")
+                            .parentFont(.doodleBody(13))
+                            .parentInkSoft()
+                    }
+                    Spacer()
+                }
+                .padding(20)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .parentToolbarBackground()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    DoodleToolbarTextButton(text: String(localized: "取消")) {
+                        onCancel()
+                    }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("退回任務")
+                        .parentFont(.doodleTitle(20))
+                        .parentInk()
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    DoodleToolbarTextButton(text: String(localized: "確定退回"), fill: theme.red) {
+                        onConfirm()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+/// 審核任務的工具列（回總覽、標題）。
+private struct ApprovalQueueToolbar: ToolbarContent {
+    let onHome: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
+                onHome()
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            Text("審核任務")
+                .parentFont(.doodleTitle(20))
+                .parentInk()
+        }
     }
 }
 
@@ -321,6 +476,9 @@ struct ReviewedTaskRow: View {
     var onApprove: (() -> Void)? = nil
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 第 5 批：B／C 的「改判通過」是通過色組的小膠囊鈕（沒有墨框、手寫字）。
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
         HStack(spacing: 12) {
@@ -361,7 +519,13 @@ struct ReviewedTaskRow: View {
                     textColor: theme.ink,
                     font: .doodleHandwrite(12)
                 )
-                if task.status == .rejected, let onApprove {
+                if task.status == .rejected, let onApprove, parentStyle != .classic && !visualStyle.isLegacyLook {
+                    Button(action: onApprove) {
+                        StyleChipFace("改判通過", kind: .positive)
+                            .styleHitArea()
+                    }
+                    .buttonStyle(.plain)
+                } else if task.status == .rejected, let onApprove {
                     Button(action: onApprove) {
                         Text("改判通過")
                             .font(.doodleHandwrite(12))
@@ -456,7 +620,7 @@ struct ApprovalRow: View {
                     ForEach(0..<min(task.maxPoints, 5), id: \.self) { _ in
                         Image(systemName: "star.fill")
                             .font(.caption2)
-                            .foregroundStyle(theme.gold)
+                            .foregroundStyle(theme.starIcon)
                     }
                 }
             }

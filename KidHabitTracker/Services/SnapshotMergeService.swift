@@ -31,6 +31,21 @@ struct MergeResolution {
     var deleteGrowthRecordIds: Set<UUID>
     /// Local penalty records that lost to a tombstone → hard delete (1.9 撤銷).
     var deletePenaltyIds: Set<UUID>
+    /// 1.17 第 5b 個 PR：只有 `.canonicalWins` 會填——兌換沒有 `Tombstone.Kind`，
+    /// 所以 `.standard` 的仲裁永遠算不出兌換的輸家，這個集合在標準模式恆為空。
+    /// 有預設值，既有的 memberwise init 呼叫點（包含測試）一行都不用改。
+    var deleteRedemptionIds: Set<UUID> = []
+}
+
+// MARK: - Merge mode
+
+/// 1.17 §6.2 第 3 步用的合併模式。
+enum SnapshotMergeMode: Sendable, Equatable {
+    /// 1.16 起的雙向仲裁（預設）——所有既有呼叫點走這一條。
+    case standard
+    /// 「canonical 全勝」：本機向建立者的快照投降。**只給 §6.2 第 3 步用**
+    /// （成員裝置第一次啟用雙向時捨棄單向期間的舊修改）。
+    case canonicalWins
 }
 
 // MARK: - SnapshotMergeService
@@ -95,7 +110,24 @@ struct SnapshotMergeService {
     /// - Parameter localActivity: per-child activity the snapshot cannot
     ///   carry (latest diary time on this device — diaries never enter the
     ///   family snapshot). Only the profile-tombstone decision reads it.
+    /// - Parameter mode: `.standard` 是 1.16 起的雙向仲裁（預設，所有既有呼叫點）；
+    ///   `.canonicalWins` 是 §6.2 第 3 步專用的單向對齊，見 `canonicalWinsMerge`。
     static func merge(
+        local: FamilySnapshotData,
+        remote: FamilySnapshotData,
+        localActivity: [UUID: Date] = [:],
+        mode: SnapshotMergeMode = .standard
+    ) -> MergeResolution {
+        switch mode {
+        case .standard:
+            return standardMerge(local: local, remote: remote, localActivity: localActivity)
+        case .canonicalWins:
+            return canonicalWinsMerge(local: local, canonical: remote)
+        }
+    }
+
+    /// 1.16 起的雙向仲裁本體（1.17 第 5b 個 PR 只把函式改名，內容一字未改）。
+    private static func standardMerge(
         local: FamilySnapshotData,
         remote: FamilySnapshotData,
         localActivity: [UUID: Date] = [:]
@@ -570,6 +602,238 @@ struct SnapshotMergeService {
             deleteLevelIds: deleteLevelIds,
             deleteGrowthRecordIds: deleteGrowthRecordIds,
             deletePenaltyIds: deletePenaltyIds
+        )
+    }
+
+    // MARK: canonical 全勝（1.17 §6.2 第 3 步）
+
+    /// 「canonical 全勝」：成員裝置第一次啟用雙向同步時，把本機對齊建立者的快照。
+    ///
+    /// **只給 §6.2 第 3 步用**，不開放成 `SnapshotMergeService` 以外的入口。它刻意
+    /// 不做雙向仲裁：`merged.tombstones` 只取 canonical 的那一份（**不聯集**），
+    /// 所以「這台在單向期間刪掉、canonical 不知道」的刪除意圖會一起被丟掉——這正是
+    /// 第 3 步要的（本機標記留著的話，`apply` 重建出來的實體會在下一輪合併又被殺掉），
+    /// 但拿去用在別的地方（例如匯入檔）就會靜默丟掉使用者的刪除。
+    ///
+    /// 四條硬規則：
+    /// 1. **實例永不刪**：`merged.instances` 一定包含 `local.instances` 的每一個 id
+    ///    （`apply` 的實例段本來就是 upsert-only，維持「歷史神聖」的不變式）。
+    /// 2. **實例狀態退回**：兩邊都有的實例整筆取 canonical——送出／通過／退回都退回
+    ///    canonical 的值。
+    /// 3. **移除本機標記**：`merged.tombstones` ＝ canonical 的那一份，`apply` 的
+    ///    `family.setTombstones` 整組覆寫，這台在單向期間寫的標記因此消失。
+    /// 4. **小孩不刪**：`deleteProfileIds` 是字面常數空集合（F16：刪小孩會串聯刪掉
+    ///    日記的錄音與照片，快照裡沒有這些東西，救不回來）。只存在這台的小孩連同他的
+    ///    指派、成長紀錄、約定、兌換、徽章原樣保留，不進任何停用或刪除集合（§6.3）。
+    ///
+    /// `hasLocalOnlyContent` 永遠是 false：語意是「本機向 canonical 投降」，沒有任何
+    /// 東西需要推上去；回 true 會讓呼叫端把剛剛捨棄的修改又送回雲端。
+    ///
+    /// 配對靠 id，**任務實例多一條**：照 §6.1「實例以 (assignmentId, 日期) 對應，
+    /// 不只看 id」，配對走 `CanonicalInstanceIndex`（和 `LegacyChangeScanner` 共用
+    /// 同一份實作）。沒有 id 的本機實體（v3 以前的快照）配不到 canonical，就不會進
+    /// 任何刪除集合，`apply` 也不會碰它——寧可留著，也不要誤刪。
+    private static func canonicalWinsMerge(
+        local: FamilySnapshotData,
+        canonical: FamilySnapshotData
+    ) -> MergeResolution {
+        // -- 等級、範本、獎勵：canonical 原樣；本機多出來的照 tombstone 輸家的
+        //    既有處理方式（範本與獎勵停用、等級硬刪）。
+        let canonicalLevelIds = Set(canonical.levelDefinitions.compactMap(\.id))
+        let deleteLevelIds = Set(local.levelDefinitions.compactMap(\.id).filter { !canonicalLevelIds.contains($0) })
+
+        let canonicalTemplateIds = Set(canonical.taskTemplates.compactMap(\.id))
+        let deactivateTemplateIds = Set(
+            local.taskTemplates.compactMap(\.id).filter { !canonicalTemplateIds.contains($0) }
+        )
+
+        let canonicalRewardIds = Set(canonical.rewards.compactMap(\.id))
+        let deactivateRewardIds = Set(local.rewards.compactMap(\.id).filter { !canonicalRewardIds.contains($0) })
+
+        // -- 小孩：canonical ∪ 只存在這台的小孩（§6.3，規則 4） -------------------
+        var canonicalChildrenById: [UUID: FamilySnapshotData.ChildSnap] = [:]
+        for child in canonical.children {
+            if let id = child.id { canonicalChildrenById[id] = child }
+        }
+        var mergedChildren = canonical.children
+        var localOnlyChildIds: Set<UUID> = []
+        var deactivateAssignmentIds: Set<UUID> = []
+        var deleteGrowthRecordIds: Set<UUID> = []
+        for child in local.children {
+            // id-less（v3 以前）的本機小孩配不到 canonical，也不放進 merged：
+            // `apply` 永遠不刪小孩，不碰他就是最安全的結果（同名的 canonical 小孩
+            // 若也在 merged，放進去反而會被認領成另一列）。
+            guard let cid = child.id else { continue }
+            guard let canonicalChild = canonicalChildrenById[cid] else {
+                localOnlyChildIds.insert(cid)
+                mergedChildren.append(child)
+                continue
+            }
+            // 兩邊都有的小孩：整筆取 canonical（星星群組與它的 clock 一起），
+            // 本機多出來的指派停用、成長紀錄硬刪。
+            let canonicalAssignmentIds = Set(canonicalChild.assignments.compactMap(\.id))
+            for assignment in child.assignments {
+                guard let aid = assignment.id, !canonicalAssignmentIds.contains(aid) else { continue }
+                deactivateAssignmentIds.insert(aid)
+            }
+            let canonicalGrowthIds = Set((canonicalChild.growthRecords ?? []).map(\.id))
+            for record in (child.growthRecords ?? []) where !canonicalGrowthIds.contains(record.id) {
+                deleteGrowthRecordIds.insert(record.id)
+            }
+        }
+
+        // -- 任務實例：canonical ∪ 只有這台有的（規則 1、2） ----------------------
+        // 配對規則和 §6.1 的掃描器同一份（`CanonicalInstanceIndex`）：先比 id，
+        // 再比 (assignmentId, 日期)。排程器每台各自用新 UUID 產生當天的實例
+        // （TaskSchedulerService.swift:13-70），所以「兩邊 id 不同、slot 相同」
+        // 才是單向期間的預設情況；只比 id 的話，§6.2 畫面答應家長「這些修改會從
+        // 這台移除」在最常見的情境不會兌現，這一版還會在下一輪被上傳回雲端。
+        //
+        // 只有這台有的（連 slot 都配不到）留在本機、由呼叫端放進捨棄清單擋住上傳；
+        // 配得到的整組狀態欄位退回 canonical，**但保留本機那一列的 id**——`apply`
+        // 的實例段是 upsert-only 且以 id 尋址，換成 canonical 的 id 就變成新插一列，
+        // 本機那一列會原封不動地留著它被捨棄的狀態（規則 1：實例永不刪）。
+        let canonicalInstances = canonical.instances ?? []
+        let canonicalIndex = CanonicalInstanceIndex(canonicalInstances)
+        let canonicalInstanceIds = Set(canonicalInstances.map(\.id))
+        var mergedInstances = canonicalInstances
+        for snap in (local.instances ?? []) where !canonicalInstanceIds.contains(snap.id) {
+            guard let counterpart = canonicalIndex.counterpart(of: snap) else {
+                mergedInstances.append(snap)
+                continue
+            }
+            mergedInstances.append(rollingBack(snap, to: counterpart))
+        }
+
+        // -- 兌換：canonical；本機多的硬刪（§6.2）。只存在這台的小孩的兌換不刪，
+        //    否則等於把他的歷史挖空（§6.3 的「原樣保留」）。
+        let canonicalRedemptions = canonical.redemptions ?? []
+        let canonicalRedemptionIds = Set(canonicalRedemptions.map(\.id))
+        var mergedRedemptions = canonicalRedemptions
+        var deleteRedemptionIds: Set<UUID> = []
+        for redemption in (local.redemptions ?? []) where !canonicalRedemptionIds.contains(redemption.id) {
+            if let cid = redemption.childId, localOnlyChildIds.contains(cid) {
+                mergedRedemptions.append(redemption)
+            } else {
+                deleteRedemptionIds.insert(redemption.id)
+            }
+        }
+
+        // -- 約定記錄（1.9）：同兌換的規則 ---------------------------------------
+        let canonicalPenalties = canonical.penalties ?? []
+        let canonicalPenaltyIds = Set(canonicalPenalties.map(\.id))
+        var mergedPenalties = canonicalPenalties
+        var deletePenaltyIds: Set<UUID> = []
+        for penalty in (local.penalties ?? []) where !canonicalPenaltyIds.contains(penalty.id) {
+            if let cid = penalty.childId, localOnlyChildIds.contains(cid) {
+                mergedPenalties.append(penalty)
+            } else {
+                deletePenaltyIds.insert(penalty.id)
+            }
+        }
+
+        // -- 徽章：衍生資料，直接對齊 canonical（`apply` 的徽章段是 insert-only，
+        //    本機多的不會被移除，由重算處理）；只存在這台的小孩的徽章跟著他留著。
+        let canonicalAchievements = canonical.achievements ?? []
+        let canonicalAchievementIds = Set(canonicalAchievements.map(\.id))
+        var mergedAchievements = canonicalAchievements
+        for achievement in (local.achievements ?? []) where !canonicalAchievementIds.contains(achievement.id) {
+            if let cid = achievement.childId, localOnlyChildIds.contains(cid) {
+                mergedAchievements.append(achievement)
+            }
+        }
+
+        let merged = FamilySnapshotData(
+            version: FamilySnapshotData.currentVersion,
+            exportedAt: Date(),
+            familyName: canonical.familyName,
+            levelDefinitions: canonical.levelDefinitions,
+            taskTemplates: canonical.taskTemplates,
+            rewards: canonical.rewards,
+            children: mergedChildren,
+            // 規則 3：不聯集，只取 canonical 的標記。
+            tombstones: canonical.tombstones,
+            instances: mergedInstances,
+            redemptions: mergedRedemptions,
+            achievements: mergedAchievements,
+            penalties: mergedPenalties,
+            penaltyCapEnabled: canonical.penaltyCapEnabled,
+            penaltyCap: canonical.penaltyCap,
+            penaltySettingsUpdatedAt: canonical.penaltySettingsUpdatedAt,
+            travelShareURL: canonical.travelShareURL,
+            travelShareUpdatedAt: canonical.travelShareUpdatedAt,
+            travelShareGeneration: canonical.travelShareGeneration,
+            travelOwnerRecordName: canonical.travelOwnerRecordName
+        )
+
+        return MergeResolution(
+            merged: merged,
+            // 本機投降，沒有東西要推上去（§9 F12 的成員路線也永遠不上傳）。
+            hasLocalOnlyContent: false,
+            deactivateTemplateIds: deactivateTemplateIds,
+            deactivateRewardIds: deactivateRewardIds,
+            deactivateAssignmentIds: deactivateAssignmentIds,
+            // 字面常數空集合，不是算出來的（F16）。
+            deleteProfileIds: [],
+            deleteLevelIds: deleteLevelIds,
+            deleteGrowthRecordIds: deleteGrowthRecordIds,
+            deletePenaltyIds: deletePenaltyIds,
+            deleteRedemptionIds: deleteRedemptionIds
+        )
+    }
+
+    // MARK: 任務實例的 (assignmentId, 日期) 配對（1.17 §6.1）
+
+    /// 「同一天、同一個指派」＝同一筆實例。`TaskSchedulerService` 每台各自以新 UUID
+    /// 產生當天的實例，所以這是單向期間的預設情況，只比 id 會配不到。
+    struct InstanceSlot: Hashable, Sendable {
+        var assignmentId: UUID
+        /// `StarEventLedger.dayKey`（固定公曆、只沿用時區），和事件 src 的日期同一套。
+        var day: String
+    }
+
+    /// 補做任務（`assignmentId` 為 nil）沒有指派可以對應，只能靠 id——所以回 nil，
+    /// 呼叫端自然退回「只看 id」的比對。
+    static func instanceSlot(of snap: FamilySnapshotData.InstanceSnap) -> InstanceSlot? {
+        guard let assignmentId = snap.assignmentId else { return nil }
+        return InstanceSlot(assignmentId: assignmentId, day: StarEventLedger.dayKey(snap.date))
+    }
+
+    /// §6.1 的配對規則，**唯一的一份實作**：`LegacyChangeScanner`（畫面上答應家長
+    /// 什麼會被移除）與 `canonicalWinsMerge`（真的動資料的那一段）共用它。
+    /// 兩邊各寫一份的話，只要有一邊多／少一個條件，畫面上的承諾就會和實際結果分家。
+    struct CanonicalInstanceIndex: Sendable {
+
+        private var byId: [UUID: FamilySnapshotData.InstanceSnap] = [:]
+        private var bySlot: [InstanceSlot: FamilySnapshotData.InstanceSnap] = [:]
+
+        init(_ canonical: [FamilySnapshotData.InstanceSnap]) {
+            for snap in canonical {
+                byId[snap.id] = snap
+                if let slot = SnapshotMergeService.instanceSlot(of: snap) { bySlot[slot] = snap }
+            }
+        }
+
+        /// 先比 id，再比 slot。配不到 ＝ canonical 沒有這一天的這一筆。
+        func counterpart(of snap: FamilySnapshotData.InstanceSnap) -> FamilySnapshotData.InstanceSnap? {
+            byId[snap.id] ?? SnapshotMergeService.instanceSlot(of: snap).flatMap { bySlot[$0] }
+        }
+    }
+
+    /// 本機那一列的身分欄位（id、指派、日期、補做任務的三欄）＋ canonical 的狀態欄位。
+    /// `apply` 只會覆寫狀態欄位，身分欄位留著是為了讓它以 id 找得到本機那一列。
+    private static func rollingBack(
+        _ local: FamilySnapshotData.InstanceSnap,
+        to canonical: FamilySnapshotData.InstanceSnap
+    ) -> FamilySnapshotData.InstanceSnap {
+        FamilySnapshotData.InstanceSnap(
+            id: local.id, assignmentId: local.assignmentId, date: local.date,
+            status: canonical.status, pointsAwarded: canonical.pointsAwarded,
+            submittedAt: canonical.submittedAt, reviewedAt: canonical.reviewedAt,
+            updatedAt: canonical.updatedAt,
+            isMakeup: local.isMakeup, makeupTitle: local.makeupTitle,
+            makeupPointValue: local.makeupPointValue, childId: local.childId,
+            rejectionReason: canonical.rejectionReason
         )
     }
 
@@ -1072,6 +1336,11 @@ extension SnapshotMergeService {
     /// pending child that comes back in the merged result (another device
     /// kept or restored it) leaves the list and shows again. The list is only
     /// written after `apply` saved.
+    ///
+    /// 1.17 第 6a 個 PR：本體搬到 `mergeRemoteChain`，這裡只是**單元素包裝**——
+    /// `mergeRemote(r)` 與 `mergeRemoteChain([r])` 逐位元等價（`foldingChain` 對單一 remote
+    /// 就是 `merge(local:remote:localActivity:)` 本身；`MergeSemanticsTests` 另外把 1.16 的
+    /// 四行本體原樣抄一份當第二個獨立來源，比對 store 狀態與待決清單）。
     @MainActor
     @discardableResult
     static func mergeRemote(
@@ -1080,12 +1349,37 @@ extension SnapshotMergeService {
         context: ModelContext,
         pendingDefaults: UserDefaults = .standard
     ) throws -> Bool {
+        try mergeRemoteChain([remote], into: family, context: context, pendingDefaults: pendingDefaults)
+    }
+
+    /// 1.17 第 6a 個 PR（SYNC_PR6A_DESIGN.md §4.4）：canonical ＋ N 位成員的快照**依序疊好、
+    /// 最後只 apply 一次**（5b 之後第三個動到合併引擎的入口）。
+    ///
+    ///     local ← 匯出（扣掉 PendingChildDeletions）
+    ///     res   ← merge(local, r1, localActivity: 這台的日記時間)
+    ///     for ri in r2…rn:
+    ///         res ← merge(res.merged, ri, localActivity: 同一份)   ← 上一折的 merged 當新的 local
+    ///         各 delete*／deactivate* 集合取聯集
+    ///     apply(res) 一次；PendingChildDeletions 的收尾和 mergeRemote 完全一樣
+    ///
+    /// `localActivity`（這台的日記時間）**每一折都傳**：只有小孩標記的仲裁讀它
+    /// （`childActivityClock`），漏傳會讓「只有日記有活動」的小孩被成員的舊標記殺掉。
+    /// 空鏈＝什麼都不做（回 false）。
+    @MainActor
+    @discardableResult
+    static func mergeRemoteChain(
+        _ remotes: [FamilySnapshotData],
+        into family: Family,
+        context: ModelContext,
+        pendingDefaults: UserDefaults = .standard
+    ) throws -> Bool {
+        guard !remotes.isEmpty else { return false }
         let profiles = family.profiles ?? []
         let pending = PendingChildDeletions.ids(in: pendingDefaults)
         let visible = profiles.filter { !pending.contains($0.id) }
         let localSnapshot = FamilySnapshotData(from: family, profiles: visible, hiddenChildIds: [])
-        let resolution = merge(
-            local: localSnapshot, remote: remote,
+        let resolution = foldingChain(
+            local: localSnapshot, remotes: remotes,
             localActivity: localDiaryActivity(of: visible)
         )
         let mergedIds = Set(resolution.merged.children.compactMap(\.id))
@@ -1094,6 +1388,78 @@ extension SnapshotMergeService {
         let existing = Set(((try? context.fetch(FetchDescriptor<UserProfile>())) ?? []).map(\.id))
         PendingChildDeletions.replace(with: stillPending.intersection(existing), in: pendingDefaults)
         return resolution.hasLocalOnlyContent
+    }
+
+    /// `mergeRemoteChain` 的純函式部分：把 `remotes` 依序折進 `local`。
+    ///
+    /// * 只有一個 remote 時**就是** `merge(local:remote:localActivity:)`，不多做任何事
+    ///   （1.16 行為的保證靠這一行）。
+    /// * 兩個以上：上一折的 `merged` 當下一折的 `local`，`localActivity` 每一折照傳；
+    ///   `hasLocalOnlyContent` 取或、各 delete*／deactivate* 集合取聯集，**再扣掉最後仍在
+    ///   `merged` 裡的實體**——第 k 折被標記判死、第 k+1 折又被「刪除之後才編輯」的那一版
+    ///   復活的實體，不能留在判死集合裡（留著的話 `apply` 會把本機那一列刪掉／停用／停在
+    ///   parked，再依 `merged` 插一列同 id 的新列）。單一折沒有這種情況：判死的一定不在
+    ///   `merged` 裡，所以這一步對單一 remote 是恆等，但為了逐位元等價仍然直接早退。
+    static func foldingChain(
+        local: FamilySnapshotData,
+        remotes: [FamilySnapshotData],
+        localActivity: [UUID: Date]
+    ) -> MergeResolution {
+        precondition(!remotes.isEmpty, "mergeRemoteChain 至少要有一個 remote")
+        var resolution = merge(local: local, remote: remotes[0], localActivity: localActivity)
+        guard remotes.count > 1 else { return resolution }
+        for remote in remotes.dropFirst() {
+            let next = merge(local: resolution.merged, remote: remote, localActivity: localActivity)
+            resolution.merged = next.merged
+            resolution.hasLocalOnlyContent = resolution.hasLocalOnlyContent || next.hasLocalOnlyContent
+            resolution.deactivateTemplateIds.formUnion(next.deactivateTemplateIds)
+            resolution.deactivateRewardIds.formUnion(next.deactivateRewardIds)
+            resolution.deactivateAssignmentIds.formUnion(next.deactivateAssignmentIds)
+            resolution.deleteProfileIds.formUnion(next.deleteProfileIds)
+            resolution.deleteLevelIds.formUnion(next.deleteLevelIds)
+            resolution.deleteGrowthRecordIds.formUnion(next.deleteGrowthRecordIds)
+            resolution.deletePenaltyIds.formUnion(next.deletePenaltyIds)
+            resolution.deleteRedemptionIds.formUnion(next.deleteRedemptionIds)
+        }
+        let merged = resolution.merged
+        resolution.deactivateTemplateIds.subtract(merged.taskTemplates.compactMap(\.id))
+        resolution.deactivateRewardIds.subtract(merged.rewards.compactMap(\.id))
+        resolution.deactivateAssignmentIds.subtract(merged.children.flatMap { $0.assignments.compactMap(\.id) })
+        resolution.deleteProfileIds.subtract(merged.children.compactMap(\.id))
+        resolution.deleteLevelIds.subtract(merged.levelDefinitions.compactMap(\.id))
+        resolution.deleteGrowthRecordIds.subtract(merged.children.flatMap { ($0.growthRecords ?? []).map(\.id) })
+        resolution.deletePenaltyIds.subtract((merged.penalties ?? []).map(\.id))
+        resolution.deleteRedemptionIds.subtract((merged.redemptions ?? []).map(\.id))
+        return resolution
+    }
+
+    /// 1.17 §6.2 第 3 步：以建立者的 canonical 快照覆蓋本機（`.canonicalWins` 的
+    /// 唯一入口）。寫法比照 `mergeRemote`，差別只有兩個：
+    /// * `mode: .canonicalWins`；
+    /// * **不寫 `PendingChildDeletions`**——`deleteProfileIds` 恆空，等家長決定的
+    ///   小孩不會因為這一步而增減，少一個副作用。`hiddenChildIds` 仍然照
+    ///   `mergeRemote` 的算法扣掉「merged 裡還在的小孩」，否則那些小孩會被當成
+    ///   parked、認領不到本機那一列，`apply` 就會多建一列重複的小孩。
+    ///
+    /// 沒有回傳值：canonicalWins 的 `hasLocalOnlyContent` 恆為 false，這一步結束後
+    /// 沒有任何東西要上傳。
+    @MainActor
+    static func applyCanonicalWins(
+        _ canonical: FamilySnapshotData,
+        to family: Family,
+        context: ModelContext,
+        pendingDefaults: UserDefaults = .standard
+    ) throws {
+        let profiles = family.profiles ?? []
+        let pending = PendingChildDeletions.ids(in: pendingDefaults)
+        let visible = profiles.filter { !pending.contains($0.id) }
+        let localSnapshot = FamilySnapshotData(from: family, profiles: visible, hiddenChildIds: [])
+        let resolution = merge(local: localSnapshot, remote: canonical, mode: .canonicalWins)
+        let mergedIds = Set(resolution.merged.children.compactMap(\.id))
+        try apply(
+            resolution, to: family, context: context,
+            hiddenChildIds: pending.subtracting(mergedIds)
+        )
     }
 
     /// WP2：退回原因跟著狀態走——不是 rejected 就清掉（本機重交／改判通過也是這樣清）；
@@ -1527,6 +1893,14 @@ extension SnapshotMergeService {
             var redemptionsById: [UUID: RewardRedemption] = [:]
             for child in childrenById.values {
                 for redemption in (child.redemptions ?? []) { redemptionsById[redemption.id] = redemption }
+            }
+            // 5b：canonicalWins 捨棄「只有這台有」的兌換（§6.2「兌換照既有規則硬刪」）。
+            // `.standard` 的集合恆為空——兌換沒有 tombstone kind，仲裁算不出輸家。
+            for rid in resolution.deleteRedemptionIds {
+                if let victim = redemptionsById[rid] {
+                    context.delete(victim)
+                    redemptionsById[rid] = nil
+                }
             }
             for snap in merged.redemptions ?? [] {
                 if let existing = redemptionsById[snap.id] {

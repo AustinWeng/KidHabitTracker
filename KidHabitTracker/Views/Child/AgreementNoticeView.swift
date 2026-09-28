@@ -56,9 +56,16 @@ struct AgreementNoticeView: View {
     let onDismiss: () -> Void
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 第 5 批（DESIGN_1.17_STYLES.md §3、§5.2）：深色遮罩保留（同慶祝頁），
+    /// 中央卡 B／C 改一般卡片（沒有格線紙、墨框、黑色硬陰影），理由膠囊與鼓勵卡改
+    /// 約定／通過色組；手繪塗鴉與 `.classic` 是 1.16 原樣。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @State private var cardShown = false
 
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
+    private var candy: Bool { visualStyle == .candy }
     private var totalStars: Int { items.reduce(0) { $0 + $1.stars } }
     private var pendingMakeups: [AgreementNoticeItem] { items.filter(\.pendingMakeup) }
     private var allRedeemed: Bool { items.allSatisfy(\.redeemed) }
@@ -99,7 +106,187 @@ struct AgreementNoticeView: View {
 
     // MARK: 中央卡（cream 格線紙、ink 邊、硬陰影）
 
+    @ViewBuilder
     private var noticeCard: some View {
+        if isStyled {
+            styledNoticeCard
+        } else {
+            legacyNoticeCard
+        }
+    }
+
+    // MARK: 1.17 B／C
+
+    /// §1.3 `agreement` 色組（C 的扣星字 `#A0421A`、理由膠囊 `#FFF7E3`／`#FBE2A6`）。
+    private static let storybookAgreementBg = Color(hex: "FFF7E3")
+    private static let storybookAgreementBorder = Color(hex: "FBE2A6")
+    private static let storybookDeduct = Color(hex: "A0421A")
+
+    /// 扣星數字色：B 墨色（糖果貼紙一律墨字）、C 約定色組的暖紅。
+    private var styledDeductInk: Color { candy ? tokens.ink : Self.storybookDeduct }
+
+    private var styledNoticeCard: some View {
+        VStack(spacing: 14) {
+            MascotView(mood: .thinking, size: 64)
+
+            Text(items.count > 1
+                 ? String(localized: "今天有 \(items.count) 個約定")
+                 : String(localized: "和爸媽有個約定"))
+                .font(.styleDisplay(candy ? 24 : 22))
+                .foregroundStyle(tokens.ink)
+                .multilineTextAlignment(.center)
+
+            if items.count == 1, let item = items.first {
+                styledReasonChip(item.reason)
+            } else {
+                styledReasonList
+            }
+
+            HStack(spacing: 6) {
+                Text("−\(totalStars)")
+                    .font(.styleNumber(40))
+                    .foregroundStyle(styledDeductInk)
+                StyleStar(size: 30)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("扣 \(totalStars) 顆星"))
+
+            styledEncouragement
+
+            styledButtons
+        }
+        .padding(22)
+        .frame(maxWidth: 340)
+        .doodleCardStyle(cornerRadius: tokens.cardRadiusLg, shadowLarge: true)
+    }
+
+    /// 單筆理由：B 暖橘糖果膠囊＋白邊（§1.1 `orange`＝約定）、C 約定淡黃膠囊＋淡邊。
+    private func styledReasonChip(_ reason: String) -> some View {
+        Text(reason)
+            .font(.styleTitle(candy ? 16 : 15))
+            .foregroundStyle(tokens.ink)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .background(
+                Capsule()
+                    .fill(candy ? tokens.orange : Self.storybookAgreementBg)
+                    .shadow(
+                        color: candy ? (tokens.orange.candyShadowTint() ?? tokens.shadowTint).opacity(0.28) : .clear,
+                        radius: 5, x: 0, y: 4
+                    )
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    candy ? Color.white : Self.storybookAgreementBorder,
+                    lineWidth: candy ? 3 : 1.5
+                )
+            )
+    }
+
+    /// 多筆理由：逐條淡底膠囊（B 天空藍、C 約定淡黃），各自的扣星數。
+    private var styledReasonList: some View {
+        VStack(spacing: 6) {
+            ForEach(items) { item in
+                HStack(spacing: 8) {
+                    Text(item.reason)
+                        .font(.styleBody(candy ? 14 : 13.5))
+                        .foregroundStyle(tokens.ink)
+                    Spacer(minLength: 12)
+                    HStack(spacing: 3) {
+                        Text("−\(item.stars)")
+                            .font(.styleNumber(15))
+                            .foregroundStyle(styledDeductInk)
+                        StyleStar(size: 12)
+                    }
+                    .fixedSize()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(candy ? tokens.bg : Self.storybookAgreementBg))
+                .overlay(
+                    Capsule().strokeBorder(
+                        candy ? Color.clear : Self.storybookAgreementBorder,
+                        lineWidth: 1.5
+                    )
+                )
+            }
+        }
+    }
+
+    /// 鼓勵卡：通過色組（B `#9BE38F`＋墨字、C `#E2F7F1`＋`#0E7C66`＋淡綠邊）。
+    @ViewBuilder
+    private var styledEncouragement: some View {
+        if !pendingMakeups.isEmpty {
+            styledPositiveCard {
+                if pendingMakeups.count == 1, let makeup = pendingMakeups.first {
+                    Text("🌱 別難過！做「\(makeup.makeupTitle)」\n可以把星星賺回來 +\(makeup.earnBackStars) ⭐")
+                } else {
+                    VStack(spacing: 3) {
+                        Text("🌱 別難過！做補救任務把星星賺回來：")
+                        ForEach(pendingMakeups) { makeup in
+                            Text("「\(makeup.makeupTitle)」 +\(makeup.earnBackStars) ⭐")
+                        }
+                    }
+                }
+            }
+        } else if allRedeemed {
+            styledPositiveCard {
+                Text("⭐ 星星已經賺回來啦，你做到了！")
+            }
+        } else {
+            Text("明天繼續加油！")
+                .font(.styleBody(candy ? 16 : 15))
+                .foregroundStyle(tokens.inkSoft)
+        }
+    }
+
+    private func styledPositiveCard(@ViewBuilder content: () -> some View) -> some View {
+        let face = tokens.positiveFace
+        let shape = RoundedRectangle(cornerRadius: tokens.tileRadius, style: .continuous)
+        return content()
+            .font(.styleBody(candy ? 15 : 14))
+            .foregroundStyle(face.text)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .background(shape.fill(face.fill))
+            .overlay(shape.strokeBorder(candy ? Color.clear : face.border, lineWidth: 1.5))
+    }
+
+    @ViewBuilder
+    private var styledButtons: some View {
+        if let firstMakeupId = pendingMakeups.first?.makeupInstanceId {
+            VStack(spacing: 8) {
+                Button("去做補救任務") {
+                    if let onGoMakeup {
+                        onGoMakeup(firstMakeupId)
+                    } else {
+                        onDismiss()
+                    }
+                }
+                .buttonStyle(.doodle(.darkInk, fullWidth: true))
+
+                Button {
+                    onDismiss()
+                } label: {
+                    Text("我知道了")
+                        .font(.styleBody(candy ? 15 : 14))
+                        .foregroundStyle(tokens.inkSoft)
+                        .styleHitArea(12)
+                }
+                .buttonStyle(.plain)
+            }
+        } else {
+            Button("我知道了") { onDismiss() }
+                .buttonStyle(.doodle(.primary, fullWidth: true))
+        }
+    }
+
+    // MARK: 1.16 原樣
+
+    private var legacyNoticeCard: some View {
         VStack(spacing: 14) {
             MascotView(mood: .thinking, size: 64)
 
@@ -121,7 +308,7 @@ struct AgreementNoticeView: View {
                     .foregroundStyle(AgreementSheetView.deductionWarm)
                 Image(systemName: "star.fill")
                     .font(.system(size: 28))
-                    .foregroundStyle(theme.gold)
+                    .foregroundStyle(theme.starIcon)
             }
 
             encouragement
@@ -177,7 +364,7 @@ struct AgreementNoticeView: View {
                             .foregroundStyle(AgreementSheetView.deductionWarm)
                         Image(systemName: "star.fill")
                             .font(.system(size: 11))
-                            .foregroundStyle(theme.gold)
+                            .foregroundStyle(theme.starIcon)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -262,6 +449,9 @@ struct AgreementNoticeView: View {
 /// 呼叫端在 Reduce Motion 時不掛此層。
 struct AgreementFallingStars: View {
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 B／C：星星用 §1.5 的星星色（B 黃＋墨色細框、C 同色圓角填描）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @State private var startDate = Date()
 
     private static let count = 5
@@ -271,7 +461,9 @@ struct AgreementFallingStars: View {
     ]
 
     var body: some View {
-        TimelineView(.animation) { timeline in
+        let fill = visualStyle.isLegacyLook ? theme.gold : tokens.starFill
+        let stroke = visualStyle.isLegacyLook ? theme.ink : tokens.starStroke
+        return TimelineView(.animation) { timeline in
             Canvas { ctx, size in
                 let t = timeline.date.timeIntervalSince(startDate)
                 for i in 0..<Self.count {
@@ -295,8 +487,8 @@ struct AgreementFallingStars: View {
                     pctx.opacity = opacity
                     let rect = CGRect(x: -s / 2, y: -s / 2, width: s, height: s)
                     let path = StarShape(points: 5, innerRatio: 0.45).path(in: rect)
-                    pctx.fill(path, with: .color(theme.gold))
-                    pctx.stroke(path, with: .color(theme.ink),
+                    pctx.fill(path, with: .color(fill))
+                    pctx.stroke(path, with: .color(stroke),
                                 style: StrokeStyle(lineWidth: 1.7, lineJoin: .round))
                 }
             }
@@ -308,8 +500,53 @@ struct AgreementFallingStars: View {
 
 /// agreement-page.html 的 .stamp — AgreementRecordCard（我的頁／家長
 /// 記錄）與 TodayAgreementCard（今天頁）共用；偏移由呼叫端自下。
+///
+/// 1.17（DESIGN_1.17_STYLES.md §5.2「全畫面不得有墨色硬陰影、旋轉、半透明」）：
+/// B／C 改成不旋轉的實心狀態膠囊（白底＋綠字＋勾勾圖示，B 無框、C 1.5pt 淡綠框），
+/// 由呼叫端排進卡內而非懸在卡框外；classic 維持 1.16 的旋轉貼紙章。
 struct AgreementRedeemedStamp: View {
+    @Environment(\.visualStyle) private var visualStyle
+
+    /// B 的深綠（＝`doneCheck`）與 C 的綠（＝TodayAgreementCard 已補救字色）。
+    static let candyInk = Color(hex: "1F7A3A")
+    static let storybookInk = Color(hex: "0E7C66")
+    static let storybookTintBg = Color(hex: "E2F7F1")
+    static let storybookTintBorder = Color(hex: "BDEBDD")
+
     var body: some View {
+        switch visualStyle {
+        case .candy, .storybook: styledBody
+        case .classic, .doodle: legacyBody
+        }
+    }
+
+    // MARK: 1.17 B／C
+
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        return HStack(spacing: 4) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: candy ? 13 : 12, weight: .bold))
+            Text("已賺回")
+                .font(.styleTitle(candy ? 13.5 : 13))
+        }
+        .foregroundStyle(candy ? Self.candyInk : Self.storybookInk)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(.white))
+        .overlay(
+            Capsule().strokeBorder(
+                candy ? Color.clear : Self.storybookTintBorder,
+                lineWidth: 1.5
+            )
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("已賺回"))
+    }
+
+    // MARK: 1.16 原樣
+
+    private var legacyBody: some View {
         Text("已賺回 ✓")
             .font(.doodleHandwrite(13))
             .foregroundStyle(Color(hex: "4C8A4C"))
@@ -332,6 +569,11 @@ struct TodayAgreementCard: View {
     let onTap: () -> Void
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.17（DESIGN_1.17_STYLES.md §3.1「TodayAgreementCard」）：拿掉墨色硬陰影、
+    /// 2.5pt 框與 −0.4° 旋轉；B＝`#FFC98A` 填色＋4pt 白邊＋白色扣星膠囊，
+    /// C＝`agreement` 色組（`#FFF7E3`／`#FBE2A6`／`#6B5A3A`／`#A0421A`）＋白色圓形圖示。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     private var redeemed: Bool { record.statusEnum == .redeemed }
 
@@ -342,7 +584,114 @@ struct TodayAgreementCard: View {
     private static let doneBorder = Color(hex: "4C8A4C")
     private static let doneInk = Color(hex: "3D5226")
 
+    // C 清爽繪本的約定色組（§1.3 `agreement`）
+    private static let storybookBg = Color(hex: "FFF7E3")
+    private static let storybookBorder = Color(hex: "FBE2A6")
+    private static let storybookSub = Color(hex: "6B5A3A")
+    private static let storybookDeduct = Color(hex: "A0421A")
+    private static let storybookDoneBg = Color(hex: "E2F7F1")
+    private static let storybookDoneInk = Color(hex: "0E7C66")
+
     var body: some View {
+        switch visualStyle {
+        case .candy, .storybook: styledBody
+        case .classic, .doodle: legacyBody
+        }
+    }
+
+    // MARK: 1.17 B／C
+
+    private var styledBody: some View {
+        Button(action: onTap) {
+            HStack(alignment: .center, spacing: 12) {
+                Text("🤝")
+                    .font(.system(size: visualStyle == .candy ? 20 : 18))
+                    .frame(
+                        width: visualStyle == .candy ? 28 : 38,
+                        height: visualStyle == .candy ? 28 : 38
+                    )
+                    .background(
+                        Circle().fill(visualStyle == .candy ? Color.clear : tokens.surface)
+                    )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("和爸媽的約定：\(record.reason)")
+                            .font(.styleTitle(visualStyle == .candy ? 15 : 14))
+                            .foregroundStyle(styledTitleColor)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 6)
+                        styledDeduction
+                    }
+                    if redeemed {
+                        Text("補救完成，星星已加回")
+                            .font(.styleBody(visualStyle == .candy ? 14 : 12.5))
+                            .foregroundStyle(styledSubColor)
+                    } else if record.makeupInstanceId != nil {
+                        Text("做「\(record.makeupTitle)」把星星賺回來 ↓")
+                            .font(.styleBody(visualStyle == .candy ? 14 : 12.5))
+                            .foregroundStyle(styledSubColor)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .doodleCardStyle(
+                background: styledFill,
+                cornerRadius: tokens.bannerRadius,
+                border: visualStyle == .candy ? nil : styledBorder,
+                flat: visualStyle == .storybook
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("查看「我的」頁的約定記錄")
+    }
+
+    /// 扣的星數：B 放在白色膠囊裡（暖橘底上仍清楚），C 用 `#A0421A` 直接寫。
+    private var styledDeduction: some View {
+        HStack(spacing: 3) {
+            Text("−\(record.stars)")
+                .font(.styleNumber(15))
+                .foregroundStyle(visualStyle == .candy ? tokens.ink : Self.storybookDeduct)
+            StyleStar(size: 13)
+        }
+        .padding(.horizontal, visualStyle == .candy ? 9 : 0)
+        .padding(.vertical, visualStyle == .candy ? 2 : 0)
+        .background(
+            Capsule().fill(visualStyle == .candy ? tokens.surface : Color.clear)
+        )
+        .fixedSize()
+        .accessibilityElement()
+        .accessibilityLabel(Text("扣 \(record.stars) 顆星"))
+    }
+
+    private var styledFill: Color {
+        switch visualStyle {
+        case .candy:     return redeemed ? tokens.doneFill : tokens.orange
+        case .storybook: return redeemed ? Self.storybookDoneBg : Self.storybookBg
+        case .classic, .doodle: return Self.warmBg
+        }
+    }
+
+    private var styledBorder: Color {
+        redeemed ? Color(hex: "BDEBDD") : Self.storybookBorder
+    }
+
+    private var styledTitleColor: Color {
+        // B 的糖果色底一律墨色字；C 的標題用墨色，已補救時用綠字。
+        if visualStyle == .candy { return tokens.ink }
+        return redeemed ? Self.storybookDoneInk : tokens.ink
+    }
+
+    private var styledSubColor: Color {
+        if visualStyle == .candy { return tokens.ink }
+        return redeemed ? Self.storybookDoneInk : Self.storybookSub
+    }
+
+    // MARK: 1.16 原樣
+
+    private var legacyBody: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -357,7 +706,7 @@ struct TodayAgreementCard: View {
                             .foregroundStyle(AgreementSheetView.deductionWarm)
                         Image(systemName: "star.fill")
                             .font(.system(size: 12))
-                            .foregroundStyle(theme.gold)
+                            .foregroundStyle(theme.starIcon)
                     }
                 }
                 if redeemed {

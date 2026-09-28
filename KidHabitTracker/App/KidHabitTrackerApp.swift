@@ -30,6 +30,23 @@ struct KidHabitTrackerApp: App {
             Self.pushSchemaToCloudKitDevelopment()
         }
         #endif
+        // 1.17 星星事件（SYNC_1.17_SPEC.md §4.2、PR4 設計 §3.2）：記錄器的 priming。
+        // **只讀 UserDefaults**（`MemberSyncState.<code>`，§2.6）——不等網路、不碰 CloudKit、
+        // 不增加啟動延遲。沒有這一步，冷啟動到第一輪 performSync 之間的加星完全沒有事件，
+        // 下一輪重算（V ＝ canonical ＋ Σ事件）會把那些星星抹掉（F2 最大的來源）。
+        // 開關關閉時那個 key 不存在（1.16 從來沒有人寫過它），這一行是 no-op。
+        StarEventRecorder.shared.prime()
+        // 1.17 遠端開關（SYNC_1.17_SPEC.md §7.3 讀取時機第 1 列；SYNC_PR6A_DESIGN.md §7.1 A）：
+        // AppConfig 的讀取放在**同步路徑之外**——冷啟動讀一次（快取 ≤ 1 小時就不讀），
+        // `performSync` 完全不碰 AppConfig（開關值只從本機快取讀）。fire-and-forget：不擋啟動。
+        // TEST_HOST 裡不做：模擬器沒有 iCloud 帳號，測試也不該有背景副作用。
+        if !TravelShareEnvironment.isRunningUnitTests {
+            Task { @MainActor in await CloudKitSyncService.shared.refreshAppConfigIfStale() }
+            // 1.17 §3.5（PR7 驗收必修 2）：離線時離開家庭留下、還沒刪掉的自己的成員記錄。
+            // **不看有沒有家庭代碼**（離開後代碼已清，同步那一輪根本不會跑）；佇列空的時候
+            // 只有一次 UserDefaults 讀取，開關從沒開過的家庭永遠是空的。
+            Task { @MainActor in await CloudKitSyncService.shared.retryPendingMemberRecordCleanup() }
+        }
     }
 
     #if DEBUG
@@ -294,6 +311,9 @@ struct ContentView: View {
     /// 第四輪審查：「已被刪除」頁的「稍後再說」——這次開啟先不擋（家庭同步照樣停手），
     /// 下次冷啟動再顯示。不寫 UserDefaults，所以不會永久略過。
     @State private var deletedPageDeferred = false
+    /// 1.17 §3.5（PR7）：「你已被移出這個家庭」頁按過［保留離線副本］——本次啟動立刻收起
+    /// （持久的已讀在 `RemovedNoticeAcknowledged.<code>`，UserDefaults 不觸發重繪，用這個補）。
+    @State private var removedNoticeDismissed = false
     /// WP2：另一台裝置刪除、等這台家長決定的小孩（PendingChildDeletions）。正在用這台的
     /// 小孩剛好被放進去時回到「誰在使用？」（那個小孩在這台先隱藏）。
     @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
@@ -332,6 +352,30 @@ struct ContentView: View {
     /// 等重新開啟（清除這台／關閉同步保留資料）：不做任何會寫 store 的前景工作。
     private var isHaltedForRelaunch: Bool { localWipePending || detachRelaunchPending }
 
+    /// 1.17 §3.5（PR7）：成員路線讀到自己 status=removed → 全螢幕「已被移出」頁。
+    /// 按過［保留離線副本］（PIN）就不再擋；**開關關閉時 `memberRemovedFromFamily`
+    /// 永遠是 false**（只有成員路線會設），這個分支一行都不會執行。
+    private var showsRemovedFromFamily: Bool {
+        !removedNoticeDismissed
+            && !families.isEmpty
+            && CloudKitSyncService.shared.memberRemovedFromFamily
+            && !RemovedNoticeAcknowledged.isAcknowledged(code: familyCode)
+    }
+
+    /// 1.17 §6 檢視畫面的截圖驗證入口：只有 DEBUG 且帶 `-screenshotMemberActivation`
+    /// 啟動參數時才不是 nil（正式 build 連這個判斷都編不進去）。正式的呈現在
+    /// `ParentTabView` 的 fullScreenCover（自動跳出＋設定頁入口，PR7 驗收必修 5）；
+    /// 要驗那一條路徑用 `-screenshotMemberActivationCover`。
+    private var memberActivationScreenshotFamily: Family? {
+        #if DEBUG
+        guard ProcessInfo.processInfo.arguments.contains("-screenshotMemberActivation"),
+              let family = families.first else { return nil }
+        return family
+        #else
+        return nil
+        #endif
+    }
+
     var body: some View {
         Group {
             if localWipePending {
@@ -340,6 +384,16 @@ struct ContentView: View {
                 KeepDataRelaunchView()
             } else if let notice = blockingDeletedNotice {
                 FamilyDeletedView(notice: notice) { deletedPageDeferred = true }
+            } else if showsRemovedFromFamily {
+                // 1.17 §3.5（PR7）：被建立者移出。兩個出口（保留離線副本／清除）都要家長 PIN。
+                RemovedFromFamilyView { removedNoticeDismissed = true }
+            } else if let family = memberActivationScreenshotFamily {
+                // 1.17 §6 的檢視畫面在截圖驗證時的入口（DEBUG、只認啟動參數）。
+                // 正式的顯示條件是 `CloudKitSyncService.memberNeedsActivationReview`：由 `ParentTabView`
+                // 的 fullScreenCover 自動跳出（不掛在這棵分支樹，§6 是家長的事、不能擋小孩端）。
+                MemberActivationView(family: family, profiles: allProfiles,
+                                     coordinator: CloudKitSyncService.shared
+                                        .makeActivationCoordinator(code: familyCode))
             } else if families.isEmpty {
                 if importWait == .waiting {
                     // 體驗審查：等待頁要有出口（網路慢時不必每次都對著轉圈等 45 秒）。
@@ -395,9 +449,17 @@ struct ContentView: View {
                     // (never relaunched), onAppear never fires again and
                     // reminders would silently stop — this is the restore
                     // point the NotificationService doc comment promises.
+                    // 1.17：提醒裡的名字照家人順序（`sortedInFamilyOrder`）。
                     let childNames = allProfiles.filter { $0.role == .child }
-                        .excludingPendingDeletion(pendingChildDeletionsRaw).map(\.name)
+                        .excludingPendingDeletion(pendingChildDeletionsRaw).sortedInFamilyOrder().map(\.name)
                     NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
+                    // 1.17 遠端開關（§7.3 讀取時機第 1 列、設計 §7.1 A）：回前景時快取超過 1 小時
+                    // 就重讀 AppConfig。和同步路徑分開：這一輪 performSync 讀的是當下的快取，
+                    // 讀回來的新值從下一輪起生效（最長 60 秒節流或下次回前景）。
+                    Task { @MainActor in await CloudKitSyncService.shared.refreshAppConfigIfStale() }
+                    // 1.17 §3.5（PR7 驗收必修 2）：成員記錄清理佇列回前景再試一次——放在
+                    // `families.first` 之外：離開家庭之後這台可能已經沒有家庭了。
+                    Task { @MainActor in await CloudKitSyncService.shared.retryPendingMemberRecordCleanup() }
                     if let family = families.first {
                         CloudKitSyncService.shared.syncIfStale(
                             family: family, profiles: allProfiles, context: modelContext
@@ -414,6 +476,8 @@ struct ContentView: View {
             guard !isHaltedForRelaunch else { return }
             regenerateTodaysTasks()
         }
+        // 雙向開啟 G5：AppConfig 讀回來的開關和上一輪同步用的不同 → 補一輪同步（見 `AppConfigFollowUpSync`）。
+        .modifier(AppConfigFollowUpSync(halted: isHaltedForRelaunch, family: families.first, profiles: allProfiles))
         .onChange(of: pendingChildDeletionsRaw) { _, raw in
             if let current = appState.currentProfile, current.role == .child,
                PendingChildDeletions.parse(raw).contains(current.id) {
@@ -486,8 +550,9 @@ struct ContentView: View {
             // Settings-toggle request). Here we only re-arm the repeating
             // daily reminder if a one-day suppression consumed it.
             if !isScreenshotMode && !isRunningUnitTests {
+                // 1.17：提醒裡的名字照家人順序（`sortedInFamilyOrder`）。
                 let childNames = allProfiles.filter { $0.role == .child }
-                    .excludingPendingDeletion(pendingChildDeletionsRaw).map(\.name)
+                    .excludingPendingDeletion(pendingChildDeletionsRaw).sortedInFamilyOrder().map(\.name)
                 NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
             }
             #if DEBUG
@@ -515,7 +580,7 @@ struct ContentView: View {
                 // 自動以小孩身分進入（TodayView 端會呈現對應的慶祝動畫）。
                 if args.contains(where: { $0.hasPrefix("-screenshotCelebration=") }),
                    appState.currentProfile == nil {
-                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    let children = (family.profiles ?? []).filter { $0.role == .child }.sortedInFamilyOrder()
                     if let child = children.first(where: { $0.name == DataSeeder.demoElderChildName }) ?? children.first {
                         appState.switchToChild(child)
                     }
@@ -528,7 +593,7 @@ struct ContentView: View {
                 // 讀同一個引數自行呈現，這裡只負責身分＋tab。
                 if args.contains(where: { $0.hasPrefix("-screenshotDiary=") }),
                    appState.currentProfile == nil {
-                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    let children = (family.profiles ?? []).filter { $0.role == .child }.sortedInFamilyOrder()
                     if let child = children.first(where: { $0.name == DataSeeder.demoElderChildName }) ?? children.first {
                         appState.switchToChild(child)
                         appState.selectedChildTab = 2   // 日記 tab
@@ -537,7 +602,8 @@ struct ContentView: View {
                 // 日記備份頁截圖（1.11 匯出批）：-screenshotPush=diaryExport
                 // 需要家長身分＋設定 tab（SettingsView 端讀同引數自行 push）。
                 // 搭配 -screenshotRole=parent 時上面已切好身分，這裡只補 tab。
-                if args.contains("-screenshotPush=diaryExport"), appState.isParentMode {
+                if args.contains("-screenshotPush=diaryExport") || args.contains("-screenshotPush=recentDeletions"),
+                   appState.isParentMode {
                     appState.selectedParentTab = 4
                 }
                 // 約定機制驗證鉤子（1.9，比照 -screenshotCelebration）：
@@ -547,7 +613,7 @@ struct ContentView: View {
                 if let arg = args.first(where: { $0.hasPrefix("-screenshotAgreement=") }),
                    appState.currentProfile == nil {
                     let mode = String(arg.dropFirst("-screenshotAgreement=".count))
-                    let children = (family.profiles ?? []).filter { $0.role == .child }
+                    let children = (family.profiles ?? []).filter { $0.role == .child }.sortedInFamilyOrder()
                     if mode == "sheet",
                        let parent = (family.profiles ?? []).first(where: { $0.role == .parent }) {
                         appState.switchToParent(parent)
@@ -779,6 +845,31 @@ struct ContentView: View {
         } else {
             FamilyDeletedNotice.clear()
         }
+        // 1.17 §3.5（PR7）：-screenshotRemovedFromFamily → 「你已被移出這個家庭」全螢幕頁
+        // （撥服務旗標的假狀態；清掉「保留離線副本」的記號讓頁面一定出現）。
+        if args.contains("-screenshotRemovedFromFamily") {
+            RemovedNoticeAcknowledged.clear(code: familyCode)
+            CloudKitSyncService.shared.memberRemovedFromFamily = true
+        }
     }
     #endif
+}
+
+/// 雙向開啟 G5：AppConfig 讀回來的開關和上一輪同步用的不同（冷啟動、回前景、同步實驗室的重讀）→ 補一輪同步，
+/// 新值馬上生效。服務自己拿不到 family／context，由根畫面排；有同步在跑時服務直接掛 followUp，不會走到這裡。
+/// 開關從沒開過、AppConfig 也不是開的家庭，`appConfigSyncRequests` 永遠不會變。
+/// 獨立成 ViewModifier：`ContentView.body` 的修飾子鏈已經接近型別檢查的時間上限，不再往鏈上直接加 closure。
+private struct AppConfigFollowUpSync: ViewModifier {
+    /// `ContentView.isHaltedForRelaunch`：等重新開啟完成清除的期間什麼都不做（不寫 store）。
+    let halted: Bool
+    let family: Family?
+    let profiles: [UserProfile]
+    @Environment(\.modelContext) private var modelContext
+
+    func body(content: Content) -> some View {
+        content.onChange(of: CloudKitSyncService.shared.appConfigSyncRequests) { _, _ in
+            guard !halted, let family else { return }
+            CloudKitSyncService.shared.sync(family: family, profiles: profiles, context: modelContext)
+        }
+    }
 }

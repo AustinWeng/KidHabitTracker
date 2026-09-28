@@ -1,0 +1,400 @@
+import XCTest
+import SwiftUI
+import UIKit
+@testable import KidHabitTracker
+
+/// 1.17 塗鴉加回 WP-D：畫面風格切換器（`VisualStyleSwitcher`）與縮圖（`VisualStylePreview`）。
+///
+/// 1. 分支：手繪塗鴉（`isLegacyLook`）與經典簡約的家長端走 1.16 ParentStyleSwitcher 的卡，
+///    糖果貼紙／清爽繪本走 1.17 的卡；`body` 真的用 `bodyVariant` 分支（原始碼守則）。
+/// 2. 縮圖：每種風格一張自己的縮圖；塗鴉縮圖是 1.16（970e021 :181-205）原樣、顏色讀
+///    `DoodleTheme.legacy(palette)`、不讀環境值——渲染出來跟主題色走、換環境 theme 不變。
+///    B／C 卡上的塗鴉縮圖和糖果／繪本縮圖同一個框，137×88 自然框等比縮到框寬，卡窄也不出界。
+/// 3. 塗鴉路的卡片樣式：墨框 2／3.5、右上勾勾（墨色＋黃）、emoji＋名稱＋說明、卡片下方一行說明
+///    （小孩的「只會改變你的畫面」也放這裡）；經典簡約的家長端換原生描邊（primary／separator、
+///    白＋primary）、卡上只放名稱。
+/// 4. 版面：家長四張 2×2、小孩三張一列；字級只在一列三張時降一階。
+/// 5. 主題色卡（`DoodlePaletteSwitcher` 的 1.16 格子）：假名名稱一行、放不下縮字（最多 0.8），不在字中間折行；
+///    中文、英文名稱照 1.16。
+@MainActor
+final class VisualStyleSwitcherTests: XCTestCase {
+
+    // MARK: - 1. 分支對應
+
+    func testBodyVariantTable() {
+        typealias S = VisualStyleSwitcher
+        XCTAssertEqual(S.bodyVariant(visualStyle: .doodle, parentStyle: .doodle), .legacy, "手繪塗鴉走 1.16 的卡")
+        XCTAssertEqual(S.bodyVariant(visualStyle: .classic, parentStyle: .classic), .legacy, "經典簡約家長走 1.16 的卡（原生描邊）")
+        XCTAssertEqual(S.bodyVariant(visualStyle: .candy, parentStyle: .doodle), .styled)
+        XCTAssertEqual(S.bodyVariant(visualStyle: .storybook, parentStyle: .doodle), .styled)
+        for style in VisualStyle.allCases {
+            XCTAssertEqual(S.bodyVariant(visualStyle: style, parentStyle: .classic), .legacy,
+                           "家長端已是原生畫法時（\(style)），這張卡不能中間卡一塊糖果色")
+            XCTAssertEqual(S.bodyVariant(visualStyle: style, parentStyle: .doodle) == .legacy, style.isLegacyLook,
+                           "\(style) 的分支必須跟 isLegacyLook 一致")
+        }
+    }
+
+    func testBodyBranchesOnBodyVariant() throws {
+        let switcher = try switcherSection()
+        let body = try slice(switcher, from: "    var body: some View {", to: "    enum BodyVariant")
+        XCTAssertTrue(body.contains("switch Self.bodyVariant(visualStyle: visualStyle, parentStyle: parentStyle)"),
+                      "body 用 bodyVariant 分支")
+        XCTAssertNotNil(body.range(of: #"case \.legacy:\s*legacyBody"#, options: .regularExpression))
+        XCTAssertNotNil(body.range(of: #"case \.styled:\s*styledBody"#, options: .regularExpression))
+        XCTAssertTrue(switcher.contains("(parentStyle == .classic || visualStyle.isLegacyLook) ? .legacy : .styled"),
+                      "對應規則：經典簡約家長或 isLegacyLook")
+        XCTAssertFalse(codeOnly(switcher).contains("if parentStyle == .classic {\n            legacyBody"),
+                       "舊寫法只看家長端，塗鴉會走 1.17 的卡")
+    }
+
+    // MARK: - 2. 縮圖：每種風格一張、塗鴉用 1.16 原樣＋legacy 色票
+
+    func testPreviewMapsEachStyleToItsOwnCard() throws {
+        let preview = try previewSection()
+        let sw = try slice(preview, from: "private var preview: some View {", to: "private var doodlePreview")
+        XCTAssertTrue(sw.contains("case .doodle:    doodlePreview"), "塗鴉有自己的縮圖")
+        XCTAssertTrue(sw.contains("case .candy:     candyPreview"))
+        XCTAssertTrue(sw.contains("case .storybook: storybookPreview"))
+        XCTAssertTrue(sw.contains("case .classic:   classicPreview"))
+        XCTAssertFalse(sw.contains(".doodle: classicPreview"), "塗鴉不再借用經典簡約的縮圖")
+        XCTAssertFalse(sw.contains("case .classic, .doodle"), "塗鴉不再借用經典簡約的縮圖")
+
+        let doodle = try slice(preview, from: "private var doodlePreview: some View {", to: "private var candyPreview")
+        XCTAssertTrue(doodle.contains("let t = DoodleTheme.legacy(palette)"), "顏色讀 legacy(palette)")
+        for needle in ["t.paper", ".fill(t.blue.opacity(0.3))", "ForEach(0..<4, id: \\.self)", "VStack(spacing: 7 * k)",
+                       ".padding(.top, 10 * k)", ".frame(height: 1 * k)", "cornerRadius: 6 * k", ".fill(t.cream)",
+                       ".stroke(t.ink, lineWidth: 1.6 * k)", ".fill(t.ink)", ".offset(x: 1.5 * k, y: 2 * k)",
+                       ".frame(width: 56 * k, height: 22 * k)", ".rotationEffect(.degrees(-2))"] {
+            XCTAssertTrue(doodle.contains(needle), "塗鴉縮圖少了 1.16 的 \(needle)")
+        }
+        XCTAssertTrue(preview.contains("private static let legacyScale: CGFloat = naturalHeight / 50"),
+                      "1.16 畫在 84×50 的框，放進自然框要乘 88/50")
+        XCTAssertTrue(preview.contains("var palette: DoodlePalette = .pink"))
+        XCTAssertFalse(codeOnly(preview).contains("@Environment"), "縮圖不讀環境值")
+        XCTAssertFalse(codeOnly(doodle).contains("theme."), "塗鴉縮圖不讀環境 theme")
+
+        // 呼叫端把主題色傳進來（兩種卡都是）。
+        let switcher = try switcherSection()
+        XCTAssertTrue(switcher.contains("VisualStylePreview(style: style, palette: manager.palette)"), "B／C 卡的縮圖帶主題色")
+        XCTAssertTrue(switcher.contains("VisualStylePreview(style: style, palette: manager.palette, fixedHeight: 50)"),
+                      "1.16 卡的縮圖帶主題色、50pt 高")
+    }
+
+    func testDoodlePreviewFollowsPaletteAndIgnoresEnvironment() throws {
+        func render(_ style: VisualStyle, _ palette: DoodlePalette, env: DoodlePalette? = nil) throws -> RenderedPixels {
+            var view = AnyView(VisualStylePreview(style: style, palette: palette, fixedHeight: 50))
+            if let env {
+                view = AnyView(view.environment(\.doodleTheme, DoodleTheme.legacy(env)))
+            }
+            return try XCTUnwrap(RenderedPixels(view, scale: 2), "\(style)／\(palette) 渲染失敗")
+        }
+        let blue = try render(.doodle, .blue)
+        let purple = try render(.doodle, .purple)
+        XCTAssertEqual(blue.height, 100, "fixedHeight 50 @2x")
+        XCTAssertTrue((150...160).contains(blue.width), "137×88 縮到 50pt 高 ≈ 78pt 寬，實際 \(blue.width)px")
+
+        // 左上角是格線紙、正中央是奶油色卡——都跟主題色走。
+        let bluePaper = try XCTUnwrap(rgb(DoodleTheme.legacy(.blue).paper))
+        let blueCream = try XCTUnwrap(rgb(DoodleTheme.legacy(.blue).cream))
+        let purplePaper = try XCTUnwrap(rgb(DoodleTheme.legacy(.purple).paper))
+        let purpleCream = try XCTUnwrap(rgb(DoodleTheme.legacy(.purple).cream))
+        XCTAssertTrue(blue.matches(4, 4, tuple(bluePaper), tolerance: 2), "藍色主題的格線紙 \(blue.rgba(4, 4)) vs \(bluePaper)")
+        XCTAssertTrue(blue.matches(blue.width / 2, blue.height / 2, tuple(blueCream), tolerance: 2),
+                      "藍色主題的奶油卡 \(blue.rgba(blue.width / 2, blue.height / 2)) vs \(blueCream)")
+        XCTAssertTrue(purple.matches(4, 4, tuple(purplePaper), tolerance: 2))
+        XCTAssertTrue(purple.matches(purple.width / 2, purple.height / 2, tuple(purpleCream), tolerance: 2))
+        XCTAssertFalse(blue.samePixels(as: purple), "塗鴉縮圖跟主題色")
+
+        // 環境 theme 換成紫色，傳進來的 palette 仍是藍色 → 一個像素都不變（不讀環境值）。
+        let blueUnderPurpleEnv = try render(.doodle, .blue, env: .purple)
+        XCTAssertTrue(blue.samePixels(as: blueUnderPurpleEnv), "塗鴉縮圖不讀環境 theme")
+
+        // 對照：塗鴉縮圖不是經典簡約的縮圖（拿掉 doodlePreview 就會借用它）。
+        let classic = try render(.classic, .blue)
+        XCTAssertFalse(blue.samePixels(as: classic), "塗鴉縮圖不能是經典簡約的縮圖")
+        XCTAssertFalse(classic.matches(classic.width / 2, classic.height / 2, tuple(blueCream), tolerance: 2),
+                       "對照：經典簡約縮圖中央不是奶油色卡")
+        // 另外兩種縮圖不吃 palette：藍紫兩版逐像素相同。
+        for style in [VisualStyle.candy, .storybook, .classic] {
+            XCTAssertTrue(try render(style, .blue).samePixels(as: try render(style, .purple)), "\(style) 縮圖是固定色")
+        }
+    }
+
+    /// B／C 的切換卡上（沒有 fixedHeight）：塗鴉縮圖和糖果／繪本縮圖同一個框（寬跟卡走、至少 88 高），
+    /// 1.16 的畫面在 137×88 自然框畫好再等比縮到框寬——375pt 寬的三張一列（每張約 94pt）墨框卡也不會
+    /// 被擠出縮圖、縮圖也不會比旁邊兩張矮。
+    func testStyledDoodlePreviewFitsTheSameBoxAsCandyAndStorybook() throws {
+        XCTAssertEqual(VisualStylePreview.fitScale(for: CGSize(width: 137, height: 88)), 1, accuracy: 0.0001)
+        XCTAssertEqual(VisualStylePreview.fitScale(for: CGSize(width: 94, height: 88)), 94.0 / 137.0, accuracy: 0.0001)
+        XCTAssertEqual(VisualStylePreview.fitScale(for: CGSize(width: 274, height: 88)), 1, accuracy: 0.0001,
+                       "框比自然框扁時照高度縮")
+
+        func render(_ style: VisualStyle, width: CGFloat) throws -> RenderedPixels {
+            let view = VisualStylePreview(style: style, palette: .blue).frame(width: width)
+            return try XCTUnwrap(RenderedPixels(view, scale: 2), "\(style)@\(width) 渲染失敗")
+        }
+        let t = DoodleTheme.legacy(.blue)
+        let cream = tuple(try XCTUnwrap(rgb(t.cream)))
+        let ink = tuple(try XCTUnwrap(rgb(t.ink)))
+        // 375pt 寬的三張一列（約 94pt）、6.9 吋的三張一列（約 116pt）、家長 2×2（約 180pt）
+        for width in [CGFloat(94), 116, 180] {
+            let doodle = try render(.doodle, width: width)
+            let candy = try render(.candy, width: width)
+            let storybook = try render(.storybook, width: width)
+            XCTAssertEqual(doodle.width, Int(width * 2), "\(width)pt：塗鴉縮圖不比卡寬")
+            XCTAssertEqual(doodle.height, candy.height, "\(width)pt：塗鴉縮圖和糖果縮圖一樣高")
+            XCTAssertEqual(doodle.height, storybook.height, "\(width)pt：塗鴉縮圖和繪本縮圖一樣高")
+
+            // 中線：兩端是格線紙（不是奶油色卡、也不是墨框），往內碰到左右兩條墨框，正中央是奶油色。
+            let y = doodle.height / 2
+            XCTAssertTrue(doodle.matches(doodle.width / 2, y, cream, tolerance: 2), "\(width)pt：中央是奶油色卡")
+            for x in [0, 1, 2, 3, doodle.width - 4, doodle.width - 3, doodle.width - 2, doodle.width - 1] {
+                XCTAssertFalse(doodle.matches(x, y, cream, tolerance: 2), "\(width)pt：卡被擠出縮圖（x=\(x) 是奶油色）")
+                XCTAssertFalse(doodle.matches(x, y, ink, tolerance: 40), "\(width)pt：卡被擠出縮圖（x=\(x) 是墨色）")
+            }
+            let inkXs = (0..<doodle.width).filter { doodle.matches($0, y, ink, tolerance: 40) }
+            let left = try XCTUnwrap(inkXs.first, "\(width)pt：左側墨框不在縮圖裡")
+            let right = try XCTUnwrap(inkXs.last, "\(width)pt：右側墨框不在縮圖裡")
+            XCTAssertLessThan(left, doodle.width / 2)
+            XCTAssertGreaterThan(right, doodle.width / 2)
+            // 等比：卡（含硬陰影）佔框寬的比例和自然框一樣（(56＋1.5)×88/50 ÷ 137 ≈ 0.74），不隨卡寬變。
+            let share = Double(right - left + 1) / Double(doodle.width)
+            XCTAssertTrue((0.68...0.80).contains(share), "\(width)pt：卡佔縮圖寬 \(share)，沒有等比縮放")
+        }
+    }
+
+    // MARK: - 3. 塗鴉路的卡片樣式（1.16 ParentStyleSwitcher）
+
+    func testLegacyTileColorsFollow116() throws {
+        typealias S = VisualStyleSwitcher
+        for palette in DoodlePalette.allCases {
+            let t = DoodleTheme.legacy(palette)
+            // 塗鴉：墨色描邊，選不選都一樣（線寬另外分 2／3.5）
+            XCTAssertEqual(rgb(S.legacyStrokeColor(selected: true, native: false, theme: t)), rgb(t.ink))
+            XCTAssertEqual(rgb(S.legacyStrokeColor(selected: false, native: false, theme: t)), rgb(t.ink))
+            // 原生：選中 primary、未選 separator
+            XCTAssertEqual(rgb(S.legacyStrokeColor(selected: true, native: true, theme: t)), rgb(t.primary))
+            XCTAssertEqual(rgb(S.legacyStrokeColor(selected: false, native: true, theme: t)), rgb(Color(.separator)))
+            XCTAssertNotEqual(rgb(S.legacyStrokeColor(selected: false, native: true, theme: t)), rgb(t.ink))
+            // 勾勾：塗鴉墨色＋黃；原生白＋primary
+            let doodle = S.legacyCheckColors(native: false, theme: t)
+            XCTAssertEqual(rgb(doodle.symbol), rgb(t.ink))
+            XCTAssertEqual(rgb(doodle.circle), rgb(t.yellow))
+            let native = S.legacyCheckColors(native: true, theme: t)
+            XCTAssertEqual(rgb(native.symbol), rgb(Color.white))
+            XCTAssertEqual(rgb(native.circle), rgb(t.primary))
+        }
+    }
+
+    func testLegacyTileUses116CardStyle() throws {
+        let switcher = try switcherSection()
+        let body = try slice(switcher, from: "private var legacyBody: some View {", to: "private var nativeChrome")
+        for needle in [".parentFont(.doodleHeadline())", ".parentInk()", ".scribbleUnderline()",
+                       "cardGrid(spacing: 12, alignment: .top)", ".parentFont(.doodleBody(12))", ".parentInkSoft()",
+                       ".padding(18)", ".frame(maxWidth: .infinity, alignment: .leading)", ".doodleCardStyle()"] {
+            XCTAssertTrue(body.contains(needle), "legacyBody 少了 1.16 的 \(needle)")
+        }
+        XCTAssertFalse(codeOnly(body).contains("tokens"), "1.16 的卡不讀 StyleTokens")
+        XCTAssertTrue(codeOnly(body).contains("if let note = footnote ?? caption {"),
+                      "塗鴉路沒有標題右側：小孩的 caption 照 1.16 放到卡片下方")
+
+        let tile = try slice(switcher, from: "private func legacyTile(_ style: VisualStyle) -> some View {",
+                             to: "static func legacyStrokeColor")
+        let code = codeOnly(tile)
+        for needle in ["VisualStylePreview(style: style, palette: manager.palette, fixedHeight: 50)",
+                       ".clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))",
+                       "Self.legacyStrokeColor(selected: selected, native: nativeChrome, theme: theme)",
+                       "lineWidth: selected ? 3.5 : 2",
+                       "Image(systemName: \"checkmark.circle.fill\")", ".font(.system(size: 18, weight: .bold))",
+                       ".foregroundStyle(check.symbol, check.circle)", ".offset(x: 6, y: -6)",
+                       "Text(verbatim: \"\\(style.emoji) \\(style.displayName)\")", ".parentFont(.doodleBody(13))",
+                       "Text(style.caption)", ".parentFont(.doodleBody(11))", ".parentInkSoft()",
+                       "VStack(spacing: 6) {", ".padding(6)",
+                       "Text(\"\\(style.displayName)：\\(style.caption)\")"] {
+            XCTAssertTrue(code.contains(needle), "塗鴉路的卡少了 1.16 的 \(needle)")
+        }
+        XCTAssertTrue(code.contains("let check = Self.legacyCheckColors(native: nativeChrome, theme: theme)"))
+        // 名稱只准為了寬度縮字、高度固定（設定頁 List 列高少算一行時不能被擠成 0.6）。
+        let name = try slice(code, from: "Text(verbatim: \"\\(style.emoji) \\(style.displayName)\")", to: "Text(style.caption)")
+        XCTAssertNotNil(name.range(of: #"\.minimumScaleFactor\(0\.6\)\s*\.fixedSize\(horizontal: false, vertical: true\)"#,
+                                   options: .regularExpression),
+                        "塗鴉卡名稱要 fixedSize(vertical)，不然英日文說明折兩行時名稱會被 List 擠小")
+        XCTAssertFalse(code.contains("tokens"), "1.16 的卡不讀 StyleTokens")
+        XCTAssertFalse(code.contains("inUseBadge"), "1.16 的卡沒有「使用中」膠囊")
+
+        // 經典簡約的家長端：卡上只放名稱，沒有 emoji／說明（維持第 4 批的樣子）。
+        let native = try slice(code, from: "if nativeChrome {", to: "} else {")
+        XCTAssertTrue(native.contains("Text(style.displayName)"))
+        XCTAssertFalse(native.contains("caption"))
+        XCTAssertFalse(native.contains("emoji"))
+        XCTAssertTrue(switcher.contains("private var nativeChrome: Bool { parentStyle == .classic }"),
+                      "原生描邊的條件和 1.16 一樣是 parentStyle == .classic")
+
+        // emoji／說明的內容：塗鴉與經典簡約沿用 1.16 ParentUIStyle
+        XCTAssertEqual(VisualStyle.doodle.emoji, ParentUIStyle.doodle.emoji)
+        XCTAssertEqual(VisualStyle.classic.emoji, ParentUIStyle.classic.emoji)
+        XCTAssertEqual(VisualStyle.doodle.caption, ParentUIStyle.doodle.caption)
+        XCTAssertEqual(VisualStyle.classic.caption, ParentUIStyle.classic.caption)
+        XCTAssertEqual(Set(VisualStyle.allCases.map(\.emoji)).count, 4, "四種風格 emoji 不重複")
+        XCTAssertEqual(Set(VisualStyle.allCases.map(\.caption)).count, 4, "四種風格說明不重複")
+        for style in VisualStyle.allCases {
+            XCTAssertFalse(style.caption.isEmpty)
+            XCTAssertNotEqual(style.caption, style.displayName)
+        }
+    }
+
+    /// 小孩的「只會改變你的畫面」：1.17 的卡放標題右側；塗鴉路（1.16 的卡）放卡片下方，不能不見。
+    func testChildCaptionStaysVisibleOnTheDoodleCard() throws {
+        func height(_ style: VisualStyle, caption: LocalizedStringKey?) throws -> Int {
+            let view = VisualStyleSwitcher(caption: caption)
+                .environment(\.visualStyle, style)
+                .environment(\.doodleTheme, DoodleTheme.resolve(style: style, palette: .blue))
+                .environment(\.styleTokens, StyleTokens.resolve(style: style, palette: .blue))
+                .frame(width: 340)
+            return try XCTUnwrap(RenderedPixels(view, scale: 1), "切換器渲染失敗（\(style)）").height
+        }
+        let withCaption = try height(.doodle, caption: "只會改變你的畫面")
+        let withoutCaption = try height(.doodle, caption: nil)
+        XCTAssertGreaterThan(withCaption, withoutCaption + 10,
+                             "塗鴉路：caption 要多一行字在卡片下方（有 \(withCaption)、沒有 \(withoutCaption)）")
+        // 對照：1.17 的卡把 caption 放標題右側，同一列、不增加高度。
+        let styledWith = try height(.candy, caption: "只會改變你的畫面")
+        let styledWithout = try height(.candy, caption: nil)
+        XCTAssertLessThan(abs(styledWith - styledWithout), 6, "糖果：caption 在標題右側（有 \(styledWith)、沒有 \(styledWithout)）")
+    }
+
+    // MARK: - 4. 版面：四張 2×2、三張一列
+
+    func testRowsLayout() throws {
+        typealias S = VisualStyleSwitcher
+        XCTAssertEqual(S.rows(for: VisualStyle.parentChoices), [[.doodle, .candy], [.storybook, .classic]], "家長四張 2×2")
+        XCTAssertEqual(S.rows(for: VisualStyle.childChoices), [[.doodle, .candy, .storybook]], "小孩三張一列")
+        XCTAssertEqual(S.rows(for: [.candy, .storybook]), [[.candy, .storybook]])
+        XCTAssertEqual(S.rows(for: [.doodle, .candy, .storybook, .classic, .candy]),
+                       [[.doodle, .candy], [.storybook, .classic], [.candy]], "奇數張時最後一列補空位")
+        XCTAssertTrue(S.isCompact(choices: VisualStyle.childChoices), "一列三張才縮字級")
+        XCTAssertFalse(S.isCompact(choices: VisualStyle.parentChoices), "2×2 的卡和兩張並排一樣寬，不縮")
+        XCTAssertFalse(S.isCompact(choices: [.candy, .storybook]))
+
+        // 兩條 body 的卡片容器都走 cardGrid，沒有直接的 HStack(ForEach(choices))。
+        let switcher = codeOnly(try switcherSection())
+        XCTAssertTrue(switcher.contains("cardGrid(spacing: compact ? 8 : 12, alignment: .center)"), "styled 用 cardGrid")
+        XCTAssertTrue(switcher.contains("cardGrid(spacing: 12, alignment: .top)"), "legacy 用 cardGrid")
+        XCTAssertFalse(switcher.contains("ForEach(choices)"), "不再直接把 choices 排成一列")
+        XCTAssertTrue(switcher.contains("private var compact: Bool { Self.isCompact(choices: choices) }"))
+        let grid = try slice(switcher, from: "private func cardGrid<Tile: View>(", to: "private var styledBody: some View {")
+        XCTAssertTrue(grid.contains("let rows = Self.rows(for: choices)"))
+        XCTAssertTrue(grid.contains("Color.clear.frame(maxWidth: .infinity)"), "奇數張補空位")
+    }
+
+    func testFourCardsRenderInTwoRows() throws {
+        func height(_ choices: [VisualStyle], style: VisualStyle) throws -> Int {
+            let view = VisualStyleSwitcher(choices: choices, title: "家長畫面風格", caption: nil, footnote: nil)
+                .environment(\.visualStyle, style)
+                .environment(\.doodleTheme, DoodleTheme.resolve(style: style, palette: .blue))
+                .environment(\.styleTokens, StyleTokens.resolve(style: style, palette: .blue))
+                .frame(width: 340)
+            return try XCTUnwrap(RenderedPixels(view, scale: 1), "切換器渲染失敗（\(style)、\(choices.count) 張）").height
+        }
+        for style in [VisualStyle.doodle, .candy, .storybook] {
+            let two = try height([.doodle, .candy], style: style)
+            let three = try height(VisualStyle.childChoices, style: style)
+            let four = try height(VisualStyle.parentChoices, style: style)
+            XCTAssertLessThan(abs(three - two), 30, "\(style)：三張仍一列（兩張 \(two)、三張 \(three)）")
+            XCTAssertGreaterThan(four, three + 70, "\(style)：四張 2×2 多一列卡（三張 \(three)、四張 \(four)）")
+        }
+    }
+
+    // MARK: - 5. 主題色卡（DoodlePaletteSwitcher 的 1.16 格子）
+
+    /// 主題色卡的名稱不在字中間折行（WP-D 回報：日文 375pt 寬「グリー／ン」「パープ／ル」；設定頁的 List
+    /// 列連 6.9 吋也會）。假名名稱改一行、放不下整體縮小（最多 0.8）；中文、英文照 1.16 不加限制——
+    /// 加了連設定頁 List 估列高的那一輪也會變，375pt 中文設定頁主題色列上方的空白就跟著變。
+    /// 測試跑 zh-Hant，所以直接拿日文名稱渲染名稱函數。
+    func testLegacyPaletteNamesDoNotBreakMidWord() throws {
+        typealias S = DoodlePaletteSwitcher
+        for name in ["ピンク", "ブルー", "グリーン", "パープル"] {
+            XCTAssertTrue(S.nameBreaksMidWord(name), "\(name)：假名字與字之間都能斷，要一行")
+        }
+        for name in ["粉紅", "藍色", "綠色", "紫色", "Pink", "Blue", "Green", "Purple"] {
+            XCTAssertFalse(S.nameBreaksMidWord(name), "\(name)：照 1.16，不加限制")
+        }
+
+        func height<V: View>(_ view: V, width: CGFloat) throws -> Int {
+            let framed = view
+                .environment(\.visualStyle, .doodle)
+                .environment(\.parentUIStyle, .doodle)
+                .environment(\.doodleTheme, DoodleTheme.resolve(style: .doodle, palette: .blue))
+                .frame(width: width)
+            return try XCTUnwrap(RenderedPixels(framed, scale: 2), "名稱渲染失敗（\(width)pt）").height
+        }
+        let oneLine = try height(S.legacyName(emoji: "🌸", name: "粉紅"), width: 200)
+        // 對照：1.16 的寫法在 52pt 會把「🌿 グリーン」斷到第二行。
+        let unfixed = try height(Text(verbatim: "🌿 グリーン").parentFont(.doodleBody(13)).parentInk(), width: 52)
+        XCTAssertGreaterThan(unfixed, oneLine + 10, "對照組：52pt 放不下，1.16 的寫法會折行（\(unfixed) vs 一行 \(oneLine)）")
+        let fixed = try height(S.legacyName(emoji: "🌿", name: "グリーン"), width: 52)
+        XCTAssertLessThanOrEqual(fixed, oneLine + 2, "假名名稱一行、縮字（\(fixed) vs 一行 \(oneLine)）")
+        // 中文名稱沒有被強制成一行：窄到放不下時照 1.16 可以折。
+        let zhNarrow = try height(S.legacyName(emoji: "🌸", name: "粉紅"), width: 24)
+        XCTAssertGreaterThan(zhNarrow, oneLine + 10, "中文名稱照 1.16 不加一行限制（\(zhNarrow) vs 一行 \(oneLine)）")
+
+        // 格子裡用的是這個名稱函數（1.16 的字型與顏色不變）。
+        let tile = codeOnly(try slice(try source(), from: "private func tile(_ palette: DoodlePalette) -> some View {",
+                                      to: "struct VisualStyleSwitcher: View {"))
+        XCTAssertTrue(tile.contains("Self.legacyName(emoji: palette.emoji, name: palette.displayName)"))
+        XCTAssertFalse(tile.contains("Text(\"\\(palette.emoji) \\(palette.displayName)\")"), "名稱不再直接寫在格子裡")
+        XCTAssertNotNil(tile.range(of: #"Text\("\\\(emoji\) \\\(name\)"\)\s*\.parentFont\(\.doodleBody\(13\)\)\s*\.parentInk\(\)\s*\.lineLimit\(singleLine \? 1 : nil\)\s*\.minimumScaleFactor\(singleLine \? 0\.8 : 1\)\s*\.fixedSize\(horizontal: false, vertical: singleLine\)"#,
+                                   options: .regularExpression),
+                        "假名名稱：一行、最多縮到 0.8、高度固定；其他照 1.16")
+    }
+
+    // MARK: - Helpers
+
+    /// sRGB 0–255 三通道（陣列才能餵 XCTAssertEqual）。
+    private func rgb(_ color: Color) -> [Int]? {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+        return [Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded())]
+    }
+
+    /// `RenderedPixels.matches` 要的 tuple。
+    private func tuple(_ c: [Int]) -> (Int, Int, Int) { (c[0], c[1], c[2]) }
+
+    private func repoRoot() -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    private func source() throws -> String {
+        let url = repoRoot().appendingPathComponent("KidHabitTracker/Views/Doodle/DoodlePaletteSwitcher.swift")
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            throw XCTSkip("讀不到原始碼 \(url.path)")
+        }
+        return text
+    }
+
+    private func switcherSection() throws -> String {
+        try slice(try source(), from: "struct VisualStyleSwitcher: View {", to: "struct VisualStylePreview: View {")
+    }
+
+    private func previewSection() throws -> String {
+        try slice(try source(), from: "struct VisualStylePreview: View {", to: nil)
+    }
+
+    /// 去掉整行註解（`//`／`///` 開頭），只留程式碼。
+    private func codeOnly(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+    }
+
+    /// `start` 起（含）到下一個 `end`（不含）的文字；`end` 為 nil 就到檔尾。
+    private func slice(_ text: String, from start: String, to end: String?) throws -> String {
+        let s = try XCTUnwrap(text.range(of: start), "找不到「\(start)」")
+        guard let end else { return String(text[s.lowerBound...]) }
+        let e = try XCTUnwrap(text.range(of: end, range: s.upperBound..<text.endIndex), "找不到「\(end)」")
+        return String(text[s.lowerBound..<e.lowerBound])
+    }
+}

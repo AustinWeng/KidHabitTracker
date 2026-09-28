@@ -11,6 +11,10 @@ struct DiaryDetailView: View {
     let entry: DiaryEntry
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 第 5 批：B／C 拿掉墨框、墨色硬陰影、旋轉與格線紙（§3、§5.2）；
+    /// 手繪塗鴉與 `.classic` 是 1.16 手繪 A 原樣。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
@@ -39,11 +43,12 @@ struct DiaryDetailView: View {
                         Spacer()
                         if let mood = entry.moodKind {
                             HStack(spacing: 6) {
+                                // §2.3：B 星寶 −6°、C 不轉。
                                 MascotView(mood: mood.mascotMood, size: 44, breathing: false)
-                                    .rotationEffect(.degrees(6))
+                                    .rotationEffect(.degrees(isStyled ? (visualStyle == .candy ? -6 : 0) : 6))
                                 Text(mood.displayName)
-                                    .font(.doodleHandwrite(15))
-                                    .foregroundStyle(theme.inkSoft)
+                                    .font(isStyled ? .styleBody(visualStyle == .candy ? 15 : 14) : .doodleHandwrite(15))
+                                    .foregroundStyle(isStyled ? tokens.inkSoft : theme.inkSoft)
                             }
                         }
                     }
@@ -98,9 +103,68 @@ struct DiaryDetailView: View {
         .diaryPlaybackErrorPresenter(player)
     }
 
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
+
     // MARK: 播放列
 
+    @ViewBuilder
     private var playbackCard: some View {
+        if isStyled {
+            styledPlaybackCard
+        } else {
+            legacyPlaybackCard
+        }
+    }
+
+    /// 1.17 B／C：主要動作圓鈕（B 糖果色＋白邊、C 白底＋按鈕色框）、進度條用
+    /// 進度環同一組色（B `ringTrack`／`ringStrong`、C `track`／`vivid`），沒有墨框。
+    private var styledPlaybackCard: some View {
+        let candy = visualStyle == .candy
+        return DoodleCard {
+            HStack(spacing: 12) {
+                Button {
+                    if let data = entry.audioData { player.togglePlay(data: data) }
+                } label: {
+                    StyleCircleFace(
+                        systemName: player.isPlaying ? "pause.fill" : "play.fill",
+                        kind: .prominent,
+                        diameter: 48,
+                        iconSize: 18
+                    )
+                }
+                .buttonStyle(StylePressScaleButtonStyle())
+                .accessibilityLabel(player.isPlaying ? String(localized: "暫停") : String(localized: "播放我的聲音"))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("我的聲音")
+                        .font(.styleTitle(candy ? 15 : 14))
+                        .foregroundStyle(tokens.ink)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(candy ? tokens.ringTrack : tokens.track)
+                            Capsule()
+                                .fill(candy ? tokens.ringStrong : tokens.vivid)
+                                .frame(width: max(8, geo.size.width * player.progress))
+                                .opacity(player.progress > 0 ? 1 : 0)
+                        }
+                    }
+                    .frame(height: 8)
+                }
+
+                Text(player.isPlaying || player.currentTime > 0
+                     ? player.currentTime.diaryClockString
+                     : entry.audioDuration.diaryClockString)
+                    .font(.styleNumber(candy ? 15 : 14))
+                    .foregroundStyle(tokens.inkSoft)
+                    .monospacedDigit()
+            }
+            .padding(12)
+        }
+    }
+
+    /// 1.16 原樣。
+    private var legacyPlaybackCard: some View {
         DoodleCard(tilt: 0.5) {
             HStack(spacing: 12) {
                 Button {
@@ -150,7 +214,38 @@ struct DiaryDetailView: View {
 
     // MARK: 全文
 
+    @ViewBuilder
     private var textCard: some View {
+        if isStyled {
+            styledTextCard
+        } else {
+            legacyTextCard
+        }
+    }
+
+    /// 1.17 B／C：一般卡片（B 白卡＋白邊＋藍柔影、C 白卡＋1.5pt 邊），拿掉格線紙、
+    /// 墨框、墨色硬陰影與 −0.5° 旋轉。
+    private var styledTextCard: some View {
+        let candy = visualStyle == .candy
+        return Group {
+            if entry.text.isEmpty {
+                Text("這篇日記是用聽的——按播放聽我說")
+                    .font(.styleBody(candy ? 15 : 14))
+                    .foregroundStyle(tokens.inkSoft)
+            } else {
+                Text(entry.text)
+                    .font(.styleBody(candy ? 16 : 15))
+                    .foregroundStyle(tokens.ink)
+                    .lineSpacing(7)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .doodleCardStyle()
+    }
+
+    /// 1.16 原樣。
+    private var legacyTextCard: some View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(theme.paper)
@@ -226,6 +321,7 @@ struct DiaryPhotoZoomView: View {
     let onClose: () -> Void
 
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -239,18 +335,27 @@ struct DiaryPhotoZoomView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { onClose() }
 
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .heavy))
-                    .foregroundStyle(theme.ink)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(theme.paper))
-                    .overlay(Circle().stroke(theme.ink, lineWidth: 2.5))
+            if visualStyle.isLegacyLook {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .heavy))
+                        .foregroundStyle(theme.ink)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(theme.paper))
+                        .overlay(Circle().stroke(theme.ink, lineWidth: 2.5))
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 20)
+                .padding(.top, 12)
+                .accessibilityLabel("關閉")
+            } else {
+                // 1.17 B／C：內容區的頂列圓鈕（B 48pt 白圓＋藍柔影、C 44pt 白圓＋細邊）。
+                DoodleNavCircleButton(systemName: "xmark", accessibility: String(localized: "關閉"), hitSize: 44) {
+                    onClose()
+                }
+                .padding(.trailing, 20)
+                .padding(.top, 12)
             }
-            .buttonStyle(.plain)
-            .padding(.trailing, 20)
-            .padding(.top, 12)
-            .accessibilityLabel("關閉")
         }
     }
 }

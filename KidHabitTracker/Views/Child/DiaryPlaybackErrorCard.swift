@@ -8,17 +8,22 @@ import SwiftUI
 struct DiaryPlaybackErrorCard: View {
     let onClose: () -> Void
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 第 5 批：DoodleCard 在 B／C 已不旋轉、沒有硬陰影；這裡把手寫字換成 §2.5。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     var body: some View {
+        let styled = !visualStyle.isLegacyLook
+        let candy = visualStyle == .candy
         DoodleCard(tilt: -1.2) {
             VStack(spacing: 14) {
                 MascotView(mood: .thinking, size: 64)
                 Text("咦，這段聲音好像受傷了")
-                    .font(.doodleDisplay(20))
-                    .foregroundStyle(theme.ink)
+                    .font(styled ? .styleTitle(candy ? 20 : 19) : .doodleDisplay(20))
+                    .foregroundStyle(styled ? tokens.ink : theme.ink)
                 Text("星寶打不開這段錄音，聽不了了。\n日記的字和照片都還在喔。")
-                    .font(.doodleHandwrite(16))
-                    .foregroundStyle(theme.inkSoft)
+                    .font(styled ? .styleBody(candy ? 16 : 15) : .doodleHandwrite(16))
+                    .foregroundStyle(styled ? tokens.inkSoft : theme.inkSoft)
                     .multilineTextAlignment(.center)
 
                 Button("好") { onClose() }

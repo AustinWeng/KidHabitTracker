@@ -11,6 +11,8 @@ import SwiftData
 /// 成員上傳不了（只能單向同步），只有這台上傳成功後其他裝置才會恢復。
 struct PendingChildDeletionCard: View {
     let child: UserProfile
+    /// PR7 §5.2：刪除紀錄查得到發起者暱稱時補一行「由 X 發起」；nil 維持中性的「另一台裝置」。
+    var initiatorLabel: String? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.doodleTheme) private var theme
@@ -32,6 +34,13 @@ struct PendingChildDeletionCard: View {
                         .parentFont(.doodleHandwrite(17))
                         .parentInk()
                         .fixedSize(horizontal: false, vertical: true)
+                    // PR7 §5.2：查得到發起者（成員名單暱稱）就補一行；查不到維持中性。
+                    if let initiatorLabel {
+                        Text("由 \(initiatorLabel) 發起")
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Text("這台先把「\(name)」隱藏起來，等你決定。")
                         .parentFont(.doodleBody(13))
                         .parentInkSoft()
@@ -74,8 +83,7 @@ struct PendingChildDeletionCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
         .alert("刪除「\(name)」？", isPresented: $confirmDelete) {
             Button("取消", role: .cancel) {}
             Button("刪除", role: .destructive) { delete() }

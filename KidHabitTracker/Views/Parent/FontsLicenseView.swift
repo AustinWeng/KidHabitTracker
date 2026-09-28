@@ -106,8 +106,7 @@ struct FontsLicenseView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: background)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     private func fontEntry(family: String, copyright: String, source: String) -> some View {

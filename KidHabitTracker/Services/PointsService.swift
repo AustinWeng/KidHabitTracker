@@ -1,12 +1,16 @@
 import Foundation
 import SwiftData
 
+/// 1.17 第 4 個 PR：整個型別標成 `@MainActor`（規格 §4.2「Swift 6 隔離」）。
+/// 呼叫端全部是 SwiftUI 的 View（本來就在主執行緒）與五個 `@MainActor` 測試檔，
+/// `StarEventRecorder` 也是 `@MainActor`，所以「記事件 → 改星星」整段不會被切開。
+@MainActor
 struct PointsService {
 
     /// Child IDs that currently have an in-flight redemption on this device.
     /// Prevents a double-tap from deducting stars twice before the first save completes.
-    /// All callers run on the main actor (SwiftUI views), so access is safe.
-    nonisolated(unsafe) private static var activeRedemptionChildIDs: Set<UUID> = []
+    /// 1.17：型別本身是 `@MainActor`，不再需要 `nonisolated(unsafe)`。
+    private static var activeRedemptionChildIDs: Set<UUID> = []
 
     /// Calculate bonus stars from streak.
     static func streakBonus(for streak: Int) -> Int {
@@ -22,12 +26,17 @@ struct PointsService {
     /// `task.status == .submitted`, a future "re-judge" action or a flaky
     /// dup-instance sync could call this twice. The `pointsAwarded > 0`
     /// guard makes double-award impossible regardless of caller state.
+    ///
+    /// 1.17（§4.2）：`asg:<assignmentId>:<yyyyMMdd>:award`。用「指派＋日期」而不是
+    /// instanceId——每台裝置各自產生今日實例，用 instanceId 會讓兩台核准同一天同一個
+    /// 指派各套用一次。回傳 false ＝ outbox 寫入失敗，**星星沒有改**，呼叫端要回捲。
+    @discardableResult
     static func awardPoints(
         for instance: TaskInstance,
         child: UserProfile,
         partial: Bool = false
-    ) {
-        guard instance.pointsAwarded == 0 else { return }
+    ) -> Bool {
+        guard instance.pointsAwarded == 0 else { return true }   // 已發過＝視為成功
 
         let basePoints = instance.maxPoints
         let streak = child.streakRecord?.effectiveStreak ?? 0
@@ -40,12 +49,24 @@ struct PointsService {
             total = basePoints + bonus
         }
 
+        guard StarEventRecorder.shared.record(writing: child, { session in
+            // `assignment` 是 optional（TaskInstance.swift:7）。拿不到時退到
+            // `asgx:<instanceId>:award`：冪等性退化成「以 instanceId 為準」，但比起
+            // 空 id 讓不同指派共用同一個事件 id（星星整批遺失）安全太多。
+            let src = instance.assignment.map {
+                StarEventSource.taskAward(assignmentId: $0.id, day: StarEventLedger.dayKey(instance.date))
+            } ?? StarEventSource.taskAwardWithoutAssignment(instanceId: instance.id)
+            return StarEvent.general(src: src, child: child.id, dCur: total, dTot: total,
+                                     ep: session.epoch, by: session.by)
+        }) != .failed else { return false }
+
         instance.pointsAwarded = total
         instance.updatedAt = Date()
         child.currentStars += total
         child.totalStarsEarned += total
         child.updatedAt = Date()
         child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
+        return true
     }
 
     /// Deduct points for reward redemption.
@@ -62,7 +83,18 @@ struct PointsService {
         activeRedemptionChildIDs.insert(child.id)
         defer { activeRedemptionChildIDs.remove(child.id) }
 
+        // 1.17（§4.2）：先決定 redemption 的 id，事件的 src 才能和實體 id 一致。
+        // 寫入失敗一樣回 nil，呼叫端用 `StarEventRecorder.shared.lastFailure` 分辨
+        // 「星星不夠」和「紀錄寫不進去」。
+        let redemptionId = UUID()
+        guard StarEventRecorder.shared.record(writing: child, { session in
+            StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: redemptionId),
+                              child: child.id, dCur: -reward.cost, dTot: 0,
+                              ep: session.epoch, by: session.by)
+        }) != .failed else { return nil }
+
         let redemption = RewardRedemption(reward: reward, redeemedBy: child)
+        redemption.id = redemptionId
         child.currentStars -= reward.cost
         child.updatedAt = Date()
         child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
@@ -87,6 +119,15 @@ struct PointsService {
         }
 
         let bonus = max(1, family.dailyCompletionBonusStars)
+
+        // 1.17（§4.2）：全勤走暫存器事件，`amount` 是「這次操作之後，這個小孩當天的
+        // 全勤金額」。上面的 `lastDailyBonusDate` 去重保證走到這裡時當天金額是 0，
+        // 所以操作後就是 `bonus`。寫入失敗回 0（＝沒有發獎勵），星星不動。
+        guard StarEventRecorder.shared.record(writing: child, { session in
+            StarEvent.bonusSet(child: child.id, dayKey: StarEventLedger.dayKey(today),
+                               amount: bonus, ep: session.epoch, by: session.by)
+        }) != .failed else { return 0 }
+
         child.currentStars += bonus
         child.totalStarsEarned += bonus
         child.updatedAt = Date()
@@ -105,13 +146,19 @@ struct PointsService {
     /// - If bonus is still **enabled** but the amount changed: add or remove
     ///   the difference so `currentStars` reflects the new setting.
     /// - No-op if today's bonus was never issued.
-    static func revokeOrAdjustTodayBonus(for child: UserProfile, family: Family) {
-        guard let streak = child.streakRecord else { return }
+    ///
+    /// 1.17（§4.2）：兩個分支各記一筆 `bonusset`——關閉是 `amount = 0`、調整是
+    /// `amount = newAmount`。**送的是「當天最終金額」，不是 δ**，所以下面四處
+    /// `max(0, …)` 的 clamp 不影響事件，建立者端自己算差額。
+    /// 回傳 false ＝ outbox 寫入失敗、星星沒有改，呼叫端要回捲並且不要存檔。
+    @discardableResult
+    static func revokeOrAdjustTodayBonus(for child: UserProfile, family: Family) -> Bool {
+        guard let streak = child.streakRecord else { return true }
 
         // Only act if the bonus was awarded today.
         let today = Calendar.current.startOfDay(for: Date())
         guard let lastDate = streak.lastDailyBonusDate,
-              Calendar.current.isDate(lastDate, inSameDayAs: today) else { return }
+              Calendar.current.isDate(lastDate, inSameDayAs: today) else { return true }
 
         // Recover the original amount; fall back to the current family setting
         // for bonuses awarded before lastDailyBonusAmount was tracked.
@@ -121,6 +168,10 @@ struct PointsService {
 
         if !family.dailyCompletionBonusEnabled {
             // Feature turned off — revoke the bonus entirely.
+            guard StarEventRecorder.shared.record(writing: child, { session in
+                StarEvent.bonusSet(child: child.id, dayKey: StarEventLedger.dayKey(today),
+                                   amount: 0, ep: session.epoch, by: session.by)
+            }) != .failed else { return false }
             child.currentStars = max(0, child.currentStars - oldAmount)
             child.totalStarsEarned = max(0, child.totalStarsEarned - oldAmount)
             child.updatedAt = Date()
@@ -132,8 +183,12 @@ struct PointsService {
         } else {
             // Feature still on — adjust for the new star amount.
             let newAmount = max(1, family.dailyCompletionBonusStars)
-            guard newAmount != oldAmount else { return }
+            guard newAmount != oldAmount else { return true }
             let diff = newAmount - oldAmount
+            guard StarEventRecorder.shared.record(writing: child, { session in
+                StarEvent.bonusSet(child: child.id, dayKey: StarEventLedger.dayKey(today),
+                                   amount: newAmount, ep: session.epoch, by: session.by)
+            }) != .failed else { return false }
             child.currentStars = max(0, child.currentStars + diff)
             child.totalStarsEarned = max(0, child.totalStarsEarned + diff)
             child.updatedAt = Date()
@@ -142,6 +197,7 @@ struct PointsService {
             streak.updateBonusAward(to: newAmount, on: today)
             streak.updatedAt = Date()
         }
+        return true
     }
 
     // MARK: - 1.9 Agreement (約定) — penalty / redeem / revoke
@@ -151,11 +207,22 @@ struct PointsService {
     /// `totalStarsEarned` is untouched so the level never regresses.
     /// Returns the number of stars ACTUALLY deducted (may be less than
     /// `stars` when the balance hits the floor).
+    ///
+    /// 1.17（§4.2）：`pen:<recordId>:apply`，δ 用**函式內 clamp 過的 `actual`**，不是
+    /// 呼叫端傳進來的 `stars`——記名目值會讓建立者端扣得比本機多，小孩直接少星。
+    /// `recordId` 要和呼叫端接著建立的 `PenaltyRecord.id` 一致（AgreementSheetView 先
+    /// 產生 id 再傳進來）。寫入失敗回 0 並設 `StarEventRecorder.shared.transactionFailed`，
+    /// 星星不動，呼叫端不要建立記錄。
     @discardableResult
-    static func applyPenalty(child: UserProfile, stars: Int) -> Int {
+    static func applyPenalty(child: UserProfile, stars: Int, recordId: UUID = UUID()) -> Int {
         guard stars > 0 else { return 0 }
         let actual = min(stars, max(0, child.currentStars))
         guard actual > 0 else { return 0 }
+        guard StarEventRecorder.shared.record(writing: child, { session in
+            StarEvent.general(src: StarEventSource.penaltyApply(penaltyId: recordId),
+                              child: child.id, dCur: -actual, dTot: 0,
+                              ep: session.epoch, by: session.by)
+        }) != .failed else { return 0 }
         child.currentStars -= actual
         child.updatedAt = Date()
         child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
@@ -173,6 +240,13 @@ struct PointsService {
         guard record.statusEnum == .active else { return 0 }
         let giveBack = min(record.remainingStars, max(0, makeupPointValue))
         if giveBack > 0 {
+            // 1.17（§4.2）：補救任務**不走 awardPoints**，src 一定是 `pen:<id>:makeup`。
+            // 寫入失敗就整個不動（記錄狀態也不改），呼叫端看 transactionFailed 回捲。
+            guard StarEventRecorder.shared.record(writing: child, { session in
+                StarEvent.general(src: StarEventSource.penaltyMakeup(penaltyId: record.id),
+                                  child: child.id, dCur: giveBack, dTot: 0,
+                                  ep: session.epoch, by: session.by)
+            }) != .failed else { return 0 }
             child.currentStars += giveBack
             child.updatedAt = Date()
             child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
@@ -192,6 +266,12 @@ struct PointsService {
     static func revokePenalty(record: PenaltyRecord, child: UserProfile) -> Int {
         let refund = record.remainingStars
         if refund > 0 {
+            // 1.17（§4.2）：`pen:<id>:revoke`，δ ＝ 淨值 `remainingStars`。
+            guard StarEventRecorder.shared.record(writing: child, { session in
+                StarEvent.general(src: StarEventSource.penaltyRevoke(penaltyId: record.id),
+                                  child: child.id, dCur: refund, dTot: 0,
+                                  ep: session.epoch, by: session.by)
+            }) != .failed else { return 0 }
             child.currentStars += refund
             child.updatedAt = Date()
             child.starsUpdatedAt = Date()   // stars-group merge clock (B1)

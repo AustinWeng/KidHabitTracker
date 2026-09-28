@@ -389,7 +389,9 @@ final class SyncSafetyReviewTests: XCTestCase {
         let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
         let repair = try section(from: "func repairForeignDeletion(", in: sync)
         let rebuild = try XCTUnwrap(repair.range(of: "mode: .creatorRestore"))
-        let delete = try XCTUnwrap(repair.range(of: "publicDB.deleteRecord(withID: tombstoneID)"))
+        // 1.17 第 3 個 PR：CloudKit 讀寫改走 gateway，字面值跟著改；斷言語意不變
+        // （刪除標記仍然在 `mode: .creatorRestore` 重建之後，而且整段只有 1 次刪除呼叫）。
+        let delete = try XCTUnwrap(repair.range(of: "gateway.deleteRecord(name: tombstoneName)"))
         XCTAssertLessThan(rebuild.lowerBound, delete.lowerBound, "先重建再刪標記：沒有「沒標記也沒記錄」的空檔")
         XCTAssertEqual(repair.components(separatedBy: "deleteRecord(").count - 1, 1)
         XCTAssertTrue(try section(from: "private func performRemoteDeletionCheck(", in: sync).contains("RemoteDeletionCheck.evaluate("))
@@ -451,8 +453,11 @@ final class SyncSafetyReviewTests: XCTestCase {
         let sheet = try source("KidHabitTracker/Views/Parent/DeleteWholeFamilySheet.swift")
         XCTAssertTrue(sheet.contains("還在用舊版的裝置可能會直接清除"))
         // 選人頁：隱藏的小孩有一句說明。
+        // 1.17 第 4 批把選人頁拆成 styledContent／legacyContent 兩個 ViewBuilder，
+        // 這段的縮排跟著變淺——斷言改成不綁縮排（要的是「有這個條件、有這句話」）。
         let picker = try source("KidHabitTracker/Views/Launch/ProfilePickerView.swift")
-        XCTAssertTrue(picker.contains("if hasHiddenChildren {\n                        Text(\"有小孩等家長在「家長管理」確認\")"))
+        XCTAssertTrue(picker.contains("if hasHiddenChildren {"))
+        XCTAssertTrue(picker.contains("Text(\"有小孩等家長在「家長管理」確認\")"))
     }
 
     func testTravelPageSaysWhenTheTravelStoreIsInMemory() throws {
@@ -469,6 +474,16 @@ final class SyncSafetyReviewTests: XCTestCase {
         XCTAssertLessThan(ICloudImportWaitingView.skipDelay, .seconds(ICloudImportGate.timeout), "出口要比逾時早出現")
         let app = try source("KidHabitTracker/App/KidHabitTrackerApp.swift")
         XCTAssertTrue(app.contains("ICloudImportWaitingView { importWait = .gaveUp }"), "按下後進 Onboarding 並帶出 gaveUpNote")
+    }
+
+    func testImportWaitScreenshotShortcutIsDebugOnly() throws {
+        let view = try source("KidHabitTracker/Views/Launch/ICloudImportWaitingView.swift")
+        let debugBlock = view.components(separatedBy: "#if DEBUG").dropFirst().first?
+            .components(separatedBy: "#else").first ?? ""
+        XCTAssertTrue(debugBlock.contains("arguments.contains(\"-screenshotImportWaitSkip\")"))
+        XCTAssertTrue(view.contains("#else\n    @State private var showSkip = false\n    #endif"))
+        XCTAssertTrue(view.contains("try await Task.sleep(for: Self.skipDelay)"),
+                      "正式版仍依正常延遲提供出口")
     }
 
     // MARK: - 三語

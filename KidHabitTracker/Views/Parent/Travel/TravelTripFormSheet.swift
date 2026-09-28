@@ -68,6 +68,11 @@ struct TravelTripFormSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 的孩子 chip、縮圖框與「×」（§3、§5.2）；經典簡約兩條路不動。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     @State private var title: String
     @State private var startDate: Date
@@ -130,10 +135,7 @@ struct TravelTripFormSheet: View {
         let hidden = PendingChildDeletions.ids()
         return profiles
             .filter { $0.role == .child && !hidden.contains($0.id) }
-            .sorted { a, b in
-                if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
-                return a.id.uuidString < b.id.uuidString
-            }
+            .sortedInFamilyOrder()
     }
 
     private var isEditingExisting: Bool { trip != nil }
@@ -334,7 +336,8 @@ struct TravelTripFormSheet: View {
                 )
                 .labelsHidden()
                 .datePickerStyle(.compact)
-                .tint(theme.primary)
+                // 1.17：B／C 的 `primary` 是淡色，日曆選中日看不清楚；改字色版（經典簡約逐值不變）。
+                .tint(theme.primaryText)
                 .frame(maxWidth: .infinity)
                 Text("–")
                     .parentFont(.doodleHandwrite(18))
@@ -347,15 +350,15 @@ struct TravelTripFormSheet: View {
                 )
                 .labelsHidden()
                 .datePickerStyle(.compact)
-                .tint(theme.primary)
+                // 1.17：B／C 的 `primary` 是淡色，日曆選中日看不清楚；改字色版（經典簡約逐值不變）。
+                .tint(theme.primaryText)
                 .frame(maxWidth: .infinity)
             }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     // MARK: 誰一起去（paper 卡，小孩 chip 多選）
@@ -378,11 +381,60 @@ struct TravelTripFormSheet: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.paper)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
+    @ViewBuilder
     private func kidChip(_ child: UserProfile) -> some View {
+        if isStyled {
+            styledKidChip(child)
+        } else {
+            legacyKidChip(child)
+        }
+    }
+
+    /// 1.17 B／C：可選取膠囊（選中 B 糖果色＋墨框、C 淡底＋按鈕色框；未選白底），
+    /// 右側勾勾圓 B 墨色／C 按鈕色實心、未選是空心細圈。沒有墨框與硬陰影。
+    private func styledKidChip(_ child: UserProfile) -> some View {
+        let selected = selectedKidIds.contains(child.id)
+        let candy = visualStyle == .candy
+        let checkFill: Color = candy ? tokens.ink : tokens.button
+        return Button {
+            if selected {
+                selectedKidIds.remove(child.id)
+            } else {
+                selectedKidIds.insert(child.id)
+            }
+        } label: {
+            HStack(spacing: 8) {
+                AvatarView(name: child.name, iconName: child.avatarName, size: 24,
+                           showLabel: false, imageData: child.avatarImageData)
+                Text(child.name)
+                    .font(.styleBody(candy ? 15 : 14))
+                    .foregroundStyle(selected && !candy ? tokens.text : tokens.ink)
+                    .lineLimit(1)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(selected ? Color.white : Color.clear)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(selected ? checkFill : Color.clear))
+                    .overlay(Circle().strokeBorder(selected ? Color.clear : tokens.inkSoft, lineWidth: 1.5))
+            }
+            .padding(.leading, 5)
+            .padding(.trailing, 10)
+            .padding(.vertical, 4)
+            .frame(minHeight: 44)
+            .styleSelectable(Capsule(), isSelected: selected)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityLabel(child.name)
+        .accessibilityHint(selected ? String(localized: "已選，點一下取消") : String(localized: "點一下加入"))
+    }
+
+    /// 1.8 經典簡約與 1.16 手繪 A，原樣。
+    private func legacyKidChip(_ child: UserProfile) -> some View {
         let selected = selectedKidIds.contains(child.id)
         let classic = parentStyle == .classic
         return Button {
@@ -467,7 +519,8 @@ struct TravelTripFormSheet: View {
                 // 不會把按鈕擠爆。
                 .layoutPriority(1)
                 .disabled(isImporting || isSaving || isAtPhotoCap)
-                .opacity(isImporting || isSaving || isAtPhotoCap ? 0.5 : 1)
+                // B／C 的停用外觀在按鈕面裡（實色淡底＋次要字），不再疊半透明（§5.2）。
+                .opacity((isImporting || isSaving || isAtPhotoCap) && !isStyled ? 0.5 : 1)
                 .accessibilityLabel(String(localized: "選照片"))
             }
             if !places.isEmpty && !isImporting {
@@ -531,8 +584,7 @@ struct TravelTripFormSheet: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     private var photoCountCaption: String {
@@ -643,11 +695,11 @@ struct TravelTripFormSheet: View {
                 .resizable()
                 .scaledToFill()
                 .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(parentStyle == .classic ? Color.clear : theme.ink, lineWidth: 2)
-                )
+                .modifier(DoodlePhotoFrame(
+                    shape: RoundedRectangle(cornerRadius: 10, style: .continuous),
+                    legacyLineWidth: 2,
+                    classicStroke: .clearColor
+                ))
         } else {
             TravelStampView(name: place.name, dateText: nil, size: 44)
         }
@@ -697,21 +749,27 @@ struct TravelTripFormSheet: View {
                 }
             }
             .frame(width: 44, height: 44)
-            .clipShape(shape)
-            .overlay(shape.stroke(classic ? Color.clear : theme.ink, lineWidth: 2))
+            .modifier(DoodlePhotoFrame(shape: shape, legacyLineWidth: 2, classicStroke: .clearColor))
             .accessibilityHidden(true)
             Button {
                 removeDraftPhoto(id: photo.id)
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .heavy))
-                    .foregroundStyle(classic ? Color.white : theme.ink)
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(classic ? Color.appDanger : theme.paper))
-                    .overlay(Circle().stroke(classic ? Color.clear : theme.ink, lineWidth: 2))
-                    // 視覺 22pt、命中 44pt；圓心落在縮圖右上角內縮 4pt。
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
+                if isStyled {
+                    // 1.17 B／C：白圓「×」（B 小柔影、C 細邊）；視覺 22pt、命中 44pt。
+                    StyleCircleFace(systemName: "xmark", diameter: 22, iconSize: 10)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                } else {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .heavy))
+                        .foregroundStyle(classic ? Color.white : theme.ink)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(classic ? Color.appDanger : theme.paper))
+                        .overlay(Circle().stroke(classic ? Color.clear : theme.ink, lineWidth: 2))
+                        // 視覺 22pt、命中 44pt；圓心落在縮圖右上角內縮 4pt。
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
             }
             .buttonStyle(.plain)
             .offset(x: 14, y: -14)
@@ -770,8 +828,7 @@ struct TravelTripFormSheet: View {
                 .padding(.bottom, 14)
         }
         .doodleCardStyle(background: theme.orange, classicBackground: theme.orange.opacity(0.45))
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     // MARK: 匯入
@@ -1106,9 +1163,36 @@ struct TravelSmallGhostButtonLabel: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C＝小型 ghost 鈕（B 白底＋藍柔影、C 暖灰＋1.5pt 邊，§3 `.ghost`），
+    /// 停用時實色淡底＋次要字（不再由呼叫端疊 50% 半透明）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        if parentStyle == .classic {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
+            let candy = visualStyle == .candy
+            let shape = RoundedRectangle(cornerRadius: tokens.tileRadius, style: .continuous)
+            let fill: Color = isEnabled
+                ? (candy ? tokens.surface : tokens.warmGray)
+                : (candy ? tokens.divider : tokens.warmGray)
+            HStack(spacing: 6) {
+                if let systemName {
+                    Image(systemName: systemName).font(.system(size: 15, weight: .bold))
+                }
+                Text(text)
+                    .font(.styleTitle(candy ? 16 : 15))
+            }
+            .foregroundStyle(isEnabled ? tokens.ink : tokens.inkSoft)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .background(
+                shape
+                    .fill(fill)
+                    .shadow(color: candy && isEnabled ? tokens.cardShadowColor : .clear, radius: 6, x: 0, y: 4)
+            )
+            .overlay(shape.strokeBorder(candy ? Color.clear : tokens.cardBorder, lineWidth: 1.5))
+        } else if parentStyle == .classic {
             HStack(spacing: 6) {
                 if let systemName {
                     Image(systemName: systemName).font(.system(size: 14, weight: .semibold))
@@ -1116,7 +1200,7 @@ struct TravelSmallGhostButtonLabel: View {
                 Text(text)
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(theme.primary)
+            .foregroundStyle(theme.primaryText)
             .padding(.horizontal, 14)
             .frame(minHeight: 44)
             .background(

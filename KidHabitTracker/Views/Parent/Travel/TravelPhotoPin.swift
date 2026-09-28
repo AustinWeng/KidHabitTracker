@@ -11,6 +11,11 @@ struct TravelPhotoPin: View {
     var scale: CGFloat = 1
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 第 5 批（§2.3、§5.2）：B／C 不旋轉、沒有墨框與墨色硬陰影——
+    /// B＝白色 3pt 貼紙邊＋藍柔影、C＝白色 2.5pt 邊＋中性柔影，尾巴同白色；
+    /// 群集數字 B 黃底墨字、C 主題淡底＋主題字色。`.classic` 是 1.16 原樣。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     static let faceSide: CGFloat = 44
     static let tailHeight: CGFloat = 10
@@ -23,14 +28,20 @@ struct TravelPhotoPin: View {
     }
 
     var body: some View {
-        VStack(spacing: -1) {
-            face
-                .frame(width: Self.faceSide, height: Self.faceSide)
-            TravelPinTail()
-                .fill(theme.ink)
-                .frame(width: 16, height: Self.tailHeight)
+        Group {
+            if visualStyle.isLegacyLook {
+                VStack(spacing: -1) {
+                    face
+                        .frame(width: Self.faceSide, height: Self.faceSide)
+                    TravelPinTail()
+                        .fill(theme.ink)
+                        .frame(width: 16, height: Self.tailHeight)
+                }
+                .rotationEffect(.degrees(-3), anchor: .bottom)
+            } else {
+                styledPin
+            }
         }
-        .rotationEffect(.degrees(-3), anchor: .bottom)
         .scaleEffect(scale, anchor: .bottom)
         // 圖像型元件：44pt 固定面，Dynamic Type 封頂免得群集數字溢出。
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -39,6 +50,44 @@ struct TravelPhotoPin: View {
             count.map { String(localized: "\($0) 個回憶") } ?? String(localized: "回憶")
         )
     }
+
+    // MARK: 1.17 B／C
+
+    private var styledPin: some View {
+        let candy = visualStyle == .candy
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        // 地圖底色雜，柔影要比卡片再重一點才分得出來（仍是柔影、不是實心複製）。
+        let shadow: Color = candy
+            ? Color(red: 40 / 255, green: 120 / 255, blue: 200 / 255).opacity(0.28)
+            : Color(red: 43 / 255, green: 36 / 255, blue: 56 / 255).opacity(0.20)
+        return VStack(spacing: -2) {
+            ZStack {
+                if let count {
+                    shape.fill(candy ? tokens.yellow : tokens.tint)
+                    Text("\(count)")
+                        .font(.styleNumber(18))
+                        .foregroundStyle(candy ? tokens.ink : tokens.text)
+                } else if let thumbnail {
+                    Image(uiImage: thumbnail)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: Self.faceSide, height: Self.faceSide)
+                        .clipShape(shape)
+                } else {
+                    shape.fill(candy ? tokens.candy : tokens.tint)
+                }
+                shape.strokeBorder(Color.white, lineWidth: candy ? 3 : 2.5)
+            }
+            .frame(width: Self.faceSide, height: Self.faceSide)
+            TravelPinTail()
+                .fill(Color.white)
+                .frame(width: 14, height: Self.tailHeight)
+        }
+        .compositingGroup()
+        .shadow(color: shadow, radius: 4, x: 0, y: 3)
+    }
+
+    // MARK: 1.16 原樣
 
     private var face: some View {
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)

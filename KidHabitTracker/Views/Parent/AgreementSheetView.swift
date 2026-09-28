@@ -15,10 +15,24 @@ struct AgreementSheetView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    // 1.17.0 (1)：表單的卡片拆成檔案下方的 struct 子 View 後，父層 body 不再直接讀 `theme`。
+    // 照舊宣告：主題色切換時，這張 sheet 本身和拆之前同一個時機重畫。
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 的「＋ 自己寫」、步進鈕與扣星數字（§3、§5.2）；經典簡約兩條路不動。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]
+
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
+
+    /// 扣星數字：B 墨色（糖果貼紙一律墨字）、C 約定色組的暖紅 `#A0421A`（§1.3）；
+    /// 經典簡約兩條路維持 1.16 的暖橘。
+    private var deductionInk: Color {
+        guard isStyled else { return Self.deductionWarm }
+        return visualStyle == .candy ? tokens.ink : Color(hex: "A0421A")
+    }
 
     // MARK: Form state
 
@@ -60,6 +74,13 @@ struct AgreementSheetView: View {
         return PointsService.remainingPenaltyAllowanceToday(for: family)
     }
 
+    /// 標頭「今日已扣 N / 上限」的 N（只在有每日上限時才讀，和拆成 struct 之前一樣）。
+    /// 在父層算好傳下去：每次父層重畫都重新讀今天的日期與記錄，時機和拆之前相同。
+    private var todaysPenaltyTotal: Int {
+        guard let family, family.dailyPenaltyCapEnabled else { return 0 }
+        return PointsService.todaysPenaltyTotal(for: family)
+    }
+
     private var capLocked: Bool { remainingAllowance <= 0 }
 
     private var maxDeductible: Int {
@@ -80,6 +101,12 @@ struct AgreementSheetView: View {
             ZStack {
                 DoodlePaperBackground()
                 ScrollView {
+                    // 1.17.0 (1) 真機主執行緒堆疊溢位（Debug、512 KB 堆疊在這個 VStack 的 closure 溢位）：
+                    // 「記約定」表單以前是 `some View` 計算屬性（裡面再疊標頭、三張卡與原因貼紙），整張表單的
+                    // view 值與型別都攤進這個 closure，外面 ScrollView／ZStack 與它們的修飾子又各存一份。
+                    // 現在是 `AgreementNewForm` struct，這裡只放它的輸入值（Binding／let／closure），
+                    // 表單內容等 SwiftUI 另外呼叫各自的 `body` 才產生。新增區塊也要寫成 struct——
+                    // `@ViewBuilder` 函式或 `some View` 計算屬性的型別一樣會攤進來。
                     VStack(alignment: .leading, spacing: 16) {
                         DoodleSegmentedPicker(
                             options: [
@@ -89,7 +116,28 @@ struct AgreementSheetView: View {
                             selection: $tab
                         )
                         if tab == 0 {
-                            newAgreementForm
+                            AgreementNewForm(
+                                child: child,
+                                family: family,
+                                todaysPenaltyTotal: todaysPenaltyTotal,
+                                reasonTemplates: Self.reasonTemplates,
+                                selectedReason: $selectedReason,
+                                customReason: $customReason,
+                                useCustomReason: $useCustomReason,
+                                customReasonFocused: $customReasonFocused,
+                                starsToDeduct: $starsToDeduct,
+                                capLocked: capLocked,
+                                maxDeductible: maxDeductible,
+                                deductionInk: deductionInk,
+                                makeupEnabled: $makeupEnabled,
+                                makeupTitle: $makeupTitle,
+                                makeupPoints: $makeupPoints,
+                                makeupPointsCustomized: $makeupPointsCustomized,
+                                previewEarnBack: previewEarnBack,
+                                canRecord: canRecord,
+                                onDeductionChanged: { syncMakeupPoints() },
+                                onRecord: { record() }
+                            )
                         } else {
                             AgreementHistoryView(child: child)
                         }
@@ -128,251 +176,7 @@ struct AgreementSheetView: View {
         }
     }
 
-    // MARK: - New agreement form
-
-    private var newAgreementForm: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            header
-            reasonCard
-            deductionCard
-            makeupCard
-            Button {
-                record()
-            } label: {
-                Text("記錄這個約定")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.doodle(.darkInk, fullWidth: true))
-            .disabled(!canRecord)
-            Text("\(child.name)會在「我的」頁看到這筆記錄和理由")
-                .parentFont(.doodleBody(12))
-                .parentInkSoft()
-                .frame(maxWidth: .infinity, alignment: .center)
-        }
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("和\(child.name)的約定")
-                    .parentFont(.doodleDisplay(24))
-                    .parentInk()
-                    .scribbleUnderline(theme.gold)
-                Text("🤝")
-                    .font(.system(size: 22))
-            }
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    Text("目前 \(child.currentStars)")
-                        .parentFont(.doodleHandwrite(15))
-                        .parentInk()
-                    Image(systemName: "star.fill")
-                        .font(.footnote)
-                        .foregroundStyle(theme.gold)
-                }
-                if let family, family.dailyPenaltyCapEnabled {
-                    DoodlePill(
-                        label: String(localized: "今日已扣 \(PointsService.todaysPenaltyTotal(for: family)) / \(family.dailyPenaltyCap)"),
-                        fill: theme.paper,
-                        font: .doodleHandwrite(13)
-                    )
-                }
-                Spacer()
-            }
-        }
-    }
-
-    private var reasonCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("為什麼呢？（必選）")
-                .parentFont(.doodleHandwrite(15))
-                .parentInk()
-            WrapChipsLayout(spacing: 8) {
-                ForEach(Self.reasonTemplates, id: \.self) { reason in
-                    reasonChip(reason)
-                }
-                customReasonChip
-            }
-            if useCustomReason {
-                TextField("寫下這次的約定原因…", text: $customReason)
-                    .focused($customReasonFocused)
-                    .parentFont(.doodleHandwrite(16))
-                    .parentInk()
-                    .doodleFieldBox(fill: theme.paper)
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
-    }
-
-    private func reasonChip(_ reason: String) -> some View {
-        let selected = !useCustomReason && selectedReason == reason
-        return Button {
-            selectedReason = reason
-            useCustomReason = false
-            customReasonFocused = false
-        } label: {
-            DoodleStickerChip(
-                text: reason,
-                fill: selected ? theme.primary : theme.paper,
-                textColor: selected ? .white : theme.ink,
-                tilt: selected ? -1.5 : 0,
-                font: .doodleHandwrite(14)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// "＋ 自己寫" ghost chip (dashed border in doodle mode).
-    private var customReasonChip: some View {
-        Button {
-            useCustomReason = true
-            selectedReason = nil
-            customReasonFocused = true
-        } label: {
-            if parentStyle == .classic {
-                Text("＋ 自己寫")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(useCustomReason ? .white : .secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule().fill(useCustomReason ? theme.primary : ParentClassicColors.fieldFill)
-                    )
-            } else {
-                Text("＋ 自己寫")
-                    .font(.doodleHandwrite(14))
-                    .foregroundStyle(useCustomReason ? .white : theme.inkSoft)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(useCustomReason ? theme.primary : theme.paper.opacity(0.6))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(
-                                useCustomReason ? theme.ink : theme.inkSoft,
-                                style: StrokeStyle(lineWidth: 2, dash: useCustomReason ? [] : [4, 4])
-                            )
-                    )
-                    .rotationEffect(.degrees(useCustomReason ? -1.5 : 0))
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var deductionCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("扣幾顆星星")
-                .parentFont(.doodleHandwrite(15))
-                .parentInk()
-            HStack(spacing: 16) {
-                AgreementStepButton(systemName: "minus") {
-                    starsToDeduct = max(capLocked ? 0 : 1, starsToDeduct - 1)
-                    syncMakeupPoints()
-                }
-                .disabled(starsToDeduct <= (capLocked ? 0 : 1))
-                HStack(spacing: 6) {
-                    Text("−\(starsToDeduct)")
-                        .font(parentStyle == .classic ? .title.bold() : .doodleDisplay(28))
-                        .foregroundStyle(Self.deductionWarm)
-                    Image(systemName: "star.fill")
-                        .font(.title3)
-                        .foregroundStyle(theme.gold)
-                }
-                .frame(minWidth: 74)
-                AgreementStepButton(systemName: "plus") {
-                    starsToDeduct = min(maxDeductible, starsToDeduct + 1)
-                    syncMakeupPoints()
-                }
-                .disabled(starsToDeduct >= maxDeductible)
-                Spacer()
-            }
-            if capLocked {
-                Text("今天已達每日扣星上限，這筆約定不再扣星星（仍會記錄，也可以指派補救任務）")
-                    .parentFont(.doodleBody(12))
-                    .foregroundStyle(Self.deductionWarm)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("最多扣到 0 為止・每日上限可在設定調整")
-                    .parentFont(.doodleBody(12))
-                    .parentInkSoft()
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .doodleCardStyle(background: theme.paper)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
-    }
-
-    private var makeupCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle(isOn: $makeupEnabled.animation(.easeInOut(duration: 0.15))) {
-                Text("🌱 給一個賺回來的機會")
-                    .parentFont(.doodleHandwrite(16))
-                    .parentInk()
-            }
-            .tint(theme.primary)
-            if makeupEnabled {
-                TextField("補救任務名稱", text: $makeupTitle)
-                    .parentFont(.doodleHandwrite(16))
-                    .parentInk()
-                    .doodleFieldBox(fill: theme.paper)
-                HStack(spacing: 12) {
-                    Text("賺回")
-                        .parentFont(.doodleHandwrite(15))
-                        .parentInk()
-                    AgreementStepButton(systemName: "minus", size: 28) {
-                        makeupPoints = max(1, makeupPoints - 1)
-                        makeupPointsCustomized = true
-                    }
-                    .disabled(makeupPoints <= 1)
-                    HStack(spacing: 4) {
-                        Text("+\(makeupPoints)")
-                            .font(parentStyle == .classic ? .title3.bold() : .doodleDisplay(20))
-                            .parentInk()
-                        Image(systemName: "star.fill")
-                            .font(.footnote)
-                            .foregroundStyle(theme.gold)
-                    }
-                    .frame(minWidth: 52)
-                    AgreementStepButton(systemName: "plus", size: 28) {
-                        makeupPoints = min(20, makeupPoints + 1)
-                        makeupPointsCustomized = true
-                    }
-                    .disabled(makeupPoints >= 20)
-                    Spacer()
-                }
-                if previewEarnBack > 0 {
-                    Text("完成「\(makeupTitle.isEmpty ? String(localized: "補救任務") : makeupTitle)」並通過審核後賺回 +\(previewEarnBack) ⭐")
-                        .parentFont(.doodleBody(12))
-                        .foregroundStyle(parentStyle == .classic ? Color.secondary : Color(hex: "3D5226"))
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    // 1.13：實扣 0（餘額 0 / 已達每日上限）→ 不會建立補救任務，
-                    // 先講清楚，別讓小孩看到 ⭐⭐⭐ 卻只賺回 0。
-                    Text("這次扣不到星星，不會建立補救任務")
-                        .parentFont(.doodleBody(12))
-                        .foregroundStyle(Self.deductionWarm)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                Text("這次不指派補救任務")
-                    .parentFont(.doodleBody(12))
-                    .parentInkSoft()
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .doodleCardStyle(background: theme.lime, tilt: 0.4, classicBackground: theme.lime.opacity(0.45))
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
-    }
+    // MARK: - New agreement form（畫面在檔案下方的 struct；這裡留狀態計算）
 
     /// Earn-back follows the deduction amount until customized by hand.
     private func syncMakeupPoints() {
@@ -407,8 +211,19 @@ struct AgreementSheetView: View {
         // Re-clamp against the cap at commit time — another parent may have
         // recorded an agreement while this sheet was open.
         let requested = min(starsToDeduct, PointsService.remainingPenaltyAllowanceToday(for: family))
-        let actual = PointsService.applyPenalty(child: child, stars: max(0, requested))
+        // 1.17（§4.2）：先決定 PenaltyRecord 的 id，事件的 src（`pen:<id>:apply`）
+        // 才能和實體 id 一致；之後的補救與撤銷才對得回同一筆約定。
+        let recordId = UUID()
+        let actual = PointsService.applyPenalty(child: child, stars: max(0, requested), recordId: recordId)
+        guard !StarEventRecorder.shared.transactionFailed else {
+            // 寫入失敗＝星星沒扣，這裡連記錄都不建立，不留半套資料。
+            StarEventRecorder.shared.discard()
+            modelContext.rollback()
+            saveError = StarEventRecorder.shared.lastFailure
+            return
+        }
         let record = PenaltyRecord(child: child, reason: finalReason, stars: actual)
+        record.id = recordId
         // 1.13：補救星數 clamp 到實扣；實扣 0 就不建立補救任務（今天頁卡、
         // 審核列、約定卡三處才會是同一個數字）。
         let earnBack = Self.makeupEarnBack(requested: makeupPoints, actualDeduction: actual)
@@ -427,12 +242,467 @@ struct AgreementSheetView: View {
         modelContext.insert(record)
         do {
             try modelContext.save()
+            StarEventRecorder.shared.commit()
         } catch {
+            StarEventRecorder.shared.discard()
+            // 1.16 這裡本來就會 return，只有 rollback 是 1.17 新加的：開關關閉時不回捲。
+            if StarEventRecorder.shared.isRecording { modelContext.rollback() }
             saveError = error.localizedDescription
             return
         }
         CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
         dismiss()
+    }
+}
+
+// MARK: - 「記約定」表單的區塊（1.17.0 (1)：從 AgreementSheetView 的計算屬性拆成 struct 子 View）
+//
+// 真機主執行緒只有 1 MB。以前表單、標頭、三張卡與原因貼紙都是 `some View` 計算屬性／函式，
+// sheet 的 VStack closure 要把整張表單的完整 view 值放在自己的堆疊上，型別也深到 Swift runtime
+// 第一次實例化時遞迴很多層（Debug、512 KB 堆疊在 body 第四層 closure 溢位）。拆成 nominal struct
+// 後，外層只存這些 struct 的輸入值（幾個 let／Binding／closure），內容等 SwiftUI 另外呼叫各自的
+// `body` 時才在另一個 frame 產生。狀態（@State／@FocusState）、`capLocked` 之類的計算屬性和
+// `record()`／`syncMakeupPoints()` 都留在 `AgreementSheetView`。
+// 畫面逐像素照舊：view 程式碼原樣搬過來，只把讀父層狀態的地方改成輸入值。
+
+/// 「記約定」分頁：標頭、原因卡、扣星卡、補救卡、記錄按鈕與底部說明。
+private struct AgreementNewForm: View {
+    let child: UserProfile
+    /// 父層的 `families.first`。
+    let family: Family?
+    /// 父層的 `todaysPenaltyTotal`（標頭「今日已扣 N」）。
+    let todaysPenaltyTotal: Int
+    /// 父層的 `reasonTemplates`（顯示當下的語言）。
+    let reasonTemplates: [String]
+    @Binding var selectedReason: String?
+    @Binding var customReason: String
+    @Binding var useCustomReason: Bool
+    @FocusState.Binding var customReasonFocused: Bool
+    @Binding var starsToDeduct: Int
+    /// 父層的 `capLocked`（今天已達每日扣星上限）。
+    let capLocked: Bool
+    /// 父層的 `maxDeductible`。
+    let maxDeductible: Int
+    /// 父層的 `deductionInk`（扣星數字的顏色）。
+    let deductionInk: Color
+    @Binding var makeupEnabled: Bool
+    @Binding var makeupTitle: String
+    @Binding var makeupPoints: Int
+    @Binding var makeupPointsCustomized: Bool
+    /// 父層的 `previewEarnBack`（clamp 到預計實扣後的賺回星數）。
+    let previewEarnBack: Int
+    /// 父層的 `canRecord`（原因已選或已寫）。
+    let canRecord: Bool
+    /// 扣星步進鈕改了數字之後：父層的 `syncMakeupPoints()`。
+    let onDeductionChanged: () -> Void
+    /// 「記錄這個約定」：父層的 `record()`。
+    let onRecord: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            AgreementFormHeader(child: child, family: family, todaysPenaltyTotal: todaysPenaltyTotal)
+            AgreementReasonCard(
+                reasonTemplates: reasonTemplates,
+                selectedReason: $selectedReason,
+                customReason: $customReason,
+                useCustomReason: $useCustomReason,
+                customReasonFocused: $customReasonFocused
+            )
+            AgreementDeductionCard(
+                starsToDeduct: $starsToDeduct,
+                capLocked: capLocked,
+                maxDeductible: maxDeductible,
+                deductionInk: deductionInk,
+                onChanged: onDeductionChanged
+            )
+            AgreementMakeupCard(
+                makeupEnabled: $makeupEnabled,
+                makeupTitle: $makeupTitle,
+                makeupPoints: $makeupPoints,
+                makeupPointsCustomized: $makeupPointsCustomized,
+                previewEarnBack: previewEarnBack
+            )
+            Button {
+                onRecord()
+            } label: {
+                Text("記錄這個約定")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.doodle(.darkInk, fullWidth: true))
+            .disabled(!canRecord)
+            Text("\(child.name)會在「我的」頁看到這筆記錄和理由")
+                .parentFont(.doodleBody(12))
+                .parentInkSoft()
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
+    }
+}
+
+/// 「和○○的約定 🤝」＋目前星星數＋今日已扣（有每日上限時）。
+private struct AgreementFormHeader: View {
+    let child: UserProfile
+    /// 父層的 `families.first`。
+    let family: Family?
+    /// 父層的 `todaysPenaltyTotal`（`PointsService.todaysPenaltyTotal(for:)`，有每日上限時才算）。
+    let todaysPenaltyTotal: Int
+
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("和\(child.name)的約定")
+                    .parentFont(.doodleDisplay(24))
+                    .parentInk()
+                    .scribbleUnderline(theme.gold)
+                Text("🤝")
+                    .font(.system(size: 22))
+            }
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    Text("目前 \(child.currentStars)")
+                        .parentFont(.doodleHandwrite(15))
+                        .parentInk()
+                    Image(systemName: "star.fill")
+                        .font(.footnote)
+                        .foregroundStyle(theme.starIcon)
+                }
+                if let family, family.dailyPenaltyCapEnabled {
+                    DoodlePill(
+                        label: String(localized: "今日已扣 \(todaysPenaltyTotal) / \(family.dailyPenaltyCap)"),
+                        fill: theme.paper,
+                        font: .doodleHandwrite(13)
+                    )
+                }
+                Spacer()
+            }
+        }
+    }
+}
+
+/// 「為什麼呢？（必選）」：原因貼紙＋「＋ 自己寫」＋自己寫的輸入框（cream 卡）。
+private struct AgreementReasonCard: View {
+    let reasonTemplates: [String]
+    @Binding var selectedReason: String?
+    @Binding var customReason: String
+    @Binding var useCustomReason: Bool
+    @FocusState.Binding var customReasonFocused: Bool
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+
+    /// 同父層 `isStyled`：B 糖果貼紙／C 清爽繪本。
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("為什麼呢？（必選）")
+                .parentFont(.doodleHandwrite(15))
+                .parentInk()
+            // 1.17 B／C：每顆貼紙（約 26pt 高）的排版框撐到 44pt、整塊可點（§5.2），列距
+            // 改 0——上下兩列的 44pt 命中區剛好相接、不重疊（看起來的列間距約 18pt）。
+            // 整塊上下各收回 8pt，貼紙和標題、卡片底緣的距離維持原樣；第一列與最後一列
+            // 多出來的命中區伸進標題下方與卡片內距的空白，那裡沒有可點的東西。
+            // 經典簡約兩條路照舊（列距 8、不收回）。
+            WrapChipsLayout(spacing: 8, lineSpacing: isStyled ? 0 : nil) {
+                ForEach(reasonTemplates, id: \.self) { reason in
+                    AgreementReasonChip(
+                        reason: reason,
+                        selectedReason: $selectedReason,
+                        useCustomReason: $useCustomReason,
+                        customReasonFocused: $customReasonFocused
+                    )
+                }
+                AgreementCustomReasonChip(
+                    selectedReason: $selectedReason,
+                    useCustomReason: $useCustomReason,
+                    customReasonFocused: $customReasonFocused
+                )
+            }
+            .padding(.vertical, isStyled ? -8 : 0)
+            if useCustomReason {
+                TextField("寫下這次的約定原因…", text: $customReason)
+                    .focused($customReasonFocused)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
+                    .doodleFieldBox(fill: theme.paper)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.cream)
+        .doodleShadowOffsetPadding()
+    }
+}
+
+/// 一顆原因貼紙（沒收拾玩具／動手推人…）。
+private struct AgreementReasonChip: View {
+    let reason: String
+    @Binding var selectedReason: String?
+    @Binding var useCustomReason: Bool
+    @FocusState.Binding var customReasonFocused: Bool
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+
+    /// 同父層 `isStyled`：B 糖果貼紙／C 清爽繪本。
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
+
+    var body: some View {
+        let selected = !useCustomReason && selectedReason == reason
+        return Button {
+            selectedReason = reason
+            useCustomReason = false
+            customReasonFocused = false
+        } label: {
+            let chip = DoodleStickerChip(
+                text: reason,
+                fill: selected ? theme.primary : theme.paper,
+                // 1.17：選中時交給 DoodleStickerChip 依風格決定字色——經典簡約
+                // 與手繪 A 仍是白字（逐值不變），B／C 的 `theme.primary` 是淡色，
+                // 白字只有 1.3–1.9:1，要回墨色。
+                textColor: selected ? nil : theme.ink,
+                tilt: selected ? -1.5 : 0,
+                font: .doodleHandwrite(14)
+            )
+            if isStyled {
+                chip.styleHitFrame()
+            } else {
+                chip
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// "＋ 自己寫" ghost chip (dashed border in doodle mode).
+private struct AgreementCustomReasonChip: View {
+    @Binding var selectedReason: String?
+    @Binding var useCustomReason: Bool
+    @FocusState.Binding var customReasonFocused: Bool
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    /// 同父層 `isStyled`：B 糖果貼紙／C 清爽繪本。
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
+
+    var body: some View {
+        Button {
+            useCustomReason = true
+            selectedReason = nil
+            customReasonFocused = true
+        } label: {
+            if parentStyle == .classic {
+                Text("＋ 自己寫")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(useCustomReason ? .white : .secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule().fill(useCustomReason ? theme.primary : ParentClassicColors.fieldFill)
+                    )
+            } else if isStyled {
+                // 1.17 B／C：選中時和其他原因貼紙同一個樣子；未選是虛線膠囊（實色次要字，
+                // 不旋轉、不半透明）。排版框和其他貼紙一樣撐到 44pt、整塊可點（§5.2）。
+                Group {
+                    if useCustomReason {
+                        DoodleStickerChip(text: String(localized: "＋ 自己寫"), fill: theme.primary)
+                    } else {
+                        Text("＋ 自己寫")
+                            .font(.styleCaption(visualStyle == .candy ? 14 : 13))
+                            .foregroundStyle(tokens.inkSoft)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(tokens.surface))
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    tokens.inkSoft,
+                                    style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                                )
+                            )
+                    }
+                }
+                .styleHitFrame()
+            } else {
+                Text("＋ 自己寫")
+                    .font(.doodleHandwrite(14))
+                    .foregroundStyle(useCustomReason ? .white : theme.inkSoft)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(useCustomReason ? theme.primary : theme.paper.opacity(0.6))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(
+                                useCustomReason ? theme.ink : theme.inkSoft,
+                                style: StrokeStyle(lineWidth: 2, dash: useCustomReason ? [] : [4, 4])
+                            )
+                    )
+                    .rotationEffect(.degrees(useCustomReason ? -1.5 : 0))
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 「扣幾顆星星」：− 數字 ＋ 步進鈕與上限說明（paper 卡）。
+private struct AgreementDeductionCard: View {
+    @Binding var starsToDeduct: Int
+    /// 父層的 `capLocked`（今天已達每日扣星上限 → 步進鈕鎖在 0）。
+    let capLocked: Bool
+    /// 父層的 `maxDeductible`。
+    let maxDeductible: Int
+    /// 父層的 `deductionInk`（扣星數字的顏色）。
+    let deductionInk: Color
+    /// 改了扣星數之後：父層的 `syncMakeupPoints()`（補救星數跟著扣星數，直到家長自己調過）。
+    let onChanged: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+
+    /// 同父層 `isStyled`：B 糖果貼紙／C 清爽繪本。
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("扣幾顆星星")
+                .parentFont(.doodleHandwrite(15))
+                .parentInk()
+            HStack(spacing: 16) {
+                AgreementStepButton(systemName: "minus") {
+                    starsToDeduct = max(capLocked ? 0 : 1, starsToDeduct - 1)
+                    onChanged()
+                }
+                .disabled(starsToDeduct <= (capLocked ? 0 : 1))
+                HStack(spacing: 6) {
+                    Text("−\(starsToDeduct)")
+                        .font(parentStyle == .classic ? .title.bold() : (isStyled ? .styleNumber(30) : .doodleDisplay(28)))
+                        .foregroundStyle(deductionInk)
+                    if isStyled {
+                        StyleStar(size: 22)
+                    } else {
+                        Image(systemName: "star.fill")
+                            .font(.title3)
+                            .foregroundStyle(theme.starIcon)
+                    }
+                }
+                .frame(minWidth: 74)
+                AgreementStepButton(systemName: "plus") {
+                    starsToDeduct = min(maxDeductible, starsToDeduct + 1)
+                    onChanged()
+                }
+                .disabled(starsToDeduct >= maxDeductible)
+                Spacer()
+            }
+            if capLocked {
+                Text("今天已達每日扣星上限，這筆約定不再扣星星（仍會記錄，也可以指派補救任務）")
+                    .parentFont(.doodleBody(12))
+                    .foregroundStyle(AgreementSheetView.deductionWarm)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("最多扣到 0 為止・每日上限可在設定調整")
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.paper)
+        .doodleShadowOffsetPadding()
+    }
+}
+
+/// 「🌱 給一個賺回來的機會」：補救任務名稱與賺回星數（lime 卡）。
+private struct AgreementMakeupCard: View {
+    @Binding var makeupEnabled: Bool
+    @Binding var makeupTitle: String
+    @Binding var makeupPoints: Int
+    @Binding var makeupPointsCustomized: Bool
+    /// 父層的 `previewEarnBack`（clamp 到預計實扣後的賺回星數；0＝不會建立補救任務）。
+    let previewEarnBack: Int
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+
+    /// 同父層 `isStyled`：B 糖果貼紙／C 清爽繪本。
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: $makeupEnabled.animation(.easeInOut(duration: 0.15))) {
+                Text("🌱 給一個賺回來的機會")
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
+            }
+            // 1.17：B／C 的 `primary` 是淡色填色，開關打開時幾乎看不出來；改用它的字色版
+            // （經典簡約的 `primaryText` 就是 `primary`，逐值不變）。
+            .tint(theme.primaryText)
+            if makeupEnabled {
+                TextField("補救任務名稱", text: $makeupTitle)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
+                    .doodleFieldBox(fill: theme.paper)
+                HStack(spacing: 12) {
+                    Text("賺回")
+                        .parentFont(.doodleHandwrite(15))
+                        .parentInk()
+                    AgreementStepButton(systemName: "minus", size: 28) {
+                        makeupPoints = max(1, makeupPoints - 1)
+                        makeupPointsCustomized = true
+                    }
+                    .disabled(makeupPoints <= 1)
+                    HStack(spacing: 4) {
+                        Text("+\(makeupPoints)")
+                            .font(parentStyle == .classic ? .title3.bold() : (isStyled ? .styleNumber(22) : .doodleDisplay(20)))
+                            .parentInk()
+                        if isStyled {
+                            StyleStar(size: 15)
+                        } else {
+                            Image(systemName: "star.fill")
+                                .font(.footnote)
+                                .foregroundStyle(theme.starIcon)
+                        }
+                    }
+                    .frame(minWidth: 52)
+                    AgreementStepButton(systemName: "plus", size: 28) {
+                        makeupPoints = min(20, makeupPoints + 1)
+                        makeupPointsCustomized = true
+                    }
+                    .disabled(makeupPoints >= 20)
+                    Spacer()
+                }
+                if previewEarnBack > 0 {
+                    Text("完成「\(makeupTitle.isEmpty ? String(localized: "補救任務") : makeupTitle)」並通過審核後賺回 +\(previewEarnBack) ⭐")
+                        .parentFont(.doodleBody(12))
+                        .foregroundStyle(parentStyle == .classic ? Color.secondary : Color(hex: "3D5226"))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    // 1.13：實扣 0（餘額 0 / 已達每日上限）→ 不會建立補救任務，
+                    // 先講清楚，別讓小孩看到 ⭐⭐⭐ 卻只賺回 0。
+                    Text("這次扣不到星星，不會建立補救任務")
+                        .parentFont(.doodleBody(12))
+                        .foregroundStyle(AgreementSheetView.deductionWarm)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text("這次不指派補救任務")
+                    .parentFont(.doodleBody(12))
+                    .parentInkSoft()
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.lime, tilt: 0.4, classicBackground: theme.lime.opacity(0.45))
+        .doodleShadowOffsetPadding()
     }
 }
 
@@ -471,16 +741,14 @@ struct AgreementHistoryView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
                 .doodleCardStyle(background: theme.cream)
-                .padding(.trailing, DoodleTokens.shadowOffset.width)
-                .padding(.bottom, DoodleTokens.shadowOffset.height)
+                .doodleShadowOffsetPadding()
             } else {
                 Text("長按記錄可撤銷（星星會退回）")
                     .parentFont(.doodleBody(12))
                     .parentInkSoft()
                 ForEach(records, id: \.id) { record in
                     AgreementRecordCard(record: record, style: .parent)
-                        .padding(.trailing, DoodleTokens.shadowOffset.width)
-                        .padding(.bottom, DoodleTokens.shadowOffset.height)
+                        .doodleShadowOffsetPadding()
                         .contextMenu {
                             Button(role: .destructive) {
                                 pendingRevokeId = record.id
@@ -515,6 +783,13 @@ struct AgreementHistoryView: View {
         // Refund the net deduction, then tombstone + delete so other devices
         // apply the revoke instead of resurrecting the record.
         _ = PointsService.revokePenalty(record: record, child: child)
+        guard !StarEventRecorder.shared.transactionFailed else {
+            // 1.17：退星的事件寫不進去就整個放棄——記錄留著，家長可以再撤銷一次。
+            StarEventRecorder.shared.discard()
+            modelContext.rollback()
+            pendingRevokeId = nil
+            return
+        }
         family.appendTombstone(id: record.id, kind: .penalty)
         // An unfinished makeup task loses its purpose: mark it expired
         // (never hard-delete a TaskInstance — history is sacred, and the
@@ -529,7 +804,11 @@ struct AgreementHistoryView: View {
         pendingRevokeId = nil
         do {
             try modelContext.save()
+            StarEventRecorder.shared.commit()
         } catch {
+            StarEventRecorder.shared.discard()
+            // 同上：1.16 本來就 return，rollback 是 1.17 才有的。
+            if StarEventRecorder.shared.isRecording { modelContext.rollback() }
             print("[Agreement] revoke save failed: \(error)")
             return
         }
@@ -549,8 +828,18 @@ struct AgreementRecordCard: View {
     var style: Style = .child
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.17（DESIGN_1.17_STYLES.md §5.2）：B／C 不得有墨色硬陰影、旋轉、半透明——
+    /// 2pt 墨框膠囊、`opacity(0.72)` 與懸在卡框外的旋轉章全部只留給 classic。
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     private var redeemed: Bool { record.statusEnum == .redeemed }
+
+    /// 家長選經典簡約（`.classic`）或畫面在 1.16 手繪分支時走 legacy。
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
+
+    private var candy: Bool { visualStyle == .candy }
 
     /// 1.13：卡上的「賺回 +N」與今天頁補救卡、審核列同一個數字——取補救
     /// 任務實際承諾的星數（已 clamp 到實扣），找不到實例時退回剩餘扣數。
@@ -562,6 +851,123 @@ struct AgreementRecordCard: View {
     }
 
     var body: some View {
+        if isStyled {
+            styledBody
+        } else {
+            legacyBody
+        }
+    }
+
+    // MARK: 1.17 糖果貼紙／清爽繪本
+
+    /// 卡內全部平面：白／淡色底、無墨框、無旋轉、無半透明。已賺回的卡改用
+    /// 綠底＋實心「已賺回」狀態膠囊（`AgreementRedeemedStamp` 的 B／C 分支）。
+    private var styledBody: some View {
+        VStack(alignment: .leading, spacing: candy ? 7 : 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(record.reason)
+                    .font(.styleTitle(candy ? 16 : 15))
+                    .foregroundStyle(styledInk)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 6)
+                HStack(spacing: 3) {
+                    Text("−\(record.stars)")
+                        .font(.styleNumber(candy ? 17 : 16))
+                        .foregroundStyle(styledDeductionInk)
+                    StyleStar(size: 13)
+                }
+                .fixedSize()
+                .accessibilityElement()
+                .accessibilityLabel(Text("扣 \(record.stars) 顆星"))
+            }
+
+            Text(timeLine)
+                .font(.styleCaption(candy ? 13 : 12.5))
+                .foregroundStyle(styledSubInk)
+
+            if redeemed {
+                AgreementRedeemedStamp()
+            } else if record.makeupInstanceId != nil {
+                styledMakeupRow
+            }
+        }
+        .padding(candy ? 14 : 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(
+            background: styledFill,
+            cornerRadius: tokens.cardRadius,
+            border: styledBorder,
+            flat: styledFlat
+        )
+    }
+
+    /// 「做『X』賺回 +N ⭐」——1.16 是 2pt 墨框膠囊，B／C 改成無框的淡綠膠囊。
+    private var styledMakeupRow: some View {
+        HStack(spacing: 6) {
+            Text("做「\(record.makeupTitle)」賺回")
+                .font(.styleCaption(candy ? 13 : 12.5))
+            Spacer(minLength: 6)
+            HStack(spacing: 3) {
+                Text("+\(earnBackStars)")
+                    .font(.styleNumber(candy ? 14 : 13))
+                StyleStar(size: 12)
+            }
+            .fixedSize()
+        }
+        .foregroundStyle(candy ? tokens.ink : AgreementRedeemedStamp.storybookInk)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(
+            Capsule().fill(
+                candy ? Self.candyMakeupTint : AgreementRedeemedStamp.storybookTintBg
+            )
+        )
+    }
+
+    /// B 的淡綠（＝糖果貼紙的 hygiene 類別淡底）；C 用 `E2F7F1`／`0E7C66`。
+    private static let candyMakeupTint = Color(hex: "D6F5CF")
+
+    /// 已賺回＝綠卡；小孩端的卡疊在白色「和爸媽的約定」卡裡，所以未完成的卡
+    /// 改用淡底（B `#EAF6FF`／C 暖灰）才分得出層次；家長端是白卡直接放在頁面上。
+    private var styledFill: Color {
+        if redeemed {
+            return candy ? tokens.doneFill : AgreementRedeemedStamp.storybookTintBg
+        }
+        if style == .child {
+            return candy ? tokens.bg : tokens.warmGray
+        }
+        return tokens.surface
+    }
+
+    private var styledBorder: Color? {
+        if redeemed {
+            return candy ? nil : AgreementRedeemedStamp.storybookTintBorder
+        }
+        if style == .child, !candy { return tokens.divider }
+        return nil
+    }
+
+    /// 卡中卡不再加柔影（避免白卡上浮兩層）。
+    private var styledFlat: Bool { style == .child }
+
+    private var styledInk: Color {
+        if candy { return tokens.ink }
+        return redeemed ? AgreementRedeemedStamp.storybookInk : tokens.ink
+    }
+
+    private var styledSubInk: Color {
+        if candy { return tokens.ink }
+        return redeemed ? AgreementRedeemedStamp.storybookInk : tokens.inkSoft
+    }
+
+    /// 扣星數：B 的糖果／淡色底一律墨色；C 用約定色組的暖紅。
+    private var styledDeductionInk: Color {
+        candy ? tokens.ink : Color(hex: "A0421A")
+    }
+
+    // MARK: 1.16 原樣（經典簡約）
+
+    private var legacyBody: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 text(record.reason, handwrite: 16)
@@ -572,7 +978,7 @@ struct AgreementRecordCard: View {
                         .foregroundStyle(AgreementSheetView.deductionWarm)
                     Image(systemName: "star.fill")
                         .font(.footnote)
-                        .foregroundStyle(theme.gold)
+                        .foregroundStyle(theme.starIcon)
                 }
             }
             text(timeLine, body: 12, soft: true)
@@ -646,13 +1052,29 @@ struct AgreementStepButton: View {
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
+            // 1.17 B／C：頂列圓鈕的白圓（B 藍柔影、C 細邊）；停用換實色淡底＋次要色、
+            // 不再整顆 35% 半透明（§5.2）。視覺維持 34／28pt，命中區撐到 44 以上。
+            Button(action: action) {
+                StyleCircleFace(systemName: systemName, diameter: size + 2, iconSize: size * 0.42)
+                    .styleHitArea(max(5, (46 - size) / 2))
+            }
+            .buttonStyle(StylePressScaleButtonStyle())
+        } else {
+            legacyBody
+        }
+    }
+
+    /// 1.8 經典簡約與 1.16 手繪 A，原樣。
+    private var legacyBody: some View {
         Button(action: action) {
             if parentStyle == .classic {
                 Image(systemName: systemName)
                     .font(.system(size: size * 0.42, weight: .bold))
-                    .foregroundStyle(theme.primary)
+                    .foregroundStyle(theme.primaryText)
                     .frame(width: size, height: size)
                     .background(Circle().fill(theme.primary.opacity(0.15)))
             } else {
@@ -686,6 +1108,11 @@ struct AgreementStepButton: View {
 /// chip would overflow the proposed width.
 struct WrapChipsLayout: Layout {
     var spacing: CGFloat = 8
+    /// 列與列的距離；nil＝同 `spacing`（1.16 的行為）。1.17 B／C 的貼紙排版框已撐到
+    /// 44pt，列距傳 0。
+    var lineSpacing: CGFloat? = nil
+
+    private var rowSpacing: CGFloat { lineSpacing ?? spacing }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
@@ -697,7 +1124,7 @@ struct WrapChipsLayout: Layout {
             let size = subview.sizeThatFits(.unspecified)
             if x > 0, x + size.width > maxWidth {
                 x = 0
-                y += rowHeight + spacing
+                y += rowHeight + rowSpacing
                 rowHeight = 0
             }
             x += size.width + spacing
@@ -716,7 +1143,7 @@ struct WrapChipsLayout: Layout {
             let size = subview.sizeThatFits(.unspecified)
             if x > bounds.minX, x + size.width > bounds.maxX {
                 x = bounds.minX
-                y += rowHeight + spacing
+                y += rowHeight + rowSpacing
                 rowHeight = 0
             }
             subview.place(at: CGPoint(x: x, y: y), proposal: .unspecified)

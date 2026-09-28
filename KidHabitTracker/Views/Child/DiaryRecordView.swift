@@ -172,11 +172,17 @@ struct DiaryRecordView: View {
     let onCancel: () -> Void
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 第 5 批：深色錄音頁保留（星寶陪聽的語境，同慶祝頁的夜空遮罩），
+    /// 但 B／C 拿掉格線紙、墨框、硬陰影與旋轉，字型換成 §2.5（`.classic` 是 1.16 原樣）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @State private var confirmDiscard = false
     @State private var cursorBlink = false
     @State private var pulse = false
 
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+    private var isStyled: Bool { !visualStyle.isLegacyLook }
+    private var candy: Bool { visualStyle == .candy }
 
     private var elapsedText: String {
         screenshotDemo ? "0:23" : recorder.elapsed.diaryClockString
@@ -201,7 +207,7 @@ struct DiaryRecordView: View {
             VStack(spacing: 0) {
                 // 頂部計時
                 Text(elapsedText)
-                    .font(.doodleDisplay(15))
+                    .font(isStyled ? .styleNumber(16) : .doodleDisplay(15))
                     .foregroundStyle(theme.cream.opacity(0.85))
                     .padding(.top, 18)
                     .accessibilityLabel("已經錄了 \(elapsedText)")
@@ -215,8 +221,9 @@ struct DiaryRecordView: View {
 
                 // 星寶歪頭聽＋不等高波形
                 HStack(alignment: .bottom, spacing: 16) {
+                    // §2.3：B 星寶 −8°、C 不轉（1.16 是歪頭 +8°）。
                     MascotView(mood: .listening, size: 64)
-                        .rotationEffect(.degrees(8))
+                        .rotationEffect(.degrees(isStyled ? (candy ? -8 : 0) : 8))
                     DiaryWaveformView(level: screenshotDemo ? 0.65 : recorder.level)
                         .frame(width: 104, height: 36)
                         .padding(.bottom, 8)
@@ -227,17 +234,26 @@ struct DiaryRecordView: View {
                     .padding(.top, 26)
 
                 Text("說完了就按一下")
-                    .font(.doodleHandwrite(16))
+                    .font(isStyled ? .styleBody(candy ? 16 : 15) : .doodleHandwrite(16))
                     .foregroundStyle(theme.cream)
                     .padding(.top, 14)
 
                 Button {
                     confirmDiscard = true
                 } label: {
-                    Text("先不要記")
-                        .font(.doodleBody(14))
-                        .foregroundStyle(theme.cream.opacity(0.55))
-                        .underline()
+                    if isStyled {
+                        Text("先不要記")
+                            .font(.styleCaption(14))
+                            .foregroundStyle(theme.cream.opacity(0.7))
+                            .underline()
+                            // 命中區撐到 44（§5.2），視覺不變。
+                            .styleHitArea(12)
+                    } else {
+                        Text("先不要記")
+                            .font(.doodleBody(14))
+                            .foregroundStyle(theme.cream.opacity(0.55))
+                            .underline()
+                    }
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 22)
@@ -264,7 +280,53 @@ struct DiaryRecordView: View {
 
     // MARK: 字幕卡
 
+    @ViewBuilder
     private var captionCard: some View {
+        if isStyled {
+            styledCaptionCard
+        } else {
+            legacyCaptionCard
+        }
+    }
+
+    /// 1.17 B／C：白色一般卡片（深色底上柔影本來就看不太到，靠白卡本身界定），
+    /// 拿掉格線紙、墨框、黑色硬陰影與 −0.7° 旋轉。
+    private var styledCaptionCard: some View {
+        Group {
+            if !speechActive && captionText.isEmpty {
+                VStack(spacing: 8) {
+                    Text("錄好也聽得到喔")
+                        .font(.styleTitle(candy ? 17 : 16))
+                        .foregroundStyle(tokens.ink)
+                    Text("星寶正在用心聽")
+                        .font(.styleCaption(13))
+                        .foregroundStyle(tokens.inkSoft)
+                }
+                .frame(maxWidth: .infinity, minHeight: 120)
+            } else if captionText.isEmpty {
+                (Text("星寶在聽…")
+                    .foregroundStyle(tokens.inkSoft)
+                 + Text(verbatim: " ▍")
+                    .foregroundStyle(tokens.ink.opacity(cursorBlink ? 0.1 : 0.35)))
+                    .font(.styleBody(candy ? 16 : 15))
+            } else {
+                (Text(captionText)
+                    .foregroundStyle(tokens.ink)
+                 + Text(verbatim: " ▍")
+                    .foregroundStyle(tokens.ink.opacity(cursorBlink ? 0.1 : 0.35)))
+                    .font(.styleBody(candy ? 16 : 15))
+            }
+        }
+        .lineSpacing(6)
+        .padding(16)
+        .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: cursorBlink)
+        .frame(maxWidth: .infinity, minHeight: 150, maxHeight: 240, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
+        .doodleCardStyle(cornerRadius: tokens.cardRadius)
+    }
+
+    /// 1.16 原樣。
+    private var legacyCaptionCard: some View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(theme.paper)
@@ -321,7 +383,53 @@ struct DiaryRecordView: View {
 
     // MARK: 停止鈕
 
+    @ViewBuilder
     private var stopButton: some View {
+        if isStyled {
+            styledStopButton
+        } else {
+            legacyStopButton
+        }
+    }
+
+    /// 1.17 B／C：B＝主題糖果色圓＋5pt 白邊、墨色方塊；C＝白圓、主題按鈕色方塊。
+    /// 脈動外圈改主題色（B `candy`、C `vivid`）；方塊不再微歪。
+    private var styledStopButton: some View {
+        Button(action: onStop) {
+            ZStack {
+                // 脈動外圈（動畫，不是半透明灰化）
+                Circle()
+                    .fill(candy ? tokens.candy : tokens.vivid)
+                    .frame(width: 112, height: 112)
+                    .scaleEffect(pulse ? 1.22 : 1.0)
+                    .opacity(pulse ? 0.12 : 0.5)
+                    .animation(
+                        reduceMotion ? nil : .easeInOut(duration: 1.6).repeatForever(autoreverses: true),
+                        value: pulse
+                    )
+                Circle()
+                    .fill(candy ? tokens.candy : tokens.surface)
+                    .frame(width: 94, height: 94)
+                    .overlay(Circle().strokeBorder(Color.white, lineWidth: candy ? 5 : 0))
+                if recorder.isFinishing {
+                    // audio 收尾在背景跑（模擬器可能拖秒）：轉圈代替方塊
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(candy ? tokens.ink : tokens.button)
+                } else {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(candy ? tokens.ink : tokens.button)
+                        .frame(width: 28, height: 28)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(recorder.isFinishing)
+        .accessibilityLabel("說完了，停止錄音")
+    }
+
+    /// 1.16 原樣。
+    private var legacyStopButton: some View {
         Button(action: onStop) {
             ZStack {
                 // 脈動外圈
@@ -367,6 +475,10 @@ struct DiaryWaveformView: View {
     var level: Float
 
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 B／C：棒子不再微歪（§2.3 C 完全不旋轉、B 只留星寶等三種小角度），
+    /// 顏色用深色主按鈕上的黃（B `#FFE066`、C `#FFC83D`）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     /// 每條棒的基準高度比例與微歪角度（固定 pattern，手繪感）
     private static let pattern: [(base: CGFloat, tilt: Double)] = [
@@ -392,9 +504,9 @@ struct DiaryWaveformView: View {
                 let energy = 0.25 + 0.75 * CGFloat(level)
                 let wobble = time == 0 ? 1.0 : 0.82 + 0.18 * sin(time * 5.2 + Double(i) * 1.1)
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(theme.gold)
+                    .fill(visualStyle.isLegacyLook ? theme.gold : tokens.inkButtonIcon)
                     .frame(width: 6, height: max(6, 34 * entry.base * energy * wobble))
-                    .rotationEffect(.degrees(entry.tilt))
+                    .rotationEffect(.degrees(visualStyle.isLegacyLook ? entry.tilt : 0))
             }
         }
         .frame(height: 36, alignment: .center)
@@ -410,16 +522,14 @@ struct DiaryMicDeniedView: View {
 
     var body: some View {
         ZStack {
-            theme.bgBase.ignoresSafeArea()
+            DiaryNoticeBackdrop()
             DoodleCard(tilt: -1.2) {
                 VStack(spacing: 14) {
                     MascotView(mood: .thinking, size: 72)
                     Text("星寶聽不到你的聲音")
-                        .font(.doodleDisplay(21))
-                        .foregroundStyle(theme.ink)
+                        .diaryNoticeTitle()
                     Text("請大人到「設定」裡打開麥克風，\n星寶才能幫你記日記喔。")
-                        .font(.doodleHandwrite(16))
-                        .foregroundStyle(theme.inkSoft)
+                        .diaryNoticeBody()
                         .multilineTextAlignment(.center)
 
                     Button("去設定") {
@@ -429,10 +539,7 @@ struct DiaryMicDeniedView: View {
                     }
                     .buttonStyle(.doodle(.primary, fullWidth: true))
 
-                    Button("先回去") { onClose() }
-                        .font(.doodleHandwrite(15))
-                        .foregroundStyle(theme.inkSoft)
-                        .buttonStyle(.plain)
+                    DiaryNoticeSecondaryButton(title: "先回去") { onClose() }
                 }
                 .padding(24)
             }
@@ -453,29 +560,104 @@ struct DiaryFinalizeFailedView: View {
 
     var body: some View {
         ZStack {
-            theme.bgBase.ignoresSafeArea()
+            DiaryNoticeBackdrop()
             DoodleCard(tilt: -1.2) {
                 VStack(spacing: 14) {
                     MascotView(mood: .thinking, size: 72)
                     Text("咦，剛剛的聲音沒有收好")
-                        .font(.doodleDisplay(21))
-                        .foregroundStyle(theme.ink)
+                        .diaryNoticeTitle()
                     Text("星寶不小心沒把錄音收進口袋，\n再說一次給星寶聽好嗎？")
-                        .font(.doodleHandwrite(16))
-                        .foregroundStyle(theme.inkSoft)
+                        .diaryNoticeBody()
                         .multilineTextAlignment(.center)
 
                     Button("再說一次") { onRetry() }
                         .buttonStyle(.doodle(.primary, fullWidth: true))
 
-                    Button("先回去") { onClose() }
-                        .font(.doodleHandwrite(15))
-                        .foregroundStyle(theme.inkSoft)
-                        .buttonStyle(.plain)
+                    DiaryNoticeSecondaryButton(title: "先回去") { onClose() }
                 }
                 .padding(24)
             }
             .padding(28)
+        }
+    }
+}
+
+// MARK: - 溫和提示卡的共用樣式（1.17 第 5 批）
+
+/// 麥克風被拒／錄音沒收好兩張提示卡的背景：B／C 用日記 tab 同一個背景（天空藍星點／
+/// 白底主題色帶）；1.16 手繪 A 維持淺底色。
+private struct DiaryNoticeBackdrop: View {
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
+
+    var body: some View {
+        if visualStyle.isLegacyLook {
+            theme.bgBase.ignoresSafeArea()
+        } else {
+            StyleBackdrop(band: .hero)
+        }
+    }
+}
+
+extension View {
+    /// 日記溫和提示卡的標題：B 21／C 20（§2.5 卡片標題 900）；1.16 `doodleDisplay(21)`。
+    func diaryNoticeTitle() -> some View {
+        modifier(DiaryNoticeTextModifier(role: .title))
+    }
+
+    /// 內文：B 16／C 15（§2.5 內文 700，次要字）；1.16 `doodleHandwrite(16)`。
+    func diaryNoticeBody() -> some View {
+        modifier(DiaryNoticeTextModifier(role: .body))
+    }
+
+}
+
+/// 「先回去」這類次要文字鈕：B／C 字型換 §2.5、命中區撐到 44（§5.2）；1.16 原樣。
+private struct DiaryNoticeSecondaryButton: View {
+    let title: LocalizedStringKey
+    let action: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    var body: some View {
+        if visualStyle.isLegacyLook {
+            Button(title, action: action)
+                .font(.doodleHandwrite(15))
+                .foregroundStyle(theme.inkSoft)
+                .buttonStyle(.plain)
+        } else {
+            Button(action: action) {
+                Text(title)
+                    .font(.styleBody(visualStyle == .candy ? 15 : 14))
+                    .foregroundStyle(tokens.inkSoft)
+                    .styleHitArea(12)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+private struct DiaryNoticeTextModifier: ViewModifier {
+    enum Role { case title, body }
+    let role: Role
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    func body(content: Content) -> some View {
+        let candy = visualStyle == .candy
+        switch (role, visualStyle.isLegacyLook) {
+        case (.title, true):
+            content.font(.doodleDisplay(21)).foregroundStyle(theme.ink)
+        case (.title, false):
+            content.font(.styleTitle(candy ? 21 : 20)).foregroundStyle(tokens.ink)
+        case (.body, true):
+            content.font(.doodleHandwrite(16)).foregroundStyle(theme.inkSoft)
+        case (.body, false):
+            content.font(.styleBody(candy ? 16 : 15)).foregroundStyle(tokens.inkSoft)
         }
     }
 }

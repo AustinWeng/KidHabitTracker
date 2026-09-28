@@ -9,7 +9,7 @@ struct DataSeeder {
     /// Avoid compound symbols like `figure.and.child.holdinghands` — their
     /// internal sublayers (e.g. "child1") can log noisy
     /// "No symbol named … found in system symbol set" warnings on iOS 26.
-    private static let childAvatars = [
+    static let childAvatars = [
         "figure.child", "face.smiling.inverse", "star.circle.fill",
         "heart.circle.fill", "moon.circle.fill"
     ]
@@ -190,7 +190,7 @@ struct DataSeeder {
         ("new_book", "買一本新書", "book.closed.fill", 30, .medium),
         ("choose_weekend", "選週末活動", "figure.hiking", 40, .medium),
         ("small_toy", "小玩具", "teddybear.fill", 50, .medium),
-        ("theme_park_day", "遊樂園一日遊", "ferriswheel", 100, .large),
+        ("theme_park_day", "遊樂園一日遊", "ticket.fill", 100, .large),
         ("new_game", "新遊戲", "gamecontroller.fill", 120, .large),
         ("wish_grand_prize", "許願清單大獎", "star.fill", 250, .epic),
     ]
@@ -210,7 +210,10 @@ struct DataSeeder {
     }
 
     private static func seedDefaultRewards(family: Family, in context: ModelContext) {
-        for entry in defaultRewards {
+        // 1.17：同星數的獎勵依建立時間排（`sortedInCatalogOrder`）。預設獎勵的建立時間明確
+        // 照目錄順序各錯開 1 毫秒——不靠時鐘解析度，「選晚餐菜色」一定排在「晚睡 15 分鐘」前面。
+        let base = Date()
+        for (index, entry) in defaultRewards.enumerated() {
             let reward = Reward(
                 family: family,
                 title: localizedSeedTitle(entry.title),
@@ -219,6 +222,7 @@ struct DataSeeder {
                 tier: entry.tier,
                 builtinKey: entry.key
             )
+            reward.createdAt = base.addingTimeInterval(Double(index) * 0.001)
             context.insert(reward)
         }
     }
@@ -384,6 +388,44 @@ struct DataSeeder {
         pei.birthDate = Calendar.current.date(byAdding: .month, value: -(4 * 12 + 6), to: Date())
         context.insert(pei)
 
+        /// 依家人順序（插入順序）的小孩，供下方輪替主題色用。
+        var demoChildren: [UserProfile] = [jie, pei]
+
+        // 1.17 版面測試：-screenshotExtraChildren=N 多加 N 個小孩（超過 5 只取前 5 個），驗證「誰在使用？」
+        // 3 個以上小孩時的分排（ChildCardGridLayout）。整個 seedScreenshotDemoData 已在 #if DEBUG 內。
+        if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("-screenshotExtraChildren=") }),
+           let extra = Int(arg.dropFirst("-screenshotExtraChildren=".count)), extra > 0 {
+            let extras: [(name: String, icon: String)] = [
+                ("小宇", "hare.fill"), ("安安", "tortoise.fill"), ("樂樂", "leaf.fill"),
+                ("朵朵", "sun.max.fill"), ("阿寶", "moon.stars.fill"),
+            ]
+            for (index, item) in extras.prefix(extra).enumerated() {
+                let kid = UserProfile(family: family, name: item.name, role: .child, avatarName: item.icon)
+                kid.currentStars = 5 * (index + 1)
+                kid.birthDate = Calendar.current.date(byAdding: .year, value: -(3 + index), to: Date())
+                context.insert(kid)
+                demoChildren.append(kid)
+            }
+        }
+        // 1.17：各畫面依建立時間列小孩（`sortedInFamilyOrder`）。示範小孩的建立時間明確錯開
+        // 1 秒，家人順序固定是阿倢、沛沛、其餘——不靠時鐘解析度，商店截圖每次都一樣。
+        for (offset, child) in demoChildren.enumerated() where offset > 0 {
+            child.createdAt = jie.createdAt.addingTimeInterval(TimeInterval(offset))
+        }
+
+        // 1.17 第 4 批：選人畫面與家長總覽的小孩卡各用**該小孩自己的**主題色
+        //（§3.1 ProfilePickerView／DashboardView）。demo 資料原本不寫
+        // `doodlePalette.<id>`，卡片會全部落到預設的粉紅，§5.2 矩陣的
+        //「每個小孩各自顏色」就驗不到——這裡依家人順序輪替四色。
+        // `-screenshotPalette=` 只覆寫「目前這個人」的色，不會蓋掉這些。
+        let demoPalettes = DoodlePalette.allCases
+        for (index, kid) in demoChildren.enumerated() {
+            UserDefaults.standard.set(
+                demoPalettes[index % demoPalettes.count].rawValue,
+                forKey: "doodlePalette.\(kid.id.uuidString)"
+            )
+        }
+
         // Growth history for the S4 screenshots: ~9 measurements over the
         // last year each, tracking just above the WHO girls median (P50–P60)
         // so the chart shows a natural, believable curve.
@@ -463,6 +505,38 @@ struct DataSeeder {
             context.insert(instance)
         }
 
+        // 1.17 風格驗收鉤子：-screenshotTaskStates=six 讓阿倢的「今天」頁同時出現
+        // 六種任務卡（待完成／已完成／審核中／退回／部分完成／過期），供 §5.2 的
+        // 「風格 × 顏色」矩陣一次比對到所有狀態樣式。純 DEBUG 示範資料。
+        if ProcessInfo.processInfo.arguments.contains("-screenshotTaskStates=six") {
+            let extraStates: [(String, TaskStatus)] = [
+                ("take_out_trash", .rejected),
+                ("jump_rope", .partial),
+                ("pack_schoolbag", .expired),
+            ]
+            for (key, status) in extraStates {
+                guard let template = templates.first(where: { $0.builtinKey == key }) else { continue }
+                let assignment = TaskAssignment(template: template, assignedTo: jie, recurrenceRule: .daily)
+                context.insert(assignment)
+                let instance = TaskInstance(assignment: assignment, date: today)
+                instance.status = status
+                switch status {
+                case .rejected:
+                    instance.submittedAt = Calendar.current.date(byAdding: .hour, value: -3, to: Date())
+                    instance.reviewedAt = Calendar.current.date(byAdding: .hour, value: -1, to: Date())
+                    // 未走 String(localized:)：避免字串目錄被自動擷取出一個只給截圖用的 key。
+                    instance.rejectionReason = "垃圾袋還在門口喔，再檢查一次"
+                case .partial:
+                    instance.submittedAt = Calendar.current.date(byAdding: .hour, value: -4, to: Date())
+                    instance.reviewedAt = Calendar.current.date(byAdding: .hour, value: -2, to: Date())
+                    instance.pointsAwarded = max(1, template.pointValue / 2)
+                default:
+                    break
+                }
+                context.insert(instance)
+            }
+        }
+
         // Younger child's tasks: 1 approved, 1 submitted, 1 pending
         let peiTasks: [(String, TaskStatus)] = [
             ("brush_teeth", .approved),
@@ -492,21 +566,22 @@ struct DataSeeder {
         // Redemption demo rows so the parent-side screenshots exercise the
         // pending-redemption banner/queue and the dashboard history list:
         // one pending request (沛沛) + two resolved ones (阿倢).
-        let rewardCatalog = (family.rewards ?? []).sorted { $0.cost < $1.cost }
-        if let cheap = rewardCatalog.first {
+        // 1.17：用獎勵目錄的順序（同星數再比建立時間），核准的那筆每次都是同一個獎勵。
+        let picks = demoRedemptionRewards(from: family.rewards ?? [])
+        if let cheap = picks.pending {
             let pending = RewardRedemption(reward: cheap, redeemedBy: pei)
             pending.requestedAt = Calendar.current.date(byAdding: .hour, value: -2, to: Date()) ?? Date()
             context.insert(pending)
         }
-        if rewardCatalog.count > 2 {
-            let approved = RewardRedemption(reward: rewardCatalog[2], redeemedBy: jie)
+        if let approvedReward = picks.approved {
+            let approved = RewardRedemption(reward: approvedReward, redeemedBy: jie)
             approved.status = .approved
             approved.requestedAt = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
             approved.resolvedAt = approved.requestedAt.addingTimeInterval(3600)
             context.insert(approved)
         }
-        if rewardCatalog.count > 3 {
-            let denied = RewardRedemption(reward: rewardCatalog[3], redeemedBy: jie)
+        if let deniedReward = picks.denied {
+            let denied = RewardRedemption(reward: deniedReward, redeemedBy: jie)
             denied.status = .denied
             denied.requestedAt = Calendar.current.date(byAdding: .day, value: -3, to: Date()) ?? Date()
             denied.resolvedAt = denied.requestedAt.addingTimeInterval(3600)
@@ -515,25 +590,7 @@ struct DataSeeder {
 
         // 1.9 約定機制 demo rows（-screenshotAgreement 驗證／行銷截圖用）：
         // 阿倢 1 筆進行中（帶補救任務，今天頁出現 🤝 卡）＋ 1 筆已賺回。
-        let makeup = TaskInstance(
-            makeupFor: jie, title: String(localized: "幫忙擦桌子"), pointValue: 2, date: today
-        )
-        context.insert(makeup)
-        let activePenalty = PenaltyRecord(
-            child: jie, reason: String(localized: "沒收拾玩具"), stars: 2,
-            makeupInstanceId: makeup.id, makeupTitle: makeup.makeupTitle
-        )
-        activePenalty.createdAt = Calendar.current.date(byAdding: .hour, value: -1, to: Date()) ?? Date()
-        context.insert(activePenalty)
-
-        let redeemedPenalty = PenaltyRecord(
-            child: jie, reason: String(localized: "賴皮不睡覺"), stars: 1,
-            makeupInstanceId: UUID(), makeupTitle: String(localized: "自己收玩具")
-        )
-        redeemedPenalty.redeemedStars = 1
-        redeemedPenalty.statusEnum = .redeemed
-        redeemedPenalty.createdAt = Calendar.current.date(byAdding: .day, value: -6, to: Date()) ?? Date()
-        context.insert(redeemedPenalty)
+        seedDemoAgreements(for: jie, now: Date(), in: context)
 
         // 1.11 語音日記 demo（-screenshotDiary 驗證／行銷截圖用）：
         // 阿倢 2 篇 —— 溜滑梯畫恐龍（happy＋照片）＋游泳好累（sleepy）。
@@ -567,6 +624,52 @@ struct DataSeeder {
         seedDemoTrips(familyId: family.id, participants: [jie, pei], in: context)
 
         try? context.save()
+    }
+
+    /// 示範兌換三筆各用哪個獎勵：待審＝目錄第一個、核准＝第三個、拒絕＝第四個。
+    ///
+    /// 目錄順序＝`sortedInCatalogOrder()`（同星數再比建立時間）。`family.rewards` 的順序是資料庫
+    /// 列順序、每次不一定一樣；只照星數排的話，兩個 15 星的預設獎勵誰排第三不固定，核准的那筆
+    /// 會在兩者之間跳（1.17 商店截圖）。
+    static func demoRedemptionRewards(from rewards: [Reward]) -> (pending: Reward?, approved: Reward?, denied: Reward?) {
+        let catalog = rewards.sortedInCatalogOrder()
+        return (
+            catalog.first,
+            catalog.count > 2 ? catalog[2] : nil,
+            catalog.count > 3 ? catalog[3] : nil
+        )
+    }
+
+    /// 1.9 約定機制的示範資料：一筆「今天建立」、進行中的約定（帶今天的補救任務，小孩今天頁
+    /// 出現「和爸媽的約定」卡）＋一筆 6 天前、已賺回的約定。
+    ///
+    /// 1.17：進行中那筆的建立時間原本是「種資料當下減 1 小時」，午夜到凌晨 1 點之間種的會落到
+    /// 昨天；今天頁只列今天建立的約定（`AgreementNoticeTracker.isCreatedToday`），約定卡就不見了
+    /// （商店截圖 iPad 01 在 0 點後重拍時少了這張卡）。改成不早於今天 00:00。
+    static func seedDemoAgreements(
+        for child: UserProfile, now: Date, calendar: Calendar = .current, in context: ModelContext
+    ) {
+        let today = calendar.startOfDay(for: now)
+        let makeup = TaskInstance(
+            makeupFor: child, title: String(localized: "幫忙擦桌子"), pointValue: 2, date: today
+        )
+        context.insert(makeup)
+        let activePenalty = PenaltyRecord(
+            child: child, reason: String(localized: "沒收拾玩具"), stars: 2,
+            makeupInstanceId: makeup.id, makeupTitle: makeup.makeupTitle
+        )
+        let oneHourAgo = calendar.date(byAdding: .hour, value: -1, to: now) ?? now
+        activePenalty.createdAt = max(today, oneHourAgo)
+        context.insert(activePenalty)
+
+        let redeemedPenalty = PenaltyRecord(
+            child: child, reason: String(localized: "賴皮不睡覺"), stars: 1,
+            makeupInstanceId: UUID(), makeupTitle: String(localized: "自己收玩具")
+        )
+        redeemedPenalty.redeemedStars = 1
+        redeemedPenalty.statusEnum = .redeemed
+        redeemedPenalty.createdAt = calendar.date(byAdding: .day, value: -6, to: now) ?? now
+        context.insert(redeemedPenalty)
     }
 
     /// 絕對日期（當地時區 00:00）—— demo 旅行不相對今天，截圖與測試才穩定。

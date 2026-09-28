@@ -45,8 +45,9 @@ struct DiaryExportView: View {
         _selectedChildID = State(initialValue: preselectedChildID)
     }
 
+    /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`）。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }
+        allProfiles.filter { $0.role == .child }.sortedInFamilyOrder()
     }
 
     /// 只列有日記的小孩（規格：空狀態另外呈現）。
@@ -260,19 +261,14 @@ struct DiaryExportView: View {
             }
 
             if !isExporting {
-                Button {
+                DiaryExportActionButton(
+                    title: selectedChild.map {
+                        String(localized: "匯出 \($0.name) 的日記")
+                    } ?? String(localized: "匯出日記"),
+                    disabled: selectedChild == nil
+                ) {
                     startExport()
-                } label: {
-                    DoodleActionLabel(
-                        text: selectedChild.map {
-                            String(localized: "匯出 \($0.name) 的日記")
-                        } ?? String(localized: "匯出日記"),
-                        fill: theme.gold
-                    )
-                    .opacity(selectedChild == nil ? 0.45 : 1)
                 }
-                .buttonStyle(.plain)
-                .disabled(selectedChild == nil)
                 .diaryExportCardRow(background: theme.paper)
             }
         } footer: {
@@ -408,6 +404,37 @@ private struct DiaryExportCardRowModifier: ViewModifier {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .doodleCardStyle(background: background, cornerRadius: 16)
                 .doodleListRow(vertical: 3)
+        }
+    }
+}
+
+/// 日記備份頁的「匯出日記」鈕（元件型錄也用它示範停用樣式）。
+/// - 經典簡約兩條路：1.16 原樣——`.plain`，沒選小孩時 45% 半透明。
+/// - 1.17 B／C：`DoodleActionLabel` 自己畫實色停用樣式；按壓回饋改縮放，因為 `.plain` 在停用時
+///   會被系統整顆淡化約 50%（iOS 26.5 實測），實色停用樣式就又變回半透明（§5.2）。
+struct DiaryExportActionButton: View {
+    let title: String
+    let disabled: Bool
+    let action: () -> Void
+
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+
+    var body: some View {
+        if parentStyle != .classic && !visualStyle.isLegacyLook {
+            Button(action: action) {
+                DoodleActionLabel(text: title, fill: theme.gold)
+            }
+            .buttonStyle(StylePressScaleButtonStyle())
+            .disabled(disabled)
+        } else {
+            Button(action: action) {
+                DoodleActionLabel(text: title, fill: theme.gold)
+                    .opacity(disabled ? 0.45 : 1)
+            }
+            .buttonStyle(.plain)
+            .disabled(disabled)
         }
     }
 }

@@ -1,0 +1,337 @@
+import Foundation
+import SwiftData
+
+// MARK: - 建立者路線的步驟 6、7（SYNC_1.17_SPEC.md §3.2、§4.3、§4.4 I2、§4.8；SYNC_PR6A_DESIGN.md §2、§8）
+//
+// 這個檔案把「先寫成功再改本機」做成**型別層面**的保證，而不是靠人記得順序：
+//
+//   ┌ CreatorPublisher.publish ─────────────────────────────────────────────┐
+//   │  while:                                                               │
+//   │    CreatorServerState(record:)  ← B 一定從**這一次**的伺服器記錄重建    │
+//   │    build(state)                 ← 步驟 2c–4（合併 canonical 與成員）   │
+//   │    CreatorPublishPlanner.plan   ← 步驟 5＋6（純函式，可重算）          │
+//   │    saveFamilyRecord             ← 整個檔案只有這一個呼叫點             │
+//   │      成功  → CreatorPublishOutcome（**唯一的生產者**）                 │
+//   │      衝突  → 丟掉 plan，用較新的記錄回到迴圈開頭，最多 2 次            │
+//   └───────────────────────────────────────────────────────────────────────┘
+//            │ 只有拿得到 outcome 才做得了步驟 7
+//            ▼
+//     CreatorPublishCommit.commit(outcome:…)   本機星星 → outbox → 鏡像 → 日誌 → 決定集合
+//
+// `CreatorPublishOutcome` 的 `init` 是 `private`，只有 `publish` 的成功分支做得出來：
+// 「寫入失敗卻改了本機星星」在型別層面就寫不出來（同 `ServerBaseline`、`ParentPINProof` 的招）。
+
+// MARK: - 發布結果
+
+/// 條件寫入**真的成功**的一輪。拿得到它，就代表伺服器上已經有 V 與 A 了。
+struct CreatorPublishOutcome: Sendable {
+
+    /// 步驟 5／6 算出來、而且真的寫出去的那一份。
+    let plan: CreatorPublishPlan
+    /// 這一輪的 B（步驟 7 的 §4.8 比對要用：本機值對不起來而且本機時鐘比 canonical 新
+    /// ＝同一個 Apple ID 上的別台改的，這一輪不覆蓋，F18）。
+    let baselineValues: [UUID: StarsValue]
+    let code: String
+    let epoch: String
+    /// 寫成功之後伺服器回來的那一版（下一輪的 `base`、診斷用）。
+    let savedRecord: FamilyRecordDTO
+    /// 總共嘗試了幾次（1＝一次就過，2 或 3＝中間遇過 serverRecordChanged）。
+    let attempts: Int
+    let now: Date
+
+    /// **只有 `CreatorPublisher.publish` 的成功分支做得出來。**
+    fileprivate init(plan: CreatorPublishPlan, baselineValues: [UUID: StarsValue],
+                     code: String, epoch: String, savedRecord: FamilyRecordDTO,
+                     attempts: Int, now: Date) {
+        self.plan = plan
+        self.baselineValues = baselineValues
+        self.code = code
+        self.epoch = epoch
+        self.savedRecord = savedRecord
+        self.attempts = attempts
+        self.now = now
+    }
+
+    /// V：要寫進本機 store 的值（含同一個 `starsUpdatedAt`）。
+    var values: [UUID: StarsValue] { plan.values }
+    var extras: FamilyRecordExtras { plan.extras }
+}
+
+enum CreatorPublishError: Error, Equatable {
+    /// 伺服器記錄沒有 dataJSON 或解不開 ⇒ **沒有基準就沒有正確答案**，這一輪一個事件都不套用、
+    /// 什麼都不寫（1.16 在同一種情況是「雲端資料無法解析，已暫停同步」）。
+    case noBaseline
+    /// 伺服器記錄由比這台新的 App 寫出（`SnapshotVersionProbe.isFromNewerApp`）：不能讀也不能
+    /// 覆寫，**整輪不發布**（`build` 不會被呼叫、`saveFamilyRecord` 不會發生），呼叫端設
+    /// `syncBlockedNeedsUpgrade` 請使用者更新——語意照 1.16 `CloudKitSyncService.performSync`
+    /// 的版本閘門。`version` 是記錄上的快照版本（診斷用）。
+    case needsUpgrade(version: Int?)
+    /// 這一輪被呼叫端喊停（代碼換了、家庭沒了、`mayStillMerge` 翻假）。
+    case stopped
+}
+
+// MARK: - 發布（步驟 6）
+
+/// `@MainActor`：唯一的呼叫點是 `CloudKitSyncService`（整個類別都是 `@MainActor`）。
+/// 每一個 `await` 都是一段重入窗口（F15），所以 `build` 閉包的第一件事必須是 `mayStillMerge`。
+@MainActor
+struct CreatorPublisher {
+
+    /// 和 1.16 的 `CloudKitSyncService.maxConflictRetries` 同一個值（§3.2 步驟 6：最多 2 次）。
+    static let maxConflictRetries = 2
+
+    let gateway: any FamilyCloudGateway
+
+    init(gateway: any FamilyCloudGateway) {
+        self.gateway = gateway
+    }
+
+    /// 步驟 5 ＋ 6。
+    ///
+    /// - Parameters:
+    ///   - serverRecord: 步驟 2 讀回來的 `family-<code>`。**不是 optional**：建立者路線的前提是
+    ///     記錄上有 `extSyncState`（`FamilySyncRoute.decide` 看它），所以記錄一定存在；
+    ///     記錄不存在的家庭會落到 1.16 的 read-merge-write（那邊才有 `mayCreateFamilyRecord`）。
+    ///   - build: 步驟 2c–4。**每一次嘗試都會被呼叫一次**——衝突重試要用較新的 canonical
+    ///     重新合併、重新匯出，沿用上一次的匯出等於把別台剛寫的內容蓋掉。
+    ///     回 nil ＝ 這一輪停手（`mayStillMerge` 翻假），丟 `.stopped`。
+    /// - Returns: 條件寫入成功的那一輪。步驟 7 只吃這個型別。
+    func publish(serverRecord: FamilyRecordDTO,
+                 context: CreatorPublishContext,
+                 build: (CreatorServerState) async -> CreatorRoundContent?) async throws -> CreatorPublishOutcome {
+        var record = serverRecord
+        var attempt = 1
+        while true {
+            // 步驟 2：**B 一定從這一次要寫入的那筆記錄重建**。沿用上一次的 B 再把同一批事件
+            // 加一次，就是 F1 的教科書寫法（別台已經套過、A 也更新了，我們的 B 卻是舊的）。
+            // 版本探測也在這裡（`.needsUpgrade`）：比這台新的記錄整輪不發布，重試拿到的也一樣。
+            let state = try CreatorServerState(record: record, context: context)
+            // 步驟 2c–4：合併 canonical 與成員、匯出。
+            guard let content = await build(state) else { throw CreatorPublishError.stopped }
+            // 步驟 5＋6：純函式，重試時整份重算。
+            let plan = try CreatorPublishPlanner.planWithinBudget(state: state, content: content, context: context)
+            do {
+                // **整個建立者路線唯一的 `saveFamilyRecord`**：V 與 A 在同一次條件寫入裡
+                // 一起寫出去（§4.4 I2）。分成兩次寫 ＝ 中間斷線就是「已套用沒記帳」。
+                let saved = try await gateway.saveFamilyRecord(base: record,
+                                                              name: context.recordName,
+                                                              fields: plan.fields)
+                return CreatorPublishOutcome(plan: plan,
+                                             baselineValues: state.baseline.values,
+                                             code: context.code,
+                                             epoch: state.epoch,
+                                             savedRecord: saved,
+                                             attempts: attempt,
+                                             now: context.now)
+            } catch let error as FamilyCloudError where error.code == .serverRecordChanged {
+                // 丟掉這一輪的 plan（V、fields 全部作廢），用較新的記錄從步驟 2 重做。
+                // **PendingPublishJournal 不清、不重算**：它是持久檔案，只有真的寫成功
+                // 才在步驟 7 移除已寫出的項目（F3）。
+                guard attempt <= Self.maxConflictRetries, let fresher = error.serverRecord else { throw error }
+                attempt += 1
+                record = fresher
+            }
+        }
+    }
+}
+
+// MARK: - 步驟 7：寫入成功之後（順序固定，每一項只有一個呼叫點）
+
+/// 1. 本機 store 的星星（用同一個 `starsUpdatedAt`）
+/// 2. 清 outbox 中已經進 A 或已決定的事件
+/// 3. 更新 `AppliedMirror`
+/// 4. 清 `PendingPublishJournal` 中這一輪真的寫出去的項目
+/// 5. 清本機那份「家長對舊世代事件的決定」中這一輪處理掉的 id
+///
+/// 第 1 項和第 2 項之間 App 被殺掉：下一輪 canonical 已含這些事件，id 在 A 裡會被移除，
+/// 重算結果正確（§4.5 第 4 列）。所以順序是「先改 store、再清 outbox」，**不能反過來**。
+@MainActor
+enum CreatorPublishCommit {
+
+    struct Report: Sendable, Equatable {
+        /// 真的被改寫的小孩數。
+        var starsWritten: Int = 0
+        /// §4.8 判定為「無法解釋」、這一輪不覆蓋的小孩（確認卡在 PR7）。
+        var unexplained: [UUID] = []
+        var outboxRemoved: Int = 0
+        var mirrorSaved = false
+        var journalCleared: Int = 0
+        var approvalsCleared = false
+        /// 本機 store 存檔失敗：這一輪的星星改動已經整批退回（伺服器上的值不受影響，
+        /// 下一輪重算會再寫一次）。
+        var storeSaveFailed = false
+    }
+
+    /// - Parameter discarded: 捨棄清單（§6.3）裡的小孩不碰，和成員路線 `recalculateLocalStars`
+    ///   同一條規則。建立者路線目前沒有捨棄清單（它是成員記錄上的 `discardedJSON`），接線時
+    ///   傳預設的空清單即可；留這個入口是讓兩條路線的規則長得一樣。
+    @discardableResult
+    static func commit(_ outcome: CreatorPublishOutcome,
+                       children: [UserProfile],
+                       context: ModelContext,
+                       store: CreatorSyncStore,
+                       outbox: StarEventOutbox,
+                       journal: any PendingPublishSource = EmptyPendingPublishSource(),
+                       discarded: DiscardList = DiscardList(),
+                       defaults: UserDefaults = .standard) -> Report {
+        var report = Report()
+
+        // 1. 本機 store 的星星。發布的 await 期間才記下的自己的事件（outbox 裡已 committed、
+        //    這一輪沒算進 V）所屬的小孩，§4.8 的出處自翻這一輪不套用（見 `applyStarsToLocalStore`）。
+        let lateOwnChildIds = Set(outbox.committedEvents(code: outcome.code)
+            .filter { !outcome.plan.ownCandidateIds.contains($0.id) }
+            .map(\.child))
+        report = applyStarsToLocalStore(outcome, children: children, context: context,
+                                        discarded: discarded, lateOwnChildIds: lateOwnChildIds,
+                                        defaults: defaults, into: report)
+
+        // 2. outbox：看到 id 進 A 或被決定了才移除（§4.4 I5）。
+        let extras = outcome.extras
+        let removable = Set(outbox.allEvents(code: outcome.code).map(\.event.id).filter {
+            extras.applied.contains($0) || extras.decided.decision(for: $0) != nil
+        })
+        if !removable.isEmpty {
+            do {
+                try outbox.remove(ids: removable, code: outcome.code)
+                report.outboxRemoved = removable.count
+            } catch {
+                // 清不掉只是下一輪多讀一次（id 已在 A，ledger 會直接 skip），不是資料遺失。
+                report.outboxRemoved = 0
+            }
+        }
+
+        // 3. 鏡像＝剛剛真的寫出去的那一版（§4.6 還原的唯一來源；`starsWritten` 一起鏡，
+        //    parked 小孩的基準暫存才不會在舊版重建時跟著 ext 一起消失，設計 §5.5）。
+        //    `carriedForward`＝其中續帶、這台不認得的小孩：下一輪算「這台認得誰」時要排除。
+        report.mirrorSaved = store.saveMirror(AppliedMirror(epoch: outcome.epoch,
+                                                            applied: extras.applied,
+                                                            decided: extras.decided,
+                                                            register: extras.dailyBonus,
+                                                            starsWritten: extras.starsWritten,
+                                                            carriedForward: outcome.plan.carriedForward,
+                                                            savedAt: outcome.now),
+                                              code: outcome.code)
+
+        // 4. 只清這一輪真的寫進 `extDeletionLogJSON` 的項目。
+        let written = outcome.plan.publishedJournalEntries
+        if !written.isEmpty {
+            journal.clear(written, code: outcome.code)
+            report.journalCleared = written.count
+        }
+
+        // 5. 只移除這一輪處理掉的 id，**絕不整份覆蓋**——同步進行中家長可能又按了一筆（F15）。
+        if !outcome.plan.consumedApprovals.isEmpty {
+            report.approvalsCleared = store.clearApprovals(outcome.plan.consumedApprovals,
+                                                           code: outcome.code, epoch: outcome.epoch)
+        }
+        return report
+    }
+
+    /// 步驟 7 第 1 項。**唯一的呼叫點在 `commit`，而且只吃 `CreatorPublishOutcome`**
+    /// （只有條件寫入成功才做得出來的型別）⇒「先寫成功再改本機」在型別層面成立。
+    ///
+    /// 和成員路線的 `recalculateLocalStars` 同一套 §4.8 規則：本機時鐘比 canonical 新、
+    /// 而且值和「**B ＋ 這台自己的待套用事件**」（`plan.ownExpectedValues`）對不起來 → 很可能是
+    /// 同一個 Apple ID 上的另一台（1.16，或還沒發布的 1.17）改的，**這一輪不覆蓋**，只記下差異
+    /// 與發現時間（F18）。比對對象**不是** V：V 含成員的 δ，本機 store 不可能先反映它們，
+    /// 拿 V 比會把「家長自己加了星＋成員也有事件」的正常一輪判成無法解釋，成員的星星就永遠
+    /// 到不了建立者手機（F2）。通過比對的小孩寫回的值仍然是 V（含成員的星星）。
+    ///
+    /// 等家長決定刪除的小孩（`PendingChildDeletions`，隱藏、不匯出）與捨棄清單裡的小孩一律不碰，
+    /// 和成員路線同一條規則。
+    ///
+    /// §4.8 出處（`SelfWrittenStars`）：這一輪**沒有**旗標的小孩一律記成最後的本機值（寫入點 (b)），
+    /// 和成員路線同一條規則。`lateOwnChildIds`＝發布的 await 期間家長又在這台加扣過星的小孩：
+    /// 他們的本機值含那幾筆新事件、V 卻不含，就算本機值＝出處也不能直接採用 V（會把剛加的星星
+    /// 退回去、下一輪才又加回來），這一輪照 PR6a 的規則記旗標不覆蓋，下一輪事件算進來就自然解開。
+    private static func applyStarsToLocalStore(_ outcome: CreatorPublishOutcome,
+                                               children: [UserProfile],
+                                               context: ModelContext,
+                                               discarded: DiscardList,
+                                               lateOwnChildIds: Set<UUID> = [],
+                                               defaults: UserDefaults,
+                                               into report: Report) -> Report {
+        var report = report
+        var diffs = UnexplainedStarStore.load(code: outcome.code, in: defaults)
+        // PR7 §4.8 出處：這台自己最後寫進本機 store 的星星值（寫入點見 `SelfWrittenStars`）。
+        let selfWritten = SelfWrittenStars.load(code: outcome.code, in: defaults)
+        var selfWrittenUpdates: [UUID: StarsValue] = [:]
+        var compared: Set<UUID> = []
+        var changed = false
+        let hidden = PendingChildDeletions.ids(in: defaults)
+        let discardedChildIds = discarded.profileIds
+
+        for child in children where child.role == .child {
+            guard !hidden.contains(child.id), !discardedChildIds.contains(child.id) else { continue }
+            // V 沒有這個小孩＝這一輪沒有替他算出值（只在這台、還沒進過 canonical 又沒有事件的小孩）：
+            // 一格都不碰。拿 0 當基準就是把他的星星清成 0（F2）。
+            guard let expected = outcome.values[child.id] else { continue }
+            compared.insert(child.id)
+            // B 沒有他但 V 有（canonical 還沒有這個小孩、這一輪有他的事件，V 從 0 起算）：
+            // canonical 就是「伺服器上沒有」＝ 0／時鐘 distantPast，讓 §4.8 照常比。
+            // 家長剛按［保留］的小孩**不在這個分支**：B 已經由 `extStarsWritten` 補上他被 park 時的
+            // canonical 值（`ServerBaseline.merging(recorded:)`），這裡比的就是那一份。
+            let canonical = outcome.baselineValues[child.id] ?? .zero
+            let ownExpected = outcome.plan.ownExpectedValues[child.id] ?? canonical
+            let local = StarsValue(currentStars: child.currentStars,
+                                   totalStarsEarned: child.totalStarsEarned,
+                                   starsUpdatedAt: child.starsUpdatedAt)
+
+            // PR7 §4.8「已知殘留」：判成無法解釋之後補一步出處判定（和成員路線同一條規則）。
+            // 本機值和「自己最後寫的」三元組全等 → 殘留是自己造成的 → 直接採用 V、清旗標、
+            // 不出卡。**不能**用「沒有待套用事件」當條件（F18 會被靜默蓋掉，§4.8 明文否決）。
+            if StarEventLedger.isUnexplained(local: local, canonical: canonical, expected: ownExpected),
+               lateOwnChildIds.contains(child.id)
+                || !SelfWrittenStars.isSelfWritten(local: local, recorded: selfWritten[child.id]) {
+                report.unexplained.append(child.id)
+                if var diff = diffs[child.id] {
+                    diff.successfulReadsSince += 1
+                    diff.localValue = local
+                    diff.canonicalPlusPending = ownExpected
+                    diffs[child.id] = diff
+                } else {
+                    diffs[child.id] = UnexplainedStarDiff(childId: child.id, firstSeenAt: outcome.now,
+                                                          localValue: local, canonicalPlusPending: ownExpected)
+                }
+                continue
+            }
+
+            // 差異消失（或本來就沒有差異、或是自己寫的殘留）：清掉旗標
+            // （§4.8：清除條件是「差異消失」或「出處＝自己」）。
+            diffs[child.id] = nil
+            guard local.currentStars != expected.currentStars
+                    || local.totalStarsEarned != expected.totalStarsEarned
+                    || local.starsUpdatedAt != expected.starsUpdatedAt else {
+                // 本機值本來就是 V：一樣記成出處（寫入點 (b)，同成員路線）。
+                selfWrittenUpdates[child.id] = local
+                continue
+            }
+            child.currentStars = expected.currentStars
+            child.totalStarsEarned = expected.totalStarsEarned
+            // **和寫出去的那一份同一個時鐘**（§4.3）：本機再自己取一個 now，下一輪就會
+            // 把自己判成 §4.8 的無法解釋差異。
+            child.starsUpdatedAt = expected.starsUpdatedAt
+            selfWrittenUpdates[child.id] = expected
+            changed = true
+            report.starsWritten += 1
+        }
+        UnexplainedStarStore.save(diffs.filter { compared.contains($0.key) }, code: outcome.code, in: defaults)
+
+        if changed {
+            do {
+                try context.save()
+            } catch {
+                // 和 `SnapshotMergeService.apply` 同一種處理：存檔失敗就把這一輪的星星改動
+                // 整批退回，不要讓半套的值留在 context 裡被畫面與下一輪匯出看見。
+                // 出處也一筆都不記（store 裡實際還是舊值）。
+                context.rollback()
+                report.storeSaveFailed = true
+                report.starsWritten = 0
+                return report
+            }
+        }
+        // 寫入點 (b)：存檔成功了（或這一輪根本不用存），這些值從此是「這台交代得出來的」。
+        SelfWrittenStars.record(selfWrittenUpdates, code: outcome.code, in: defaults)
+        return report
+    }
+}

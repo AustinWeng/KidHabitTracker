@@ -203,8 +203,7 @@ struct TravelMapView: View {
             }
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .doodleCardStyle(background: theme.blue, cornerRadius: radius)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
     }
 
     @ViewBuilder
@@ -359,8 +358,7 @@ struct TravelMapView: View {
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .doodleCardStyle(background: theme.cream)
-        .padding(.trailing, DoodleTokens.shadowOffset.width)
-        .padding(.bottom, DoodleTokens.shadowOffset.height)
+        .doodleShadowOffsetPadding()
         .accessibilityElement(children: .combine)
     }
 }
@@ -374,11 +372,22 @@ struct TravelFlagRow: View {
 
     @Environment(\.doodleTheme) private var theme
     @Environment(\.parentUIStyle) private var parentStyle
+    /// 1.17 第 5 批：B／C 是頂列圓鈕同一種白圓（B 藍柔影、C 細邊），沒有墨框。
+    @Environment(\.visualStyle) private var visualStyle
 
     var body: some View {
         HStack(spacing: 8) {
             ForEach(countryCodes, id: \.self) { code in
-                if let flag = TravelFlag.emoji(countryCode: code) {
+                if let flag = TravelFlag.emoji(countryCode: code),
+                   parentStyle != .classic && !visualStyle.isLegacyLook {
+                    StyleCircleFace(diameter: size) {
+                        Text(flag)
+                            .font(.system(size: size * 0.53))
+                    }
+                    .accessibilityLabel(
+                        Locale.current.localizedString(forRegionCode: code) ?? code
+                    )
+                } else if let flag = TravelFlag.emoji(countryCode: code) {
                     Text(flag)
                         .font(.system(size: size * 0.53))
                         .frame(width: size, height: size)

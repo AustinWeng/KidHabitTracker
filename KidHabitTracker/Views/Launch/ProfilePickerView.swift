@@ -10,6 +10,12 @@ struct ProfilePickerView: View {
     /// The picker is exactly where ThemeManager re-binds to the tapped
     /// child's saved palette, so it must repaint on that switch.
     @Environment(\.doodleTheme) private var theme
+    /// 1.17 雙風格（DESIGN_1.17_STYLES.md §3.1「ProfilePickerView」）。選人畫面走
+    /// `"default"` 這個 ownerID，角色是 nil，所以 `VisualStyle.clamped(for:)` 會把
+    /// 經典簡約夾回手繪塗鴉——`.classic` 分支只是防呆（資料壞掉／預覽），內容和
+    /// 手繪塗鴉一樣都是 1.16 原樣。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     /// Set when the parent button is tapped; drives the PIN sheet presentation
     /// and avoids the blank-cover race seen when pairing `Bool` with `if let`
     /// inside the cover closure.
@@ -21,9 +27,12 @@ struct ProfilePickerView: View {
     /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
     @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
+    /// 1.17：依建立時間（同時間再比 id）固定順序。profiles 關聯沒有順序，以前每次啟動卡片位置
+    /// 可能不同，孩子要重新找自己的頭像。和其他列出小孩的畫面同一個排序（`sortedInFamilyOrder`）。
     private var children: [UserProfile] {
         (family.profiles ?? []).filter { $0.role == .child }
             .excludingPendingDeletion(pendingChildDeletionsRaw)
+            .sortedInFamilyOrder()
     }
 
     /// 體驗審查 nit：另一台刪除、等家長決定而先隱藏的小孩。小孩找不到自己的頭像時要有一句說明
@@ -36,7 +45,196 @@ struct ProfilePickerView: View {
         (family.profiles ?? []).first { $0.role == .parent }
     }
 
+    /// 小孩卡片區的可用寬度（量到之前是 0，見 ChildCardGridLayout）。
+    @State private var cardAreaWidth: CGFloat = 0
+
+    /// 1.17：小孩卡片依可用寬度分排。以前是單一 HStack，3 個以上小孩時每張卡片被擠得比星環
+    /// 還窄、內容被截掉又不能左右滑（Austin 2026-09-19 回報）。現在一排放得下幾張就放幾張
+    /// （iPhone 2 張、iPad 最多 4 張），其餘換到下一排並置中；1–2 個小孩維持原本並排的樣子。
+    private var childCardRows: some View {
+        let kids = children
+        let layout = ChildCardGridLayout(count: kids.count, availableWidth: cardAreaWidth)
+        // 1.17：B／C 不旋轉卡片（§2.3），排間距跟著設計稿的格狀間距（14）縮。
+        let styled = !visualStyle.isLegacyLook
+        return VStack(spacing: styled ? 14 : 20) {
+            ForEach(layout.rows, id: \.self) { row in
+                HStack(spacing: ChildCardGridLayout.spacing) {
+                    ForEach(row, id: \.self) { index in
+                        let child = kids[index]
+                        ChildPickerCard(
+                            child: child,
+                            tilt: styled ? 0 : (index.isMultiple(of: 2) ? -2.5 : 2.5),
+                            ringSize: layout.ringSize
+                        ) {
+                            appState.switchToChild(child)
+                        }
+                        .frame(width: layout.cardWidth)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            cardAreaWidth = width
+        }
+    }
+
     var body: some View {
+        ZStack {
+            if visualStyle.isLegacyLook {
+                legacyBackdrop
+            } else {
+                // B＝#EAF6FF＋星點；C＝白底＋暖灰色帶（高 250、下緣圓角 36）＋四個小點
+                DoodleBackground(band: .warmGray)
+            }
+
+            // Main content
+            ScrollViewReader { scrollProxy in
+                ScrollView(showsIndicators: false) {
+                    if visualStyle.isLegacyLook {
+                        legacyContent
+                    } else {
+                        styledContent
+                    }
+                }
+                #if DEBUG
+                // 截圖鉤子（同 DashboardView／SettingsView 那一家）：
+                // -screenshotScroll=bottom 捲到「家長管理」按鈕。4 個小孩以內一頁放得下，
+                // 5 個小孩時第三排與按鈕在摺線下，simctl 可截圖但不能捲。
+                .onAppear {
+                    let args = ProcessInfo.processInfo.arguments
+                    guard args.contains("-screenshotMode"),
+                          args.contains("-screenshotScroll=bottom") else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        withAnimation(nil) {
+                            scrollProxy.scrollTo("pickerBottom", anchor: .bottom)
+                        }
+                    }
+                }
+                #endif
+            }
+        }
+        .fullScreenCover(item: $pendingParent) { handle in
+            PINEntryView(family: family, parent: handle.profile)
+                .environment(appState)
+        }
+        .sheet(isPresented: $showForcedPINSetup) {
+            ChangePINView(family: family, isForcedSetup: true) {
+                UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
+            }
+        }
+        .onAppear {
+            // Post-join forced PIN setup. The flag survives an app kill, so
+            // skipping the sheet by force-quitting just re-presents it here.
+            if UserDefaults.standard.bool(forKey: "needsPINSetupAfterJoin") {
+                if family.isUsingDefaultPIN {
+                    showForcedPINSetup = true
+                } else {
+                    // PIN already changed elsewhere — stale flag, clear it.
+                    UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
+                }
+            }
+        }
+    }
+
+    // MARK: - 1.17 糖果貼紙／清爽繪本（設計稿 B-picker／C-picker）
+
+    private var candy: Bool { visualStyle == .candy }
+
+    private var styledContent: some View {
+        VStack(spacing: 18) {
+            Spacer(minLength: candy ? 26 : 10)
+
+            // 星寶＋對話框：兩種風格都是橫排置中（1.16 是上下疊）
+            HStack(spacing: candy ? 12 : 10) {
+                MascotView(mood: .cheer, size: candy ? 84 : 72)
+                    .rotationEffect(.degrees(candy ? -6 : 0))
+                DoodleSpeechBubble(tailPosition: .leading) {
+                    Text("嗨！我是星寶")
+                        .font(candy ? .styleTitle(18) : .styleBody(16))
+                        .foregroundStyle(tokens.ink)
+                }
+            }
+
+            // 大標：B 黃貼紙（旋轉 −2°）／C 螢光筆塊
+            VStack(spacing: candy ? 10 : 6) {
+                styledTitle
+                Text("選一個頭像開始玩吧！")
+                    .font(.styleBody(15))
+                    .foregroundStyle(tokens.inkSoft)
+            }
+
+            childCardRows
+                .padding(.horizontal, 20)
+
+            if hasHiddenChildren {
+                Text("有小孩等家長在「家長管理」確認")
+                    .font(.styleCaption(candy ? 14 : 13))
+                    .foregroundStyle(tokens.inkSoft)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+
+            if parentProfile != nil {
+                Button {
+                    guard let parent = parentProfile else { return }
+                    pendingParent = ParentHandle(profile: parent)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(tokens.inkButtonIcon)
+                        Text("家長管理")
+                            .font(.styleTitle(18))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 15, weight: .black))
+                    }
+                    .frame(height: candy ? 60 : 58)
+                }
+                .buttonStyle(.doodle(.darkInk, fullWidth: true))
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+            }
+
+            Spacer(minLength: 34)
+                .id("pickerBottom")
+        }
+    }
+
+    @ViewBuilder
+    private var styledTitle: some View {
+        if candy {
+            Text("誰在使用？")
+                .font(.styleDisplay(30))
+                .foregroundStyle(tokens.ink)
+                .padding(.horizontal, 26)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(tokens.yellow)
+                        .shadow(
+                            color: Color(red: 230 / 255, green: 170 / 255, blue: 0).opacity(0.30),
+                            radius: 10, x: 0, y: 10
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.white, lineWidth: 4)
+                )
+                .rotationEffect(.degrees(-2))
+        } else {
+            Text("誰在使用？")
+                .font(.styleDisplay(34))
+                .foregroundStyle(tokens.ink)
+                .highlighterMark()
+        }
+    }
+
+    // MARK: - 1.16 手繪 A（經典簡約的防呆路徑，逐像素不動）
+
+    private var legacyBackdrop: some View {
         ZStack {
             // Paper + blobs + ruled lines + scattered stars
             DoodleBackground()
@@ -62,122 +260,135 @@ struct ProfilePickerView: View {
             }
             .padding(.top, 10)
             .allowsHitTesting(false)
+        }
+    }
 
-            // Main content
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 24) {
-                    Spacer(minLength: 80)
+    private var legacyContent: some View {
+        VStack(spacing: 24) {
+            Spacer(minLength: 80)
 
-                    // Speech bubble + mascot
-                    VStack(spacing: -4) {
-                        DoodleSpeechBubble {
-                            HStack(spacing: 4) {
-                                Text("嗨！我是")
-                                Text("星寶").foregroundStyle(Color.doodleInk).bold()
-                                    .scribbleUnderline()
-                                Text("⭐️")
-                            }
-                            .font(.doodleHandwrite(17))
-                            .foregroundStyle(Color.doodleInk)
-                        }
-                        MascotView(mood: .cheer, size: 110)
-                            .padding(.top, 8)
+            // Speech bubble + mascot
+            VStack(spacing: -4) {
+                DoodleSpeechBubble {
+                    HStack(spacing: 4) {
+                        Text("嗨！我是")
+                        Text("星寶").foregroundStyle(Color.doodleInk).bold()
+                            .scribbleUnderline()
+                        Text("⭐️")
                     }
+                    .font(.doodleHandwrite(17))
+                    .foregroundStyle(Color.doodleInk)
+                }
+                MascotView(mood: .cheer, size: 110)
+                    .padding(.top, 8)
+            }
 
-                    // Yellow tilted sticky-note "誰在使用？"
-                    ZStack {
+            // Yellow tilted sticky-note "誰在使用？"
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(Color.starGold)
+                    .overlay(
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(Color.starGold)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                    .stroke(Color.doodleInk, lineWidth: 3)
-                            )
-                            .background(
-                                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                    .fill(Color.doodleInk)
-                                    .offset(x: 4, y: 6)
-                            )
+                            .stroke(Color.doodleInk, lineWidth: 3)
+                    )
+                    .background(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(Color.doodleInk)
+                            .offset(x: 4, y: 6)
+                    )
 
-                        Text("誰在使用？")
-                            .font(.doodleDisplay(38))
-                            .foregroundStyle(Color.doodleInk)
-                            .padding(.horizontal, 36)
-                            .padding(.vertical, 14)
+                Text("誰在使用？")
+                    .font(.doodleDisplay(38))
+                    .foregroundStyle(Color.doodleInk)
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 14)
+            }
+            .fixedSize()
+            .rotationEffect(.degrees(-2))
+
+            HStack(spacing: 6) {
+                Text("👇")
+                Text("選一個頭像開始玩吧！")
+                    .font(.doodleHandwrite(15))
+                    .foregroundStyle(Color.doodleInkSoft)
+            }
+            .padding(.top, -8)
+
+            // Child cards
+            childCardRows
+                .padding(.horizontal, 20)
+
+            if hasHiddenChildren {
+                Text("有小孩等家長在「家長管理」確認")
+                    .font(.doodleHandwrite(15))
+                    .foregroundStyle(Color.doodleInkSoft)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+
+            // Parent gate
+            if parentProfile != nil {
+                Button {
+                    guard let parent = parentProfile else { return }
+                    pendingParent = ParentHandle(profile: parent)
+                } label: {
+                    HStack(spacing: 10) {
+                        Text("🔐")
+                        Text("家長管理")
+                        Text("→").font(.doodleDisplay(22))
                     }
-                    .fixedSize()
-                    .rotationEffect(.degrees(-2))
-
-                    HStack(spacing: 6) {
-                        Text("👇")
-                        Text("選一個頭像開始玩吧！")
-                            .font(.doodleHandwrite(15))
-                            .foregroundStyle(Color.doodleInkSoft)
-                    }
-                    .padding(.top, -8)
-
-                    // Child cards
-                    HStack(spacing: 16) {
-                        ForEach(Array(children.enumerated()), id: \.element.id) { pair in
-                            ChildPickerCard(
-                                child: pair.element,
-                                tilt: pair.offset.isMultiple(of: 2) ? -2.5 : 2.5
-                            ) {
-                                appState.switchToChild(pair.element)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 20)
-
-                    if hasHiddenChildren {
-                        Text("有小孩等家長在「家長管理」確認")
-                            .font(.doodleHandwrite(15))
-                            .foregroundStyle(Color.doodleInkSoft)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                    }
-
-                    // Parent gate
-                    if parentProfile != nil {
-                        Button {
-                            guard let parent = parentProfile else { return }
-                            pendingParent = ParentHandle(profile: parent)
-                        } label: {
-                            HStack(spacing: 10) {
-                                Text("🔐")
-                                Text("家長管理")
-                                Text("→").font(.doodleDisplay(22))
-                            }
-                        }
-                        .buttonStyle(.doodle(.darkInk, fullWidth: true))
-                        .padding(.horizontal, 20)
-                        .padding(.top, 4)
-                    }
-
-                    Spacer(minLength: 40)
                 }
+                .buttonStyle(.doodle(.darkInk, fullWidth: true))
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
             }
+
+            Spacer(minLength: 40)
         }
-        .fullScreenCover(item: $pendingParent) { handle in
-            PINEntryView(family: family, parent: handle.profile)
-                .environment(appState)
+    }
+}
+
+// MARK: - Child card rows
+
+/// 「誰在使用？」小孩卡片的分排計算（純值型別，單元測試見 ChildCardGridLayoutTests）。
+struct ChildCardGridLayout: Equatable {
+    static let spacing: CGFloat = 16
+    /// 卡片最窄寬度：星環縮到最小仍放得下，左右內距與傾斜也有餘裕。
+    static let minCardWidth: CGFloat = 150
+    static let maxPerRow = 4
+    static let fullRingSize: CGFloat = 136
+    static let minRingSize: CGFloat = 104
+
+    /// 每排張數。
+    let perRow: Int
+    /// 每排放 children 的哪幾個（索引範圍，依序）。
+    let rows: [Range<Int>]
+    /// 每張卡片寬度；nil＝還沒量到寬度，卡片自己撐滿（原本的並排行為）。
+    let cardWidth: CGFloat?
+    /// 星環直徑（頭像依比例跟著縮）。
+    let ringSize: CGFloat
+
+    init(count: Int, availableWidth: CGFloat) {
+        guard count > 0 else {
+            perRow = 1; rows = []; cardWidth = nil; ringSize = Self.fullRingSize
+            return
         }
-        .sheet(isPresented: $showForcedPINSetup) {
-            ChangePINView(family: family, isForcedSetup: true) {
-                UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
-            }
+        let n: Int
+        if availableWidth > 0 {
+            let fit = Int((availableWidth + Self.spacing) / (Self.minCardWidth + Self.spacing))
+            n = max(1, min(count, Self.maxPerRow, fit))
+            let width = (availableWidth - Self.spacing * CGFloat(n - 1)) / CGFloat(n)
+            cardWidth = width
+            // 扣掉卡片左右內距 14×2。現有 iPhone（卡寬 ≥164）都維持原本 136，只有更窄的螢幕才縮。
+            ringSize = min(Self.fullRingSize, max(Self.minRingSize, width - 28))
+        } else {
+            // 第一次排版還沒量到寬度：先照舊最多兩張並排，量到後立刻重排。
+            n = min(count, 2)
+            cardWidth = nil
+            ringSize = Self.fullRingSize
         }
-        .onAppear {
-            // Post-join forced PIN setup. The flag survives an app kill, so
-            // skipping the sheet by force-quitting just re-presents it here.
-            if UserDefaults.standard.bool(forKey: "needsPINSetupAfterJoin") {
-                if family.isUsingDefaultPIN {
-                    showForcedPINSetup = true
-                } else {
-                    // PIN already changed elsewhere — stale flag, clear it.
-                    UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
-                }
-            }
-        }
+        perRow = n
+        rows = stride(from: 0, to: count, by: n).map { $0..<min($0 + n, count) }
     }
 }
 
@@ -186,16 +397,25 @@ struct ProfilePickerView: View {
 private struct ChildPickerCard: View {
     let child: UserProfile
     let tilt: Double
+    var ringSize: CGFloat = ChildCardGridLayout.fullRingSize
     let onTap: () -> Void
 
+    /// 頭像跟著星環等比例縮放（原設計 136 的星環配 92 的頭像）。
+    private var avatarSize: CGFloat { (ringSize * 92 / 136).rounded() }
+
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.visualStyle) private var visualStyle
 
     /// Per-child palette (same storage key ThemeManager uses after profile
     /// switch). Read so the picker preview already hints the kid's theme.
+    /// 1.17：改走 ThemeManager，key 不再在這裡重複定義（§3.1）。
     private var childPalette: DoodlePalette {
-        let key = "doodlePalette.\(child.id.uuidString)"
-        let raw = UserDefaults.standard.string(forKey: key) ?? DoodlePalette.pink.rawValue
-        return DoodlePalette(rawValue: raw) ?? .pink
+        ThemeManager.storedPalette(forOwnerID: child.id.uuidString)
+    }
+
+    /// 這張卡用「該小孩自己的主題色」× 選人畫面目前的風格。
+    private var childTokens: StyleTokens {
+        StyleTokens.resolve(style: visualStyle, palette: childPalette)
     }
 
     private var bgGradient: LinearGradient {
@@ -210,6 +430,111 @@ private struct ChildPickerCard: View {
     }
 
     var body: some View {
+        if visualStyle.isLegacyLook {
+            legacyBody
+        } else {
+            styledBody
+        }
+    }
+
+    // MARK: 1.17 B 糖果貼紙／C 清爽繪本
+
+    /// B：整張卡用該小孩的 `candy` 色＋4pt 白邊＋同色柔影，頭像直接放在卡上；
+    /// C：白卡＋1.5pt 邊，頭像放在 108pt 高、該小孩 `tint` 色的圓角框裡。
+    /// 兩者都不旋轉、不畫虛線星環（§3.1）。
+    private var styledBody: some View {
+        let t = childTokens
+        let candy = visualStyle == .candy
+
+        return Button(action: onTap) {
+            VStack(spacing: candy ? 8 : 10) {
+                if candy {
+                    // 設計稿（B-picker.dc.html:61）頭像第一層是純白圓，圖示才是
+                    // 該小孩的深色（`ringStrong`，對白 3.83–5.22:1）。白底與色
+                    // 都要傳進 AvatarView——它內建的漸層圓會蓋掉外面墊的白圓。
+                    AvatarView(
+                        name: "", iconName: child.avatarName,
+                        size: candyAvatarSize, showLabel: false,
+                        imageData: child.avatarImageData,
+                        tint: t.ringStrong,
+                        background: .white
+                    )
+                    .frame(width: candyAvatarSize, height: candyAvatarSize)
+                    .background(Circle().fill(Color.white))
+                } else {
+                    // C-picker.dc.html:57：`tint` 圓角框裡是白圓＋該小孩的深色，
+                    // 圖示用 `text`（對白 5.13–6.35:1）；`vivid` 在白底只有
+                    // 2.21–3.53:1，綠色主題會掉到 3.0 以下，所以不用它。
+                    AvatarView(
+                        name: "", iconName: child.avatarName,
+                        size: storybookAvatarSize, showLabel: false,
+                        imageData: child.avatarImageData,
+                        tint: t.text,
+                        background: .white
+                    )
+                    .frame(maxWidth: .infinity)
+                    .frame(height: storybookFrameHeight)
+                    .background(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous).fill(t.tint)
+                    )
+                }
+
+                Text(child.name)
+                    .font(.styleDisplay(candy ? 22 : 21))
+                    .foregroundStyle(t.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+
+                HStack(spacing: 6) {
+                    Text(ageLabel)
+                        .font(.styleCaption(candy ? 14 : 13))
+                        .foregroundStyle(candy ? t.ink : t.inkSoft)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, candy ? 3 : 4)
+                        .background(Capsule().fill(candy ? Color.white : t.warmGray))
+
+                    HStack(spacing: 3) {
+                        StyleStar(size: candy ? 15 : 13)
+                        Text("\(child.currentStars)")
+                            .font(.styleNumber(candy ? 14 : 13))
+                            .foregroundStyle(candy ? t.ink : t.starPillText)
+                    }
+                    .padding(.leading, 7)
+                    .padding(.trailing, 10)
+                    .padding(.vertical, candy ? 3 : 4)
+                    .background(Capsule().fill(candy ? Color.white : Color(hex: "FFF4D6")))
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, candy ? 16 : 10)
+            .padding(.bottom, candy ? 14 : 16)
+            .frame(maxWidth: .infinity)
+            .doodleCardStyle(
+                background: candy ? t.candy : t.surface,
+                cornerRadius: candy ? 28 : 26,
+                shadowLarge: true
+            )
+        }
+        .buttonStyle(.plain)
+        // 名字、年齡與星星數合成一句（設計稿 aria-label「阿倢，8 歲，42 顆星」）。
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("\(child.name)，\(ageLabel)，\(child.currentStars) 顆星"))
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// B 的頭像直徑：設計稿 84，窄螢幕時跟著 `ringSize` 縮。
+    private var candyAvatarSize: CGFloat { min(84, max(60, ringSize - 20)) }
+    /// C 的頭像框高度：設計稿 108，窄螢幕時跟著縮。
+    private var storybookFrameHeight: CGFloat { min(108, max(76, ringSize - 16)) }
+    /// C 的白圓直徑：設計稿在 108 的 `tint` 框裡放 74pt 白圓
+    ///（`C-picker.dc.html:57` 的 `r="37"`），框縮小時等比例跟著縮。
+    private var storybookAvatarSize: CGFloat { (storybookFrameHeight * 74 / 108).rounded() }
+
+    // MARK: 1.16 手繪 A（原樣）
+
+    private var legacyBody: some View {
         Button(action: onTap) {
             ZStack {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -226,7 +551,7 @@ private struct ChildPickerCard: View {
 
                 VStack(spacing: 12) {
                     ZStack {
-                        DashedStarRing(size: 136)
+                        DashedStarRing(size: ringSize)
                         // showLabel: false 是必要的——名字由下方的 Text 畫，
                         // AvatarView 內建標籤會在頭像下方多一個空 Text 加 8pt
                         // 間距，讓 ZStack 置中時頭像比星環中心高出約 15pt
@@ -234,7 +559,7 @@ private struct ChildPickerCard: View {
                         AvatarView(
                             name: "",
                             iconName: child.avatarName,
-                            size: 92,
+                            size: avatarSize,
                             showLabel: false,
                             imageData: child.avatarImageData
                         )
@@ -244,6 +569,8 @@ private struct ChildPickerCard: View {
                     Text(child.name)
                         .font(.doodleDisplay(26))
                         .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
 
                     HStack(spacing: 6) {
                         DoodlePill(

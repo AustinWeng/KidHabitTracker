@@ -1,0 +1,1244 @@
+import CloudKit
+import CryptoKit
+import Foundation
+
+// MARK: - 成員記錄（SYNC_1.17_SPEC.md §2.4、§3.1、§3.5；SYNC_PR5_DESIGN.md §2）
+//
+// 切法和 PR3／PR4 一樣：**薄殼做 I/O、純函式做決策**。
+//
+//   MemberRecordStore      ← 只有這一層碰 gateway（三支方法：locateMine／save／retire）
+//   MemberRecordPlanner    ← 全部 nonisolated 純函式，沒有 gateway、沒有持久狀態
+//   MemberSnapshotCodec    ← 快照正規化、過濾、夾限、編碼與 SHA-256
+//
+// `CloudKitSyncService` 整個類別是 `@MainActor`，每多一個 await 就多一段重入窗口（F15），
+// 所以「要不要寫、要寫什麼」全部做成可以單獨測的純值運算，服務那一側只剩控制流。
+//
+// **這個檔案裡沒有任何一行會在開關關閉時被執行**：唯一的呼叫端是 `performMemberSync`，
+// 而它只在 `FamilySyncRoute.decide` 回 `.member` 時才被呼叫，`decide` 的第一行是
+// `guard effectiveOn else { return .legacy }`。
+
+// MARK: - 記錄名稱（§2.4）
+
+/// `family-<code>-m-<userRecordName>`，被搶名時是 `…-<8 碼亂數>`。
+///
+/// **亂數後綴不存 UserDefaults**：記錄名字本身就是權威，下一輪一樣靠
+/// 「預設名字讀 → 撞名就查詢」找回來，所以同一個 Apple ID 的其他裝置天然一致（§2.4）。
+enum MemberRecordName {
+
+    /// 和 `generateFamilyCode()` 同一組字母表（去掉 I／O／0／1）。
+    static let suffixAlphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+    static let suffixLength = 8
+
+    static func prefix(code: String) -> String { "family-\(code)-m-" }
+
+    static func preferred(code: String, me: String) -> String { prefix(code: code) + me }
+
+    static func randomSuffix() -> String {
+        String((0..<suffixLength).map { _ in suffixAlphabet.randomElement() ?? "A" })
+    }
+
+    static func suffixed(code: String, me: String, suffix: String = randomSuffix()) -> String {
+        preferred(code: code, me: me) + "-" + suffix
+    }
+
+    struct Parsed: Sendable, Equatable {
+        var memberId: String
+        /// nil＝用的是預設名字。
+        var suffix: String?
+    }
+
+    /// recordName → (memberId, 亂數後綴)。形狀不對回 nil。
+    ///
+    /// 「最後一個 `-` 之後剛好是 8 個字母表裡的字元就視為亂數後綴」這條規則之所以安全：
+    /// `userRecordName` 是 `_` 開頭的 32 位元組十六進位字串（不含 `-`），家庭代碼的字母表
+    /// 也不含 `-`。小寫十六進位字元（a–f）不在 `suffixAlphabet` 裡，所以 userRecordName
+    /// 的尾巴不會被誤判成後綴。
+    static func parse(_ recordName: String, code: String) -> Parsed? {
+        let prefix = prefix(code: code)
+        guard recordName.hasPrefix(prefix) else { return nil }
+        let tail = String(recordName.dropFirst(prefix.count))
+        guard !tail.isEmpty else { return nil }
+        guard let dash = tail.lastIndex(of: "-") else { return Parsed(memberId: tail, suffix: nil) }
+        let candidate = String(tail[tail.index(after: dash)...])
+        let head = String(tail[..<dash])
+        guard !head.isEmpty,
+              candidate.count == suffixLength,
+              candidate.allSatisfy({ suffixAlphabet.contains($0) })
+        else { return Parsed(memberId: tail, suffix: nil) }
+        return Parsed(memberId: head, suffix: candidate)
+    }
+}
+
+// MARK: - 三者一致驗證（§2.4「讀取時的驗證」）
+
+/// 診斷字串**只帶代號**：recordName 含家庭代碼（＝加入家庭的憑證），memberId 是 Apple ID
+/// 的 userRecordName（個資）。比照 PR3 的 `AppConfigSwitch.redacted`，兩者都不進 log。
+enum MemberIdentityVerdict: Sendable, Equatable {
+    case ok(memberId: String)
+    /// 整筆忽略，只記 `reason` 代號。
+    case mismatch(reason: String)
+    /// 拿不到這台的 userRecordName → 這一輪略過自己的記錄。
+    case unknownSelf
+}
+
+// MARK: - 決定性編碼（成員記錄的所有 JSON 欄位共用）
+
+/// **`JSONEncoder` 的 key 順序不穩定。** 沒有 `.sortedKeys` 時，鍵的順序來自雜湊種子，
+/// 同一個 process 裡編碼兩次就可能給出不同的位元組（實測：`activation` 兩輪同步之間
+/// 欄位順序就換了）。成員記錄靠「和記錄上目前的值比」決定要不要寫，位元組不穩定＝
+/// 每一輪都重寫記錄，§3.1 步驟 7 的節流整個廢掉。
+///
+/// 所以成員記錄上的每一個 JSON 欄位（`dataJSON`、`activation`、`discardedJSON`）
+/// 一律走這個 encoder。`JSONEncoder.snapshotEncoder` 是全 App 共用的，不動它。
+enum MemberRecordCoder {
+
+    static var encoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = .sortedKeys
+        return encoder
+    }
+
+    static var decoder: JSONDecoder { .snapshotDecoder }
+}
+
+// MARK: - 捨棄清單（§6.2、§6.4）
+
+/// 被 §6 捨棄的那一版。`discardedVersion` 是捨棄當下的 `updatedAt`——清單只擋那一版，
+/// 之後家長又改過的新版本照常送出（F20 的解法）。
+struct DiscardedEntry: Codable, Sendable, Equatable, Hashable {
+
+    /// `Tombstone.Kind` 的字串，外加 `instance` 與 `redemption`（這兩種沒有 tombstone kind）。
+    enum Kind {
+        static let template = "template"
+        static let reward = "reward"
+        static let profile = "profile"
+        static let assignment = "assignment"
+        static let level = "level"
+        static let growth = "growth"
+        static let penalty = "penalty"
+        static let redemption = "redemption"
+        static let instance = "instance"
+    }
+
+    var id: UUID
+    var kind: String
+    var discardedVersion: Date
+
+    init(id: UUID, kind: String, discardedVersion: Date) {
+        self.id = id
+        self.kind = kind
+        self.discardedVersion = discardedVersion
+    }
+
+    /// §6.3：只在這台的小孩永久排除，不套用 `updatedAt` 放行規則——`ChildSnap` 巢狀包著
+    /// 指派與成長紀錄，放行一次就整棵子樹送出去。
+    var isPermanent: Bool { kind == Kind.profile }
+}
+
+struct DiscardList: Codable, Sendable, Equatable {
+
+    static let currentVersion = 1
+    /// 超過這個數量在診斷 log 警告一次（不阻擋）。
+    static let warningCount = 500
+
+    var v: Int
+    var entries: [DiscardedEntry]
+
+    init(v: Int = DiscardList.currentVersion, entries: [DiscardedEntry] = []) {
+        self.v = v
+        self.entries = entries
+    }
+
+    var isEmpty: Bool { entries.isEmpty }
+
+    /// §6.3 的小孩：匯出時直接進 `hiddenChildIds`，整棵子樹一起不匯出。
+    var profileIds: Set<UUID> {
+        Set(entries.filter { $0.kind == DiscardedEntry.Kind.profile }.map(\.id))
+    }
+
+    /// 同 `(id, kind)` 取 `discardedVersion` **較新**的那一筆（§2.7）：版本越新擋得越多，
+    /// 而且第二台（§6.4）若又捨棄了更新的一版，那一版本來就不該送出。
+    func merged(with other: DiscardList) -> DiscardList {
+        var byKey: [Key: DiscardedEntry] = [:]
+        for entry in entries + other.entries {
+            let key = Key(id: entry.id, kind: entry.kind)
+            if let existing = byKey[key], existing.discardedVersion >= entry.discardedVersion { continue }
+            byKey[key] = entry
+        }
+        let sorted = byKey.values.sorted {
+            $0.id.uuidString == $1.id.uuidString ? $0.kind < $1.kind : $0.id.uuidString < $1.id.uuidString
+        }
+        return DiscardList(v: Self.currentVersion, entries: sorted)
+    }
+
+    /// 這個實體的**目前這一版**要不要擋下來。
+    func blocks(id: UUID, kind: String, updatedAt: Date?) -> Bool {
+        guard let entry = entries.first(where: { $0.id == id && $0.kind == kind }) else { return false }
+        if entry.isPermanent { return true }
+        return (updatedAt ?? .distantPast) <= entry.discardedVersion
+    }
+
+    static func decode(_ data: Data?) -> DiscardList {
+        guard let data, let list = try? MemberRecordCoder.decoder.decode(DiscardList.self, from: data) else {
+            return DiscardList()
+        }
+        return list
+    }
+
+    func encoded() -> Data? { try? MemberRecordCoder.encoder.encode(self) }
+
+    private struct Key: Hashable { var id: UUID; var kind: String }
+}
+
+// MARK: - 啟用狀態（§2.4 的 `activation` 欄位、§6.4、§6.5）
+
+/// **權威值在記錄上**；本機 `MemberSyncState.<code>`（PR4）只是快取，不一致時以記錄為準。
+struct MemberActivation: Codable, Sendable, Equatable {
+
+    var activatedAt: Date
+    var generation: Int64
+    /// `deviceIdentifier` 的 SHA-256 前 8 碼——這筆記錄在公開庫、`_icloud` 讀得到，不放原值。
+    var reviewedByDevice: [String]
+
+    init(activatedAt: Date, generation: Int64, reviewedByDevice: [String] = []) {
+        self.activatedAt = activatedAt
+        self.generation = generation
+        self.reviewedByDevice = reviewedByDevice
+    }
+
+    static func deviceTag(_ deviceIdentifier: String) -> String {
+        let digest = SHA256.hash(data: Data(deviceIdentifier.utf8))
+        return String(digest.map { String(format: "%02x", $0) }.joined().prefix(8))
+    }
+
+    func hasReviewed(deviceTag: String) -> Bool { reviewedByDevice.contains(deviceTag) }
+
+    func reviewed(adding deviceTag: String) -> MemberActivation {
+        guard !reviewedByDevice.contains(deviceTag) else { return self }
+        return MemberActivation(activatedAt: activatedAt,
+                                generation: generation,
+                                reviewedByDevice: (reviewedByDevice + [deviceTag]).sorted())
+    }
+
+    static func decode(_ data: Data?) -> MemberActivation? {
+        guard let data else { return nil }
+        return try? MemberRecordCoder.decoder.decode(MemberActivation.self, from: data)
+    }
+
+    func encoded() -> Data? { try? MemberRecordCoder.encoder.encode(self) }
+}
+
+// MARK: - 成員記錄的狀態字串（§2.4）
+
+enum MemberRecordState {
+    static let active = "active"
+    static let idle = "idle"
+    static let left = "left"
+}
+
+/// 名單（`extRosterJSON`）裡的 status。
+enum MemberRosterStatus {
+    static let pending = "pending"
+    static let active = "active"
+    static let removed = "removed"
+}
+
+/// §3.1 步驟 8：「已送出，等建立家庭的手機合併」。
+///
+/// **獨立於 `syncError` 與 `memberUploadNotAllowed`，而且不從 `syncAndWait` 的回傳值推斷**
+/// ——成員路線一律回 false（F12），從回傳值推斷永遠會得到「失敗」。
+enum MemberUploadState: Sendable, Equatable {
+    case idle
+    /// 還沒完成 §6 的舊修改檢視，這台維持 1.16 的單向行為。
+    case waitingForReview
+    /// 這一輪寫上去了，等建立者合併。
+    case submittedWaitingForMerge(at: Date)
+    /// 內容、事件、捨棄清單都和記錄上目前的值相同，這一輪不需要寫。
+    case upToDate(at: Date)
+}
+
+// MARK: - 快照正規化與編碼（§2.4 的 `dataJSON`／`contentHash`）
+
+/// 規格只說「dataJSON 去掉 `exportedAt` 之後的 SHA-256」，照字面做會壞：
+/// `JSONEncoder.snapshotEncoder`（Models/Family.swift:275）沒有 `.sortedKeys`，
+/// 而 `FamilySnapshotData(from:)` 的陣列多數直接來自 SwiftData 關聯，順序不保證跨 fetch 穩定。
+/// 內容沒變、位元組卻變 → 成員每一輪都重寫記錄，§3.1 步驟 7 的節流整個廢掉。
+/// 所以這裡先正規化（依 id 排序）再編碼，`payload` 與 `contentHash` 用同一份排序，
+/// 只差 `exportedAt` 一個欄位，兩者永遠對得起來。
+enum MemberSnapshotCodec {
+
+    /// 算 hash 時 `exportedAt` 換成的固定值。
+    static let hashExportedAt = Date(timeIntervalSince1970: 0)
+
+    /// **只給成員記錄用**：`JSONEncoder.snapshotEncoder` 是全 App 共用的，不要動它。
+    static var canonicalEncoder: JSONEncoder { MemberRecordCoder.encoder }
+
+    /// 星星群組要不要換掉、換成什麼（`rebuilt` 的唯一入口參數；三欄一起換）。
+    ///
+    /// **`.forHashing` 與 `.replacing` 不可互換**：前者是 `comparableHash` 專用，
+    /// 寫的是 `starsUpdatedAt = nil`；後者是 §3.2 (g) 建立者合併專用，寫的是
+    /// `.distantPast`。把 (g) 誤接到 `.forHashing` ＝ 成員那一側的星星時鐘退回
+    /// `updatedAt`（通常是幾分鐘前）→ 比建立者本機的舊時鐘新 → `starsWinner` 取成員
+    /// → 中和後的 0 或舊值整組贏 ＝ 全家星星歸零或倒退（設計 §4.3）。
+    enum StarNeutralization: Sendable {
+        /// 原樣保留（時鐘照樣走 `clock`）。
+        case keep
+        /// `comparableHash` 專用：0／0／**nil**。
+        case forHashing
+        /// §3.2 (g)：建立者本機有這個小孩就換成本機值、沒有就 0，
+        /// `starsUpdatedAt` **一律 `.distantPast`**（連傳進來的 `StarsValue` 自己的時鐘都不採用）。
+        case replacing([UUID: StarsValue])
+        /// §3.2 步驟 6：覆寫成這一輪算出來的 V（**含 V 自己的 `starsUpdatedAt`**）。
+        ///
+        /// 和 `.replacing` 的差別正好相反：那一條是「把成員送來的星星洗掉」，
+        /// 這一條是「把算出來的答案寫上去」。字典裡**沒有**的小孩一律保留匯出值，
+        /// 不寫 0——V 是從 B 長出來的，canonical 還沒有的小孩（建立者剛建、vault 剛復原）
+        /// 不會出現在裡面，照「缺就是 0」寫就是第一次上傳把他的星星洗成 0（F2）。
+        case overwriting([UUID: StarsValue])
+
+        func group(for child: FamilySnapshotData.ChildSnap,
+                   clockedStarsUpdatedAt: Date?) -> StarsValue {
+            switch self {
+            case .keep:
+                return StarsValue(currentStars: child.currentStars,
+                                  totalStarsEarned: child.totalStarsEarned,
+                                  starsUpdatedAt: clockedStarsUpdatedAt)
+            case .forHashing:
+                return StarsValue(currentStars: 0, totalStarsEarned: 0, starsUpdatedAt: nil)
+            case .replacing(let local):
+                // id 缺（v2／v3 快照的小孩）＝ 建立者這邊對不上，一律從 0 起算。
+                let value = child.id.flatMap { local[$0] }
+                return StarsValue(currentStars: value?.currentStars ?? 0,
+                                  totalStarsEarned: value?.totalStarsEarned ?? 0,
+                                  starsUpdatedAt: .distantPast)
+            case .overwriting(let values):
+                // 算出來的 V 三欄一起寫；**字典裡沒有的小孩保留匯出值**（F2）。
+                guard let value = child.id.flatMap({ values[$0] }) else {
+                    return StarsValue(currentStars: child.currentStars,
+                                      totalStarsEarned: child.totalStarsEarned,
+                                      starsUpdatedAt: clockedStarsUpdatedAt)
+                }
+                return value
+            }
+        }
+    }
+
+    /// 每個陣列依 id（或 (日期, id)）排序，巢狀的 `assignments`／`growthRecords` 一起排。
+    static func canonicalized(_ snapshot: FamilySnapshotData) -> FamilySnapshotData {
+        rebuilt(snapshot, sortArrays: true, exportedAt: nil, clock: { $0 }, stars: .keep)
+    }
+
+    /// 真正上傳的 dataJSON（帶真實 `exportedAt`）。
+    static func payload(_ snapshot: FamilySnapshotData) throws -> Data {
+        try canonicalEncoder.encode(canonicalized(snapshot))
+    }
+
+    /// `exportedAt` 換成固定值之後的 SHA-256，小寫 hex（和 `FamilyRecordExtras.hash` 同格式）。
+    static func contentHash(_ snapshot: FamilySnapshotData) throws -> String {
+        let normalized = canonicalized(snapshot).withExportedAt(hashExportedAt)
+        let data = try canonicalEncoder.encode(normalized)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// dataJSON ＋ contentHash 一起算好，讓 planner 保持純值運算。
+    static func encodedPayload(_ snapshot: FamilySnapshotData) throws -> MemberSnapshotPayload {
+        MemberSnapshotPayload(dataJSON: try payload(snapshot), contentHash: try contentHash(snapshot))
+    }
+
+    /// §3.1 步驟 6d 的「排除星星群組與時間戳後的內容差異」：把所有時鐘欄位與星星群組
+    /// 中和掉之後再算一次 hash，兩邊相同＝沒有內容差異。
+    ///
+    /// 方向是刻意的：**寧可誤判成「有差異」**（多寫一次記錄），也不要誤判成「沒差異」
+    /// （這台的修改永遠送不出去）。
+    static func comparableHash(_ snapshot: FamilySnapshotData) throws -> String {
+        let neutral = rebuilt(snapshot, sortArrays: true, exportedAt: hashExportedAt,
+                              clock: { _ in hashExportedAt }, stars: .forHashing)
+        let data = try canonicalEncoder.encode(neutral)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// §3.1 步驟 6c：時間戳夾到 `limit`（now＋5 分鐘），擋住時鐘調快的裝置（F6）。
+    ///
+    /// 只夾「時鐘」欄位（updatedAt、starsUpdatedAt、submittedAt、reviewedAt、deletedAt…）。
+    /// **語意日期不夾**：實例的 `date`、成長紀錄的 `date`、生日、`lastCompletedDate`、
+    /// `lastDailyBonusDate`——夾它們等於竄改資料本身。
+    static func clampingTimestamps(_ snapshot: FamilySnapshotData, to limit: Date) -> FamilySnapshotData {
+        rebuilt(snapshot, sortArrays: false, exportedAt: min(snapshot.exportedAt, limit),
+                clock: { min($0, limit) }, stars: .keep)
+    }
+
+    /// §3.2 (g) 星星群組中和：**這是整個建立者路線最容易把星星洗掉的一個呼叫**。
+    ///
+    /// 建立者本機有這個小孩（`local` 要含 `PendingChildDeletions` 裡的）→ 換成本機的值；
+    /// 沒有（成員新建的小孩）→ 0／0。兩種情況的 `starsUpdatedAt` 都是 `.distantPast`，
+    /// 所以 `mergeChild` 的 `starsWinner`（`SnapshotMergeService.swift:942-944`）一定
+    /// 保留本機值 ＝ 星星只由 §4 的事件決定，成員記錄帶來的星星值一格都進不來（F1）。
+    ///
+    /// **不要改用 `comparableHash` 那條路**（`StarNeutralization.forHashing`）：它寫的是
+    /// `starsUpdatedAt = nil`，會退回成員那一側的 `updatedAt`（通常是幾分鐘前）而贏過建立者。
+    static func neutralizingStars(_ snapshot: FamilySnapshotData,
+                                  to local: [UUID: StarsValue]) -> FamilySnapshotData {
+        rebuilt(snapshot, sortArrays: false, exportedAt: nil, clock: { $0 }, stars: .replacing(local))
+    }
+
+    /// §3.2 步驟 6：把要上傳的快照裡每個小孩的星星群組覆寫成這一輪算出來的 V。
+    ///
+    /// 和 `neutralizingStars` 共用同一份重建程式碼（`FamilySnapshotData` 全是 `let`，
+    /// 約 20 個 Date 欄位只能整份重建），差別只在星星那一組怎麼換。
+    /// 對外的入口是 `CreatorPublishPlanner.overwritingStars`。
+    static func overwritingStars(_ snapshot: FamilySnapshotData,
+                                 with values: [UUID: StarsValue]) -> FamilySnapshotData {
+        rebuilt(snapshot, sortArrays: false, exportedAt: nil, clock: { $0 }, stars: .overwriting(values))
+    }
+
+    /// 依捨棄清單排除被捨棄的那一版（§6.2）。
+    ///
+    /// 小孩（`kind == "profile"`）在匯出時就該走 `hiddenChildIds`（整棵子樹一起不匯出），
+    /// 這裡再擋一次當安全網——就算呼叫端忘了傳，小孩也不會漏出去。
+    static func filtered(_ snapshot: FamilySnapshotData, discarding list: DiscardList) -> FamilySnapshotData {
+        guard !list.isEmpty else { return snapshot }
+        let hiddenChildren = Set(snapshot.children.compactMap(\.id).filter {
+            list.blocks(id: $0, kind: DiscardedEntry.Kind.profile, updatedAt: nil)
+        })
+        return FamilySnapshotData(
+            version: snapshot.version,
+            exportedAt: snapshot.exportedAt,
+            familyName: snapshot.familyName,
+            levelDefinitions: snapshot.levelDefinitions.filter {
+                guard let id = $0.id else { return true }
+                return !list.blocks(id: id, kind: DiscardedEntry.Kind.level, updatedAt: $0.updatedAt)
+            },
+            taskTemplates: snapshot.taskTemplates.filter {
+                guard let id = $0.id else { return true }
+                return !list.blocks(id: id, kind: DiscardedEntry.Kind.template, updatedAt: $0.updatedAt)
+            },
+            rewards: snapshot.rewards.filter {
+                guard let id = $0.id else { return true }
+                return !list.blocks(id: id, kind: DiscardedEntry.Kind.reward, updatedAt: $0.updatedAt)
+            },
+            children: snapshot.children.compactMap { child in
+                if let id = child.id, hiddenChildren.contains(id) { return nil }
+                return replacing(
+                    child,
+                    assignments: child.assignments.filter {
+                        guard let id = $0.id else { return true }
+                        return !list.blocks(id: id, kind: DiscardedEntry.Kind.assignment, updatedAt: $0.updatedAt)
+                    },
+                    growthRecords: child.growthRecords.map { records in
+                        records.filter { !list.blocks(id: $0.id, kind: DiscardedEntry.Kind.growth, updatedAt: $0.updatedAt) }
+                    }
+                )
+            },
+            tombstones: snapshot.tombstones,
+            instances: snapshot.instances.map { instances in
+                instances.filter { instance in
+                    if let childId = instance.childId, hiddenChildren.contains(childId) { return false }
+                    return !list.blocks(id: instance.id, kind: DiscardedEntry.Kind.instance, updatedAt: instance.updatedAt)
+                }
+            },
+            redemptions: snapshot.redemptions.map { redemptions in
+                redemptions.filter { redemption in
+                    if let childId = redemption.childId, hiddenChildren.contains(childId) { return false }
+                    return !list.blocks(id: redemption.id, kind: DiscardedEntry.Kind.redemption, updatedAt: redemption.updatedAt)
+                }
+            },
+            achievements: snapshot.achievements.map { achievements in
+                achievements.filter { !($0.childId.map { hiddenChildren.contains($0) } ?? false) }
+            },
+            penalties: snapshot.penalties.map { penalties in
+                penalties.filter { penalty in
+                    if let childId = penalty.childId, hiddenChildren.contains(childId) { return false }
+                    return !list.blocks(id: penalty.id, kind: DiscardedEntry.Kind.penalty, updatedAt: penalty.updatedAt)
+                }
+            },
+            penaltyCapEnabled: snapshot.penaltyCapEnabled,
+            penaltyCap: snapshot.penaltyCap,
+            penaltySettingsUpdatedAt: snapshot.penaltySettingsUpdatedAt,
+            travelShareURL: snapshot.travelShareURL,
+            travelShareUpdatedAt: snapshot.travelShareUpdatedAt,
+            travelShareGeneration: snapshot.travelShareGeneration,
+            travelOwnerRecordName: snapshot.travelOwnerRecordName
+        )
+    }
+
+    /// `ChildSnap` 全是 `let`，換兩個陣列只能整份重建（同 `strippingTravelShare()` 的寫法）。
+    private static func replacing(_ child: FamilySnapshotData.ChildSnap,
+                                  assignments: [FamilySnapshotData.AssignmentSnap],
+                                  growthRecords: [FamilySnapshotData.GrowthSnap]?) -> FamilySnapshotData.ChildSnap {
+        FamilySnapshotData.ChildSnap(
+            id: child.id, name: child.name, avatarName: child.avatarName,
+            currentStars: child.currentStars, totalStarsEarned: child.totalStarsEarned,
+            currentStreak: child.currentStreak, longestStreak: child.longestStreak,
+            assignments: assignments,
+            updatedAt: child.updatedAt, streakUpdatedAt: child.streakUpdatedAt,
+            starsUpdatedAt: child.starsUpdatedAt,
+            lastCompletedDate: child.lastCompletedDate,
+            lastDailyBonusDate: child.lastDailyBonusDate,
+            lastDailyBonusAmount: child.lastDailyBonusAmount,
+            bonusHistory: child.bonusHistory,
+            birthDate: child.birthDate, gender: child.gender,
+            growthRecords: growthRecords
+        )
+    }
+
+    // MARK: 內部：整份重建（`FamilySnapshotData` 全是 `let`，只能重建）
+
+    private static func rebuilt(_ s: FamilySnapshotData,
+                                sortArrays: Bool,
+                                exportedAt: Date?,
+                                clock: (Date) -> Date,
+                                stars: StarNeutralization) -> FamilySnapshotData {
+        func clocked(_ date: Date?) -> Date? { date.map(clock) }
+
+        var levels = s.levelDefinitions.map {
+            FamilySnapshotData.LevelSnap(id: $0.id, order: $0.order, name: $0.name,
+                                         requiredStars: $0.requiredStars, iconName: $0.iconName,
+                                         updatedAt: clocked($0.updatedAt), builtinKey: $0.builtinKey)
+        }
+        var templates = s.taskTemplates.map {
+            FamilySnapshotData.TemplateSnap(id: $0.id, title: $0.title, taskDescription: $0.taskDescription,
+                                            iconName: $0.iconName, category: $0.category, difficulty: $0.difficulty,
+                                            pointValue: $0.pointValue, requiresProof: $0.requiresProof,
+                                            sortOrder: $0.sortOrder, updatedAt: clocked($0.updatedAt),
+                                            builtinKey: $0.builtinKey)
+        }
+        var rewards = s.rewards.map {
+            FamilySnapshotData.RewardSnap(id: $0.id, title: $0.title, iconName: $0.iconName, cost: $0.cost,
+                                          tier: $0.tier, rewardDescription: $0.rewardDescription,
+                                          sortOrder: $0.sortOrder, updatedAt: clocked($0.updatedAt),
+                                          builtinKey: $0.builtinKey)
+        }
+        var children = s.children.map { child -> FamilySnapshotData.ChildSnap in
+            var assignments = child.assignments.map {
+                FamilySnapshotData.AssignmentSnap(id: $0.id, templateId: $0.templateId,
+                                                  templateTitle: $0.templateTitle,
+                                                  recurrenceRule: $0.recurrenceRule, isActive: $0.isActive,
+                                                  updatedAt: clocked($0.updatedAt))
+            }
+            var growth = child.growthRecords?.map {
+                FamilySnapshotData.GrowthSnap(id: $0.id, date: $0.date, heightCm: $0.heightCm,
+                                              weightKg: $0.weightKg, note: $0.note,
+                                              updatedAt: clocked($0.updatedAt))
+            }
+            if sortArrays {
+                assignments.sort { key($0.id, $0.templateTitle) < key($1.id, $1.templateTitle) }
+                growth?.sort { ($0.date, $0.id.uuidString) < ($1.date, $1.id.uuidString) }
+            }
+            // 星星群組永遠一起換（三欄是同一個仲裁群組，`SnapshotMergeService.swift:942-944`）。
+            let starGroup = stars.group(for: child, clockedStarsUpdatedAt: clocked(child.starsUpdatedAt))
+            return FamilySnapshotData.ChildSnap(
+                id: child.id, name: child.name, avatarName: child.avatarName,
+                currentStars: starGroup.currentStars,
+                totalStarsEarned: starGroup.totalStarsEarned,
+                currentStreak: child.currentStreak, longestStreak: child.longestStreak,
+                assignments: assignments,
+                updatedAt: clocked(child.updatedAt),
+                streakUpdatedAt: clocked(child.streakUpdatedAt),
+                starsUpdatedAt: starGroup.starsUpdatedAt,
+                lastCompletedDate: child.lastCompletedDate,
+                lastDailyBonusDate: child.lastDailyBonusDate,
+                lastDailyBonusAmount: child.lastDailyBonusAmount,
+                bonusHistory: child.bonusHistory,
+                birthDate: child.birthDate,
+                gender: child.gender,
+                growthRecords: growth
+            )
+        }
+        var tombstones = s.tombstones?.map {
+            FamilySnapshotData.TombstoneSnap(id: $0.id, kind: $0.kind, deletedAt: clock($0.deletedAt))
+        }
+        var instances = s.instances?.map {
+            FamilySnapshotData.InstanceSnap(id: $0.id, assignmentId: $0.assignmentId, date: $0.date,
+                                            status: $0.status, pointsAwarded: $0.pointsAwarded,
+                                            submittedAt: clocked($0.submittedAt),
+                                            reviewedAt: clocked($0.reviewedAt),
+                                            updatedAt: clocked($0.updatedAt),
+                                            isMakeup: $0.isMakeup, makeupTitle: $0.makeupTitle,
+                                            makeupPointValue: $0.makeupPointValue, childId: $0.childId,
+                                            rejectionReason: $0.rejectionReason)
+        }
+        var redemptions = s.redemptions?.map {
+            FamilySnapshotData.RedemptionSnap(id: $0.id, childId: $0.childId, rewardId: $0.rewardId,
+                                              rewardTitle: $0.rewardTitle, pointsSpent: $0.pointsSpent,
+                                              status: $0.status, requestedAt: clock($0.requestedAt),
+                                              decidedAt: clocked($0.decidedAt),
+                                              updatedAt: clocked($0.updatedAt))
+        }
+        var achievements = s.achievements?.map {
+            FamilySnapshotData.AchievementSnap(id: $0.id, childId: $0.childId, badgeId: $0.badgeId,
+                                               earnedAt: clock($0.earnedAt))
+        }
+        var penalties = s.penalties?.map {
+            FamilySnapshotData.PenaltySnap(id: $0.id, childId: $0.childId, reason: $0.reason,
+                                           stars: $0.stars, redeemedStars: $0.redeemedStars,
+                                           makeupInstanceId: $0.makeupInstanceId, makeupTitle: $0.makeupTitle,
+                                           status: $0.status, createdAt: clock($0.createdAt),
+                                           updatedAt: clocked($0.updatedAt))
+        }
+        if sortArrays {
+            levels.sort { key($0.id, $0.name) < key($1.id, $1.name) }
+            templates.sort { key($0.id, $0.title) < key($1.id, $1.title) }
+            rewards.sort { key($0.id, $0.title) < key($1.id, $1.title) }
+            children.sort { key($0.id, $0.name) < key($1.id, $1.name) }
+            tombstones?.sort { ($0.id.uuidString, $0.kind) < ($1.id.uuidString, $1.kind) }
+            instances?.sort { ($0.date, $0.id.uuidString) < ($1.date, $1.id.uuidString) }
+            redemptions?.sort { ($0.requestedAt, $0.id.uuidString) < ($1.requestedAt, $1.id.uuidString) }
+            achievements?.sort { $0.id.uuidString < $1.id.uuidString }
+            penalties?.sort { $0.id.uuidString < $1.id.uuidString }
+        }
+        return FamilySnapshotData(
+            version: s.version,
+            exportedAt: exportedAt ?? s.exportedAt,
+            familyName: s.familyName,
+            levelDefinitions: levels,
+            taskTemplates: templates,
+            rewards: rewards,
+            children: children,
+            tombstones: tombstones,
+            instances: instances,
+            redemptions: redemptions,
+            achievements: achievements,
+            penalties: penalties,
+            penaltyCapEnabled: s.penaltyCapEnabled,
+            penaltyCap: s.penaltyCap,
+            penaltySettingsUpdatedAt: clocked(s.penaltySettingsUpdatedAt),
+            travelShareURL: s.travelShareURL,
+            travelShareUpdatedAt: s.travelShareUpdatedAt,
+            travelShareGeneration: s.travelShareGeneration,
+            travelOwnerRecordName: s.travelOwnerRecordName
+        )
+    }
+
+    /// 沒有 id 的舊快照（v2／v3）用名稱當排序鍵，排序才是全序。
+    private static func key(_ id: UUID?, _ fallback: String) -> String {
+        id.map(\.uuidString) ?? "~" + fallback
+    }
+}
+
+/// dataJSON 與它的 hash 一起傳，避免 planner 重算一次。
+struct MemberSnapshotPayload: Sendable, Equatable {
+    var dataJSON: Data
+    var contentHash: String
+}
+
+// MARK: - 寫入決策（§3.1 步驟 6-7）
+
+struct MemberWriteInputs: Sendable {
+
+    var recordName: String
+    var code: String
+    var me: String
+    /// **記錄上目前的值**（不是這台上次寫的值）。§2.4：成員和記錄上的值比。
+    var existing: MemberRecordDTO?
+    /// 名單裡自己的 status；nil＝名單上沒有自己（當成 pending）。
+    var rosterStatus: String?
+    /// 已剝旅行四欄、已濾捨棄、已排除 PendingChildDeletions 的小孩、已夾時間戳。
+    var snapshot: MemberSnapshotPayload?
+    /// 記錄上的事件 ∪ 本機 outbox − A − 已決定。
+    var events: [StarEvent]
+    var discarded: DiscardList
+    var activation: MemberActivation?
+    var epoch: String
+    var baseCanonicalAt: Date?
+    var label: String?
+    var appVersion: String?
+    /// `mergeRemote` 的回傳值。
+    var hasLocalOnlyContent: Bool
+    /// 排除星星群組與時間戳後和 canonical 有內容差異。
+    var differsFromCanonical: Bool
+    /// 名單上自己的 `absorbedTag` ==  記錄目前的 `recordChangeTag`（建立者已吸收完）。
+    var absorbedTagMatches: Bool
+    var now: Date
+
+    init(recordName: String, code: String, me: String, existing: MemberRecordDTO?,
+         rosterStatus: String?, snapshot: MemberSnapshotPayload?, events: [StarEvent],
+         discarded: DiscardList, activation: MemberActivation?, epoch: String,
+         baseCanonicalAt: Date? = nil, label: String? = nil, appVersion: String? = nil,
+         hasLocalOnlyContent: Bool, differsFromCanonical: Bool, absorbedTagMatches: Bool,
+         now: Date = .now) {
+        self.recordName = recordName
+        self.code = code
+        self.me = me
+        self.existing = existing
+        self.rosterStatus = rosterStatus
+        self.snapshot = snapshot
+        self.events = events
+        self.discarded = discarded
+        self.activation = activation
+        self.epoch = epoch
+        self.baseCanonicalAt = baseCanonicalAt
+        self.label = label
+        self.appVersion = appVersion
+        self.hasLocalOnlyContent = hasLocalOnlyContent
+        self.differsFromCanonical = differsFromCanonical
+        self.absorbedTagMatches = absorbedTagMatches
+        self.now = now
+    }
+}
+
+enum MemberWriteSkipReason: String, Sendable, Equatable {
+    /// 被建立者移除：呼叫端改走刪除，**絕不再寫入**。
+    case removed
+    /// 還沒完成 §6 檢視。
+    case notActivated
+    /// 內容、事件、捨棄清單、啟用狀態全都和記錄上目前的值相同。
+    case noChange
+}
+
+enum MemberWritePlan: Sendable, Equatable {
+    case skip(reason: MemberWriteSkipReason)
+    case write(MemberRecordDTO, base: MemberRecordDTO?)
+}
+
+/// 全部 `nonisolated` 純函式，**沒有任何持久狀態**——所以「和自己上次寫的值比」這個
+/// 誤用在型別層面就做不出來（和 PR4 用 `ServerDecodedSnapshot` 擋住基準誤用同一招）。
+enum MemberRecordPlanner {
+
+    /// 記錄超過這麼久、而且還有未決事件 → 強制重寫一次（只更新 updatedAt），
+    /// 避免被建立者端的 60 天時效（§3.2 (d)）擋掉。30 天的安全邊界和
+    /// `AppliedStarEventSet.acceptanceMargin` 同一個用意。
+    static let forcedRewriteDays = 30
+
+    static let schemaVersion: Int64 = 1
+
+    // MARK: 三者一致驗證（§2.4）
+
+    static func verifyIdentity(record: MemberRecordDTO, code: String, me: String?) -> MemberIdentityVerdict {
+        guard let me, !me.isEmpty else { return .unknownSelf }
+        guard let creator = AppleIDRelation.resolvedName(record.creatorUserRecordName, currentUserName: me),
+              !creator.isEmpty else { return .mismatch(reason: "creator-unresolved") }
+        guard let parsed = MemberRecordName.parse(record.recordName, code: code) else {
+            return .mismatch(reason: "name-shape")
+        }
+        guard let memberId = record.memberId, !memberId.isEmpty else { return .mismatch(reason: "memberid-missing") }
+        guard creator == memberId else { return .mismatch(reason: "creator-vs-memberid") }
+        guard memberId == parsed.memberId else { return .mismatch(reason: "memberid-vs-name") }
+        if let familyCode = record.familyCode, familyCode != code { return .mismatch(reason: "family-code") }
+        return .ok(memberId: memberId)
+    }
+
+    /// 三者一致**而且**就是這台的 Apple ID。
+    static func isMine(_ record: MemberRecordDTO, code: String, me: String) -> Bool {
+        verifyIdentity(record: record, code: code, me: me) == .ok(memberId: me)
+    }
+
+    // MARK: 事件聯集（§2.4「同一個 Apple ID 的多台裝置寫同一筆記錄，以事件 id 取聯集」）
+
+    static func mergeEvents(recorded: [StarEvent],
+                            outbox: [StarEvent],
+                            applied: AppliedStarEventSet,
+                            decided: DecidedStarEventSet) -> [StarEvent] {
+        var seen: Set<UUID> = []
+        var merged: [StarEvent] = []
+        for event in recorded + outbox {
+            guard !seen.contains(event.id) else { continue }
+            guard !applied.contains(event.id) else { continue }
+            guard decided.decision(for: event.id) == nil else { continue }
+            seen.insert(event.id)
+            merged.append(event)
+        }
+        return merged.sorted { $0.id.uuidString < $1.id.uuidString }
+    }
+
+    // MARK: 寫入決策
+
+    static func plan(_ inputs: MemberWriteInputs) -> MemberWritePlan {
+        // 1. 被移除：呼叫端改走刪除。
+        if inputs.rosterStatus == MemberRosterStatus.removed { return .skip(reason: .removed) }
+        // 2. 還沒完成 §6 檢視：不記事件、不寫記錄。
+        guard let activation = inputs.activation else { return .skip(reason: .notActivated) }
+
+        // 3. idle 縮減（§2.4、F14）：建立者已經吸收完，這筆記錄不必再帶內容。
+        //    `absorbedTag` 由建立者在 §3.2 步驟 6 寫；他還沒合併過這一位時是 nil，
+        //    `absorbedTagMatches` 為假，永遠不會誤判成 idle。
+        let idle = !inputs.hasLocalOnlyContent
+            && !inputs.differsFromCanonical
+            && inputs.events.isEmpty
+            && inputs.absorbedTagMatches
+        let state = idle ? MemberRecordState.idle : MemberRecordState.active
+
+        var dto = MemberRecordDTO(recordName: inputs.recordName)
+        dto.familyCode = inputs.code
+        dto.memberId = inputs.me
+        dto.state = state
+        dto.epoch = inputs.epoch
+        dto.activation = activation.encoded()
+        dto.discardedJSON = inputs.discarded.isEmpty ? nil : inputs.discarded.encoded()
+        dto.starEventsJSON = inputs.events.isEmpty ? nil : StarEvent.encodeList(inputs.events, encoder: MemberRecordCoder.encoder)
+        dto.baseCanonicalAt = inputs.baseCanonicalAt
+        dto.label = inputs.label
+        dto.appVersion = inputs.appVersion
+        dto.schemaV = schemaVersion
+        dto.updatedAt = inputs.now
+        if idle {
+            // idle／left 一定要**真的清掉**伺服器上的欄位，不是「不寫」——`memberFields`
+            // 只覆寫非 nil 的 key，不清的話 200–300 KB 的家庭資料會留在公開庫（F14）。
+            dto.clearedFields = [MemberRecordDTO.Field.dataJSON, MemberRecordDTO.Field.contentHash]
+        } else {
+            dto.dataJSON = inputs.snapshot?.dataJSON
+            dto.contentHash = inputs.snapshot?.contentHash
+            if inputs.snapshot == nil {
+                dto.clearedFields = [MemberRecordDTO.Field.dataJSON, MemberRecordDTO.Field.contentHash]
+            }
+        }
+        if inputs.events.isEmpty { dto.clearedFields.insert(MemberRecordDTO.Field.starEventsJSON) }
+        if inputs.discarded.isEmpty { dto.clearedFields.insert(MemberRecordDTO.Field.discardedJSON) }
+        // PR7 驗收必修 3：沒有暱稱（從沒取過、或家長清空了）＝伺服器上也不留，下一輪比對才會相等。
+        if inputs.label == nil { dto.clearedFields.insert(MemberRecordDTO.Field.label) }
+
+        // 5. 和**記錄上目前的值**比（不是和這台上次寫的值比）。
+        if let existing = inputs.existing, unchanged(dto, comparedTo: existing) {
+            let stale = inputs.now.timeIntervalSince(existing.updatedAt ?? .distantPast)
+                > Double(forcedRewriteDays) * 86_400
+            if !(stale && !inputs.events.isEmpty) { return .skip(reason: .noChange) }
+        }
+        return .write(dto, base: inputs.existing)
+    }
+
+    /// 要寫的內容和記錄上目前的值是不是逐欄相同。
+    ///
+    /// JSON 欄位一律比**解出來的值**，不比位元組：記錄可能是別的版本（或別台、別的
+    /// encoder 設定）寫的，位元組不同但語意相同時重寫一次記錄毫無意義，而且會變成
+    /// 「每一輪都重寫」的迴圈。
+    static func unchanged(_ dto: MemberRecordDTO, comparedTo existing: MemberRecordDTO) -> Bool {
+        dto.state == existing.state
+            && dto.contentHash == existing.contentHash
+            && dto.epoch == existing.epoch
+            && MemberActivation.decode(dto.activation) == MemberActivation.decode(existing.activation)
+            && DiscardList.decode(dto.discardedJSON) == DiscardList.decode(existing.discardedJSON)
+            && eventIds(dto.starEventsJSON) == eventIds(existing.starEventsJSON)
+            && dto.label == existing.label
+    }
+
+    private static func eventIds(_ data: Data?) -> Set<UUID> {
+        Set(StarEvent.decodeList(data).events.map(\.id))
+    }
+}
+
+// MARK: - 薄殼：唯一碰 gateway 的一層
+
+/// `locateMine` 的結果。
+///
+/// **`.undecided` 不等於 `.absent`**：查詢失敗（F9 沒索引、離線）時絕對不能退回
+/// 「用亂數後綴建一筆新的」——那會在每次離線之後多留一筆帶著完整家庭資料的孤兒記錄（F14）。
+enum MemberRecordLocation: Sendable, Equatable {
+    case mine(MemberRecordDTO)
+    case absent(preferredName: String)
+    case undecided(reason: String)
+}
+
+struct MemberRecordStore: Sendable {
+
+    /// 發現查詢的筆數上限（§3.4）。
+    static let queryLimit = 20
+
+    let gateway: FamilyCloudGateway
+
+    init(gateway: FamilyCloudGateway) { self.gateway = gateway }
+
+    // MARK: 找到「自己的那一筆」（§2.4）
+
+    func locateMine(code: String, me: String) async -> MemberRecordLocation {
+        let preferred = MemberRecordName.preferred(code: code, me: me)
+        let fetched: [MemberRecordFetch]
+        do {
+            fetched = try await gateway.fetchMemberRecords(names: [preferred])
+        } catch let error as FamilyCloudError {
+            return .undecided(reason: Self.diagnostic(error))
+        } catch {
+            return .undecided(reason: "fetch-failed")
+        }
+        guard let first = fetched.first else { return .undecided(reason: "no-result") }
+        switch first {
+        case .found(let dto):
+            switch MemberRecordPlanner.verifyIdentity(record: dto, code: code, me: me) {
+            case .ok:
+                return .mine(dto)
+            case .unknownSelf:
+                return .undecided(reason: "identity-unknown")
+            case .mismatch:
+                break   // 名字被別的 Apple ID 搶走了（F10）→ 查詢找自己那一筆
+            }
+        case .missing:
+            return .absent(preferredName: preferred)
+        case .failed(_, let error):
+            return .undecided(reason: Self.diagnostic(error))
+        }
+
+        // 撞名才查詢：不受 §3.4「10 分鐘一次」的節流限制（那是建立者的發現查詢），
+        // 撞名是極少數情況（F10），不會變成每輪查一次。
+        do {
+            let matches = try await gateway.queryMemberRecords(familyCode: code, limit: Self.queryLimit)
+            let mine = matches
+                .filter { MemberRecordPlanner.isMine($0, code: code, me: me) }
+                .sorted { ($0.modificationDate ?? .distantPast) < ($1.modificationDate ?? .distantPast) }
+            if let newest = mine.last { return .mine(newest) }
+            return .absent(preferredName: MemberRecordName.suffixed(code: code, me: me))
+        } catch let error as FamilyCloudError {
+            return .undecided(reason: Self.diagnostic(error))
+        } catch {
+            return .undecided(reason: "query-failed")
+        }
+    }
+
+    // MARK: 寫入
+
+    @discardableResult
+    func save(_ dto: MemberRecordDTO, base: MemberRecordDTO?) async throws -> MemberRecordDTO {
+        try await gateway.saveMemberRecord(base: base, dto: dto)
+    }
+
+    /// `serverRecordChanged` 時重讀自己的記錄、重算 plan、重寫，最多 `maxRetries` 次
+    /// （沿用 `CloudKitSyncService.maxConflictRetries`）。
+    ///
+    /// `replan` 是純函式（`MemberRecordPlanner.plan`）的包裝：重讀之後**一定要重算**，
+    /// 因為事件與捨棄清單要和記錄上較新的那一版取聯集。
+    func save(plan: MemberWritePlan,
+              code: String,
+              me: String,
+              maxRetries: Int = 2,
+              replan: @Sendable (MemberRecordDTO?) -> MemberWritePlan) async throws -> MemberRecordDTO? {
+        var current = plan
+        var attempt = 0
+        while true {
+            guard case .write(let dto, let base) = current else { return nil }
+            do {
+                return try await save(dto, base: base)
+            } catch let error as FamilyCloudError where error.effectiveCode == .serverRecordChanged {
+                attempt += 1
+                guard attempt <= maxRetries else { throw error }
+                // 成員記錄的較新版本不會跟著錯誤回來（`FamilyCloudError.serverRecord` 是
+                // FamilySync 的型別），所以重讀一次自己的記錄。
+                let fresher: MemberRecordDTO?
+                switch await locateMine(code: code, me: me) {
+                case .mine(let dto): fresher = dto
+                case .absent: fresher = nil
+                case .undecided: throw error
+                }
+                current = replan(fresher)
+            }
+        }
+    }
+
+    // MARK: 離開與清理（§3.5、§3.6）
+
+    enum RetireReason: String, Sendable, Equatable {
+        /// 被建立者移除：規格說「停止寫入，刪自己的記錄」——**一個欄位都不再寫**。
+        case removed
+        /// 自己離開／清除這台／整個家庭被刪除：先把內容清空再刪，刪不掉也不會把
+        /// 200–300 KB 的家庭資料留在公開庫（F14）。
+        case leaving
+    }
+
+    /// 回傳 true＝記錄已經不在伺服器上（刪掉了，或本來就沒有）。
+    @discardableResult
+    func retire(recordName: String,
+                base: MemberRecordDTO?,
+                code: String,
+                me: String,
+                reason: RetireReason,
+                now: Date = .now,
+                defaults: UserDefaults = .standard) async -> Bool {
+        if reason == .leaving, let base, base.dataJSON != nil || base.state != MemberRecordState.left {
+            var farewell = MemberRecordDTO(recordName: recordName)
+            farewell.familyCode = code
+            farewell.memberId = me
+            farewell.state = MemberRecordState.left
+            farewell.updatedAt = now
+            farewell.clearedFields = [MemberRecordDTO.Field.dataJSON,
+                                      MemberRecordDTO.Field.contentHash,
+                                      MemberRecordDTO.Field.starEventsJSON]
+            _ = try? await save(farewell, base: base)
+        }
+        do {
+            try await gateway.deleteRecord(name: recordName)
+            PendingMemberRecordCleanup.remove(recordName, in: defaults)
+            return true
+        } catch let error as FamilyCloudError where error.effectiveCode == .unknownItem {
+            PendingMemberRecordCleanup.remove(recordName, in: defaults)
+            return true
+        } catch {
+            PendingMemberRecordCleanup.enqueue(recordName, now: now, in: defaults)
+            return false
+        }
+    }
+
+    /// 「找到自己的那一筆 → 收掉」——§3.1 步驟 4（被移除）、§3.5（離開／清除這台）、
+    /// §3.6（整個家庭被刪除）三個入口共用，差別只有 `reason`。
+    ///
+    /// `.undecided`（離線、查詢失敗）時**不猜**：記下預設名字進重試佇列，下次開 App、
+    /// iCloud 可用時再刪。絕不用亂數後綴建新記錄，也不當成「本來就沒有」。
+    @discardableResult
+    func retireMine(code: String, me: String, reason: RetireReason,
+                    now: Date = .now, defaults: UserDefaults = .standard) async -> Bool {
+        switch await locateMine(code: code, me: me) {
+        case .mine(let dto):
+            return await retire(recordName: dto.recordName, base: dto, code: code, me: me,
+                                reason: reason, now: now, defaults: defaults)
+        case .absent:
+            return true   // 伺服器上沒有這一筆，沒有東西要收
+        case .undecided:
+            PendingMemberRecordCleanup.enqueue(MemberRecordName.preferred(code: code, me: me),
+                                               now: now, in: defaults)
+            return false
+        }
+    }
+
+    /// App 啟動與回前景時各試一次（`isICloudSignedIn` 為真才呼叫）。
+    /// 回傳這一輪成功清掉的筆數。
+    @discardableResult
+    func drainCleanupQueue(now: Date = .now, defaults: UserDefaults = .standard) async -> Int {
+        let pending = PendingMemberRecordCleanup.entries(now: now, in: defaults)
+        guard !pending.isEmpty else { return 0 }
+        var removed = 0
+        for entry in pending.prefix(PendingMemberRecordCleanup.maxPerAttempt) {
+            do {
+                try await gateway.deleteRecord(name: entry.recordName)
+                PendingMemberRecordCleanup.remove(entry.recordName, in: defaults)
+                removed += 1
+            } catch let error as FamilyCloudError where error.effectiveCode == .unknownItem {
+                PendingMemberRecordCleanup.remove(entry.recordName, in: defaults)
+                removed += 1
+            } catch {
+                // 其他錯誤留著，下次再試。
+            }
+        }
+        return removed
+    }
+
+    /// 診斷代號——**不含 recordName、不含 Apple ID、不含家庭代碼**（PR3 的規則）。
+    static func diagnostic(_ error: FamilyCloudError) -> String {
+        guard let code = error.effectiveCode else { return "error" }
+        switch code {
+        case .networkUnavailable, .networkFailure: return "offline"
+        case .serverRejectedRequest: return "no-index"
+        case .notAuthenticated: return "not-signed-in"
+        case .permissionFailure: return "permission"
+        case .quotaExceeded: return "quota"
+        case .limitExceeded: return "too-large"
+        case .requestRateLimited, .zoneBusy, .serviceUnavailable: return "busy"
+        default: return "error-\(code.rawValue)"
+        }
+    }
+}
+
+// MARK: - 清理佇列（§2.6、§3.5）
+
+/// 還沒刪掉的「自己的成員記錄」recordName。
+///
+/// **跨家庭保留**：這個 key 絕對不能進 `DeviceLocalWipe.arm()` 的清除清單——離開家庭時
+/// 本機代碼會先被清掉，佇列若跟著清掉，那筆帶著完整家庭資料的記錄就永遠留在公開庫（F14）。
+/// `FamilyMembershipTests` 有一條測試把這件事釘住。
+enum PendingMemberRecordCleanup {
+
+    static let key = "pendingMemberRecordCleanup"
+    /// 對齊 tombstone 的保留期（`Family.swift:223`）。超過就放棄，避免換了 Apple ID 之後
+    /// 每次開 App 都打一次 CloudKit。
+    static let retentionDays = 180
+    static let maxPerAttempt = 5
+
+    struct Entry: Codable, Sendable, Equatable {
+        var recordName: String
+        var queuedAt: Date
+    }
+
+    static func entries(now: Date = .now, in defaults: UserDefaults = .standard) -> [Entry] {
+        let stored = decode(defaults.data(forKey: key))
+        let kept = pruned(stored, now: now)
+        if kept.count != stored.count { write(kept, in: defaults) }
+        return kept
+    }
+
+    static func enqueue(_ recordName: String, now: Date = .now, in defaults: UserDefaults = .standard) {
+        guard !recordName.isEmpty else { return }
+        var current = entries(now: now, in: defaults)
+        guard !current.contains(where: { $0.recordName == recordName }) else { return }
+        current.append(Entry(recordName: recordName, queuedAt: now))
+        write(current, in: defaults)
+    }
+
+    static func remove(_ recordName: String, in defaults: UserDefaults = .standard) {
+        let current = decode(defaults.data(forKey: key))
+        let kept = current.filter { $0.recordName != recordName }
+        guard kept.count != current.count else { return }
+        write(kept, in: defaults)
+    }
+
+    static func pruned(_ entries: [Entry], now: Date) -> [Entry] {
+        entries.filter { now.timeIntervalSince($0.queuedAt) <= Double(retentionDays) * 86_400 }
+    }
+
+    private static func decode(_ data: Data?) -> [Entry] {
+        guard let data, let list = try? JSONDecoder.snapshotDecoder.decode([Entry].self, from: data) else { return [] }
+        return list
+    }
+
+    private static func write(_ entries: [Entry], in defaults: UserDefaults) {
+        if entries.isEmpty {
+            defaults.removeObject(forKey: key)
+        } else if let data = try? JSONEncoder.snapshotEncoder.encode(entries) {
+            defaults.set(data, forKey: key)
+        }
+    }
+}
+
+// MARK: - 成員暱稱（§2.4 的 `label`）
+
+/// 成員自己取的暱稱，例如「媽媽的 iPhone」。
+/// **不自動帶入裝置名稱或 Apple ID 名稱**（規格明文）；沒設就是 nil。
+/// 畫面（PR7 驗收必修 3）：設定頁成員路線的「這台的暱稱」列（`MemberNicknameRow`），以及
+/// §6 檢視畫面的暱稱欄（開始雙向同步前、啟用完成卡）。改了之後下一輪成員同步就會重寫記錄
+/// （`MemberRecordPlanner.unchanged` 有比 label），建立者的名單在 sighted／absorbed 時更新。
+enum MemberRecordLabel {
+    static func key(for code: String) -> String { "memberRecordLabel.\(code)" }
+
+    static func stored(code: String, in defaults: UserDefaults = .standard) -> String? {
+        guard !code.isEmpty else { return nil }
+        let value = defaults.string(forKey: key(for: code))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (value?.isEmpty ?? true) ? nil : value
+    }
+
+    /// 暱稱會進公開庫的成員記錄、顯示在建立者的名單與核准卡上：夠認出是誰就好，太長截掉。
+    static let maxLength = 40
+
+    static func set(_ label: String?, code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty {
+            defaults.set(String(trimmed.prefix(maxLength)), forKey: key(for: code))
+        } else {
+            defaults.removeObject(forKey: key(for: code))
+        }
+    }
+}
+
+// MARK: - 建立者路線的讀取（§3.2 步驟 3、§3.4；SYNC_PR6A_DESIGN.md §3）
+
+/// 批次讀與發現查詢一樣只走這一層薄殼——`FamilyRoster` 那一側是純值運算，
+/// 一行 I/O 都沒有，所以「哪一位這一輪要讀、讀到之後名單怎麼動」全部可以單獨測。
+extension MemberRecordStore {
+
+    /// 一批最多 5 筆（§3.2「單次操作上限 400 個 item 與 2 MB，成員記錄每筆約 300 KB」）。
+    static let fetchBatchSize = 5
+
+    /// 這一輪略過的一位成員（**只帶診斷代號**，不帶錯誤原文：recordName 含家庭代碼、
+    /// memberId 是 Apple ID，兩者都不進 log，比照 PR3 的規則）。
+    struct SkippedMember: Sendable, Equatable {
+        var recordName: String
+        var reason: String
+    }
+
+    /// 批次讀的結果。三個桶子是互斥的，而且**加起來一定等於傳進去的 names**
+    /// ——「這一位這一輪到底怎麼了」不能有第四種答案（漏掉一位＝他的星星事件永遠讀不到）。
+    struct BatchFetch: Sendable, Equatable {
+        /// 讀回來的記錄，順序照 `names`。
+        var found: [MemberRecordDTO] = []
+        /// unknownItem：記錄不在（成員離開或換了 Apple ID）。
+        var missing: [String] = []
+        /// 其他錯誤：這一位這一輪略過，下一輪再讀。
+        var skipped: [SkippedMember] = []
+        /// 整批失敗時的診斷代號（離線、未登入…）。
+        var diagnostic: String?
+        /// 真的送出去的批次數（測試斷言「每批最多 5 筆」用）。
+        var batchCount = 0
+
+        /// 逐筆結果（`FamilyRoster.noteFetch` 吃這個）。
+        var results: [MemberRecordFetch] {
+            found.map { .found($0) }
+                + missing.map { .missing(recordName: $0) }
+                + skipped.map { .failed(recordName: $0.recordName,
+                                        FamilyCloudError(code: nil, message: $0.reason)) }
+        }
+    }
+
+    /// 以 recordID 批次讀已知成員（強一致）。
+    ///
+    /// **partialFailure 逐筆處理**（規格 §3.2）：`unknownItem` ＝ 記錄不在，
+    /// 其他錯誤 ＝ 這位成員這一輪略過。逐筆的拆解在 gateway 裡（`fetchMemberRecords`
+    /// 回 `[MemberRecordFetch]`，不整批丟錯）。
+    ///
+    /// **整批丟錯**（離線、未登入、限流）時停掉剩下的批次：這種錯誤是帳號或網路層級的，
+    /// 下一批一定也會失敗，多打 N 次網路只是多耗電。剩下的名字照樣算「這一輪略過」，
+    /// 一個都不會被誤判成「記錄不在」——那會讓名單標成久未同步、家長誤以為成員離開了。
+    func fetchMembers(names: [String], batchSize: Int = fetchBatchSize) async -> BatchFetch {
+        var outcome = BatchFetch()
+        var seen: Set<String> = []
+        let targets = names.filter { !$0.isEmpty && seen.insert($0).inserted }
+        guard !targets.isEmpty else { return outcome }
+
+        let size = max(1, min(batchSize, Self.fetchBatchSize))
+        var index = 0
+        while index < targets.count {
+            let batch = Array(targets[index..<min(index + size, targets.count)])
+            index += batch.count
+            do {
+                let fetched = try await gateway.fetchMemberRecords(names: batch)
+                outcome.batchCount += 1
+                for result in fetched {
+                    switch result {
+                    case .found(let dto): outcome.found.append(dto)
+                    case .missing(let name): outcome.missing.append(name)
+                    case .failed(let name, let error):
+                        outcome.skipped.append(SkippedMember(recordName: name,
+                                                             reason: Self.diagnostic(error)))
+                    }
+                }
+            } catch {
+                outcome.batchCount += 1
+                let reason = (error as? FamilyCloudError).map { Self.diagnostic($0) } ?? "fetch-failed"
+                outcome.diagnostic = reason
+                // 這一批與還沒送出的批次都算「這一輪略過」。
+                for name in targets[(index - batch.count)...] {
+                    outcome.skipped.append(SkippedMember(recordName: name, reason: reason))
+                }
+                return outcome
+            }
+        }
+        return outcome
+    }
+
+    /// §3.4 的發現查詢。呼叫端要先問過 `MemberDiscoveryThrottle.shouldQuery`。
+    ///
+    /// 失敗**不是**「沒有新成員」：`serverRejectedRequest`（F9 索引沒部署）與離線都回
+    /// `.failed`，讓呼叫端不要更新節流的計時（不然索引壞掉會每 10 分鐘安靜失敗一次）。
+    enum DiscoveryFetch: Sendable, Equatable {
+        case records([MemberRecordDTO])
+        case failed(reason: String)
+    }
+
+    func discover(code: String, limit: Int = queryLimit) async -> DiscoveryFetch {
+        guard !code.isEmpty else { return .failed(reason: "no-code") }
+        do {
+            return .records(try await gateway.queryMemberRecords(familyCode: code, limit: limit))
+        } catch let error as FamilyCloudError {
+            return .failed(reason: Self.diagnostic(error))
+        } catch {
+            return .failed(reason: "query-failed")
+        }
+    }
+}
+
+// MARK: - 1.17.0 WP-G：成員裝置時鐘偏快提示（規格 §9 F31）
+
+/// 成員裝置的時鐘比伺服器快多少（只做提示，**不改任何合併規則**；正式修法排 1.17.1）。
+///
+/// 建立者把成員快照的時間戳夾到 `modificationDate＋300`（`MemberMergeGate.clockSkewAllowance`，含
+/// `submittedAt`），成員本機留著沒夾的 `submittedAt`；快超過這個門檻時，`SnapshotMergeService` 會把家長的
+/// 「退回」判成「退回後重新提交」，退回的任務跑回待審核。這裡只量「本機開始寫成員記錄的時間」和
+/// 「伺服器記下的 `modificationDate`」差多少：資料來源是既有同步流程拿得到的伺服器時間，不另外打網路。
+/// 開始寫入的時間一定早於伺服器收到的時間，所以網路延遲只會讓估計**偏小**（寧可漏報、不誤報）。
+enum MemberClockSkew {
+    /// 門檻＝建立者的夾限（快到這個程度以上，退回才可能彈回）。
+    static var threshold: TimeInterval { MemberMergeGate.clockSkewAllowance }
+
+    /// 快超過門檻時回快了幾秒；沒超過、或伺服器沒給時間時回 nil。
+    static func aheadBy(localWriteStartedAt: Date, serverModifiedAt: Date?) -> TimeInterval? {
+        guard let serverModifiedAt else { return nil }
+        let ahead = localWriteStartedAt.timeIntervalSince(serverModifiedAt)
+        return ahead > threshold ? ahead : nil
+    }
+
+    /// 提示裡的「約 N 分鐘」（四捨五入，至少 1）。
+    static func minutes(_ ahead: TimeInterval) -> Int { max(1, Int((ahead / 60).rounded())) }
+}

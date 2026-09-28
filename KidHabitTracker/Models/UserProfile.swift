@@ -177,3 +177,15 @@ final class UserProfile {
         return String(localized: "\(years) 歲 \(months) 個月")
     }
 }
+
+extension Sequence where Element == UserProfile {
+    /// 1.17：列出小孩的共同順序——依建立時間，同一時間再比 id。
+    ///
+    /// `@Query` 沒有排序時，順序是資料庫的列順序；同一次存檔插入的幾筆（新手引導一次建好幾個小孩、
+    /// 加入家庭時合併雲端快照、匯入備份、同一個 Apple ID 的 iCloud 鏡射）列順序不固定，設定、成長、
+    /// 任務等畫面就和依建立時間排的選人頁、總覽對不起來。所有列出小孩的地方都用這一個排序（沿用
+    /// a407232 選人頁的建立時間；同時間改比 id——名字可以改、也可能重複）。
+    func sortedInFamilyOrder() -> [UserProfile] {
+        sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+    }
+}

@@ -15,12 +15,29 @@ struct TravelMiniMapView: View {
     @Environment(\.doodlePalette) private var palette
     @Environment(\.parentUIStyle) private var parentStyle
     @Environment(\.displayScale) private var displayScale
+    /// 1.17 第 5 批：B／C 的外框與快照圖釘不再有墨框、硬陰影與旋轉（§2.3、§5.2）。
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
     @State private var image: UIImage?
+
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
 
     /// 圖釘畫法（classic 圓 marker vs 塗鴉貼紙）與主題色都進 key，
     /// 家長切風格／換主題後快照跟著失效。
+    /// 1.17：B／C 各自一種畫法（`b`／`s`），經典簡約兩條路維持 1.16 的 `c`／`d`（同一把 key，
+    /// 1.16 留下的快照照用）；所以 `cacheVersion` 不必加一。
     private var styleID: String {
-        "\(parentStyle == .classic ? "c" : "d")-\(palette.rawValue)"
+        let drawing: String
+        if parentStyle == .classic {
+            drawing = "c"
+        } else {
+            switch visualStyle {
+            case .candy:     drawing = "b"
+            case .storybook: drawing = "s"
+            case .classic, .doodle: drawing = "d"
+            }
+        }
+        return "\(drawing)-\(palette.rawValue)"
     }
 
     private var points: [TravelMapSnapshotRenderer.Point] {
@@ -55,6 +72,11 @@ struct TravelMiniMapView: View {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
+                } else if isStyled {
+                    // B／C：佔位圖示用實色次要字（不用 25% 半透明的墨色）。
+                    Image(systemName: "map")
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(tokens.inkSoft)
                 } else {
                     Image(systemName: "map")
                         .font(.system(size: 28, weight: .bold))
@@ -68,11 +90,10 @@ struct TravelMiniMapView: View {
             }
         }
         .frame(height: height)
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .stroke(theme.ink, lineWidth: parentStyle == .classic ? 0 : 2.5)
-        )
+        .modifier(DoodlePhotoFrame(
+            shape: RoundedRectangle(cornerRadius: radius, style: .continuous),
+            legacyLineWidth: 2.5
+        ))
         .accessibilityLabel("去過的地方迷你地圖")
     }
 
@@ -88,7 +109,8 @@ struct TravelMiniMapView: View {
             fill: UIColor(theme.yellow),
             single: UIColor(theme.pink),
             tint: UIColor(theme.primary),
-            classic: parentStyle == .classic
+            classic: parentStyle == .classic,
+            styled: isStyled
         )
         let rendered = await TravelMapSnapshotRenderer.render(
             points: points, size: size, scale: displayScale, style: style, key: key
@@ -113,6 +135,8 @@ enum TravelMapSnapshotRenderer {
         let single: UIColor
         let tint: UIColor
         let classic: Bool
+        /// 1.17 B／C：白色貼紙邊＋柔影、不旋轉、沒有墨框與硬陰影。
+        var styled: Bool = false
     }
 
     private struct Pin: Sendable {
@@ -266,6 +290,12 @@ enum TravelMapSnapshotRenderer {
             return
         }
 
+        if style.styled {
+            drawStyledPin(pin, in: cg, style: style)
+            cg.restoreGState()
+            return
+        }
+
         // 塗鴉風：以尾巴尖端為軸微旋（-3° / 8° / -14° 輪流，同設計稿 tilt）。
         let tilts: [CGFloat] = [-3, 8, -14]
         cg.rotate(by: tilts[index % tilts.count] * .pi / 180)
@@ -298,6 +328,39 @@ enum TravelMapSnapshotRenderer {
             drawCount(pin.count, in: faceRect, color: style.ink, fontSize: 14)
         }
         cg.restoreGState()
+    }
+
+    /// 1.17 B／C（0.75 倍的 B／C TravelPhotoPin）：不旋轉；面＝單點主題色／群集黃（B）或
+    /// 主題淡色（C），白色 2.5pt 邊＋白尾巴，整顆一層柔影（CG shadow，不是偏移複製）。
+    private static func drawStyledPin(_ pin: Pin, in cg: CGContext, style: PinStyle) {
+        let side: CGFloat = 33
+        let radius: CGFloat = 9
+        let tailHeight: CGFloat = 7.5
+        let tailWidth: CGFloat = 11
+        let border: CGFloat = 2.5
+        let faceRect = CGRect(x: -side / 2, y: -tailHeight - side + 1, width: side, height: side)
+
+        // 白色外形（面＋尾巴）先畫、帶柔影
+        cg.saveGState()
+        cg.setShadow(offset: CGSize(width: 0, height: 2.5), blur: 5, color: UIColor.black.withAlphaComponent(0.22).cgColor)
+        cg.setFillColor(UIColor.white.cgColor)
+        cg.addPath(UIBezierPath(roundedRect: faceRect, cornerRadius: radius).cgPath)
+        cg.fillPath()
+        cg.move(to: CGPoint(x: -tailWidth / 2, y: -tailHeight))
+        cg.addLine(to: .zero)
+        cg.addLine(to: CGPoint(x: tailWidth / 2, y: -tailHeight))
+        cg.closePath()
+        cg.fillPath()
+        cg.restoreGState()
+
+        // 內面（白邊內縮）
+        let inner = faceRect.insetBy(dx: border, dy: border)
+        cg.setFillColor((pin.count > 1 ? style.fill : style.single).cgColor)
+        cg.addPath(UIBezierPath(roundedRect: inner, cornerRadius: radius - border).cgPath)
+        cg.fillPath()
+        if pin.count > 1 {
+            drawCount(pin.count, in: faceRect, color: style.ink, fontSize: 14)
+        }
     }
 
     private static func drawCount(_ count: Int, in rect: CGRect, color: UIColor, fontSize: CGFloat) {

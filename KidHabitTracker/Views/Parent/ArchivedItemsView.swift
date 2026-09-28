@@ -25,8 +25,9 @@ struct ArchivedItemsView: View {
         allTemplates.filter { !$0.isActive }
     }
 
+    /// 1.17：和獎勵目錄、小孩的獎勵商店同一個順序（`sortedInCatalogOrder`）。
     private var archivedRewards: [Reward] {
-        allRewards.filter { !$0.isActive }
+        allRewards.sortedInCatalogOrder().filter { !$0.isActive }
     }
 
     var body: some View {

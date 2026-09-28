@@ -3,7 +3,6 @@ import SwiftData
 
 struct TaskManagementView: View {
     @Environment(AppState.self) private var appState
-    @Environment(\.doodleTheme) private var theme
     @Environment(\.modelContext) private var modelContext
     @Query(sort: [SortDescriptor(\TaskTemplate.sortOrder), SortDescriptor(\TaskTemplate.createdAt)])
     private var templates: [TaskTemplate]
@@ -12,8 +11,10 @@ struct TaskManagementView: View {
     /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
     @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
+    /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`）。
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+            .sortedInFamilyOrder()
     }
     @State private var showCreateSheet = false
     @State private var editingAssignment: TaskAssignment?
@@ -28,64 +29,25 @@ struct TaskManagementView: View {
         let assignmentIds: [UUID]
     }
 
+    /// 1.17.0 (1)：列表、每個小孩的區塊與工具列都是獨立的 struct（見下方「分頁子 View」），
+    /// 這裡只留 NavigationStack 和掛在它上面的修飾子——真機主執行緒堆疊只有 1 MB。
     var body: some View {
         NavigationStack {
-            List {
-                // Active assignments by child
-                ForEach(children, id: \.id) { child in
-                    Section {
-                        ForEach(
-                            Array((child.assignments ?? []).filter { $0.isActive }.enumerated()),
-                            id: \.element.id
-                        ) { index, assignment in
-                            AssignmentRow(assignment: assignment)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                                .doodleCardStyle(
-                                    background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
-                                    cornerRadius: 16
-                                )
-                                .doodleListRow(vertical: 3)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    editingAssignment = assignment
-                                }
-                        }
-                        .onDelete { offsets in
-                            // Ask before removing the child's task (B1).
-                            // Resolve offsets → ids NOW, while they still
-                            // match the rows the user swiped (S2.2.9).
-                            let active = (child.assignments ?? []).filter { $0.isActive }
-                            let ids = offsets.compactMap { active.indices.contains($0) ? active[$0].id : nil }
-                            pendingAssignmentDeletion = PendingAssignmentDeletion(child: child, assignmentIds: ids)
-                        }
-                    } header: {
-                        DoodleSectionHeader(text: child.name, font: .doodleHandwrite(18))
-                    }
+            TaskAssignmentList(
+                children: children,
+                onEdit: { editingAssignment = $0 },
+                onDelete: { child, offsets in
+                    requestAssignmentDeletion(for: child, at: offsets)
                 }
-            }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background { DoodlePaperBackground() }
+            )
             .navigationTitle("任務管理")
             .navigationBarTitleDisplayMode(.inline)
             .parentToolbarBackground()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
-                        appState.selectedParentTab = 0
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    Text("任務管理")
-                        .parentFont(.doodleTitle(20))
-                        .parentInk()
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    DoodleNavCircleButton(systemName: "plus", accessibility: String(localized: "新增任務")) {
-                        showCreateSheet = true
-                    }
-                }
+                TaskManagementToolbar(
+                    onHome: { appState.selectedParentTab = 0 },
+                    onCreate: { showCreateSheet = true }
+                )
             }
             .sheet(isPresented: $showCreateSheet) {
                 TaskCreationView()
@@ -112,6 +74,16 @@ struct TaskManagementView: View {
                 Text(assignmentDeletionMessage)
             }
         }
+    }
+
+    /// 小孩區塊的滑動刪除：先問再移除這個小孩的任務。
+    private func requestAssignmentDeletion(for child: UserProfile, at offsets: IndexSet) {
+        // Ask before removing the child's task (B1).
+        // Resolve offsets → ids NOW, while they still
+        // match the rows the user swiped (S2.2.9).
+        let active = (child.assignments ?? []).filter { $0.isActive }
+        let ids = offsets.compactMap { active.indices.contains($0) ? active[$0].id : nil }
+        pendingAssignmentDeletion = PendingAssignmentDeletion(child: child, assignmentIds: ids)
     }
 
     private var assignmentDeletionMessage: String {
@@ -152,6 +124,97 @@ struct TaskManagementView: View {
     }
 }
 
+// MARK: - 分頁子 View（1.17.0 (1) 真機主執行緒堆疊溢位）
+//
+// iOS 27 的 TabView 第一次畫家長頁就把每個分頁的 NavigationStack 一起建起來，各分頁的 root
+// body 都在同一條很深的渲染堆疊上求值（真機主執行緒 1 MB）。區塊寫在 body 裡時，外層 closure
+// 要把整張列表連同每一層修飾子的中間值都攤在自己的 frame 上，型別名稱也深到 runtime 第一次
+// 實例化時 `decodeMangledType` 要遞迴幾十層。拆成具名 struct 後父層只存這幾個小 struct 的值，
+// 區塊內容等 SwiftUI 呼叫各自的 `body` 才在另一個 frame 產生。畫面、修飾子順序、動作都和
+// 拆之前相同；狀態與動作函式仍留在 `TaskManagementView`／`TaskCreationView`。
+
+/// 依小孩分區的任務列表（含列表本身的外觀修飾子）。
+private struct TaskAssignmentList: View {
+    let children: [UserProfile]
+    let onEdit: (TaskAssignment) -> Void
+    let onDelete: (UserProfile, IndexSet) -> Void
+
+    var body: some View {
+        List {
+            // Active assignments by child
+            ForEach(children, id: \.id) { child in
+                ChildAssignmentsSection(
+                    child: child,
+                    onEdit: onEdit,
+                    onDelete: { offsets in onDelete(child, offsets) }
+                )
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background { DoodlePaperBackground() }
+    }
+}
+
+/// 一個小孩的任務區塊（點列編輯、滑動刪除）。
+private struct ChildAssignmentsSection: View {
+    let child: UserProfile
+    let onEdit: (TaskAssignment) -> Void
+    let onDelete: (IndexSet) -> Void
+
+    /// Subscribes this section to palette switches (card fills below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            ForEach(
+                Array((child.assignments ?? []).filter { $0.isActive }.enumerated()),
+                id: \.element.id
+            ) { index, assignment in
+                AssignmentRow(assignment: assignment)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .doodleCardStyle(
+                        background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
+                        cornerRadius: 16
+                    )
+                    .doodleListRow(vertical: 3)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        onEdit(assignment)
+                    }
+            }
+            .onDelete(perform: onDelete)
+        } header: {
+            DoodleSectionHeader(text: child.name, font: .doodleHandwrite(18))
+        }
+    }
+}
+
+/// 任務管理的工具列（回總覽、標題、新增）。
+private struct TaskManagementToolbar: ToolbarContent {
+    let onHome: () -> Void
+    let onCreate: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            DoodleNavCircleButton(systemName: "house.fill", accessibility: String(localized: "回總覽")) {
+                onHome()
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            Text("任務管理")
+                .parentFont(.doodleTitle(20))
+                .parentInk()
+        }
+        ToolbarItem(placement: .primaryAction) {
+            DoodleNavCircleButton(systemName: "plus", accessibility: String(localized: "新增任務")) {
+                onCreate()
+            }
+        }
+    }
+}
+
 struct AssignmentRow: View {
     let assignment: TaskAssignment
 
@@ -182,7 +245,7 @@ struct AssignmentRow: View {
                 ForEach(0..<(assignment.template?.pointValue ?? 1), id: \.self) { _ in
                     Image(systemName: "star.fill")
                         .font(.caption2)
-                        .foregroundStyle(theme.gold)
+                        .foregroundStyle(theme.starIcon)
                 }
             }
 
@@ -207,8 +270,10 @@ struct TaskCreationView: View {
     /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
     @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""
 
+    /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`）。
     private var children: [UserProfile] {
         allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+            .sortedInFamilyOrder()
     }
     @Query private var families: [Family]
 
@@ -226,12 +291,37 @@ struct TaskCreationView: View {
     /// offsets — the @Query can shift under an open dialog).
     @State private var pendingTemplateDeletion: [UUID]?
 
+    /// 1.17.0 (1)：表單的每個區塊都是獨立的 struct（見下方「新增任務表單的區塊」），
+    /// 不再用 `some View` 計算屬性把整段型別攤進這個 body。
     var body: some View {
         NavigationStack {
             Form {
-                modeSection
-                contentSection
-                assignmentSection
+                TaskCreationModeSection(useExistingTemplate: $useExistingTemplate)
+                if useExistingTemplate {
+                    TaskTemplatePickerSection(
+                        templates: templates,
+                        selectedChild: selectedChild,
+                        selectedTemplate: $selectedTemplate,
+                        isAlreadyAssigned: { isAlreadyAssigned($0) },
+                        onEdit: { editingTemplate = $0 },
+                        onDelete: { requestTemplateDeletion(at: $0) },
+                        onMove: { moveTemplates(from: $0, to: $1) }
+                    )
+                } else {
+                    TaskCustomInfoSection(
+                        title: $title,
+                        selectedCategory: $selectedCategory,
+                        selectedDifficulty: $selectedDifficulty
+                    )
+                }
+                TaskAssignmentSettingsSection(
+                    children: children,
+                    selectedChild: $selectedChild,
+                    scheduleType: $scheduleType,
+                    customDays: $customDays,
+                    onceDate: $onceDate,
+                    conflictingAssignment: conflictingAssignment
+                )
             }
             .scrollContentBackground(.hidden)
             .background { DoodlePaperBackground() }
@@ -299,28 +389,6 @@ struct TaskCreationView: View {
         return String(localized: "將同時移除 \(childCount) 位小孩的這項任務與今日尚未完成的紀錄。")
     }
 
-    private var modeSection: some View {
-        Section {
-            DoodleSegmentedPicker(
-                options: [
-                    (true, String(localized: "選用範本")),
-                    (false, String(localized: "自訂任務"))
-                ],
-                selection: $useExistingTemplate
-            )
-            .doodleListRow()
-        }
-    }
-
-    @ViewBuilder
-    private var contentSection: some View {
-        if useExistingTemplate {
-            templatePickerSection
-        } else {
-            customTaskSection
-        }
-    }
-
     /// 1.13：這個範本在目前的小孩 + 排程下已經指派過（會撞日）→ 選單裡
     /// 灰掉不可選。列表仍保留全部範本，編輯 / 拖曳排序 / 滑動刪除的
     /// offsets 才不會對不上 `templates`。
@@ -341,38 +409,13 @@ struct TaskCreationView: View {
         return TaskSchedulerService.conflictingAssignment(for: child, template: template, rule: rule)
     }
 
-    private var templatePickerSection: some View {
-        Section {
-            ForEach(Array(templates.enumerated()), id: \.element.id) { index, template in
-                TemplateSelectorRow(
-                    template: template,
-                    isSelected: selectedTemplate?.id == template.id,
-                    assignedTo: isAlreadyAssigned(template) ? selectedChild?.name : nil,
-                    onTap: {
-                        guard !isAlreadyAssigned(template) else { return }
-                        selectedTemplate = template
-                    },
-                    onEdit: { editingTemplate = template }
-                )
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .doodleCardStyle(
-                    background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
-                    cornerRadius: 16
-                )
-                .doodleListRow(vertical: 3)
-            }
-            .onDelete { offsets in
-                // Ask before retiring — deletion also strips the template's
-                // active assignments and today's pending instances (B1).
-                // Offsets are resolved to ids immediately (S2.2.9).
-                pendingTemplateDeletion = offsets.compactMap {
-                    templates.indices.contains($0) ? templates[$0].id : nil
-                }
-            }
-            .onMove(perform: moveTemplates)
-        } header: {
-            DoodleSectionHeader(text: String(localized: "選擇範本"))
+    /// 範本清單的滑動刪除：先問再退役。
+    private func requestTemplateDeletion(at offsets: IndexSet) {
+        // Ask before retiring — deletion also strips the template's
+        // active assignments and today's pending instances (B1).
+        // Offsets are resolved to ids immediately (S2.2.9).
+        pendingTemplateDeletion = offsets.compactMap {
+            templates.indices.contains($0) ? templates[$0].id : nil
         }
     }
 
@@ -421,78 +464,6 @@ struct TaskCreationView: View {
         try? modelContext.save()
         if let fam = families.first {
             CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
-        }
-    }
-
-    private var customTaskSection: some View {
-        Section {
-            DoodleFormCard(title: String(localized: "任務資訊")) {
-                TextField("任務名稱", text: $title)
-                    .parentFont(.doodleHandwrite(16))
-                    .parentInk()
-                    .doodleFieldBox(fill: theme.paper)
-                DoodleMenuPickerRow(label: String(localized: "類別")) {
-                    Picker("類別", selection: $selectedCategory) {
-                        ForEach(TaskCategory.allCases, id: \.self) { cat in
-                            Text(cat.displayName).tag(cat)
-                        }
-                    }
-                }
-                DoodleMenuPickerRow(label: String(localized: "難度")) {
-                    Picker("難度", selection: $selectedDifficulty) {
-                        ForEach(Difficulty.allCases, id: \.self) { diff in
-                            Text("\(diff.displayName) (\(diff.pointValue)星)").tag(diff)
-                        }
-                    }
-                }
-            }
-            .doodleListRow()
-        }
-    }
-
-    private var assignmentSection: some View {
-        Section {
-            DoodleFormCard(title: String(localized: "指派設定"), background: theme.paper) {
-                DoodleMenuPickerRow(label: String(localized: "指派給")) {
-                    Picker("指派給", selection: $selectedChild) {
-                        Text("請選擇").tag(nil as UserProfile?)
-                        ForEach(children, id: \.id) { child in
-                            Text(child.name).tag(child as UserProfile?)
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("排程")
-                        .parentFont(.doodleHandwrite(16))
-                        .parentInk()
-                    DoodleSegmentedPicker(
-                        options: ScheduleType.allCases.map { ($0, $0.displayName) },
-                        selection: $scheduleType
-                    )
-                }
-
-                if scheduleType == .custom {
-                    WeekdayPickerView(selectedDays: $customDays)
-                } else if scheduleType == .once {
-                    DatePicker("日期", selection: $onceDate,
-                               in: Date()...,
-                               displayedComponents: .date)
-                        .parentFont(.doodleHandwrite(16))
-                        .parentInk()
-                        .tint(theme.primary)
-                }
-
-                // 1.13：同一範本重複指派給同一小孩會出現兩張相同任務卡、
-                // 可領兩份星星——建立鈕停用並說明原因。
-                if let conflict = conflictingAssignment, let child = selectedChild {
-                    Text("\(child.name) 已經有「\(conflict.template?.title ?? "")」這個任務了")
-                        .parentFont(.doodleBody(13))
-                        .foregroundStyle(theme.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .doodleListRow()
         }
     }
 
@@ -545,6 +516,167 @@ struct TaskCreationView: View {
         TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
         CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
         dismiss()
+    }
+}
+
+// MARK: - 新增任務表單的區塊（1.17.0 (1)）
+//
+// 原本是 `TaskCreationView` 的 `some View` 計算屬性，型別會整段攤進外層 body；理由同上方
+// 「分頁子 View」。狀態仍在 `TaskCreationView`，這裡用 `@Binding` 改、用 closure 回報動作。
+
+/// 選用範本／自訂任務的切換。
+private struct TaskCreationModeSection: View {
+    @Binding var useExistingTemplate: Bool
+
+    var body: some View {
+        Section {
+            DoodleSegmentedPicker(
+                options: [
+                    (true, String(localized: "選用範本")),
+                    (false, String(localized: "自訂任務"))
+                ],
+                selection: $useExistingTemplate
+            )
+            .doodleListRow()
+        }
+    }
+}
+
+/// 範本清單（點列選取、筆形鈕編輯、滑動刪除、編輯模式拖曳排序）。
+private struct TaskTemplatePickerSection: View {
+    let templates: [TaskTemplate]
+    let selectedChild: UserProfile?
+    @Binding var selectedTemplate: TaskTemplate?
+    let isAlreadyAssigned: (TaskTemplate) -> Bool
+    let onEdit: (TaskTemplate) -> Void
+    let onDelete: (IndexSet) -> Void
+    let onMove: (IndexSet, Int) -> Void
+
+    /// Subscribes this section to palette switches (card fills below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            ForEach(Array(templates.enumerated()), id: \.element.id) { index, template in
+                TemplateSelectorRow(
+                    template: template,
+                    isSelected: selectedTemplate?.id == template.id,
+                    assignedTo: isAlreadyAssigned(template) ? selectedChild?.name : nil,
+                    onTap: {
+                        guard !isAlreadyAssigned(template) else { return }
+                        selectedTemplate = template
+                    },
+                    onEdit: { onEdit(template) }
+                )
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .doodleCardStyle(
+                    background: index.isMultiple(of: 2) ? theme.paper : theme.cream,
+                    cornerRadius: 16
+                )
+                .doodleListRow(vertical: 3)
+            }
+            .onDelete(perform: onDelete)
+            .onMove(perform: onMove)
+        } header: {
+            DoodleSectionHeader(text: String(localized: "選擇範本"))
+        }
+    }
+}
+
+/// 自訂任務的名稱／類別／難度。
+private struct TaskCustomInfoSection: View {
+    @Binding var title: String
+    @Binding var selectedCategory: TaskCategory
+    @Binding var selectedDifficulty: Difficulty
+
+    /// Subscribes this section to palette switches (field fill below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            DoodleFormCard(title: String(localized: "任務資訊")) {
+                TextField("任務名稱", text: $title)
+                    .parentFont(.doodleHandwrite(16))
+                    .parentInk()
+                    .doodleFieldBox(fill: theme.paper)
+                DoodleMenuPickerRow(label: String(localized: "類別")) {
+                    Picker("類別", selection: $selectedCategory) {
+                        ForEach(TaskCategory.allCases, id: \.self) { cat in
+                            Text(cat.displayName).tag(cat)
+                        }
+                    }
+                }
+                DoodleMenuPickerRow(label: String(localized: "難度")) {
+                    Picker("難度", selection: $selectedDifficulty) {
+                        ForEach(Difficulty.allCases, id: \.self) { diff in
+                            Text("\(diff.displayName) (\(diff.pointValue)星)").tag(diff)
+                        }
+                    }
+                }
+            }
+            .doodleListRow()
+        }
+    }
+}
+
+/// 指派對象、排程與重複指派的說明。
+private struct TaskAssignmentSettingsSection: View {
+    let children: [UserProfile]
+    @Binding var selectedChild: UserProfile?
+    @Binding var scheduleType: ScheduleType
+    @Binding var customDays: Set<Int>
+    @Binding var onceDate: Date
+    /// `TaskCreationView.conflictingAssignment`（nil＝沒有撞到已有的指派）。
+    let conflictingAssignment: TaskAssignment?
+
+    /// Subscribes this section to palette switches (card / text colors below).
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Section {
+            DoodleFormCard(title: String(localized: "指派設定"), background: theme.paper) {
+                DoodleMenuPickerRow(label: String(localized: "指派給")) {
+                    Picker("指派給", selection: $selectedChild) {
+                        Text("請選擇").tag(nil as UserProfile?)
+                        ForEach(children, id: \.id) { child in
+                            Text(child.name).tag(child as UserProfile?)
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("排程")
+                        .parentFont(.doodleHandwrite(16))
+                        .parentInk()
+                    DoodleSegmentedPicker(
+                        options: ScheduleType.allCases.map { ($0, $0.displayName) },
+                        selection: $scheduleType
+                    )
+                }
+
+                if scheduleType == .custom {
+                    WeekdayPickerView(selectedDays: $customDays)
+                } else if scheduleType == .once {
+                    DatePicker("日期", selection: $onceDate,
+                               in: Date()...,
+                               displayedComponents: .date)
+                        .parentFont(.doodleHandwrite(16))
+                        .parentInk()
+                        .tint(theme.primaryText)
+                }
+
+                // 1.13：同一範本重複指派給同一小孩會出現兩張相同任務卡、
+                // 可領兩份星星——建立鈕停用並說明原因。
+                if let conflict = conflictingAssignment, let child = selectedChild {
+                    Text("\(child.name) 已經有「\(conflict.template?.title ?? "")」這個任務了")
+                        .parentFont(.doodleBody(13))
+                        .foregroundStyle(theme.redText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .doodleListRow()
+        }
     }
 }
 
@@ -672,7 +804,7 @@ struct EditAssignmentView: View {
                                        displayedComponents: .date)
                                 .parentFont(.doodleHandwrite(16))
                                 .parentInk()
-                                .tint(theme.primary)
+                                .tint(theme.primaryText)
                         }
                     }
                     .doodleListRow()
@@ -768,31 +900,48 @@ struct TemplateSelectorRow: View {
     /// Subscribes this row to palette switches so the Color.app* snapshot
     /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
+
+    /// 1.17 B／C：已指派（不可選）的列改實色停用樣式——圖示章換淡底（B 分隔線藍、
+    /// C 暖灰）＋次要色圖示、標題換次要色，不再 45% 半透明（§5.2）。經典簡約兩條路照舊。
+    private var styledAssigned: Bool {
+        assignedTo != nil && parentStyle != .classic && !visualStyle.isLegacyLook
+    }
 
     var body: some View {
         HStack(spacing: 12) {
             DoodleIconBadge(
                 systemName: template.iconName,
-                tint: theme.ink,
-                fill: Color.forCategory(template.category).opacity(0.6),
+                tint: styledAssigned ? tokens.inkSoft : theme.ink,
+                fill: styledAssigned
+                    ? (visualStyle == .candy ? tokens.divider : tokens.warmGray)
+                    : Color.forCategory(template.category).opacity(0.6),
                 size: 32
             )
             VStack(alignment: .leading, spacing: 2) {
-                Text(template.title)
-                    .parentFont(.doodleHandwrite(16))
-                    .parentInk()
+                if styledAssigned {
+                    Text(template.title)
+                        .parentFont(.doodleHandwrite(16))
+                        .parentInkSoft()
+                } else {
+                    Text(template.title)
+                        .parentFont(.doodleHandwrite(16))
+                        .parentInk()
+                }
                 if let assignedTo {
                     Text("已指派給 \(assignedTo)")
                         .parentFont(.doodleBody(12))
                         .parentInkSoft()
                 }
             }
-            .opacity(assignedTo == nil ? 1 : 0.45)
+            .classicDisabledOpacity(assignedTo != nil, 0.45)
             Spacer()
             if isSelected {
                 Image(systemName: "checkmark")
                     .font(.body.weight(.heavy))
-                    .foregroundStyle(theme.primary)
+                    .foregroundStyle(theme.primaryText)
             }
             // Tapping the row still selects the template for assignment, so
             // editing gets its own trailing affordance.
@@ -833,7 +982,8 @@ struct TaskTemplateEditView: View {
     @State private var saveError: String?
 
     /// Task-flavored icon choices (superset of the seeded templates' icons).
-    private static let iconOptions = [
+    /// （1.17：internal，StoredSymbolTests 逐一確認每個名稱都畫得出來。）
+    static let iconOptions = [
         "list.bullet.clipboard.fill", "book.fill", "character.textbox",
         "a.circle.fill", "pencil", "sink.fill", "trash.fill", "tablecells",
         "bed.double.fill", "tshirt.fill", "sparkles", "house.fill",
@@ -890,23 +1040,15 @@ struct TaskTemplateEditView: View {
                                 .parentFont(.doodleHandwrite(16))
                                 .parentInk()
                         }
-                        .tint(theme.primary)
+                        .tint(theme.primaryText)
                     }
                     .doodleListRow()
                 }
 
                 Section {
                     DoodleFormCard(title: String(localized: "圖示"), background: theme.paper) {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 12) {
-                            ForEach(iconChoices, id: \.self) { icon in
-                                Button {
-                                    iconName = icon
-                                } label: {
-                                    DoodleIconPickerCell(systemName: icon, isSelected: iconName == icon)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
+                        // 經典簡約 7 欄；B／C 6 欄，36pt 小格的 44pt 命中區才不會和隔壁重疊。
+                        DoodleIconPickerGrid(icons: iconChoices, selection: $iconName)
                     }
                     .doodleListRow()
                 }

@@ -97,6 +97,12 @@ struct PINEntryView: View {
     let parent: UserProfile
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    /// 1.17 第 5 批：選人畫面進家長模式的 PIN 閘門（`"default"` 的風格，B／C）。
+    /// B／C 把系統白圓鍵盤、灰點與系統字換成兩種風格（§3 DoodlePINPadKey）；
+    /// `.classic`（1.16）維持系統樣式原樣。
+    @Environment(\.parentUIStyle) private var parentStyle
+    @Environment(\.visualStyle) private var visualStyle
+    @Environment(\.styleTokens) private var tokens
 
     @State private var pin = ""
     @State private var showError = false
@@ -134,7 +140,123 @@ struct PINEntryView: View {
         lockedUntil != nil
     }
 
+    private var isStyled: Bool { parentStyle != .classic && !visualStyle.isLegacyLook }
+
     var body: some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            tabletBody
+        } else if isStyled {
+            styledBody
+        } else {
+            legacyBody
+        }
+    }
+
+    private var tabletBody: some View {
+        NavigationStack {
+            TabletPINEntryContent(
+                title: "輸入家長 PIN",
+                symbol: lockedUntil != nil ? "lock.slash.fill" : "lock.fill",
+                filledCount: pin.count,
+                isDisabled: isInputDisabled,
+                onDigit: appendDigit,
+                onDelete: deleteDigit
+            ) {
+                if let unlockAt = lockedUntil {
+                    VStack(spacing: 6) {
+                        Text("輸入錯誤次數過多")
+                        Text("請等待 \(cooldownSecondsLeft) 秒後重試")
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(Color.appDanger)
+                    .onAppear { cooldownSecondsLeft = max(0, Int(unlockAt.timeIntervalSinceNow)) }
+                } else if showError {
+                    Text("PIN 碼錯誤，請重試（剩餘嘗試：\(PINLockoutPolicy.remainingAttemptsBeforeCooldown(lockoutState))）")
+                        .foregroundStyle(Color.appDanger)
+                }
+            } footer: {
+                if showsDefaultPINHint {
+                    Text("預設 PIN：0000")
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .onAppear(perform: onAppearMigration)
+            .onReceive(cooldownTimer) { _ in tickCooldown() }
+        }
+    }
+
+    // MARK: 1.17 B／C
+
+    private var styledBody: some View {
+        let candy = visualStyle == .candy
+        let locked = lockedUntil != nil
+        return NavigationStack {
+            VStack(spacing: 28) {
+                Spacer()
+
+                // B 主題糖果色圓／C 主題淡底圓；冷卻中換 §1 危險色組。
+                DoodleIconBadge(
+                    systemName: locked ? "lock.slash.fill" : "lock.fill",
+                    tint: locked ? tokens.dangerText : nil,
+                    fill: locked ? tokens.dangerFill : (candy ? tokens.candy : tokens.tint),
+                    size: 84
+                )
+
+                Text("輸入家長 PIN")
+                    .font(.styleDisplay(candy ? 24 : 26))
+                    .foregroundStyle(tokens.ink)
+
+                StylePINDots(filledCount: pin.count)
+                    .padding(.vertical, 8)
+
+                if let unlockAt = lockedUntil {
+                    VStack(spacing: 4) {
+                        Text("輸入錯誤次數過多")
+                            .font(.styleTitle(15))
+                        Text("請等待 \(cooldownSecondsLeft) 秒後重試")
+                            .font(.styleBody(14))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(tokens.dangerText)
+                    .onAppear { cooldownSecondsLeft = max(0, Int(unlockAt.timeIntervalSinceNow)) }
+                } else if showError {
+                    Text("PIN 碼錯誤，請重試（剩餘嘗試：\(PINLockoutPolicy.remainingAttemptsBeforeCooldown(lockoutState))）")
+                        .font(.styleBody(14))
+                        .foregroundStyle(tokens.dangerText)
+                        .multilineTextAlignment(.center)
+                }
+
+                StylePINPad(isDisabled: isInputDisabled, onDigit: appendDigit, onDelete: deleteDigit)
+
+                Spacer()
+
+                if showsDefaultPINHint {
+                    Text("預設 PIN：0000")
+                        .font(.styleCaption(12.5))
+                        .foregroundStyle(tokens.inkSoft)
+                }
+            }
+            .padding()
+            .background { StyleBackdrop(band: .warmGray) }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
+                }
+            }
+            .onAppear(perform: onAppearMigration)
+            .onReceive(cooldownTimer) { _ in tickCooldown() }
+        }
+    }
+
+    // MARK: 1.16 原樣
+
+    private var legacyBody: some View {
         NavigationStack {
             VStack(spacing: 32) {
                 Spacer()
@@ -214,25 +336,30 @@ struct PINEntryView: View {
                     Button("取消") { dismiss() }
                 }
             }
-            .onAppear {
-                showsDefaultPINHint = family.isUsingDefaultPIN
-                // 遷移 1.12.1 以前的永久鎖：轉成一次 10 分鐘冷卻後自動解除。
-                if isPermanentlyLocked {
-                    isPermanentlyLocked = false
-                    applyLockout(PINLockoutPolicy.migratingLegacyPermanentLock(lockoutState, legacyLocked: true))
-                }
-            }
-            .onReceive(cooldownTimer) { _ in
-                guard lockedUntilEpoch > 0 else { return }
-                let remaining = Int(lockedUntilEpoch - Date().timeIntervalSince1970)
-                if remaining <= 0 {
-                    lockedUntilEpoch = 0
-                    cooldownSecondsLeft = 0
-                    showError = false
-                } else {
-                    cooldownSecondsLeft = remaining
-                }
-            }
+            .onAppear(perform: onAppearMigration)
+            .onReceive(cooldownTimer) { _ in tickCooldown() }
+        }
+    }
+
+    /// 出現時：算一次預設 PIN 提示；遷移 1.12.1 以前的永久鎖（轉成一次 10 分鐘冷卻後自動解除）。
+    private func onAppearMigration() {
+        showsDefaultPINHint = family.isUsingDefaultPIN
+        if isPermanentlyLocked {
+            isPermanentlyLocked = false
+            applyLockout(PINLockoutPolicy.migratingLegacyPermanentLock(lockoutState, legacyLocked: true))
+        }
+    }
+
+    /// 每秒更新冷卻倒數；到點就解除。
+    private func tickCooldown() {
+        guard lockedUntilEpoch > 0 else { return }
+        let remaining = Int(lockedUntilEpoch - Date().timeIntervalSince1970)
+        if remaining <= 0 {
+            lockedUntilEpoch = 0
+            cooldownSecondsLeft = 0
+            showError = false
+        } else {
+            cooldownSecondsLeft = remaining
         }
     }
 

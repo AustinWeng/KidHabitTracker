@@ -611,6 +611,13 @@ final class DiaryRecorderService {
     /// 收尾中（audio teardown 在背景跑）——UI 據此顯示停止鈕轉圈。
     private(set) var isFinishing = false
 
+    /// cancel 收尾中（audio teardown 在背景跑）。cancel 對外／對 UI 是立即
+    /// 生效（state 同步變 idle），這顆旗標只給呼叫端需要確定「背景的
+    /// engine.stop／session 停用真的做完」時用（測試就是這種呼叫端：
+    /// 緊接著開下一顆真 engine 前，先等這顆收乾淨，避免兩顆 engine
+    /// 在真實硬體上疊在一起）。
+    private(set) var isCancelling = false
+
     /// 帶著 audio 物件跨到背景 teardown 的箱子。main 端已放掉所有引用、
     /// 唯一持有權進箱，無並行存取 —— @unchecked Sendable 成立。
     private struct AudioTeardownBox: @unchecked Sendable {
@@ -684,6 +691,14 @@ final class DiaryRecorderService {
     /// 「先不要記」——丟棄本次錄音回 idle（teardown 一樣走背景）。
     /// 刪檔是本意（用戶明說不要）；釋放順序仍照規矩走，檔案先正常
     /// 關閉（dealloc）再刪，不對開著的檔案動手。
+    /// 修復：idle 時呼叫（沒有 engine）不再背景動 AVAudioSession——先前
+    /// 不管有沒有真的錄過都會呼叫 setActive(false, .notifyOthersOnDeactivation)，
+    /// 會在使用者根本沒錄過音時，無端打斷其他 App 的背景播放（例如音樂）。
+    /// 注意：這不是 DiaryRecorderServiceTests.testEngineConfigurationChange…
+    /// 在 2026-09-23 上午全套偶發 finalizeFailed 的已知根因——獨立複驗把這段退回
+    /// 修改前的版本全套跑 4 次仍全過，探針也顯示背景 setActive(false) 延遲落在
+    /// 下一支測試的錄音區間時錄音照樣完成。那幾次失敗的根因未定位，目前推測是
+    /// 主機高負載讓驗證器 3 秒逾時（2026-09-23 獨立複驗結論，見提交「更正 ee5f005 對錄音測試失敗的根因說明」）。
     func cancelRecording() {
         let box = detachForTeardown()
         UIApplication.shared.isIdleTimerDisabled = false   // 1.14：取消路徑也要還原
@@ -693,12 +708,15 @@ final class DiaryRecorderService {
         level = 0
         isFinishing = false
         state = .idle
-        Task.detached(priority: .utility) {
+        guard box.engine != nil else { return }   // 沒錄過，session 從沒被動過——不必也不該碰
+        isCancelling = true
+        Task.detached(priority: .utility) { [weak self] in
             box.tapNode?.removeTap(onBus: 0)
             box.engine?.stop()
             box.writerBox?.file = nil
             if let url = box.url { try? FileManager.default.removeItem(at: url) }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            await MainActor.run { self?.isCancelling = false }
         }
     }
 

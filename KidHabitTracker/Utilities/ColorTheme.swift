@@ -2,7 +2,11 @@ import SwiftUI
 
 // In 1.7 the public Color aliases are a compatibility layer over DoodleTheme.
 // They snapshot ActiveDoodleTheme.current at read time. ThemeManager.choose()
-// updates that snapshot and DoodleThemeHost re-emits the env value.
+// / chooseStyle() update that snapshot and DoodleThemeHost re-emits the env
+// value. 1.17: the snapshot is `DoodleTheme.resolve(style:palette:)`, so these
+// aliases already return the 糖果貼紙／清爽繪本 ink & surfaces (經典簡約 keeps
+// the 1.16 values byte-for-byte). A style switch also re-emits `\.visualStyle`
+// and `\.doodleTheme`, so the same invalidation caveat below applies.
 //
 // Reactivity caveat: ActiveDoodleTheme is a non-Observable enum, so reading
 // these aliases from a view body does NOT register a SwiftUI dependency.
@@ -26,21 +30,29 @@ extension Color {
     // NOT the shared pastel `purple` — that one is identical across all four
     // palettes, so mapping it here made appPrimary look washed out and ignore
     // the palette picker entirely.
-    static var appPrimary: Color    { ActiveDoodleTheme.current.primary }  // signature accent
-    static var appSecondary: Color  { ActiveDoodleTheme.current.orange }   // accent 2 (kept orange: per-palette `secondary` collides with appDanger red in the pink palette)
-    static var appSuccess: Color    { ActiveDoodleTheme.current.green }
-    static var appDanger: Color     { ActiveDoodleTheme.current.red }
+    // 1.17：這些別名多半當字色／圖示色用（原生樣式的舊畫面），所以讀
+    // `primaryText`／`greenText`… —— B／C 回深色版（對白 ≥ 4.5:1），
+    // 經典簡約回 1.16 的色相本身（逐值不變）。
+    static var appPrimary: Color    { ActiveDoodleTheme.current.primaryText }  // signature accent
+    static var appSecondary: Color  { ActiveDoodleTheme.current.orangeText }   // accent 2 (kept orange: per-palette `secondary` collides with appDanger red in the pink palette)
+    static var appSuccess: Color    { ActiveDoodleTheme.current.greenText }
+    static var appDanger: Color     { ActiveDoodleTheme.current.redText }
     static var appBackground: Color { ActiveDoodleTheme.current.bgBase }
 
-    // Category colors — re-mapped onto doodle hues
+    /// 1.17：appDanger 當「卡片／色塊底、上面放墨色字」時用這個（B／C 是淡粉、
+    /// 經典簡約＝1.16 的 appDanger，逐值不變）。
+    static var appDangerFill: Color { ActiveDoodleTheme.current.red }
+
+    // Category colors — re-mapped onto doodle hues. 多半當圖示圓的填色（上面放
+    // 墨色圖示），所以維持淡色；當前景圖示色時用 `forCategoryText`。
     static var categoryAcademics: Color { ActiveDoodleTheme.current.blue }
     static var categoryChores: Color    { ActiveDoodleTheme.current.orange }
     static var categoryHygiene: Color   { ActiveDoodleTheme.current.green }
     static var categoryExercise: Color  { ActiveDoodleTheme.current.pink }
     static var categoryCharacter: Color { ActiveDoodleTheme.current.purple }
 
-    // Stars
-    static var starGold: Color { ActiveDoodleTheme.current.gold }
+    // Stars（1.17：B／C 讀星星 token，經典簡約仍是 1.16 的 gold）
+    static var starGold: Color { ActiveDoodleTheme.current.starIcon }
 
     // Doodle-specific aliases so views can reach ink/cream without grabbing
     // the environment. These are read-only snapshots of the active theme.
@@ -74,6 +86,18 @@ extension Color {
 }
 
 extension Color {
+    /// 類別色當前景（圖示、字）用：B／C 回深色版，經典簡約＝`forCategory`。
+    static func forCategoryText(_ category: TaskCategory) -> Color {
+        let t = ActiveDoodleTheme.current
+        switch category {
+        case .academics: return t.blueText
+        case .chores: return t.orangeText
+        case .hygiene: return t.greenText
+        case .exercise: return t.pinkText
+        case .character: return t.purpleText
+        }
+    }
+
     static func forCategory(_ category: TaskCategory) -> Color {
         switch category {
         case .academics: return .categoryAcademics

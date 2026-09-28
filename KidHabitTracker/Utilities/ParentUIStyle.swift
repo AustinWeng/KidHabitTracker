@@ -30,7 +30,9 @@ enum ParentUIStyle: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// UserDefaults / @AppStorage key.
+    /// UserDefaults key（1.8–1.16，全域一個值）。1.17 起改為唯讀的遷移來源：
+    /// 家長第一次讀 `visualStyle.<ownerID>` 時用它決定經典簡約或清爽繪本
+    /// （ThemeManager / VisualStyle.resolveStored）。保留不刪，方便回滾 1.16。
     static let storageKey = "parentUIStyle"
 
     var displayName: String {
@@ -129,6 +131,22 @@ struct ParentFontSpec {
         }
     }
 
+    /// 1.17 糖果貼紙／清爽繪本的字型（DESIGN_1.17_STYLES.md §2.5）：不再用
+    /// Gaegu／Caveat 手寫字，中文一律 SF Rounded heavy／bold，字級照呼叫端給的
+    /// 點數、不乘縮放係數（規格沒有定係數；SF Rounded 比手寫字寬，會擠的那幾行
+    /// 在呼叫端各自加 lineLimit／minimumScaleFactor）。`style` 目前 B／C 同一組
+    /// 字型，保留參數給之後依風格分字級。
+    func styleFont(_ style: VisualStyle) -> Font {
+        switch role {
+        case .display:   return .styleDisplay(size)
+        case .title:     return .styleTitle(size)
+        case .headline:  return .styleHeadline(size)
+        case .handwrite: return .styleBody(size)
+        case .body:      return .styleCaption(size)
+        case .scribble:  return .styleBody(size)
+        }
+    }
+
     /// Native equivalent. Buckets map the doodle point sizes onto system
     /// text styles (Dynamic Type aware) so classic reads like a stock app:
     /// handwritten row titles become `.body`, soft captions `.footnote`, …
@@ -195,9 +213,20 @@ extension View {
 private struct ParentFontModifier: ViewModifier {
     let spec: ParentFontSpec
     @Environment(\.parentUIStyle) private var style
+    /// 1.17：非 classic 家長介面時，依畫面風格選 B／C 字型；visualStyle 走 1.16 手繪 A
+    /// （手繪塗鴉，或經典簡約的家長但這個畫面不在 ParentTabView 內）時維持 1.16 手寫字。
+    @Environment(\.visualStyle) private var visualStyle
 
     func body(content: Content) -> some View {
-        content.font(style == .classic ? spec.classicFont : spec.doodleFont)
+        content.font(font)
+    }
+
+    private var font: Font {
+        if style == .classic { return spec.classicFont }
+        switch visualStyle {
+        case .candy, .storybook: return spec.styleFont(visualStyle)
+        case .classic, .doodle:  return spec.doodleFont
+        }
     }
 }
 
@@ -246,12 +275,16 @@ private struct ParentToolbarBackgroundModifier: ViewModifier {
 /// (shared with the child side), classic restores the stock translucent
 /// system bar. Mirrors DoodleTabBarStyler's live-restyle trick so switching
 /// styles inside Settings updates the on-screen bar immediately.
+///
+/// 1.17：`.doodle` 涵蓋糖果貼紙、清爽繪本與 1.16 手繪 A（實際畫法看目前這個人的
+/// 風格，`ActiveDoodleTheme.style`）；家長端清爽繪本的選中項是暖灰＋墨色（C-parent），
+/// 所以帶 `.parent`。`.classic`（經典簡約）維持系統分頁列，一行不改。
 enum ParentTabBarStyler {
     @MainActor
     static func apply(_ style: ParentUIStyle) {
         switch style {
         case .doodle:
-            DoodleTabBarStyler.apply()
+            DoodleTabBarStyler.apply(area: .parent)
         case .classic:
             let appearance = UITabBarAppearance()
             appearance.configureWithDefaultBackground()
