@@ -306,6 +306,66 @@ final class VisualStyleSwitcherTests: XCTestCase {
         }
     }
 
+    // MARK: - 4b. iPad：切換風格時切換卡不能忽大忽小（1.17.1）
+
+    /// 1.17.1 回報：iPad 切「家長畫面風格」畫面突然放大縮小。糖果貼紙／清爽繪本卡上的縮圖照卡寬
+    /// 等比放大（`aspectRatio` 填滿卡寬；塗鴉縮圖用 `scaleEffect(fitScale)` 放大），iPad 的卡寬是手機的
+    /// 兩三倍，縮圖長到約 200–390pt 高；手繪塗鴉／經典簡約的卡縮圖固定 50pt 高。來回切換時整塊卡片忽大忽小、
+    /// 下面的設定列被推走。修法：B／C 縮圖寬度封頂在手機最寬的值之上（`styledPreviewMaxWidth`）。
+    func testStyledSwitcherDoesNotGrowWithIPadWidth() throws {
+        typealias S = VisualStyleSwitcher
+        func height(_ style: VisualStyle, _ choices: [VisualStyle], width: CGFloat) throws -> Int {
+            let view = VisualStyleSwitcher(choices: choices, title: "家長畫面風格", caption: nil, footnote: "只改變你自己的畫面")
+                .environment(\.visualStyle, style)
+                .environment(\.parentUIStyle, style.parentUIStyle)
+                .environment(\.doodleTheme, DoodleTheme.resolve(style: style, palette: .pink))
+                .environment(\.styleTokens, StyleTokens.resolve(style: style, palette: .pink))
+                .frame(width: width)
+            return try XCTUnwrap(RenderedPixels(view, scale: 1), "切換器渲染失敗（\(style)、\(width)pt）").height
+        }
+        // 設定頁「外觀」列的內容寬：6.3 吋 328、6.9 吋 366（手機只有直向）；iPad mini 直向約 600、
+        // 11 吋直向約 700、橫向約 1100。
+        let phoneWidths: [CGFloat] = [328, 366]
+        let padWidths: [CGFloat] = [600, 700, 1100]
+
+        // 手機完全不受封頂影響：6.9 吋 2×2 的縮圖寬 (366 − 12) / 2 − 16 = 161pt，碰不到上限，
+        // 卡片仍照寬度等比長（6.9 吋比 6.3 吋高）。
+        XCTAssertGreaterThanOrEqual(S.styledPreviewMaxWidth, (366 - 12) / 2 - 16, "手機最寬的縮圖不能被封頂")
+        for style in [VisualStyle.candy, .storybook] {
+            let phone = try phoneWidths.map { try height(style, VisualStyle.parentChoices, width: $0) }
+            XCTAssertGreaterThan(phone[1], phone[0] + 10, "\(style)：手機寬度內縮圖照舊跟卡寬走（\(phone)）")
+
+            // iPad：再寬，切換卡的高度都一樣（家長 2×2、小孩三張一列）。
+            for choices in [VisualStyle.parentChoices, VisualStyle.childChoices] {
+                let pad = try padWidths.map { try height(style, choices, width: $0) }
+                XCTAssertLessThanOrEqual(pad.max()! - pad.min()!, 2,
+                                         "\(style)／\(choices.count) 張：iPad 寬度下切換卡不能隨寬度長高（\(pad)）")
+            }
+        }
+
+        // 切風格的高度落差：iPad 和 6.9 吋手機一樣（B／C 卡本來就比 1.16 的卡高，但不能在 iPad 被放大）。
+        // 修正前（實測）塗鴉→糖果：11 吋直向 700pt 高出 395pt、橫向 1100pt 高出 687pt，6.9 吋手機只高 152pt。
+        for width in padWidths {
+            for style in [VisualStyle.candy, .storybook] {
+                for legacy in [VisualStyle.doodle, .classic] {
+                    let padJump = try height(style, VisualStyle.parentChoices, width: width)
+                        - height(legacy, VisualStyle.parentChoices, width: width)
+                    let phoneJump = try height(style, VisualStyle.parentChoices, width: 366)
+                        - height(legacy, VisualStyle.parentChoices, width: 366)
+                    XCTAssertLessThan(padJump, phoneJump + 60,
+                                      "\(width)pt：\(legacy)→\(style) 的高度落差 \(padJump)pt，手機只有 \(phoneJump)pt")
+                }
+            }
+        }
+
+        // 原始碼守則：封頂掛在 B／C 卡的縮圖上（塗鴉路的 50pt 縮圖不動）。
+        let tile = codeOnly(try slice(try switcherSection(), from: "private func tile(_ style: VisualStyle) -> some View {",
+                                      to: "// MARK: 手繪塗鴉／經典簡約"))
+        XCTAssertNotNil(tile.range(of: #"VisualStylePreview\(style: style, palette: manager\.palette\)\s*\.frame\(maxWidth: Self\.styledPreviewMaxWidth\)"#,
+                                   options: .regularExpression),
+                        "B／C 卡的縮圖要封頂寬度")
+    }
+
     // MARK: - 5. 主題色卡（DoodlePaletteSwitcher 的 1.16 格子）
 
     /// 主題色卡的名稱不在字中間折行（WP-D 回報：日文 375pt 寬「グリー／ン」「パープ／ル」；設定頁的 List
