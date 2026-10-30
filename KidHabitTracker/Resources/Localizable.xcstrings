@@ -33009,6 +33009,78 @@
         }
       }
     },
+    "需要家長在這台完成一次設定": {
+      "comment": "1.17.1 第二輪 M1 小孩端總覽橫幅：標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A parent needs to finish setup on this device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で保護者の設定が1回必要です"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要家長在這台完成一次設定"
+          }
+        }
+      }
+    },
+    "請家長點這裡、輸入家長 PIN。完成之前，這台的任務和星星不會傳給全家。": {
+      "comment": "1.17.1 第二輪 M1 小孩端總覽橫幅：說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parent: tap here and enter your PIN. Until then, tasks and stars on this device won’t be sent to the family."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保護者の方はここをタップしてPINを入力してください。完了するまで、この端末のタスクとほしは家族に送られません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請家長點這裡、輸入家長 PIN。完成之前，這台的任務和星星不會傳給全家。"
+          }
+        }
+      }
+    },
+    "這台要由家長完成一次設定，請輸入家長 PIN。": {
+      "comment": "1.17.1 第二輪 M1 小孩端 → §6：PIN 說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A parent needs to finish setup on this device. Enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末は保護者による設定が1回必要です。保護者のPINを入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台要由家長完成一次設定，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
     "「雙向同步前的備份」也會一起刪除。需要的話，請先到「設定 → 資料管理 → 雙向同步前的備份」分享保存。": {
       "comment": "1.17.1 第二輪 M13 清除這台確認頁：會一併刪啟用前備份",
       "extractionState": "manual",

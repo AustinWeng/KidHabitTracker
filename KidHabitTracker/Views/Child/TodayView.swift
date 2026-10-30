@@ -107,8 +107,9 @@ struct TodayView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(spacing: 20) {
-                            // Header
+                            // Header（1.17.1 第二輪 M1：這台要家長完成 §6 時，上面多一張橫幅）
                             headerSection
+                                .modifier(ChildActivationEntry())
 
                             // Progress
                             progressSection

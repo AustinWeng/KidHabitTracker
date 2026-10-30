@@ -782,3 +782,113 @@ private struct MemberActivationFailedCard: View {
         .doodleShadowOffsetPadding()
     }
 }
+
+// MARK: - 1.17.1 第二輪（M1）：小孩端的入口
+
+/// 小孩端總覽要不要顯示「需要家長在這台完成一次設定」（純邏輯，測試直接呼叫）。
+///
+/// T2（小孩自己用的 iPad）：§6 檢視只掛在家長區（`ParentTabView` 的自動跳出、設定頁入口），家長從不在
+/// iPad 進家長區 → 這台永遠停在 1.16 單向，小孩在 iPad 送出的任務永遠不寫成員記錄。旗標
+/// （`memberNeedsActivationReview`）只有成員路線會設，開關關閉時恆為 false，這條橫幅一次都不會出現。
+/// 和家長區自動跳出的差別：不看「這次開 App 家長關過」——小孩端是常駐提示，家長關掉自動跳出不代表這台完成了。
+enum ChildActivationBannerModel {
+    static func shouldShow(needsReview: Bool, removedFromFamily: Bool,
+                           hasFamily: Bool, familyCode: String) -> Bool {
+        needsReview && !removedFromFamily && hasFamily && !familyCode.isEmpty
+    }
+}
+
+/// 掛在小孩端總覽頂部（`TodayView` 的招呼列）：旗標為真時在上面多一張橫幅，點了 → 家長 PIN →
+/// §6 檢視（和家長區同一個 `MemberActivationView`，全螢幕）。sheet／cover 掛在外層的 VStack 上，
+/// 檢視完成、旗標收掉、橫幅消失時呈現中的畫面不會被一起拆掉。橫幅配色跟著 `doodleTheme`（四種風格、各調色盤）。
+struct ChildActivationEntry: ViewModifier {
+
+    @Environment(AppState.self) private var appState
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.modelContext) private var modelContext
+    @Query private var families: [Family]
+    @Query private var allProfiles: [UserProfile]
+    @AppStorage("familyCode") private var familyCode = ""
+
+    @State private var showPIN = false
+    @State private var showReview = false
+
+    private var syncService: CloudKitSyncService { .shared }
+
+    private var showsBanner: Bool {
+        ChildActivationBannerModel.shouldShow(needsReview: syncService.memberNeedsActivationReview,
+                                              removedFromFamily: syncService.memberRemovedFromFamily,
+                                              hasFamily: families.first != nil,
+                                              familyCode: familyCode)
+    }
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 20) {
+            if showsBanner {
+                banner
+            }
+            content
+        }
+        .sheet(isPresented: $showPIN) {
+            if let family = families.first {
+                ParentPINGateSheet(
+                    family: family,
+                    subtitle: String(localized: "這台要由家長完成一次設定，請輸入家長 PIN。")
+                ) {
+                    // PIN sheet 收起之後再開檢視（同設定頁的 0.35 秒延遲，SwiftUI 才不會吞掉轉場中的呈現）。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showReview = true }
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $showReview, onDismiss: finishReview) {
+            if let family = families.first {
+                MemberActivationView(family: family, profiles: allProfiles,
+                                     coordinator: syncService.makeActivationCoordinator(code: familyCode),
+                                     onFinished: { showReview = false })
+            }
+        }
+    }
+
+    private var banner: some View {
+        Button {
+            showPIN = true
+        } label: {
+            HStack(spacing: 12) {
+                DoodleIconBadge(systemName: "person.badge.key.fill", tint: theme.ink,
+                                fill: theme.paper, size: 36)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("需要家長在這台完成一次設定")
+                        .font(.doodleHandwrite(16))
+                        .foregroundStyle(theme.ink)
+                        .multilineTextAlignment(.leading)
+                    Text("請家長點這裡、輸入家長 PIN。完成之前，這台的任務和星星不會傳給全家。")
+                        .font(.doodleBody(12.5))
+                        .foregroundStyle(theme.inkSoft)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(theme.inkSoft)
+                    .accessibilityHidden(true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .doodleCardStyle(background: theme.orange.opacity(0.35), border: theme.orangeText.opacity(0.5))
+            .doodleShadowOffsetPadding()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("childActivationBanner")
+    }
+
+    /// 檢視收起（完成、暫時不要、稍後再說）：家長區這次開 App 不再自動跳，並立刻同步一輪
+    /// （同 `ParentTabView.finishMemberActivationReview`：完成啟用的話下一輪才收掉旗標）。
+    private func finishReview() {
+        appState.memberActivationReviewDismissedThisSession = true
+        guard let family = families.first else { return }
+        syncService.sync(family: family, profiles: allProfiles, context: modelContext)
+    }
+}

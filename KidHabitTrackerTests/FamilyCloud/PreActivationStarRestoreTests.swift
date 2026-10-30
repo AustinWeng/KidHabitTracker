@@ -422,6 +422,10 @@ final class PreActivationStarRestoreTests: XCTestCase {
             // H3 建立者只清除這台
             "還有變動沒有發布給家庭",
             "這台還有 %lld 筆星星變動、%lld 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？",
+            // M1 小孩端入口
+            "需要家長在這台完成一次設定",
+            "請家長點這裡、輸入家長 PIN。完成之前，這台的任務和星星不會傳給全家。",
+            "這台要由家長完成一次設定，請輸入家長 PIN。",
         ]
         for lproj in ["en", "ja"] {
             let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)
