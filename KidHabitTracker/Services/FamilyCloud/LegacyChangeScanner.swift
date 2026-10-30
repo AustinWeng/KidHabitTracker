@@ -49,21 +49,35 @@ struct StarDiffItem: Sendable, Equatable, Identifiable, Hashable {
     var localTotal: Int
     var canonicalTotal: Int
 
+    /// 1.17.1 第二輪（A）：開始雙向同步之後、**不含新的保留事件**時這台會顯示的值＝canonical ＋
+    /// 「啟用後仍會留在成員記錄上的這台自己的事件」的效果（`MemberActivationPlanner.valuesAfterActivation`）。
+    /// nil＝沒有這種事件，和 canonical 一樣。
+    var expectedStars: Int? = nil
+    var expectedTotal: Int? = nil
+
     /// 只有「目前星星」不同時畫面就只寫一組數字，總星數不同才多寫一行。
     var totalDiffers: Bool { localTotal != canonicalTotal }
 
+    /// 開始之後（不含新的保留事件）這台會顯示幾顆。
+    var afterStars: Int { expectedStars ?? canonicalStars }
+    var afterTotal: Int { expectedTotal ?? canonicalTotal }
+
     // MARK: 1.17.1「保留這台多出的星星」
 
-    /// 這台的目前星星比家庭資料多＝可以保留（畫面上的 Toggle 只對這種小孩有效）。
-    /// 比家庭資料少或一樣的小孩一律以家庭資料為準——**只補、絕不扣**。
-    var canKeepLocalStars: Bool { localStars > canonicalStars }
+    /// 這台的目前星星比「開始之後會顯示的值」多＝可以保留（畫面上的 Toggle 只對這種小孩有效）。
+    /// 比它少或一樣的小孩一律以家庭資料為準——**只補、絕不扣**。
+    ///
+    /// 第二輪（A）：比的是 `afterStars`（canonical ＋ 啟用後仍留著的自己事件），不是 canonical——
+    /// 那些事件的效果本機值早就含著（同一個 Apple ID 的第二台鏡射來的、④ 失敗前已經記下的保留事件），
+    /// 再拿「本機 − canonical」當差額就是重複加星（F3、F10）。
+    var canKeepLocalStars: Bool { localStars > afterStars }
 
-    /// 保留時要補送的目前星星差額（local − canonical；不能保留時是 0）。
-    var keepCurrentDelta: Int { canKeepLocalStars ? localStars - canonicalStars : 0 }
+    /// 保留時要補送的目前星星淨差額（local − after；不能保留時是 0）。
+    var keepCurrentDelta: Int { canKeepLocalStars ? localStars - afterStars : 0 }
 
-    /// 保留時要補送的累積星星差額：max(0, localTotal − canonicalTotal)，累積只加不減（等級不倒退）。
+    /// 保留時要補送的累積星星淨差額：max(0, localTotal − afterTotal)，累積只加不減（等級不倒退）。
     /// 不能保留時是 0。
-    var keepTotalDelta: Int { canKeepLocalStars ? max(0, localTotal - canonicalTotal) : 0 }
+    var keepTotalDelta: Int { canKeepLocalStars ? max(0, localTotal - afterTotal) : 0 }
 }
 
 /// §6.1 的四類 ＋ §6.3 獨立一區的小孩。
@@ -110,9 +124,13 @@ enum LegacyChangeScanner {
     ///     （`schedulerGeneratedInstanceIds(in:)`）。這些完全不列入——`TaskSchedulerService`
     ///     每台各自以新 UUID 產生，建立者當天還沒開 App 時 canonical 本來就沒有這一筆。
     ///     少了這一條，「啟用當天小孩在這台完成今日任務」會被當成要捨棄的東西（設計 §8.2）。
+    ///   - valuesAfterActivation: 1.17.1 第二輪（A）：開始之後、不含新的保留事件時每個小孩會顯示的星星
+    ///     （`MemberActivationPlanner.valuesAfterActivation`：canonical ＋ 啟用後仍留在記錄上的這台自己的事件）。
+    ///     沒給的小孩以 canonical 為準（＝以前的行為）。
     static func scan(local: FamilySnapshotData,
                      canonical: FamilySnapshotData,
                      pendingSchedulerInstanceIds: Set<UUID>,
+                     valuesAfterActivation: [UUID: StarsValue] = [:],
                      now: Date = .now) -> LegacyChangeReport {
         var report = LegacyChangeReport()
 
@@ -237,16 +255,24 @@ enum LegacyChangeScanner {
                       localOnlyChildIds: localOnlyChildIds, into: &report)
 
         // -- 星星：兩邊都有的小孩才比（只在這台的小孩沒有 canonical 值可比） --------
+        // 1.17.1 第二輪（A）：比的是「開始之後會顯示的值」（canonical ＋ 啟用後仍留著的自己事件）。
+        // 本機值和它一樣＝差異全部由那些事件交代得出來（第二台鏡射來的保留事件、④ 失敗前記下的事件）：
+        // 開始之後顯示不會變，不列、不提供保留，也不寫「會變成 N 顆」（F10）。
         for (id, localChild) in localChildren {
             guard let canonicalChild = canonicalChildren[id] else { continue }
-            guard localChild.currentStars != canonicalChild.currentStars
-                    || localChild.totalStarsEarned != canonicalChild.totalStarsEarned else { continue }
+            let after = valuesAfterActivation[id]
+            let afterStars = after?.currentStars ?? canonicalChild.currentStars
+            let afterTotal = after?.totalStarsEarned ?? canonicalChild.totalStarsEarned
+            guard localChild.currentStars != afterStars
+                    || localChild.totalStarsEarned != afterTotal else { continue }
             report.starDiffs.append(
                 StarDiffItem(id: id, childName: localChild.name,
                              localStars: localChild.currentStars,
                              canonicalStars: canonicalChild.currentStars,
                              localTotal: localChild.totalStarsEarned,
-                             canonicalTotal: canonicalChild.totalStarsEarned)
+                             canonicalTotal: canonicalChild.totalStarsEarned,
+                             expectedStars: after?.currentStars,
+                             expectedTotal: after?.totalStarsEarned)
             )
         }
 

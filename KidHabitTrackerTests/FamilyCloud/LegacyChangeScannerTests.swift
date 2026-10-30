@@ -153,6 +153,39 @@ final class LegacyChangeScannerTests: XCTestCase {
         XCTAssertFalse(none.hasKeepableStars)
     }
 
+    /// 1.17.1 第二輪（A）：星星差異比的是「開始之後會顯示的值」（canonical ＋ 啟用後仍留在記錄上的自己事件），
+    /// 不是 canonical。和它一樣的小孩不列（顯示不會變）；多出來的只算淨差額；比它少的照列（開始後會變多），不給保留。
+    func testStarDiffIsNetOfEventsThatStayOnTheRecord() {
+        let explained = UUID(), extra = UUID(), behind = UUID(), plain = UUID()
+        let local = makeSnap(children: [child(explained, "小倢", stars: 42, total: 60, updatedAt: older),
+                                        child(extra, "沛沛", stars: 45, total: 63, updatedAt: older),
+                                        child(behind, "小寶", stars: 40, total: 53, updatedAt: older),
+                                        child(plain, "阿弟", stars: 12, total: 20, updatedAt: older)])
+        let canonical = makeSnap(children: [child(explained, "小倢", stars: 37, total: 50, updatedAt: older),
+                                            child(extra, "沛沛", stars: 37, total: 50, updatedAt: older),
+                                            child(behind, "小寶", stars: 37, total: 50, updatedAt: older),
+                                            child(plain, "阿弟", stars: 10, total: 18, updatedAt: older)])
+        let after = [explained: StarsValue(currentStars: 42, totalStarsEarned: 60),
+                     extra: StarsValue(currentStars: 42, totalStarsEarned: 60),
+                     behind: StarsValue(currentStars: 42, totalStarsEarned: 60)]
+
+        let report = LegacyChangeScanner.scan(
+            local: local, canonical: canonical,
+            pendingSchedulerInstanceIds: LegacyChangeScanner.schedulerGeneratedInstanceIds(in: local),
+            valuesAfterActivation: after, now: now)
+        let byId = Dictionary(uniqueKeysWithValues: report.starDiffs.map { ($0.id, $0) })
+
+        XCTAssertNil(byId[explained], "本機＝canonical ＋ 留著的事件：不列，也不提供保留（F10）")
+        XCTAssertEqual(byId[extra]?.keepCurrentDelta, 3, "45 − 42，不是 45 − 37（F3）")
+        XCTAssertEqual(byId[extra]?.keepTotalDelta, 3)
+        XCTAssertEqual(byId[extra]?.afterStars, 42)
+        XCTAssertEqual(byId[extra]?.canonicalStars, 37, "畫面上「家庭資料」那個數字照舊是 canonical")
+        XCTAssertEqual(byId[behind]?.canKeepLocalStars, false, "比開始後的值少：不給保留")
+        XCTAssertEqual(byId[behind]?.afterStars, 42, "照列，畫面寫開始後會變成 42")
+        XCTAssertEqual(byId[plain]?.keepCurrentDelta, 2, "沒有留著的事件：照舊和 canonical 比")
+        XCTAssertEqual(byId[plain]?.afterStars, 10)
+    }
+
     // MARK: - §6.3 只在這台的小孩
 
     func testLocalOnlyChildIsItsOwnSectionAndItsSubtreeIsNotListed() {

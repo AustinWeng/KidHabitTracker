@@ -226,6 +226,46 @@ enum MemberActivationPlanner {
         return kept.sorted { $0.id.uuidString < $1.id.uuidString }
     }
 
+    // MARK: 1.17.1 第二輪（A／B）：啟用後仍會留在記錄上的自己事件
+
+    /// 這台自己（`by == me`）、**啟用之後仍會留在成員記錄上**的事件：成員記錄上的 ∪ outbox 的，扣掉已在 A／已決定的，
+    /// 再照 `activationEvents` 的規則過濾（目前世代、配對的扣星／退回留下；其他舊世代事件丟掉）。
+    ///
+    /// 保留星星的淨差額（`StarDiffItem.keepCurrentDelta`）只扣**這些**事件：§6.4 第二台鏡射來的保留事件、④ 失敗後
+    /// 重試時已經在 outbox 的保留事件都在這裡（扣掉＝不重複加星）；§6.5 會被丟掉的舊世代事件（含舊的保留事件、名單
+    /// pending 期間累積的一般事件）**不在**這裡，它們的效果仍在本機值裡，會被折進新的那一筆保留事件。
+    static func retainedOwnEvents(recorded: [StarEvent],
+                                  outbox: [StarEvent],
+                                  me: String,
+                                  applied: AppliedStarEventSet,
+                                  decided: DecidedStarEventSet,
+                                  epoch: String,
+                                  excludedChildIds: Set<UUID> = []) -> [StarEvent] {
+        activationEvents(recorded: recorded.filter { $0.by == me },
+                         outbox: outbox.filter { $0.by == me },
+                         applied: applied, decided: decided, epoch: epoch,
+                         excludedChildIds: excludedChildIds)
+    }
+
+    /// 開始雙向同步之後、**不含新的保留事件**時這台會顯示的星星：canonical（伺服器基準）＋ `retained` 的效果。
+    /// 和成員同步 ⑥a（`recalculateLocalStars`）同一個純函式（`StarEventLedger.displayValues`），所以全勤暫存器、
+    /// 配對扣退、捨棄標記、夾到 0 都和之後每一輪的顯示值一致——只加 dCur 的話，全勤事件（`amount`）與捨棄的扣星會算錯。
+    static func valuesAfterActivation(baseline: ServerBaseline,
+                                      retained: [StarEvent],
+                                      applied: AppliedStarEventSet,
+                                      decided: DecidedStarEventSet,
+                                      register: DailyBonusRegister,
+                                      epoch: String,
+                                      now: Date,
+                                      knownChildIds: Set<UUID>) -> [UUID: StarsValue] {
+        StarEventLedger.displayValues(
+            StarApplyInput(base: baseline,
+                           candidates: retained.map { DatedStarEvent(event: $0, serverSeenAt: min($0.at, now)) },
+                           applied: applied, decided: decided, register: register, epoch: epoch,
+                           now: now, knownChildIds: knownChildIds, clockPolicy: .keepCanonical)
+        )
+    }
+
     // MARK: 1.17.1「保留這台多出的星星」
 
     /// 保留事件的 src：`adj:<UUIDv5>`，token 由（家庭代碼、成員 Apple ID、小孩、世代）決定，所以
@@ -462,9 +502,11 @@ final class MemberActivationCoordinator {
             let hidden = PendingChildDeletions.ids(in: defaults)
             let local = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles,
                                            hiddenChildIds: hidden)
+            // 1.17.1 第二輪（A）：星星差異比的是「開始之後會顯示的值」（canonical ＋ 啟用後仍留著的自己事件）。
             let scanned = LegacyChangeScanner.scan(
                 local: local, canonical: canonical,
                 pendingSchedulerInstanceIds: LegacyChangeScanner.schedulerGeneratedInstanceIds(in: local),
+                valuesAfterActivation: valuesAfterActivation(knownChildIds: Set(local.children.compactMap(\.id))),
                 now: nowProvider()
             )
             // §6.4：第二台先用記錄上的捨棄清單過濾，第一台已經捨棄過的不再問一次。
@@ -642,6 +684,26 @@ final class MemberActivationCoordinator {
         } catch {
             throw MemberActivationError.backupFailed("write")
         }
+    }
+
+    /// 1.17.1 第二輪（A）：這台自己、啟用後仍會留在記錄上的事件（outbox committed ∪ 成員記錄上 `by == me` 的）。
+    private func retainedOwnEvents(me: String, epoch: String, excludedChildIds: Set<UUID>) -> [StarEvent] {
+        MemberActivationPlanner.retainedOwnEvents(
+            recorded: StarEvent.decodeList(existingRecord?.starEventsJSON).events,
+            outbox: outbox.committedEvents(code: code),
+            me: me, applied: resolvedApplied, decided: resolvedDecided, epoch: epoch,
+            excludedChildIds: excludedChildIds)
+    }
+
+    /// 1.17.1 第二輪（A）：開始之後（不含新的保留事件）每個小孩會顯示的星星。基準只能是伺服器記錄（`ServerBaseline`），
+    /// 讀不到就回空（掃描退回「和 canonical 比」的舊行為）。
+    private func valuesAfterActivation(knownChildIds: Set<UUID>) -> [UUID: StarsValue] {
+        guard let me, let epoch, let baseline = serverBaseline else { return [:] }
+        let retained = retainedOwnEvents(me: me, epoch: epoch, excludedChildIds: existingDiscarded.profileIds)
+        guard !retained.isEmpty else { return [:] }
+        return MemberActivationPlanner.valuesAfterActivation(
+            baseline: baseline, retained: retained, applied: resolvedApplied, decided: resolvedDecided,
+            register: dailyBonusRegister, epoch: epoch, now: nowProvider(), knownChildIds: knownChildIds)
     }
 
     /// ③b：保留事件寫進 outbox 並立刻 commit（只有 committed 的事件會被帶上記錄）。寫不進去只記 log——

@@ -472,8 +472,10 @@ private struct MemberActivationStarSection: View {
                                 .parentFont(.doodleBody(12))
                                 .parentInkSoft()
                         }
-                        if let keepLocalStars {
-                            outcome(for: diff, keeping: keepLocalStars.wrappedValue)
+                        // 1.17.1 第二輪（A）：開始之後的值不等於家庭資料（這台還有會留在記錄上的事件）時，
+                        // 沒給保留也要寫出開始後是幾顆，不然兩個數字一樣看不懂。
+                        if keepLocalStars != nil || diff.afterStars != diff.canonicalStars {
+                            outcome(for: diff, keeping: keepLocalStars?.wrappedValue ?? false)
                                 .parentFont(.doodleBody(13))
                                 .parentInk()
                                 .fixedSize(horizontal: false, vertical: true)
@@ -493,11 +495,12 @@ private struct MemberActivationStarSection: View {
 
 private extension MemberActivationStarSection {
     /// 開始之後這個小孩會是幾顆（1.17.1）。只有「這台比較多」的小孩能保留；其他一律以家庭資料為準。
+    /// 第二輪（A）：「會變成」寫的是開始之後真的會顯示的值（canonical ＋ 啟用後仍留著的這台自己的事件）。
     func outcome(for diff: StarDiffItem, keeping: Bool) -> Text {
         if diff.canKeepLocalStars && keeping {
             return Text("→ 開始後維持 \(diff.localStars) 顆，多出的 \(diff.keepCurrentDelta) 顆會傳給建立家庭的裝置")
-        } else if diff.canKeepLocalStars {
-            return Text("→ 開始後會變成 \(diff.canonicalStars) 顆")
+        } else if diff.canKeepLocalStars || diff.afterStars != diff.canonicalStars {
+            return Text("→ 開始後會變成 \(diff.afterStars) 顆")
         } else {
             return Text("→ 以家庭資料為準，\(diff.canonicalStars) 顆")
         }

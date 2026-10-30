@@ -210,8 +210,12 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         let coordinator = makeCoordinator(gateway)
 
         await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
-        XCTAssertEqual(coordinator.report.starDiffs.first?.keepCurrentDelta, 3, "重新掃描的差額不一樣")
-        coordinator.unlock()
+        // 1.17.1 第二輪（A）：差額扣掉 outbox 裡已經有的保留事件——開始後是 37 ＋ 5 ＝ 42，本機 40 沒有多出來的。
+        // （修正前這裡釘的是「本機 − canonical」＝ +3。）
+        XCTAssertEqual(coordinator.report.starDiffs.first?.afterStars, 42)
+        XCTAssertEqual(coordinator.report.starDiffs.first?.keepCurrentDelta, 0, "淨差額 40 − 42 ≤ 0：沒有新的保留")
+        XCTAssertFalse(coordinator.offersKeepLocalStars)
+        if coordinator.phase == .locked { coordinator.unlock() }
         await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
 
         XCTAssertEqual(coordinator.phase, .activated)
@@ -243,6 +247,55 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         XCTAssertEqual(stored.first?.event.dCur, 5)
         XCTAssertEqual(stored.first?.event.dTot, 10)
         XCTAssertEqual(outbox.committedEvents(code: code).map(\.id), [first.id], "仍是 committed")
+    }
+
+    // MARK: - 1.17.1 第二輪 A：掃描差額扣掉啟用後仍留在記錄上的自己事件
+
+    /// F3：④ 失敗之後本機已經是 37 ＋ 保留的 5 ＝ 42，小孩又賺了 3 顆（記錄器沒在記的那段）＝ 45。重新掃描的淨差額
+    /// 只有真正新增的 3（不是「本機 − canonical」的 8，那會把 outbox 裡的 +5 再算一次）。
+    func testRetryScanCountsOnlyTheStarsAddedAfterTheKeepEvent() async throws {
+        let world = try makeWorld([Kid(name: "小倢", local: (45, 63), canonical: (37, 50))])
+        let kid = world.kids[0]
+        _ = try putFirstAttemptKeepEvent(for: kid.id)
+        let gateway = try await seededGateway(world)
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+
+        let diff = try XCTUnwrap(coordinator.report.starDiffs.first)
+        XCTAssertEqual(diff.afterStars, 42, "開始後的值＝37 ＋ outbox 裡的保留 5")
+        XCTAssertEqual(diff.afterTotal, 60)
+        XCTAssertEqual(diff.keepCurrentDelta, 3, "淨差額＝45 − 42")
+        XCTAssertEqual(diff.keepTotalDelta, 3, "累積淨差額＝63 − 60")
+        XCTAssertTrue(coordinator.offersKeepLocalStars)
+    }
+
+    /// F10：同一個 Apple ID 的第二台（§6.4），記錄上已經有第一台的保留事件 K（+5），本機鏡射到 42。
+    /// 開始後的值＝37 ＋ 5 ＝ 42，和本機一樣：不列星星差異、不寫「會變成 37 顆」，沒有東西要問就直接啟用。
+    func testSecondDeviceWithTheFirstDevicesKeepEventShowsNoStarDiff() async throws {
+        let world = try makeWorld([Kid(name: "小倢", local: (42, 60), canonical: (37, 50))])
+        let kid = world.kids[0]
+        let gateway = FakeFamilyCloudGateway()
+        await seedFamily(gateway, canonical: world.canonical)
+        let firstDevicesKeep = StarEvent.general(
+            src: MemberActivationPlanner.keepLocalStarsSource(code: code, me: me, childId: kid.id,
+                                                              epoch: epoch, generation: 1),
+            child: kid.id, dCur: 5, dTot: 10, ep: epoch, by: me, at: older, now: now)
+        await seedMyRecord(gateway,
+                           activation: MemberActivation(activatedAt: older, generation: 1,
+                                                        reviewedByDevice: [otherDeviceTag]),
+                           events: [firstDevicesKeep])
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(coordinator.mode, .secondDevice)
+        XCTAssertTrue(coordinator.report.starDiffs.isEmpty, "\(coordinator.report.starDiffs)")
+        XCTAssertEqual(coordinator.phase, .activated, "沒有差異：不打擾家長")
+        let events = try await recordedEvents(gateway)
+        XCTAssertEqual(events.map(\.id), [firstDevicesKeep.id], "沒有多一筆保留事件")
+        XCTAssertEqual(kid.currentStars, 42)
+        XCTAssertEqual(kid.totalStarsEarned, 60)
     }
 
     // MARK: - (e) 兩個小孩一多一少：只有多的那位有事件
