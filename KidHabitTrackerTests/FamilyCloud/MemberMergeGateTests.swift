@@ -554,6 +554,34 @@ final class MemberMergeGateTests: XCTestCase {
         XCTAssertEqual(merged.children.first?.currentStars, 7)
     }
 
+    /// 1.17.1 第二輪（H2）：建立者本機**沒有**、但 B（`extStarsWritten` 暫存）有的小孩——建立者自己刪掉、
+    /// 成員按［保留］寫回——中和成 B 的值，不是 0；B 沒有、vault 有的用 vault；都沒有（成員新建）照舊 0。
+    /// 本機有的永遠用本機。成員記錄的星星值（999）一格都進不來。
+    func testChildMissingLocallyButKnownToTheBaselineIsNeutralizedToTheBaseline() throws {
+        let deletedHere = childId("deleted-here")
+        let onlyVaulted = childId("only-vaulted")
+        let local = [knownChild: StarsValue(currentStars: 5, totalStarsEarned: 5)]
+        let baseline = [knownChild: StarsValue(currentStars: 77, totalStarsEarned: 77),
+                        deletedHere: StarsValue(currentStars: 42, totalStarsEarned: 50, starsUpdatedAt: t0)]
+        let vaulted = [onlyVaulted: StarsValue(currentStars: 9, totalStarsEarned: 12),
+                       deletedHere: StarsValue(currentStars: 1, totalStarsEarned: 1)]
+        let stars = MemberMergeGate.neutralizationStars(local: local, baseline: baseline, vaulted: vaulted)
+        XCTAssertEqual(stars[knownChild]?.currentStars, 5, "本機有的用本機")
+        XCTAssertEqual(stars[deletedHere]?.currentStars, 42, "本機沒有 → B")
+        XCTAssertEqual(stars[onlyVaulted]?.currentStars, 9, "B 也沒有 → vault")
+        XCTAssertNil(stars[memberChild], "成員新建的不在裡面 → 中和成 0")
+
+        let dto = try record(snapshot: snapshot(children: [child(deletedHere, current: 999, total: 999, clock: t0),
+                                                           child(memberChild, name: "沛沛", current: 999, total: 999,
+                                                                 clock: t0)]))
+        let merged = try XCTUnwrap(verdict(dto, roster: roster(), context: context(localStars: stars)).mergedSnapshot)
+        let back = try XCTUnwrap(merged.children.first { $0.id == deletedHere })
+        XCTAssertEqual(back.currentStars, 42)
+        XCTAssertEqual(back.totalStarsEarned, 50)
+        XCTAssertEqual(back.starsUpdatedAt, .distantPast, "時鐘照樣 distantPast：本機一側（或 V）一定贏")
+        XCTAssertEqual(merged.children.first { $0.id == memberChild }?.currentStars, 0)
+    }
+
     /// **合併不會把成員的星星值帶進來**：中和過的快照餵給真正的 `SnapshotMergeService`，
     /// 建立者的值一定贏；對照組（沒中和）則會被成員的較新時鐘蓋掉。
     func testMergeNeverImportsMemberStars() throws {

@@ -187,6 +187,22 @@ enum MemberMergeGate {
         }
     }
 
+    /// 1.17.1 第二輪（H2）：(g) 中和用的星星。建立者本機有的照本機；本機**沒有**、但 B（含 `extStarsWritten`
+    /// 暫存）或 vault 有的——建立者在這台刪掉、成員按［保留］寫回來的小孩——用 B（其次 vault 的 canonical 值）；
+    /// 都沒有＝成員新建的，照舊 0（`neutralizingStars` 對查不到的小孩寫 0／0）。
+    ///
+    /// 以前一律 0：小孩復活時本機 store 先被合併成 0 顆，等 V 寫回之前 §4.8 的比對對象（B）對不上，
+    /// 時鐘規則一改（不比時鐘）就會被判成無法解釋、不覆蓋，畫面停在 0。B 與 vault 的值都來自伺服器記錄
+    /// （不是成員帶來的值），F1 的保證不變：成員記錄的星星值一格都進不來。
+    static func neutralizationStars(local: [UUID: StarsValue],
+                                    baseline: [UUID: StarsValue],
+                                    vaulted: [UUID: StarsValue] = [:]) -> [UUID: StarsValue] {
+        var stars = local
+        for (id, value) in vaulted where stars[id] == nil { stars[id] = value }
+        for (id, value) in baseline { stars[id] = local[id] ?? value }
+        return stars
+    }
+
     /// (h) 的標記鍵。同一個 (id, kind) 只看一次，`deletedAt` 不進鍵
     /// ——canonical 已經有這個標記就不是「成員帶來的新刪除」。
     struct TombstoneKey: Sendable, Hashable {

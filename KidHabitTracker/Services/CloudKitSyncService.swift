@@ -1565,9 +1565,15 @@ final class CloudKitSyncService {
                     // (g) 中和用的本機星星：合併之前取、含 PendingChildDeletions（見 `localStars(of:)`）。
                     // **不是**餵給 ledger 的 knownChildIds——那一份從下面的 `exported`（合併之後、
                     // 不含 PendingChildDeletions）推出，見 `CreatorRoundContent.knownChildIds`。
+                    // 1.17.1 第二輪（H2）：本機沒有、但 B／vault 有的小孩（建立者自刪、成員按［保留］寫回）用 B 值中和。
+                    let localStars = Self.localStars(of: family.profiles ?? profiles)
+                    let vaultedStars = self.vault.canonicalStars(
+                        childIds: self.vault.childIds(code: code, now: now).subtracting(localStars.keys), code: code)
                     let ctx = MemberMergeGate.Context(
                         code: code, me: me, epoch: state.epoch, now: now,
-                        localStars: Self.localStars(of: family.profiles ?? profiles),
+                        localStars: MemberMergeGate.neutralizationStars(local: localStars,
+                                                                        baseline: state.baseline.values,
+                                                                        vaulted: vaultedStars),
                         canonicalTombstones: MemberMergeGate.tombstoneKeys(of: state.decoded.snapshot))
 
                     // ③ 讀成員記錄（只在第一次嘗試）。

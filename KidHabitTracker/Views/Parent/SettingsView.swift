@@ -1250,9 +1250,17 @@ struct SettingsView: View {
     private func deleteChild(_ child: UserProfile) {
         // Record the tombstone BEFORE deleting so the other parent's device
         // deletes the child too instead of resurrecting them on next merge.
-        family?.appendTombstone(id: child.id, kind: .profile)
-        modelContext.delete(child)
-        do { try modelContext.save() } catch { saveError = error.localizedDescription }
+        //
+        // 1.17.1 第二輪（H2）：和兩段式卡片的［刪除］走同一條路（`confirmDelete`：寫標記 → 刪列 → 存檔），
+        // 建立者路線上多兩件事——cascade 之前切一份 vault（`canonicalStars`＝這台最近一次發布的值）、
+        // 存檔成功後記 journal（decision＝deleted）。vault 內 30 天的小孩算 parked，`extStarsWritten` 續帶他的
+        // canonical 星星；成員按［保留］把他寫回來時，建立者合併的 B 就有他的值，不會復活成 0 顆。
+        // 開關關閉／成員裝置沒有 `<code>.deletions.json`，兩個掛鉤是零副作用，行為和以前相同。
+        do {
+            try PendingChildDeletionDecision.confirmDelete(child, family: family, context: modelContext)
+        } catch {
+            saveError = error.localizedDescription
+        }
         if let fam = family {
             syncService.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
