@@ -33986,6 +33986,294 @@
           }
         }
       }
+    },
+    "無法讀取這份備份，檔案可能已損壞。": {
+      "comment": "1.17.1 雙向同步前的備份 → 還原星星：讀檔或解碼失敗",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This backup can’t be read. The file may be damaged."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このバックアップを読み込めません。ファイルが壊れている可能性があります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取這份備份，檔案可能已損壞。"
+          }
+        }
+      }
+    },
+    "星星沒有還原成功，星星沒有變動，請再試一次。": {
+      "comment": "1.17.1 還原星星：記錄或存檔失敗（已回捲）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The stars weren’t restored, so nothing changed. Please try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしを復元できなかったため、ほしは変わっていません。もう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星星沒有還原成功，星星沒有變動，請再試一次。"
+          }
+        }
+      }
+    },
+    "只想拿回星星的話，按「還原這份備份的星星」：備份裡比現在多的星星會補回來，不會動其他資料，也不會減少任何星星。": {
+      "comment": "1.17.1 雙向同步前的備份頁：還原星星的說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To get back only the stars, tap “Restore Stars from This Backup”: stars that the backup has more of are added back. Nothing else changes, and no stars are taken away."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしだけを取り戻したいときは「このバックアップのほしを復元」をタップしてください。バックアップのほうが多いほしが戻ります。ほかのデータは変わらず、ほしが減ることもありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只想拿回星星的話，按「還原這份備份的星星」：備份裡比現在多的星星會補回來，不會動其他資料，也不會減少任何星星。"
+          }
+        }
+      }
+    },
+    "還原這份備份的星星": {
+      "comment": "1.17.1 雙向同步前的備份頁：每份備份的還原星星按鈕與確認標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore Stars from This Backup"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このバックアップのほしを復元"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還原這份備份的星星"
+          }
+        }
+      }
+    },
+    "還原": {
+      "comment": "1.17.1 還原星星確認的按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復元"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還原"
+          }
+        }
+      }
+    },
+    "還原星星會改動小孩的星星，請輸入家長 PIN。": {
+      "comment": "1.17.1 還原星星前的家長 PIN 關卡說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restoring stars changes the children’s stars. Please enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしを復元すると、お子さまのほしが変わります。保護者のPINを入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還原星星會改動小孩的星星，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "這份備份的星星沒有比現在多，不需要還原。": {
+      "comment": "1.17.1 還原星星：沒有任何正差額（不動資料）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This backup doesn’t have more stars than now, so there’s nothing to restore."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このバックアップのほしは今より多くないため、復元するものはありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這份備份的星星沒有比現在多，不需要還原。"
+          }
+        }
+      }
+    },
+    "無法還原星星": {
+      "comment": "1.17.1 還原星星失敗的提示標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Restore Stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしを復元できませんでした"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法還原星星"
+          }
+        }
+      }
+    },
+    "星星已經還原，會同步給全家。": {
+      "comment": "1.17.1 還原星星成功",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The stars have been restored and will sync to the whole family."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしを復元しました。家族全員に同期されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星星已經還原，會同步給全家。"
+          }
+        }
+      }
+    },
+    "%@ %lld → %lld（+%lld）": {
+      "comment": "1.17.1 還原星星清單一列「小明 37 → 42（+5）」；%1$@=小孩、%2$lld=現在、%3$lld=備份、%4$lld=補回",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ %2$lld → %3$lld (+%4$lld)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ %2$lld → %3$lld（+%4$lld）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ %2$lld → %3$lld（+%4$lld）"
+          }
+        }
+      }
+    },
+    "%@ 累積星星 %lld → %lld（+%lld）": {
+      "comment": "1.17.1 還原星星清單的累積星星列；%1$@=小孩、%2$lld=現在、%3$lld=備份、%4$lld=補回",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ total stars %2$lld → %3$lld (+%4$lld)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 累計のほし %2$lld → %3$lld（+%4$lld）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 累積星星 %2$lld → %3$lld（+%4$lld）"
+          }
+        }
+      }
+    },
+    "差額會記成星星調整，同步給全家；只會補星，不會減少任何星星。": {
+      "comment": "1.17.1 還原星星確認清單的最後一行",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The differences are saved as star adjustments and synced to the whole family. Stars are only added, never taken away."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "差分はほしの調整として記録され、家族全員に同期されます。ほしは追加されるだけで、減ることはありません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "差額會記成星星調整，同步給全家；只會補星，不會減少任何星星。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

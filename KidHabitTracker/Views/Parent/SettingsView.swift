@@ -1650,6 +1650,13 @@ struct SettingsView: View {
         return try? encoder.encode(FamilySnapshotData(from: family, profiles: profiles, hiddenChildIds: []))
     }
 
+    /// 讀 `familyExportData` 寫出的檔案（「匯入家庭資料」與 1.17.1「雙向同步前的備份 → 還原星星」共用）。
+    nonisolated static func familyImportDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
     private func exportFamilyData() {
         guard let family = families.first,
               let data = Self.familyExportData(family: family, profiles: allProfiles) else { return }
@@ -1700,9 +1707,7 @@ struct SettingsView: View {
                 importError = String(localized: "這個匯出檔由較新版本的點點任務建立，請先更新 App 再匯入。")
                 return
             }
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let snapshot = try decoder.decode(FamilySnapshotData.self, from: data)
+            let snapshot = try Self.familyImportDecoder().decode(FamilySnapshotData.self, from: data)
             pendingImportSnapshot = snapshot
             // File import is not a join — make sure a stale join code from an
             // earlier aborted join can't leak into this confirmation.

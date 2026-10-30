@@ -36,6 +36,7 @@
 		17CB43CD0E5C2ABEA28AB99E /* TravelMemoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A490B1465EDEFD38FAF63FA1 /* TravelMemoryView.swift */; };
 		1945ADE80A03D1E0AA0FC07B /* DeletionVaultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13A3DF2F00A36CB7C0FB87C /* DeletionVaultTests.swift */; };
 		1E4C5A569B1D1E15500CFCE3 /* Gaegu-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = CB8720505CCB5B0F14821321 /* Gaegu-Bold.ttf */; };
+		1F0872F5C67ABC06F3EE720B /* PreActivationStarRestoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD7270C10EBF76067710B9F9 /* PreActivationStarRestoreTests.swift */; };
 		1F46D5DF11CC2E9F94441C4C /* AchievementServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB1C6AE5737781AC541B2034 /* AchievementServiceTests.swift */; };
 		1F541B0CD3A1072FC17C55E2 /* ColorTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64C5B427079C61852AECC8C6 /* ColorTheme.swift */; };
 		1FD7F09BF93EE8F189EE84B0 /* Achievement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9326AD4F161010AA14FBCC85 /* Achievement.swift */; };
@@ -64,6 +65,7 @@
 		35C0010ED83EEBD321C00741 /* ChildTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 061777F508BA84CA7EE687F4 /* ChildTabView.swift */; };
 		37EA339DCF3A292667213D2C /* DoodleButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 350FF9F289D3B2CE1FFA9151 /* DoodleButton.swift */; };
 		3A125DF279B17DAC5D38FED2 /* FamilyCloudTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A1E1CB10B68C0914D0DDB06 /* FamilyCloudTypes.swift */; };
+		3BE093EA70C7D9B668AD4AD7 /* PreActivationStarRestore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A3EF7579A257A3B0838B28C /* PreActivationStarRestore.swift */; };
 		3DC3962DFFD67154D9418B05 /* TravelPhotoPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35982452E33DBD00545E688B /* TravelPhotoPin.swift */; };
 		3E0DACD31375C6C9EB897396 /* DoodleBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32C55914B26A32582884FC8F /* DoodleBackground.swift */; };
 		3E5871DA537E26FBF48226C6 /* StarEventRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4119FAFC65F42352B105C6DA /* StarEventRecorder.swift */; };
@@ -441,6 +443,7 @@
 		76A9C0E395066E9B61A2A49B /* TravelGeocoderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelGeocoderTests.swift; sourceTree = "<group>"; };
 		77E8147775151417474D6456 /* MemberDepartureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberDepartureTests.swift; sourceTree = "<group>"; };
 		7A160AC438BEE663AEACBB18 /* MemberDeparture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberDeparture.swift; sourceTree = "<group>"; };
+		7A3EF7579A257A3B0838B28C /* PreActivationStarRestore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreActivationStarRestore.swift; sourceTree = "<group>"; };
 		7CE4B273933D8EC1FFC1F243 /* SyncSafetyReviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncSafetyReviewTests.swift; sourceTree = "<group>"; };
 		7D514056A0617208F9A0F20F /* FamilyCloudGateway.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyCloudGateway.swift; sourceTree = "<group>"; };
 		7DBB6F38FA2A17E74F6B359A /* MemberRecordStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberRecordStoreTests.swift; sourceTree = "<group>"; };
@@ -583,6 +586,7 @@
 		F967D323C00C96C4F89521CD /* TravelTrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelTrip.swift; sourceTree = "<group>"; };
 		FC17EA01227FA5EFCD3A2D66 /* DeletionVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeletionVault.swift; sourceTree = "<group>"; };
 		FC51C9516BD64AFE6FA8A2D8 /* TravelShareModelActorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelShareModelActorTests.swift; sourceTree = "<group>"; };
+		FD7270C10EBF76067710B9F9 /* PreActivationStarRestoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreActivationStarRestoreTests.swift; sourceTree = "<group>"; };
 		FE6C8FB2BEAD163EE95394A7 /* DemoAgreementSeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoAgreementSeedTests.swift; sourceTree = "<group>"; };
 		FEC5BF58C5CD90233C135852 /* KidHabitTracker.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = KidHabitTracker.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FF8AD8870E2945B7A7FFAC23 /* FakeTravelShareGateway.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeTravelShareGateway.swift; sourceTree = "<group>"; };
@@ -616,6 +620,7 @@
 				7DBB6F38FA2A17E74F6B359A /* MemberRecordStoreTests.swift */,
 				1DAA655193023A861131A411 /* MemberRouteTests.swift */,
 				2B18D8FD1FE34FA0FBAC0ECF /* PendingPublishJournalTests.swift */,
+				FD7270C10EBF76067710B9F9 /* PreActivationStarRestoreTests.swift */,
 				CA73FA71661EDF59D5839AD6 /* RecentDeletionsModelTests.swift */,
 				A8D128A1015A0B80E4487B47 /* RecentDeletionsPolishTests.swift */,
 				5F844FFA197D9311CACF0857 /* StarEventLedgerTests.swift */,
@@ -739,6 +744,7 @@
 				56E000D02D58ADF7A93B2511 /* MemberOutboxNotices.swift */,
 				496C3CB3D5F59F46F51D1832 /* MemberRecordStore.swift */,
 				80EF70A996DEFC10DA19D111 /* PendingPublishJournal.swift */,
+				7A3EF7579A257A3B0838B28C /* PreActivationStarRestore.swift */,
 				2B53FB1D605FD2157F059142 /* RecentDeletions.swift */,
 				42A1D2A836AEED8D6633992E /* StarEventLedger.swift */,
 				8EF6C6EAA1132D146E6AA6F9 /* StarEventOutbox.swift */,
@@ -1273,6 +1279,7 @@
 				E2437D480493ED1559B75233 /* PendingPublishJournal.swift in Sources */,
 				8756F204ACE04A361D711B4E /* PhotoCropSheet.swift in Sources */,
 				BA198A09CE850160D961C94A /* PointsService.swift in Sources */,
+				3BE093EA70C7D9B668AD4AD7 /* PreActivationStarRestore.swift in Sources */,
 				D07C2B515D7676D591C67E7A /* ProfilePickerView.swift in Sources */,
 				B382AE0AAD7617F953F0F0C2 /* RecentDeletions.swift in Sources */,
 				2320C93779BD8CB9FE797C20 /* RecentDeletionsView.swift in Sources */,
@@ -1411,6 +1418,7 @@
 				6BA1D3BA71CBB14F28642595 /* PartialCompletionTests.swift in Sources */,
 				6F3027ED5BC57A37BE8C849E /* PenaltyServiceTests.swift in Sources */,
 				9915CE302D6E70D9BA0343C3 /* PendingPublishJournalTests.swift in Sources */,
+				1F0872F5C67ABC06F3EE720B /* PreActivationStarRestoreTests.swift in Sources */,
 				092F81303556F846F4538C70 /* RecentDeletionsModelTests.swift in Sources */,
 				7F703DDB1FC24E196604A5C2 /* RecentDeletionsPolishTests.swift in Sources */,
 				10BD979942CB3413E3268EE1 /* RecurrenceRuleTests.swift in Sources */,
@@ -1557,14 +1565,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = KidHabitTracker/KidHabitTracker.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KidHabitTracker/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.17.0;
+				MARKETING_VERSION = 1.17.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.austinweng.KidHabitTracker;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -1657,14 +1665,14 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = KidHabitTracker/KidHabitTracker.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KidHabitTracker/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.17.0;
+				MARKETING_VERSION = 1.17.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.austinweng.KidHabitTracker;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

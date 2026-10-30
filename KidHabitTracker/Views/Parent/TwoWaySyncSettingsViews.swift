@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 // MARK: - 1.17 PR7 驗收：設定頁的雙向同步接線（必修 3／4／6）
@@ -363,10 +364,25 @@ struct PreActivationBackupEntry: Identifiable, Sendable, Equatable {
 /// §6 檢視畫面寫的路徑就是這一頁（`MemberActivationView.backupHint` 用同一組字串，測試釘住）。
 /// 每一份都能分享（存到「檔案」、AirDrop…）；要把被移除的修改拿回來，用既有的「匯入家庭資料」
 /// 選這個檔案（匯入是合併、較新的變更為準，不會整批覆蓋）。
+///
+/// 1.17.1：每一份多一個「還原這份備份的星星」（PIN → 讀檔 → 清單「小明 37 → 42（+5）」→［還原］）。
+/// 匯入救不回星星（canonicalWins 已經把星星時鐘換成家庭資料的舊時鐘，之後加扣過星的話這台的時鐘比備份新），
+/// 所以星星另外走 `PreActivationStarRestore`：只補備份比現在多的差額、只動星星、絕不減星。
 struct PreActivationBackupsView: View {
     let entries: [PreActivationBackupEntry]
 
     @Environment(\.doodleTheme) private var theme
+    @Environment(\.modelContext) private var modelContext
+    @Query private var families: [Family]
+    @Query private var allProfiles: [UserProfile]
+
+    /// 1.17.1 還原星星：PIN 關卡要還原的那一份。
+    @State private var restoreTarget: PreActivationBackupEntry?
+    /// 讀檔成功、有東西可以還原：等家長看過清單按［還原］。
+    @State private var restorePlan: StarRestorePlan?
+    /// 結果或錯誤（不可靜默）。
+    @State private var restoreNotice: StarRestoreNotice?
+    @State private var isRestoring = false
 
     static var title: String { String(localized: "雙向同步前的備份") }
 
@@ -377,6 +393,12 @@ struct PreActivationBackupsView: View {
                     .parentFont(.doodleBody(14))
                     .parentInkSoft()
                     .fixedSize(horizontal: false, vertical: true)
+                if !entries.isEmpty {
+                    Text("只想拿回星星的話，按「還原這份備份的星星」：備份裡比現在多的星星會補回來，不會動其他資料，也不會減少任何星星。")
+                        .parentFont(.doodleBody(14))
+                        .parentInkSoft()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 if entries.isEmpty {
                     Text("目前沒有備份檔。")
@@ -393,6 +415,15 @@ struct PreActivationBackupsView: View {
                 }
             }
             .padding(20)
+            .alert(String(localized: "還原這份備份的星星"), isPresented: Binding(
+                get: { restorePlan != nil },
+                set: { if !$0 { restorePlan = nil } }
+            ), presenting: restorePlan) { plan in
+                Button(String(localized: "還原")) { performRestore(plan.items) }
+                Button("取消", role: .cancel) { restorePlan = nil }
+            } message: { plan in
+                Text(Self.restoreSummary(plan.items))
+            }
         }
         .background { DoodlePaperBackground() }
         .navigationTitle(Self.title)
@@ -406,9 +437,114 @@ struct PreActivationBackupsView: View {
             }
         }
         .parentTint()
+        .sheet(item: $restoreTarget) { entry in
+            if let family = families.first {
+                ParentPINGateSheet(
+                    family: family,
+                    subtitle: String(localized: "還原星星會改動小孩的星星，請輸入家長 PIN。")
+                ) {
+                    let url = entry.url
+                    // PIN sheet 收起之後再讀檔、出清單（同一個 0.35 秒延遲，SwiftUI 才不會吞掉轉場中的呈現）。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { prepareRestore(url) }
+                }
+            }
+        }
+        .alert(restoreNotice?.title ?? "", isPresented: Binding(
+            get: { restoreNotice != nil },
+            set: { if !$0 { restoreNotice = nil } }
+        ), presenting: restoreNotice) { _ in
+            Button("確定", role: .cancel) { restoreNotice = nil }
+        } message: { notice in
+            Text(notice.message)
+        }
+    }
+
+    // MARK: 1.17.1 還原星星
+
+    /// 現在要比對的小孩（不含等家長決定刪除的小孩：他的事件只會被擱著）。
+    private var restorableChildren: [UserProfile] {
+        let hidden = PendingChildDeletions.ids()
+        return allProfiles.filter { $0.role == .child && !hidden.contains($0.id) }
+    }
+
+    /// PIN 過了：讀檔 → 算清單。讀不到／解不開要明說；沒有比現在多就說沒有、不動資料。
+    private func prepareRestore(_ url: URL) {
+        do {
+            let backup = try PreActivationStarRestore.loadBackup(at: url)
+            let items = PreActivationStarRestore.plan(backup: backup, children: restorableChildren)
+            if items.isEmpty {
+                restoreNotice = StarRestoreNotice(
+                    title: String(localized: "還原這份備份的星星"),
+                    message: String(localized: "這份備份的星星沒有比現在多，不需要還原。"))
+            } else {
+                restorePlan = StarRestorePlan(items: items)
+            }
+        } catch {
+            restoreNotice = StarRestoreNotice(
+                title: String(localized: "無法還原星星"),
+                message: (error as? LocalizedError)?.errorDescription
+                    ?? PreActivationStarRestore.RestoreError.unreadable.localizedDescription)
+        }
+    }
+
+    /// ［還原］：逐位 `PointsService.adjustStars` → 存檔 → commit → 同步。失敗整批回捲並顯示錯誤。
+    private func performRestore(_ items: [PreActivationStarRestore.Item]) {
+        guard !isRestoring else { return }
+        isRestoring = true
+        restorePlan = nil
+        let notice: StarRestoreNotice
+        do {
+            try PreActivationStarRestore.apply(items, children: restorableChildren, context: modelContext)
+            if let family = families.first {
+                CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
+            }
+            notice = StarRestoreNotice(title: String(localized: "還原這份備份的星星"),
+                                       message: String(localized: "星星已經還原，會同步給全家。"))
+        } catch {
+            notice = StarRestoreNotice(
+                title: String(localized: "無法還原星星"),
+                message: (error as? LocalizedError)?.errorDescription
+                    ?? PreActivationStarRestore.RestoreError.saveFailed.localizedDescription)
+        }
+        isRestoring = false
+        // 確認的 alert 收起之後再出結果。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { restoreNotice = notice }
+    }
+
+    /// 清單：「小明 37 → 42（+5）」，累積星星有差再多一行。
+    static func restoreSummary(_ items: [PreActivationStarRestore.Item]) -> String {
+        var lines: [String] = []
+        for item in items {
+            if item.dCur > 0 {
+                lines.append(String(localized: "\(item.name) \(item.currentStars) → \(item.backupStars)（+\(item.dCur)）"))
+            }
+            if item.dTot > 0 {
+                lines.append(String(localized: "\(item.name) 累積星星 \(item.currentTotal) → \(item.backupTotal)（+\(item.dTot)）"))
+            }
+        }
+        lines.append(String(localized: "差額會記成星星調整，同步給全家；只會補星，不會減少任何星星。"))
+        return lines.joined(separator: "\n")
     }
 
     private func row(_ entry: PreActivationBackupEntry) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            entrySummary(entry)
+            Button {
+                restoreTarget = entry
+            } label: {
+                Label("還原這份備份的星星", systemImage: "star.circle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.doodle(.ghost, fullWidth: true))
+            .disabled(isRestoring || families.isEmpty)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .doodleCardStyle(background: theme.cream)
+        .doodleShadowOffsetPadding()
+    }
+
+    private func entrySummary(_ entry: PreActivationBackupEntry) -> some View {
         HStack(spacing: 12) {
             DoodleIconBadge(systemName: "externaldrive.fill", tint: theme.ink,
                             fill: theme.green.opacity(0.5), size: 36)
@@ -435,9 +571,18 @@ struct PreActivationBackupsView: View {
             .buttonStyle(.doodle(.ghost))
             .accessibilityLabel(String(localized: "分享"))
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .doodleCardStyle(background: theme.cream)
-        .doodleShadowOffsetPadding()
     }
+}
+
+/// 1.17.1 還原星星：等家長確認的清單。
+struct StarRestorePlan: Identifiable {
+    let id = UUID()
+    let items: [PreActivationStarRestore.Item]
+}
+
+/// 1.17.1 還原星星：結果或錯誤的提示。
+struct StarRestoreNotice: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
 }
