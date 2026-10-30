@@ -92,6 +92,19 @@ struct FamilyRoster: Sendable, Equatable {
         return (active + pending).prefix(Self.maxFetchTargets).map(\.recordName)
     }
 
+    /// 1.17.1 第二輪（M12）：記錄超過 60 天沒更新（`MemberMergeGate.contentStaleDays`）的成員——
+    /// 合併關卡 (d) 對他們只收星星事件、**不再合併內容**（`.staleContent`）。家庭成員頁要標出來。
+    /// 記錄已不在的不算（那一種另有「記錄已不在」的說明）；`lastSeenAt` 從 1.17.1 起是記錄的
+    /// `modificationDate`（`sawRecord`）。
+    func staleContentMembers(now: Date, days: Int = MemberMergeGate.contentStaleDays) -> [FamilyRosterPayload.Member] {
+        let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
+        return payload.members.filter { member in
+            guard member.status == MemberRosterStatus.active, member.missingSince == nil,
+                  let seen = member.lastSeenAt else { return false }
+            return seen < cutoff
+        }
+    }
+
     /// §3.5：久未同步（記錄已不在、或超過 30 天沒看到）。顯示在 PR7，這裡只算。
     func staleMembers(now: Date, days: Int = staleDays) -> [FamilyRosterPayload.Member] {
         let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
@@ -116,6 +129,10 @@ struct FamilyRoster: Sendable, Equatable {
 
     /// 這一輪看到這筆記錄了（批次讀讀到、或發現查詢查到）。
     /// `removed` 不動：被移除的人再怎麼寫記錄都不該讓名單有任何變化。
+    ///
+    /// 1.17.1 第二輪（M12）：`now` 由呼叫端傳**記錄的 `modificationDate`**（缺才退回讀到的時間）。
+    /// 以前傳讀到的 now，只要記錄還讀得到 `lastSeenAt` 就天天刷新，「久未同步」（30 天）與 60 天
+    /// `.staleContent` 永遠不會出現——成員 iPad 幾個月沒開，名單上卻像天天在同步。
     @discardableResult
     mutating func sawRecord(memberId: String, recordName: String? = nil,
                             label: String? = nil, at now: Date) -> Bool {
@@ -150,15 +167,17 @@ struct FamilyRoster: Sendable, Equatable {
     /// 只有 active 會被寫入——被 (b) schemaV 擋下、被 (d) 時效擋下、或只解了事件沒合併
     /// 內容的一律不叫這支，否則那一位的內容會被下一輪的「tag 相同 → 跳過」永久跳過。
     /// `label`：記錄上成員自己取的暱稱（空的不覆蓋，同 `sawRecord`）。
+    /// `seenAt`：記錄的 `modificationDate`（1.17.1 第二輪 M12，同 `sawRecord`）；nil＝退回 `now`。
     @discardableResult
-    mutating func absorbed(memberId: String, tag: String?, label: String? = nil, at now: Date) -> Bool {
+    mutating func absorbed(memberId: String, tag: String?, label: String? = nil, at now: Date,
+                           seenAt: Date? = nil) -> Bool {
         guard let index = payload.members.firstIndex(where: { $0.memberId == memberId }),
               payload.members[index].status == MemberRosterStatus.active
         else { return false }
         if let label, !label.isEmpty { payload.members[index].label = label }
         payload.members[index].absorbedTag = tag
         payload.members[index].lastMergedAt = now
-        payload.members[index].lastSeenAt = now
+        payload.members[index].lastSeenAt = seenAt ?? now
         payload.members[index].missingSince = nil
         return true
     }
@@ -219,7 +238,7 @@ struct FamilyRoster: Sendable, Equatable {
                     continue
                 }
                 if sawRecord(memberId: memberId, recordName: record.recordName,
-                             label: record.label, at: now) {
+                             label: record.label, at: record.modificationDate ?? now) {
                     outcome.refreshed.append(memberId)
                 }
             } else {
@@ -300,7 +319,7 @@ struct FamilyRoster: Sendable, Equatable {
                     continue
                 }
                 if sawRecord(memberId: memberId, recordName: record.recordName,
-                             label: record.label, at: now) {
+                             label: record.label, at: record.modificationDate ?? now) {
                     outcome.seen.append(memberId)
                 }
             case .missing(let recordName):

@@ -1298,6 +1298,27 @@ final class CloudKitSyncService {
             return false
         }
 
+        // ④ 名單狀態。名單上沒有自己＝還在等核准（pending）。
+        // 1.17.1 第二輪（M3）：**在 ③ 合併 canonical 之前**判斷 removed——以前先合併再判，被移出的
+        // 成員每一輪仍單向吸收 canonical（含刪除標記；星星以 LWW 被蓋，記錄器已停、沒有重算保護），
+        // 和「已被移出」頁寫的「之後不再和這個家庭同步」不符。
+        let mine = roster.members.first { $0.memberId == me }
+        let status = mine?.status ?? MemberRosterStatus.pending
+        // PR7 §1.2：設定頁的成員狀態卡讀這個（pending＝「等建立者允許」）。只有這條路線會設。
+        memberRosterStatus = status
+        if status == MemberRosterStatus.removed {
+            memberRemovedFromFamily = true
+            memberUploadState = .idle
+            syncBlockedNeedsUpgrade = false   // 版本閘門已經過了（同以前合併之後才判的狀態）
+            // PR7 驗收必修 5：被移出之後不會再走到 ⑤，§6 檢視旗標要在這裡收掉——否則家長按了
+            // ［保留離線副本］回到家長分頁，ParentTabView 會用上一輪殘留的旗標自動跳出檢視畫面。
+            if memberNeedsActivationReview { memberNeedsActivationReview = false }
+            StarEventRecorder.shared.deactivate(code: code)
+            await retireMemberRecord(code: code, me: me, reason: .removed)
+            return false
+        }
+        memberRemovedFromFamily = false
+
         // ③ 合併 canonical（1.16 原樣）；回傳值就是 hasLocalOnlyContent。
         guard Self.mayStillMerge(family: family, code: code) else { return false }
         let hasLocalOnlyContent = try SnapshotMergeService.mergeRemote(remote, into: family, context: context)
@@ -1309,23 +1330,6 @@ final class CloudKitSyncService {
                                         canonical: remote, code: code)
         lastDownloadSyncTime = Date()
         syncBlockedNeedsUpgrade = false
-
-        // ④ 名單狀態。名單上沒有自己＝還在等核准（pending）。
-        let mine = roster.members.first { $0.memberId == me }
-        let status = mine?.status ?? MemberRosterStatus.pending
-        // PR7 §1.2：設定頁的成員狀態卡讀這個（pending＝「等建立者允許」）。只有這條路線會設。
-        memberRosterStatus = status
-        if status == MemberRosterStatus.removed {
-            memberRemovedFromFamily = true
-            memberUploadState = .idle
-            // PR7 驗收必修 5：被移出之後不會再走到 ⑤，§6 檢視旗標要在這裡收掉——否則家長按了
-            // ［保留離線副本］回到家長分頁，ParentTabView 會用上一輪殘留的旗標自動跳出檢視畫面。
-            if memberNeedsActivationReview { memberNeedsActivationReview = false }
-            StarEventRecorder.shared.deactivate(code: code)
-            await retireMemberRecord(code: code, me: me, reason: .removed)
-            return false
-        }
-        memberRemovedFromFamily = false
 
         // ⑤ 找自己 Apple ID 的那一筆記錄（§2.4）。
         let store = memberStore
@@ -2307,6 +2311,16 @@ final class CloudKitSyncService {
     }
 
     // MARK: - Fetch (join flow)
+
+    /// 1.17.1 第二輪（F6）：「還原這份備份的星星」確認視窗的「家庭資料目前 N 顆」——讀一次 family-<code>，
+    /// 回傳 canonical（伺服器 dataJSON，還沒合併）每個小孩的目前星星。沒有代碼、使用者關了 iCloud 同步、
+    /// 未登入、離線或解不開一律 nil（畫面就不寫那一行）。唯讀，不改任何東西。
+    func canonicalCurrentStars(code: String) async -> [UUID: Int]? {
+        guard !code.isEmpty, Self.isICloudSignedIn, FamilySyncGate.publicSyncConsented(),
+              let record = try? await gateway.fetchFamilyRecord(name: "family-\(code)"),
+              let baseline = ServerBaseline(serverRecord: record) else { return nil }
+        return baseline.values.mapValues(\.currentStars)
+    }
 
     /// Fetches and decodes the snapshot stored under `code`.
     /// Throws `SyncError.familyDeleted` if a *verified* deletion tombstone is

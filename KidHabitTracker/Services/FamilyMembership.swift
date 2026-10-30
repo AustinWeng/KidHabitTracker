@@ -740,6 +740,8 @@ enum FamilyJoinFailure: Equatable, Sendable {
 struct DeviceClearPlan: Equatable, Sendable, Identifiable {
     let action: FamilyDeletionAction
     let relation: AppleIDRelation
+    /// 1.17.1 第二輪（M13）：這台有 §6 啟用前的備份（`PreActivationBackup`）——清除會一併刪掉，確認頁要寫。
+    var deletesPreActivationBackups = false
 
     var id: String { "\(action.rawValue)-\(relation)" }
 
@@ -751,8 +753,17 @@ struct DeviceClearPlan: Equatable, Sendable, Identifiable {
 
     var confirmButtonTitle: String { String(localized: "關閉同步並清除") }
 
-    /// 內文段落（以空行分隔顯示）。
+    /// 內文段落（以空行分隔顯示）。1.17.1 第二輪（M13）：有啟用前備份時最後多一段。
     var paragraphs: [String] {
+        guard deletesPreActivationBackups else { return baseParagraphs }
+        return baseParagraphs + [Self.backupParagraph]
+    }
+
+    static var backupParagraph: String {
+        String(localized: "「雙向同步前的備份」也會一起刪除。需要的話，請先到「設定 → 資料管理 → 雙向同步前的備份」分享保存。")
+    }
+
+    private var baseParagraphs: [String] {
         if action == .clearThisDevice {
             return [
                 String(localized: "為了不動到 iCloud 上的家庭資料、以及用同一個 Apple ID 登入的其他裝置，這台會先關閉 iCloud 同步，再清除這台裝置上的資料，完成後需要重新開啟 App。家庭會繼續存在，其他家長與孩子的裝置照常使用。"),

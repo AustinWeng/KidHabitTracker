@@ -69,6 +69,19 @@ enum PreActivationBackup {
         }
     }
 
+    /// 1.17.1 第二輪（M13）：刪掉這個代碼的備份（`<code>-*.json`）。「只清除這台」、離開、刪除整個家庭
+    /// 走的 `MemberDeparture.clearLocalSyncState` 呼叫它——備份是明文的完整家庭資料，清除之後不該留著，
+    /// 也不該在加入新家庭後的「雙向同步前的備份」裡被列出來。回傳刪掉的檔數。
+    @discardableResult
+    static func clear(code: String, in directory: URL? = nil) -> Int {
+        guard !code.isEmpty else { return 0 }
+        var removed = 0
+        for url in files(in: directory) where url.lastPathComponent.hasPrefix("\(code)-") {
+            if (try? FileManager.default.removeItem(at: url)) != nil { removed += 1 }
+        }
+        return removed
+    }
+
     private static func modified(_ url: URL) -> Date {
         (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
     }

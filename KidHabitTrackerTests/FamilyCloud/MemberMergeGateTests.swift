@@ -809,6 +809,24 @@ final class MemberMergeGateTests: XCTestCase {
         XCTAssertEqual(verdict.events.count, 1)
     }
 
+    /// 1.17.1 第二輪（M12）：名單要記的是**記錄的 modificationDate**——fold 把它帶到 `sighted`／`absorbed`
+    /// （以前名單記讀到的 now，讀得到記錄就天天刷新，「久未同步」永遠不出現）。
+    func testFoldCarriesTheRecordModificationDateForTheRoster() throws {
+        let absorbedDto = try record(modifiedAt: at(-days(10)), tag: "tag-8",
+                                     snapshot: snapshot(children: [child(knownChild)]))
+        let sightedDto = try record(memberId: m2, modifiedAt: at(-days(40)), tag: "tag-7",
+                                    snapshot: snapshot(children: [child(knownChild)]))
+        let roster = roster(extra: [rosterMember(m2, absorbedTag: "tag-7")])
+        let ctx = context(now: t0)
+        let plan = MemberMergeGate.fold([evaluation(absorbedDto, roster: roster, context: ctx),
+                                         evaluation(sightedDto, roster: roster, context: ctx)],
+                                        canonical: nil, mayStillMerge: { true })
+
+        XCTAssertEqual(plan.absorbed.map(\.modificationDate), [at(-days(10))])
+        XCTAssertEqual(plan.sighted.map(\.memberId), [m2])
+        XCTAssertEqual(plan.sighted.map(\.modificationDate), [at(-days(40))])
+    }
+
     /// 標記不同 → 照常解、照常合。
     func testDifferentChangeTagIsDecodedAndMerged() throws {
         let dto = try record(tag: "tag-8", snapshot: snapshot(children: [child(knownChild)]))

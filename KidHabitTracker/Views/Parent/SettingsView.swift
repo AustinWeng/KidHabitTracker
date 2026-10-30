@@ -1292,7 +1292,9 @@ struct SettingsView: View {
                 : await syncService.creatorRelation(code: code)
             isPreparingDeviceClear = false
             inferredCreatorRelation = relation
-            deviceClearPlan = DeviceClearPlan(action: action, relation: relation)
+            // 1.17.1 第二輪（M13）：清除會一併刪 §6 啟用前的備份，確認頁照實寫。
+            deviceClearPlan = DeviceClearPlan(action: action, relation: relation,
+                                              deletesPreActivationBackups: !PreActivationBackup.files().isEmpty)
         }
     }
 

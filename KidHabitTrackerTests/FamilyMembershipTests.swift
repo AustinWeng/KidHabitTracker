@@ -190,6 +190,36 @@ final class FamilyMembershipTests: XCTestCase {
         }
     }
 
+    /// 1.17.1 第二輪（M13）：這台有 §6 啟用前的備份時，清除確認頁最後多一段「也會一起刪除」；沒有就不寫。
+    func testDeviceClearPlanSaysTheBackupsAreDeletedToo() {
+        for plan in Self.allClearPlans {
+            XCTAssertFalse(plan.message.contains(DeviceClearPlan.backupParagraph), plan.id)
+            var withBackups = plan
+            withBackups.deletesPreActivationBackups = true
+            XCTAssertEqual(withBackups.paragraphs.last, DeviceClearPlan.backupParagraph, plan.id)
+            XCTAssertEqual(withBackups.paragraphs.count, plan.paragraphs.count + 1)
+        }
+    }
+
+    /// 1.17.1 第二輪（M13）：「只清除這台」重新開啟後的刪檔也刪啟用前備份的整個資料夾。
+    func testWipeAlsoRemovesThePreActivationBackups() throws {
+        try makeStoreWithFamily()
+        let backups = tempDir.appendingPathComponent("PreActivationBackup", isDirectory: true)
+        _ = try PreActivationBackup.write(Data("{}".utf8), code: "4EE7QP", in: backups)
+        DeviceLocalWipe.arm(in: defaults)
+        guard case .wiped = DeviceLocalWipe.performIfPending(primaryURL: primaryURL, travelURL: travelURL,
+                                                              preActivationBackupDirectory: backups,
+                                                              defaults: defaults) else {
+            return XCTFail("應刪得掉")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backups.path))
+        let app = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("KidHabitTracker/App/KidHabitTrackerApp.swift"),
+                             encoding: .utf8)
+        XCTAssertTrue(app.contains("preActivationBackupDirectory: PreActivationBackup.defaultDirectory()"),
+                      "容器工廠的正式呼叫點要帶備份資料夾")
+    }
+
     func testDifferentAppleIDCopyNoLongerPromisesOtherDevicesAreUntouchedByAnICloudWipe() {
         // 審查 DS-1／UX：舊文案寫「這個 Apple ID 在 iCloud 裡的本 App 資料也會一併刪除……其他
         // 家長與孩子的裝置都不受影響」，實際會清掉同 Apple ID 的其他裝置。

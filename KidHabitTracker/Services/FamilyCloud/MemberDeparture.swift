@@ -128,6 +128,7 @@ struct MemberDeparture {
                                     creatorStore: CreatorSyncStore = .default(),
                                     deletionStore: CreatorDeletionStore = .default(),
                                     vault: DeletionVault? = nil,
+                                    backupDirectory: URL? = nil,
                                     defaults: UserDefaults = .standard) {
         guard !code.isEmpty else { return }
         StarEventRecorder.shared.deactivate(code: code)
@@ -149,6 +150,8 @@ struct MemberDeparture {
         SeenExpiredStarEvents.clear(code: code, in: defaults)
         // F30：開關關閉期間擋住「拒絕」的持久清單（建立者路線寫的）。
         RedemptionDenyHold.clear(code: code, in: defaults)
+        // 1.17.1 第二輪（M13）：§6 啟用前的備份（明文完整家庭資料）。`backupDirectory` nil＝正式位置。
+        PreActivationBackup.clear(code: code, in: backupDirectory)
     }
 }
 

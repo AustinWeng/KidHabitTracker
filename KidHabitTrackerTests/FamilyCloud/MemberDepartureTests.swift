@@ -279,6 +279,25 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertNil(creatorStore.loadMirror(code: code))
     }
 
+    /// 1.17.1 第二輪（M13）：清除也刪 §6 啟用前的備份（明文完整家庭資料）——只刪這個代碼的。
+    func testClearLocalSyncStateDeletesThisCodesPreActivationBackups() throws {
+        let outbox = makeOutbox()
+        let backups = tempRoot.appendingPathComponent("PreActivationBackup", isDirectory: true)
+        let mine = try PreActivationBackup.write(Data("{}".utf8), code: code, now: now, in: backups)
+        let mineLater = try PreActivationBackup.write(Data("{}".utf8), code: code, now: now.addingTimeInterval(60), in: backups)
+        let others = try PreActivationBackup.write(Data("{}".utf8), code: "OTHER00002", now: now, in: backups)
+        XCTAssertEqual(PreActivationBackup.files(in: backups).count, 3)
+
+        MemberDeparture.clearLocalSyncState(code: code, outbox: outbox,
+                                            creatorStore: CreatorSyncStore(directory: outbox.directory),
+                                            backupDirectory: backups, defaults: defaults)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mine.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mineLater.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: others.path), "別的代碼的備份不動")
+        XCTAssertEqual(PreActivationBackup.clear(code: "", in: backups), 0, "空代碼什麼都不刪")
+    }
+
     /// 三條路都要經過同一個清除函式（UI 無法單元測試，用原始碼比對釘住）：
     /// `retire()`（成員路線的離開／只清這台）、`DeviceLocalWipe.armClearingLocalState()`（建立者與
     /// 1.16 路線的只清這台／離開，含「已被刪除」頁的清除）、`SettingsView.deleteLocalData()`

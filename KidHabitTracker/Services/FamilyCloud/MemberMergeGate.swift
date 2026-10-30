@@ -512,6 +512,8 @@ enum MemberMergeGate {
         /// 成員自己取的暱稱（§2.4）。PR7 驗收必修 3：合併過內容的那一輪也要把暱稱帶上名單——
         /// 一直有新修改的成員每一輪都是 absorbed、走不到 `sighted`，改過的暱稱會永遠上不了名單。
         var label: String? = nil
+        /// 1.17.1 第二輪（M12）：記錄的 `modificationDate`（名單的 `lastSeenAt` 記它，不記讀到的時間）。
+        var modificationDate: Date? = nil
     }
 
     /// 這一輪「有看到記錄」的一位（名單只更新 `lastSeenAt`／`label`／`recordName`）。
@@ -519,6 +521,8 @@ enum MemberMergeGate {
         var memberId: String
         var recordName: String
         var label: String?
+        /// 1.17.1 第二輪（M12）：記錄的 `modificationDate`（名單的 `lastSeenAt` 記它，不記讀到的時間）。
+        var modificationDate: Date? = nil
     }
 
     /// 被擋下來的一位。**不要整包丟進 log**：`memberId` 是 Apple ID、recordName 含家庭代碼。
@@ -574,7 +578,8 @@ enum MemberMergeGate {
                 // `absorbed` 自己會把 `lastSeenAt` 一起更新，所以合併過的不必再進 `sighted`。
                 plan.absorbed.append(AbsorbedMember(memberId: member.memberId,
                                                     recordChangeTag: member.recordChangeTag,
-                                                    label: member.label))
+                                                    label: member.label,
+                                                    modificationDate: member.modificationDate))
                 if !member.generationMatches { plan.oldGenerationMemberIds.append(member.memberId) }
             case .eventsOnly(let events, let reason):
                 plan.candidates.append(contentsOf: events)
@@ -595,6 +600,7 @@ enum MemberMergeGate {
         guard reason.countsAsSighting, let memberId = evaluation.memberId else { return }
         plan.sighted.append(SightedMember(memberId: memberId,
                                           recordName: evaluation.recordName,
-                                          label: evaluation.label))
+                                          label: evaluation.label,
+                                          modificationDate: evaluation.modificationDate))
     }
 }

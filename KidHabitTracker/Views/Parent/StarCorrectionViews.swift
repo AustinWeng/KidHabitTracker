@@ -107,6 +107,12 @@ struct StarCorrectionSheet: View {
 
     private var current: Int { child.currentStars }
     private var delta: Int { target - current }
+    /// 1.17.1 第二輪（F5）：累積星星跟著對稱調整（`PointsService.correctedDeltas`，和套用同一個函式）。
+    private var newTotal: Int {
+        child.totalStarsEarned
+            + PointsService.correctedDeltas(currentStars: current, totalStarsEarned: child.totalStarsEarned,
+                                            dCur: delta).tot
+    }
 
     var body: some View {
         NavigationStack {
@@ -135,7 +141,20 @@ struct StarCorrectionSheet: View {
                             .parentFont(.doodleTitle(17))
                             .parentInk()
                             .accessibilityIdentifier("starCorrectionPreview")
-                        Text("差額會記成一筆星星調整，同步給全家。往下校正時累積星星不會減少（等級不倒退）。")
+                        if delta != 0 {
+                            Text("累積星星會變成 \(newTotal)（等級：\(child.levelName(forTotal: newTotal))）")
+                                .parentFont(.doodleBody(14))
+                                .parentInk()
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("starCorrectionTotalPreview")
+                        }
+                        if delta < 0 {
+                            Text("往下校正時累積星星也會一起減少，等級可能下降。")
+                                .parentFont(.doodleBody(13))
+                                .foregroundStyle(theme.orangeText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Text("差額會記成一筆星星調整，同步給全家。累積星星（決定等級）會跟著同樣增減。")
                             .parentFont(.doodleBody(13))
                             .parentInkSoft()
                             .fixedSize(horizontal: false, vertical: true)
@@ -190,7 +209,8 @@ struct StarCorrectionSheet: View {
         let dCur = delta
         guard dCur != 0 else { return }
         isApplying = true
-        guard PointsService.adjustStars(child: child, dCur: dCur, dTot: max(0, dCur)) else {
+        // 1.17.1 第二輪（F5）：累積星星和目前星星對稱（dTot 預設＝dCur，夾法見 `correctedDeltas`）。
+        guard PointsService.adjustStars(child: child, dCur: dCur) else {
             StarEventRecorder.shared.discard()
             modelContext.rollback()
             errorMessage = StarEventRecorder.shared.lastFailure ?? StarEventRecorder.failureMessage

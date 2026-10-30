@@ -184,6 +184,35 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertNil(exists)
     }
 
+    /// 1.17.1 第二輪（M3）：被移出的那一輪起就不再合併 canonical。以前先 `mergeRemote` 再判 removed，
+    /// 被移出的成員每一輪仍單向吸收 canonical——星星以 LWW 被蓋（記錄器已停、沒有重算保護），
+    /// 和「已被移出」頁寫的「之後不再和這個家庭同步」不符。
+    func testRemovedMemberNoLongerMergesCanonical() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        // canonical：50 顆、時鐘比本機新（照 LWW 會蓋掉本機）。
+        kid.currentStars = 50
+        kid.totalStarsEarned = 50
+        kid.starsUpdatedAt = Date().addingTimeInterval(3_600)
+        try world.context.save()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        await seedFamilyForMemberRoute(gateway, world: world, rosterStatus: MemberRosterStatus.removed)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        // 本機：10 顆、時鐘較舊。
+        kid.currentStars = 10
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = Date(timeIntervalSince1970: 1_600_000_000)
+        try world.context.save()
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(service.memberRemovedFromFamily)
+        XCTAssertEqual(kid.currentStars, 10, "被移出之後不再吸收 canonical 的星星")
+        XCTAssertEqual(kid.totalStarsEarned, 10)
+        XCTAssertNil(service.lastDownloadSyncTime, "這一輪沒有合併 canonical")
+    }
+
     // MARK: - 4. 權限被拒（§2.10、F10）
 
     /// `_creator`＝Write：名字被別的 Apple ID 搶走之後寫入會被拒。
