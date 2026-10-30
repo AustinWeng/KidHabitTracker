@@ -494,12 +494,22 @@ struct PreActivationBackupsView: View {
         restorePlan = nil
         let notice: StarRestoreNotice
         do {
-            try PreActivationStarRestore.apply(items, children: restorableChildren, context: modelContext)
-            if let family = families.first {
-                CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
+            // 差額以按下［還原］當下的星數重算（確認前可能已經同步過）；結果提示照實際補的數字寫。
+            let restored = try PreActivationStarRestore.apply(items, children: restorableChildren,
+                                                              context: modelContext)
+            if restored.isEmpty {
+                notice = StarRestoreNotice(
+                    title: String(localized: "還原這份備份的星星"),
+                    message: String(localized: "這份備份的星星沒有比現在多，不需要還原。"))
+            } else {
+                if let family = families.first {
+                    CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
+                }
+                notice = StarRestoreNotice(
+                    title: String(localized: "還原這份備份的星星"),
+                    message: ([String(localized: "星星已經還原，會同步給全家。")]
+                              + Self.restoreLines(restored)).joined(separator: "\n"))
             }
-            notice = StarRestoreNotice(title: String(localized: "還原這份備份的星星"),
-                                       message: String(localized: "星星已經還原，會同步給全家。"))
         } catch {
             notice = StarRestoreNotice(
                 title: String(localized: "無法還原星星"),
@@ -511,8 +521,15 @@ struct PreActivationBackupsView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { restoreNotice = notice }
     }
 
-    /// 清單：「小明 37 → 42（+5）」，累積星星有差再多一行。
+    /// 確認清單：每位小孩的變動行 ＋ 最後一行說明。
     static func restoreSummary(_ items: [PreActivationStarRestore.Item]) -> String {
+        (restoreLines(items)
+         + [String(localized: "差額會記成星星調整，同步給全家；只會補星，不會減少任何星星。")])
+            .joined(separator: "\n")
+    }
+
+    /// 「小明 37 → 42（+5）」，累積星星有差再多一行（確認清單與結果提示共用）。
+    static func restoreLines(_ items: [PreActivationStarRestore.Item]) -> [String] {
         var lines: [String] = []
         for item in items {
             if item.dCur > 0 {
@@ -522,8 +539,7 @@ struct PreActivationBackupsView: View {
                 lines.append(String(localized: "\(item.name) 累積星星 \(item.currentTotal) → \(item.backupTotal)（+\(item.dTot)）"))
             }
         }
-        lines.append(String(localized: "差額會記成星星調整，同步給全家；只會補星，不會減少任何星星。"))
-        return lines.joined(separator: "\n")
+        return lines
     }
 
     private func row(_ entry: PreActivationBackupEntry) -> some View {

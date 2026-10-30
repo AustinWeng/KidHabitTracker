@@ -111,21 +111,35 @@ enum PreActivationStarRestore {
     // MARK: 套用
 
     /// 逐位 `PointsService.adjustStars` → 存檔 → commit。任何一位記錄失敗或存檔失敗：整批丟掉、回捲，
-    /// **一顆星都不改**，丟 `.saveFailed`。回傳實際補了星的小孩數。呼叫端成功後自己同步。
+    /// **一顆星都不改**，丟 `.saveFailed`。呼叫端成功後自己同步。
+    ///
+    /// **差額以套用當下的星數重算**（Codex 審查修正）：清單在確認視窗打開時就算好了，確認之前同步、回前景、
+    /// 私有庫鏡射都可能已經改了小孩的星星（例：預覽 37 → 42 補 +5，按［還原］前已經同步成 42，照舊補 +5
+    /// 就變 47）。所以每位小孩用 `item` 的備份值和現在的值重算 dCur ＝ max(0, 備份目前 − 現在目前)、
+    /// dTot ＝ max(0, 備份累積 − 現在累積)，兩個都是 0 就跳過。
+    ///
+    /// - Returns: 實際補了星的清單（現在值與差額都是套用當下的數字），結果提示照它寫；空陣列＝什麼都沒改。
     @MainActor
     @discardableResult
-    static func apply(_ items: [Item], children: [UserProfile], context: ModelContext) throws -> Int {
-        var restored = 0
+    static func apply(_ items: [Item], children: [UserProfile], context: ModelContext) throws -> [Item] {
+        var restored: [Item] = []
         for item in items {
             guard let child = children.first(where: { $0.id == item.childId && $0.role == .child }) else { continue }
-            guard PointsService.adjustStars(child: child, dCur: item.dCur, dTot: item.dTot) else {
+            let dCur = max(0, item.backupStars - child.currentStars)
+            let dTot = max(0, item.backupTotal - child.totalStarsEarned)
+            guard dCur > 0 || dTot > 0 else { continue }
+            let applied = Item(childId: item.childId, name: item.name,
+                               currentStars: child.currentStars, backupStars: item.backupStars,
+                               currentTotal: child.totalStarsEarned, backupTotal: item.backupTotal,
+                               dCur: dCur, dTot: dTot)
+            guard PointsService.adjustStars(child: child, dCur: dCur, dTot: dTot) else {
                 StarEventRecorder.shared.discard()
                 context.rollback()
                 throw RestoreError.saveFailed
             }
-            restored += 1
+            restored.append(applied)
         }
-        guard restored > 0 else { return 0 }
+        guard !restored.isEmpty else { return [] }
         do {
             try context.save()
             StarEventRecorder.shared.commit()

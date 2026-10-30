@@ -197,6 +197,54 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "寫上記錄之後 outbox 清空（由記錄帶著走）")
     }
 
+    // MARK: - Codex 審查修正：重試不覆寫第一次的保留事件
+
+    /// 第一次啟用把 42 對齊成 37、留下 +5／+10 之後 ④ 失敗；小孩又賺了 3 顆（本機 40），家長再進 §6 時
+    /// 重新掃描的差額是 +3。保留事件 id 可重現，**不能**把第一次家長同意的 +5 蓋成 +3——沿用既有那一筆、
+    /// 不產生新事件；寫上記錄的是 +5，本機重算成 37 ＋ 5。
+    func testRetryKeepsTheFirstApprovedKeepEventInsteadOfOverwritingIt() async throws {
+        let world = try makeWorld([Kid(name: "小倢", local: (40, 53), canonical: (37, 50))])
+        let kid = world.kids[0]
+        let first = try putFirstAttemptKeepEvent(for: kid.id)
+        let gateway = try await seededGateway(world)
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.report.starDiffs.first?.keepCurrentDelta, 3, "重新掃描的差額不一樣")
+        coordinator.unlock()
+        await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(coordinator.phase, .activated)
+        let events = try await recordedEvents(gateway)
+        XCTAssertEqual(events.map(\.id), [first.id], "只有一筆")
+        XCTAssertEqual(events.first?.dCur, 5, "帶的是第一次的 +5，不是重算的 +3")
+        XCTAssertEqual(events.first?.dTot, 10)
+        XCTAssertEqual(kid.currentStars, 42)
+        XCTAssertEqual(kid.totalStarsEarned, 60)
+    }
+
+    /// 同一個情境、這一次 ④ 又失敗：outbox 裡仍然是那一筆 committed 的 +5，沒有被覆寫、也沒有多一筆。
+    func testRetryWithAnotherRecordFailureLeavesTheCommittedKeepEventUntouched() async throws {
+        let world = try makeWorld([Kid(name: "小倢", local: (40, 53), canonical: (37, 50))])
+        let kid = world.kids[0]
+        let first = try putFirstAttemptKeepEvent(for: kid.id)
+        let gateway = try await seededGateway(world)
+        await gateway.setErrorOnce("saveMemberRecord",
+                                   FamilyCloudError(code: .networkUnavailable, message: "Fake offline"))
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        coordinator.unlock()
+        await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+
+        guard case .failed = coordinator.phase else { return XCTFail("④ 失敗要停在 .failed，phase=\(coordinator.phase)") }
+        let stored = outbox.allEvents(code: code)
+        XCTAssertEqual(stored.map(\.event.id), [first.id], "只有一筆")
+        XCTAssertEqual(stored.first?.event.dCur, 5)
+        XCTAssertEqual(stored.first?.event.dTot, 10)
+        XCTAssertEqual(outbox.committedEvents(code: code).map(\.id), [first.id], "仍是 committed")
+    }
+
     // MARK: - (e) 兩個小孩一多一少：只有多的那位有事件
 
     func testOnlyTheChildWithExtraStarsGetsAnEvent() async throws {
@@ -275,6 +323,24 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         XCTAssertTrue(src.hasPrefix("adj:"))
         XCTAssertFalse(src.contains(code), "成員記錄上看不到家庭代碼")
         XCTAssertFalse(src.contains(me), "也看不到 Apple ID")
+    }
+
+    /// 已經有同一個 id 的小孩不產生新事件（Codex 審查修正）；其他小孩照常。
+    func testKeepEventsSkipChildrenWhoseEventAlreadyExists() {
+        let kept = UUID(), fresh = UUID()
+        let report = LegacyChangeReport(starDiffs: [
+            StarDiffItem(id: kept, childName: "小倢", localStars: 40, canonicalStars: 37,
+                         localTotal: 53, canonicalTotal: 50),
+            StarDiffItem(id: fresh, childName: "沛沛", localStars: 12, canonicalStars: 10,
+                         localTotal: 12, canonicalTotal: 10),
+        ])
+        let existing = MemberActivationPlanner.keepLocalStarsEventId(code: code, me: me, childId: kept,
+                                                                     epoch: epoch, generation: 1)
+        let events = MemberActivationPlanner.keepLocalStarEvents(
+            report: report, code: code, me: me, epoch: epoch, generation: 1, now: now,
+            alreadyRecorded: [existing])
+        XCTAssertEqual(events.map(\.child), [fresh])
+        XCTAssertEqual(events.first?.dCur, 2)
     }
 
     // MARK: - 測試世界
@@ -380,6 +446,17 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         record.starEventsJSON = events.isEmpty ? nil : StarEvent.encodeList(events, encoder: MemberRecordCoder.encoder)
         record.modificationDate = older
         await gateway.setMemberRecord(record)
+    }
+
+    /// 模擬「第一次啟用 ③ 之後留下 +5／+10、④ 失敗」：同一個可重現 id 的保留事件已經 committed 在 outbox。
+    private func putFirstAttemptKeepEvent(for childId: UUID) throws -> StarEvent {
+        let event = StarEvent.general(
+            src: MemberActivationPlanner.keepLocalStarsSource(code: code, me: me, childId: childId,
+                                                              epoch: epoch, generation: 1),
+            child: childId, dCur: 5, dTot: 10, ep: epoch, by: me, at: older, now: now)
+        try outbox.appendPending(event, code: code, epoch: epoch)
+        try outbox.commit(ids: [event.id], code: code)
+        return event
     }
 
     /// 最後一次寫進成員記錄的事件（沒寫過或沒有事件 → 空）。

@@ -256,15 +256,25 @@ enum MemberActivationPlanner {
     ///
     /// 數字取自畫面上那一份報告（掃描當下的本機值）：家長同意的就是畫面寫的「維持 42 顆」。
     /// §6.3 只在這台的小孩本來就不在 `starDiffs` 裡（沒有 canonical 可比），`excludedChildIds` 再擋一次。
+    ///
+    /// - Parameter alreadyRecorded: outbox（committed）與成員記錄上已有的事件 id（Codex 審查修正）。
+    ///   保留事件 id 可重現：第一次啟用 ③ 已經把 42 對齊成 37、留下 +5 之後 ④ 寫記錄失敗，小孩又賺了星、
+    ///   家長再進 §6 時重新掃描的差額不一樣（例如 +3），同 id 重寫會把第一次家長同意的 +5 蓋掉——星星算錯。
+    ///   所以同一個 id 已經存在的小孩**一律沿用既有那一筆**，不產生新事件、不重算。
     static func keepLocalStarEvents(report: LegacyChangeReport,
                                     code: String,
                                     me: String,
                                     epoch: String,
                                     generation: Int64,
                                     now: Date,
-                                    excludedChildIds: Set<UUID> = []) -> [StarEvent] {
+                                    excludedChildIds: Set<UUID> = [],
+                                    alreadyRecorded: Set<UUID> = []) -> [StarEvent] {
         report.starDiffs
             .filter { $0.canKeepLocalStars && !excludedChildIds.contains($0.id) }
+            .filter {
+                !alreadyRecorded.contains(keepLocalStarsEventId(code: code, me: me, childId: $0.id,
+                                                                epoch: epoch, generation: generation))
+            }
             .map { diff in
                 StarEvent.general(src: keepLocalStarsSource(code: code, me: me, childId: diff.id,
                                                             epoch: epoch, generation: generation),
@@ -522,11 +532,14 @@ final class MemberActivationCoordinator {
             // ③b 1.17.1：保留這台多出的星星——差額記成 `adj:` 事件（canonicalWins 本身不改）。
             //     對齊成功之後才寫進 outbox（committed）：④ 寫記錄失敗時本機已經是 canonical，下一次自動啟用
             //     （報告是空的）從 outbox 把它帶上記錄，家長的選擇不會因為一次網路錯誤就消失；③ 失敗時
-            //     什麼都沒寫，重來時照家長當下的選擇。id 可重現，重寫同一筆只會覆蓋、不會多一筆。
+            //     什麼都沒寫，重來時照家長當下的選擇。id 可重現；outbox 或記錄上已經有同一筆的小孩沿用既有那一筆
+            //     （第一次檢視時家長同意的數字），不覆寫、不重算（Codex 審查修正）。
+            let alreadyRecorded = Set(outbox.committedEvents(code: code).map(\.id))
+                .union(StarEvent.decodeList(existingRecord?.starEventsJSON).events.map(\.id))
             let keepEvents = (offersKeepLocalStars && keepLocalStars)
                 ? MemberActivationPlanner.keepLocalStarEvents(
                     report: report, code: code, me: me, epoch: epoch, generation: generation, now: now,
-                    excludedChildIds: discarded.profileIds)
+                    excludedChildIds: discarded.profileIds, alreadyRecorded: alreadyRecorded)
                 : []
             persistKeepEvents(keepEvents, epoch: epoch)
 

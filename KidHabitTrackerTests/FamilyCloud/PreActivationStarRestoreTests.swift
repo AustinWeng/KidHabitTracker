@@ -170,7 +170,7 @@ final class PreActivationStarRestoreTests: XCTestCase {
             backup: snapshot([childSnap(fixture.kid.id, "小明", stars: 42, total: 60)]),
             children: [fixture.kid])
 
-        XCTAssertEqual(try PreActivationStarRestore.apply(items, children: [fixture.kid], context: fixture.context), 1)
+        XCTAssertEqual(try PreActivationStarRestore.apply(items, children: [fixture.kid], context: fixture.context).count, 1)
         XCTAssertEqual(fixture.kid.currentStars, 42)
         XCTAssertEqual(fixture.kid.totalStarsEarned, 60)
         XCTAssertFalse(fixture.context.hasChanges, "已經存檔")
@@ -185,7 +185,7 @@ final class PreActivationStarRestoreTests: XCTestCase {
             backup: snapshot([childSnap(fixture.kid.id, "小明", stars: 42, total: 60)]),
             children: [fixture.kid])
 
-        XCTAssertEqual(try PreActivationStarRestore.apply(items, children: [fixture.kid], context: fixture.context), 1)
+        XCTAssertEqual(try PreActivationStarRestore.apply(items, children: [fixture.kid], context: fixture.context).count, 1)
         let events = outbox.committedEvents(code: code)
         XCTAssertEqual(events.count, 1, "存檔成功才 commit")
         XCTAssertTrue(events[0].src.hasPrefix("adj:"))
@@ -193,6 +193,75 @@ final class PreActivationStarRestoreTests: XCTestCase {
         XCTAssertEqual(events[0].dCur, 5)
         XCTAssertEqual(events[0].dTot, 10)
         XCTAssertEqual(fixture.kid.currentStars, 42)
+    }
+
+    // MARK: - Codex 審查修正：差額以套用當下的星數重算
+
+    /// 預覽 37 → 42（+5），按［還原］之前已經同步成 42：不能再補 +5 變 47——什麼都不加、不記事件。
+    func testApplySkipsAChildAlreadyCaughtUpBeforeConfirming() throws {
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: member))
+        let fixture = try seed(stars: 37, total: 50)
+        let items = PreActivationStarRestore.plan(
+            backup: snapshot([childSnap(fixture.kid.id, "小明", stars: 42, total: 60)]),
+            children: [fixture.kid])
+        XCTAssertEqual(items.first?.dCur, 5, "預覽當下是 +5")
+        fixture.kid.currentStars = 42
+        fixture.kid.totalStarsEarned = 60
+        try fixture.context.save()
+
+        let restored = try PreActivationStarRestore.apply(items, children: [fixture.kid], context: fixture.context)
+
+        XCTAssertTrue(restored.isEmpty)
+        XCTAssertEqual(fixture.kid.currentStars, 42, "不會變成 47")
+        XCTAssertEqual(fixture.kid.totalStarsEarned, 60)
+        XCTAssertTrue(outbox.allEvents(code: code).isEmpty, "沒有差額就不記事件")
+    }
+
+    /// 確認前已經漲到 40：只補還缺的 +2（事件與回傳的清單都是 +2）。
+    func testApplyOnlyAddsWhatIsStillMissingAtApplyTime() throws {
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: member))
+        let fixture = try seed(stars: 37, total: 50)
+        let items = PreActivationStarRestore.plan(
+            backup: snapshot([childSnap(fixture.kid.id, "小明", stars: 42, total: 60)]),
+            children: [fixture.kid])
+        fixture.kid.currentStars = 40
+        fixture.kid.totalStarsEarned = 60
+        try fixture.context.save()
+
+        let restored = try PreActivationStarRestore.apply(items, children: [fixture.kid], context: fixture.context)
+
+        XCTAssertEqual(restored.count, 1)
+        XCTAssertEqual(restored.first?.currentStars, 40, "結果提示用套用當下的數字")
+        XCTAssertEqual(restored.first?.dCur, 2)
+        XCTAssertEqual(restored.first?.dTot, 0)
+        XCTAssertEqual(fixture.kid.currentStars, 42)
+        XCTAssertEqual(fixture.kid.totalStarsEarned, 60)
+        let events = outbox.committedEvents(code: code)
+        XCTAssertEqual(events.map(\.dCur), [2])
+        XCTAssertEqual(events.map(\.dTot), [0])
+        XCTAssertTrue(PreActivationBackupsView.restoreLines(restored).joined().contains("+2"))
+    }
+
+    /// 累積星星同理：預覽 50 → 60（+10），確認前已經是 58 → 只補 +2；已經超過備份就不補（不扣）。
+    func testApplyRecomputesTheTotalAtApplyTime() throws {
+        let fixture = try seed(stars: 37, total: 50)
+        let items = PreActivationStarRestore.plan(
+            backup: snapshot([childSnap(fixture.kid.id, "小明", stars: 42, total: 60)]),
+            children: [fixture.kid])
+        fixture.kid.currentStars = 42
+        fixture.kid.totalStarsEarned = 58
+        try fixture.context.save()
+
+        let restored = try PreActivationStarRestore.apply(items, children: [fixture.kid], context: fixture.context)
+        XCTAssertEqual(restored.first?.dCur, 0)
+        XCTAssertEqual(restored.first?.dTot, 2)
+        XCTAssertEqual(fixture.kid.currentStars, 42)
+        XCTAssertEqual(fixture.kid.totalStarsEarned, 60)
+
+        fixture.kid.totalStarsEarned = 70
+        try fixture.context.save()
+        XCTAssertTrue(try PreActivationStarRestore.apply(items, children: [fixture.kid], context: fixture.context).isEmpty)
+        XCTAssertEqual(fixture.kid.totalStarsEarned, 70, "比備份多就不動")
     }
 
     /// 記錄寫入失敗：整批回捲、一顆星都不改，丟 `.saveFailed`。
@@ -221,7 +290,8 @@ final class PreActivationStarRestoreTests: XCTestCase {
         XCTAssertTrue(page.contains("Label(\"還原這份備份的星星\", systemImage: \"star.circle\")"))
         XCTAssertTrue(page.contains("ParentPINGateSheet("), "還原前先過家長 PIN")
         XCTAssertTrue(page.contains("PreActivationStarRestore.loadBackup(at: url)"))
-        XCTAssertTrue(page.contains("PreActivationStarRestore.apply(items, children: restorableChildren, context: modelContext)"))
+        XCTAssertTrue(page.contains("PreActivationStarRestore.apply(items, children: restorableChildren,"))
+        XCTAssertTrue(page.contains("if restored.isEmpty {"), "套用當下已經沒有差額：照實說、不同步")
         XCTAssertTrue(page.contains("CloudKitSyncService.shared.sync("), "還原後立即同步")
         XCTAssertTrue(page.contains("這份備份的星星沒有比現在多"), "沒有正差額要明說、不動資料")
         XCTAssertTrue(page.contains("ShareLink(item: entry.url)"), "原本的分享還在")
