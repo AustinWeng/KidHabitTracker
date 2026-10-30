@@ -348,7 +348,7 @@ final class MemberDepartureTests: XCTestCase {
     func testPR7FixStringsAreLocalizedInEnglishAndJapanese() throws {
         let keys = [
             "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。",
-            "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話請再手動調整星星。",
+            "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話可到「設定 → 小孩管理」點這個小孩，按「校正星星」調整。",
             "雙向同步暫停中。",
             "雙向同步暫停中，有 %lld 筆星星變動暫停傳回。",
         ]

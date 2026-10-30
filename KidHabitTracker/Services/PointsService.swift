@@ -200,6 +200,40 @@ struct PointsService {
         return true
     }
 
+    // MARK: - 1.17.1 家長校正星星
+
+    /// 1.17.1：家長直接校正小孩的星星（「編輯小孩 → 星星校正」、「雙向同步前的備份 → 還原星星」）。
+    /// 以前 App 沒有這個入口，家長只能靠「每日完成獎勵 → 額外獎勵星數」（`Stepper 1...5`）補星，
+    /// 才會有「最多只能加 5 點」的回報。
+    ///
+    /// 寫法比照 `applyPenalty`：先記事件、成功才改值。src 沿用確認卡的 `adj:`（每次一個新 id、
+    /// **沒有冪等性**——呼叫端套用中要停用按鈕防連點，`record` 失敗絕不自動重試）。
+    /// 成員裝置已啟用雙向同步時是一筆待套用事件（建立者合併時套用）；建立者路線記成自己的事件；
+    /// 1.16 路線（`.notRecording`）照常直接改值。
+    ///
+    /// - Parameters:
+    ///   - dCur: 目前星星的差額。夾到「改完 ≥ 0」，事件記**夾過的實際差額**（同 `applyPenalty`：
+    ///     記名目值會讓建立者端扣得比本機多）。
+    ///   - dTot: 累積星星的差額，只收 ≥ 0（等級不倒退），負值當 0。
+    /// - Returns: false ＝ outbox 寫入失敗、星星沒有改，呼叫端要 `discard()`／回捲、不要存檔。
+    ///   兩個差額都是 0 時什麼都不做、回 true。
+    @discardableResult
+    static func adjustStars(child: UserProfile, dCur: Int, dTot: Int) -> Bool {
+        let actualCur = max(dCur, -max(0, child.currentStars))
+        let actualTot = max(0, dTot)
+        guard actualCur != 0 || actualTot != 0 else { return true }
+        guard StarEventRecorder.shared.record(writing: child, { session in
+            StarEvent.general(src: StarEventSource.adjustment(),
+                              child: child.id, dCur: actualCur, dTot: actualTot,
+                              ep: session.epoch, by: session.by)
+        }) != .failed else { return false }
+        child.currentStars = max(0, child.currentStars + actualCur)
+        child.totalStarsEarned += actualTot
+        child.updatedAt = Date()
+        child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
+        return true
+    }
+
     // MARK: - 1.9 Agreement (約定) — penalty / redeem / revoke
 
     /// Deducts stars for an agreement record. Floor is 0 — stars never go

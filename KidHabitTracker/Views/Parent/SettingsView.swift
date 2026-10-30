@@ -2369,6 +2369,9 @@ struct EditChildView: View {
     @State private var birthDate: Date = Date()
     @State private var gender: Gender?
     @State private var saveError: String?
+    /// 1.17.1：「星星校正」兩步（PIN → 目標星數）。
+    @State private var starCorrectionStep: StarCorrectionStep?
+    @Query private var families: [Family]
 
     private let avatarOptions = ChildAvatarCatalog.options
 
@@ -2395,6 +2398,11 @@ struct EditChildView: View {
                 }
                 ChildBirthdayFormSection(hasBirthDate: $hasBirthDate, birthDate: $birthDate)
                 GenderPickerSection(gender: $gender)
+                // 1.17.1：家長直接校正星星（以前沒有這個入口，只能靠上限 5 的每日完成獎勵補星）。
+                // 星星不跟著右上角［儲存］：校正有自己的 PIN 與［套用］，套用當下就存檔並同步。
+                ChildStarCorrectionSection(currentStars: child.currentStars) {
+                    starCorrectionStep = .pin
+                }
             }
             .scrollContentBackground(.hidden)
             .background { DoodlePaperBackground() }
@@ -2431,6 +2439,8 @@ struct EditChildView: View {
             } message: {
                 Text("儲存資料時發生錯誤，請重試。")
             }
+            .childStarCorrectionFlow(child: child, family: child.family ?? families.first,
+                                     step: $starCorrectionStep)
         }
     }
 

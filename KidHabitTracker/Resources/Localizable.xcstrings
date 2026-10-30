@@ -32485,30 +32485,6 @@
         }
       }
     },
-    "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話請再手動調整星星。": {
-      "comment": "1.17 §4.8 無法解釋差異卡：算不出安全的［加進家庭］金額時只給［以家庭資料為準］（PR7 驗收必修 1）",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This device can’t tell where this difference came from. To avoid adding stars twice, it can only follow the family data. Adjust the stars by hand if needed."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この差がどこから来たのかをこの端末では判別できないため、ほしの二重加算を防ぐために家族のデータに合わせることしかできません。必要に応じて、ほしを手動で調整してください。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話請再手動調整星星。"
-          }
-        }
-      }
-    },
     "雙向同步暫停中。": {
       "comment": "1.17 §7.3 開啟變成關閉：成員端暫停提示（沒有暫停傳回的星星變動時；PR7 驗收必修 6 S12）",
       "extractionState": "manual",
@@ -33635,6 +33611,258 @@
           "stringUnit": {
             "state": "translated",
             "value": "這台的時間比實際快約 %lld 分鐘，家長退回的任務可能會跑回待審核。請到「設定 → 一般 → 日期與時間」打開「自動設定」。"
+          }
+        }
+      }
+    },
+    "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話可到「設定 → 小孩管理」點這個小孩，按「校正星星」調整。": {
+      "comment": "1.17 §4.8 無法解釋差異卡：算不出安全的［加進家庭］金額時只給［以家庭資料為準］（PR7 驗收必修 1）；1.17.1 改成指向「校正星星」入口",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device can’t tell where this difference came from. To avoid adding stars twice, it can only follow the family data. If needed, go to Settings → Children, tap this child, and use “Correct Stars”."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この差がどこから来たのかをこの端末では判別できないため、ほしの二重加算を防ぐために家族のデータに合わせることしかできません。必要に応じて「設定 → お子さまの管理」でこのお子さまを選び、「ほしを調整」で調整してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話可到「設定 → 小孩管理」點這個小孩，按「校正星星」調整。"
+          }
+        }
+      }
+    },
+    "星星校正": {
+      "comment": "1.17.1 編輯小孩：家長直接校正星星的一節標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Star Correction"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしの調整"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星星校正"
+          }
+        }
+      }
+    },
+    "%lld 顆": {
+      "comment": "1.17.1 編輯小孩 → 星星校正：目前星數；%lld=星星數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld star"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld stars"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 顆"
+          }
+        }
+      }
+    },
+    "星星數不對時（例如同步之後變少了），家長可以直接改成正確的數字。差額會記成一筆調整，同步給全家。": {
+      "comment": "1.17.1 編輯小孩 → 星星校正：說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If the star count is wrong (for example, it dropped after syncing), a parent can set it to the right number. The difference is saved as one adjustment and synced to the whole family."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしの数が合わないとき（同期のあとで減ってしまったなど）は、保護者が正しい数に直せます。差分は1件の調整として記録され、家族全員に同期されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星星數不對時（例如同步之後變少了），家長可以直接改成正確的數字。差額會記成一筆調整，同步給全家。"
+          }
+        }
+      }
+    },
+    "校正星星": {
+      "comment": "1.17.1 編輯小孩：開啟星星校正的按鈕與校正畫面的標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correct Stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしを調整"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "校正星星"
+          }
+        }
+      }
+    },
+    "校正星星會改動小孩的星星，請輸入家長 PIN。": {
+      "comment": "1.17.1 星星校正前的家長 PIN 關卡說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correcting stars changes the child’s stars. Please enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしを調整すると、お子さまのほしが変わります。保護者のPINを入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "校正星星會改動小孩的星星，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "目標星數": {
+      "comment": "1.17.1 校正星星：輸入目標星數的卡片標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Target stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目標のほしの数"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目標星數"
+          }
+        }
+      }
+    },
+    "%lld → %lld（%@）": {
+      "comment": "1.17.1 校正星星的即時預覽「37 → 42（+5）」；%1$lld=目前、%2$lld=目標、%3$@=帶正負號的差額",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld → %2$lld (%3$@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld → %2$lld（%3$@）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld → %2$lld（%3$@）"
+          }
+        }
+      }
+    },
+    "差額會記成一筆星星調整，同步給全家。往下校正時累積星星不會減少（等級不倒退）。": {
+      "comment": "1.17.1 校正星星：說明（累積星星只加不減）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The difference is saved as one star adjustment and synced to the whole family. Lowering the count doesn’t reduce total stars earned, so the level never goes down."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "差分は1件のほしの調整として記録され、家族全員に同期されます。減らす方向に調整しても累計のほしは減りません（レベルは下がりません）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "差額會記成一筆星星調整，同步給全家。往下校正時累積星星不會減少（等級不倒退）。"
+          }
+        }
+      }
+    },
+    "星星校正沒有存成功，星星沒有變動，請再試一次。": {
+      "comment": "1.17.1 校正星星：存檔失敗（已回捲）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The star correction wasn’t saved, so the stars didn’t change. Please try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほしの調整を保存できなかったため、ほしは変わっていません。もう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星星校正沒有存成功，星星沒有變動，請再試一次。"
           }
         }
       }

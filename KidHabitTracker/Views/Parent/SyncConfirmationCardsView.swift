@@ -222,7 +222,7 @@ struct SyncConfirmationCardsView: View {
                     .parentInkSoft()
             }
             if addable == nil {
-                Text("這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話請再手動調整星星。")
+                Text("這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話可到「設定 → 小孩管理」點這個小孩，按「校正星星」調整。")
                     .parentFont(.doodleBody(13))
                     .parentInkSoft()
                     .fixedSize(horizontal: false, vertical: true)

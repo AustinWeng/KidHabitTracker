@@ -566,6 +566,91 @@ final class StarEventRecorderTests: XCTestCase {
         XCTAssertEqual(event.dCur, 2)
     }
 
+    // MARK: - 1.17.1 家長校正星星（PointsService.adjustStars）
+
+    /// 1.17.1 校正星星：`adj:` 事件，δ 是**夾過的實際值**；累積星星只加不減（等級不倒退）。
+    func testAdjustStarsRecordsAnAdjustmentWithTheClampedDelta() throws {
+        enable()
+        let container = try makeContainer()
+        let context = container.mainContext
+        let fixture = try seed(in: context, stars: 10, total: 100)
+
+        XCTAssertTrue(PointsService.adjustStars(child: fixture.child, dCur: 5, dTot: 5))
+        let raise = try onlyEvent()
+        XCTAssertTrue(raise.src.hasPrefix("adj:"), raise.src)
+        XCTAssertEqual(raise.id, StarEventLedger.eventId(src: raise.src))
+        XCTAssertEqual(raise.dCur, 5)
+        XCTAssertEqual(raise.dTot, 5)
+        XCTAssertEqual(raise.ep, epoch)
+        XCTAssertEqual(raise.by, member)
+        XCTAssertEqual(fixture.child.currentStars, 15)
+        XCTAssertEqual(fixture.child.totalStarsEarned, 105)
+        XCTAssertNotNil(fixture.child.starsUpdatedAt, "星星群組的時鐘要前推")
+
+        // 往下校正：超過餘額的部分夾掉，事件記實際的 −15；累積星星的負差額當 0。
+        XCTAssertTrue(PointsService.adjustStars(child: fixture.child, dCur: -20, dTot: -3))
+        let lower = try XCTUnwrap(events().first { $0.id != raise.id })
+        XCTAssertTrue(lower.src.hasPrefix("adj:"))
+        XCTAssertNotEqual(lower.src, raise.src, "每次校正一個新 id（沒有冪等性，靠按鈕防連點）")
+        XCTAssertEqual(lower.dCur, -15, "記名目的 −20 會讓建立者端扣得比本機多")
+        XCTAssertEqual(lower.dTot, 0)
+        XCTAssertEqual(fixture.child.currentStars, 0)
+        XCTAssertEqual(fixture.child.totalStarsEarned, 105, "等級不倒退")
+    }
+
+    /// 開關關閉（1.16 路線）：照常直接改值、一個位元都不寫；差額為 0 是 no-op。
+    func testAdjustStarsChangesStarsDirectlyWhenRecordingIsOff() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let fixture = try seed(in: context, stars: 37, total: 50)
+
+        XCTAssertTrue(PointsService.adjustStars(child: fixture.child, dCur: 5, dTot: 10))
+        XCTAssertEqual(fixture.child.currentStars, 42)
+        XCTAssertEqual(fixture.child.totalStarsEarned, 60)
+        let clock = fixture.child.starsUpdatedAt
+
+        XCTAssertTrue(PointsService.adjustStars(child: fixture.child, dCur: 0, dTot: 0))
+        XCTAssertEqual(fixture.child.currentStars, 42)
+        XCTAssertEqual(fixture.child.starsUpdatedAt, clock, "沒有變動就不碰時鐘")
+        XCTAssertFalse(StarEventRecorder.shared.transactionFailed)
+        assertNothingWritten()
+    }
+
+    /// outbox 寫入失敗：回 false，星星（含時鐘）一律不動。
+    func testAdjustStarsLeavesStarsUntouchedWhenTheOutboxFails() throws {
+        enable()
+        try breakOutbox()
+        let container = try makeContainer()
+        let context = container.mainContext
+        let fixture = try seed(in: context, stars: 37, total: 50)
+        let clock = fixture.child.starsUpdatedAt
+
+        XCTAssertFalse(PointsService.adjustStars(child: fixture.child, dCur: 5, dTot: 5))
+        XCTAssertEqual(fixture.child.currentStars, 37)
+        XCTAssertEqual(fixture.child.totalStarsEarned, 50)
+        XCTAssertEqual(fixture.child.starsUpdatedAt, clock)
+        XCTAssertTrue(StarEventRecorder.shared.transactionFailed)
+        StarEventRecorder.shared.discard()
+        try repairOutbox()
+    }
+
+    /// 接線：「編輯小孩 → 星星校正」走 PIN 關卡、套用中停用按鈕、記事件 → 存檔 → commit，失敗就 discard。
+    func testStarCorrectionSheetIsGatedAndCommitsOnlyAfterSaving() throws {
+        let edit = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        XCTAssertTrue(edit.contains("ChildStarCorrectionSection(currentStars: child.currentStars)"),
+                      "EditChildView 有「星星校正」一節")
+        let page = try source("KidHabitTracker/Views/Parent/StarCorrectionViews.swift")
+        XCTAssertTrue(page.contains("ParentPINGateSheet("), "校正前先過家長 PIN")
+        XCTAssertTrue(page.contains("PointsService.adjustStars(child: child, dCur: dCur, dTot: max(0, dCur))"))
+        let adjust = try XCTUnwrap(page.range(of: "PointsService.adjustStars(child: child, dCur: dCur, dTot: max(0, dCur))"))
+        let save = try XCTUnwrap(page.range(of: "try modelContext.save()", range: adjust.upperBound..<page.endIndex))
+        let commit = try XCTUnwrap(page.range(of: "StarEventRecorder.shared.commit()", range: save.upperBound..<page.endIndex))
+        XCTAssertLessThan(save.lowerBound, commit.lowerBound, "存檔成功才 commit")
+        XCTAssertTrue(page.contains("StarEventRecorder.shared.discard()"), "失敗要丟掉這次交易")
+        XCTAssertTrue(page.contains(".disabled(isApplying || delta == 0)"), "套用中停用按鈕防連點")
+        XCTAssertTrue(page.contains("CloudKitSyncService.shared.sync("), "套用後立即同步")
+    }
+
     /// 沒有星星變動的路徑一律不記事件（否則 A 會被垃圾塞滿、成員 outbox 也清不掉）。
     func testNoStarChangeMeansNoEvent() throws {
         enable()
@@ -758,7 +843,7 @@ final class StarEventRecorderTests: XCTestCase {
         XCTAssertLessThan(prime.lowerBound, body.lowerBound, "在任何 View 能改星星之前")
     }
 
-    /// `PointsService` 的八個星星變動點，每一個都在改 model 之前先記錄。
+    /// `PointsService` 的九個星星變動點（1.17.1 加上 `adjustStars`），每一個都在改 model 之前先記錄。
     func testPointsServiceRecordsBeforeMutatingAtEveryChangePoint() throws {
         let page = try source("KidHabitTracker/Services/PointsService.swift")
         XCTAssertTrue(page.contains("@MainActor\nstruct PointsService {"))
@@ -771,6 +856,8 @@ final class StarEventRecorderTests: XCTestCase {
             ("StarEventSource.penaltyApply(penaltyId: recordId)", "child.currentStars -= actual"),
             ("StarEventSource.penaltyMakeup(penaltyId: record.id)", "child.currentStars += giveBack"),
             ("StarEventSource.penaltyRevoke(penaltyId: record.id)", "child.currentStars += refund"),
+            // 1.17.1：家長校正星星。
+            ("StarEventSource.adjustment()", "child.currentStars = max(0, child.currentStars + actualCur)"),
         ]
         for pair in pairs {
             let record = try XCTUnwrap(page.range(of: pair.record), pair.record)
@@ -910,8 +997,8 @@ final class StarEventRecorderTests: XCTestCase {
     /// （那個小孩出 §4.8 卡片），但［加進家庭］會把那筆自己的變動當成別台的——所以用原始碼比對釘住。
     func testEveryStarMutationPointPassesTheChildForProvenance() throws {
         let points = try source("KidHabitTracker/Services/PointsService.swift")
-        XCTAssertEqual(points.components(separatedBy: "StarEventRecorder.shared.record(writing: child, {").count - 1, 8,
-                       "PointsService 八個變動點")
+        XCTAssertEqual(points.components(separatedBy: "StarEventRecorder.shared.record(writing: child, {").count - 1, 9,
+                       "PointsService 九個變動點（1.17.1 加上家長校正星星 adjustStars）")
         XCTAssertFalse(points.contains("StarEventRecorder.shared.record({"), "不能有不帶小孩的變動點")
         let refund = try source("KidHabitTracker/Views/Parent/RewardManagementView.swift")
         XCTAssertTrue(refund.contains("StarEventRecorder.shared.record(writing: child, {"), "兌換被拒的退回")

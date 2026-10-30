@@ -109,6 +109,7 @@
 		6BF0AD0D066755889F693DC0 /* TravelCoverResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD4A30D0F87C2C95223FB548 /* TravelCoverResolver.swift */; };
 		6C74C585DDE4D0EE2120BBE2 /* CreatorDeletionDetectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 313ECD57D38EADA40428CD61 /* CreatorDeletionDetectorTests.swift */; };
 		6C909552C649F897D19CAB6F /* SQLiteTestInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = D09A2EC44E2033E040E04A94 /* SQLiteTestInspector.swift */; };
+		6DE5A9656FC8E43235E0A91B /* StarCorrectionViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0CA119943798F3D949EBE7A /* StarCorrectionViews.swift */; };
 		6F3027ED5BC57A37BE8C849E /* PenaltyServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACA3D972F81A9632B83A31CE /* PenaltyServiceTests.swift */; };
 		7013106BF65DD6F010451090 /* TravelTimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3994948EDEA6D573F080FDE9 /* TravelTimelineView.swift */; };
 		7264E1B3371098AE040E2CA6 /* DiaryComposeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42F503116446C8FE00B78C91 /* DiaryComposeView.swift */; };
@@ -547,6 +548,7 @@
 		DF3C9744B22B0D9BFBDE00B6 /* RewardRedemption.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewardRedemption.swift; sourceTree = "<group>"; };
 		DFAECB48D07CE62C97FC1F49 /* ParentUIStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParentUIStyle.swift; sourceTree = "<group>"; };
 		E01FC267ED7780C9747DDEC6 /* RewardShopLegacyLookTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewardShopLegacyLookTests.swift; sourceTree = "<group>"; };
+		E0CA119943798F3D949EBE7A /* StarCorrectionViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StarCorrectionViews.swift; sourceTree = "<group>"; };
 		E10B30106F7B32B565E5294C /* who_lms_boys.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = who_lms_boys.json; sourceTree = "<group>"; };
 		E161452689C5F78D621460C4 /* FamilyLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyLifecycleTests.swift; sourceTree = "<group>"; };
 		E16FC5D5831D1842FCB61D3F /* FamilyRecordExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyRecordExtras.swift; sourceTree = "<group>"; };
@@ -826,6 +828,7 @@
 				99F8C0C808AA8D311E722431 /* RecentDeletionsView.swift */,
 				466C6A1F11F0537E8B5D4690 /* RewardManagementView.swift */,
 				93281A4673D739BEFF60DB31 /* SettingsView.swift */,
+				E0CA119943798F3D949EBE7A /* StarCorrectionViews.swift */,
 				C68CF0E0F6E5EECADCACC02C /* SyncConfirmationCardsView.swift */,
 				5C5B20C694EFE728FABE3800 /* SyncLabView.swift */,
 				44AEA43CD4B02B607221ACFC /* TaskManagementView.swift */,
@@ -1282,6 +1285,7 @@
 				ECCD7C8CCD7F0E888766A153 /* SnapshotMergeService.swift in Sources */,
 				DD4E8544B04E9BDE816CC69B /* SnapshotSchema.swift in Sources */,
 				320D57EE9DB6041C36732F54 /* StarBadge.swift in Sources */,
+				6DE5A9656FC8E43235E0A91B /* StarCorrectionViews.swift in Sources */,
 				C7C5DD9264C0F30118314143 /* StarEventLedger.swift in Sources */,
 				E305B9D0FEAD5DBF18F680C6 /* StarEventOutbox.swift in Sources */,
 				3E5871DA537E26FBF48226C6 /* StarEventRecorder.swift in Sources */,
