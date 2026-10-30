@@ -419,6 +419,9 @@ final class PreActivationStarRestoreTests: XCTestCase {
             "這台超過 60 天沒有傳回修改，之前的修改不會再合併進家庭資料（星星照常）。請在那台打開點點任務同步一次。",
             // M13 清除確認頁
             "「雙向同步前的備份」也會一起刪除。需要的話，請先到「設定 → 資料管理 → 雙向同步前的備份」分享保存。",
+            // H3 建立者只清除這台
+            "還有變動沒有發布給家庭",
+            "這台還有 %lld 筆星星變動、%lld 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？",
         ]
         for lproj in ["en", "ja"] {
             let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)

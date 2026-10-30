@@ -104,6 +104,8 @@ struct SettingsView: View {
     @State private var hasRecentDeletions = false
     /// 家長已經在上面那個確認頁按過「仍要清除」。
     @State private var memberDepartureConfirmed = false
+    /// 1.17.1 第二輪（H3）：建立者「只清除這台」前，送一次之後還沒發布的星星變動與刪除紀錄（非 nil＝要確認）。
+    @State private var creatorUnpublished: MemberDeparture.CreatorReadiness?
     @State private var lastSyncCheck: Date?
     @State private var syncDiagnostics: CloudKitSharingService.SyncDiagnostics?
     @State private var isCheckingSync = false
@@ -443,6 +445,17 @@ struct SettingsView: View {
             } message: {
                 Text("這台還有 \(unsentStarEvents ?? 0) 筆星星變動沒有傳回家庭，清除之後就送不出去了。要先連上網路再試一次嗎？")
             }
+            // 1.17.1 第二輪（H3）：建立者裝置同一件事——outbox 與刪除紀錄還沒發布出去時要家長確認。
+            .alert("還有變動沒有發布給家庭", isPresented: creatorUnpublishedBinding, presenting: creatorUnpublished) { _ in
+                Button("取消", role: .cancel) { creatorUnpublished = nil }
+                Button("仍要清除", role: .destructive) {
+                    creatorUnpublished = nil
+                    memberDepartureConfirmed = true
+                    armDeferredDeviceWipe()
+                }
+            } message: { readiness in
+                Text("這台還有 \(readiness.unpublishedStarEvents) 筆星星變動、\(readiness.unpublishedDeletionEntries) 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？")
+            }
             .alert(
                 "刪除整個家庭",
                 isPresented: wholeFamilyDeletionInfoBinding,
@@ -484,6 +497,14 @@ struct SettingsView: View {
         Binding(
             get: { wholeFamilyBlockedReason != nil },
             set: { if !$0 { wholeFamilyBlockedReason = nil } }
+        )
+    }
+
+    /// 1.17.1 第二輪（H3）：建立者還有沒發布的變動時才出現。
+    private var creatorUnpublishedBinding: Binding<Bool> {
+        Binding(
+            get: { creatorUnpublished != nil },
+            set: { if !$0 { creatorUnpublished = nil } }
         )
     }
 
@@ -1356,6 +1377,26 @@ struct SettingsView: View {
                     return
                 }
                 await departure.retire()
+                DeviceLocalWipe.armClearingLocalState()
+                appState.logout()
+            }
+            return
+        }
+        // 1.17.1 第二輪（H3）：建立者路線也先送一次——上次加星或刪除後離線的話，outbox 與
+        // PendingPublishJournal 裡還有沒發布的東西，清掉就永遠送不出去。送完還有剩就列筆數、要家長確認。
+        // `MemberSyncState.<code>` 只有開關打開時才寫得到：開關關閉（1.16）這個判定恆為 false。
+        if MemberDeparture.isCreatorRoute(code: familyCode), let family = families.first {
+            let code = familyCode
+            let profiles = allProfiles
+            let context = modelContext
+            let confirmed = memberDepartureConfirmed
+            Task { @MainActor in
+                _ = await syncService.syncAndWait(family: family, profiles: profiles, context: context)
+                let readiness = MemberDeparture.creatorReadiness(code: code)
+                if readiness.needsConfirmation && !confirmed {
+                    creatorUnpublished = readiness
+                    return
+                }
                 DeviceLocalWipe.armClearingLocalState()
                 appState.logout()
             }

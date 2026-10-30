@@ -31285,6 +31285,54 @@
         }
       }
     },
+    "還有變動沒有發布給家庭": {
+      "comment": "1.17.1 第二輪 H3 建立者只清除這台：確認標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes Not Yet Published"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族にまだ公開していない変更があります"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還有變動沒有發布給家庭"
+          }
+        }
+      }
+    },
+    "這台還有 %lld 筆星星變動、%lld 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？": {
+      "comment": "1.17.1 第二輪 H3 建立者只清除這台：未發布筆數；第一個 %lld=星星變動、第二個=刪除紀錄",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device still has %1$lld star changes and %2$lld deletion records that haven’t been published to the family. After clearing, they can’t be sent. Connect to the internet and try again first?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には、家族にまだ公開していないほしの変動が %1$lld 件、削除の記録が %2$lld 件あります。消去すると送れなくなります。先にインターネットに接続して、もう一度お試しになりますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台還有 %lld 筆星星變動、%lld 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？"
+          }
+        }
+      }
+    },
     "任務 %@": {
       "comment": "1.17 §6.2 檢視清單・任務例項標題（PR5，PR7 補三語）",
       "extractionState": "manual",
