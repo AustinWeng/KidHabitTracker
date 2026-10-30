@@ -33866,6 +33866,126 @@
           }
         }
       }
+    },
+    "保留這台多出的星星（建議）": {
+      "comment": "1.17.1 §6 啟用畫面星星區：保留成員裝置在單向期間多出的星星（預設開）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep the extra stars on this device (recommended)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で多いほしを残す（おすすめ）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留這台多出的星星（建議）"
+          }
+        }
+      }
+    },
+    "開著時，這台多出的星星會記成一筆調整，傳給建立家庭的裝置；關掉就以家庭資料為準。": {
+      "comment": "1.17.1 §6 啟用畫面：保留開關的說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When on, the extra stars on this device are saved as an adjustment and sent to the device that created the family. When off, the family data is used."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンにすると、この端末で多いほしは調整として記録され、ファミリーを作成した端末に送られます。オフにすると家族のデータに合わせます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開著時，這台多出的星星會記成一筆調整，傳給建立家庭的裝置；關掉就以家庭資料為準。"
+          }
+        }
+      }
+    },
+    "→ 開始後維持 %lld 顆，多出的 %lld 顆會傳給建立家庭的裝置": {
+      "comment": "1.17.1 §6 啟用畫面：保留開時每個小孩開始後的結果；%1$lld=這台的星星、%2$lld=多出的星星",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "→ Stays at %1$lld after starting; the extra %2$lld will be sent to the device that created the family"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "→ 開始後も %1$lld こ のままです。多い %2$lld こはファミリーを作成した端末に送られます"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "→ 開始後維持 %1$lld 顆，多出的 %2$lld 顆會傳給建立家庭的裝置"
+          }
+        }
+      }
+    },
+    "→ 開始後會變成 %lld 顆": {
+      "comment": "1.17.1 §6 啟用畫面：保留關時每個小孩開始後的結果；%lld=家庭資料的星星",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "→ Becomes %lld after starting"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "→ 開始後は %lld こ になります"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "→ 開始後會變成 %lld 顆"
+          }
+        }
+      }
+    },
+    "→ 以家庭資料為準，%lld 顆": {
+      "comment": "1.17.1 §6 啟用畫面：這台星星不比家庭資料多的小孩（不能保留）；%lld=家庭資料的星星",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "→ Follows the family data: %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "→ 家族のデータに合わせて %lld こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "→ 以家庭資料為準，%lld 顆"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

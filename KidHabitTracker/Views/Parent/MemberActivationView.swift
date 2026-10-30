@@ -322,7 +322,13 @@ private struct MemberActivationReviewBody: View {
         MemberActivationChangeSection(title: String(localized: "只有這台有"), items: coordinator.report.localOnly)
         MemberActivationChangeSection(title: String(localized: "這台改過"), items: coordinator.report.locallyEdited)
         MemberActivationChangeSection(title: String(localized: "這台刪掉的"), items: coordinator.report.locallyDeleted)
-        MemberActivationStarSection(diffs: coordinator.report.starDiffs)
+        // 1.17.1：第一次啟用、有小孩這台的星星比家庭資料多時，才給「保留這台多出的星星」（預設開）。
+        MemberActivationStarSection(
+            diffs: coordinator.report.starDiffs,
+            keepLocalStars: coordinator.offersKeepLocalStars
+                ? Binding(get: { coordinator.keepLocalStars }, set: { coordinator.keepLocalStars = $0 })
+                : nil
+        )
 
         if !coordinator.report.localOnlyChildren.isEmpty {
             MemberActivationLocalOnlyChildrenCard(children: coordinator.report.localOnlyChildren,
@@ -428,8 +434,12 @@ private struct MemberActivationChangeSection: View {
 }
 
 /// 要點 3：星星一定要寫出兩個數字。
+///
+/// 1.17.1：整區一律展開（不收合），`keepLocalStars` 不是 nil 時（第一次啟用、有小孩這台比較多）多一個
+/// 「保留這台多出的星星（建議）」，每個小孩多寫一行開始之後會變成幾顆。
 private struct MemberActivationStarSection: View {
     let diffs: [StarDiffItem]
+    var keepLocalStars: Binding<Bool>? = nil
 
     @Environment(\.doodleTheme) private var theme
 
@@ -439,6 +449,19 @@ private struct MemberActivationStarSection: View {
                 Text("星星（\(diffs.count)）")
                     .parentFont(.doodleTitle(17))
                     .parentInk()
+                if let keepLocalStars {
+                    Toggle(isOn: keepLocalStars) {
+                        Text("保留這台多出的星星（建議）")
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                    }
+                    .tint(theme.primary)
+                    .accessibilityIdentifier("keepLocalStarsToggle")
+                    Text("開著時，這台多出的星星會記成一筆調整，傳給建立家庭的裝置；關掉就以家庭資料為準。")
+                        .parentFont(.doodleBody(12))
+                        .parentInkSoft()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(diffs) { diff in
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(diff.childName)：這台 \(diff.localStars) 顆，家庭資料 \(diff.canonicalStars) 顆")
@@ -449,6 +472,12 @@ private struct MemberActivationStarSection: View {
                                 .parentFont(.doodleBody(12))
                                 .parentInkSoft()
                         }
+                        if let keepLocalStars {
+                            outcome(for: diff, keeping: keepLocalStars.wrappedValue)
+                                .parentFont(.doodleBody(13))
+                                .parentInk()
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
@@ -458,6 +487,19 @@ private struct MemberActivationStarSection: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .doodleCardStyle(background: theme.paper)
             .doodleShadowOffsetPadding()
+        }
+    }
+}
+
+private extension MemberActivationStarSection {
+    /// 開始之後這個小孩會是幾顆（1.17.1）。只有「這台比較多」的小孩能保留；其他一律以家庭資料為準。
+    func outcome(for diff: StarDiffItem, keeping: Bool) -> Text {
+        if diff.canKeepLocalStars && keeping {
+            return Text("→ 開始後維持 \(diff.localStars) 顆，多出的 \(diff.keepCurrentDelta) 顆會傳給建立家庭的裝置")
+        } else if diff.canKeepLocalStars {
+            return Text("→ 開始後會變成 \(diff.canonicalStars) 顆")
+        } else {
+            return Text("→ 以家庭資料為準，\(diff.canonicalStars) 顆")
         }
     }
 }

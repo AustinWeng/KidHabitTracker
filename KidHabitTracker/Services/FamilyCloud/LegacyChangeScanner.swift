@@ -51,6 +51,19 @@ struct StarDiffItem: Sendable, Equatable, Identifiable, Hashable {
 
     /// 只有「目前星星」不同時畫面就只寫一組數字，總星數不同才多寫一行。
     var totalDiffers: Bool { localTotal != canonicalTotal }
+
+    // MARK: 1.17.1「保留這台多出的星星」
+
+    /// 這台的目前星星比家庭資料多＝可以保留（畫面上的 Toggle 只對這種小孩有效）。
+    /// 比家庭資料少或一樣的小孩一律以家庭資料為準——**只補、絕不扣**。
+    var canKeepLocalStars: Bool { localStars > canonicalStars }
+
+    /// 保留時要補送的目前星星差額（local − canonical；不能保留時是 0）。
+    var keepCurrentDelta: Int { canKeepLocalStars ? localStars - canonicalStars : 0 }
+
+    /// 保留時要補送的累積星星差額：max(0, localTotal − canonicalTotal)，累積只加不減（等級不倒退）。
+    /// 不能保留時是 0。
+    var keepTotalDelta: Int { canKeepLocalStars ? max(0, localTotal - canonicalTotal) : 0 }
 }
 
 /// §6.1 的四類 ＋ §6.3 獨立一區的小孩。
@@ -78,6 +91,9 @@ struct LegacyChangeReport: Sendable, Equatable {
     var changeCount: Int {
         localOnly.count + locallyEdited.count + locallyDeleted.count + starDiffs.count
     }
+
+    /// 1.17.1：至少一個小孩這台的目前星星比家庭資料多（「保留這台多出的星星」才有意義）。
+    var hasKeepableStars: Bool { starDiffs.contains(where: \.canKeepLocalStars) }
 }
 
 enum LegacyChangeScanner {

@@ -115,6 +115,42 @@ final class LegacyChangeScannerTests: XCTestCase {
         XCTAssertEqual(diff?.localTotal, 210)
         XCTAssertEqual(diff?.canonicalTotal, 205)
         XCTAssertTrue(LegacyChangeScanner.discardList(from: report).isEmpty, "星星不寫任何 id")
+        // 1.17.1「保留這台多出的星星」：這台比較多 → 可保留，差額 42−37、210−205。
+        XCTAssertEqual(diff?.canKeepLocalStars, true)
+        XCTAssertEqual(diff?.keepCurrentDelta, 5)
+        XCTAssertEqual(diff?.keepTotalDelta, 5)
+        XCTAssertTrue(report.hasKeepableStars)
+    }
+
+    /// 1.17.1：保留的差額只補、絕不扣——這台比較少的小孩不能保留；累積星星只加不減。
+    func testStarDiffKeepDeltasNeverSubtract() {
+        let more = UUID(), fewer = UUID(), totalOnly = UUID(), lowerTotal = UUID()
+        let local = makeSnap(children: [child(more, "小倢", stars: 42, total: 60, updatedAt: older),
+                                        child(fewer, "沛沛", stars: 30, total: 40, updatedAt: older),
+                                        child(totalOnly, "小寶", stars: 10, total: 90, updatedAt: older),
+                                        child(lowerTotal, "阿弟", stars: 12, total: 70, updatedAt: older)])
+        let canonical = makeSnap(children: [child(more, "小倢", stars: 37, total: 50, updatedAt: older),
+                                            child(fewer, "沛沛", stars: 37, total: 50, updatedAt: older),
+                                            child(totalOnly, "小寶", stars: 10, total: 80, updatedAt: older),
+                                            child(lowerTotal, "阿弟", stars: 10, total: 80, updatedAt: older)])
+
+        let report = scan(local: local, canonical: canonical)
+        let byId = Dictionary(uniqueKeysWithValues: report.starDiffs.map { ($0.id, $0) })
+
+        XCTAssertEqual(byId[more]?.keepCurrentDelta, 5)
+        XCTAssertEqual(byId[more]?.keepTotalDelta, 10)
+        XCTAssertEqual(byId[fewer]?.canKeepLocalStars, false, "這台比較少：以家庭資料為準")
+        XCTAssertEqual(byId[fewer]?.keepCurrentDelta, 0)
+        XCTAssertEqual(byId[fewer]?.keepTotalDelta, 0)
+        XCTAssertEqual(byId[totalOnly]?.canKeepLocalStars, false, "目前星星一樣、只有累積不同：不給保留")
+        XCTAssertEqual(byId[totalOnly]?.keepTotalDelta, 0)
+        XCTAssertEqual(byId[lowerTotal]?.keepCurrentDelta, 2)
+        XCTAssertEqual(byId[lowerTotal]?.keepTotalDelta, 0, "累積比家庭資料少：不扣（等級不倒退）")
+        XCTAssertTrue(report.hasKeepableStars)
+
+        let none = scan(local: makeSnap(children: [child(fewer, "沛沛", stars: 30, total: 40, updatedAt: older)]),
+                        canonical: makeSnap(children: [child(fewer, "沛沛", stars: 37, total: 50, updatedAt: older)]))
+        XCTAssertFalse(none.hasKeepableStars)
     }
 
     // MARK: - §6.3 只在這台的小孩
