@@ -131,7 +131,8 @@ struct KidHabitTrackerApp: App {
             let outcome = DeviceLocalWipe.performIfPending(
                 primaryURL: ModelStoreLayout.primaryConfiguration(cloudKitDatabase: .none).url,
                 travelURL: ModelStoreLayout.travelConfiguration().url,
-                travelShareStateDirectory: TravelShareStateStore.default().directory
+                travelShareStateDirectory: TravelShareStateStore.default().directory,
+                preActivationBackupDirectory: PreActivationBackup.defaultDirectory()
             )
             if outcome != .notPending {
                 print("[DeviceLocalWipe] \(outcome)")

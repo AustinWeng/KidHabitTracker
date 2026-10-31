@@ -654,12 +654,13 @@ enum CreatorPublishPlanner {
             // 或只解了事件沒合併內容的一律不動，否則那一位的內容會被下一輪永久跳過（F2）。
             for member in content.roster.absorbed {
                 _ = roster.absorbed(memberId: member.memberId, tag: member.recordChangeTag,
-                                    label: member.label, at: context.now)
+                                    label: member.label, at: context.now, seenAt: member.modificationDate)
             }
         }
+        // 1.17.1 第二輪（M12）：`lastSeenAt` 記記錄的 modificationDate（缺才退回 now）。
         for member in content.roster.sighted {
             _ = roster.sawRecord(memberId: member.memberId, recordName: member.recordName,
-                                 label: member.label, at: context.now)
+                                 label: member.label, at: member.modificationDate ?? context.now)
         }
         for name in content.roster.missingRecordNames {
             _ = roster.noteMissing(recordName: name, at: context.now)

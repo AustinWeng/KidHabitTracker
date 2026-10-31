@@ -54,6 +54,35 @@ struct MemberDeparture {
         return state.role == FamilySyncRoute.member.diagnosticName
     }
 
+    /// 1.17.1 第二輪（H3）：這台在這個代碼上走過**建立者**路線嗎（同 `isMemberRoute`，開關關閉時恆為 false）。
+    static func isCreatorRoute(code: String, defaults: UserDefaults = .standard) -> Bool {
+        guard !code.isEmpty, let state = MemberSyncState.load(code: code, in: defaults) else { return false }
+        return state.role == FamilySyncRoute.creator.diagnosticName
+    }
+
+    /// 1.17.1 第二輪（H3）：建立者裝置「只清除這台」之前的盤點。以前建立者分支直接清掉 outbox／vault／journal，
+    /// 上次加星後離線的話，那幾筆星星變動與刪除紀錄就跟著裝置一起消失、沒有任何警告。
+    struct CreatorReadiness: Sendable, Equatable {
+        /// outbox 裡還沒進 A（沒發布出去）的星星變動。建立者發布成功後才移除，所以「還在」＝沒發布。
+        var unpublishedStarEvents: Int
+        /// `PendingPublishJournal` 裡還沒寫進 `extDeletionLogJSON` 的刪除紀錄（含家長的決定）。
+        var unpublishedDeletionEntries: Int
+        /// 任一筆大於 0 就要家長確認。
+        var needsConfirmation: Bool { unpublishedStarEvents > 0 || unpublishedDeletionEntries > 0 }
+    }
+
+    /// 純函式：呼叫端先 `syncAndWait` 送一次，再拿 outbox（committed）與 journal 盤點。
+    static func creatorReadiness(outboxEvents: [StarEvent], journal: [DeletionLogEntry]) -> CreatorReadiness {
+        CreatorReadiness(unpublishedStarEvents: outboxEvents.count, unpublishedDeletionEntries: journal.count)
+    }
+
+    /// 正式路徑：讀這台的 outbox 與 `<code>.deletions.json`。
+    static func creatorReadiness(code: String,
+                                 outbox: StarEventOutbox = .default(),
+                                 deletionStore: CreatorDeletionStore = .default()) -> CreatorReadiness {
+        creatorReadiness(outboxEvents: outbox.committedEvents(code: code), journal: deletionStore.entries(code: code))
+    }
+
     /// ①＋②：先送一次，再盤點還剩幾筆。
     ///
     /// `sync` 是呼叫端傳進來的「跑一輪同步」（正式路徑是 `CloudKitSyncService.syncAndWait`）——
@@ -128,6 +157,7 @@ struct MemberDeparture {
                                     creatorStore: CreatorSyncStore = .default(),
                                     deletionStore: CreatorDeletionStore = .default(),
                                     vault: DeletionVault? = nil,
+                                    backupDirectory: URL? = nil,
                                     defaults: UserDefaults = .standard) {
         guard !code.isEmpty else { return }
         StarEventRecorder.shared.deactivate(code: code)
@@ -149,6 +179,8 @@ struct MemberDeparture {
         SeenExpiredStarEvents.clear(code: code, in: defaults)
         // F30：開關關閉期間擋住「拒絕」的持久清單（建立者路線寫的）。
         RedemptionDenyHold.clear(code: code, in: defaults)
+        // 1.17.1 第二輪（M13）：§6 啟用前的備份（明文完整家庭資料）。`backupDirectory` nil＝正式位置。
+        PreActivationBackup.clear(code: code, in: backupDirectory)
     }
 }
 

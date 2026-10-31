@@ -202,6 +202,18 @@ struct DeletionVault: Sendable {
             .compactMap { UUID(uuidString: $0.entityId) })
     }
 
+    /// 1.17.1 第二輪（H2）：這幾個小孩在 vault 裡記的 canonical 星星（最新一份檔；沒有檔或沒記就略過）。
+    /// (g) 中和的後備來源（`MemberMergeGate.neutralizationStars`）。
+    func canonicalStars(childIds: Set<UUID>, code: String) -> [UUID: StarsValue] {
+        var stars: [UUID: StarsValue] = [:]
+        for id in childIds {
+            guard let entry = latestEntry(kind: Tombstone.Kind.profile.rawValue, entityId: id.uuidString, code: code),
+                  let value = load(fileName: entry.fileName, code: code)?.canonicalStars else { continue }
+            stars[id] = value.starsValue
+        }
+        return stars
+    }
+
     /// 同一個實體最新的一筆（按［刪除］重寫時找它，vaultRef 不變）。
     func latestEntry(kind: String, entityId: String, code: String) -> Entry? {
         let id = entityId.uppercased()

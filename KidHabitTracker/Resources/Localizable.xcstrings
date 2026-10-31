@@ -28887,6 +28887,54 @@
         }
       }
     },
+    "超過 60 天沒同步": {
+      "comment": "1.17.1 第二輪 M12 家庭成員頁：記錄超過 60 天沒更新的徽章",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sync for 60+ days"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60日以上同期なし"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超過 60 天沒同步"
+          }
+        }
+      }
+    },
+    "這台超過 60 天沒有傳回修改，之前的修改不會再合併進家庭資料（星星照常）。請在那台打開點點任務同步一次。": {
+      "comment": "1.17.1 第二輪 M12 家庭成員頁：staleContent 說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device hasn’t sent changes for more than 60 days, so its earlier changes won’t be merged into the family data (stars still count). Open DotDot Tasks on that device to sync once."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末は60日以上変更を送っていないため、以前の変更は家族データに統合されません（ほしはそのまま反映されます）。その端末でポチポチクエストを開いて一度同期してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台超過 60 天沒有傳回修改，之前的修改不會再合併進家庭資料（星星照常）。請在那台打開點點任務同步一次。"
+          }
+        }
+      }
+    },
     "記錄已不在": {
       "comment": "1.17 §3.4 家庭成員（PR7）；§3.5 徽章（unknownItem）",
       "extractionState": "manual",
@@ -31237,6 +31285,54 @@
         }
       }
     },
+    "還有變動沒有發布給家庭": {
+      "comment": "1.17.1 第二輪 H3 建立者只清除這台：確認標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes Not Yet Published"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族にまだ公開していない変更があります"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "還有變動沒有發布給家庭"
+          }
+        }
+      }
+    },
+    "這台還有 %lld 筆星星變動、%lld 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？": {
+      "comment": "1.17.1 第二輪 H3 建立者只清除這台：未發布筆數；第一個 %lld=星星變動、第二個=刪除紀錄",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device still has %1$lld star changes and %2$lld deletion records that haven’t been published to the family. After clearing, they can’t be sent. Connect to the internet and try again first?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には、家族にまだ公開していないほしの変動が %1$lld 件、削除の記録が %2$lld 件あります。消去すると送れなくなります。先にインターネットに接続して、もう一度お試しになりますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台還有 %lld 筆星星變動、%lld 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？"
+          }
+        }
+      }
+    },
     "任務 %@": {
       "comment": "1.17 §6.2 檢視清單・任務例項標題（PR5，PR7 補三語）",
       "extractionState": "manual",
@@ -32913,6 +33009,102 @@
         }
       }
     },
+    "需要家長在這台完成一次設定": {
+      "comment": "1.17.1 第二輪 M1 小孩端總覽橫幅：標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A parent needs to finish setup on this device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で保護者の設定が1回必要です"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要家長在這台完成一次設定"
+          }
+        }
+      }
+    },
+    "請家長點這裡、輸入家長 PIN。完成之前，這台的任務和星星不會傳給全家。": {
+      "comment": "1.17.1 第二輪 M1 小孩端總覽橫幅：說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parent: tap here and enter your PIN. Until then, tasks and stars on this device won’t be sent to the family."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保護者の方はここをタップしてPINを入力してください。完了するまで、この端末のタスクとほしは家族に送られません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請家長點這裡、輸入家長 PIN。完成之前，這台的任務和星星不會傳給全家。"
+          }
+        }
+      }
+    },
+    "這台要由家長完成一次設定，請輸入家長 PIN。": {
+      "comment": "1.17.1 第二輪 M1 小孩端 → §6：PIN 說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A parent needs to finish setup on this device. Enter the parent PIN."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末は保護者による設定が1回必要です。保護者のPINを入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台要由家長完成一次設定，請輸入家長 PIN。"
+          }
+        }
+      }
+    },
+    "「雙向同步前的備份」也會一起刪除。需要的話，請先到「設定 → 資料管理 → 雙向同步前的備份」分享保存。": {
+      "comment": "1.17.1 第二輪 M13 清除這台確認頁：會一併刪啟用前備份",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backups Before Two-Way Sync will be deleted too. If you need them, share them first from Settings → Data → Backups Before Two-Way Sync."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「双方向同期前のバックアップ」も一緒に削除されます。必要な場合は、先に「設定 → データ管理 → 双方向同期前のバックアップ」から共有して保存してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「雙向同步前的備份」也會一起刪除。需要的話，請先到「設定 → 資料管理 → 雙向同步前的備份」分享保存。"
+          }
+        }
+      }
+    },
     "開始雙向同步之前，這台自動存下的完整家庭資料。可以分享給自己保存；要把被移除的修改拿回來，用「匯入家庭資料」選這個檔案（匯入是合併，較新的變更為準，不會整批覆蓋）。": {
       "comment": "1.17 PR7 驗收 UI 接線：§6.2 啟用前備份頁說明",
       "extractionState": "manual",
@@ -33819,26 +34011,74 @@
         }
       }
     },
-    "差額會記成一筆星星調整，同步給全家。往下校正時累積星星不會減少（等級不倒退）。": {
-      "comment": "1.17.1 校正星星：說明（累積星星只加不減）",
+    "差額會記成一筆星星調整，同步給全家。累積星星（決定等級）會跟著同樣增減。": {
+      "comment": "1.17.1 校正星星：說明（第二輪 F5：累積星星對稱增減）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The difference is saved as one star adjustment and synced to the whole family. Lowering the count doesn’t reduce total stars earned, so the level never goes down."
+            "value": "The difference is saved as one star adjustment and synced to the whole family. Total stars earned (which sets the level) change by the same amount."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "差分は1件のほしの調整として記録され、家族全員に同期されます。減らす方向に調整しても累計のほしは減りません（レベルは下がりません）。"
+            "value": "差分は1件のほしの調整として記録され、家族全員に同期されます。累計のほし（レベルを決めるもの）も同じだけ増減します。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "差額會記成一筆星星調整，同步給全家。往下校正時累積星星不會減少（等級不倒退）。"
+            "value": "差額會記成一筆星星調整，同步給全家。累積星星（決定等級）會跟著同樣增減。"
+          }
+        }
+      }
+    },
+    "累積星星會變成 %lld（等級：%@）": {
+      "comment": "1.17.1 第二輪 F5 校正星星：累積星星預覽；%lld=累積星星、%@=等級名稱",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total stars earned will become %lld (level: %@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累計のほしは %lld になります（レベル：%@）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累積星星會變成 %lld（等級：%@）"
+          }
+        }
+      }
+    },
+    "往下校正時累積星星也會一起減少，等級可能下降。": {
+      "comment": "1.17.1 第二輪 F5 校正星星：往下校正的提醒",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lowering the count also lowers total stars earned, so the level may go down."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "減らす方向に調整すると累計のほしも減るため、レベルが下がることがあります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "往下校正時累積星星也會一起減少，等級可能下降。"
           }
         }
       }
@@ -34155,6 +34395,30 @@
         }
       }
     },
+    "這份備份的星星已經還原過了，同一份備份不會再補一次。": {
+      "comment": "1.17.1 第二輪 F6 還原星星：同一份備份已還原過",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stars from this backup were already restored. The same backup won’t add them again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このバックアップのほしはすでに戻しました。同じバックアップで二度は追加しません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這份備份的星星已經還原過了，同一份備份不會再補一次。"
+          }
+        }
+      }
+    },
     "無法還原星星": {
       "comment": "1.17.1 還原星星失敗的提示標題",
       "extractionState": "manual",
@@ -34247,6 +34511,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ 累積星星 %2$lld → %3$lld（+%4$lld）"
+          }
+        }
+      }
+    },
+    "%@：家庭資料目前 %lld 顆": {
+      "comment": "1.17.1 第二輪 F6 還原星星確認視窗：canonical 的目前星星；%@=小孩名字、%lld=星星數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: family data currently has %lld stars"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@：家族データはいま %lld こ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@：家庭資料目前 %lld 顆"
           }
         }
       }

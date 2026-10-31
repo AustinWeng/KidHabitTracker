@@ -203,6 +203,40 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
         XCTAssertLessThan(clear.lowerBound, retire.lowerBound)
     }
 
+    // MARK: - 1.17.1 第二輪（M1）：小孩端入口
+
+    /// 純邏輯：旗標為真、沒有被移出、有家庭與代碼 → 小孩端總覽要顯示橫幅；任一條件不成立就不顯示
+    /// （開關關閉時旗標恆為 false，橫幅一次都不會出現）。
+    func testChildHomeShowsTheActivationBannerWhenThisDeviceNeedsTheReview() {
+        XCTAssertTrue(ChildActivationBannerModel.shouldShow(needsReview: true, removedFromFamily: false,
+                                                            hasFamily: true, familyCode: "ABC123"))
+        XCTAssertFalse(ChildActivationBannerModel.shouldShow(needsReview: false, removedFromFamily: false,
+                                                             hasFamily: true, familyCode: "ABC123"),
+                       "不需要檢視（含開關關閉）不顯示")
+        XCTAssertFalse(ChildActivationBannerModel.shouldShow(needsReview: true, removedFromFamily: true,
+                                                             hasFamily: true, familyCode: "ABC123"),
+                       "被移出另有全螢幕頁")
+        XCTAssertFalse(ChildActivationBannerModel.shouldShow(needsReview: true, removedFromFamily: false,
+                                                             hasFamily: false, familyCode: "ABC123"))
+        XCTAssertFalse(ChildActivationBannerModel.shouldShow(needsReview: true, removedFromFamily: false,
+                                                             hasFamily: true, familyCode: ""))
+    }
+
+    /// 接線：小孩端總覽掛入口；入口讀服務的旗標、先過家長 PIN、再開**同一個** `MemberActivationView`，
+    /// 收起時同步一輪並記「這次開 App 關過」（家長區不再重複自動跳出）。
+    func testChildHomeBannerLeadsThroughThePINToTheSameReviewScreen() throws {
+        let today = try source("KidHabitTracker/Views/Child/TodayView.swift")
+        XCTAssertTrue(today.contains(".modifier(ChildActivationEntry())"), "小孩端總覽頂部有入口")
+        let review = try source("KidHabitTracker/Views/Parent/MemberActivationView.swift")
+        let entry = try body(of: "struct ChildActivationEntry: ViewModifier {", in: review, until: "\n}\n")
+        XCTAssertTrue(entry.contains("needsReview: syncService.memberNeedsActivationReview,"))
+        XCTAssertTrue(entry.contains("ParentPINGateSheet("), "先過家長 PIN")
+        XCTAssertTrue(entry.contains("MemberActivationView(family: family, profiles: allProfiles,"), "沿用家長端同一個檢視")
+        XCTAssertTrue(entry.contains("@Environment(\\.doodleTheme) private var theme"), "配色跟著 doodleTheme")
+        XCTAssertTrue(entry.contains("appState.memberActivationReviewDismissedThisSession = true"))
+        XCTAssertTrue(entry.contains("syncService.sync("), "收起後同步一輪")
+    }
+
     // MARK: - 必修 6：判定表格每一列
 
     func testEveryNoticeInTheVerdictTableIsRenderedBySettings() throws {

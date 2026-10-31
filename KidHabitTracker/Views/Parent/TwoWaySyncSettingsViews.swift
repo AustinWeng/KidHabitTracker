@@ -419,10 +419,10 @@ struct PreActivationBackupsView: View {
                 get: { restorePlan != nil },
                 set: { if !$0 { restorePlan = nil } }
             ), presenting: restorePlan) { plan in
-                Button(String(localized: "還原")) { performRestore(plan.items) }
+                Button(String(localized: "還原")) { performRestore(plan) }
                 Button("取消", role: .cancel) { restorePlan = nil }
             } message: { plan in
-                Text(Self.restoreSummary(plan.items))
+                Text(Self.restoreSummary(plan.items, familyStars: plan.familyStars))
             }
         }
         .background { DoodlePaperBackground() }
@@ -445,7 +445,9 @@ struct PreActivationBackupsView: View {
                 ) {
                     let url = entry.url
                     // PIN sheet 收起之後再讀檔、出清單（同一個 0.35 秒延遲，SwiftUI 才不會吞掉轉場中的呈現）。
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { prepareRestore(url) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        Task { @MainActor in await prepareRestore(url) }
+                    }
                 }
             }
         }
@@ -468,16 +470,27 @@ struct PreActivationBackupsView: View {
     }
 
     /// PIN 過了：讀檔 → 算清單。讀不到／解不開要明說；沒有比現在多就說沒有、不動資料。
-    private func prepareRestore(_ url: URL) {
+    /// 1.17.1 第二輪（F6）：這份備份已經還原過的小孩不再列（同一份備份對同一個小孩只補一次）；
+    /// 確認視窗多一行「家庭資料目前 N 顆」（讀一次 family-<code>，讀不到就不寫那一行）。
+    private func prepareRestore(_ url: URL) async {
         do {
             let backup = try PreActivationStarRestore.loadBackup(at: url)
-            let items = PreActivationStarRestore.plan(backup: backup, children: restorableChildren)
+            let planned = PreActivationStarRestore.plan(backup: backup, children: restorableChildren)
+            let backupName = url.lastPathComponent
+            let done = PreActivationStarRestore.alreadyRestored(
+                planned, backupName: backupName, recorded: PreActivationStarRestore.knownRestoreIds())
+            let items = planned.filter { !done.contains($0.childId) }
             if items.isEmpty {
                 restoreNotice = StarRestoreNotice(
                     title: String(localized: "還原這份備份的星星"),
-                    message: String(localized: "這份備份的星星沒有比現在多，不需要還原。"))
+                    message: done.isEmpty
+                        ? String(localized: "這份備份的星星沒有比現在多，不需要還原。")
+                        : String(localized: "這份備份的星星已經還原過了，同一份備份不會再補一次。"))
             } else {
-                restorePlan = StarRestorePlan(items: items)
+                let code = UserDefaults.standard.string(forKey: "familyCode") ?? ""
+                let familyStars = ProcessInfo.processInfo.arguments.contains("-screenshotMode")
+                    ? nil : await CloudKitSyncService.shared.canonicalCurrentStars(code: code)
+                restorePlan = StarRestorePlan(items: items, backupName: backupName, familyStars: familyStars ?? [:])
             }
         } catch {
             restoreNotice = StarRestoreNotice(
@@ -488,14 +501,16 @@ struct PreActivationBackupsView: View {
     }
 
     /// ［還原］：逐位 `PointsService.adjustStars` → 存檔 → commit → 同步。失敗整批回捲並顯示錯誤。
-    private func performRestore(_ items: [PreActivationStarRestore.Item]) {
+    private func performRestore(_ plan: StarRestorePlan) {
         guard !isRestoring else { return }
         isRestoring = true
         restorePlan = nil
         let notice: StarRestoreNotice
         do {
             // 差額以按下［還原］當下的星數重算（確認前可能已經同步過）；結果提示照實際補的數字寫。
-            let restored = try PreActivationStarRestore.apply(items, children: restorableChildren,
+            // 事件 id 由（備份檔名、小孩）推導（F6）：同一份備份對同一個小孩只補一次。
+            let restored = try PreActivationStarRestore.apply(plan.items, backupName: plan.backupName,
+                                                              children: restorableChildren,
                                                               context: modelContext)
             if restored.isEmpty {
                 notice = StarRestoreNotice(
@@ -521,10 +536,19 @@ struct PreActivationBackupsView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { restoreNotice = notice }
     }
 
-    /// 確認清單：每位小孩的變動行 ＋ 最後一行說明。
-    static func restoreSummary(_ items: [PreActivationStarRestore.Item]) -> String {
-        (restoreLines(items)
-         + [String(localized: "差額會記成星星調整，同步給全家；只會補星，不會減少任何星星。")])
+    /// 確認清單：每位小孩的變動行（＋「家庭資料目前 N 顆」，F6）＋ 最後一行說明。
+    /// - Parameter familyStars: canonical 每個小孩的目前星星；讀不到（離線）就是空的、不寫那一行。
+    ///   家長看得到「家庭資料其實已經是 42 顆」時，就不會在另一台的匯入還沒發布前又補一次。
+    static func restoreSummary(_ items: [PreActivationStarRestore.Item],
+                               familyStars: [UUID: Int] = [:]) -> String {
+        var lines: [String] = []
+        for item in items {
+            lines.append(contentsOf: restoreLines([item]))
+            if let family = familyStars[item.childId] {
+                lines.append(String(localized: "\(item.name)：家庭資料目前 \(family) 顆"))
+            }
+        }
+        return (lines + [String(localized: "差額會記成星星調整，同步給全家；只會補星，不會減少任何星星。")])
             .joined(separator: "\n")
     }
 
@@ -594,6 +618,10 @@ struct PreActivationBackupsView: View {
 struct StarRestorePlan: Identifiable {
     let id = UUID()
     let items: [PreActivationStarRestore.Item]
+    /// 1.17.1 第二輪（F6）：備份檔名（事件 id 由它和小孩推導）。
+    var backupName: String? = nil
+    /// 1.17.1 第二輪（F6）：canonical 每個小孩的目前星星（確認視窗「家庭資料目前 N 顆」）。
+    var familyStars: [UUID: Int] = [:]
 }
 
 /// 1.17.1 還原星星：結果或錯誤的提示。

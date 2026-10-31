@@ -568,7 +568,9 @@ final class StarEventRecorderTests: XCTestCase {
 
     // MARK: - 1.17.1 家長校正星星（PointsService.adjustStars）
 
-    /// 1.17.1 校正星星：`adj:` 事件，δ 是**夾過的實際值**；累積星星只加不減（等級不倒退）。
+    /// 1.17.1 校正星星：`adj:` 事件，δ 是**夾過的實際值**。
+    /// 1.17.1 第二輪（F5）改了下半段：累積星星不再「只加不減」，預設和目前星星對稱（夾過的 dCur），
+    /// 明確給的 dTot 照給的值（下限是「累積 ≥ 目前」）。這支測試原本釘的是舊規則（−20／−3 → 累積不動）。
     func testAdjustStarsRecordsAnAdjustmentWithTheClampedDelta() throws {
         enable()
         let container = try makeContainer()
@@ -587,15 +589,58 @@ final class StarEventRecorderTests: XCTestCase {
         XCTAssertEqual(fixture.child.totalStarsEarned, 105)
         XCTAssertNotNil(fixture.child.starsUpdatedAt, "星星群組的時鐘要前推")
 
-        // 往下校正：超過餘額的部分夾掉，事件記實際的 −15；累積星星的負差額當 0。
+        // 往下校正：超過餘額的部分夾掉，事件記實際的 −15；明確給的累積差額 −3 照記（F5）。
         XCTAssertTrue(PointsService.adjustStars(child: fixture.child, dCur: -20, dTot: -3))
         let lower = try XCTUnwrap(events().first { $0.id != raise.id })
         XCTAssertTrue(lower.src.hasPrefix("adj:"))
         XCTAssertNotEqual(lower.src, raise.src, "每次校正一個新 id（沒有冪等性，靠按鈕防連點）")
         XCTAssertEqual(lower.dCur, -15, "記名目的 −20 會讓建立者端扣得比本機多")
-        XCTAssertEqual(lower.dTot, 0)
+        XCTAssertEqual(lower.dTot, -3)
         XCTAssertEqual(fixture.child.currentStars, 0)
-        XCTAssertEqual(fixture.child.totalStarsEarned, 105, "等級不倒退")
+        XCTAssertEqual(fixture.child.totalStarsEarned, 102)
+    }
+
+    /// 1.17.1 第二輪（F5）：誤按 +100 再 −100——目前與累積星星都回到原值，事件一正一負對稱
+    /// （以前累積星星只加不減，等級永久跳升）。
+    func testAdjustStarsUpThenDownRestoresTheTotal() throws {
+        enable()
+        let container = try makeContainer()
+        let context = container.mainContext
+        let fixture = try seed(in: context, stars: 37, total: 50)
+
+        XCTAssertTrue(PointsService.adjustStars(child: fixture.child, dCur: 100))
+        XCTAssertEqual(fixture.child.currentStars, 137)
+        XCTAssertEqual(fixture.child.totalStarsEarned, 150)
+        XCTAssertTrue(PointsService.adjustStars(child: fixture.child, dCur: -100))
+        XCTAssertEqual(fixture.child.currentStars, 37)
+        XCTAssertEqual(fixture.child.totalStarsEarned, 50, "累積星星回到原值，等級不會永久跳升")
+        let all = events()
+        XCTAssertEqual(all.count, 2)
+        XCTAssertEqual(all.map(\.dCur).reduce(0, +), 0)
+        XCTAssertEqual(all.map(\.dTot).reduce(0, +), 0, "建立者端套用後累積星星也回到原值")
+    }
+
+    /// 1.17.1 第二輪（F5）：套用後一定維持「累積 ≥ 目前」——下修的累積差額下限＝−(累積 − 改完的目前)。
+    func testAdjustStarsNeverLeavesTheTotalBelowTheCurrentStars() throws {
+        // 純函式：37／50，往下 −5 → 累積 −5（45 ≥ 32）；要求累積 −40 → 夾到 −18（32 ＝ 32）。
+        XCTAssertEqual(PointsService.correctedDeltas(currentStars: 37, totalStarsEarned: 50, dCur: -5).tot, -5)
+        XCTAssertEqual(PointsService.correctedDeltas(currentStars: 37, totalStarsEarned: 50, dCur: -5, dTot: -40).tot, -18)
+        // 往上：累積照加；舊資料「累積 < 目前」（10／8）往上 +5 → 累積補到 15。
+        XCTAssertEqual(PointsService.correctedDeltas(currentStars: 37, totalStarsEarned: 50, dCur: 5).tot, 5)
+        XCTAssertEqual(PointsService.correctedDeltas(currentStars: 10, totalStarsEarned: 8, dCur: 5).tot, 7)
+        // 夾到 0 的目前星星：dCur −50 → −37，累積跟著 −37。
+        let clamped = PointsService.correctedDeltas(currentStars: 37, totalStarsEarned: 50, dCur: -50)
+        XCTAssertEqual(clamped.cur, -37)
+        XCTAssertEqual(clamped.tot, -37)
+
+        enable()
+        let container = try makeContainer()
+        let context = container.mainContext
+        let fixture = try seed(in: context, stars: 37, total: 50)
+        XCTAssertTrue(PointsService.adjustStars(child: fixture.child, dCur: -5, dTot: -40))
+        XCTAssertEqual(fixture.child.currentStars, 32)
+        XCTAssertEqual(fixture.child.totalStarsEarned, 32, "被夾住：累積不低於目前")
+        XCTAssertEqual(try onlyEvent().dTot, -18, "事件記夾過的實際差額")
     }
 
     /// 開關關閉（1.16 路線）：照常直接改值、一個位元都不寫；差額為 0 是 no-op。
@@ -641,8 +686,11 @@ final class StarEventRecorderTests: XCTestCase {
                       "EditChildView 有「星星校正」一節")
         let page = try source("KidHabitTracker/Views/Parent/StarCorrectionViews.swift")
         XCTAssertTrue(page.contains("ParentPINGateSheet("), "校正前先過家長 PIN")
-        XCTAssertTrue(page.contains("PointsService.adjustStars(child: child, dCur: dCur, dTot: max(0, dCur))"))
-        let adjust = try XCTUnwrap(page.range(of: "PointsService.adjustStars(child: child, dCur: dCur, dTot: max(0, dCur))"))
+        // 1.17.1 第二輪（F5）：累積星星對稱（dTot 預設＝dCur），不再傳 `max(0, dCur)`。
+        XCTAssertTrue(page.contains("PointsService.adjustStars(child: child, dCur: dCur)"))
+        XCTAssertFalse(page.contains("dTot: max(0, dCur)"))
+        XCTAssertTrue(page.contains("PointsService.correctedDeltas("), "預覽的累積星星和套用同一個函式")
+        let adjust = try XCTUnwrap(page.range(of: "PointsService.adjustStars(child: child, dCur: dCur)"))
         let save = try XCTUnwrap(page.range(of: "try modelContext.save()", range: adjust.upperBound..<page.endIndex))
         let commit = try XCTUnwrap(page.range(of: "StarEventRecorder.shared.commit()", range: save.upperBound..<page.endIndex))
         XCTAssertLessThan(save.lowerBound, commit.lowerBound, "存檔成功才 commit")

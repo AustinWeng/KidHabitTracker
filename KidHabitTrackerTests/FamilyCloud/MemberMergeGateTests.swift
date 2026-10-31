@@ -554,6 +554,34 @@ final class MemberMergeGateTests: XCTestCase {
         XCTAssertEqual(merged.children.first?.currentStars, 7)
     }
 
+    /// 1.17.1 第二輪（H2）：建立者本機**沒有**、但 B（`extStarsWritten` 暫存）有的小孩——建立者自己刪掉、
+    /// 成員按［保留］寫回——中和成 B 的值，不是 0；B 沒有、vault 有的用 vault；都沒有（成員新建）照舊 0。
+    /// 本機有的永遠用本機。成員記錄的星星值（999）一格都進不來。
+    func testChildMissingLocallyButKnownToTheBaselineIsNeutralizedToTheBaseline() throws {
+        let deletedHere = childId("deleted-here")
+        let onlyVaulted = childId("only-vaulted")
+        let local = [knownChild: StarsValue(currentStars: 5, totalStarsEarned: 5)]
+        let baseline = [knownChild: StarsValue(currentStars: 77, totalStarsEarned: 77),
+                        deletedHere: StarsValue(currentStars: 42, totalStarsEarned: 50, starsUpdatedAt: t0)]
+        let vaulted = [onlyVaulted: StarsValue(currentStars: 9, totalStarsEarned: 12),
+                       deletedHere: StarsValue(currentStars: 1, totalStarsEarned: 1)]
+        let stars = MemberMergeGate.neutralizationStars(local: local, baseline: baseline, vaulted: vaulted)
+        XCTAssertEqual(stars[knownChild]?.currentStars, 5, "本機有的用本機")
+        XCTAssertEqual(stars[deletedHere]?.currentStars, 42, "本機沒有 → B")
+        XCTAssertEqual(stars[onlyVaulted]?.currentStars, 9, "B 也沒有 → vault")
+        XCTAssertNil(stars[memberChild], "成員新建的不在裡面 → 中和成 0")
+
+        let dto = try record(snapshot: snapshot(children: [child(deletedHere, current: 999, total: 999, clock: t0),
+                                                           child(memberChild, name: "沛沛", current: 999, total: 999,
+                                                                 clock: t0)]))
+        let merged = try XCTUnwrap(verdict(dto, roster: roster(), context: context(localStars: stars)).mergedSnapshot)
+        let back = try XCTUnwrap(merged.children.first { $0.id == deletedHere })
+        XCTAssertEqual(back.currentStars, 42)
+        XCTAssertEqual(back.totalStarsEarned, 50)
+        XCTAssertEqual(back.starsUpdatedAt, .distantPast, "時鐘照樣 distantPast：本機一側（或 V）一定贏")
+        XCTAssertEqual(merged.children.first { $0.id == memberChild }?.currentStars, 0)
+    }
+
     /// **合併不會把成員的星星值帶進來**：中和過的快照餵給真正的 `SnapshotMergeService`，
     /// 建立者的值一定贏；對照組（沒中和）則會被成員的較新時鐘蓋掉。
     func testMergeNeverImportsMemberStars() throws {
@@ -677,10 +705,11 @@ final class MemberMergeGateTests: XCTestCase {
 
         XCTAssertEqual(plan.chain.map(\.familyName), ["canonical", "比較舊", "比較新"])
         // PR7 驗收必修 3：合併過內容的那一位也帶著記錄上的暱稱（名單要更新 label）。
+        // 1.17.1 第二輪（M12）：也帶記錄的 modificationDate（名單的 lastSeenAt 記它）。
         XCTAssertEqual(plan.absorbed, [MemberMergeGate.AbsorbedMember(memberId: m1, recordChangeTag: "tag-1",
-                                                                      label: "媽媽的 iPhone"),
+                                                                      label: "媽媽的 iPhone", modificationDate: at(10)),
                                        MemberMergeGate.AbsorbedMember(memberId: m2, recordChangeTag: "tag-2",
-                                                                      label: "媽媽的 iPhone")])
+                                                                      label: "媽媽的 iPhone", modificationDate: at(20))])
         XCTAssertFalse(plan.stoppedEarly)
     }
 
@@ -807,6 +836,24 @@ final class MemberMergeGateTests: XCTestCase {
         let verdict = verdict(dto, roster: absorbed, context: context())
         XCTAssertEqual(verdict.skipReason, .alreadyAbsorbed)
         XCTAssertEqual(verdict.events.count, 1)
+    }
+
+    /// 1.17.1 第二輪（M12）：名單要記的是**記錄的 modificationDate**——fold 把它帶到 `sighted`／`absorbed`
+    /// （以前名單記讀到的 now，讀得到記錄就天天刷新，「久未同步」永遠不出現）。
+    func testFoldCarriesTheRecordModificationDateForTheRoster() throws {
+        let absorbedDto = try record(modifiedAt: at(-days(10)), tag: "tag-8",
+                                     snapshot: snapshot(children: [child(knownChild)]))
+        let sightedDto = try record(memberId: m2, modifiedAt: at(-days(40)), tag: "tag-7",
+                                    snapshot: snapshot(children: [child(knownChild)]))
+        let roster = roster(extra: [rosterMember(m2, absorbedTag: "tag-7")])
+        let ctx = context(now: t0)
+        let plan = MemberMergeGate.fold([evaluation(absorbedDto, roster: roster, context: ctx),
+                                         evaluation(sightedDto, roster: roster, context: ctx)],
+                                        canonical: nil, mayStillMerge: { true })
+
+        XCTAssertEqual(plan.absorbed.map(\.modificationDate), [at(-days(10))])
+        XCTAssertEqual(plan.sighted.map(\.memberId), [m2])
+        XCTAssertEqual(plan.sighted.map(\.modificationDate), [at(-days(40))])
     }
 
     /// 標記不同 → 照常解、照常合。

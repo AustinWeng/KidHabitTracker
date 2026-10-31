@@ -344,8 +344,9 @@ final class CreatorDeletionDetectorTests: XCTestCase {
 
     // MARK: - HeldDeletionPolicy（設計 §6.2）
 
-    /// 小孩且時數 > 0 → held（heldUntil 從**標記時間**起算、tombstoneAt 取整秒、帶暱稱）；非小孩、時數 0、
-    /// 收到時已過期 → immediate。
+    /// 小孩且時數 > 0 → held（tombstoneAt 取整秒、帶暱稱）；非小孩、時數 0 → immediate。
+    /// 1.17.1 第二輪（M5）：heldUntil 改從**建立者偵測到的時間**起算——這支測試原本釘的是「從標記時間起算、
+    /// 收到時已過期 → immediate」，T1 的 iPad 幾週後才開時延遲形同失效。
     func testSplitHoldsOnlyChildrenAndOnlyWhileTheHoldIsStillAhead() {
         let child = DetectedDeletion(candidate: candidate(.profile, deletedAt: at(-3_600.6)), title: "小倢",
                                      byMemberId: m1, entityClock: t0)
@@ -359,23 +360,31 @@ final class CreatorDeletionDetectorTests: XCTestCase {
         let held = split.held[0]
         XCTAssertEqual(held.childId, childId)
         XCTAssertEqual(held.tombstoneAt, at(-3_601), "整秒")
-        XCTAssertEqual(held.heldUntil, at(-3_601 + 86_400), "從標記時間起算，不是從偵測時間")
+        XCTAssertEqual(held.heldUntil, DeletionKey.wholeSecond(t0).addingTimeInterval(86_400),
+                       "從偵測時間起算（M5），不是從標記時間")
         XCTAssertEqual(held.byMemberId, m1)
         XCTAssertEqual(held.byLabel, "媽媽的 iPhone")
 
         XCTAssertEqual(HeldDeletionPolicy.split([child, template], hours: 0, now: t0, byLabel: label).immediate, [child, template],
                        "時數 0：全部立即")
         XCTAssertTrue(HeldDeletionPolicy.split([child], hours: 0, now: t0, byLabel: label).held.isEmpty)
-        // 標記 3 天前寫的、時數 24 → 收到時已過期 → 立即。
+        // M5：標記 3 天前寫的（成員 iPad 幾天後才上傳）、時數 24 → 照樣延遲 24 小時，從現在起算；
+        // tombstoneAt 仍是成員原始標記（摘要的鍵、決定配對靠它）。
         let stale = DetectedDeletion(candidate: candidate(.profile, deletedAt: at(-3 * 86_400)), title: "小倢",
                                      byMemberId: m1, entityClock: t0)
-        let expired = HeldDeletionPolicy.split([stale], hours: 24, now: t0, byLabel: label)
-        XCTAssertEqual(expired.immediate, [stale])
-        XCTAssertTrue(expired.held.isEmpty)
-        // 剛好到期（heldUntil == now）也算過期。
+        let late = HeldDeletionPolicy.split([stale], hours: 24, now: t0, byLabel: label)
+        XCTAssertTrue(late.immediate.isEmpty, "以前收到時已過期 → 立即硬刪；現在家長仍有完整 24 小時可以撤銷")
+        XCTAssertEqual(late.held.first?.tombstoneAt, at(-3 * 86_400))
+        XCTAssertEqual(late.held.first?.heldUntil, DeletionKey.wholeSecond(t0).addingTimeInterval(86_400))
+        // 剛好 24 小時前的標記：一樣從現在起算。
         let edge = DetectedDeletion(candidate: candidate(.profile, deletedAt: at(-86_400)), title: "小倢",
                                     byMemberId: m1, entityClock: t0)
-        XCTAssertTrue(HeldDeletionPolicy.split([edge], hours: 24, now: t0, byLabel: label).held.isEmpty)
+        XCTAssertEqual(HeldDeletionPolicy.split([edge], hours: 24, now: t0, byLabel: label).held.count, 1)
+        // 標記在未來（快錶成員，已夾到 ≤ 記錄時間＋5 分鐘）：取較晚的那一個起算。
+        let ahead = DetectedDeletion(candidate: candidate(.profile, deletedAt: at(240)), title: "小倢",
+                                     byMemberId: m1, entityClock: t0)
+        XCTAssertEqual(HeldDeletionPolicy.split([ahead], hours: 24, now: t0, byLabel: label).held.first?.heldUntil,
+                       at(240 + 86_400))
         XCTAssertEqual(HeldDeletionPolicy.defaultHours, 24)
     }
 

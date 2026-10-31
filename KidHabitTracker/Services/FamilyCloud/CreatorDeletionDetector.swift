@@ -228,8 +228,12 @@ enum HeldDeletionPolicy {
 
     /// `kind == profile` 且 `hours > 0` 的新刪除 → held；其餘 → immediate。
     ///
-    /// **`heldUntil` 從標記時間起算**，不是從偵測時間：成員離線三天才上傳的刪除，建立者收到時已經過期，
-    /// 直接走立即路徑（沒有人會在三天後才想撤銷一個三天前的刪除）。`tombstoneAt` 取整秒，和摘要的鍵同單位。
+    /// **`heldUntil` 從建立者偵測到的時間起算**（1.17.1 第二輪 M5；以前從成員的標記時間起算）：
+    /// T1 的成員 iPad 幾週後才開、或建立者手機幾天沒開，偵測時延遲早就到期 → 同一輪立即進
+    /// `Family.tombstones`（經私有庫鏡射到建立者 Apple ID 的 1.13 裝置當場硬刪）＋發布，兩段式卡片才剛出現，
+    /// 家長根本沒有撤銷的機會。改成從 `now` 起算，每一筆小孩刪除都保證有完整的延遲時數可以撤銷。
+    /// 標記若在未來（成員時鐘快，已被 (e) 夾到 ≤ 記錄時間＋5 分鐘），取兩者較晚的。
+    /// `tombstoneAt` 仍是成員原始標記的整秒（摘要的鍵、決定配對都靠它）。
     static func split(_ detected: [DetectedDeletion],
                       hours: Int64,
                       now: Date,
@@ -238,7 +242,8 @@ enum HeldDeletionPolicy {
         for deletion in detected {
             guard deletion.isChild, hours > 0 else { split.immediate.append(deletion); continue }
             let tombstoneAt = DeletionKey.wholeSecond(deletion.candidate.deletedAt)
-            let until = HeldTombstone.heldUntil(tombstoneAt: tombstoneAt, hours: hours)
+            let until = HeldTombstone.heldUntil(tombstoneAt: max(tombstoneAt, DeletionKey.wholeSecond(now)),
+                                                hours: hours)
             guard until > now else { split.immediate.append(deletion); continue }
             split.held.append(HeldTombstone(childId: deletion.id, tombstoneAt: tombstoneAt, heldUntil: until,
                                             byMemberId: deletion.byMemberId, byLabel: byLabel(deletion.byMemberId)))

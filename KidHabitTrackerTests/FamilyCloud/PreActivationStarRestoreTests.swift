@@ -290,7 +290,11 @@ final class PreActivationStarRestoreTests: XCTestCase {
         XCTAssertTrue(page.contains("Label(\"還原這份備份的星星\", systemImage: \"star.circle\")"))
         XCTAssertTrue(page.contains("ParentPINGateSheet("), "還原前先過家長 PIN")
         XCTAssertTrue(page.contains("PreActivationStarRestore.loadBackup(at: url)"))
-        XCTAssertTrue(page.contains("PreActivationStarRestore.apply(items, children: restorableChildren,"))
+        // 1.17.1 第二輪（F6）：事件 id 由（備份檔名、小孩）推導，所以呼叫端要帶檔名。
+        XCTAssertTrue(page.contains("PreActivationStarRestore.apply(plan.items, backupName: plan.backupName,"))
+        XCTAssertTrue(page.contains("PreActivationStarRestore.alreadyRestored("), "已還原過的小孩不再列")
+        XCTAssertTrue(page.contains("CloudKitSyncService.shared.canonicalCurrentStars(code: code)"),
+                      "確認視窗的「家庭資料目前 N 顆」讀 canonical")
         XCTAssertTrue(page.contains("if restored.isEmpty {"), "套用當下已經沒有差額：照實說、不同步")
         XCTAssertTrue(page.contains("CloudKitSyncService.shared.sync("), "還原後立即同步")
         XCTAssertTrue(page.contains("這份備份的星星沒有比現在多"), "沒有正差額要明說、不動資料")
@@ -308,6 +312,135 @@ final class PreActivationStarRestoreTests: XCTestCase {
         XCTAssertTrue(summary.contains("小明"), summary)
     }
 
+    // MARK: - 1.17.1 第二輪（F6）：同一份備份對同一個小孩只補一次
+
+    /// 事件 id 由（備份檔名、小孩）推導：同一組永遠同一個 id，換檔名或換小孩就不同；src 是 `adj:`（雜湊後看不到代碼）。
+    func testRestoreEventIdIsReproducibleFromBackupNameAndChild() {
+        let kid = UUID(), other = UUID()
+        let name = "\(code)-20261030-101500.json"
+        let first = PreActivationStarRestore.restoreSource(backupName: name, childId: kid)
+        XCTAssertEqual(first, PreActivationStarRestore.restoreSource(backupName: name, childId: kid))
+        XCTAssertTrue(first.hasPrefix("adj:"), first)
+        XCTAssertFalse(first.contains(code), "記錄上不出現家庭代碼")
+        XCTAssertNotEqual(first, PreActivationStarRestore.restoreSource(backupName: "\(code)-20261031-090000.json",
+                                                                       childId: kid))
+        XCTAssertNotEqual(first, PreActivationStarRestore.restoreSource(backupName: name, childId: other))
+        XCTAssertEqual(PreActivationStarRestore.restoreEventId(backupName: name, childId: kid),
+                       StarEventLedger.eventId(src: first))
+    }
+
+    /// 同一份備份按兩次：第一次 37 → 42 記一筆；小孩接著花掉 10 顆（32），備份看起來又「多 10」——
+    /// 第二次**跳過**、不記第二筆、不改星星（以前每次一個新 `adj:`，建立者會套用兩次）。
+    func testSameBackupAppliedTwiceRecordsOnlyOneEvent() throws {
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: member))
+        let fixture = try seed(stars: 37, total: 50)
+        let backup = snapshot([childSnap(fixture.kid.id, "小明", stars: 42, total: 60)])
+        let name = "\(code)-20261030-101500.json"
+
+        let first = try PreActivationStarRestore.apply(
+            PreActivationStarRestore.plan(backup: backup, children: [fixture.kid]),
+            backupName: name, children: [fixture.kid], context: fixture.context, defaults: defaults)
+        XCTAssertEqual(first.count, 1)
+        XCTAssertEqual(fixture.kid.currentStars, 42)
+        let id = PreActivationStarRestore.restoreEventId(backupName: name, childId: fixture.kid.id)
+        XCTAssertEqual(outbox.committedEvents(code: code).map(\.id), [id])
+        XCTAssertTrue(PreActivationStarRestore.restoredEventIds(in: defaults).contains(id), "成功才記下")
+
+        fixture.kid.currentStars = 32   // 小孩花掉 10 顆
+        try fixture.context.save()
+        let again = PreActivationStarRestore.plan(backup: backup, children: [fixture.kid])
+        XCTAssertEqual(again.first?.dCur, 10, "備份看起來又多 10")
+        XCTAssertEqual(PreActivationStarRestore.alreadyRestored(again, backupName: name,
+                                                                recorded: PreActivationStarRestore.knownRestoreIds(defaults: defaults)),
+                       [fixture.kid.id], "畫面在清單就先拿掉")
+        let second = try PreActivationStarRestore.apply(again, backupName: name, children: [fixture.kid],
+                                                        context: fixture.context, defaults: defaults)
+        XCTAssertTrue(second.isEmpty, "同一份備份對同一個小孩只補一次")
+        XCTAssertEqual(fixture.kid.currentStars, 32)
+        XCTAssertEqual(outbox.allEvents(code: code).count, 1, "只有一筆事件")
+
+        // outbox 已經被建立者套用清掉之後（只剩本機記錄），一樣擋得住。
+        try outbox.remove(ids: [id], code: code)
+        XCTAssertTrue(try PreActivationStarRestore.apply(again, backupName: name, children: [fixture.kid],
+                                                         context: fixture.context, defaults: defaults).isEmpty)
+        XCTAssertTrue(outbox.allEvents(code: code).isEmpty)
+    }
+
+    /// 兩份不同的備份：各自一筆（id 不同），第二份只補它比現在多的部分。
+    func testTwoDifferentBackupsEachRecordOneEvent() throws {
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: member))
+        let fixture = try seed(stars: 37, total: 50)
+        let older = "\(code)-20261029-080000.json", newer = "\(code)-20261030-101500.json"
+
+        _ = try PreActivationStarRestore.apply(
+            PreActivationStarRestore.plan(backup: snapshot([childSnap(fixture.kid.id, "小明", stars: 40, total: 53)]),
+                                          children: [fixture.kid]),
+            backupName: older, children: [fixture.kid], context: fixture.context, defaults: defaults)
+        _ = try PreActivationStarRestore.apply(
+            PreActivationStarRestore.plan(backup: snapshot([childSnap(fixture.kid.id, "小明", stars: 42, total: 60)]),
+                                          children: [fixture.kid]),
+            backupName: newer, children: [fixture.kid], context: fixture.context, defaults: defaults)
+
+        let events = outbox.committedEvents(code: code)
+        XCTAssertEqual(Set(events.map(\.id)),
+                       [PreActivationStarRestore.restoreEventId(backupName: older, childId: fixture.kid.id),
+                        PreActivationStarRestore.restoreEventId(backupName: newer, childId: fixture.kid.id)])
+        XCTAssertEqual(events.map(\.dCur).reduce(0, +), 5, "37 → 40（+3）→ 42（+2），不重複加")
+        XCTAssertEqual(fixture.kid.currentStars, 42)
+    }
+
+    /// 確認視窗：每位小孩多一行「家庭資料目前 N 顆」（canonical）；讀不到 canonical 時不寫那一行。
+    func testRestoreSummaryShowsTheFamilyDataStars() {
+        let kid = UUID()
+        let item = PreActivationStarRestore.Item(childId: kid, name: "小明", currentStars: 37, backupStars: 42,
+                                                 currentTotal: 50, backupTotal: 60, dCur: 5, dTot: 10)
+        let withFamily = PreActivationBackupsView.restoreSummary([item], familyStars: [kid: 40])
+        let familyLine = String(localized: "\(item.name)：家庭資料目前 \(40) 顆")
+        XCTAssertTrue(withFamily.contains(familyLine), withFamily)
+        XCTAssertTrue(withFamily.contains("40"), withFamily)
+        let offline = PreActivationBackupsView.restoreSummary([item])
+        XCTAssertFalse(offline.contains("40"), offline)
+    }
+
+    // MARK: - 1.17.1 第二輪（S2：F5／F6／M12／M13／H3／M1）新字串三語
+
+    /// 第二輪 S2 新增的字串，編進 App bundle 的 en／ja 表都查得到（不是退回中文 key）。
+    func testRound2S2StringsAreLocalizedInEnglishAndJapanese() throws {
+        let keys = [
+            // F5 校正星星
+            "差額會記成一筆星星調整，同步給全家。累積星星（決定等級）會跟著同樣增減。",
+            "累積星星會變成 %lld（等級：%@）",
+            "往下校正時累積星星也會一起減少，等級可能下降。",
+            // F6 還原星星
+            "%@：家庭資料目前 %lld 顆",
+            "這份備份的星星已經還原過了，同一份備份不會再補一次。",
+            // M12 家庭成員頁
+            "超過 60 天沒同步",
+            "這台超過 60 天沒有傳回修改，之前的修改不會再合併進家庭資料（星星照常）。請在那台打開點點任務同步一次。",
+            // M13 清除確認頁
+            "「雙向同步前的備份」也會一起刪除。需要的話，請先到「設定 → 資料管理 → 雙向同步前的備份」分享保存。",
+            // H3 建立者只清除這台
+            "還有變動沒有發布給家庭",
+            "這台還有 %lld 筆星星變動、%lld 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？",
+            // M1 小孩端入口
+            "需要家長在這台完成一次設定",
+            "請家長點這裡、輸入家長 PIN。完成之前，這台的任務和星星不會傳給全家。",
+            "這台要由家長完成一次設定，請輸入家長 PIN。",
+        ]
+        for lproj in ["en", "ja"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            for key in keys {
+                let value = bundle.localizedString(forKey: key, value: "MISSING", table: nil)
+                XCTAssertNotEqual(value, "MISSING", "\(lproj) 缺：\(key)")
+                XCTAssertNotEqual(value, key, "\(lproj) 還是中文原文：\(key)")
+            }
+            XCTAssertEqual(bundle.localizedString(
+                forKey: "差額會記成一筆星星調整，同步給全家。往下校正時累積星星不會減少（等級不倒退）。",
+                value: "MISSING", table: nil), "MISSING", "\(lproj)：F5 改了規則，舊文案已沒有呼叫點，catalog 也拿掉")
+        }
+    }
+
     // MARK: - 1.17.1 新字串三語
 
     /// 1.17.1 三項修正新增的字串，編進 App bundle 的 en／ja 表都查得到（不是退回中文 key）。
@@ -321,7 +454,7 @@ final class PreActivationStarRestoreTests: XCTestCase {
             "校正星星會改動小孩的星星，請輸入家長 PIN。",
             "目標星數",
             "%lld → %lld（%@）",
-            "差額會記成一筆星星調整，同步給全家。往下校正時累積星星不會減少（等級不倒退）。",
+            "差額會記成一筆星星調整，同步給全家。累積星星（決定等級）會跟著同樣增減。",
             "星星校正沒有存成功，星星沒有變動，請再試一次。",
             "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話可到「設定 → 小孩管理」點這個小孩，按「校正星星」調整。",
             // 修復 1：§6 保留這台多出的星星

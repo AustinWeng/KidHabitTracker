@@ -74,16 +74,18 @@ final class FamilyRosterTests: XCTestCase {
     }
 
     /// 已經在名單上的人再被查到：只更新 lastSeenAt／label，**狀態不動**。
+    /// 1.17.1 第二輪（M12）：lastSeenAt 記**記錄的 modificationDate**（at(20)），不是查到的時間（at(30)）。
     func testDiscoveryOfAKnownMemberOnlyRefreshesTheTimestamp() throws {
         var roster = self.roster([member("_m1", status: MemberRosterStatus.active, lastSeenAt: t0)])
-        let outcome = roster.discovered([record("_m1", label: "爸爸的 iPad")], code: code, me: me, now: at(30))
+        let outcome = roster.discovered([record("_m1", label: "爸爸的 iPad", modifiedAt: at(20))],
+                                        code: code, me: me, now: at(30))
 
         XCTAssertEqual(outcome.added, [])
         XCTAssertEqual(outcome.refreshed, ["_m1"])
         XCTAssertEqual(outcome.unknownCount, 0)
         let stored = try XCTUnwrap(roster.member(memberId: "_m1"))
         XCTAssertEqual(stored.status, MemberRosterStatus.active, "發現流程永遠不改狀態")
-        XCTAssertEqual(stored.lastSeenAt, at(30))
+        XCTAssertEqual(stored.lastSeenAt, at(20), "記錄的修改時間（M12）")
         XCTAssertEqual(stored.label, "爸爸的 iPad")
     }
 
@@ -155,7 +157,8 @@ final class FamilyRosterTests: XCTestCase {
         XCTAssertEqual(outcome.added, [])
         XCTAssertEqual(roster.members.count, 1, "名單一筆都沒有長大")
         let known = try XCTUnwrap(roster.member(memberId: "_known"))
-        XCTAssertEqual(known.lastSeenAt, at(60), "已知成員的最後出現時間照樣更新")
+        // 1.17.1 第二輪（M12）：最後出現時間記記錄的 modificationDate（`record` 預設 t0），不是查到的 at(60)。
+        XCTAssertEqual(known.lastSeenAt, t0, "已知成員的最後出現時間照樣更新")
     }
 
     // MARK: - 2. 核准：一定要家長 PIN（§3.4）
@@ -305,12 +308,12 @@ final class FamilyRosterTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(roster.member(memberId: "_m1")).missingSince, at(10))
 
         // 記錄回來了（成員重新登入）：標記清掉。
-        let back = roster.noteFetch([.found(record("_m1", label: "媽媽的 iPhone"))],
+        let back = roster.noteFetch([.found(record("_m1", label: "媽媽的 iPhone", modifiedAt: at(45)))],
                                     code: code, me: me, now: at(50))
         XCTAssertEqual(back.seen, ["_m1"])
         stored = try XCTUnwrap(roster.member(memberId: "_m1"))
         XCTAssertNil(stored.missingSince)
-        XCTAssertEqual(stored.lastSeenAt, at(50))
+        XCTAssertEqual(stored.lastSeenAt, at(45), "記錄的修改時間（1.17.1 第二輪 M12），不是讀到的時間")
         XCTAssertEqual(stored.label, "媽媽的 iPhone")
     }
 
@@ -353,6 +356,38 @@ final class FamilyRosterTests: XCTestCase {
 
         let stale = Set(roster.staleMembers(now: t0).map(\.memberId))
         XCTAssertEqual(stale, ["_fresh", "_old"], "記錄已不在、或超過 30 天沒看到；removed 不算")
+    }
+
+    /// 1.17.1 第二輪（M12）：讀得到記錄、但記錄本身 70 天沒更新的成員——以前 lastSeenAt 記讀到的 now，
+    /// 「久未同步」與 60 天 `.staleContent` 永遠不會出現；現在記記錄的修改時間，兩者都標得出來。
+    func testAReadableButLongUntouchedRecordShowsAsStaleContent() throws {
+        let now = t0
+        var roster = self.roster([
+            member("_quiet", status: MemberRosterStatus.active, lastSeenAt: now.addingTimeInterval(-86_400)),
+            member("_busy", status: MemberRosterStatus.active, lastSeenAt: now.addingTimeInterval(-86_400)),
+            member("_waiting", status: MemberRosterStatus.pending, lastSeenAt: now.addingTimeInterval(-99 * 86_400)),
+        ])
+        _ = roster.noteFetch([.found(record("_quiet", modifiedAt: now.addingTimeInterval(-70 * 86_400))),
+                              .found(record("_busy", modifiedAt: now.addingTimeInterval(-3_600)))],
+                             code: code, me: me, now: now)
+
+        XCTAssertEqual(try XCTUnwrap(roster.member(memberId: "_quiet")).lastSeenAt, now.addingTimeInterval(-70 * 86_400))
+        XCTAssertEqual(Set(roster.staleMembers(now: now).map(\.memberId)), ["_quiet", "_waiting"],
+                       "久未同步照舊含 pending（30 天）")
+        XCTAssertEqual(roster.staleContentMembers(now: now).map(\.memberId), ["_quiet"],
+                       "超過 60 天的 active：合併關卡只收星星、不合併內容（.staleContent），家庭成員頁要標出來；pending 不算")
+        XCTAssertEqual(MemberMergeGate.contentStaleDays, 60)
+    }
+
+    /// 1.17.1 第二輪（M12）：建立者路線的名單更新（sighted／absorbed）一樣記記錄的修改時間。
+    func testPlannerRosterUsesTheRecordModificationDate() throws {
+        var roster = self.roster([member("_m1", status: MemberRosterStatus.active, lastSeenAt: t0)])
+        XCTAssertTrue(roster.absorbed(memberId: "_m1", tag: "tag-2", at: at(90), seenAt: at(80)))
+        let stored = try XCTUnwrap(roster.member(memberId: "_m1"))
+        XCTAssertEqual(stored.lastSeenAt, at(80), "記錄的修改時間")
+        XCTAssertEqual(stored.lastMergedAt, at(90), "合併時間照舊是這一輪")
+        XCTAssertTrue(roster.absorbed(memberId: "_m1", tag: "tag-3", at: at(100)))
+        XCTAssertEqual(try XCTUnwrap(roster.member(memberId: "_m1")).lastSeenAt, at(100), "沒給修改時間就退回 now")
     }
 
     func testExtrasRebuildSendsEveryoneBackToPending() throws {

@@ -683,7 +683,13 @@ final class MemberRecordStoreTests: XCTestCase {
         XCTAssertEqual(noted.seen, ["_p01"])
         XCTAssertEqual(noted.missing, [peerName(3)], "沒種的那一筆＝記錄不在")
         XCTAssertEqual(noted.skipped, [peerName(2)])
-        XCTAssertEqual(try XCTUnwrap(roster.member(memberId: "_p01")).lastSeenAt, now)
+        // 1.17.1 第二輪（M12）：lastSeenAt 記**記錄的 modificationDate**，不是讀到的 now（這支原本釘的是 now）。
+        let seenRecord = outcome.results.compactMap { result -> MemberRecordDTO? in
+            if case .found(let dto) = result, dto.memberId == "_p01" { return dto }
+            return nil
+        }.first
+        XCTAssertNotNil(seenRecord?.modificationDate)
+        XCTAssertEqual(try XCTUnwrap(roster.member(memberId: "_p01")).lastSeenAt, seenRecord?.modificationDate)
         XCTAssertNil(try XCTUnwrap(roster.member(memberId: "_p02")).lastSeenAt, "略過的一格都不動")
         XCTAssertEqual(try XCTUnwrap(roster.member(memberId: "_p03")).missingSince, now)
     }

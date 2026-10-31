@@ -279,6 +279,74 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertNil(creatorStore.loadMirror(code: code))
     }
 
+    // MARK: - 1.17.1 第二輪（H3）：建立者裝置「只清除這台」先送、再盤點
+
+    /// 純函式：outbox 還有沒發布的星星變動、或 journal 還有沒寫進記錄的刪除紀錄 → 回報筆數、要確認；都沒有 → 不擋。
+    func testCreatorReadinessReportsWhatIsStillUnpublished() throws {
+        let event = StarEvent.general(src: StarEventSource.adjustment(), child: UUID(), dCur: 5, dTot: 5,
+                                      ep: "e", by: StarEvent.creatorAuthor)
+        let entry = DeletionLogEntry(kind: "profile", entityId: UUID().uuidString, deletedAt: now, title: "小倢",
+                                     decision: DeletionDecision.deleted.rawValue)
+        let pending = MemberDeparture.creatorReadiness(outboxEvents: [event, event], journal: [entry])
+        XCTAssertEqual(pending.unpublishedStarEvents, 2)
+        XCTAssertEqual(pending.unpublishedDeletionEntries, 1)
+        XCTAssertTrue(pending.needsConfirmation)
+        XCTAssertTrue(MemberDeparture.creatorReadiness(outboxEvents: [], journal: [entry]).needsConfirmation,
+                      "只有刪除紀錄沒發布也要問")
+        XCTAssertFalse(MemberDeparture.creatorReadiness(outboxEvents: [], journal: []).needsConfirmation)
+
+        // 正式路徑：讀這台的 outbox（committed）與 `<code>.deletions.json`。
+        let outbox = makeOutbox()
+        let deletionStore = CreatorDeletionStore(directory: outbox.directory)
+        _ = try outbox.appendPending(event, code: code, epoch: "e")
+        try outbox.commit(ids: [event.id], code: code)
+        XCTAssertTrue(deletionStore.record([entry], code: code))
+        let onDisk = MemberDeparture.creatorReadiness(code: code, outbox: outbox, deletionStore: deletionStore)
+        XCTAssertEqual(onDisk, MemberDeparture.CreatorReadiness(unpublishedStarEvents: 1, unpublishedDeletionEntries: 1))
+
+        // 判定只認建立者路線寫過的 MemberSyncState（開關關閉時恆為 false）。
+        XCTAssertFalse(MemberDeparture.isCreatorRoute(code: code, defaults: defaults))
+        MemberSyncState(epoch: "e", generation: 1, by: StarEvent.creatorAuthor,
+                        role: FamilySyncRoute.creator.diagnosticName, activated: true).save(code: code, in: defaults)
+        XCTAssertTrue(MemberDeparture.isCreatorRoute(code: code, defaults: defaults))
+        XCTAssertFalse(MemberDeparture.isMemberRoute(code: code, defaults: defaults))
+    }
+
+    /// 接線：建立者分支先 `syncAndWait`、再盤點，有剩就出確認（「仍要清除」才繼續），之後才 arm。
+    func testCreatorClearThisDeviceSyncsAndAsksBeforeWiping() throws {
+        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        let armBody = try body(of: "private func armDeferredDeviceWipe()", in: settings)
+        let branch = try XCTUnwrap(armBody.range(of: "MemberDeparture.isCreatorRoute(code: familyCode)"))
+        let tail = armBody[branch.lowerBound...]
+        let sync = try XCTUnwrap(tail.range(of: "syncService.syncAndWait("))
+        let count = try XCTUnwrap(tail.range(of: "MemberDeparture.creatorReadiness(code: code)"))
+        let ask = try XCTUnwrap(tail.range(of: "creatorUnpublished = readiness"))
+        let arm = try XCTUnwrap(tail.range(of: "DeviceLocalWipe.armClearingLocalState()"))
+        XCTAssertLessThan(sync.lowerBound, count.lowerBound, "先送一次再盤點")
+        XCTAssertLessThan(count.lowerBound, ask.lowerBound)
+        XCTAssertLessThan(ask.lowerBound, arm.lowerBound, "有剩就先問，不直接清")
+        XCTAssertTrue(settings.contains(".alert(\"還有變動沒有發布給家庭\""))
+    }
+
+    /// 1.17.1 第二輪（M13）：清除也刪 §6 啟用前的備份（明文完整家庭資料）——只刪這個代碼的。
+    func testClearLocalSyncStateDeletesThisCodesPreActivationBackups() throws {
+        let outbox = makeOutbox()
+        let backups = tempRoot.appendingPathComponent("PreActivationBackup", isDirectory: true)
+        let mine = try PreActivationBackup.write(Data("{}".utf8), code: code, now: now, in: backups)
+        let mineLater = try PreActivationBackup.write(Data("{}".utf8), code: code, now: now.addingTimeInterval(60), in: backups)
+        let others = try PreActivationBackup.write(Data("{}".utf8), code: "OTHER00002", now: now, in: backups)
+        XCTAssertEqual(PreActivationBackup.files(in: backups).count, 3)
+
+        MemberDeparture.clearLocalSyncState(code: code, outbox: outbox,
+                                            creatorStore: CreatorSyncStore(directory: outbox.directory),
+                                            backupDirectory: backups, defaults: defaults)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mine.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mineLater.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: others.path), "別的代碼的備份不動")
+        XCTAssertEqual(PreActivationBackup.clear(code: "", in: backups), 0, "空代碼什麼都不刪")
+    }
+
     /// 三條路都要經過同一個清除函式（UI 無法單元測試，用原始碼比對釘住）：
     /// `retire()`（成員路線的離開／只清這台）、`DeviceLocalWipe.armClearingLocalState()`（建立者與
     /// 1.16 路線的只清這台／離開，含「已被刪除」頁的清除）、`SettingsView.deleteLocalData()`

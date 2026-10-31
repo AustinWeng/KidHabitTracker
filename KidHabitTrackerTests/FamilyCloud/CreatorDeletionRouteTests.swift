@@ -442,6 +442,83 @@ final class CreatorDeletionRouteTests: XCTestCase {
         XCTAssertTrue(published.tombstones?.contains { $0.id == kid.id } ?? false)
     }
 
+    // MARK: - 1.17.1 第二輪（H2）：建立者自刪小孩 → 成員［保留］→ 建立者合併
+
+    /// 建立者在自己的裝置刪掉 42 顆的小孩（設定頁 → `PendingChildDeletionDecision.confirmDelete`）→ 成員的兩段式卡片
+    /// 按［保留］把他寫回成員記錄 → 建立者合併：小孩復活，**canonical 與本機都是 42 顆**（以前不經 vault／journal，
+    /// `extStarsWritten` 不續帶、(g) 中和成 0 → 全家看到 0 顆）。
+    func testChildTheCreatorDeletedComesBackWithItsStarsWhenAMemberKeepsIt() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 42
+        kid.totalStarsEarned = 50
+        kid.updatedAt = canonicalClock
+        kid.starsUpdatedAt = canonicalClock
+        try world.context.save()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member)])
+        let service = makeService(gateway)
+
+        // 第一輪：建立者路線跑起來（`<code>.deletions.json` 從此存在、鏡像記下發布的 42 顆）。
+        let first = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(first)
+        XCTAssertTrue(deletionStore.exists(code: code))
+
+        // 成員手上那一份（刪除之前），家長在成員裝置按［保留］＝小孩的 updatedAt 晚於建立者的標記。
+        let kept = try memberWorldSnapshot(cloning: world) { family2, _ in
+            let clone = try XCTUnwrap((family2.profiles ?? []).first { $0.id == kid.id })
+            clone.updatedAt = Date().addingTimeInterval(120)
+        }
+
+        // 建立者在設定頁刪小孩：產品碼那一條（SettingsView.deleteChild 呼叫的就是它）。
+        try PendingChildDeletionDecision.confirmDelete(kid, family: world.family, context: world.context,
+                                                       deletionStore: deletionStore)
+        let vault = DeletionVault.sibling(of: directory)
+        XCTAssertTrue(vault.childIds(code: code, now: Date()).contains(kid.id), "自刪也切一份 vault")
+        XCTAssertEqual(vault.canonicalStars(childIds: [kid.id], code: code)[kid.id]?.currentStars, 42,
+                       "vault 記的是這台最近一次發布的 canonical 值")
+        XCTAssertEqual(deletionStore.decided(code: code).first?.decision, .deleted, "journal／決定＝deleted")
+
+        // 第二輪：刪除發布出去；`extStarsWritten` 仍帶著他的 42 顆（vault 內 30 天算 parked）。
+        let second = await service.syncAndWait(family: world.family, profiles: world.family.profiles ?? [],
+                                               context: world.context)
+        XCTAssertTrue(second)
+        let afterDelete = try await serverSnapshot(gateway)
+        XCTAssertFalse(afterDelete.children.contains { $0.id == kid.id })
+        let carried = try await serverStarsWritten(gateway)
+        XCTAssertEqual(carried[kid.id]?.currentStars, 42, "基準暫存續帶")
+        let log = try await serverDeletionLog(gateway)
+        XCTAssertEqual(log.first?.decision, "deleted")
+
+        // 成員按［保留］寫回 → 第三輪：小孩復活、42 顆。
+        await gateway.setMemberRecord(memberRecord(snapshot: kept, tag: "tag-kept"))
+        let third = await service.syncAndWait(family: world.family, profiles: world.family.profiles ?? [],
+                                              context: world.context)
+        XCTAssertTrue(third)
+        let published = try await serverSnapshot(gateway)
+        let back = try XCTUnwrap(published.children.first { $0.id == kid.id }, "成員保留 → 小孩復活")
+        XCTAssertEqual(back.currentStars, 42, "不是 0")
+        XCTAssertEqual(back.totalStarsEarned, 50)
+        let local = try XCTUnwrap((world.family.profiles ?? []).first { $0.id == kid.id })
+        XCTAssertEqual(local.currentStars, 42, "建立者本機也是 42")
+        XCTAssertEqual(local.totalStarsEarned, 50)
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("unexplained=0"), true, service.creatorRoundDiagnostic ?? "nil")
+    }
+
+    /// 接線：設定頁刪小孩走 `confirmDelete`（vault＋journal），不再自己 tombstone＋硬刪。
+    func testSettingsDeleteChildGoesThroughTheVaultAndJournal() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let settings = try String(contentsOf: root.appendingPathComponent("KidHabitTracker/Views/Parent/SettingsView.swift"),
+                                  encoding: .utf8)
+        let start = try XCTUnwrap(settings.range(of: "private func deleteChild(_ child: UserProfile) {"))
+        let end = try XCTUnwrap(settings.range(of: "\n    }\n", range: start.upperBound..<settings.endIndex))
+        let body = String(settings[start.upperBound..<end.lowerBound])
+        XCTAssertTrue(body.contains("PendingChildDeletionDecision.confirmDelete(child, family: family, context: modelContext)"))
+        XCTAssertFalse(body.contains("modelContext.delete(child)"), "不再自己硬刪（繞過 vault／journal）")
+    }
+
     // MARK: - 實測前必修 B：vault 那台的名字
 
     /// 刪除摘要（`_world` 可讀）與 vault 檔的 `vaultDeviceName` 只寫建立者在「這台裝置的名稱」自己取的名字：
@@ -709,6 +786,12 @@ final class CreatorDeletionRouteTests: XCTestCase {
         let fields = await gateway.fields(of: familyName)
         let data = try XCTUnwrap(fields["dataJSON"]?.dataValue)
         return try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data)
+    }
+
+    /// 記錄上的 `extStarsWritten`（基準暫存）。
+    private func serverStarsWritten(_ gateway: FakeFamilyCloudGateway) async throws -> [UUID: StarsWrittenEntry] {
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        return FamilyRecordExtras.decode(from: record).extras.starsWritten
     }
 
     /// 記錄上的 `extDeletionLogJSON`。

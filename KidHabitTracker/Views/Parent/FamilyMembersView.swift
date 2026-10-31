@@ -55,6 +55,11 @@ struct FamilyMembersView: View {
         Set(roster.staleMembers(now: Date()).map(\.memberId))
     }
 
+    /// 1.17.1 第二輪（M12）：記錄超過 60 天沒更新——合併關卡 (d) 只收星星、不再合併那台的內容（`.staleContent`）。
+    private var staleContentMemberIds: Set<String> {
+        Set(roster.staleContentMembers(now: Date()).map(\.memberId))
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -263,6 +268,12 @@ struct FamilyMembersView: View {
                     if member.missingSince != nil {
                         badge(text: String(localized: "記錄已不在"))
                         Text("這位成員可能已離開、換了 Apple ID 或刪除了 App。你可以把他移除。")
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if staleContentMemberIds.contains(member.memberId) {
+                        badge(text: String(localized: "超過 60 天沒同步"))
+                        Text("這台超過 60 天沒有傳回修改，之前的修改不會再合併進家庭資料（星星照常）。請在那台打開點點任務同步一次。")
                             .parentFont(.doodleBody(12))
                             .parentInkSoft()
                             .fixedSize(horizontal: false, vertical: true)

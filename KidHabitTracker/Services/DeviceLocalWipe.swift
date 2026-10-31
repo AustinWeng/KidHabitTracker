@@ -134,11 +134,16 @@ enum DeviceLocalWipe {
     /// arm 當下那個非同步的 resetState Task；App 若在它跑完前被殺，重開後 Travel.store 是全新的
     /// 空檔、state 檔卻還記著推過的每一筆——同一個家庭代碼重新加入時，引擎會把「本機空了」
     /// 當成使用者刪了整本相簿。
+    ///
+    /// 1.17.1 第二輪（M13）：`preActivationBackupDirectory`（`Application Support/PreActivationBackup`，
+    /// §6 啟用前的完整家庭資料備份，明文 JSON）也跟著刪——以前清除／離開之後還留著，加入新家庭時
+    /// 「雙向同步前的備份」還會列出舊家庭的檔案。清除確認頁有寫（`DeviceClearPlan`）。
     @discardableResult
     static func performIfPending(
         primaryURL: URL,
         travelURL: URL,
         travelShareStateDirectory: URL? = nil,
+        preActivationBackupDirectory: URL? = nil,
         defaults: UserDefaults = .standard,
         fileManager: FileManager = .default
     ) -> Outcome {
@@ -156,6 +161,7 @@ enum DeviceLocalWipe {
             + storeArtifacts(for: travelURL)
             + [mirrorAssetDirectory(besidePrimary: primaryURL)]
             + (travelShareStateDirectory.map { [$0] } ?? [])
+            + (preActivationBackupDirectory.map { [$0] } ?? [])
         var removed = 0
         var failures: [String] = []
         for url in targets where fileManager.fileExists(atPath: url.path) {
