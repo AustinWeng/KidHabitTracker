@@ -2,21 +2,26 @@ import Foundation
 
 // MARK: - (h) 刪除偵測（SYNC_1.17_SPEC.md §3.2 步驟 4(h)、§5.1；SYNC_PR6B_DESIGN.md §3）
 //
-// 純函式：吃「本輪開始前的本機快照」、成員帶來的候選標記、已知集合、這台的日記時鐘，回傳
-// 「真的會殺掉本輪前本機實體、而且沒被知道過」的刪除。**回傳值只影響日誌、vault、延遲與剝除**；
+// 純函式：吃「本輪開始前的本機快照」、這一次讀到的 canonical、合併鏈上的成員快照、成員帶來的候選標記、
+// 已知集合、這台的日記時鐘，回傳「真的會殺掉這一輪合併後的實體、而且沒被知道過」的刪除。**回傳值只影響日誌、vault、延遲與剝除**；
 // 合併判死的結果仍由 `SnapshotMergeService` 決定，偵測器不改 `MergeResolution`（Austin 決定 2：
 // 刪除不擋，這是事後保險）。這個檔案裡沒有 `MergeResolution`、沒有 `ModelContext`。
 //
 //   候選 c ∈ plan.candidateTombstones（同一 (id, kind) 多位成員都帶時，取 deletedAt 最新的一筆）
-//   新刪除 ⇔ (A) 真的會殺掉 preRound 裡的實體  ∧  (B) 沒有被知道過
+//   新刪除 ⇔ (A) 真的會殺掉這一輪合併後的實體  ∧  (B) 沒有被知道過
 //
-//   (A) 依 kind 在 preRound 找實體並取它的時鐘（找不到實體 → 不是新刪除：已退休的模板與獎勵本來
-//       就不匯出，沒有東西可失去）；小孩用 childActivityClock（同合併規則 2，含這台的日記時鐘）；
-//       殺得掉 ⇔ wholeSeconds(deletedAt) ≥ wholeSeconds(clock)（整秒、標記贏平手，同 killingTombstone）
+//   (A) 依 kind 在 preRound ∪ canonical 找實體（兩邊都找不到 → 不是新刪除：已退休的模板與獎勵本來
+//       就不匯出，沒有東西可失去）；時鐘取 preRound（含這台的日記）、canonical、合併鏈上成員快照三者的
+//       最大值——合併鏈是 [canonical] + 成員快照，鏈上任何一份比標記新，規則 2 就讓實體復活、丟掉標記；
+//       小孩用 childActivityClock；殺得掉 ⇔ wholeSeconds(deletedAt) ≥ wholeSeconds(clock)（整秒、標記贏平手，
+//       同 killingTombstone）。標題優先取 preRound 的，其次 canonical 的。
+//       1.17.2（L4 後半）：以前只看 preRound——同一個 Apple ID 的另一台改過、還沒鏡射到這台的實體會被記成
+//       假刪除；只在 canonical 有（另一台新建）而被成員刪掉的實體則漏記（F3）。
 //   (B) 鍵 (id, kind, 整秒) ∉ journal ∪ 記錄上的紀錄 ∪ 延遲清單；DecidedDeletions 以 (id, kind) 配對、
 //       deletedAt ≤ 決定時的標記 ＋ 5 分鐘（P3：快錶成員的標記每次重寫記錄都會往上爬）
 //
-// (A) 的實體時鐘從 `preRound` 取而不是 store：衝突重試時 store 已經被第一次合併改過。
+// (A) 的本機那一份從 `preRound` 取而不是 store：衝突重試時 store 已經被第一次合併改過。canonical 與合併鏈
+// 每一次嘗試都是那一次讀到的（衝突重試用較新的記錄重算）。
 
 // MARK: - 已知集合
 
@@ -79,7 +84,7 @@ struct KnownDeletions: Sendable {
 
 // MARK: - 偵測結果
 
-/// 一筆真的會殺掉本輪前本機實體、而且沒被知道過的刪除。
+/// 一筆真的會殺掉這一輪合併後的實體（本輪前的本機快照或 canonical 裡的）、而且沒被知道過的刪除。
 struct DetectedDeletion: Sendable, Equatable {
     var candidate: CandidateTombstone
     /// 實體標題／小孩名字（清單與橫幅用；PR7 打磨）。
@@ -118,19 +123,32 @@ struct CreatorDeletionDetector: CreatorDeletionDetecting {
 
     func newDeletions(from candidates: [CandidateTombstone],
                       preRound: FamilySnapshotData,
+                      canonical: FamilySnapshotData?,
+                      memberSnapshots: [FamilySnapshotData],
                       known: KnownDeletions,
                       localActivity: [UUID: Date],
                       now: Date) -> [DetectedDeletion] {
         var detected: [DetectedDeletion] = []
         for candidate in Self.newestPerKey(candidates) {
-            // (A) 真的會殺掉本輪前的實體。
-            guard let entity = Self.entity(for: candidate, in: preRound, localActivity: localActivity) else { continue }
+            guard let kind = Tombstone.Kind(rawValue: candidate.kind) else { continue }
+            let id = candidate.id
+            // (A) 真的會殺掉這一輪合併後的實體：實體在 preRound 或 canonical 裡（兩邊都沒有＝沒有東西可失去）。
+            let local = Self.entityClock(kind: kind, id: id, in: preRound, extra: localActivity[id])
+            let remote = canonical.flatMap { Self.entityClock(kind: kind, id: id, in: $0, extra: nil) }
+            guard local != nil || remote != nil else { continue }
+            // 時鐘取本機（含日記）、canonical、合併鏈上成員快照三者的最大值——和合併規則 2 同一套比較：
+            // 鏈上任何一份比標記新，合併時實體就復活、標記被丟掉。刪除者自己的快照裡沒有這個實體，自然不計入。
+            let others = memberSnapshots.compactMap { Self.entityClock(kind: kind, id: id, in: $0, extra: nil) }
+            let clock = ([local?.clock, remote?.clock] + others.map(\.clock)).compactMap { $0 }.max()
             guard SnapshotMergeService.wholeSeconds(candidate.deletedAt)
-                    >= SnapshotMergeService.wholeSeconds(entity.clock ?? .distantPast) else { continue }
+                    >= SnapshotMergeService.wholeSeconds(clock ?? .distantPast) else { continue }
+            // 只在 canonical 有、本機沒有，而且本機自己的標記就殺得掉它（這台已經刪了、還沒發布）：成員的標記沒有讓
+            // 任何東西多消失，不算成員發起的新刪除（不然這台自己刪的東西會多一筆「成員刪除」、小孩還會多一筆延遲）。
+            if local == nil, Self.locallyDeleted(kind: kind, id: id, in: preRound, atOrAfter: clock) { continue }
             // (B) 沒有被知道過。
             guard !known.isKnown(candidate) else { continue }
-            detected.append(DetectedDeletion(candidate: candidate, title: entity.title,
-                                             byMemberId: candidate.memberId, entityClock: entity.clock))
+            detected.append(DetectedDeletion(candidate: candidate, title: local?.title ?? remote?.title,
+                                             byMemberId: candidate.memberId, entityClock: clock))
         }
         return detected
     }
@@ -174,27 +192,28 @@ struct CreatorDeletionDetector: CreatorDeletionDetecting {
         var clock: Date?
     }
 
-    /// (A) 的實體與它的時鐘。找不到 → nil（不是新刪除）。
-    static func entity(for candidate: CandidateTombstone,
-                       in preRound: FamilySnapshotData,
-                       localActivity: [UUID: Date]) -> Entity? {
-        let id = candidate.id
-        guard let kind = Tombstone.Kind(rawValue: candidate.kind) else { return nil }
+    /// (A) 的實體與它的時鐘，**對任何一份快照都能呼叫**（preRound、canonical、合併鏈上的成員快照）。
+    /// 找不到 → nil。`extra`：小孩的日記時鐘（`childActivityClock` 的 extra；只有 preRound 那一份帶，
+    /// 快照帶不到日記）。
+    static func entityClock(kind: Tombstone.Kind,
+                            id: UUID,
+                            in snapshot: FamilySnapshotData,
+                            extra: Date?) -> Entity? {
         switch kind {
         case .template:
-            guard let template = preRound.taskTemplates.first(where: { $0.id == id }) else { return nil }
+            guard let template = snapshot.taskTemplates.first(where: { $0.id == id }) else { return nil }
             return Entity(title: template.title, clock: template.updatedAt)
         case .reward:
-            guard let reward = preRound.rewards.first(where: { $0.id == id }) else { return nil }
+            guard let reward = snapshot.rewards.first(where: { $0.id == id }) else { return nil }
             return Entity(title: reward.title, clock: reward.updatedAt)
         case .level:
-            guard let level = preRound.levelDefinitions.first(where: { $0.id == id }) else { return nil }
+            guard let level = snapshot.levelDefinitions.first(where: { $0.id == id }) else { return nil }
             return Entity(title: level.name, clock: level.updatedAt)
         case .penalty:
-            guard let penalty = (preRound.penalties ?? []).first(where: { $0.id == id }) else { return nil }
+            guard let penalty = (snapshot.penalties ?? []).first(where: { $0.id == id }) else { return nil }
             return Entity(title: penalty.reason, clock: penalty.updatedAt)
         case .assignment:
-            for child in preRound.children {
+            for child in snapshot.children {
                 if let assignment = child.assignments.first(where: { $0.id == id }) {
                     let title = assignment.templateTitle.isEmpty ? child.name : "\(assignment.templateTitle)｜\(child.name)"
                     return Entity(title: title, clock: assignment.updatedAt)
@@ -202,17 +221,25 @@ struct CreatorDeletionDetector: CreatorDeletionDetecting {
             }
             return nil
         case .growth:
-            for child in preRound.children {
+            for child in snapshot.children {
                 if let growth = (child.growthRecords ?? []).first(where: { $0.id == id }) {
                     return Entity(title: Self.growthTitle(growth, child: child), clock: growth.updatedAt)
                 }
             }
             return nil
         case .profile:
-            guard let child = preRound.children.first(where: { $0.id == id }) else { return nil }
+            guard let child = snapshot.children.first(where: { $0.id == id }) else { return nil }
             // 同合併規則 2：profile／星星／連續天數時鐘、成長、約定、兌換、交任務與審核，加上這台的日記。
-            let clock = SnapshotMergeService.childActivityClock(child, in: preRound, extra: localActivity[id])
+            let clock = SnapshotMergeService.childActivityClock(child, in: snapshot, extra: extra)
             return Entity(title: child.name, clock: clock)
+        }
+    }
+
+    /// 本機快照自己的標記（`Family.tombstones`）殺得掉時鐘為 `clock` 的實體嗎（整秒、標記贏平手，同規則 2）。
+    static func locallyDeleted(kind: Tombstone.Kind, id: UUID, in preRound: FamilySnapshotData, atOrAfter clock: Date?) -> Bool {
+        (preRound.tombstones ?? []).contains { mark in
+            mark.id == id && mark.kind == kind.rawValue
+                && SnapshotMergeService.wholeSeconds(mark.deletedAt) >= SnapshotMergeService.wholeSeconds(clock ?? .distantPast)
         }
     }
 
