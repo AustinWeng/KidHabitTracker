@@ -43,7 +43,14 @@ enum HeldEventResolution {
     ///
     /// 只收成員寫的事件（`isMemberAuthored`）：建立者自己的事件照舊走 outbox 90 天過期（`expireStaleOutboxEvents`）。
     /// 沒有墓碑（被 180 天修剪掉、或從來沒存在過）的**不**結案——「內容還沒合併的新小孩」也長這樣，留給成員端的保留預算（3b）。
-
+    ///
+    /// 呼叫端的已知假設（審查 P3-3，不改行為）：`memberSnapshotChildIds` 由建立者路線以 `plan.chain.dropFirst()` 的小孩填
+    /// （`CloudKitSyncService.performCreatorSync` 組 `CreatorRoundContent` 那一段；刪除偵測的 `memberSnapshots` 也是同一個寫法）——
+    /// 假設合併鏈的第一折一定是 canonical。`MemberMergeGate.fold` 只在傳進去的 canonical 不是 nil 時才把它放進第一折；
+    /// 傳 nil 的話 `dropFirst()` 丟掉的會是第一位成員的快照，這一輪少算一位成員的小孩，條件 5 少一層保護（3a 不可逆）。
+    /// 現在建立者路線傳的是 `state.decoded.snapshot`，型別上不是 optional：dataJSON 缺或解不開時 `CreatorServerState` 先以
+    /// `noBaseline` 停下、這一輪不發布，所以目前不會發生。之後若有呼叫端改傳 optional 的 canonical，要改成明確排除 canonical
+    /// （例如 fold 另外回傳成員快照），不能沿用 `dropFirst()`。
     static func permanentlyGone(held: [StarEvent],
                                 snapshot: FamilySnapshotData,
                                 parked: Set<UUID>,
