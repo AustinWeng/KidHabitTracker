@@ -443,8 +443,11 @@ enum CreatorPublishPlanner {
     ///    補回 B[child]。
     /// 2. **續帶**（複驗 F2 的邊角）：`recorded`（記錄上既有的暫存）裡不在快照、也不 parked 的小孩，
     ///    分兩種——這台**上一輪認得**（`recognized`：上一次寫出去時在快照裡或這台 park 的）而現在
-    ///    既不在快照也沒 park ＝ 這台按了［刪除］（或刪除已鏡射過來），暫存丟掉；**不認得** ＝ 另一台
-    ///    建立者裝置 park 的小孩（這台本機從來沒有他，merge 沒有東西可 park），原樣續帶。沒有這一條，
+    ///    既不在快照也沒 park ＝ 這台按了［刪除］（或這台偵測到、vault 已過期），暫存丟掉；**不認得** ＝ 另一台
+    ///    建立者裝置 park 的小孩（這台本機從來沒有他，merge 沒有東西可 park），原樣續帶。
+    ///    1.17.2 6b：呼叫端傳進來的 `recognized` 已經扣掉 `foreignVaultChildIds`——記錄上這個小孩的刪除紀錄
+    ///    vaultRef 指向別台（或沒有 vaultRef）＝刪除是同一個 Apple ID 的另一台做的、經私有庫鏡射過來，這台
+    ///    沒按［刪除］也沒有 vault，照「不認得」續帶到紀錄的 30 天期限；只有指向這台的才丟。沒有這一條，
     ///    建立者 Apple ID 的另一台只要在小孩建立到被成員刪除的整段期間沒同步過，它的下一輪就會把
     ///    暫存洗掉，家長之後在原來那台按［保留］仍然從 0 起算。續帶的項目只影響 B、不進 dataJSON
     ///    （`overwritingStars` 只碰快照裡的小孩），事件對他照樣 held，沒有 F1 風險。
@@ -716,9 +719,11 @@ enum CreatorPublishPlanner {
         }
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
         // parked 小孩的基準暫存跟著每一次寫入走（設計 §5.5）；B 已含上一輪留下的暫存，所以會一直帶到
-        // 家長決定為止：［保留］→ 他回到快照、由 `starsWritten(of:)` 那一半接手；［刪除］→ 不在
-        // `parkedChildIds`、而這台上一輪認得他（鏡像），這一次就丟掉。另一台建立者裝置 park 的小孩
-        // （這台不認得）原樣續帶，並記進鏡像的 `carriedForward`，下一輪才不會被當成「這台刪掉的」。
+        // 家長決定為止：［保留］→ 他回到快照、由 `starsWritten(of:)` 那一半接手；［刪除］→ vault 內 30 天
+        // 仍算 parked，vault 過期後不在 `parkedChildIds`、這台上一輪認得他（鏡像）、刪除紀錄指向這台的 vault
+        // → 這一次就丟掉。另一台建立者裝置 park 的小孩（這台不認得），以及 1.17.2 6b 起刪除紀錄的 vault 在
+        // 別台（或沒有 vaultRef）的小孩——刪除是另一台做的、經私有庫鏡射過來——都原樣續帶，並記進鏡像的
+        // `carriedForward`，下一輪才不會被當成「這台刪掉的」。
         // 續帶的壽命（6b 設計 §5.4、P1）：只在記錄上還有他的 profile 刪除紀錄時續帶——紀錄 30 天後
         // 被修剪掉，孤兒暫存就跟著停，不會被永遠續帶。
         let written = starsWritten(of: snapshot, carrying: content.parkedChildIds,

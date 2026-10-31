@@ -1713,8 +1713,11 @@ final class CloudKitSyncService {
                     // (h) 刪除偵測：**先算 → 先寫日誌 → 再剝 → 再合併**（F3：日誌先於任何本機改動）。
                     //     ① §6.3 延遲清單以記錄重建（記錄有、本機沒有 → 加；本機有、記錄與 journal 都沒有
                     //        → 別台撤銷或到期了 → 丟，撤銷的補進 decisions；記錄解不開 → 以本機為準）。
-                    //     ② 候選＝成員標記 − canonical 標記（`fold` 算好）；新刪除＝真的會殺掉 `preRound`
-                    //        裡的實體、而且不在 journal ∪ 記錄上的紀錄 ∪ 延遲清單 ∪ 已決定（純函式）。
+                    //     ② 候選＝成員標記 − canonical 標記（`fold` 算好）；新刪除＝真的會殺掉這一輪合併後的
+                    //        實體（1.17.2 L4 後半：在 `preRound` ∪ 這一次讀到的 canonical 裡找，時鐘取本機含日記、
+                    //        canonical、合併鏈成員快照三者最大值；只在 canonical 有而本機自己的標記就殺得掉的不算）、
+                    //        而且不在 journal ∪ 記錄上的紀錄 ∪ 延遲清單 ∪ 已決定（純函式）。vault 切片 preRound
+                    //        切不到就從 canonical 切。
                     //     ③ 小孩且時數 > 0 → 延遲（§5.4）；其餘立即。每筆先切一份 vault（失敗只記診斷）。
                     //     ④ journal ＋ 延遲清單 ＋ 補進來的決定**同一次原子寫入**；寫檔失敗 ⇒ 這一輪
                     //        不合併、不發布（回 nil）。
@@ -1722,7 +1725,7 @@ final class CloudKitSyncService {
                     //        鏈尾（重蓋時間戳）。**延遲中的標記從這裡起就進不了 `Family.tombstones`**
                     //        （它會經私有庫鏡射到 1.13 裝置硬刪，§5.5）。
                     //     衝突重試：`known.journal` 已含第一次嘗試寫下的項目 ⇒ 不重複；`preRound` 不重取
-                    //     ⇒ 不漏記；到期項目由記錄重建再算一次 ⇒ 同一折照樣接上。
+                    //     ⇒ 不漏記（canonical 與合併鏈用這一次嘗試讀到的）；到期項目由記錄重建再算一次 ⇒ 同一折照樣接上。
                     let recordHeldUnknown = state.decodeIssues.contains { $0.hasPrefix(FamilyRecordExtras.Key.heldTombstones) }
                     let journalEntries = self.deletionStore.entries(code: code)
                     let heldState = HeldTombstoneFilter.reconcile(
