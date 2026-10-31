@@ -604,10 +604,11 @@ final class ConfirmationCardsTests: XCTestCase {
                        service.creatorRoundDiagnostic ?? "nil")
     }
 
-    /// PR7 驗收必修 1（建立者路線）：［加進家庭］的金額＝本機 − 出處。上一輪本機＝V 時就記下的出處
-    /// （寫入點 (b)，沒改寫也記）讓鏡射進來的 5 顆算得出來；上一次寫 family-<code> 的是這台自己，
-    /// 同一個 Apple ID 沒有別台會自己送星星，所以給［加進家庭］，只加那 5 顆。
-    func testCreatorRouteAddToFamilyAddsExactlyTheMirroredStars() async throws {
+    /// 1.17.1 第二輪 F9（取代 PR7 的「上一次是這台自己寫的 → 給［加進家庭］」）：同一個 Apple ID 的另一台建立者
+    /// 裝置 A 校正 +5（事件留在 A 的 outbox、A 還沒發布就關 App），私有庫把 8 顆鏡射到這台。A 從沒寫過
+    /// family-<code>，這台以前看不出有兄弟 → 給［加進家庭］+5 → A 之後發布又 +5（雙加）。現在建立者路線一律
+    /// 記成有兄弟：差異照樣記下（不靜默）、§4.8 卡只給［以家庭資料為準］、服務層入口也不記事件。
+    func testCreatorRouteNeverOffersAddToFamilyEvenWhenThisDeviceWroteLast() async throws {
         _ = FamilyCreatorPin.pinIfAbsent(creator, code: code)
         saveTrustedConfig(on: true, generation: 1)
         let world = try makeWorld()
@@ -623,21 +624,24 @@ final class ConfirmationCardsTests: XCTestCase {
         let service = CloudKitSyncService(gateway: gateway, outbox: outbox, creatorStore: store)
         let first = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
         XCTAssertTrue(first)
-        XCTAssertFalse(StarSiblingWriters.isKnown(code: code), "前置：上一次是這台自己寫的")
+        XCTAssertTrue(StarSiblingWriters.isKnown(code: code), "建立者路線一律記（上一次是這台自己寫的也一樣）")
 
-        kid.currentStars = 8                      // 同 Apple ID 的舊版裝置經鏡射 +5
+        kid.currentStars = 8                      // 同 Apple ID 的 A 台校正 +5，還沒發布就經私有庫鏡射進來
         kid.totalStarsEarned = 15
         kid.starsUpdatedAt = Date()
         try world.context.save()
         _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
-        XCTAssertNotNil(UnexplainedStarStore.load(code: code)[kid.id])
+        XCTAssertEqual(kid.currentStars, 8, "鏡射來的差異這一輪不覆蓋")
+        XCTAssertNotNil(UnexplainedStarStore.load(code: code)[kid.id], "差異照樣記下（不靜默）")
 
+        XCTAssertNil(UnexplainedStarCard.addableDelta(
+            local: StarsValue(of: kid), recorded: SelfWrittenStars.load(code: code)[kid.id],
+            siblingWriterKnown: StarSiblingWriters.isKnown(code: code)), "卡片只給［以家庭資料為準］")
         let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: world.family))
-        XCTAssertTrue(service.addUnexplainedDiffToFamily(childId: kid.id, code: code,
-                                                         profiles: world.profiles, proof: proof))
-        let adjustments = outbox.committedEvents(code: code).filter { $0.src.hasPrefix("adj:") }
-        XCTAssertEqual(adjustments.map(\.dCur), [5])
-        XCTAssertEqual(adjustments.map(\.dTot), [5])
+        XCTAssertFalse(service.addUnexplainedDiffToFamily(childId: kid.id, code: code,
+                                                          profiles: world.profiles, proof: proof))
+        XCTAssertTrue(outbox.committedEvents(code: code).filter { $0.src.hasPrefix("adj:") }.isEmpty,
+                      "這台不補加：A 之後自己發布那 +5，家庭資料只會多 5 顆")
     }
 
     /// PR7 驗收必修 1「按鈕本身」（建立者路線）：family-<code> 上一次是同一個 Apple ID 的**另一台**寫的

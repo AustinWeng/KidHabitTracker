@@ -1607,11 +1607,13 @@ final class CloudKitSyncService {
                         readOnlyFirstRound = true
                         return nil
                     }
-                    // §4.8 卡［加進家庭］的安全閘（`StarSiblingWriters`）：這一筆 family-<code> 是
-                    // 同一個 Apple ID 的另一台寫的（1.17 會自己發布事件、舊版會自己寫星星）。
-                    if let writer = state.record.deviceName, !writer.isEmpty, writer != self.deviceIdentifier {
-                        StarSiblingWriters.note(code: code)
-                    }
+                    // §4.8 卡［加進家庭］的安全閘（`StarSiblingWriters`）。
+                    // 1.17.1 第二輪 F9：建立者路線**一律**記成「有會自己送星星的兄弟裝置」，§4.8 卡只給［以家庭資料為準］。
+                    // 以前只在這一筆 family-<code> 是別台寫的時候才記——同一個 Apple ID 的 A 台校正 +5 後還沒發布就關 App，
+                    // 私有庫把 42 鏡射到這台：A 從沒寫過記錄，這台不知道有兄弟 → 卡片給［加進家庭］+5 → A 之後發布又 +5。
+                    // 建立者路線上鏡射進來的差異只可能來自同一個 Apple ID 的另一台，而那一台（1.17 發布自己的事件、舊版
+                    // 直接寫 family-<code>）一定會自己把星星送進家庭資料，所以這台補加永遠可能重複；真的要補，家長用「校正星星」。
+                    StarSiblingWriters.note(code: code)
                     let roster = FamilyRoster(state.extras.roster)
                     // (g) 中和用的本機星星：合併之前取、含 PendingChildDeletions（見 `localStars(of:)`）。
                     // **不是**餵給 ledger 的 knownChildIds——那一份從下面的 `exported`（合併之後、
