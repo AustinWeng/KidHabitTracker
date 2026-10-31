@@ -34298,6 +34298,30 @@
           }
         }
       }
+    },
+    "這台裝置暫時無法保存刪除紀錄，這一輪先不合併其他家人的變更。請確認儲存空間後再同步一次。": {
+      "comment": "1.17.1 第二輪 L4：建立者路線刪除日誌或 vault 寫入失敗",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device couldn't save the deletion record, so other family members' changes weren't merged this time. Check the free storage and sync again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で削除記録を保存できなかったため、今回はほかの家族の変更をまとめていません。空き容量を確認してから、もう一度同期してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置暫時無法保存刪除紀錄，這一輪先不合併其他家人的變更。請確認儲存空間後再同步一次。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -570,6 +570,11 @@ final class CloudKitSyncService {
 
     /// WP1：同步被開關擋下時，設定頁「雲端共享」卡顯示的說明（nil＝不是開關的關係）。
     /// 第四輪審查：開關是 App 為了清除這台而關的，家庭同步照常，不顯示這句（也不叫使用者去打開）。
+    /// 1.17.1 第二輪 L4：建立者路線偵測到成員的刪除，卻寫不進本機的刪除日誌或 vault——這一輪不合併、不發布。
+    static var deletionSafetyWriteFailedMessage: String {
+        String(localized: "這台裝置暫時無法保存刪除紀錄，這一輪先不合併其他家人的變更。請確認儲存空間後再同步一次。")
+    }
+
     static var syncPausedMessage: String? {
         FamilySyncGate.publicSyncConsented() ? nil : String(localized: "iCloud 同步已關閉，這台不會和其他家人同步。")
     }
@@ -1674,11 +1679,20 @@ final class CloudKitSyncService {
                     let vaultRefs = self.vault.save(detected, from: preRound, canonicalStars: state.baseline.values,
                                                     byLabel: label, code: code, device: self.deviceIdentifier,
                                                     vaultDeviceName: vaultDeviceName, now: now)
+                    // 1.17.1 第二輪 L4：vault 寫不進去（空間不足、檔案被佔住）＝被刪的資料這台沒有留底，和日誌寫不進去
+                    // 同一種處理——這一輪不合併、不發布，提示家長；下一輪重新偵測、重新切 vault（檔名固定，覆寫同一檔）。
+                    // 偵測到的實體一定在 preRound 裡（(A) 的前提），切片找得到，少一筆 ref 只可能是寫檔失敗。
+                    guard vaultRefs.count == detected.count else {
+                        self.creatorRoundDiagnostic = "deletion-vault-write-failed"
+                        self.syncError = Self.deletionSafetyWriteFailedMessage
+                        return nil
+                    }
                     let newEntries = detected.map { $0.logEntry(byLabel: label($0.byMemberId), vaultRef: vaultRefs[$0.key],
                                                                 vaultDeviceName: vaultRefs[$0.key] == nil ? nil : vaultDeviceName) }
                     guard self.deletionStore.record(newEntries, held: split.held, replacingHeld: heldState.remaining,
                                                     decisions: heldState.newDecisions, code: code) else {
                         self.creatorRoundDiagnostic = "deletion-journal-write-failed"
+                        self.syncError = Self.deletionSafetyWriteFailedMessage
                         return nil
                     }
                     // 診斷用：整輪偵測到的（衝突重試的第二次嘗試看到的是已記過的，不會再回報）。

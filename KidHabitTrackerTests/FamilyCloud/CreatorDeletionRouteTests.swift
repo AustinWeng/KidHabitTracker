@@ -213,10 +213,11 @@ final class CreatorDeletionRouteTests: XCTestCase {
             family2.appendTombstone(id: clone.id, kind: .template)
         }
         await gateway.setMemberRecord(memberRecord(snapshot: memberSnapshot, tag: "tag-1"))
-        let blocked = directory.appendingPathComponent("blocked")
-        try Data("not a directory".utf8).write(to: blocked)
-        let service = CloudKitSyncService(gateway: gateway, outbox: outbox, creatorStore: store,
-                                          deletionStore: CreatorDeletionStore(directory: blocked))
+        // 1.17.1 第二輪 L4：vault 先寫、寫不進去也會中止（見下一支）。這裡只讓日誌檔的位置被一個目錄佔住
+        // （換名寫入會失敗），vault 目錄照常可寫，測的仍是「日誌寫不進去」這一條。
+        let blockedJournal = deletionStore.fileURL(code: code)
+        try FileManager.default.createDirectory(at: blockedJournal, withIntermediateDirectories: true)
+        let service = makeService(gateway)
 
         let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
 
@@ -225,9 +226,50 @@ final class CreatorDeletionRouteTests: XCTestCase {
         let saves = await gateway.callCount("saveFamilyRecord")
         XCTAssertEqual(saves, 0, "不發布")
         XCTAssertEqual(service.creatorRoundDiagnostic, "deletion-journal-write-failed")
-        XCTAssertFalse(CreatorDeletionStore(directory: blocked).exists(code: code))
+        XCTAssertEqual(service.syncError, CloudKitSyncService.deletionSafetyWriteFailedMessage, "提示家長")
+        XCTAssertTrue(deletionStore.entries(code: code).isEmpty)
         let published = try await serverSnapshot(gateway)
         XCTAssertTrue(published.taskTemplates.contains { $0.id == template.id }, "伺服器也沒動")
+    }
+
+    /// 1.17.1 第二輪 L4：vault 寫不進去（vault 目錄的位置被一個檔案佔住）→ 和日誌寫不進去同一種處理：
+    /// 這一輪不合併、不發布、不記日誌，並提示家長；位置空出來之後下一輪照常偵測、切 vault、發布。
+    func testVaultWriteFailureSkipsTheMergeAndTheSaveLikeTheJournal() async throws {
+        let world = try makeWorld()
+        let template = addTemplate(to: world, title: "刷牙")
+        try world.context.save()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member)])
+        let memberSnapshot = try memberWorldSnapshot(cloning: world) { family2, _ in
+            let clone = try XCTUnwrap(family2.taskTemplates?.first { $0.id == template.id })
+            clone.isActive = false
+            clone.updatedAt = Date()
+            family2.appendTombstone(id: clone.id, kind: .template)
+        }
+        await gateway.setMemberRecord(memberRecord(snapshot: memberSnapshot, tag: "tag-1"))
+        let vaultSpot = DeletionVault.sibling(of: directory).directory
+        try Data("not a directory".utf8).write(to: vaultSpot)
+        let service = makeService(gateway)
+
+        let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(uploaded)
+        XCTAssertTrue(template.isActive, "vault 寫不進去就不合併：模板沒被停用")
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 0, "不發布")
+        XCTAssertEqual(service.creatorRoundDiagnostic, "deletion-vault-write-failed")
+        XCTAssertEqual(service.syncError, CloudKitSyncService.deletionSafetyWriteFailedMessage, "提示家長")
+        XCTAssertTrue(deletionStore.entries(code: code).isEmpty, "日誌也沒寫（下一輪才會重新偵測）")
+
+        try FileManager.default.removeItem(at: vaultSpot)
+        let retried = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(retried)
+        XCTAssertNil(service.syncError)
+        XCTAssertFalse(template.isActive, "這一輪照常合併")
+        let log = try await serverDeletionLog(gateway)
+        XCTAssertEqual(log.count, 1)
+        XCTAssertNotNil(log.first?.vaultRef, "vault 補切了")
     }
 
     /// 合併成功、條件寫入失敗（離線）：本機已經改過（模板停用），journal 還留在檔案裡；下一輪 canonical
