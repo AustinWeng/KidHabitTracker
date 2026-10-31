@@ -1231,6 +1231,36 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertTrue(PendingMemberRecordCleanup.entries().isEmpty, "刪掉了就出佇列")
     }
 
+    /// 1.17.3（P2-1 D5）：成員路線 ⑦ 寫入（或 noChange 而記錄就是自己的）之後，佇列裡同名的項目都撤掉——這台又在用
+    /// 這筆記錄了（同一台離開後又用同一個代碼加回來）。摘代號的項目在回合開頭的清理本來就跳過（屬於目前的家庭代碼）；
+    /// 舊的刪除項目在回合開頭刪不掉（離線）時同樣撤掉，下次開 App 才不會把這台正在用的記錄刪掉。
+    func testMemberWriteCancelsQueuedCleanupsOfTheRecordItIsUsing() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        PendingMemberRecordCleanup.enqueue(memberName, mode: PendingMemberRecordCleanup.Mode.detach)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let first = await gateway.memberRecords[memberName]
+        XCTAssertNotNil(first, "摘代號的項目屬於目前家庭：清理時跳過")
+        let writes = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(writes, 1, "前置：⑦ 寫了")
+        XCTAssertTrue(PendingMemberRecordCleanup.entries().isEmpty, "⑦ 寫入之後撤掉")
+
+        PendingMemberRecordCleanup.enqueue(memberName)   // 舊項目（刪除）
+        await gateway.setErrorOnce("deleteRecord", FamilyCloudError(code: .networkUnavailable, message: "offline"))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let second = await gateway.memberRecords[memberName]
+        XCTAssertNotNil(second, "前置：回合開頭刪不掉")
+        let deleteAttempts = await gateway.callCount("deleteRecord")
+        XCTAssertEqual(deleteAttempts, 1, "前置：回合開頭試過一次")
+        let writesAfter = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(writesAfter, 1, "前置：這一輪 noChange")
+        XCTAssertTrue(PendingMemberRecordCleanup.entries().isEmpty, "noChange 而記錄是自己的：同樣撤掉")
+    }
+
     // MARK: - 5f. PR7 驗收 UI 接線：outbox 的結局、成員狀態卡的提示與暱稱（必修 3／5／6）
 
     /// §4.4 I5：自己的事件出現在 A 或 extDecidedStarEvents 之後才從 outbox 移除（成員端的移除點，
@@ -1275,6 +1305,31 @@ final class MemberRouteTests: XCTestCase {
         _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
         XCTAssertEqual(service.memberSkippedStarEvents, 0, "只提示一次")
         XCTAssertFalse(TwoWaySyncNoticesView.hasAny(service))
+    }
+
+    /// 1.17.3（H4-4 3c）接線：指向本機已經不在的小孩、被建立者以略過結案的事件照樣從 outbox 移除，但不算進
+    /// 「家長略過了 N 筆」；還在的小孩被略過的照舊算。
+    func testSkippedEventsOfAChildNoLongerHereAreRemovedWithoutTheNotice() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let skippedHere = pendingEvent(child: kid.id, dCur: 5, dTot: 5)
+        let skippedGone = pendingEvent(child: UUID(), dCur: 3, dTot: 3)
+        for event in [skippedHere, skippedGone] {
+            try outbox.appendPending(event, code: code, epoch: epoch)
+        }
+        try outbox.commit(ids: [skippedHere.id, skippedGone.id], code: code)
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world, decided: [skippedHere.id, skippedGone.id])
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "兩筆都有結局：都從 outbox 移除")
+        XCTAssertEqual(service.memberSkippedStarEvents, 1, "只算還在這台的小孩那一筆")
+        XCTAssertEqual(SkippedStarEventsNotice.count(code: code), 1)
     }
 
     /// 實測前必修 C（成員這一側）：扣星（舊世代，家長在建立者手機上略過了）之後，家長在這台按「拒絕」——
@@ -1542,14 +1597,17 @@ final class MemberRouteTests: XCTestCase {
         }
     }
 
-    /// 1.17.3（審查 P3-6）接線：outbox 超過一窗，第一輪寫了一窗、第二輪視窗滿而 noChange。兩輪的上傳狀態都要講出
-    /// 「還有 N 筆在排隊」（N＝outbox 裡不在記錄上的筆數），不可以是「已是最新」。修正前第二輪是 `.upToDate`。
+    /// 1.17.3（審查 P3-6）接線：outbox 超過一窗，第一輪寫了一窗、之後視窗滿而 noChange。每一輪的上傳狀態都要講出
+    /// 「還有 N 筆在排隊」（N＝outbox 裡不在記錄上的筆數），不可以是「已是最新」。修正前 noChange 那一輪是 `.upToDate`。
+    /// 1.17.3（H4-4 3b）改：視窗滿之後新事件還有一份保留預算，每一輪再多送最多 32 KB、直到整筆 900 KB 才 noChange——
+    /// 以前第二輪就 noChange。outbox 改成 5,000 筆（超過整筆預算）、一輪一輪跑到 noChange 為止（有上限），每一輪都斷言
+    /// 排隊筆數；noChange 那一輪仍是排隊中（P3-6 原本要釘的）。
     func testUploadStateKeepsCountingEventsHeldBackByAFullWindow() async throws {
         let outbox = try makeTemporaryOutbox()
         let world = try makeWorld()
         let kid = try XCTUnwrap(world.profiles.first)
         let now = Date()
-        let count = 2_600
+        let count = 5_000
         var file = StarEventOutboxFile(code: code, epoch: epoch)
         file.events = (0..<count).map { index in
             let at = now.addingTimeInterval(-Double(count - index) * 60)
@@ -1577,13 +1635,24 @@ final class MemberRouteTests: XCTestCase {
         }
         XCTAssertEqual(firstWaiting, waiting)
 
-        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
-        let writes = await gateway.callCount("saveMemberRecord")
-        XCTAssertEqual(writes, 1, "前置：第二輪視窗滿而 noChange，不重寫")
-        guard case .submittedWithBacklog(_, let secondWaiting) = service.memberUploadState else {
-            return XCTFail("P3-6：視窗滿而 noChange 時不可以說「已是最新」（實際：\(service.memberUploadState)）")
+        var writes = await gateway.callCount("saveMemberRecord")
+        var reachedNoChange = false
+        for _ in 0..<20 {
+            _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+            let after = await gateway.callCount("saveMemberRecord")
+            let raw = await gateway.memberRecords[memberName]
+            let onRecordNow = Set(StarEvent.decodeList(raw?.starEventsJSON).events.map(\.id))
+            guard case .submittedWithBacklog(_, let roundWaiting) = service.memberUploadState else {
+                return XCTFail("P3-6：視窗延後的還在排隊，不可以說「已是最新」（實際：\(service.memberUploadState)）")
+            }
+            XCTAssertEqual(roundWaiting, count - onRecordNow.count, "P3-6：講出還在這台排隊的筆數")
+            if after == writes {
+                reachedNoChange = true
+                break
+            }
+            writes = after
         }
-        XCTAssertEqual(secondWaiting, waiting, "P3-6：講出還在這台排隊的筆數")
+        XCTAssertTrue(reachedNoChange, "前置：整筆到 900 KB 之後 noChange（3b 的成長有上限）")
     }
 
     /// 1.17.3（審查 P3-9）接線：1.17.1 第一輪留下的 outbox 檔（單檔、`expired` 沒有 upAt）。升級後第一輪：目前世代的

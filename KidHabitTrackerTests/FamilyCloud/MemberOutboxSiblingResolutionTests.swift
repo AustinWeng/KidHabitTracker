@@ -75,6 +75,34 @@ final class MemberOutboxSiblingResolutionTests: XCTestCase {
                                                                now: wrongNow).isEmpty)
     }
 
+    // MARK: - 1.17.3（H4-4 3c）：「家長略過了 N 筆」不算已經不在的小孩
+
+    /// 指向本機 store 裡已經不在的小孩的略過（建立者把永久刪除小孩的 held 事件以略過結案）照樣移除，但不算進
+    /// `skippedIds`；還在的小孩照舊算。`knownChildIds` 沒給＝1.17.2 以前的行為（全部算）。
+    func testSkippedEventsOfAChildNoLongerOnThisDeviceAreRemovedButNotCounted() {
+        let gone = UUID()
+        let mine = StarEvent.general(src: "adj:mine", child: child, dCur: 1, dTot: 1, ep: epoch, by: "_member_A",
+                                     at: now, now: now)
+        let orphan = StarEvent.general(src: "adj:orphan", child: gone, dCur: 1, dTot: 1, ep: epoch, by: "_member_A",
+                                       at: now, now: now)
+        let applied = StarEvent.general(src: "adj:applied", child: gone, dCur: 1, dTot: 1, ep: epoch, by: "_member_A",
+                                        at: now, now: now)
+        var appliedSet = AppliedStarEventSet()
+        appliedSet.insert(applied.id, firstSeenDay: ExtDay.day(for: now))
+        var decided = DecidedStarEventSet()
+        decided.record(mine.id, .skipped, day: ExtDay.day(for: now))
+        decided.record(orphan.id, .skipped, day: ExtDay.day(for: now))
+
+        let filtered = MemberOutboxResolution.resolve(committed: [mine, orphan, applied], applied: appliedSet,
+                                                      decided: decided, knownChildIds: [child])
+        XCTAssertEqual(filtered.resolvedIds, [mine.id, orphan.id, applied.id], "移除照舊")
+        XCTAssertEqual(filtered.skippedIds, [mine.id], "已經不在的小孩不算「家長略過」")
+
+        let legacy = MemberOutboxResolution.resolve(committed: [mine, orphan, applied], applied: appliedSet,
+                                                    decided: decided)
+        XCTAssertEqual(legacy.skippedIds, [mine.id, orphan.id], "沒給 knownChildIds＝舊行為")
+    }
+
     // MARK: - upAt 的線上格式與 markUploaded
 
     /// `up` 只在有值時寫出；舊檔（沒有 `up`）照樣解得開；寫出去的事件本身（成員記錄的格式）不含 `up`。

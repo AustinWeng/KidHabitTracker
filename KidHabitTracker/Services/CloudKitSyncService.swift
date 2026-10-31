@@ -1116,8 +1116,10 @@ final class CloudKitSyncService {
     }
 
     /// §3.5 的離開／清除流程。
+    /// 1.17.3（P2-1 D4）：outbox 用這個服務正在用的那一份（正式路徑兩者都是 `.default()`；測試注入暫存目錄時，盤點與
+    /// 清除才看得到同一份），並帶這台的代號——同一個 Apple ID 還有別台時只摘自己的代號，記錄留給它們。
     func makeDeparture(code: String) -> MemberDeparture {
-        MemberDeparture(code: code, gateway: gateway)
+        MemberDeparture(code: code, gateway: gateway, outbox: starOutbox, deviceTag: memberDeviceTag)
     }
 
     /// §5.3「最近刪除」的模型：journal／vault／鏡像都是這個服務正在用的那幾份（同一棵目錄樹）。
@@ -1330,7 +1332,9 @@ final class CloudKitSyncService {
         // 被略過的累計成一次性提示「家長略過了 N 筆」（§4.6）。**先移除、再過期**：已經套用或決定過的
         // 事件不會在 90 天後被當成「沒能傳回」。移除不影響這一輪的任何計算——⑥b 的 `mergeEvents`
         // 本來就會把它們濾掉。
-        pruneResolvedMemberOutbox(code: code, extras: gate.extras)
+        // 1.17.3（H4-4 3c）：本機 store 裡已經不在的小孩，他的事件被略過不算「家長略過了 N 筆」（移除照舊）。
+        pruneResolvedMemberOutbox(code: code, extras: gate.extras,
+                                  knownChildIds: Set((family.profiles ?? profiles).filter { $0.role == .child }.map(\.id)))
         // 1.17.2 H4-2：熱檔裡 committed 的事件搬進封存檔（每輪一次；加星的成本只看熱檔）。失敗只是下一輪再搬。
         try? starOutbox.consolidate(code: code)
         // 1.17.1 第二輪（D）：成員端**不再**把超過 90 天的自己事件移進 `expired`。它們還沒有結局（年齡由建立者以成員記錄的
@@ -1548,6 +1552,9 @@ final class CloudKitSyncService {
         memberUploadNotAllowed = false
         // 寫完之後（沒寫就是記錄上目前那一版）記錄上的事件。上傳狀態與 upAt（下面）用同一份。
         let uploaded = saved ?? existing
+        // 1.17.3（P2-1 D5）：這台又在用這筆記錄（寫上去了，或 noChange 而記錄就是自己的）→ 佇列裡同名的項目（同一台離開後
+        // 又用同一個代碼加回來時留下的摘代號或刪除）都不該再執行。
+        if let uploaded { PendingMemberRecordCleanup.remove(uploaded.recordName) }
         let onRecord = Set(StarEvent.decodeList(uploaded?.starEventsJSON).events.map(\.id))
         // 1.17.3（審查 P3-6）：視窗滿而 noChange 時不再一律說「已是最新」——完整事件裡還有被視窗延後的，就說還有 N 筆在排隊。
         memberUploadState = MemberUploadState.afterMemberWrite(wrote: saved != nil, events: events,
@@ -2192,11 +2199,12 @@ final class CloudKitSyncService {
     /// extDecidedStarEvents（這一輪讀到的記錄）才移除；被略過的筆數累計進 `SkippedStarEventsNotice`
     /// （§4.6「家長略過了 N 筆」，事件只會被移除一次，所以提示要持久）。寫檔失敗就這一輪不移除、
     /// 也不累計（下一輪再試；那幾筆本來就會被 `mergeEvents` 濾掉，不會被重送或重算）。
-    private func pruneResolvedMemberOutbox(code: String, extras: FamilyRecordExtras) {
+    private func pruneResolvedMemberOutbox(code: String, extras: FamilyRecordExtras, knownChildIds: Set<UUID>? = nil) {
         // 1.17.1 第二輪審查（P3-1）：`expired` 裡（舊版留下的）有了結局的也一起清，不然 A 修剪之後會被重送。
+        // 1.17.3（H4-4 3c）：`knownChildIds`＝本機 store 裡的小孩；指向已經不在的小孩的略過照樣移除、不累計提示。
         let resolution = MemberOutboxResolution.resolve(
             committed: starOutbox.committedEvents(code: code) + starOutbox.expiredEvents(code: code),
-            applied: extras.applied, decided: extras.decided)
+            applied: extras.applied, decided: extras.decided, knownChildIds: knownChildIds)
         guard !resolution.resolvedIds.isEmpty else { return }
         do {
             try starOutbox.remove(ids: resolution.resolvedIds, code: code)
@@ -2618,7 +2626,8 @@ final class CloudKitSyncService {
         guard !PendingMemberRecordCleanup.entries().isEmpty, Self.isICloudSignedIn else { return }
         memberRecordCleanupInFlight = true
         defer { memberRecordCleanupInFlight = false }
-        await memberStore.drainCleanupQueue()
+        // 1.17.3（P2-1 D3）：「離開／只清除這台」的項目要知道這台的代號，才分得出記錄上哪一個是自己的。
+        await memberStore.drainCleanupQueue(deviceTag: memberDeviceTag)
     }
 
     // MARK: - Fetch (join flow)
