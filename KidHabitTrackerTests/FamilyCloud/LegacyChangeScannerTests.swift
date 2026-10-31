@@ -115,6 +115,75 @@ final class LegacyChangeScannerTests: XCTestCase {
         XCTAssertEqual(diff?.localTotal, 210)
         XCTAssertEqual(diff?.canonicalTotal, 205)
         XCTAssertTrue(LegacyChangeScanner.discardList(from: report).isEmpty, "星星不寫任何 id")
+        // 1.17.1「保留這台多出的星星」：這台比較多 → 可保留，差額 42−37、210−205。
+        XCTAssertEqual(diff?.canKeepLocalStars, true)
+        XCTAssertEqual(diff?.keepCurrentDelta, 5)
+        XCTAssertEqual(diff?.keepTotalDelta, 5)
+        XCTAssertTrue(report.hasKeepableStars)
+    }
+
+    /// 1.17.1：保留的差額只補、絕不扣——這台比較少的小孩不能保留；累積星星只加不減。
+    func testStarDiffKeepDeltasNeverSubtract() {
+        let more = UUID(), fewer = UUID(), totalOnly = UUID(), lowerTotal = UUID()
+        let local = makeSnap(children: [child(more, "小倢", stars: 42, total: 60, updatedAt: older),
+                                        child(fewer, "沛沛", stars: 30, total: 40, updatedAt: older),
+                                        child(totalOnly, "小寶", stars: 10, total: 90, updatedAt: older),
+                                        child(lowerTotal, "阿弟", stars: 12, total: 70, updatedAt: older)])
+        let canonical = makeSnap(children: [child(more, "小倢", stars: 37, total: 50, updatedAt: older),
+                                            child(fewer, "沛沛", stars: 37, total: 50, updatedAt: older),
+                                            child(totalOnly, "小寶", stars: 10, total: 80, updatedAt: older),
+                                            child(lowerTotal, "阿弟", stars: 10, total: 80, updatedAt: older)])
+
+        let report = scan(local: local, canonical: canonical)
+        let byId = Dictionary(uniqueKeysWithValues: report.starDiffs.map { ($0.id, $0) })
+
+        XCTAssertEqual(byId[more]?.keepCurrentDelta, 5)
+        XCTAssertEqual(byId[more]?.keepTotalDelta, 10)
+        XCTAssertEqual(byId[fewer]?.canKeepLocalStars, false, "這台比較少：以家庭資料為準")
+        XCTAssertEqual(byId[fewer]?.keepCurrentDelta, 0)
+        XCTAssertEqual(byId[fewer]?.keepTotalDelta, 0)
+        XCTAssertEqual(byId[totalOnly]?.canKeepLocalStars, false, "目前星星一樣、只有累積不同：不給保留")
+        XCTAssertEqual(byId[totalOnly]?.keepTotalDelta, 0)
+        XCTAssertEqual(byId[lowerTotal]?.keepCurrentDelta, 2)
+        XCTAssertEqual(byId[lowerTotal]?.keepTotalDelta, 0, "累積比家庭資料少：不扣（等級不倒退）")
+        XCTAssertTrue(report.hasKeepableStars)
+
+        let none = scan(local: makeSnap(children: [child(fewer, "沛沛", stars: 30, total: 40, updatedAt: older)]),
+                        canonical: makeSnap(children: [child(fewer, "沛沛", stars: 37, total: 50, updatedAt: older)]))
+        XCTAssertFalse(none.hasKeepableStars)
+    }
+
+    /// 1.17.1 第二輪（A）：星星差異比的是「開始之後會顯示的值」（canonical ＋ 啟用後仍留在記錄上的自己事件），
+    /// 不是 canonical。有留著的事件時淨差額 ≤ 0 不列（顯示不會變少，對齊後事件會加回來）；多出來的只算淨差額；
+    /// 沒有留著的事件時照舊和 canonical 比。
+    func testStarDiffIsNetOfEventsThatStayOnTheRecord() {
+        let explained = UUID(), extra = UUID(), behind = UUID(), plain = UUID()
+        let local = makeSnap(children: [child(explained, "小倢", stars: 42, total: 60, updatedAt: older),
+                                        child(extra, "沛沛", stars: 45, total: 63, updatedAt: older),
+                                        child(behind, "小寶", stars: 40, total: 53, updatedAt: older),
+                                        child(plain, "阿弟", stars: 12, total: 20, updatedAt: older)])
+        let canonical = makeSnap(children: [child(explained, "小倢", stars: 37, total: 50, updatedAt: older),
+                                            child(extra, "沛沛", stars: 37, total: 50, updatedAt: older),
+                                            child(behind, "小寶", stars: 37, total: 50, updatedAt: older),
+                                            child(plain, "阿弟", stars: 10, total: 18, updatedAt: older)])
+        let after = [explained: StarsValue(currentStars: 42, totalStarsEarned: 60),
+                     extra: StarsValue(currentStars: 42, totalStarsEarned: 60),
+                     behind: StarsValue(currentStars: 42, totalStarsEarned: 60)]
+
+        let report = LegacyChangeScanner.scan(
+            local: local, canonical: canonical,
+            pendingSchedulerInstanceIds: LegacyChangeScanner.schedulerGeneratedInstanceIds(in: local),
+            valuesAfterActivation: after, now: now)
+        let byId = Dictionary(uniqueKeysWithValues: report.starDiffs.map { ($0.id, $0) })
+
+        XCTAssertNil(byId[explained], "本機＝canonical ＋ 留著的事件：不列，也不提供保留（F10）")
+        XCTAssertEqual(byId[extra]?.keepCurrentDelta, 3, "45 − 42，不是 45 − 37（F3）")
+        XCTAssertEqual(byId[extra]?.keepTotalDelta, 3)
+        XCTAssertEqual(byId[extra]?.afterStars, 42)
+        XCTAssertEqual(byId[extra]?.canonicalStars, 37, "畫面上「家庭資料」那個數字照舊是 canonical")
+        XCTAssertNil(byId[behind], "淨差額 40 − 42 ≤ 0：不列（規格 A：對齊後事件會加回來）")
+        XCTAssertEqual(byId[plain]?.keepCurrentDelta, 2, "沒有留著的事件：照舊和 canonical 比")
+        XCTAssertEqual(byId[plain]?.afterStars, 10)
     }
 
     // MARK: - §6.3 只在這台的小孩

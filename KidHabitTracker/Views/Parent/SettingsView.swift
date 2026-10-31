@@ -104,6 +104,8 @@ struct SettingsView: View {
     @State private var hasRecentDeletions = false
     /// 家長已經在上面那個確認頁按過「仍要清除」。
     @State private var memberDepartureConfirmed = false
+    /// 1.17.1 第二輪（H3）：建立者「只清除這台」前，送一次之後還沒發布的星星變動與刪除紀錄（非 nil＝要確認）。
+    @State private var creatorUnpublished: MemberDeparture.CreatorReadiness?
     @State private var lastSyncCheck: Date?
     @State private var syncDiagnostics: CloudKitSharingService.SyncDiagnostics?
     @State private var isCheckingSync = false
@@ -443,6 +445,17 @@ struct SettingsView: View {
             } message: {
                 Text("這台還有 \(unsentStarEvents ?? 0) 筆星星變動沒有傳回家庭，清除之後就送不出去了。要先連上網路再試一次嗎？")
             }
+            // 1.17.1 第二輪（H3）：建立者裝置同一件事——outbox 與刪除紀錄還沒發布出去時要家長確認。
+            .alert("還有變動沒有發布給家庭", isPresented: creatorUnpublishedBinding, presenting: creatorUnpublished) { _ in
+                Button("取消", role: .cancel) { creatorUnpublished = nil }
+                Button("仍要清除", role: .destructive) {
+                    creatorUnpublished = nil
+                    memberDepartureConfirmed = true
+                    armDeferredDeviceWipe()
+                }
+            } message: { readiness in
+                Text("這台還有 \(readiness.unpublishedStarEvents) 筆星星變動、\(readiness.unpublishedDeletionEntries) 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？")
+            }
             .alert(
                 "刪除整個家庭",
                 isPresented: wholeFamilyDeletionInfoBinding,
@@ -484,6 +497,14 @@ struct SettingsView: View {
         Binding(
             get: { wholeFamilyBlockedReason != nil },
             set: { if !$0 { wholeFamilyBlockedReason = nil } }
+        )
+    }
+
+    /// 1.17.1 第二輪（H3）：建立者還有沒發布的變動時才出現。
+    private var creatorUnpublishedBinding: Binding<Bool> {
+        Binding(
+            get: { creatorUnpublished != nil },
+            set: { if !$0 { creatorUnpublished = nil } }
         )
     }
 
@@ -742,13 +763,14 @@ struct SettingsView: View {
                let onHold = Int(arg.dropFirst("-screenshotMemberPaused=".count)) {
                 syncService.memberPausedStarEvents = onHold
             }
-            // 1.17 PR7 驗收必修 3／6：成員端——暱稱列＋狀態卡下方的三個提示（資料太大、過期、被略過）
-            // （取景搭配 -screenshotScroll=familyCode）。
+            // 1.17 PR7 驗收必修 3／6：成員端——暱稱列＋狀態卡下方的提示（資料太大、建立者久未同步、晚到的全勤、被略過）
+            // （取景搭配 -screenshotScroll=familyCode）。1.17.1 第二輪（審查 P3-10）：「過期」已不顯示，改設 D／H 的新提示。
             if args.contains("-screenshotMemberNotices") {
                 syncService.twoWaySyncRoute = .member
                 syncService.memberUploadState = .submittedWaitingForMerge(at: Date())
                 syncService.memberRecordDiagnostic = MemberRecordProblem.tooLargeCode
-                syncService.memberExpiredStarEvents = 2
+                syncService.memberCreatorQuiet = MemberCreatorQuiet(days: 9, stars: 5)
+                syncService.memberLateBonusEvents = 2
                 syncService.memberSkippedStarEvents = 3
                 syncService.memberClockAheadBy = 600   // WP-G：時鐘偏快提示（512 KB 堆疊閘門一起走）
                 MemberRecordLabel.set(String(localized: "媽媽的 iPhone"), code: familyCode)
@@ -1229,9 +1251,17 @@ struct SettingsView: View {
     private func deleteChild(_ child: UserProfile) {
         // Record the tombstone BEFORE deleting so the other parent's device
         // deletes the child too instead of resurrecting them on next merge.
-        family?.appendTombstone(id: child.id, kind: .profile)
-        modelContext.delete(child)
-        do { try modelContext.save() } catch { saveError = error.localizedDescription }
+        //
+        // 1.17.1 第二輪（H2）：和兩段式卡片的［刪除］走同一條路（`confirmDelete`：寫標記 → 刪列 → 存檔），
+        // 建立者路線上多兩件事——cascade 之前切一份 vault（`canonicalStars`＝這台最近一次發布的值）、
+        // 存檔成功後記 journal（decision＝deleted）。vault 內 30 天的小孩算 parked，`extStarsWritten` 續帶他的
+        // canonical 星星；成員按［保留］把他寫回來時，建立者合併的 B 就有他的值，不會復活成 0 顆。
+        // 開關關閉／成員裝置沒有 `<code>.deletions.json`，兩個掛鉤是零副作用，行為和以前相同。
+        do {
+            try PendingChildDeletionDecision.confirmDelete(child, family: family, context: modelContext)
+        } catch {
+            saveError = error.localizedDescription
+        }
         if let fam = family {
             syncService.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
@@ -1292,7 +1322,9 @@ struct SettingsView: View {
                 : await syncService.creatorRelation(code: code)
             isPreparingDeviceClear = false
             inferredCreatorRelation = relation
-            deviceClearPlan = DeviceClearPlan(action: action, relation: relation)
+            // 1.17.1 第二輪（M13）：清除會一併刪 §6 啟用前的備份，確認頁照實寫。
+            deviceClearPlan = DeviceClearPlan(action: action, relation: relation,
+                                              deletesPreActivationBackups: !PreActivationBackup.files().isEmpty)
         }
     }
 
@@ -1354,6 +1386,26 @@ struct SettingsView: View {
                     return
                 }
                 await departure.retire()
+                DeviceLocalWipe.armClearingLocalState()
+                appState.logout()
+            }
+            return
+        }
+        // 1.17.1 第二輪（H3）：建立者路線也先送一次——上次加星或刪除後離線的話，outbox 與
+        // PendingPublishJournal 裡還有沒發布的東西，清掉就永遠送不出去。送完還有剩就列筆數、要家長確認。
+        // `MemberSyncState.<code>` 只有開關打開時才寫得到：開關關閉（1.16）這個判定恆為 false。
+        if MemberDeparture.isCreatorRoute(code: familyCode), let family = families.first {
+            let code = familyCode
+            let profiles = allProfiles
+            let context = modelContext
+            let confirmed = memberDepartureConfirmed
+            Task { @MainActor in
+                _ = await syncService.syncAndWait(family: family, profiles: profiles, context: context)
+                let readiness = MemberDeparture.creatorReadiness(code: code)
+                if readiness.needsConfirmation && !confirmed {
+                    creatorUnpublished = readiness
+                    return
+                }
                 DeviceLocalWipe.armClearingLocalState()
                 appState.logout()
             }
@@ -1650,6 +1702,13 @@ struct SettingsView: View {
         return try? encoder.encode(FamilySnapshotData(from: family, profiles: profiles, hiddenChildIds: []))
     }
 
+    /// 讀 `familyExportData` 寫出的檔案（「匯入家庭資料」與 1.17.1「雙向同步前的備份 → 還原星星」共用）。
+    nonisolated static func familyImportDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
     private func exportFamilyData() {
         guard let family = families.first,
               let data = Self.familyExportData(family: family, profiles: allProfiles) else { return }
@@ -1700,9 +1759,7 @@ struct SettingsView: View {
                 importError = String(localized: "這個匯出檔由較新版本的點點任務建立，請先更新 App 再匯入。")
                 return
             }
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let snapshot = try decoder.decode(FamilySnapshotData.self, from: data)
+            let snapshot = try Self.familyImportDecoder().decode(FamilySnapshotData.self, from: data)
             pendingImportSnapshot = snapshot
             // File import is not a join — make sure a stale join code from an
             // earlier aborted join can't leak into this confirmation.
@@ -2369,6 +2426,9 @@ struct EditChildView: View {
     @State private var birthDate: Date = Date()
     @State private var gender: Gender?
     @State private var saveError: String?
+    /// 1.17.1：「星星校正」兩步（PIN → 目標星數）。
+    @State private var starCorrectionStep: StarCorrectionStep?
+    @Query private var families: [Family]
 
     private let avatarOptions = ChildAvatarCatalog.options
 
@@ -2395,6 +2455,11 @@ struct EditChildView: View {
                 }
                 ChildBirthdayFormSection(hasBirthDate: $hasBirthDate, birthDate: $birthDate)
                 GenderPickerSection(gender: $gender)
+                // 1.17.1：家長直接校正星星（以前沒有這個入口，只能靠上限 5 的每日完成獎勵補星）。
+                // 星星不跟著右上角［儲存］：校正有自己的 PIN 與［套用］，套用當下就存檔並同步。
+                ChildStarCorrectionSection(currentStars: child.currentStars) {
+                    starCorrectionStep = .pin
+                }
             }
             .scrollContentBackground(.hidden)
             .background { DoodlePaperBackground() }
@@ -2431,6 +2496,8 @@ struct EditChildView: View {
             } message: {
                 Text("儲存資料時發生錯誤，請重試。")
             }
+            .childStarCorrectionFlow(child: child, family: child.family ?? families.first,
+                                     step: $starCorrectionStep)
         }
     }
 
@@ -3564,6 +3631,12 @@ private struct SettingsSyncStatusCard: View {
         // 放第一順位：關閉期間其他成員狀態（等待允許、已送出…）都停在關閉前的那一刻，已經不成立。
         // 只有 `memberPausedStarEvents` 非 nil 才出現——開關從沒開過的家庭永遠是 nil（鐵則 1）。
         if let onHold = syncService.memberPausedStarEvents {
+            // 1.17.1 第二輪（B）：這台自己記的星星不再在關閉那一輪退掉，重新開啟後由 §6.5 的保留事件折回。
+            // 審查 P2-2：關閉期間建立家庭的裝置（1.16 行為）若也改了同一位小孩的星星，最後寫入者勝會把本機蓋回家庭資料，
+            // 那幾顆就折不回來（1.16 既有限制）——文案不承諾一定補回。
+            if syncService.memberPausedKeptStars > 0 {
+                return String(localized: "雙向同步暫停中。這台還沒傳回的 \(syncService.memberPausedKeptStars) 顆星星留在這台；如果建立家庭的裝置在這段期間也改了同一位小孩的星星，重新開啟時以家庭資料為準。")
+            }
             return onHold > 0
                 ? String(localized: "雙向同步暫停中，有 \(onHold) 筆星星變動暫停傳回。")
                 : String(localized: "雙向同步暫停中。")

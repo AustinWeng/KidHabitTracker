@@ -128,7 +128,10 @@ struct DoodlePaletteSwitcher: View {
                 .parentInk()
                 .scribbleUnderline()
 
-            HStack(spacing: 12) {
+            // 1.17.1：四格各佔等寬一欄（同 B／C 的主題色列與上方畫面風格卡的排法）。1.16 是 74pt 固定寬
+            // ＋間距 12＝332pt 靠左排：手機手繪塗鴉的卡內只有約 291pt，整張卡被撐寬、左右凸出上方的卡；
+            // iPad 的全寬卡則四格擠在左邊、右半空白。
+            HStack(spacing: Self.legacyTileSpacing) {
                 ForEach(DoodlePalette.allCases) { palette in
                     tile(palette)
                 }
@@ -186,10 +189,16 @@ struct DoodlePaletteSwitcher: View {
 
                 Self.legacyName(emoji: palette.emoji, name: palette.displayName)
             }
-            .padding(6)
+            // 左右不留 6pt：四格最窄 4×62＋3×4＝260pt，放得進手機的卡；欄寬由 maxWidth 平分。
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
+
+    /// 1.16 主題色格（62pt 寬）之間的最小間距；實際間距由等寬欄位撐開。
+    static let legacyTileSpacing: CGFloat = 4
 
     /// 主題色卡的名稱（1.16：emoji＋名稱、手寫字 13）。
     ///
@@ -258,6 +267,10 @@ struct VisualStyleSwitcher: View {
     enum BodyVariant {
         case legacy, styled
     }
+
+    /// 糖果貼紙／清爽繪本卡上縮圖的最大寬度（高度照 137:100 跟著封頂，約 131pt）。
+    /// 手機最寬的家長 2×2（6.9 吋）縮圖約 161pt，碰不到這個值；iPad 的卡再寬，縮圖都停在這裡。
+    static let styledPreviewMaxWidth: CGFloat = 180
 
     /// 手繪塗鴉（`isLegacyLook`）走 1.16 的卡；家長選了經典簡約也走它（整個家長端是原生畫法，
     /// 這張卡不能中間卡一塊糖果色），只是描邊與勾勾換成原生顏色。糖果貼紙／清爽繪本走 1.17 的卡。
@@ -347,6 +360,10 @@ struct VisualStyleSwitcher: View {
         } label: {
             VStack(spacing: 6) {
                 VisualStylePreview(style: style, palette: manager.palette)
+                    // 1.17.1 iPad：縮圖照卡寬等比放大，iPad 的卡寬是手機的兩三倍，縮圖跟著長到約
+                    // 200–390pt 高（塗鴉縮圖被 scaleEffect 放大 2.4–3.9 倍）。和縮圖固定 50pt 的手繪塗鴉／
+                    // 經典簡約來回切時整塊忽大忽小。封頂在手機的最大寬度之上，手機一點不變。
+                    .frame(maxWidth: Self.styledPreviewMaxWidth)
                 Text(style.displayName)
                     .font(.styleTitle(compact ? 14 : (candy ? 17 : 16)))
                     .foregroundStyle(tokens.ink)

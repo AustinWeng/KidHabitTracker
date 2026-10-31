@@ -316,13 +316,21 @@ private struct MemberActivationReviewBody: View {
             .fixedSize(horizontal: false, vertical: true)
 
         if coordinator.mode == .generationChanged && coordinator.pendingStarEventCount > 0 {
-            MemberActivationPendingStarsNotice(count: coordinator.pendingStarEventCount)
+            // 1.17.1 第二輪（B）：§6.5 也給保留；開著時這些事件的星星（本機值裡多出來的）會合併成一筆保留事件傳回去。
+            MemberActivationPendingStarsNotice(count: coordinator.pendingStarEventCount,
+                                               folded: coordinator.offersKeepLocalStars && coordinator.keepLocalStars)
         }
 
         MemberActivationChangeSection(title: String(localized: "只有這台有"), items: coordinator.report.localOnly)
         MemberActivationChangeSection(title: String(localized: "這台改過"), items: coordinator.report.locallyEdited)
         MemberActivationChangeSection(title: String(localized: "這台刪掉的"), items: coordinator.report.locallyDeleted)
-        MemberActivationStarSection(diffs: coordinator.report.starDiffs)
+        // 1.17.1：第一次啟用、有小孩這台的星星比家庭資料多時，才給「保留這台多出的星星」（預設開）。
+        MemberActivationStarSection(
+            diffs: coordinator.report.starDiffs,
+            keepLocalStars: coordinator.offersKeepLocalStars
+                ? Binding(get: { coordinator.keepLocalStars }, set: { coordinator.keepLocalStars = $0 })
+                : nil
+        )
 
         if !coordinator.report.localOnlyChildren.isEmpty {
             MemberActivationLocalOnlyChildrenCard(children: coordinator.report.localOnlyChildren,
@@ -354,12 +362,14 @@ private struct MemberActivationReviewBody: View {
 /// §6.5 換世代：這台還有沒傳回去的星星變動（也不會補送）。
 private struct MemberActivationPendingStarsNotice: View {
     let count: Int
+    /// 1.17.1 第二輪（B）：「保留這台多出的星星」開著——這些變動的星星會合併成一筆調整傳回去，不是「不會補送」。
+    var folded: Bool = false
 
     @Environment(\.doodleTheme) private var theme
 
     var body: some View {
         Label {
-            Text("這台有 \(count) 筆星星變動還沒傳回去，這些也不會補送。")
+            message
                 .parentFont(.doodleHeadline(16))
                 .parentInk()
                 .fixedSize(horizontal: false, vertical: true)
@@ -372,6 +382,12 @@ private struct MemberActivationPendingStarsNotice: View {
         .doodleCardStyle(background: theme.red.opacity(0.3),
                          classicBackground: Color.appDangerFill.opacity(0.35))
         .doodleShadowOffsetPadding()
+    }
+
+    private var message: Text {
+        folded
+            ? Text("這台有 \(count) 筆星星變動還沒傳回去。開著「保留這台多出的星星」時，它們的星星會合併成一筆調整傳回去。")
+            : Text("這台有 \(count) 筆星星變動還沒傳回去，這些也不會補送。")
     }
 }
 
@@ -428,8 +444,12 @@ private struct MemberActivationChangeSection: View {
 }
 
 /// 要點 3：星星一定要寫出兩個數字。
+///
+/// 1.17.1：整區一律展開（不收合），`keepLocalStars` 不是 nil 時（第一次啟用、有小孩這台比較多）多一個
+/// 「保留這台多出的星星（建議）」，每個小孩多寫一行開始之後會變成幾顆。
 private struct MemberActivationStarSection: View {
     let diffs: [StarDiffItem]
+    var keepLocalStars: Binding<Bool>? = nil
 
     @Environment(\.doodleTheme) private var theme
 
@@ -439,6 +459,19 @@ private struct MemberActivationStarSection: View {
                 Text("星星（\(diffs.count)）")
                     .parentFont(.doodleTitle(17))
                     .parentInk()
+                if let keepLocalStars {
+                    Toggle(isOn: keepLocalStars) {
+                        Text("保留這台多出的星星（建議）")
+                            .parentFont(.doodleHandwrite(16))
+                            .parentInk()
+                    }
+                    .tint(theme.primary)
+                    .accessibilityIdentifier("keepLocalStarsToggle")
+                    Text("開著時，這台多出的星星會記成一筆調整，傳給建立家庭的裝置；關掉就以家庭資料為準。")
+                        .parentFont(.doodleBody(12))
+                        .parentInkSoft()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(diffs) { diff in
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(diff.childName)：這台 \(diff.localStars) 顆，家庭資料 \(diff.canonicalStars) 顆")
@@ -449,6 +482,14 @@ private struct MemberActivationStarSection: View {
                                 .parentFont(.doodleBody(12))
                                 .parentInkSoft()
                         }
+                        // 1.17.1 第二輪（A）：開始之後的值不等於家庭資料（這台還有會留在記錄上的事件）時，
+                        // 沒給保留也要寫出開始後是幾顆，不然兩個數字一樣看不懂。
+                        if keepLocalStars != nil || diff.afterStars != diff.canonicalStars {
+                            outcome(for: diff, keeping: keepLocalStars?.wrappedValue ?? false)
+                                .parentFont(.doodleBody(13))
+                                .parentInk()
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
@@ -458,6 +499,20 @@ private struct MemberActivationStarSection: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .doodleCardStyle(background: theme.paper)
             .doodleShadowOffsetPadding()
+        }
+    }
+}
+
+private extension MemberActivationStarSection {
+    /// 開始之後這個小孩會是幾顆（1.17.1）。只有「這台比較多」的小孩能保留；其他一律以家庭資料為準。
+    /// 第二輪（A）：「會變成」寫的是開始之後真的會顯示的值（canonical ＋ 啟用後仍留著的這台自己的事件）。
+    func outcome(for diff: StarDiffItem, keeping: Bool) -> Text {
+        if diff.canKeepLocalStars && keeping {
+            return Text("→ 開始後維持 \(diff.localStars) 顆，多出的 \(diff.keepCurrentDelta) 顆會傳給建立家庭的裝置")
+        } else if diff.canKeepLocalStars || diff.afterStars != diff.canonicalStars {
+            return Text("→ 開始後會變成 \(diff.afterStars) 顆")
+        } else {
+            return Text("→ 以家庭資料為準，\(diff.canonicalStars) 顆")
         }
     }
 }
@@ -738,5 +793,115 @@ private struct MemberActivationFailedCard: View {
         .doodleCardStyle(background: theme.red.opacity(0.3),
                          classicBackground: Color.appDangerFill.opacity(0.35))
         .doodleShadowOffsetPadding()
+    }
+}
+
+// MARK: - 1.17.1 第二輪（M1）：小孩端的入口
+
+/// 小孩端總覽要不要顯示「需要家長在這台完成一次設定」（純邏輯，測試直接呼叫）。
+///
+/// T2（小孩自己用的 iPad）：§6 檢視只掛在家長區（`ParentTabView` 的自動跳出、設定頁入口），家長從不在
+/// iPad 進家長區 → 這台永遠停在 1.16 單向，小孩在 iPad 送出的任務永遠不寫成員記錄。旗標
+/// （`memberNeedsActivationReview`）只有成員路線會設，開關關閉時恆為 false，這條橫幅一次都不會出現。
+/// 和家長區自動跳出的差別：不看「這次開 App 家長關過」——小孩端是常駐提示，家長關掉自動跳出不代表這台完成了。
+enum ChildActivationBannerModel {
+    static func shouldShow(needsReview: Bool, removedFromFamily: Bool,
+                           hasFamily: Bool, familyCode: String) -> Bool {
+        needsReview && !removedFromFamily && hasFamily && !familyCode.isEmpty
+    }
+}
+
+/// 掛在小孩端總覽頂部（`TodayView` 的招呼列）：旗標為真時在上面多一張橫幅，點了 → 家長 PIN →
+/// §6 檢視（和家長區同一個 `MemberActivationView`，全螢幕）。sheet／cover 掛在外層的 VStack 上，
+/// 檢視完成、旗標收掉、橫幅消失時呈現中的畫面不會被一起拆掉。橫幅配色跟著 `doodleTheme`（四種風格、各調色盤）。
+struct ChildActivationEntry: ViewModifier {
+
+    @Environment(AppState.self) private var appState
+    @Environment(\.doodleTheme) private var theme
+    @Environment(\.modelContext) private var modelContext
+    @Query private var families: [Family]
+    @Query private var allProfiles: [UserProfile]
+    @AppStorage("familyCode") private var familyCode = ""
+
+    @State private var showPIN = false
+    @State private var showReview = false
+
+    private var syncService: CloudKitSyncService { .shared }
+
+    private var showsBanner: Bool {
+        ChildActivationBannerModel.shouldShow(needsReview: syncService.memberNeedsActivationReview,
+                                              removedFromFamily: syncService.memberRemovedFromFamily,
+                                              hasFamily: families.first != nil,
+                                              familyCode: familyCode)
+    }
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 20) {
+            if showsBanner {
+                banner
+            }
+            content
+        }
+        .sheet(isPresented: $showPIN) {
+            if let family = families.first {
+                ParentPINGateSheet(
+                    family: family,
+                    subtitle: String(localized: "這台要由家長完成一次設定，請輸入家長 PIN。")
+                ) {
+                    // PIN sheet 收起之後再開檢視（同設定頁的 0.35 秒延遲，SwiftUI 才不會吞掉轉場中的呈現）。
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showReview = true }
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $showReview, onDismiss: finishReview) {
+            if let family = families.first {
+                MemberActivationView(family: family, profiles: allProfiles,
+                                     coordinator: syncService.makeActivationCoordinator(code: familyCode),
+                                     onFinished: { showReview = false })
+            }
+        }
+    }
+
+    private var banner: some View {
+        Button {
+            showPIN = true
+        } label: {
+            HStack(spacing: 12) {
+                DoodleIconBadge(systemName: "person.badge.key.fill", tint: theme.ink,
+                                fill: theme.paper, size: 36)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("需要家長在這台完成一次設定")
+                        .font(.doodleHandwrite(16))
+                        .foregroundStyle(theme.ink)
+                        .multilineTextAlignment(.leading)
+                    Text("請家長點這裡、輸入家長 PIN。完成之前，這台的任務和星星不會傳給全家。")
+                        .font(.doodleBody(12.5))
+                        .foregroundStyle(theme.inkSoft)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(theme.inkSoft)
+                    .accessibilityHidden(true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .doodleCardStyle(background: theme.orange.opacity(0.35), border: theme.orangeText.opacity(0.5))
+            .doodleShadowOffsetPadding()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("childActivationBanner")
+    }
+
+    /// 檢視收起（完成、暫時不要、稍後再說）：家長區這次開 App 不再自動跳，並立刻同步一輪
+    /// （同 `ParentTabView.finishMemberActivationReview`：完成啟用的話下一輪才收掉旗標）。
+    private func finishReview() {
+        appState.memberActivationReviewDismissedThisSession = true
+        guard let family = families.first else { return }
+        syncService.sync(family: family, profiles: allProfiles, context: modelContext)
     }
 }

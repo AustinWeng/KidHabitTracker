@@ -150,6 +150,9 @@ final class CreatorRouteTests: XCTestCase {
         await gateway.setMe(me)
         await seedCreatorFamily(gateway, world: world)
         MemberDiscoveryThrottle.save(MemberDiscoveryThrottle.State(lastQueryAt: Date()), code: code)
+        // 1.17.1 第二輪 F14：冷啟動已經讀過 AppConfig（記錄不存在 → unverifiable）的常態；沒有快取時同步路徑會先補讀一次。
+        AppConfigCache(config: nil, verdict: AppConfigSwitch.Verdict.unverifiable.storageValue,
+                       fetchedAt: Date()).save(to: .standard)
 
         let service = makeService(gateway)
         let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
@@ -716,6 +719,36 @@ final class CreatorRouteTests: XCTestCase {
         let published = try await serverSnapshot(gateway)
         XCTAssertEqual(published.children.first { $0.id == kid.id }?.currentStars, 2)
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
+    }
+
+    /// 1.17.1 第二輪 L2：建立者自己的 outbox 過期也要提示（以前只有成員路線有）：設定頁同步卡出現建立者版的文案，
+    /// ［知道了］之後不再提示；同一個代碼的「已提示」集合和成員共用。
+    func testCreatorExpiredOutboxEventsAreAnnouncedUntilAcknowledged() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world)
+        let now = Date()
+        let stale = StarEvent.general(src: "adj:stale-creator", child: kid.id, dCur: 3, dTot: 3,
+                                      ep: epoch, by: StarEvent.creatorAuthor,
+                                      at: now.addingTimeInterval(-91 * 86_400), now: now)
+        try outbox.appendPending(stale, code: code, epoch: epoch)
+        try outbox.commit(ids: [stale.id], code: code)
+        let service = makeService(gateway)
+
+        XCTAssertFalse(TwoWaySyncNoticesView.hasAny(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(service.creatorExpiredStarEvents, 1)
+        XCTAssertEqual(service.memberExpiredStarEvents, 0, "成員版的提示不混用")
+        XCTAssertTrue(TwoWaySyncNoticesView.hasAny(service), "設定頁同步卡會顯示")
+        XCTAssertEqual(TwoWaySyncNoticeText.creatorExpired(1),
+                       String(localized: "這台記下的 1 筆星星變動超過 90 天沒能發布到家庭資料，已不再嘗試。"))
+
+        service.acknowledgeExpiredStarEvents()
+        XCTAssertEqual(service.creatorExpiredStarEvents, 0)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(service.creatorExpiredStarEvents, 0, "看過就不再提示")
     }
 
     /// (c)：舊世代的事件不自動套用，列為等家長確認（§4.6、F17）。

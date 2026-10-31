@@ -228,6 +228,18 @@ final class FamilyMembersFlowTests: XCTestCase {
 
     /// 交接項 (1)：「家庭成員」頁 onAppear 排入 `.memberScreen` → 這一輪一定查（不受 10 分鐘節流）；
     /// 消化後清掉 → 下一輪回到 `.syncRound` 的節流行為。
+    /// 1.17.1 第二輪 L3：被移除的成員記錄已經刪掉，重新允許之後那台會重做 §6 第一次加入的檢視——
+    /// 確認頁（PIN 的說明）與移除卡片都要講；一般的「允許」不多這一句。
+    func testReallowConfirmationSaysTheDeviceRedoesTheFirstTimeReview() {
+        let reallow = FamilyMembersView.pinSubtitle(for: .reallow, label: "媽媽的 iPhone")
+        XCTAssertTrue(reallow.contains(FamilyMembersView.reallowRedoesFirstReview))
+        XCTAssertTrue(reallow.hasPrefix(FamilyMembersView.pinSubtitle(for: .allow, label: "媽媽的 iPhone")))
+        XCTAssertFalse(FamilyMembersView.pinSubtitle(for: .allow, label: "媽媽的 iPhone")
+            .contains(FamilyMembersView.reallowRedoesFirstReview))
+        XCTAssertEqual(FamilyMembersView.reallowRedoesFirstReview,
+                       String(localized: "那台裝置之後要再做一次第一次加入時的檢視，重新確認那台裝置上的星星。"))
+    }
+
     func testMemberScreenTriggerBypassesTheDiscoveryThrottleOnce() async throws {
         _ = FamilyCreatorPin.pinIfAbsent(me, code: code)
         saveTrustedConfig(on: true, generation: 1)

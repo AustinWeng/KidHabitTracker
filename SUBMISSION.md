@@ -6,6 +6,32 @@
 
 ---
 
+## 1.17.1 (12) 熱修＋同步第二輪（2026-10-31；**尚未上傳成功、未送審**）
+
+### 現況
+- 內容：1.17.1 (12) 第一輪熱修（PR #9，分支 `fix/1.17.1-keep-member-stars`：開始雙向同步前保留星星、備份一鍵還原星星、家長校正星星，根因與修法見 `HOTFIX_1.17.1_ANALYSIS.md`、`WHATS_NEW_1.17.1.md`）＋2026-10-30 同步完整審查（`SYNC_REVIEW_2026-10-30.md`，40 條）的第二輪修復（第一波 `fix/1.17.1-sync-round2`、第二波 `fix/1.17.1-sync-round2b`、第三波 `fix/1.17.1-sync-round2c`，已全部合進 `fix/1.17.1-keep-member-stars`；修了哪些、還剩哪些見 `SYNC_REVIEW_2026-10-30.md` 第一節處置欄與第四節的 fresh Opus 審查）。
+- 上傳：2026-10-30 22:38 第一次上傳被 ASC 退，原因是 Xcode 版本（見下）。本節寫成時（2026-10-31）已知的上傳嘗試只有這一次；之後若重傳成功，請回來更新這裡與頂部現況段。
+- 這一版**沒有改 Production appconfig-v1**（{memberSyncEnabled 1, generation 1, minBuild 4, heldChildDeletionHours 24} 維持不動）、沒有改 CloudKit schema、沒有改 `FamilySnapshotData` 欄位。
+
+### build 號規則（延續上面「build 號與 minBuild」節）
+- 1.17.1 的 build 號是 **12**（`project.yml` 的 `CURRENT_PROJECT_VERSION`，`MARKETING_VERSION` 是 1.17.1）。每次上傳前核對：**≥ Production appconfig-v1 的 minBuild（目前 4）**，且 **> ASC 上所有版本最大的 build 號（目前是 1.17.0 的 build 11）**。ASC 已經收過 12 的話就用 13，並同步改 `project.yml`（xcodegen 重產後 `.xcodeproj` 也要一起提交）。
+- 不能歸 1：`AppConfigSwitch` 拿 CFBundleVersion 的整數和 minBuild 比（`AppConfigSwitch.swift:146-147`、`:249`），低於 minBuild 的 build 一律走 1.16 單向路線，雙向同步整個關掉。
+- minBuild 目前不動：第二輪規格明列不動 Production appconfig。1.17.1 修的是同步造成的星星遺失，依上面「minBuild＝4；之後只有『這個 build 修了雙向的安全問題』才調高」的原則，要不要調高**待 Austin／指揮官決定**；要調的話照上面 Console 程序 E4（先讓兩台都更新到新 build 才調），**上架後禁止「開關開著、只調 minBuild」**。
+
+### 上傳需用正式版或 RC 版 Xcode（2026-10-30 踩到）
+- 症狀：`xcodebuild -exportArchive`（upload）在 ASC 分析階段失敗，錯誤是 **「Unsupported SDK or Xcode version」**；ASC 的說明是 beta 版 SDK／Xcode 可以建置並上傳，但要送審必須用最新的 Release Candidate（RC）。紀錄在 `upload_1.17.1.log`（暫存資料夾，不入 repo）。
+- 原因：當時本機的 `/Applications/Xcode.app` 是 **Xcode 27.2 beta（build 27B52）**；同一時間可用的正式版是 **Xcode 27.1（27A9275）**，RC 是 **Xcode 27.2（27B48）**。本機 `/Applications` 只看到 `Xcode.app` 一個（2026-10-31 查），要先另外下載正式版或 RC。
+- 做法：archive、export、upload **都用正式版或 RC**（`DEVELOPER_DIR=/Applications/<正式版或RC>.app/Contents/Developer` 或 `xcode-select`）；上傳前先跑 `xcodebuild -version` 確認 build 號不是 `27B52`。beta 只拿來跑模擬器與單元測試。上傳指令的寫法與 API 金鑰照 testflight 上傳 skill。
+
+### 全量測試要用序列參數
+- 指令加 `-parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1`。平行模式在機器高負載（同時開多個 worktree、build）時，模擬器分身（clone）會被殺掉，整批測試失敗，不是程式問題。模擬器壞掉時先 `killall -9 com.apple.CoreSimulator.CoreSimulatorService` 再試，不要下載 runtime。
+- 基準（序列模式，iPhone 17 iOS 27.0）：main 1,513 個、1,512 通過、1 略過、0 失敗；第一輪熱修後 1,546／1,545／1／0；第二輪合併後（2026-10-31）**1,616 個、1,615 通過、1 略過、0 失敗**。唯一的略過是 `StarSimulatorTests/testStarProperty_exploreRange`（沒設 `STAR_PROPERTY_RANGE`，排查用）。
+
+### 程式碼正本
+- **正本是 GitHub `AustinWeng/KidHabitTracker` 的 `main`**（含合併後的 1.17.1）。Google Drive 上的副本停在 1.11.0，**不要拿 Drive 副本來 build 或當基準**。改程式一律走 branch＋PR；只改文件的提交不影響任何 build。
+
+---
+
 ## 1.17.0 四種介面風格＋跨 Apple ID 雙向同步（**開關開啟送審**）（r4 build 11 已 VALID，Waiting for Review，已送審未正式發布）
 
 ### 2026-09-28 最新 r4 狀態與現況對照（優先於下方歷史）

@@ -228,10 +228,30 @@ struct FamilyDeletedView: View {
             Text("孩子的日記錄音與照片不在家庭資料裡，請用「日記備份」另外匯出。")
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
+
+            // 1.17.1 第二輪 L5：還沒合併進家庭資料的星星變動筆數（家庭已被刪，不會再合併）。
+            if let unmerged = Self.unmergedStarEventsText(Self.unmergedStarEventCount(code: notice.code)) {
+                Text(unmerged)
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.appPrimary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// 1.17.1 第二輪 L5：這台 outbox 裡還沒合併進家庭資料的星星變動（committed 事件）。家庭被刪的清理只刪成員記錄、
+    /// 不清 outbox（使用者選了保留或清除才清），所以這一頁讀得到。
+    static func unmergedStarEventCount(code: String, outbox: StarEventOutbox = .default()) -> Int {
+        guard !code.isEmpty else { return 0 }
+        return outbox.committedEvents(code: code).count
+    }
+
+    /// 0 筆不顯示（開關從沒開過的家庭一定是 0）。
+    static func unmergedStarEventsText(_ count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return String(localized: "這台還有 \(count) 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。")
     }
 
     private var keepCard: some View {

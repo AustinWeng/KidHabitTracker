@@ -221,6 +221,8 @@ struct CreatorPublishContext: Sendable {
     /// 呼叫端沒有辦法「只換 epoch、不寫 generation」——那樣每一輪都會換一個新 epoch，
     /// 全部事件永久停在 `needsConfirmation`（F17 的緩解反過來咬人）。
     var syncStateToWrite: ExtSyncState?
+    /// 1.17.1 第二輪（E）：伺服器現在時間的估計（`CreatorClockSkew.serverNow`）；星星時鐘前推用它。nil＝用 `now`。
+    var serverNow: Date?
     /// 本機鏡像（步驟 2 讀一次，整輪共用）。兩個用途：§4.6 的還原；步驟 6 判斷記錄上既有的基準暫存
     /// 「這台上一輪認不認得」（`AppliedMirror.recognizedChildIds`，設計 §5.5 的續帶）。
     var mirror: AppliedMirror?
@@ -239,8 +241,10 @@ struct CreatorPublishContext: Sendable {
          calendar: Calendar = .current,
          syncStateToWrite: ExtSyncState? = nil,
          mirror: AppliedMirror? = nil,
+         serverNow: Date? = nil,
          newEpoch: @escaping @Sendable () -> String = { UUID().uuidString }) {
         self.code = code
+        self.serverNow = serverNow
         self.deviceIdentifier = deviceIdentifier
         self.writer = writer
         self.now = now
@@ -601,7 +605,9 @@ enum CreatorPublishPlanner {
             knownChildIds: content.knownChildIds,
             clockPolicy: .advanceWhenChanged,           // ← 建立者上傳用
             calendar: context.calendar,
-            closeHistory: closeHistory))
+            closeHistory: closeHistory,
+            // 1.17.1 第二輪（E）：時鐘前推用伺服器時間的估計（本機 now 扣掉量到的偏差），不用建立者本機 now（F4）。
+            serverClock: context.serverNow))
 
         // §4.8 的比對對象：B ＋ **這台自己的事件**（不含成員的），和成員路線 `recalculateLocalStars`
         // 同一個算法（`displayValues` 只吃自己的事件、時鐘照 canonical）。A／已決定／暫存器用
@@ -654,12 +660,13 @@ enum CreatorPublishPlanner {
             // 或只解了事件沒合併內容的一律不動，否則那一位的內容會被下一輪永久跳過（F2）。
             for member in content.roster.absorbed {
                 _ = roster.absorbed(memberId: member.memberId, tag: member.recordChangeTag,
-                                    label: member.label, at: context.now)
+                                    label: member.label, at: context.now, seenAt: member.modificationDate)
             }
         }
+        // 1.17.1 第二輪（M12）：`lastSeenAt` 記記錄的 modificationDate（缺才退回 now）。
         for member in content.roster.sighted {
             _ = roster.sawRecord(memberId: member.memberId, recordName: member.recordName,
-                                 label: member.label, at: context.now)
+                                 label: member.label, at: member.modificationDate ?? context.now)
         }
         for name in content.roster.missingRecordNames {
             _ = roster.noteMissing(recordName: name, at: context.now)

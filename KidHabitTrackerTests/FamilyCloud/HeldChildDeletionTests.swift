@@ -11,7 +11,7 @@ import XCTest
 /// | 延遲期間的標記**不進 `Family.tombstones`、不進 canonical 的 dataJSON**，只在 `extHeldTombstonesJSON`（防 1.13 硬刪，§5.5）；衝突重試也一樣；第二台建立者裝置讀到也一樣 | `testHeldTombstoneNeverReachesFamilyTombstonesOrCanonical` |
 /// | 到期：合成標記（重蓋時間戳）→ park → 卡片；之後［刪除］的決定覆蓋原本那一筆摘要、vault 重寫、暫存留 30 天 | `testExpiredHoldParksTheChildAndConfirmDeleteRewritesTheVault` |
 /// | 撤銷：清單移除、updatedAt 晚於標記、decisions；成員再送同一筆（含爬升）不再偵測、不 park | `testRevokeKeepsTheChildAliveAndIgnoresTheMembersTombstoneAfterwards` |
-/// | 時數 0 ＝ 立即（6a 行為）；缺欄位 ＝ 24；收到時已過期 ＝ 立即 | `testZeroHoursPublishesImmediately`、`testMissingConfigFieldMeansTwentyFourHours`、`testTombstoneOlderThanTheHoldIsMergedImmediately` |
+/// | 時數 0 ＝ 立即（6a 行為）；缺欄位 ＝ 24；收到時標記早就超過 24 小時 ＝ 照樣延遲（1.17.1 第二輪 M5：從偵測時間起算） | `testZeroHoursPublishesImmediately`、`testMissingConfigFieldMeansTwentyFourHours`、`testTombstoneOlderThanTheHoldIsStillHeldFromDetection` |
 /// | 兩台建立者裝置：A 延遲、B 讀到後撤銷、A 下一輪收斂（小孩活著、A 補進 decided、不 park） | `testRevokeOnOneDeviceBeforeExpiryOnTheOtherEndsWithTheChildAlive` |
 /// | vault：偵測那一輪每筆一個檔、摘要帶 vaultRef 指向這台、31 天後修剪 | `testMemberDeletionWritesAVaultFileAndTheLogCarriesItsRef` |
 /// | 原始碼比對：剝除在合併之前、合併吃剝過的鏈、回合開頭修剪 vault | `testCreatorSyncBodyKeepsTheHeldDeletionGuarantees` |
@@ -111,6 +111,7 @@ final class HeldChildDeletionTests: XCTestCase {
         let service = makeService(gateway)
 
         let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let afterSync = Date()
 
         XCTAssertTrue(uploaded)
         let saves = await gateway.callCount("saveFamilyRecord")
@@ -125,7 +126,11 @@ final class HeldChildDeletionTests: XCTestCase {
         XCTAssertEqual(held.count, 1)
         XCTAssertEqual(held.first?.childId, kid.id)
         XCTAssertEqual(held.first?.tombstoneAt, DeletionKey.wholeSecond(tombstoneAt))
-        XCTAssertEqual(held.first?.heldUntil, DeletionKey.wholeSecond(tombstoneAt).addingTimeInterval(24 * 3_600), "預設 24 小時，從標記時間起算")
+        // 1.17.1 第二輪（M5）：預設 24 小時，從**建立者偵測到的時間**起算（這裡標記與偵測差不到幾秒，
+        // 所以落在「標記＋24h」與「同步結束＋24h」之間）。這一行原本釘的是「從標記時間起算」。
+        let heldUntil = try XCTUnwrap(held.first?.heldUntil)
+        XCTAssertGreaterThanOrEqual(heldUntil, DeletionKey.wholeSecond(tombstoneAt).addingTimeInterval(24 * 3_600))
+        XCTAssertLessThanOrEqual(heldUntil, DeletionKey.wholeSecond(afterSync).addingTimeInterval(24 * 3_600))
         XCTAssertEqual(held.first?.byMemberId, member)
         XCTAssertEqual(held.first?.byLabel, "媽媽的 iPhone")
         XCTAssertEqual(deletionStore.held(code: code), held, "本機副本＝記錄上的")
@@ -177,6 +182,42 @@ final class HeldChildDeletionTests: XCTestCase {
         let publishedB = try await serverSnapshot(gateway)
         XCTAssertFalse(publishedB.tombstones?.contains { $0.id == kid.id } ?? false)
         XCTAssertTrue(publishedB.children.contains { $0.id == kid.id })
+    }
+
+    // MARK: - 1b. 1.17.1 第二輪 M14：本機 store 空的建立者第一輪只讀不發布
+
+    /// 建立者裝置清除後重裝、同 Apple ID 用代碼重加（本機 store 空、outbox／AppliedMirror／journal 都是新的），
+    /// 這時成員剛刪了小孩、標記還沒被任何一台偵測過。第一輪只把 canonical 合併進本機（不讀成員記錄、不寫）；
+    /// 補的那一輪 (h) 才看得到小孩 → 照常進 24 小時延遲、切 vault、記摘要，刪除不會直接發布。
+    func testEmptyStoreCreatorFirstRoundReadsOnlyThenDetectsTheMembersDeletion() async throws {
+        // 原本那台的 world 要活到最後（放掉的話 container 一釋放，`kid` 就不能再讀）。
+        let (world, kid, gateway, _) = try await heldScenario()
+        let kidId = kid.id
+        let fresh = try makeWorld(withChild: false)
+        let directoryB = directory.appendingPathComponent("reinstalled", isDirectory: true)
+        try FileManager.default.createDirectory(at: directoryB, withIntermediateDirectories: true)
+        let storeB = CreatorDeletionStore(directory: directoryB)
+        let serviceB = CloudKitSyncService(gateway: gateway, outbox: StarEventOutbox(directory: directoryB),
+                                           creatorStore: CreatorSyncStore(directory: directoryB), deletionStore: storeB)
+
+        let uploaded = await serviceB.syncAndWait(family: fresh.family, profiles: fresh.profiles, context: fresh.context)
+
+        XCTAssertTrue(uploaded, "補的那一輪照常發布")
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 1, "只讀的那一輪不寫")
+        let memberFetches = await gateway.callCount("fetchMemberRecords")
+        XCTAssertEqual(memberFetches, 1, "只讀的那一輪也不讀成員記錄")
+        XCTAssertTrue((fresh.family.profiles ?? []).contains { $0.id == kidId }, "本機從 canonical 拿到小孩，延遲中不被殺")
+        XCTAssertFalse(fresh.family.tombstones.contains { $0.id == kidId })
+        let published = try await serverSnapshot(gateway)
+        XCTAssertTrue(published.children.contains { $0.id == kidId }, "刪除沒有直接發布")
+        let held = try await serverHeld(gateway)
+        XCTAssertEqual(held.map(\.childId), [kidId], "照常進 24 小時延遲")
+        XCTAssertEqual(storeB.held(code: code).map(\.childId), [kidId])
+        let log = try await serverDeletionLog(gateway)
+        XCTAssertEqual(log.count, 1)
+        XCTAssertNotNil(log.first?.vaultRef, "也切了 vault")
+        withExtendedLifetime(world) {}
     }
 
     // MARK: - 2. 到期 → park → ［刪除］
@@ -399,16 +440,22 @@ final class HeldChildDeletionTests: XCTestCase {
         saveTrustedConfig(heldHours: nil)
         let (world, kid, gateway, service) = try await heldScenario()
         let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let afterSync = Date()
         XCTAssertTrue(uploaded)
         XCTAssertTrue(PendingChildDeletions.ids().isEmpty, "缺欄位 ＝ 24 小時 → 延遲")
         XCTAssertFalse(world.family.tombstones.contains { $0.id == kid.id })
         let held = try await serverHeld(gateway)
         XCTAssertEqual(held.count, 1)
-        XCTAssertEqual(held.first?.heldUntil, held.first.map { $0.tombstoneAt.addingTimeInterval(24 * 3_600) })
+        // 1.17.1 第二輪（M5）：從偵測時間起算（標記與偵測差不到幾秒）。
+        let entry = try XCTUnwrap(held.first)
+        XCTAssertGreaterThanOrEqual(entry.heldUntil, entry.tombstoneAt.addingTimeInterval(24 * 3_600))
+        XCTAssertLessThanOrEqual(entry.heldUntil, DeletionKey.wholeSecond(afterSync).addingTimeInterval(24 * 3_600))
     }
 
-    /// 成員離線很久才上傳的刪除：標記已經比延遲期限舊 → 收到時就過期 → 立即路徑（不延遲、不合成）。
-    func testTombstoneOlderThanTheHoldIsMergedImmediately() async throws {
+    /// 成員離線很久才上傳的刪除：標記已經比延遲期限舊。1.17.1 第二輪（M5）以前「收到時就過期 → 立即 park」，
+    /// T1 的 iPad 幾週後才開時延遲形同失效；現在**從建立者偵測到的時間起算**，照樣延遲 24 小時、不 park，
+    /// 家長有完整的撤銷時間。（這支原本叫 `testTombstoneOlderThanTheHoldIsMergedImmediately`，釘的是舊規則。）
+    func testTombstoneOlderThanTheHoldIsStillHeldFromDetection() async throws {
         let world = try makeWorld()
         let kid = try XCTUnwrap(world.profiles.first)
         kid.updatedAt = canonicalClock
@@ -424,14 +471,20 @@ final class HeldChildDeletionTests: XCTestCase {
         let old = FamilySnapshotData.TombstoneSnap(id: kid.id, kind: "profile", deletedAt: Date().addingTimeInterval(-25 * 3_600))
         await gateway.setMemberRecord(memberRecord(snapshot: memberSnapshot.replacingTombstones([old]), tag: "tag-1"))
         let service = makeService(gateway)
+        let beforeSync = Date()
         let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
         XCTAssertTrue(uploaded)
-        XCTAssertTrue(PendingChildDeletions.ids().contains(kid.id), "25 小時前的刪除：直接 park")
+        XCTAssertFalse(PendingChildDeletions.ids().contains(kid.id), "25 小時前的刪除：照樣延遲，不直接 park")
+        XCTAssertFalse(world.family.tombstones.contains { $0.id == kid.id }, "延遲中的標記不進 Family.tombstones")
         let held = try await serverHeld(gateway)
-        XCTAssertTrue(held.isEmpty)
+        XCTAssertEqual(held.count, 1)
+        XCTAssertEqual(held.first?.tombstoneAt, DeletionKey.wholeSecond(old.deletedAt), "摘要的鍵仍是成員原始標記")
+        let heldUntil = try XCTUnwrap(held.first?.heldUntil)
+        XCTAssertGreaterThanOrEqual(heldUntil, DeletionKey.wholeSecond(beforeSync).addingTimeInterval(24 * 3_600),
+                                    "從偵測時間起算")
         let log = try await serverDeletionLog(gateway)
         XCTAssertEqual(log.count, 1)
-        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("delayed=0"), true, service.creatorRoundDiagnostic ?? "nil")
+        XCTAssertEqual(service.creatorRoundDiagnostic?.contains("delayed=1"), true, service.creatorRoundDiagnostic ?? "nil")
         XCTAssertEqual(service.creatorRoundDiagnostic?.contains("due=0"), true, service.creatorRoundDiagnostic ?? "nil")
     }
 

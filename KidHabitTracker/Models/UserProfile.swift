@@ -108,6 +108,18 @@ final class UserProfile {
         return levels[currentLevelIndex].name
     }
 
+    /// 1.17.1 第二輪（F5）：累積星星改成 `total` 時的等級名稱（校正星星的預覽「累積星星會變成 N（等級 X）」）。
+    /// 規則同 `currentLevelIndex`：門檻已達到的最高一級。
+    func levelName(forTotal total: Int) -> String {
+        let levels = sortedLevels
+        var idx = 0
+        for (i, level) in levels.enumerated() where total >= level.required {
+            idx = i
+        }
+        guard levels.indices.contains(idx) else { return "" }
+        return levels[idx].name
+    }
+
     var levelIcon: String {
         let levels = sortedLevels
         guard levels.indices.contains(currentLevelIndex) else { return "leaf" }

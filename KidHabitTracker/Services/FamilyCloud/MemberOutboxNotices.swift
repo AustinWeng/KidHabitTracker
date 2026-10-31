@@ -123,3 +123,25 @@ enum MemberRecordProblem {
         }
     }
 }
+
+/// 1.17.1 第二輪（D）：「建立家庭的裝置已超過 N 天沒同步，這台的 M 顆星星要等它打開 App 才會進家庭資料」。
+///
+/// 成員端事件不再因為 90 天就從顯示值拿掉（F2）：建立者久未開啟時星星照樣顯示，改由這一句說明「為什麼家庭資料還沒有」。
+/// N 由 family 記錄的伺服器時間（建立者最後一次發布）算，M 是這台還在等合併的星星顆數。
+struct MemberCreatorQuiet: Equatable, Sendable {
+    /// 總覽出橫幅的門檻（設定頁同步卡只要 N ≥ 1 就寫）。
+    static let bannerDays = 7
+
+    let days: Int
+    let stars: Int
+
+    /// N ≥ 1 而且 M > 0 才有值；記錄沒有伺服器時間、或時間在未來（時鐘不準）一律 nil。
+    static func make(lastPublishedAt: Date?, now: Date, pendingStars: Int) -> MemberCreatorQuiet? {
+        guard let lastPublishedAt, pendingStars > 0 else { return nil }
+        let days = Int(now.timeIntervalSince(lastPublishedAt) / 86_400)
+        guard days >= 1 else { return nil }
+        return MemberCreatorQuiet(days: days, stars: pendingStars)
+    }
+
+    var showsBanner: Bool { days >= Self.bannerDays }
+}

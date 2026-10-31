@@ -203,17 +203,62 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
         XCTAssertLessThan(clear.lowerBound, retire.lowerBound)
     }
 
+    // MARK: - 1.17.1 第二輪（M1）：小孩端入口
+
+    /// 純邏輯：旗標為真、沒有被移出、有家庭與代碼 → 小孩端總覽要顯示橫幅；任一條件不成立就不顯示
+    /// （開關關閉時旗標恆為 false，橫幅一次都不會出現）。
+    func testChildHomeShowsTheActivationBannerWhenThisDeviceNeedsTheReview() {
+        XCTAssertTrue(ChildActivationBannerModel.shouldShow(needsReview: true, removedFromFamily: false,
+                                                            hasFamily: true, familyCode: "ABC123"))
+        XCTAssertFalse(ChildActivationBannerModel.shouldShow(needsReview: false, removedFromFamily: false,
+                                                             hasFamily: true, familyCode: "ABC123"),
+                       "不需要檢視（含開關關閉）不顯示")
+        XCTAssertFalse(ChildActivationBannerModel.shouldShow(needsReview: true, removedFromFamily: true,
+                                                             hasFamily: true, familyCode: "ABC123"),
+                       "被移出另有全螢幕頁")
+        XCTAssertFalse(ChildActivationBannerModel.shouldShow(needsReview: true, removedFromFamily: false,
+                                                             hasFamily: false, familyCode: "ABC123"))
+        XCTAssertFalse(ChildActivationBannerModel.shouldShow(needsReview: true, removedFromFamily: false,
+                                                             hasFamily: true, familyCode: ""))
+    }
+
+    /// 接線：小孩端總覽掛入口；入口讀服務的旗標、先過家長 PIN、再開**同一個** `MemberActivationView`，
+    /// 收起時同步一輪並記「這次開 App 關過」（家長區不再重複自動跳出）。
+    func testChildHomeBannerLeadsThroughThePINToTheSameReviewScreen() throws {
+        let today = try source("KidHabitTracker/Views/Child/TodayView.swift")
+        XCTAssertTrue(today.contains(".modifier(ChildActivationEntry())"), "小孩端總覽頂部有入口")
+        let review = try source("KidHabitTracker/Views/Parent/MemberActivationView.swift")
+        let entry = try body(of: "struct ChildActivationEntry: ViewModifier {", in: review, until: "\n}\n")
+        XCTAssertTrue(entry.contains("needsReview: syncService.memberNeedsActivationReview,"))
+        XCTAssertTrue(entry.contains("ParentPINGateSheet("), "先過家長 PIN")
+        XCTAssertTrue(entry.contains("MemberActivationView(family: family, profiles: allProfiles,"), "沿用家長端同一個檢視")
+        XCTAssertTrue(entry.contains("@Environment(\\.doodleTheme) private var theme"), "配色跟著 doodleTheme")
+        XCTAssertTrue(entry.contains("appState.memberActivationReviewDismissedThisSession = true"))
+        XCTAssertTrue(entry.contains("syncService.sync("), "收起後同步一輪")
+    }
+
     // MARK: - 必修 6：判定表格每一列
 
     func testEveryNoticeInTheVerdictTableIsRenderedBySettings() throws {
         let views = try source("KidHabitTracker/Views/Parent/TwoWaySyncSettingsViews.swift")
         let notices = try body(of: "struct TwoWaySyncNoticesView: View {", in: views, until: "\n}\n")
-        for property in ["memberRecordDiagnostic", "memberExpiredStarEvents", "memberSkippedStarEvents",
-                         "creatorMembersNeedingUpgrade", "creatorStoppedAbsorbing", "creatorRefusedAtCapacity"] {
+        // 1.17.1 第二輪（D）：「超過 90 天沒能傳回」換成「建立家庭的裝置已超過 N 天沒同步」（那些事件仍會送出）；
+        // （L2）建立者 outbox 過期也在同步卡提示。
+        for property in ["memberRecordDiagnostic", "memberCreatorQuiet", "memberSkippedStarEvents",
+                         "creatorMembersNeedingUpgrade", "creatorStoppedAbsorbing", "creatorRefusedAtCapacity",
+                         "creatorExpiredStarEvents"] {
             XCTAssertTrue(notices.contains("syncService.\(property)"), property)
         }
-        XCTAssertTrue(notices.contains("syncService.acknowledgeExpiredStarEvents()"))
+        XCTAssertFalse(notices.contains("syncService.memberExpiredStarEvents"), "假警報不再出現（F2）")
         XCTAssertTrue(notices.contains("syncService.acknowledgeSkippedStarEvents()"))
+        // 1.17.1 第二輪（審查 P3-9）：建立者 L2 的「outbox 過期」那一列仍用［知道了］→ acknowledgeExpiredStarEvents()
+        // （040aff0 合併時連同成員那一列的斷言一起被拿掉了）。
+        let expiredRow = try XCTUnwrap(notices.range(of: "if syncService.creatorExpiredStarEvents > 0 {"))
+        let acknowledge = try XCTUnwrap(notices.range(of: "syncService.acknowledgeExpiredStarEvents()",
+                                                      range: expiredRow.upperBound..<notices.endIndex))
+        let nextRow = notices.range(of: "\n            if ", range: expiredRow.upperBound..<notices.endIndex)
+        XCTAssertLessThan(acknowledge.lowerBound, nextRow?.lowerBound ?? notices.endIndex,
+                          "［知道了］就在建立者過期那一列")
 
         let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
         let card = try body(of: "private var syncStatusCard: some View {", in: settings, until: "\n    }\n")

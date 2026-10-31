@@ -187,6 +187,22 @@ enum MemberMergeGate {
         }
     }
 
+    /// 1.17.1 第二輪（H2）：(g) 中和用的星星。建立者本機有的照本機；本機**沒有**、但 B（含 `extStarsWritten`
+    /// 暫存）或 vault 有的——建立者在這台刪掉、成員按［保留］寫回來的小孩——用 B（其次 vault 的 canonical 值）；
+    /// 都沒有＝成員新建的，照舊 0（`neutralizingStars` 對查不到的小孩寫 0／0）。
+    ///
+    /// 以前一律 0：小孩復活時本機 store 先被合併成 0 顆，等 V 寫回之前 §4.8 的比對對象（B）對不上，
+    /// 時鐘規則一改（不比時鐘）就會被判成無法解釋、不覆蓋，畫面停在 0。B 與 vault 的值都來自伺服器記錄
+    /// （不是成員帶來的值），F1 的保證不變：成員記錄的星星值一格都進不來。
+    static func neutralizationStars(local: [UUID: StarsValue],
+                                    baseline: [UUID: StarsValue],
+                                    vaulted: [UUID: StarsValue] = [:]) -> [UUID: StarsValue] {
+        var stars = local
+        for (id, value) in vaulted where stars[id] == nil { stars[id] = value }
+        for (id, value) in baseline { stars[id] = local[id] ?? value }
+        return stars
+    }
+
     /// (h) 的標記鍵。同一個 (id, kind) 只看一次，`deletedAt` 不進鍵
     /// ——canonical 已經有這個標記就不是「成員帶來的新刪除」。
     struct TombstoneKey: Sendable, Hashable {
@@ -205,6 +221,12 @@ enum MemberMergeGate {
 
     static func tombstoneKeys(of snapshot: FamilySnapshotData?) -> Set<TombstoneKey> {
         Set((snapshot?.tombstones ?? []).map(TombstoneKey.init))
+    }
+
+    /// 1.17.1 第二輪 L5：成員快照裡、canonical 還沒有的刪除標記筆數（以 (id, kind) 計）。名單還在 pending 時
+    /// 建立者不合併這一位（`evaluate` 的 pending 那一條），這些刪除只在成員那台生效——成員狀態卡要講出筆數。
+    static func unmergedDeletionCount(member: FamilySnapshotData, canonical: FamilySnapshotData?) -> Int {
+        tombstoneKeys(of: member).subtracting(tombstoneKeys(of: canonical)).count
     }
 
     // MARK: 判決
@@ -512,6 +534,8 @@ enum MemberMergeGate {
         /// 成員自己取的暱稱（§2.4）。PR7 驗收必修 3：合併過內容的那一輪也要把暱稱帶上名單——
         /// 一直有新修改的成員每一輪都是 absorbed、走不到 `sighted`，改過的暱稱會永遠上不了名單。
         var label: String? = nil
+        /// 1.17.1 第二輪（M12）：記錄的 `modificationDate`（名單的 `lastSeenAt` 記它，不記讀到的時間）。
+        var modificationDate: Date? = nil
     }
 
     /// 這一輪「有看到記錄」的一位（名單只更新 `lastSeenAt`／`label`／`recordName`）。
@@ -519,6 +543,8 @@ enum MemberMergeGate {
         var memberId: String
         var recordName: String
         var label: String?
+        /// 1.17.1 第二輪（M12）：記錄的 `modificationDate`（名單的 `lastSeenAt` 記它，不記讀到的時間）。
+        var modificationDate: Date? = nil
     }
 
     /// 被擋下來的一位。**不要整包丟進 log**：`memberId` 是 Apple ID、recordName 含家庭代碼。
@@ -574,7 +600,8 @@ enum MemberMergeGate {
                 // `absorbed` 自己會把 `lastSeenAt` 一起更新，所以合併過的不必再進 `sighted`。
                 plan.absorbed.append(AbsorbedMember(memberId: member.memberId,
                                                     recordChangeTag: member.recordChangeTag,
-                                                    label: member.label))
+                                                    label: member.label,
+                                                    modificationDate: member.modificationDate))
                 if !member.generationMatches { plan.oldGenerationMemberIds.append(member.memberId) }
             case .eventsOnly(let events, let reason):
                 plan.candidates.append(contentsOf: events)
@@ -595,6 +622,7 @@ enum MemberMergeGate {
         guard reason.countsAsSighting, let memberId = evaluation.memberId else { return }
         plan.sighted.append(SightedMember(memberId: memberId,
                                           recordName: evaluation.recordName,
-                                          label: evaluation.label))
+                                          label: evaluation.label,
+                                          modificationDate: evaluation.modificationDate))
     }
 }

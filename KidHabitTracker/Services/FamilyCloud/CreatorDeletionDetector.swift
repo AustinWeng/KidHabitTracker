@@ -135,6 +135,20 @@ struct CreatorDeletionDetector: CreatorDeletionDetecting {
         return detected
     }
 
+    /// 1.17.1 第二輪 M14：這一輪建立者路線要不要「只讀不發布」。
+    ///
+    /// 本機 store 是空的（建立者裝置清除後重裝、同 Apple ID 重加：preRound 沒有小孩、任務範本、獎勵）而 canonical
+    /// 有內容時，(A) 在空的 preRound 裡找不到任何實體——成員帶來的刪除標記全部不會被偵測（不進 vault、不延遲、
+    /// 不記日誌）就直接合併發布。這一輪只把 canonical 合併進本機；下一輪 preRound 有了內容，再照常偵測、合併、發布。
+    /// 兩邊都空（新家庭）沒有東西會被誤刪，照常走。
+    static func readOnlyFirstRound(preRound: FamilySnapshotData, canonical: FamilySnapshotData) -> Bool {
+        hasNoContent(preRound) && !hasNoContent(canonical)
+    }
+
+    private static func hasNoContent(_ snapshot: FamilySnapshotData) -> Bool {
+        snapshot.children.isEmpty && snapshot.taskTemplates.isEmpty && snapshot.rewards.isEmpty
+    }
+
     /// 同一 (id, kind) 多位成員都帶時取 `deletedAt` 最新的一筆（同時間再比 memberId，結果要決定性）。
     /// 順序照第一次出現的位置（＝疊合順序，由舊到新）。
     static func newestPerKey(_ candidates: [CandidateTombstone]) -> [CandidateTombstone] {
@@ -228,8 +242,12 @@ enum HeldDeletionPolicy {
 
     /// `kind == profile` 且 `hours > 0` 的新刪除 → held；其餘 → immediate。
     ///
-    /// **`heldUntil` 從標記時間起算**，不是從偵測時間：成員離線三天才上傳的刪除，建立者收到時已經過期，
-    /// 直接走立即路徑（沒有人會在三天後才想撤銷一個三天前的刪除）。`tombstoneAt` 取整秒，和摘要的鍵同單位。
+    /// **`heldUntil` 從建立者偵測到的時間起算**（1.17.1 第二輪 M5；以前從成員的標記時間起算）：
+    /// T1 的成員 iPad 幾週後才開、或建立者手機幾天沒開，偵測時延遲早就到期 → 同一輪立即進
+    /// `Family.tombstones`（經私有庫鏡射到建立者 Apple ID 的 1.13 裝置當場硬刪）＋發布，兩段式卡片才剛出現，
+    /// 家長根本沒有撤銷的機會。改成從 `now` 起算，每一筆小孩刪除都保證有完整的延遲時數可以撤銷。
+    /// 標記若在未來（成員時鐘快，已被 (e) 夾到 ≤ 記錄時間＋5 分鐘），取兩者較晚的。
+    /// `tombstoneAt` 仍是成員原始標記的整秒（摘要的鍵、決定配對都靠它）。
     static func split(_ detected: [DetectedDeletion],
                       hours: Int64,
                       now: Date,
@@ -238,7 +256,8 @@ enum HeldDeletionPolicy {
         for deletion in detected {
             guard deletion.isChild, hours > 0 else { split.immediate.append(deletion); continue }
             let tombstoneAt = DeletionKey.wholeSecond(deletion.candidate.deletedAt)
-            let until = HeldTombstone.heldUntil(tombstoneAt: tombstoneAt, hours: hours)
+            let until = HeldTombstone.heldUntil(tombstoneAt: max(tombstoneAt, DeletionKey.wholeSecond(now)),
+                                                hours: hours)
             guard until > now else { split.immediate.append(deletion); continue }
             split.held.append(HeldTombstone(childId: deletion.id, tombstoneAt: tombstoneAt, heldUntil: until,
                                             byMemberId: deletion.byMemberId, byLabel: byLabel(deletion.byMemberId)))

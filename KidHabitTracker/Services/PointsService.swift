@@ -200,6 +200,60 @@ struct PointsService {
         return true
     }
 
+    // MARK: - 1.17.1 家長校正星星
+
+    /// 1.17.1：家長直接校正小孩的星星（「編輯小孩 → 星星校正」、「雙向同步前的備份 → 還原星星」）。
+    /// 以前 App 沒有這個入口，家長只能靠「每日完成獎勵 → 額外獎勵星數」（`Stepper 1...5`）補星，
+    /// 才會有「最多只能加 5 點」的回報。
+    ///
+    /// 寫法比照 `applyPenalty`：先記事件、成功才改值。src 沿用確認卡的 `adj:`（每次一個新 id、
+    /// **沒有冪等性**——呼叫端套用中要停用按鈕防連點，`record` 失敗絕不自動重試）。
+    /// 成員裝置已啟用雙向同步時是一筆待套用事件（建立者合併時套用）；建立者路線記成自己的事件；
+    /// 1.16 路線（`.notRecording`）照常直接改值。
+    ///
+    /// - Parameters:
+    ///   - dCur: 目前星星的差額。夾到「改完 ≥ 0」，事件記**夾過的實際差額**（同 `applyPenalty`：
+    ///     記名目值會讓建立者端扣得比本機多）。
+    ///   - dTot: 累積星星的差額。nil（預設）＝和目前星星對稱（＝夾過的 dCur，可負）；夾法見
+    ///     `correctedDeltas`（1.17.1 第二輪 F5：以前只收 ≥ 0，誤按 +100 再 −100 會讓等級永久跳升）。
+    ///   - src: 事件來源。預設每次一個新的 `adj:`（沒有冪等性）；還原備份傳可重現的 id（F6）。
+    /// - Returns: false ＝ outbox 寫入失敗、星星沒有改，呼叫端要 `discard()`／回捲、不要存檔。
+    ///   兩個差額都是 0 時什麼都不做、回 true。
+    @discardableResult
+    static func adjustStars(child: UserProfile, dCur: Int, dTot: Int? = nil,
+                            src: String = StarEventSource.adjustment()) -> Bool {
+        guard dCur != 0 || (dTot ?? 0) != 0 else { return true }
+        let (actualCur, actualTot) = correctedDeltas(currentStars: child.currentStars,
+                                                     totalStarsEarned: child.totalStarsEarned,
+                                                     dCur: dCur, dTot: dTot)
+        guard actualCur != 0 || actualTot != 0 else { return true }
+        guard StarEventRecorder.shared.record(writing: child, { session in
+            StarEvent.general(src: src,
+                              child: child.id, dCur: actualCur, dTot: actualTot,
+                              ep: session.epoch, by: session.by)
+        }) != .failed else { return false }
+        child.currentStars = max(0, child.currentStars + actualCur)
+        child.totalStarsEarned = max(0, child.totalStarsEarned + actualTot)
+        child.updatedAt = Date()
+        child.starsUpdatedAt = Date()   // stars-group merge clock (B1)
+        return true
+    }
+
+    /// 1.17.1 第二輪（F5）：校正實際要記的兩個差額（純函式，畫面預覽與 `adjustStars` 共用）。
+    ///
+    /// * 目前星星：夾到「改完 ≥ 0」。
+    /// * 累積星星：預設＝夾過的目前星星差額（對稱：+100 再 −100 累積回到原值，等級不會永久跳升）；
+    ///   套用後必須維持 `累積 ≥ 目前`（等級看累積星星，累積少於目前沒有意義），所以下限＝
+    ///   `改完的目前 − 原本的累積`——下修時 dTot ≥ −(累積 − 改完的目前)。也不會低於 0。
+    static func correctedDeltas(currentStars: Int, totalStarsEarned: Int,
+                                dCur: Int, dTot: Int? = nil) -> (cur: Int, tot: Int) {
+        let actualCur = max(dCur, -max(0, currentStars))
+        let newCurrent = max(0, currentStars + actualCur)
+        let wanted = dTot ?? actualCur
+        let actualTot = max(wanted, newCurrent - totalStarsEarned, -max(0, totalStarsEarned))
+        return (actualCur, actualTot)
+    }
+
     // MARK: - 1.9 Agreement (約定) — penalty / redeem / revoke
 
     /// Deducts stars for an agreement record. Floor is 0 — stars never go

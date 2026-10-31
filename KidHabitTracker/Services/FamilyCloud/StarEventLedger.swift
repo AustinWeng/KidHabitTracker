@@ -407,8 +407,9 @@ struct DatedStarEvent: Sendable, Equatable {
 
 /// 星星時鐘要不要前推（§4.3）。
 enum StarClockPolicy: Sendable, Equatable {
-    /// 建立者上傳用：V ≠ B 的小孩把 `starsUpdatedAt` 推成 `max(now, B 的時鐘 + 1 秒)`，
-    /// 這樣 1.13／1.16 在最後寫入者勝時會採用新值。
+    /// 建立者上傳用：V ≠ B 的小孩把 `starsUpdatedAt` 推成 `max(伺服器時間, B 的時鐘 + 1 秒)`，
+    /// 這樣 1.13／1.16 在最後寫入者勝時會採用新值。伺服器時間＝建立者本機 now 扣掉量到的時鐘偏差
+    /// （`StarApplyInput.serverClock`，1.17.1 第二輪 E），沒有就退回本機 now。
     case advanceWhenChanged
     /// 顯示與本機寫回用：時鐘照 canonical，不要憑空製造比 canonical 新的時鐘
     /// （否則下一輪自己會把自己判成 §4.8 的無法解釋差異）。
@@ -449,6 +450,20 @@ struct StarApplyInput: Sendable {
     /// 最後一次關閉之前記的。建立者路線傳記錄上的值；其他呼叫端（結算、成員重算、顯示）候選裡沒有「同一個退回 id
     /// 另有成員的一份」，傳不傳結果都一樣，預設 `.none`（照舊）。
     var closeHistory: SwitchCloseHistory
+    /// 1.17.1 第二輪（D）：成員端的顯示值（只吃這台自己還沒有結局的事件）不套接受窗口——事件的年齡只由建立者以
+    /// 成員記錄的伺服器時間判（記錄每 30 天會被重寫，建立者那邊一直是新的）；成員端拿 `at` 估年齡、90 天就從顯示值
+    /// 拿掉，會在建立者久未開啟時讓星星先掉、建立者開了又回來（F2）。建立者套用一律 false。
+    var ignoresAcceptanceWindow: Bool
+    /// 1.17.1 第二輪（E）：建立者前推星星時鐘用的「伺服器現在時間」估計值＝本機 now − 量到的時鐘偏差
+    /// （`CreatorClockSkew`；只在偏差超過 `MemberMergeGate.clockSkewAllowance` 時給，沒給＝照舊用 now）。
+    /// 給了的時候，B 的時鐘落在它的未來超過容忍也一併拉回（見 `apply` 的時鐘那一段）。用建立者本機 now 的話，建立者裝置時鐘快 Δ 時 canonical 的時鐘落在成員的「未來」：
+    /// 成員本機剛加的星在 ③ 的最後寫入者勝被蓋回舊值（要到 ⑥a 才補回），同 Apple ID 1.16 裝置鏡射來的星星也在 ③ 就被
+    /// 蓋掉（F4）。nil＝沒量過，退回 `now`。
+    ///
+    /// 不直接用「讀到的記錄的 modificationDate ＋ 1 秒」（規格原文）：那是**上一次**寫入的時間，建立者久未開啟時是好幾天前，
+    /// 前推出來的時鐘比成員與 1.16 裝置這段期間的本機修改都舊——1.16 裝置不再採用新值、同 Apple ID 的 1.16 兄弟會把舊值
+    /// 寫回去（§4.7 舊版覆寫）；連續兩次發布在一秒內時又會落在未來一秒。
+    var serverClock: Date?
 
     init(base: ServerBaseline,
          candidates: [DatedStarEvent],
@@ -462,7 +477,9 @@ struct StarApplyInput: Sendable {
          knownChildIds: Set<UUID>,
          clockPolicy: StarClockPolicy = .advanceWhenChanged,
          calendar: Calendar = .current,
-         closeHistory: SwitchCloseHistory = .none) {
+         closeHistory: SwitchCloseHistory = .none,
+         ignoresAcceptanceWindow: Bool = false,
+         serverClock: Date? = nil) {
         self.base = base
         self.candidates = candidates
         self.applied = applied
@@ -476,6 +493,8 @@ struct StarApplyInput: Sendable {
         self.clockPolicy = clockPolicy
         self.calendar = calendar
         self.closeHistory = closeHistory
+        self.ignoresAcceptanceWindow = ignoresAcceptanceWindow
+        self.serverClock = serverClock
     }
 }
 
@@ -508,7 +527,10 @@ struct StarApplyResult: Sendable, Equatable {
     var heldForMissingChild: [StarEvent] = []
     /// A 已達 8,000 上限：停止接受新事件，**不修剪窗口內的 id**（§2.3）。
     var refusedAtCapacity: [StarEvent] = []
-    /// 超過暫存器保留天數的 bonusset：視為已決定（skipped），並提示成員（§4.2）。
+    /// 超過暫存器保留天數的 bonusset。1.17.1 第二輪（H）：**不再是另一個桶子**——它們照一般事件套用（δ＝那一天最後一筆的
+    /// 金額，`StarEventLedger.applyBonusSets`），同時也在 `newlyApplied`（或其他照常的桶子）裡；這裡只留一份診斷清單
+    /// （成員狀態卡的「全勤獎勵超過 7 天還沒合併」）。以前直接丟在這裡、不套用也不進 A：建立者超過 7 天沒開，
+    /// 成員那幾天的全勤星就靜默消失（成員顯示值走同一個過濾，B1）。
     var staleBonus: [StarEvent] = []
     /// bonusset 的 src 解不開，或 src 裡的小孩和 `child` 欄位不一致。
     var malformed: [StarEvent] = []
@@ -609,10 +631,22 @@ enum StarEventLedger {
     /// 接受窗口（§4.4 I3）：以 `serverSeenAt` 計，窗口＝保留期 − 30 天。
     static func isWithinAcceptanceWindow(serverSeenAt: Date, now: Date,
                                          retentionDays: UInt32 = AppliedStarEventSet.defaultRetentionDays) -> Bool {
+        // F13：任一端的時間早於 epochStart＝裝置時鐘設錯（成員端的 serverSeenAt 是自己的 `at`），視為窗口內。
+        if ExtDay.isBeforeEpoch(now) || ExtDay.isBeforeEpoch(serverSeenAt) { return true }
         let today = ExtDay.day(for: now)
         let seen = ExtDay.day(for: serverSeenAt)
         guard today > seen else { return true }
         return today - seen <= AppliedStarEventSet.acceptanceWindowDays(retentionDays: retentionDays)
+    }
+
+    /// 1.17.1 第二輪（H）：全勤事件裡，日期已經在暫存器保留天數之外的那幾筆（成員狀態卡的診斷計數）。
+    /// 它們仍會被套用（`applyBonusSets` 當一般事件），只是提醒家長「建立家庭的裝置超過 7 天沒合併」。
+    static func lateBonusEvents(_ events: [StarEvent], now: Date, calendar: Calendar = .current) -> [StarEvent] {
+        let cutoff = bonusCutoffDayKey(now: now, calendar: calendar)
+        return events.filter { event in
+            guard event.kind == .bonusSet, let parsed = StarEventSource.parseDailyBonus(event.src) else { return false }
+            return parsed.day < cutoff
+        }
     }
 
     /// 暫存器保留天數之外的 `yyyyMMdd`（和 `DailyBonusRegister.prune` 同一條線）。
@@ -660,7 +694,8 @@ enum StarEventLedger {
             if !followingPair, event.ep != input.epoch, !input.approvedOldGenerationIds.contains(event.id) {
                 result.needsConfirmation.append(event); return
             }
-            if !isWithinAcceptanceWindow(serverSeenAt: dated.serverSeenAt, now: input.now,
+            if !input.ignoresAcceptanceWindow,
+               !isWithinAcceptanceWindow(serverSeenAt: dated.serverSeenAt, now: input.now,
                                          retentionDays: input.retentionDays) {
                 result.expired.append(event); return
             }
@@ -671,7 +706,9 @@ enum StarEventLedger {
                 guard let parsed = StarEventSource.parseDailyBonus(event.src), parsed.child == event.child else {
                     result.malformed.append(event); return
                 }
-                if parsed.day < bonusCutoff { result.staleBonus.append(event); return }
+                // 1.17.1 第二輪（H）：暫存器窗口之外的全勤事件照常收下（年齡仍由上面的接受窗口以伺服器時間計），
+                // 在 `applyBonusSets` 當一般事件套用；這裡只記一份診斷。
+                if parsed.day < bonusCutoff { result.staleBonus.append(event) }
             }
             guard projectedAppliedCount < AppliedStarEventSet.capacity else {
                 result.refusedAtCapacity.append(event); return
@@ -788,7 +825,8 @@ enum StarEventLedger {
         }
 
         // 3. 全勤暫存器：每個 (child, day) 取「夾限後 at 最新」的一筆當目標值（§4.2）。
-        applyBonusSets(survivors.filter { $0.event.kind == .bonusSet }, into: &result)
+        //    暫存器窗口之外的日子（第二輪 H）：格子早就被修剪掉，δ＝那一天最後一筆的金額，不寫回暫存器。
+        applyBonusSets(survivors.filter { $0.event.kind == .bonusSet }, cutoff: bonusCutoff, into: &result)
 
         // 4. 夾到 0（§4.3）：全部加完才夾，**不要邊加邊夾**（邊加邊夾就變成順序相依）。
         //    再處理星星時鐘。
@@ -804,9 +842,25 @@ enum StarEventLedger {
             }
             let changed = value.currentStars != baseValue.currentStars
                 || value.totalStarsEarned != baseValue.totalStarsEarned
-            if changed, input.clockPolicy == .advanceWhenChanged {
-                let bumped = (baseValue.starsUpdatedAt ?? .distantPast).addingTimeInterval(1)
-                value.starsUpdatedAt = max(input.now, bumped)
+            if input.clockPolicy == .advanceWhenChanged {
+                if let serverNow = input.serverClock {
+                    // 1.17.1 第二輪（E）：這台時鐘已知偏快——用伺服器時間的估計，不用本機 now（F4）。B 的時鐘在伺服器時間的
+                    // 未來超過容忍（＝這台之前用偏快的時鐘寫的）就**拉回**伺服器時間，值沒變的小孩也一樣：不然 V 永遠得比 B 新，
+                    // canonical 的時鐘一直留在成員的未來。只動時鐘、值不變，已經採用 B 的裝置值本來就一樣。
+                    let baseClock = baseValue.starsUpdatedAt ?? .distantPast
+                    let futureBase = baseClock > serverNow.addingTimeInterval(MemberMergeGate.clockSkewAllowance)
+                    if futureBase {
+                        // 審查 P2-3 (b)：只抵銷量到的偏差、不多拉——不早於「B 的時鐘 − 偏差」。B 是更快的時鐘寫的時候，
+                        // 拉回之後仍可能比伺服器時間新，那一段留給下一輪。
+                        let skew = max(0, input.now.timeIntervalSince(serverNow))
+                        value.starsUpdatedAt = max(serverNow, baseClock.addingTimeInterval(-skew))
+                    } else if changed {
+                        value.starsUpdatedAt = max(serverNow, baseClock.addingTimeInterval(1))
+                    }
+                } else if changed {
+                    let bumped = (baseValue.starsUpdatedAt ?? .distantPast).addingTimeInterval(1)
+                    value.starsUpdatedAt = max(input.now, bumped)
+                }
             }
             result.values[child] = value
         }
@@ -825,15 +879,22 @@ enum StarEventLedger {
 
     // MARK: §4.8 無法解釋的本機星星差異
 
-    /// 本機值和「canonical ＋ 自己的待套用事件」對不起來，而且本機時鐘比 canonical 新：
-    /// 很可能是同一個 Apple ID 上的另一台裝置（1.16，或還沒發布的 1.17）改的。
-    /// **這一輪不要覆蓋這個小孩的星星。**
+    /// 本機值和「canonical ＋ 自己的待套用事件」對不起來：很可能是同一個 Apple ID 上的另一台裝置（1.16，或還沒發布的
+    /// 1.17）改的。**這一輪不要覆蓋這個小孩的星星**——除非呼叫端的出處判定（`SelfWrittenStars`，本機值＝這台自己最後
+    /// 寫的值）說這個差異是自己造成的。
+    ///
+    /// 1.17.1 第二輪（E）：**不再比時鐘**。以前要求「本機時鐘比 canonical 新」：建立者裝置時鐘快的時候 canonical 的時鐘
+    /// 落在未來，這個條件永遠不成立，§4.8 對鏡射來的星星（F18）的保護整個失效、被 ⑥a／發布靜默覆寫（F4）。
+    /// 「是不是自己寫的」本來就只靠出處判定，時鐘不是必要條件。`canonical` 參數保留（呼叫端與性質測試的形狀不變）。
+    ///
+    /// 唯一的例外是本機時鐘**等於** canonical 的時鐘：那是 1.17 照 canonical 時鐘重算寫回的值（⑥a、發布寫回、§6 重算，
+    /// §4.3 的 keepCanonical），不是任何一台裝置改星星的結果（`PointsService` 一律寫 now，1.16 也是）——交代得出來，
+    /// 照常覆蓋（被建立者略過的事件退回去的「幽靈星星」就是這一種）。
     static func isUnexplained(local: StarsValue, canonical: StarsValue, expected: StarsValue) -> Bool {
-        let localClock = local.starsUpdatedAt ?? .distantPast
-        let canonicalClock = canonical.starsUpdatedAt ?? .distantPast
-        guard localClock > canonicalClock else { return false }
-        return local.currentStars != expected.currentStars
-            || local.totalStarsEarned != expected.totalStarsEarned
+        guard local.currentStars != expected.currentStars
+                || local.totalStarsEarned != expected.totalStarsEarned else { return false }
+        if let localClock = local.starsUpdatedAt, localClock == canonical.starsUpdatedAt { return false }
+        return true
     }
 
     /// 寬限期：30 分鐘**而且**至少經過 2 輪成功讀取 family-<code>，之後才出確認卡（卡片在 PR7）。
@@ -932,7 +993,14 @@ enum StarEventLedger {
 
     /// §4.2 的四個步驟。**同一批的每一筆 id 都要進 A（贏家與輸家都進）**，
     /// 否則輸家會永遠留在成員的 outbox（違反 I5）。
-    private static func applyBonusSets(_ events: [DatedStarEvent], into result: inout StarApplyResult) {
+    ///
+    /// 1.17.1 第二輪（H）：`day < cutoff`（暫存器保留天數之外）的那一格當**一般事件**套用——暫存器的格子已經修剪掉，
+    /// 拿不到「之前套用過多少」，就以「沒有套用過」計：δ＝這一批夾限後 `at` 最新那一筆的金額（同一天先設 2 再撤銷成 0，
+    /// 贏家是 0，δ＝0，不會把兩筆都加上去）；不寫回暫存器（寫了也會在下一次修剪掉）。兩端同一條規則：建立者套用、
+    /// 成員顯示都走這個函式。已知的邊角：同一天的前一筆在 7 天內已經被套用、後一筆超過 7 天才到，後一筆的 δ 會多算
+    /// 前一筆的金額（暫存器沒有那一格可扣）；要等建立者同一天先套用一筆、成員同一天又改、建立者之後 7 天以上不開才會發生。
+    private static func applyBonusSets(_ events: [DatedStarEvent], cutoff: String,
+                                       into result: inout StarApplyResult) {
         guard !events.isEmpty else { return }
 
         var groups: [BonusKey: [(dated: DatedStarEvent, at: Date)]] = [:]
@@ -953,7 +1021,8 @@ enum StarEventLedger {
                 lhs.at == rhs.at ? ExtBinary.less(lhs.dated.event.id, rhs.dated.event.id) : lhs.at < rhs.at
             }) else { continue }
 
-            let slot = result.register.byChild[key.child]?[key.day]
+            let stale = key.day < cutoff
+            let slot = stale ? nil : result.register.byChild[key.child]?[key.day]
             // PR3 寫出的舊 JSON 沒有 `at`（解出 nil）→ 視為 .distantPast，照常被新事件決定。
             let slotAt = slot?.at ?? .distantPast
 
@@ -967,10 +1036,12 @@ enum StarEventLedger {
                 value.currentStars += delta
                 value.totalStarsEarned += delta
                 result.values[key.child] = value
-                result.register.set(DailyBonusRegister.Slot(amount: target,
-                                                            opId: winner.dated.event.id,
-                                                            at: winner.at),
-                                    childId: key.child, dayKey: key.day)
+                if !stale {
+                    result.register.set(DailyBonusRegister.Slot(amount: target,
+                                                                opId: winner.dated.event.id,
+                                                                at: winner.at),
+                                        childId: key.child, dayKey: key.day)
+                }
                 result.supersededBonus.append(contentsOf: batch
                     .filter { $0.dated.event.id != winner.dated.event.id }
                     .map { $0.dated.event })

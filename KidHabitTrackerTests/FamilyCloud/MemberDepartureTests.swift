@@ -11,6 +11,31 @@ import XCTest
 @MainActor
 final class MemberDepartureTests: XCTestCase {
 
+    /// 1.17.1 第二輪 L5：「這個家庭已被刪除」頁講出這台還沒合併進家庭資料的星星變動筆數（outbox 的 committed；
+    /// pending 還沒落地、過期的已經提示過，都不算）。0 筆不顯示。
+    func testFamilyDeletedPageCountsUnmergedStarEvents() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FamilyDeletedUnmerged-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let outbox = StarEventOutbox(directory: directory)
+        let code = "DELETEDFAM1"
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEventCount(code: code, outbox: outbox), 0)
+        XCTAssertNil(FamilyDeletedView.unmergedStarEventsText(0), "開關從沒開過的家庭：不多一行")
+
+        let child = UUID()
+        let a = StarEvent.general(src: "adj:a", child: child, dCur: 2, dTot: 2, ep: "ep", by: "_m")
+        let b = StarEvent.general(src: "adj:b", child: child, dCur: 3, dTot: 3, ep: "ep", by: "_m")
+        let pending = StarEvent.general(src: "adj:c", child: child, dCur: 1, dTot: 1, ep: "ep", by: "_m")
+        for event in [a, b, pending] { try outbox.appendPending(event, code: code, epoch: "ep") }
+        try outbox.commit(ids: [a.id, b.id], code: code)
+
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEventCount(code: code, outbox: outbox), 2)
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEventsText(2),
+                       String(localized: "這台還有 2 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"))
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEventCount(code: "", outbox: outbox), 0)
+    }
+
     private let code = "LEAVE00001"
     private let me = "_member_A"
     private let creator = "_creator_A"
@@ -250,6 +275,8 @@ final class MemberDepartureTests: XCTestCase {
                 .save(code: c, in: defaults)
             // F30：開關關閉期間擋住「拒絕」的持久清單也是這個代碼的本機同步狀態。
             RedemptionDenyHold.replace([UUID()], code: c, in: defaults)
+            // 1.17.1 第二輪審查（P3-5）：建立者量到的時鐘偏差。
+            CreatorClockSkew.note(600, code: c, in: defaults)
         }
 
         let vault = DeletionVault.sibling(of: outbox.directory)
@@ -271,12 +298,82 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertNotNil(MemberSyncState.load(code: other, in: defaults))
         XCTAssertTrue(RedemptionDenyHold.load(code: code, in: defaults).isEmpty, "F30 的持久清單跟著清")
         XCTAssertEqual(RedemptionDenyHold.load(code: other, in: defaults).count, 1, "別的代碼的清單不動")
+        XCTAssertEqual(CreatorClockSkew.load(code: code, in: defaults), 0, "P3-5：時鐘偏差跟著清")
+        XCTAssertEqual(CreatorClockSkew.load(code: other, in: defaults), 600, "別的代碼的偏差不動")
 
         MemberDeparture.clearLocalSyncState(code: "", outbox: outbox, creatorStore: creatorStore, defaults: defaults)
         XCTAssertNotNil(creatorStore.loadMirror(code: other), "空代碼什麼都不做")
         // 再清一次已經空的代碼：沒有檔案也不會炸。
         MemberDeparture.clearLocalSyncState(code: code, outbox: outbox, creatorStore: creatorStore, defaults: defaults)
         XCTAssertNil(creatorStore.loadMirror(code: code))
+    }
+
+    // MARK: - 1.17.1 第二輪（H3）：建立者裝置「只清除這台」先送、再盤點
+
+    /// 純函式：outbox 還有沒發布的星星變動、或 journal 還有沒寫進記錄的刪除紀錄 → 回報筆數、要確認；都沒有 → 不擋。
+    func testCreatorReadinessReportsWhatIsStillUnpublished() throws {
+        let event = StarEvent.general(src: StarEventSource.adjustment(), child: UUID(), dCur: 5, dTot: 5,
+                                      ep: "e", by: StarEvent.creatorAuthor)
+        let entry = DeletionLogEntry(kind: "profile", entityId: UUID().uuidString, deletedAt: now, title: "小倢",
+                                     decision: DeletionDecision.deleted.rawValue)
+        let pending = MemberDeparture.creatorReadiness(outboxEvents: [event, event], journal: [entry])
+        XCTAssertEqual(pending.unpublishedStarEvents, 2)
+        XCTAssertEqual(pending.unpublishedDeletionEntries, 1)
+        XCTAssertTrue(pending.needsConfirmation)
+        XCTAssertTrue(MemberDeparture.creatorReadiness(outboxEvents: [], journal: [entry]).needsConfirmation,
+                      "只有刪除紀錄沒發布也要問")
+        XCTAssertFalse(MemberDeparture.creatorReadiness(outboxEvents: [], journal: []).needsConfirmation)
+
+        // 正式路徑：讀這台的 outbox（committed）與 `<code>.deletions.json`。
+        let outbox = makeOutbox()
+        let deletionStore = CreatorDeletionStore(directory: outbox.directory)
+        _ = try outbox.appendPending(event, code: code, epoch: "e")
+        try outbox.commit(ids: [event.id], code: code)
+        XCTAssertTrue(deletionStore.record([entry], code: code))
+        let onDisk = MemberDeparture.creatorReadiness(code: code, outbox: outbox, deletionStore: deletionStore)
+        XCTAssertEqual(onDisk, MemberDeparture.CreatorReadiness(unpublishedStarEvents: 1, unpublishedDeletionEntries: 1))
+
+        // 判定只認建立者路線寫過的 MemberSyncState（開關關閉時恆為 false）。
+        XCTAssertFalse(MemberDeparture.isCreatorRoute(code: code, defaults: defaults))
+        MemberSyncState(epoch: "e", generation: 1, by: StarEvent.creatorAuthor,
+                        role: FamilySyncRoute.creator.diagnosticName, activated: true).save(code: code, in: defaults)
+        XCTAssertTrue(MemberDeparture.isCreatorRoute(code: code, defaults: defaults))
+        XCTAssertFalse(MemberDeparture.isMemberRoute(code: code, defaults: defaults))
+    }
+
+    /// 接線：建立者分支先 `syncAndWait`、再盤點，有剩就出確認（「仍要清除」才繼續），之後才 arm。
+    func testCreatorClearThisDeviceSyncsAndAsksBeforeWiping() throws {
+        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        let armBody = try body(of: "private func armDeferredDeviceWipe()", in: settings)
+        let branch = try XCTUnwrap(armBody.range(of: "MemberDeparture.isCreatorRoute(code: familyCode)"))
+        let tail = armBody[branch.lowerBound...]
+        let sync = try XCTUnwrap(tail.range(of: "syncService.syncAndWait("))
+        let count = try XCTUnwrap(tail.range(of: "MemberDeparture.creatorReadiness(code: code)"))
+        let ask = try XCTUnwrap(tail.range(of: "creatorUnpublished = readiness"))
+        let arm = try XCTUnwrap(tail.range(of: "DeviceLocalWipe.armClearingLocalState()"))
+        XCTAssertLessThan(sync.lowerBound, count.lowerBound, "先送一次再盤點")
+        XCTAssertLessThan(count.lowerBound, ask.lowerBound)
+        XCTAssertLessThan(ask.lowerBound, arm.lowerBound, "有剩就先問，不直接清")
+        XCTAssertTrue(settings.contains(".alert(\"還有變動沒有發布給家庭\""))
+    }
+
+    /// 1.17.1 第二輪（M13）：清除也刪 §6 啟用前的備份（明文完整家庭資料）——只刪這個代碼的。
+    func testClearLocalSyncStateDeletesThisCodesPreActivationBackups() throws {
+        let outbox = makeOutbox()
+        let backups = tempRoot.appendingPathComponent("PreActivationBackup", isDirectory: true)
+        let mine = try PreActivationBackup.write(Data("{}".utf8), code: code, now: now, in: backups)
+        let mineLater = try PreActivationBackup.write(Data("{}".utf8), code: code, now: now.addingTimeInterval(60), in: backups)
+        let others = try PreActivationBackup.write(Data("{}".utf8), code: "OTHER00002", now: now, in: backups)
+        XCTAssertEqual(PreActivationBackup.files(in: backups).count, 3)
+
+        MemberDeparture.clearLocalSyncState(code: code, outbox: outbox,
+                                            creatorStore: CreatorSyncStore(directory: outbox.directory),
+                                            backupDirectory: backups, defaults: defaults)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mine.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mineLater.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: others.path), "別的代碼的備份不動")
+        XCTAssertEqual(PreActivationBackup.clear(code: "", in: backups), 0, "空代碼什麼都不刪")
     }
 
     /// 三條路都要經過同一個清除函式（UI 無法單元測試，用原始碼比對釘住）：
@@ -348,7 +445,7 @@ final class MemberDepartureTests: XCTestCase {
     func testPR7FixStringsAreLocalizedInEnglishAndJapanese() throws {
         let keys = [
             "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。",
-            "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話請再手動調整星星。",
+            "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話可到「設定 → 小孩管理」點這個小孩，按「校正星星」調整。",
             "雙向同步暫停中。",
             "雙向同步暫停中，有 %lld 筆星星變動暫停傳回。",
         ]

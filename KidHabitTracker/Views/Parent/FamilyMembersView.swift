@@ -55,6 +55,11 @@ struct FamilyMembersView: View {
         Set(roster.staleMembers(now: Date()).map(\.memberId))
     }
 
+    /// 1.17.1 第二輪（M12）：記錄超過 60 天沒更新——合併關卡 (d) 只收星星、不再合併那台的內容（`.staleContent`）。
+    private var staleContentMemberIds: Set<String> {
+        Set(roster.staleContentMembers(now: Date()).map(\.memberId))
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -266,6 +271,12 @@ struct FamilyMembersView: View {
                             .parentFont(.doodleBody(12))
                             .parentInkSoft()
                             .fixedSize(horizontal: false, vertical: true)
+                    } else if staleContentMemberIds.contains(member.memberId) {
+                        badge(text: String(localized: "超過 60 天沒同步"))
+                        Text("這台超過 60 天沒有傳回修改，之前的修改不會再合併進家庭資料（星星照常）。請在那台打開點點任務同步一次。")
+                            .parentFont(.doodleBody(12))
+                            .parentInkSoft()
+                            .fixedSize(horizontal: false, vertical: true)
                     } else {
                         badge(text: String(localized: "久未同步"))
                     }
@@ -321,6 +332,11 @@ struct FamilyMembersView: View {
                 .disabled(syncService.hasPendingRosterDecision(memberId: member.memberId))
             }
             Text("重新允許後，「\(displayLabel(member))」會回到等待允許的狀態，重新走一次核准。")
+                .parentFont(.doodleBody(12))
+                .parentInkSoft()
+                .fixedSize(horizontal: false, vertical: true)
+            // 1.17.1 第二輪 L3：移除時那台的成員記錄已經刪掉，重新允許之後那台要再做一次 §6 第一次加入的檢視。
+            Text(Self.reallowRedoesFirstReview)
                 .parentFont(.doodleBody(12))
                 .parentInkSoft()
                 .fixedSize(horizontal: false, vertical: true)
@@ -410,9 +426,17 @@ struct FamilyMembersView: View {
         date.formatted(.dateTime.month().day().hour().minute())
     }
 
+    /// 1.17.1 第二輪 L3：被移除的成員記錄已經刪掉，重新允許之後那台裝置會重做一次第一次加入的檢視（§6）。
+    static var reallowRedoesFirstReview: String {
+        String(localized: "那台裝置之後要再做一次第一次加入時的檢視，重新確認那台裝置上的星星。")
+    }
+
     static func pinSubtitle(for decision: FamilyRoster.Decision, label: String) -> String {
         switch decision {
-        case .allow, .reallow:
+        case .reallow:
+            // L3：確認頁補一句「那台要重做第一次加入的檢視」。
+            return String(localized: "允許「\(label)」加入同步需要家長同意，請輸入家長 PIN。") + "\n" + reallowRedoesFirstReview
+        case .allow:
             return String(localized: "允許「\(label)」加入同步需要家長同意，請輸入家長 PIN。")
         case .deny:
             return String(localized: "決定「\(label)」的加入要求需要家長同意，請輸入家長 PIN。")

@@ -86,6 +86,17 @@ final class CloudKitSyncService {
     /// 送出的事件數（事件、成員記錄、ext 一筆都不刪，§7.3）。nil＝不是這個狀態。
     /// **只在 `MemberSyncState.<code>` 存在（曾經啟用）時才會設**：開關從沒開過的家庭永遠是 nil。
     var memberPausedStarEvents: Int?
+    /// 1.17.1 第二輪（B）：開關關閉期間，這台自己還沒有結局的事件在本機保留著的星星（canonical 之上多出的顆數）。
+    /// 設定頁寫「這台還沒傳回的 N 顆星星留在這台；…重新開啟時以家庭資料為準」（審查 P2-2：關閉期間建立者改了同一位小孩的
+    /// 星星時，最後寫入者勝會蓋回、折不回來，所以不承諾一定補回）。只在 `memberPausedStarEvents` 有值的那幾輪會設。
+    var memberPausedKeptStars = 0
+    /// 1.17.1 第二輪（D）：建立家庭的裝置多久沒發布（family 記錄的伺服器時間），而這台還有幾顆星星在等它合併。
+    /// 設定頁同步卡寫「建立家庭的裝置已超過 N 天沒同步，這台的 M 顆星星要等它打開 App 才會進家庭資料」，
+    /// 總覽在 N ≥ 7 時出同一句橫幅。只有成員路線會設、回到 1.16 路線時收掉；開關從沒開過的家庭永遠是 nil。
+    var memberCreatorQuiet: MemberCreatorQuiet?
+    /// 1.17.1 第二輪（H）：這台還沒有結局的全勤事件裡，日期已經超過暫存器 7 天的筆數（診斷計數）。它們照樣會被套用
+    /// （以前 7 天後靜默作廢，B1），成員狀態卡提示一句。只有成員路線會設、回到 1.16 路線時收掉。
+    var memberLateBonusEvents = 0
     /// 1.17：成員記錄這一輪的診斷代號。**不含家庭代碼、不含 Apple ID**（PR3 的 log 規則）。
     /// 設定頁把 too-large／quota 兩種翻成家長看得懂的一句（`MemberRecordProblem`，§3.1）。
     var memberRecordDiagnostic: String?
@@ -119,6 +130,12 @@ final class CloudKitSyncService {
     /// 1.17 §2.3（建立者路線，PR7 驗收必修 6）：A 到上限 8,000 筆、這一輪沒有套用的事件筆數
     /// （事件留在成員記錄與 outbox，不遺失；設定頁提示）。
     var creatorRefusedAtCapacity = 0
+    /// 1.17.1 第二輪 L2：建立者自己的 outbox 裡超過 90 天沒能發布、還沒提示過的事件筆數（以前只有成員路線有提示）。
+    /// 建立者路線每輪重算；［知道了］和成員共用 `acknowledgeExpiredStarEvents`（同一份 `SeenExpiredStarEvents`）。
+    var creatorExpiredStarEvents = 0
+    /// 1.17.1 第二輪 L5：名單還在等待允許時，這台的刪除裡 canonical 還沒有的筆數（建立者不合併 pending 成員，
+    /// 這些刪除只在這台生效）。成員路線每輪重算；不是 pending 就是 0。
+    var memberPendingDeletions = 0
     /// 1.17 §4.7（建立者路線）：上一次寫 dataJSON 的是建立者 Apple ID 上的舊版裝置、而且改了
     /// 星星。nil＝沒有偵測到（或記錄上還沒有 extEpoch）。確認卡讀持久層 `LegacyOverwriteStore`。
     var creatorLegacyOverwrite: CreatorLegacyOverwrite?
@@ -249,6 +266,8 @@ final class CloudKitSyncService {
     /// on completion so the newest mutation still gets pushed.
     private var syncInFlight = false
     private var followUpRequested = false
+    /// 1.17.1 第二輪 M14：這次開 App 已經做過「本機 store 空、只讀不發布」那一輪的代碼（只在記憶體）。
+    private var creatorReadOnlyRoundDone: Set<String> = []
     /// 雙向開啟 G5：這一輪改了「下一輪才生效」的雙向狀態——建立者把開關寫開（state-only 寫入之後，下一輪才走
     /// 建立者路線：讀成員、發現查詢）、或家長在「家庭成員」按的「允許」寫進了名單（這一輪的合併關卡用的還是舊名單）。
     /// `startSyncTask` 在這一輪結束後補跑一輪，不必等下一次回前景或下一個修改。只有 `performSync` 裡那兩個
@@ -568,6 +587,11 @@ final class CloudKitSyncService {
 
     /// WP1：同步被開關擋下時，設定頁「雲端共享」卡顯示的說明（nil＝不是開關的關係）。
     /// 第四輪審查：開關是 App 為了清除這台而關的，家庭同步照常，不顯示這句（也不叫使用者去打開）。
+    /// 1.17.1 第二輪 L4：建立者路線偵測到成員的刪除，卻寫不進本機的刪除日誌或 vault——這一輪不合併、不發布。
+    static var deletionSafetyWriteFailedMessage: String {
+        String(localized: "這台裝置暫時無法保存刪除紀錄，這一輪先不合併其他家人的變更。請確認儲存空間後再同步一次。")
+    }
+
     static var syncPausedMessage: String? {
         FamilySyncGate.publicSyncConsented() ? nil : String(localized: "iCloud 同步已關閉，這台不會和其他家人同步。")
     }
@@ -629,6 +653,18 @@ final class CloudKitSyncService {
             }
             // WP1：每次成功讀到 family-<code> 都釘住建立者（還沒釘才寫）。
             if let serverRecord { await pinCreator(of: serverRecord, code: code) }
+            // 1.17.1 第二輪 F14：記錄上開關是開、這台卻一次都沒讀完過 AppConfig（重裝、快取被清、冷啟動的讀取還沒回來）
+            // → 進閘門之前先讀一次（await 在閘門函式之外）；讀不到的話閘門當關閉（`effectiveOn` 的 `appConfigEverRead`）。
+            // 開關從沒開過或關閉中的家庭不會走進來，呼叫序列和 1.16 相同（有快取的裝置只多一次 UserDefaults 讀取）。
+            if let serverRecord, AppConfigCache.load() == nil,
+               AppConfigSwitch.needsAppConfigReadBeforeRouting(
+                   extSyncState: FamilyRecordExtras.decode(from: serverRecord).extras.syncState,
+                   cache: nil,
+                   hasDebugOverride: debugOverrideReading() != .none) {
+                await appConfigReader.refresh()
+                guard UserDefaults.standard.string(forKey: "familyCode") == code,
+                      FamilySyncGate.allows(code: code) else { return false }
+            }
             // 1.17 第 5 個 PR：算出全家雙向狀態與這台的角色，並**分流**。
             //
             // 「開關關閉時完全不走新路徑」的機器可驗證形式就在這三行：
@@ -666,6 +702,7 @@ final class CloudKitSyncService {
             }
             // §7.3 S12 的「雙向同步暫停中」只屬於 `.legacy`；其他路線一律收掉（值真的變了才寫）。
             if gate.route != .legacy, memberPausedStarEvents != nil { memberPausedStarEvents = nil }
+            if gate.route != .legacy, memberPausedKeptStars != 0 { memberPausedKeptStars = 0 }
             // PR7 驗收（必修 5／6）：記下這一輪的雙向路線；回到 1.16 路線時把只屬於雙向路線的畫面狀態
             // 收掉（§6 檢視入口、成員狀態、家庭成員入口…）。開關從沒開過的家庭每一個都是初始值，一行都不寫。
             // 成員在等建立家庭的那支手機寫出開關時，「等建立家庭的那支手機更新」的旗標在這裡設（§8）。
@@ -698,6 +735,10 @@ final class CloudKitSyncService {
                                                                        applied: gate.extras.applied,
                                                                        decided: gate.extras.decided).count
                         if memberPausedStarEvents != onHold { memberPausedStarEvents = onHold }
+                        // 1.17.1 第二輪（B）：這些事件的星星留在本機（不再退回），重新開啟後由 §6.5 的保留事件折回。
+                        let kept = pausedKeptStars(family: family, profiles: profiles, record: serverRecord,
+                                                   extras: gate.extras, code: code)
+                        if memberPausedKeptStars != kept { memberPausedKeptStars = kept }
                     }
                 }
             case .member:
@@ -882,7 +923,8 @@ final class CloudKitSyncService {
             isFresh: cache?.isFresh() ?? false,
             lastKnownMinBuild: cache?.lastKnownMinBuild,
             thisBuild: AppConfigSwitch.currentBuild,
-            debugOverride: overrideBlocked ? false : override.overrideValue
+            debugOverride: overrideBlocked ? false : override.overrideValue,
+            appConfigEverRead: cache != nil
         )
         // 1.17 第 6a 個 PR（設計 §7.1 B）：建立者這一輪要不要把 AppConfig 寫進 extSyncState。
         // 純函式、同一份快取、不多一段重入窗口。「記錄上沒有 extSyncState 而 AppConfig 是關閉」→ nil，
@@ -1022,11 +1064,15 @@ final class CloudKitSyncService {
         if memberClockAheadBy != nil { memberClockAheadBy = nil }
         memberLastWrite = nil
         if memberExpiredStarEvents != 0 { memberExpiredStarEvents = 0 }
+        if memberCreatorQuiet != nil { memberCreatorQuiet = nil }
+        if memberLateBonusEvents != 0 { memberLateBonusEvents = 0 }
         if memberSkippedStarEvents != 0 { memberSkippedStarEvents = 0 }
         if creatorRoster != nil { creatorRoster = nil }
         if creatorMembersNeedingUpgrade != 0 { creatorMembersNeedingUpgrade = 0 }
         if creatorStoppedAbsorbing { creatorStoppedAbsorbing = false }
         if creatorRefusedAtCapacity != 0 { creatorRefusedAtCapacity = 0 }
+        if creatorExpiredStarEvents != 0 { creatorExpiredStarEvents = 0 }
+        if memberPendingDeletions != 0 { memberPendingDeletions = 0 }
         if !creatorPendingConfirmations.isEmpty { creatorPendingConfirmations = [] }
     }
 
@@ -1274,9 +1320,9 @@ final class CloudKitSyncService {
         // 事件不會在 90 天後被當成「沒能傳回」。移除不影響這一輪的任何計算——⑥b 的 `mergeEvents`
         // 本來就會把它們濾掉。
         pruneResolvedMemberOutbox(code: code, extras: gate.extras)
-        // §4.4 I3／I5：成員端事件在 outbox 超過 90 天就過期（以本機記錄時間為準），回合開頭先移進
-        // `expired`，這一輪就不會再送去成員記錄；設定頁提示「有 N 筆星星變動沒能傳回」。
-        expireStaleOutboxEvents(code: code, now: Date())
+        // 1.17.1 第二輪（D）：成員端**不再**把超過 90 天的自己事件移進 `expired`。它們還沒有結局（年齡由建立者以成員記錄的
+        // 伺服器時間判，記錄每 30 天會重寫），照樣送、照樣算進顯示值，不是「沒能傳回」——那個提示換成「建立家庭的裝置已超過
+        // N 天沒同步」（`memberCreatorQuiet`）。`expired` 裡舊版留下的事件照舊讀（提示與上傳都還看得到）。
         noteMemberOutboxNotices(code: code, extras: gate.extras)
 
         // ② 建立者還不是 1.17（沒有 extEpoch 或沒有名單）：不寫記錄、不記事件、不做 §6。
@@ -1298,6 +1344,27 @@ final class CloudKitSyncService {
             return false
         }
 
+        // ④ 名單狀態。名單上沒有自己＝還在等核准（pending）。
+        // 1.17.1 第二輪（M3）：**在 ③ 合併 canonical 之前**判斷 removed——以前先合併再判，被移出的
+        // 成員每一輪仍單向吸收 canonical（含刪除標記；星星以 LWW 被蓋，記錄器已停、沒有重算保護），
+        // 和「已被移出」頁寫的「之後不再和這個家庭同步」不符。
+        let mine = roster.members.first { $0.memberId == me }
+        let status = mine?.status ?? MemberRosterStatus.pending
+        // PR7 §1.2：設定頁的成員狀態卡讀這個（pending＝「等建立者允許」）。只有這條路線會設。
+        memberRosterStatus = status
+        if status == MemberRosterStatus.removed {
+            memberRemovedFromFamily = true
+            memberUploadState = .idle
+            syncBlockedNeedsUpgrade = false   // 版本閘門已經過了（同以前合併之後才判的狀態）
+            // PR7 驗收必修 5：被移出之後不會再走到 ⑤，§6 檢視旗標要在這裡收掉——否則家長按了
+            // ［保留離線副本］回到家長分頁，ParentTabView 會用上一輪殘留的旗標自動跳出檢視畫面。
+            if memberNeedsActivationReview { memberNeedsActivationReview = false }
+            StarEventRecorder.shared.deactivate(code: code)
+            await retireMemberRecord(code: code, me: me, reason: .removed)
+            return false
+        }
+        memberRemovedFromFamily = false
+
         // ③ 合併 canonical（1.16 原樣）；回傳值就是 hasLocalOnlyContent。
         guard Self.mayStillMerge(family: family, code: code) else { return false }
         let hasLocalOnlyContent = try SnapshotMergeService.mergeRemote(remote, into: family, context: context)
@@ -1309,23 +1376,6 @@ final class CloudKitSyncService {
                                         canonical: remote, code: code)
         lastDownloadSyncTime = Date()
         syncBlockedNeedsUpgrade = false
-
-        // ④ 名單狀態。名單上沒有自己＝還在等核准（pending）。
-        let mine = roster.members.first { $0.memberId == me }
-        let status = mine?.status ?? MemberRosterStatus.pending
-        // PR7 §1.2：設定頁的成員狀態卡讀這個（pending＝「等建立者允許」）。只有這條路線會設。
-        memberRosterStatus = status
-        if status == MemberRosterStatus.removed {
-            memberRemovedFromFamily = true
-            memberUploadState = .idle
-            // PR7 驗收必修 5：被移出之後不會再走到 ⑤，§6 檢視旗標要在這裡收掉——否則家長按了
-            // ［保留離線副本］回到家長分頁，ParentTabView 會用上一輪殘留的旗標自動跳出檢視畫面。
-            if memberNeedsActivationReview { memberNeedsActivationReview = false }
-            StarEventRecorder.shared.deactivate(code: code)
-            await retireMemberRecord(code: code, me: me, reason: .removed)
-            return false
-        }
-        memberRemovedFromFamily = false
 
         // ⑤ 找自己 Apple ID 的那一筆記錄（§2.4）。
         let store = memberStore
@@ -1369,7 +1419,11 @@ final class CloudKitSyncService {
                                            deviceTag: deviceTag) == nil else {
             memberNeedsActivationReview = true
             memberUploadState = .waitingForReview
-            StarEventRecorder.shared.deactivate(code: code)
+            // 1.17.1 第二輪（C）：③ 已經對齊、記錄器以目前世代啟用、只差 ④ 寫記錄時不停（新賺的星星要是事件）。
+            if !MemberActivationPlanner.keepsRecordingWhileAwaitingRecord(MemberSyncState.load(code: code),
+                                                                          epoch: epoch, generation: generation) {
+                StarEventRecorder.shared.deactivate(code: code)
+            }
             return false
         }
         memberNeedsActivationReview = false
@@ -1387,9 +1441,12 @@ final class CloudKitSyncService {
             generation: Int(generation),
             role: FamilySyncRoute.member.diagnosticName
         )
+        // 1.17.1 第二輪（D）：90 天移進 `expired` 的目前世代事件照樣送、照樣算進顯示值（`expired` 只影響提示）——
+        // 年齡由建立者以成員記錄的伺服器時間判，記錄上還帶著它們。
         let events = MemberRecordPlanner.mergeEvents(
             recorded: StarEvent.decodeList(existing?.starEventsJSON).events,
-            outbox: StarEventRecorder.shared.pendingEvents(),
+            outbox: StarEventRecorder.shared.pendingEvents()
+                + starOutbox.expiredEvents(code: code).filter { $0.ep == epoch },
             applied: gate.extras.applied,
             decided: gate.extras.decided
         )
@@ -1400,6 +1457,10 @@ final class CloudKitSyncService {
         recalculateLocalStars(family: family, profiles: profiles, context: context,
                               code: code, record: record, epoch: epoch, events: events,
                               extras: gate.extras, discarded: discarded, now: now)
+        noteCreatorQuiet(family: family, profiles: profiles, record: record, epoch: epoch, events: events,
+                         extras: gate.extras, discarded: discarded, now: now)
+        let lateBonus = StarEventLedger.lateBonusEvents(events, now: now).count
+        if memberLateBonusEvents != lateBonus { memberLateBonusEvents = lateBonus }
 
         // ⑥c 三件事，順序固定：剝旅行四欄 → 濾捨棄清單 → 夾時間戳。
         // `hiddenChildIds` 同時擋掉 PendingChildDeletions 與 §6.3 只在這台的小孩（整棵子樹）。
@@ -1414,6 +1475,10 @@ final class CloudKitSyncService {
         // 一律當成「有差異」——誤判成有差異只是多寫一次，誤判成沒差異是資料送不出去。
         let canonicalHash = (try? MemberSnapshotCodec.comparableHash(remote.strippingTravelShare())) ?? ""
         let differsFromCanonical = (try MemberSnapshotCodec.comparableHash(clamped)) != canonicalHash
+        // 1.17.1 第二輪 L5：名單還在等待允許 → 建立者不合併這台，這台的刪除只在這台生效；狀態卡講出筆數。
+        let pendingDeletions = status == MemberRosterStatus.pending
+            ? MemberMergeGate.unmergedDeletionCount(member: clamped, canonical: remote) : 0
+        if memberPendingDeletions != pendingDeletions { memberPendingDeletions = pendingDeletions }
 
         // ⑦ 寫入決策（純函式）＋條件寫入。
         let inputs = MemberWriteInputs(
@@ -1500,6 +1565,8 @@ final class CloudKitSyncService {
         // 建立者自己的事件 `serverSeenAt` 一律是 now，ledger 永遠不會把它們判成過期，所以指到
         // 已永久刪除小孩的 held 事件只有這一條路離開候選。
         expireStaleOutboxEvents(code: code, now: now)
+        // 1.17.1 第二輪 L2：建立者這邊過期的事件（發布一直失敗、或指向已永久刪除的小孩）也要提示，不是靜默消失。
+        noteCreatorExpiredStarEvents(code: code, extras: gate.extras)
         // §5.3：vault 檔 30 天壽命，回合開頭修剪一次（和 outbox 的過期同一處）。
         vault.prune(code: code, now: now)
         // §5.4：這一輪的延遲時數，整輪固定（AppConfig 缺欄位＝24、明確 0＝立即；只讀本機快取，
@@ -1516,9 +1583,11 @@ final class CloudKitSyncService {
 
         // 這一輪從頭到尾不變的輸入（衝突重試之間也不變）：now、要寫的 extSyncState（§7.3）、
         // §4.6 還原用的鏡像（② 讀一次，整輪共用）。
+        // 1.17.1 第二輪（E）：星星時鐘前推用伺服器時間的估計（本機 now 扣掉上一次量到的時鐘偏差，F4）。
         let publishContext = CreatorPublishContext(
             code: code, deviceIdentifier: deviceIdentifier, writer: creatorWriter, now: now,
-            syncStateToWrite: gate.creatorStateWrite, mirror: store.loadMirror(code: code))
+            syncStateToWrite: gate.creatorStateWrite, mirror: store.loadMirror(code: code),
+            serverNow: CreatorClockSkew.serverNow(localNow: now, code: code))
 
         // ②c 本輪開始前的本機快照：(h) 刪除偵測的比對基準。**在任何合併之前取、衝突重試之間
         //    不重取**（合併過再取就看不到被 canonical 殺掉的實體，成員發起的刪除會被誤判成沒有）。
@@ -1538,6 +1607,8 @@ final class CloudKitSyncService {
         var lastDetected: [DetectedDeletion] = []
         var deletionStats = CreatorDeletionRoundStats()
         var buildError: Error?
+        /// 1.17.1 第二輪 M14：這一輪是「本機 store 空、只讀不發布」的第一輪。
+        var readOnlyFirstRound = false
 
         let outcome: CreatorPublishOutcome
         do {
@@ -1552,18 +1623,45 @@ final class CloudKitSyncService {
                     lastState = state
                     // F15：每個 await 回來都要再確認一次代碼沒換、家庭還在、這一輪沒被取消。
                     guard Self.mayStillMerge(family: family, code: code) else { return nil }
-                    // §4.8 卡［加進家庭］的安全閘（`StarSiblingWriters`）：這一筆 family-<code> 是
-                    // 同一個 Apple ID 的另一台寫的（1.17 會自己發布事件、舊版會自己寫星星）。
-                    if let writer = state.record.deviceName, !writer.isEmpty, writer != self.deviceIdentifier {
-                        StarSiblingWriters.note(code: code)
+                    // 1.17.1 第二輪 M14：本機 store 是空的（清除後重裝再用代碼加回來）而 canonical 有內容 → 這一輪
+                    // 只把 canonical 合併進本機、不讀成員記錄、不發布；接著補一輪，(h) 才有 preRound 可以比對
+                    // 成員帶來的刪除標記。同一個代碼這次開 App 只做一次（合併後仍是空的也不會卡住）。
+                    if !self.creatorReadOnlyRoundDone.contains(code),
+                       CreatorDeletionDetector.readOnlyFirstRound(preRound: preRound, canonical: state.decoded.snapshot) {
+                        self.creatorReadOnlyRoundDone.insert(code)
+                        do {
+                            // 只有 canonical 一份（＝1.16 下載那一折）；成員的東西一筆都沒進來，日誌先於合併的保證不受影響。
+                            _ = try SnapshotMergeService.mergeRemote(state.decoded.snapshot, into: family, context: context)
+                        } catch {
+                            buildError = error
+                            return nil
+                        }
+                        Self.noteStarsMatchingCanonical(local: Self.localStars(of: family.profiles ?? profiles),
+                                                        canonical: state.decoded.snapshot, code: code)
+                        self.lastDownloadSyncTime = Date()
+                        readOnlyFirstRound = true
+                        return nil
                     }
+                    // §4.8 卡［加進家庭］的安全閘（`StarSiblingWriters`）。
+                    // 1.17.1 第二輪 F9：建立者路線**一律**記成「有會自己送星星的兄弟裝置」，§4.8 卡只給［以家庭資料為準］。
+                    // 以前只在這一筆 family-<code> 是別台寫的時候才記——同一個 Apple ID 的 A 台校正 +5 後還沒發布就關 App，
+                    // 私有庫把 42 鏡射到這台：A 從沒寫過記錄，這台不知道有兄弟 → 卡片給［加進家庭］+5 → A 之後發布又 +5。
+                    // 建立者路線上鏡射進來的差異只可能來自同一個 Apple ID 的另一台，而那一台（1.17 發布自己的事件、舊版
+                    // 直接寫 family-<code>）一定會自己把星星送進家庭資料，所以這台補加永遠可能重複；真的要補，家長用「校正星星」。
+                    StarSiblingWriters.note(code: code)
                     let roster = FamilyRoster(state.extras.roster)
                     // (g) 中和用的本機星星：合併之前取、含 PendingChildDeletions（見 `localStars(of:)`）。
                     // **不是**餵給 ledger 的 knownChildIds——那一份從下面的 `exported`（合併之後、
                     // 不含 PendingChildDeletions）推出，見 `CreatorRoundContent.knownChildIds`。
+                    // 1.17.1 第二輪（H2）：本機沒有、但 B／vault 有的小孩（建立者自刪、成員按［保留］寫回）用 B 值中和。
+                    let localStars = Self.localStars(of: family.profiles ?? profiles)
+                    let vaultedStars = self.vault.canonicalStars(
+                        childIds: self.vault.childIds(code: code, now: now).subtracting(localStars.keys), code: code)
                     let ctx = MemberMergeGate.Context(
                         code: code, me: me, epoch: state.epoch, now: now,
-                        localStars: Self.localStars(of: family.profiles ?? profiles),
+                        localStars: MemberMergeGate.neutralizationStars(local: localStars,
+                                                                        baseline: state.baseline.values,
+                                                                        vaulted: vaultedStars),
                         canonicalTombstones: MemberMergeGate.tombstoneKeys(of: state.decoded.snapshot))
 
                     // ③ 讀成員記錄（只在第一次嘗試）。
@@ -1638,11 +1736,20 @@ final class CloudKitSyncService {
                     let vaultRefs = self.vault.save(detected, from: preRound, canonicalStars: state.baseline.values,
                                                     byLabel: label, code: code, device: self.deviceIdentifier,
                                                     vaultDeviceName: vaultDeviceName, now: now)
+                    // 1.17.1 第二輪 L4：vault 寫不進去（空間不足、檔案被佔住）＝被刪的資料這台沒有留底，和日誌寫不進去
+                    // 同一種處理——這一輪不合併、不發布，提示家長；下一輪重新偵測、重新切 vault（檔名固定，覆寫同一檔）。
+                    // 偵測到的實體一定在 preRound 裡（(A) 的前提），切片找得到，少一筆 ref 只可能是寫檔失敗。
+                    guard vaultRefs.count == detected.count else {
+                        self.creatorRoundDiagnostic = "deletion-vault-write-failed"
+                        self.syncError = Self.deletionSafetyWriteFailedMessage
+                        return nil
+                    }
                     let newEntries = detected.map { $0.logEntry(byLabel: label($0.byMemberId), vaultRef: vaultRefs[$0.key],
                                                                 vaultDeviceName: vaultRefs[$0.key] == nil ? nil : vaultDeviceName) }
                     guard self.deletionStore.record(newEntries, held: split.held, replacingHeld: heldState.remaining,
                                                     decisions: heldState.newDecisions, code: code) else {
                         self.creatorRoundDiagnostic = "deletion-journal-write-failed"
+                        self.syncError = Self.deletionSafetyWriteFailedMessage
                         return nil
                     }
                     // 診斷用：整輪偵測到的（衝突重試的第二次嘗試看到的是已記過的，不會再回報）。
@@ -1723,6 +1830,8 @@ final class CloudKitSyncService {
             case .stopped:
                 // 代碼換了／家庭沒了／合併失敗：這一輪什麼都沒寫。
                 if let buildError { throw buildError }
+                // M14：只讀的第一輪（本機剛拿到 canonical）→ 馬上補一輪照常偵測、合併、發布。
+                if readOnlyFirstRound { followUpRequested = true }
                 return false
             }
         }
@@ -1730,6 +1839,14 @@ final class CloudKitSyncService {
         // 一般錯誤處理接（建立者＝釘住的建立者，不可能是「成員寫回被拒」）。
 
         syncBlockedNeedsUpgrade = false
+        // 1.17.1 第二輪（E）：用伺服器記下的寫入時間重量建立者裝置的時鐘偏差，下一輪前推星星時鐘用。這一輪用的偏差比量到的
+        // 小超過容忍（第一次量到、或時鐘剛變快）＝剛寫出去的星星時鐘可能在伺服器時間的未來：同一次同步補一輪，用量到的值
+        // 把它們拉回（只動時鐘），成員剛加的星才不會在 ③ 被蓋回（F4）。
+        let usedSkew = CreatorClockSkew.load(code: code)
+        let measuredSkew = CreatorClockSkew.aheadBy(roundStartedAt: outcome.writeStartedAt,
+                                                    serverModifiedAt: outcome.savedRecord.modificationDate)
+        CreatorClockSkew.note(measuredSkew, code: code)
+        if CreatorClockSkew.needsCorrection(used: usedSkew, measured: measuredSkew) { followUpRequested = true }
         // await 回來：家庭可能已經被離開／清除／刪除（和 1.16 的 race guard 同一種檢查）。
         // 伺服器已經寫成功（V 與 A 都在上面）所以回 true；本機這一份沒有東西可改，也不能改
         // （Family 可能已經從 store 刪掉）。
@@ -1992,8 +2109,10 @@ final class CloudKitSyncService {
     /// （§4.6「家長略過了 N 筆」，事件只會被移除一次，所以提示要持久）。寫檔失敗就這一輪不移除、
     /// 也不累計（下一輪再試；那幾筆本來就會被 `mergeEvents` 濾掉，不會被重送或重算）。
     private func pruneResolvedMemberOutbox(code: String, extras: FamilyRecordExtras) {
-        let resolution = MemberOutboxResolution.resolve(committed: starOutbox.committedEvents(code: code),
-                                                        applied: extras.applied, decided: extras.decided)
+        // 1.17.1 第二輪審查（P3-1）：`expired` 裡（舊版留下的）有了結局的也一起清，不然 A 修剪之後會被重送。
+        let resolution = MemberOutboxResolution.resolve(
+            committed: starOutbox.committedEvents(code: code) + starOutbox.expiredEvents(code: code),
+            applied: extras.applied, decided: extras.decided)
         guard !resolution.resolvedIds.isEmpty else { return }
         do {
             try starOutbox.remove(ids: resolution.resolvedIds, code: code)
@@ -2013,12 +2132,21 @@ final class CloudKitSyncService {
         if memberSkippedStarEvents != skipped { memberSkippedStarEvents = skipped }
     }
 
+    /// 1.17.1 第二輪 L2：建立者路線的過期提示筆數（沒結局、還沒提示過的），值真的變了才寫。
+    private func noteCreatorExpiredStarEvents(code: String, extras: FamilyRecordExtras) {
+        let expired = SeenExpiredStarEvents.unseen(expired: starOutbox.expiredEvents(code: code),
+                                                   seen: SeenExpiredStarEvents.ids(code: code),
+                                                   applied: extras.applied, decided: extras.decided).count
+        if creatorExpiredStarEvents != expired { creatorExpiredStarEvents = expired }
+    }
+
     /// 「有 N 筆星星變動超過 90 天沒能傳回」的［知道了］：把目前的過期事件記成已提示
-    /// （資訊提示，不改資料，所以不需要 PIN）。
+    /// （資訊提示，不改資料，所以不需要 PIN）。建立者版的提示（L2）也用這一個。
     func acknowledgeExpiredStarEvents() {
         guard let code = familyStatusCode, !code.isEmpty else { return }
         SeenExpiredStarEvents.add(Set(starOutbox.expiredEvents(code: code).map(\.id)), code: code)
         memberExpiredStarEvents = 0
+        creatorExpiredStarEvents = 0
     }
 
     /// 「家長略過了 N 筆星星變動」的［知道了］（資訊提示，不需要 PIN）。
@@ -2111,9 +2239,9 @@ final class CloudKitSyncService {
         // 顯示值（§4.4 I5）。下面的迴圈本來就跳過 hidden，所以這裡只是讓兩條路線的規則長得一樣；
         // 事件本身留在 outbox 與成員記錄裡，等建立者那邊家長按［保留］後套用，或 90 天過期。
         let known = Set(children.map(\.id)).subtracting(hidden)
-        // 成員端沒有「建立者第一次看到這筆事件」的伺服器時間，用事件自己的記錄時間當年齡
-        // 估計，並夾到 now（快錶把 `at` 推到未來時才不會永遠不過期）。建立者套用時會用
-        // 真正的伺服器時間重新計齡（§4.5）。
+        // 成員端沒有「建立者第一次看到這筆事件」的伺服器時間，用事件自己的記錄時間當排序用的時間，
+        // 並夾到 now。1.17.1 第二輪（D）：**不拿它計齡**（`ignoresAcceptanceWindow`）——這些都是這台自己還沒有
+        // 結局的事件，不管多老都算進顯示值；年齡只由建立者以成員記錄的伺服器時間判（§4.5）。
         let candidates = events.map { DatedStarEvent(event: $0, serverSeenAt: min($0.at, now)) }
         // `events` 已經扣掉 A 與已決定（`MemberRecordPlanner.mergeEvents`）；`applied`
         // 與 `decided` 仍然照傳，讓 ledger 自己再擋一次。
@@ -2121,7 +2249,8 @@ final class CloudKitSyncService {
             StarApplyInput(base: baseline, candidates: candidates,
                            applied: extras.applied, decided: extras.decided,
                            register: extras.dailyBonus, epoch: epoch,
-                           now: now, knownChildIds: known, clockPolicy: .keepCanonical)
+                           now: now, knownChildIds: known, clockPolicy: .keepCanonical,
+                           ignoresAcceptanceWindow: true)
         )
 
         var diffs = UnexplainedStarStore.load(code: code)
@@ -2210,12 +2339,16 @@ final class CloudKitSyncService {
     }
 
     /// §7.3「開啟變成關閉」（PR7 驗收必修 6 的 S12）：成員第一次看到開關關閉的那一輪，
-    /// 把本機星星還原成這一輪讀到的 canonical（避免含待套用事件的「虛的星星」被拿去兌換）。
+    /// 把本機星星重算成這一輪讀到的 canonical ＋ 這台自己還沒有結局的事件。
     ///
+    /// * 1.17.1 第二輪（B）：**自己記的、尚未 applied／decided 的事件不退**（以前整個退回 canonical，F8）。
+    ///   它們留在 outbox 與成員記錄上；開關關著時建立者不會套用，重新開啟一定換世代（§7.3），§6.5 檢視時由淨差額
+    ///   （`MemberActivationPlanner.keepLocalStarEvents`）折進一筆新的保留事件——退掉的話，本機值裡就沒有它們，
+    ///   §6.5 算不出差額，那些星星第二次消失。
     /// * **只還原這台自己造成的部分**：本機值裡交代不出來的那一份（本機 − 出處，§4.8 的 F18：
     ///   同 Apple ID 的舊版裝置鏡射來的星星）照樣留著，連同它的時鐘——那不是虛的星星，
     ///   還原成 canonical 會經私有庫鏡射回那台舊裝置，等於靜默刪掉（§4.8 明文不允許）。
-    ///   沒有出處（交代不出任何部分）就整個還原成 canonical（規格字面）。
+    ///   沒有出處（交代不出任何部分）就整個還原成 canonical ＋ 自己的事件。
     /// * 等家長決定刪除的小孩、canonical 沒有的小孩（§6.3 只在這台）不碰，和 ⑥a 同一條規則。
     /// * **不刪任何東西**：成員記錄、outbox、ext* 都留著（呼叫端不碰）。§4.8 的旗標清掉：
     ///   關閉期間不跑 §4.8，那張卡的兩顆按鈕在關閉時都不再成立。
@@ -2232,15 +2365,20 @@ final class CloudKitSyncService {
         }
         let hidden = PendingChildDeletions.ids()
         let anchors = SelfWrittenStars.load(code: code)
+        let (extras, _) = FamilyRecordExtras.decode(from: record)
+        let own = ownPendingDisplay(baseline: baseline, extras: extras, code: code,
+                                    knownChildIds: Set((family.profiles ?? profiles)
+                                        .filter { $0.role == .child && !hidden.contains($0.id) }.map(\.id)))
         var changed = false
         for child in (family.profiles ?? profiles) where child.role == .child {
             guard !hidden.contains(child.id), let canonical = baseline.values[child.id] else { continue }
             let local = StarsValue(of: child)
-            var target = canonical
+            // canonical ＋ 這台自己還沒有結局的事件（時鐘照 canonical）。
+            var target = own[child.id] ?? canonical
             if let foreign = SelfWrittenStars.unaccounted(local: local, recorded: anchors[child.id]),
                foreign.cur != 0 || foreign.tot != 0 {
-                target.currentStars = max(0, canonical.currentStars + foreign.cur)
-                target.totalStarsEarned = max(0, canonical.totalStarsEarned + foreign.tot)
+                target.currentStars = max(0, target.currentStars + foreign.cur)
+                target.totalStarsEarned = max(0, target.totalStarsEarned + foreign.tot)
                 target.starsUpdatedAt = local.starsUpdatedAt
             }
             guard target != local else { continue }
@@ -2256,6 +2394,70 @@ final class CloudKitSyncService {
         } catch {
             context.rollback()
             print("[FamilySync] switch-off restore save failed")
+        }
+    }
+
+    /// 1.17.1 第二輪（B）：這台自己還沒有結局的事件——outbox（committed，以及 90 天移進 expired、仍是目前世代的）
+    /// 扣掉這一份記錄的 A 與已決定清單。成員記錄上的那一份和 outbox 是同一批（記錄由 outbox 帶上去）。
+    private func ownUnresolvedEvents(code: String, extras: FamilyRecordExtras) -> [StarEvent] {
+        let epoch = extras.epoch ?? ""
+        let expired = starOutbox.expiredEvents(code: code).filter { !epoch.isEmpty && $0.ep == epoch }
+        return MemberOutboxResolution.unresolved(starOutbox.committedEvents(code: code) + expired,
+                                                 applied: extras.applied, decided: extras.decided)
+    }
+
+    /// 1.17.1 第二輪（B）：canonical ＋ 這台自己還沒有結局的事件（`ownUnresolvedEvents`）的顯示值，和 ⑥a 同一個純函式。
+    private func ownPendingDisplay(baseline: ServerBaseline, extras: FamilyRecordExtras, code: String,
+                                   knownChildIds: Set<UUID>) -> [UUID: StarsValue] {
+        let now = Date()
+        let own = ownUnresolvedEvents(code: code, extras: extras)
+        guard !own.isEmpty else { return baseline.values }
+        return StarEventLedger.displayValues(
+            StarApplyInput(base: baseline,
+                           candidates: own.map { DatedStarEvent(event: $0, serverSeenAt: min($0.at, now)) },
+                           applied: extras.applied, decided: extras.decided, register: extras.dailyBonus,
+                           epoch: extras.epoch ?? "", now: now, knownChildIds: knownChildIds,
+                           clockPolicy: .keepCanonical, ignoresAcceptanceWindow: true))
+    }
+
+    /// 1.17.1 第二輪（D）：「建立家庭的裝置已超過 N 天沒同步，這台的 M 顆星星要等它打開 App 才會進家庭資料」。
+    /// N＝family 記錄的伺服器時間（建立者最後一次發布）到現在的天數；M＝這台自己還沒有結局的事件在 canonical 之上
+    /// 多出的顆數（每個小孩只算多出來的，和 ⑥a 同一個純函式）。值真的變了才寫。
+    private func noteCreatorQuiet(family: Family, profiles: [UserProfile], record: FamilyRecordDTO, epoch: String,
+                                  events: [StarEvent], extras: FamilyRecordExtras, discarded: DiscardList, now: Date) {
+        var quiet: MemberCreatorQuiet?
+        if let baseline = ServerBaseline(serverRecord: record), !events.isEmpty {
+            let hidden = PendingChildDeletions.ids()
+            let children = (family.profiles ?? profiles).filter {
+                $0.role == .child && !hidden.contains($0.id) && !discarded.profileIds.contains($0.id)
+            }
+            let display = StarEventLedger.displayValues(
+                StarApplyInput(base: baseline,
+                               candidates: events.map { DatedStarEvent(event: $0, serverSeenAt: min($0.at, now)) },
+                               applied: extras.applied, decided: extras.decided, register: extras.dailyBonus,
+                               epoch: epoch, now: now, knownChildIds: Set(children.map(\.id)),
+                               clockPolicy: .keepCanonical, ignoresAcceptanceWindow: true))
+            let stars = children.reduce(0) { sum, child in
+                guard let canonical = baseline.values[child.id], let value = display[child.id] else { return sum }
+                return sum + max(0, value.currentStars - canonical.currentStars)
+            }
+            quiet = MemberCreatorQuiet.make(lastPublishedAt: record.modificationDate, now: now, pendingStars: stars)
+        }
+        if memberCreatorQuiet != quiet { memberCreatorQuiet = quiet }
+    }
+
+    /// 1.17.1 第二輪（B）：開關關閉期間「這台還沒傳回的 N 顆星星留在這台」的 N——這台自己還沒有結局的事件
+    /// 在 canonical 之上多出的顆數（每個小孩只算多出來的，扣星不抵別的小孩）。讀不到基準就是 0。
+    private func pausedKeptStars(family: Family, profiles: [UserProfile], record: FamilyRecordDTO?,
+                                 extras: FamilyRecordExtras, code: String) -> Int {
+        guard let record, let baseline = ServerBaseline(serverRecord: record) else { return 0 }
+        let hidden = PendingChildDeletions.ids()
+        let children = (family.profiles ?? profiles).filter { $0.role == .child && !hidden.contains($0.id) }
+        let display = ownPendingDisplay(baseline: baseline, extras: extras, code: code,
+                                        knownChildIds: Set(children.map(\.id)))
+        return children.reduce(0) { sum, child in
+            guard let canonical = baseline.values[child.id], let value = display[child.id] else { return sum }
+            return sum + max(0, value.currentStars - canonical.currentStars)
         }
     }
 
@@ -2307,6 +2509,16 @@ final class CloudKitSyncService {
     }
 
     // MARK: - Fetch (join flow)
+
+    /// 1.17.1 第二輪（F6）：「還原這份備份的星星」確認視窗的「家庭資料目前 N 顆」——讀一次 family-<code>，
+    /// 回傳 canonical（伺服器 dataJSON，還沒合併）每個小孩的目前星星。沒有代碼、使用者關了 iCloud 同步、
+    /// 未登入、離線或解不開一律 nil（畫面就不寫那一行）。唯讀，不改任何東西。
+    func canonicalCurrentStars(code: String) async -> [UUID: Int]? {
+        guard !code.isEmpty, Self.isICloudSignedIn, FamilySyncGate.publicSyncConsented(),
+              let record = try? await gateway.fetchFamilyRecord(name: "family-\(code)"),
+              let baseline = ServerBaseline(serverRecord: record) else { return nil }
+        return baseline.values.mapValues(\.currentStars)
+    }
 
     /// Fetches and decodes the snapshot stored under `code`.
     /// Throws `SyncError.familyDeleted` if a *verified* deletion tombstone is
@@ -2723,6 +2935,8 @@ final class CloudKitSyncService {
         twoWaySyncRoute = nil
         memberExpiredStarEvents = 0
         memberSkippedStarEvents = 0
+        creatorExpiredStarEvents = 0
+        memberPendingDeletions = 0
         creatorExtrasRebuilt = false
         creatorMembersNeedingUpgrade = 0
         creatorStoppedAbsorbing = false
