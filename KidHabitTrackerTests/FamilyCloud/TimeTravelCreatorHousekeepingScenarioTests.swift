@@ -20,11 +20,15 @@ final class TimeTravelCreatorHousekeepingScenarioTests: TimeTravelSyncHarness {
     /// 建立者刪掉新加的小孩 kid2（同時有一個範本的刪除當對照）、成員確認兩段式卡片；`ageChildDeletion(kid2, 91)` 之後：
     /// kid2 的墓碑（伺服器 dataJSON、每台本機、成員記錄）、刪除紀錄、vault 檔名都往回推 91 天，範本的墓碑一秒都沒動；
     /// `extDataHash` 和 dataJSON 對得上；建立者下一輪沒有 §4.7 卡、也沒有把 kid2 的墓碑改回新的時間。
+    /// 1.17.3 審查 P3-2：刪除之前成員替 kid2 記的一筆（held）在記錄上與 outbox 裡的 `at` 一起往回推 91 天（仍早於墓碑）。
     func testHarness_ageChildDeletionMovesOnlyThatChild() async throws {
         let p = try await bringUp(kidStars: 10)
         let kid2 = try await addKid(on: p.creator)
         try await memberRound(p, "G14-1 成員拿到 kid2")
         XCTAssertNotNil(p.member.kid(kid2), "前置：成員有 kid2")
+        let kid2Events = try await adjust(1, kid: kid2, on: p.member)
+        let kid2EventId = try XCTUnwrap(kid2Events.first?.id, "前置：成員替 kid2 記了一筆")
+        try await memberRound(p, "G14-1b 成員送出 kid2 的那一筆")
 
         try await deleteTemplateOnMember(p.seed.template2, on: p.creator)
         try await deleteChildOnCreator(kid2, on: p.creator)
@@ -51,6 +55,10 @@ final class TimeTravelCreatorHousekeepingScenarioTests: TimeTravelSyncHarness {
         let vaultBefore = vault(of: p.creator).entries(code: code).filter { $0.entityId == kid2.uuidString }
         XCTAssertEqual(vaultBefore.count, 1, "前置：建立者的 vault 有 kid2")
         let memberRecordMarkBefore = await memberRecordTombstones()[kidKey]
+        let recordEventBefore = await memberRecordEvents().first { $0.id == kid2EventId }
+        let recordAtBefore = try XCTUnwrap(recordEventBefore?.at, "前置：kid2 的那一筆在成員記錄上（held）")
+        let outboxAtBefore = try XCTUnwrap(p.member.outbox.allEvents(code: code).first { $0.event.id == kid2EventId }?.event.at,
+                                           "前置：kid2 的那一筆在成員 outbox")
         let hashMatchedBefore = await housekeepingDataHashMatches()
         XCTAssertTrue(hashMatchedBefore, "前置：extDataHash 對得上")
 
@@ -77,6 +85,12 @@ final class TimeTravelCreatorHousekeepingScenarioTests: TimeTravelSyncHarness {
             let moved = try XCTUnwrap(movedMarks[kidKey])
             XCTAssertEqual(moved.timeIntervalSince(memberRecordMarkBefore), -shift, accuracy: 1, "成員記錄：kid2 的墓碑往回推")
         }
+        let recordEventAfter = await memberRecordEvents().first { $0.id == kid2EventId }
+        let recordAtAfter = try XCTUnwrap(recordEventAfter?.at)
+        XCTAssertEqual(recordAtAfter.timeIntervalSince(recordAtBefore), -shift, accuracy: 1, "成員記錄：kid2 事件的 at 往回推")
+        let outboxAtAfter = try XCTUnwrap(p.member.outbox.allEvents(code: code).first { $0.event.id == kid2EventId }?.event.at)
+        XCTAssertEqual(outboxAtAfter.timeIntervalSince(outboxAtBefore), -shift, accuracy: 1, "outbox：kid2 事件的 at 往回推")
+        XCTAssertLessThanOrEqual(recordAtAfter, try XCTUnwrap(after[kidKey]), "推完仍早於墓碑（刪除之前記的）")
         let logAfter = try await serverDeletionLog().filter { $0.entityId.uppercased() == kid2.uuidString }
         XCTAssertEqual(logAfter.count, logBefore.count)
         for (old, new) in zip(logBefore, logAfter) {

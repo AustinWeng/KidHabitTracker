@@ -2,7 +2,9 @@ import XCTest
 @testable import KidHabitTracker
 
 /// 1.17.3 3a：指向已永久刪除小孩的成員事件，建立者以略過結案（`HeldEventResolution.permanentlyGone`）。
-/// 設計：`DESIGN_sync_followups_2.md` 第 3 節 (c) 3a、(e) 單元。六個條件**全部**成立才算永久——這裡逐一做反例。
+/// 設計：`DESIGN_sync_followups_2.md` 第 3 節 (c) 3a、(e) 單元。七個條件**全部**成立才算永久——這裡逐一做反例
+/// （第 7 條是審查 P3-2 補的：held 事件的 `at` 晚於墓碑＝刪除之後還有人在用他）。
+/// 事件預設記在 120 天前（早於預設 91 天的墓碑），其他條件的測試不受第 7 條影響。
 final class HeldEventResolutionTests: XCTestCase {
 
     private let t0 = Date(timeIntervalSince1970: 1_790_000_000)
@@ -86,7 +88,7 @@ final class HeldEventResolutionTests: XCTestCase {
     /// 建立者自己的事件不收（照舊走 outbox 90 天過期）。
     func testCreatorEventsAreNotResolved() {
         let own = StarEvent.general(src: "adj:own", child: gone, dCur: 1, dTot: 1, ep: epoch,
-                                    by: StarEvent.creatorAuthor, at: t0, now: t0)
+                                    by: StarEvent.creatorAuthor, at: beforeTombstone, now: t0)
         let member = memberEvent("adj:member", child: gone)
         XCTAssertEqual(resolve(held: [own, member]), [member.id])
     }
@@ -95,6 +97,42 @@ final class HeldEventResolutionTests: XCTestCase {
     func testNewestProfileTombstoneDecides() {
         let snapshot = snapshot(children: [alive], tombstones: [tombstone(gone, ageDays: 150), tombstone(gone, ageDays: 20)])
         XCTAssertEqual(resolve(held: [memberEvent("adj:1", child: gone)], snapshot: snapshot), [])
+    }
+
+    // MARK: - 條件 7（審查 P3-2）：刪除之後還有人替他記星星
+
+    /// 成員按了［保留］、但他的內容這一輪沒進合併鏈（記錄塞滿而內容延後、或超過 60 天沒更新）：他在［保留］之後記的星星
+    /// 送上了記錄、這一輪 held——`at` 晚於墓碑，**整個小孩**都不結案（連刪除之前的那幾筆也不結案）。
+    func testHeldEventRecordedAfterTheTombstoneKeepsTheWholeChildOpen() {
+        let old = memberEvent("adj:before", child: gone)
+        let afterKeep = memberEvent("adj:after-keep", child: gone, at: t0.addingTimeInterval(-10 * 86_400))
+        XCTAssertEqual(resolve(held: [old, afterKeep]), [], "墓碑 91 天前、這一筆是 10 天前記的 → 還有人在用他")
+        XCTAssertEqual(resolve(held: [old]), [old.id], "對照：沒有晚於墓碑的事件 → 照常結案")
+    }
+
+    /// 晚於墓碑的那一筆是建立者自己的（不分作者，多擋只是不結案）→ 不結案。
+    func testLateCreatorEventAlsoKeepsItOpen() {
+        let member = memberEvent("adj:member", child: gone)
+        let lateOwn = StarEvent.general(src: "adj:own-late", child: gone, dCur: 1, dTot: 1, ep: epoch,
+                                        by: StarEvent.creatorAuthor, at: t0.addingTimeInterval(-5 * 86_400), now: t0)
+        XCTAssertEqual(resolve(held: [member, lateOwn]), [])
+    }
+
+    /// 剛好等於墓碑時間不算「晚於」；別的小孩晚於墓碑的事件不影響這個小孩。
+    func testOnlyEventsOfThatChildStrictlyAfterTheTombstoneCount() {
+        let atTombstone = memberEvent("adj:same-second", child: gone, at: t0.addingTimeInterval(-91 * 86_400))
+        let otherChildLate = memberEvent("adj:other", child: UUID(), at: t0)
+        XCTAssertEqual(resolve(held: [atTombstone, otherChildLate]), [atTombstone.id])
+    }
+
+    /// 看的是**最新**的 profile 墓碑：刪除、［保留］復活之後又被刪掉——第一次刪除之後、第二次刪除之前記的事件不擋（它們早於
+    /// 最新的墓碑），第二次刪除之後記的才擋。
+    func testLateEventIsMeasuredAgainstTheNewestTombstone() {
+        let snapshot = snapshot(children: [alive], tombstones: [tombstone(gone, ageDays: 200), tombstone(gone, ageDays: 100)])
+        let between = memberEvent("adj:between", child: gone, at: t0.addingTimeInterval(-150 * 86_400))
+        XCTAssertEqual(resolve(held: [between], snapshot: snapshot), [between.id], "第二次刪除之前記的 → 照常結案")
+        let afterSecond = memberEvent("adj:after-second", child: gone, at: t0.addingTimeInterval(-50 * 86_400))
+        XCTAssertEqual(resolve(held: [between, afterSecond], snapshot: snapshot), [], "第二次刪除之後記的 → 不結案")
     }
 
     // MARK: - 工具
@@ -115,8 +153,12 @@ final class HeldEventResolutionTests: XCTestCase {
                                                    memberSnapshotChildIds: memberSnapshotChildIds, now: t0)
     }
 
-    private func memberEvent(_ src: String, child: UUID, delta: Int = 1) -> StarEvent {
-        StarEvent.general(src: src, child: child, dCur: delta, dTot: max(delta, 0), ep: epoch, by: "_m1", at: t0, now: t0)
+    /// 預設的事件時間：120 天前，早於預設 91 天的墓碑（第 7 條不擋）。
+    private var beforeTombstone: Date { t0.addingTimeInterval(-120 * 86_400) }
+
+    private func memberEvent(_ src: String, child: UUID, delta: Int = 1, at: Date? = nil) -> StarEvent {
+        StarEvent.general(src: src, child: child, dCur: delta, dTot: max(delta, 0), ep: epoch, by: "_m1",
+                          at: at ?? beforeTombstone, now: t0)
     }
 
     private func tombstone(_ id: UUID, ageDays: Double) -> FamilySnapshotData.TombstoneSnap {

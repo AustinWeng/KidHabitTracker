@@ -13,7 +13,7 @@ import Foundation
 // 修法：建立者判定小孩「永久刪除」之後，把這些事件以 `skipped` 寫進 `extDecidedStarEvents`（和 A 同一次條件寫入）。
 // 這是 1.17.0 起每一版成員都懂的結局通道：看到已決定就從 outbox 與記錄移除（X1 C2 的前提「記錄上消失＝有結局」完好）。
 //
-// **不可逆**：判定條件少一個，就可能略過一個之後還會復活的小孩的星星（F2）。所以六個條件**全部**成立才算永久，
+// **不可逆**：判定條件少一個，就可能略過一個之後還會復活的小孩的星星（F2）。所以七個條件**全部**成立才算永久，
 // 而且只用建立者手上看得到的（設計假設 3）——成員裝置上還沒按的兩段式刪除卡建立者看不到，由「墓碑滿 90 天」兜住：
 // vault 與刪除紀錄 30 天，再留 60 天給還沒按的卡片與晚到的鏡射。
 enum HeldEventResolution {
@@ -30,10 +30,20 @@ enum HeldEventResolution {
     ///    修剪，有紀錄就代表「最近刪除」還能復原；
     /// 4. X 不在這一輪寫入**之前**記錄上的 `extStarsWritten`（另一台建立者裝置 park 中、或 vault 續帶中的小孩在那裡）；
     /// 5. 這一輪合併鏈上的成員快照都沒有 X（`memberSnapshotChildIds`：成員按過［保留］或還在用他）；
-    /// 6. `snapshot.tombstones` 有 X 的 profile 墓碑，而且最新的一筆 `deletedAt ≤ now − 90 天`。
+    /// 6. `snapshot.tombstones` 有 X 的 profile 墓碑，而且最新的一筆 `deletedAt ≤ now − 90 天`；
+    /// 7.（1.17.3 審查 P3-2）這一輪 held 的事件（不分作者）沒有任何一筆指向 X、`at` 晚於 X 最新的 profile 墓碑——有的話就是
+    ///    刪除之後還有裝置在替他記星星（成員按了［保留］、或另一台還在用他），不結案。
+    ///
+    /// 第 7 條補的是條件 5 看不到的兩種情況：(a) 成員按了［保留］，但他的內容這一輪沒進合併鏈——記錄被事件塞滿而內容延後
+    /// （［保留］把小孩放回匯出、內容變大，更容易延後）、或記錄超過 60 天沒更新（只收事件、不合併內容）；(b) 另一台建立者裝置
+    /// 把小孩 park 著，`extStarsWritten` 的續帶只撐到刪除紀錄的 30 天。兩種情況只要那段期間有人替他記了星星、而且事件送得上
+    /// 記錄（3b 的保留預算讓新事件送得上），就擋得住；沒有任何新事件的（按了［保留］之後一顆星都沒記、或 park 的那台一直閒置）
+    /// 仍擋不住——殘留（規格 §4.5 最後一列、§9 F2）。比的是事件記錄時的 `at`（記錄端已夾到 now＋1 天），刪除前一刻在時鐘偏快的
+    /// 裝置上記的事件也可能晚於墓碑——方向是「不結案」，留給 3b 的保留預算，安全。
     ///
     /// 只收成員寫的事件（`isMemberAuthored`）：建立者自己的事件照舊走 outbox 90 天過期（`expireStaleOutboxEvents`）。
     /// 沒有墓碑（被 180 天修剪掉、或從來沒存在過）的**不**結案——「內容還沒合併的新小孩」也長這樣，留給成員端的保留預算（3b）。
+
     static func permanentlyGone(held: [StarEvent],
                                 snapshot: FamilySnapshotData,
                                 parked: Set<UUID>,
@@ -51,6 +61,11 @@ enum HeldEventResolution {
         for mark in snapshot.tombstones ?? [] where mark.kind == Tombstone.Kind.profile.rawValue {
             newestTombstone[mark.id] = max(newestTombstone[mark.id] ?? .distantPast, mark.deletedAt)
         }
+        // 條件 7：這一輪 held 的事件（建立者自己的也算——多擋只是不結案）裡，每個小孩最晚的一筆 `at`。
+        var latestHeldAt: [UUID: Date] = [:]
+        for event in held {
+            latestHeldAt[event.child] = max(latestHeldAt[event.child] ?? .distantPast, event.at)
+        }
         let cutoff = now.addingTimeInterval(-Double(permanentAfterDays) * 86_400)
 
         var verdicts: [UUID: Bool] = [:]
@@ -62,7 +77,9 @@ enum HeldEventResolution {
                 && !logged.contains(child)
                 && !starsWrittenBefore.contains(child)
                 && !memberSnapshotChildIds.contains(child)
-                && (newestTombstone[child].map { $0 <= cutoff } ?? false)
+                && (newestTombstone[child].map { tombstone in
+                    tombstone <= cutoff && (latestHeldAt[child].map { $0 <= tombstone } ?? true)
+                } ?? false)
             verdicts[child] = gone
             return gone
         }
