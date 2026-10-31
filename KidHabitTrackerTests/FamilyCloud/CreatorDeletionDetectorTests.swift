@@ -127,6 +127,16 @@ final class CreatorDeletionDetectorTests: XCTestCase {
     }
 
     /// 實體不在 preRound（已退休的模板不匯出、已 park 的小孩被 hiddenChildIds 排除、已經刪掉）→ 沒有東西可失去。
+    /// 1.17.1 第二輪 M14：本機 store 是空的而 canonical 有內容 → 這一輪只讀不發布；兩邊都空、或本機有內容 → 照常。
+    func testReadOnlyFirstRoundOnlyWhenTheLocalStoreIsEmptyAndCanonicalIsNot() {
+        let empty = FamilySnapshotData.tombstonesOnly([], exportedAt: t0)
+        let populated = preRound(clock: t0)
+        XCTAssertTrue(CreatorDeletionDetector.readOnlyFirstRound(preRound: empty, canonical: populated))
+        XCTAssertFalse(CreatorDeletionDetector.readOnlyFirstRound(preRound: populated, canonical: populated))
+        XCTAssertFalse(CreatorDeletionDetector.readOnlyFirstRound(preRound: empty, canonical: empty), "新家庭：沒有東西會被誤刪")
+        XCTAssertFalse(CreatorDeletionDetector.readOnlyFirstRound(preRound: populated, canonical: empty))
+    }
+
     func testTombstoneForAnEntityAbsentFromThePreRoundIsNotNew() {
         let snapshot = preRound(clock: t0, includeTemplate: false)
         XCTAssertTrue(detect([candidate(.template, deletedAt: at(10))], in: snapshot).isEmpty)

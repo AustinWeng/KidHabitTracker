@@ -332,6 +332,10 @@ final class CloudKitSyncServiceBehaviourTests: XCTestCase {
             creatorUserRecordName: AppConfigSwitch.trustedOwnerRecordName,
             lastModifiedUserRecordName: AppConfigSwitch.trustedOwnerRecordName
         ))
+        // 1.17.1 第二輪 F14：本機一次都沒讀完過 AppConfig 時，同步路徑會在閘門前補讀一次（MemberRouteTests 的 F14 兩支）。
+        // 這裡照冷啟動已經讀過（快取在）的常態：同步路徑本身仍然不讀。
+        AppConfigCache(config: nil, verdict: AppConfigSwitch.Verdict.unverifiable.storageValue,
+                       fetchedAt: Date()).save(to: .standard)
 
         let service = CloudKitSyncService(gateway: gateway)
         let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)

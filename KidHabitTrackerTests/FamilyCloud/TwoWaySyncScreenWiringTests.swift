@@ -243,7 +243,8 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
         let views = try source("KidHabitTracker/Views/Parent/TwoWaySyncSettingsViews.swift")
         let notices = try body(of: "struct TwoWaySyncNoticesView: View {", in: views, until: "\n}\n")
         for property in ["memberRecordDiagnostic", "memberExpiredStarEvents", "memberSkippedStarEvents",
-                         "creatorMembersNeedingUpgrade", "creatorStoppedAbsorbing", "creatorRefusedAtCapacity"] {
+                         "creatorMembersNeedingUpgrade", "creatorStoppedAbsorbing", "creatorRefusedAtCapacity",
+                         "creatorExpiredStarEvents"] {
             XCTAssertTrue(notices.contains("syncService.\(property)"), property)
         }
         XCTAssertTrue(notices.contains("syncService.acknowledgeExpiredStarEvents()"))

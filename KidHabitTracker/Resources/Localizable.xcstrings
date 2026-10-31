@@ -34562,6 +34562,150 @@
           }
         }
       }
+    },
+    "任務「%@」已被刪除，請先復原這個任務，它的指派會一起回來。": {
+      "comment": "1.17.1 第二輪 M15：最近刪除，先復原指派但範本已刪",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The task \"%@\" was deleted. Restore that task first — its assignments will come back with it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスク「%@」は削除されています。先にこのタスクを復元してください。割り当ても一緒に戻ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任務「%@」已被刪除，請先復原這個任務，它的指派會一起回來。"
+          }
+        }
+      }
+    },
+    "這台裝置暫時無法保存刪除紀錄，這一輪先不合併其他家人的變更。請確認儲存空間後再同步一次。": {
+      "comment": "1.17.1 第二輪 L4：建立者路線刪除日誌或 vault 寫入失敗",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device couldn't save the deletion record, so other family members' changes weren't merged this time. Check the free storage and sync again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で削除記録を保存できなかったため、今回はほかの家族の変更をまとめていません。空き容量を確認してから、もう一度同期してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置暫時無法保存刪除紀錄，這一輪先不合併其他家人的變更。請確認儲存空間後再同步一次。"
+          }
+        }
+      }
+    },
+    "這台記下的 %lld 筆星星變動超過 90 天沒能發布到家庭資料，已不再嘗試。": {
+      "comment": "1.17.1 第二輪 L2：建立者 outbox 過期提示",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld star changes recorded on this device couldn’t be published to the family data for over 90 days and will no longer be retried."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で記録したほしの変動 %lld 件が90日以上家族データに反映できなかったため、反映を打ち切りました。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台記下的 %lld 筆星星變動超過 90 天沒能發布到家庭資料，已不再嘗試。"
+          }
+        }
+      }
+    },
+    "那台裝置之後要再做一次第一次加入時的檢視，重新確認那台裝置上的星星。": {
+      "comment": "1.17.1 第二輪 L3：家庭成員頁重新允許的說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That device will need to go through the first-time review again and reconfirm the stars on it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その端末では、最初に参加したときの確認をもう一度行い、その端末のほしを確認し直す必要があります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "那台裝置之後要再做一次第一次加入時的檢視，重新確認那台裝置上的星星。"
+          }
+        }
+      }
+    },
+    "這台刪除的 %lld 筆資料要等家長允許這台之後才會同步，在那之前其他裝置仍看得到。": {
+      "comment": "1.17.1 第二輪 L5：成員名單等待允許時的刪除筆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld items deleted on this device will sync only after a parent allows this device. Until then, other devices can still see them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で削除した %lld 件は、保護者がこの端末を許可したあとに同期されます。それまではほかの端末にまだ表示されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台刪除的 %lld 筆資料要等家長允許這台之後才會同步，在那之前其他裝置仍看得到。"
+          }
+        }
+      }
+    },
+    "這台還有 %lld 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。": {
+      "comment": "1.17.1 第二輪 L5：家庭已被刪除頁，未合併的星星變動筆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld star changes on this device never made it into the family data. The family has been deleted, so they won't be merged. The exported family data has this device's current stars (including these changes)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には家族データにまとめられていないほしの変動が %lld 件あります。家族は削除されたため、今後まとめられることはありません。書き出す家族データには、この端末の現在のほし（これらの変動を含む）が入ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台還有 %lld 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

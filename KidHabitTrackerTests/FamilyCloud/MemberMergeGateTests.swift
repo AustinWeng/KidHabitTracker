@@ -184,6 +184,18 @@ final class MemberMergeGateTests: XCTestCase {
     // MARK: - (a) 身分三者一致 ＋ 名單 status
 
     /// 通過：三者一致、名單 active → 合併。
+    /// 1.17.1 第二輪 L5：成員快照有、canonical 沒有的刪除標記筆數（以 (id, kind) 計；同一筆的時間不同不重算）。
+    func testUnmergedDeletionCountIsMemberTombstonesMinusCanonical() {
+        let shared = FamilySnapshotData.TombstoneSnap(id: childId("shared"), kind: "template", deletedAt: t0)
+        let mine = FamilySnapshotData.TombstoneSnap(id: childId("mine"), kind: "reward", deletedAt: t0)
+        let mineToo = FamilySnapshotData.TombstoneSnap(id: childId("mine2"), kind: "assignment", deletedAt: t0)
+        let sharedLater = FamilySnapshotData.TombstoneSnap(id: childId("shared"), kind: "template", deletedAt: at(60))
+        let member = snapshot(tombstones: [sharedLater, mine, mineToo])
+        XCTAssertEqual(MemberMergeGate.unmergedDeletionCount(member: member, canonical: snapshot(tombstones: [shared])), 2)
+        XCTAssertEqual(MemberMergeGate.unmergedDeletionCount(member: member, canonical: nil), 3)
+        XCTAssertEqual(MemberMergeGate.unmergedDeletionCount(member: snapshot(), canonical: snapshot(tombstones: [shared])), 0)
+    }
+
     func testIdentityConsistentActiveMemberMerges() throws {
         let dto = try record(snapshot: snapshot(children: [child(knownChild)]),
                              events: [event("asg:a:award", child: knownChild)])

@@ -128,24 +128,42 @@ enum AppConfigSwitch {
     ///   - lastKnownMinBuild: 上一次驗證通過的 minBuild（可以過期）。從沒讀成功過 → nil。
     ///   - debugOverride: 本機除錯覆寫（§7.3 最後一列），只在閘門通過時才有值。
     ///
-    /// 第 4 條的 `?? 0`（從沒讀成功過 AppConfig 時不檢查 minBuild）是一個**判讀**：
+    /// 第 4 條的 `?? 0`（讀過 AppConfig、但從沒拿到驗證通過的值時不檢查 minBuild）是一個**判讀**：
     /// `extSyncState.on == true` 只可能由一台「AppConfig 讀取新鮮且驗證通過」的建立者
     /// 寫出來，所以此時開啟至少經過一次完整驗證；加上 kill switch 的即時性，這個放寬
     /// 不會讓有 bug 的 build 失控。**要在 PR 說明裡標出來讓 Austin 確認。**
+    ///
+    /// 1.17.1 第二輪 F14：**這台連一次都沒讀完過 AppConfig**（`appConfigEverRead == false`：重裝、快取被清，
+    /// 冷啟動的讀取還沒回來或離線）→ 不放寬，當關閉（第 3½ 條）。不然低於 minBuild 的 build 第一輪會以雙向
+    /// 路線跑。`performSync` 在記錄上開關是開、這台沒有快取時先讀一次（`needsAppConfigReadBeforeRouting`），
+    /// 讀不到才走到這一條。讀完但驗證不通過（冒名、unverifiable）仍沿用上面的判讀——冒名的記錄不能拿來關。
     static func effectiveOn(
         extSyncState: ExtSyncState?,
         verifiedConfig: AppConfigDTO?,
         isFresh: Bool,
         lastKnownMinBuild: Int64?,
         thisBuild: Int64,
-        debugOverride: Bool?
+        debugOverride: Bool?,
+        appConfigEverRead: Bool = true
     ) -> Bool {
         if let debugOverride { return debugOverride }
         if let verifiedConfig, verifiedConfig.memberSyncEnabled == false, isFresh { return false }
         guard extSyncState?.on == true else { return false }
+        guard appConfigEverRead else { return false }
         let minBuild = verifiedConfig?.minBuild ?? lastKnownMinBuild ?? 0
         if thisBuild < minBuild { return false }
         return true
+    }
+
+    /// 1.17.1 第二輪 F14：這一輪進閘門之前要不要先讀一次 AppConfig（`performSync` 在閘門函式之外 await）。
+    ///
+    /// 只在「記錄上開關是開、這台沒有覆寫、而且本機一次都沒讀完過 AppConfig（快取是 nil）」時為真。
+    /// 開關從沒開過的家庭（記錄上沒有 extSyncState）與關閉中的家庭永遠是假——呼叫序列和 1.16 逐字相同。
+    static func needsAppConfigReadBeforeRouting(extSyncState: ExtSyncState?,
+                                                cache: AppConfigCache?,
+                                                hasDebugOverride: Bool) -> Bool {
+        guard !hasDebugOverride, extSyncState?.on == true else { return false }
+        return cache == nil
     }
 
     // MARK: - §5.4 刪小孩的延遲時數（純函式；SYNC_PR6B_DESIGN.md §6.1、P5）

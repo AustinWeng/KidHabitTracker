@@ -1239,6 +1239,26 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertEqual(narrow.expired.map(\.id), [event.id])
     }
 
+    /// 1.17.1 第二輪 F13：裝置時鐘早於 2026-01-01（epochStart）時，`ExtDay.day` 夾成 0；
+    /// 不可以因此把事件算成「幾百天前」而全部判過期。
+    func testClockBeforeEpochStartIsTreatedAsWithinTheWindow() {
+        let beforeEpoch = ExtDay.epochStart.addingTimeInterval(-200 * 86_400)   // 2025 年中
+        // 成員端：事件在時鐘設錯時記下（serverSeenAt＝自己的 at），之後時鐘改回正確。
+        XCTAssertTrue(StarEventLedger.isWithinAcceptanceWindow(serverSeenAt: beforeEpoch, now: now))
+        // 現在的時鐘設錯，事件時間是真的。
+        XCTAssertTrue(StarEventLedger.isWithinAcceptanceWindow(serverSeenAt: t(-95 * 86_400), now: beforeEpoch))
+        // 兩端都正常時照舊：95 天前過期。
+        XCTAssertFalse(StarEventLedger.isWithinAcceptanceWindow(serverSeenAt: t(-95 * 86_400), now: now))
+
+        // 成員顯示值（`displayValues`，serverSeenAt＝min(at, now)）：時鐘設錯時記的 +5 仍然算進去。
+        let wrongClock = StarEvent.general(src: "adj:wrong-clock", child: childA, dCur: 5, dTot: 5,
+                                           ep: epoch, by: "m1", at: beforeEpoch, now: beforeEpoch)
+        let display = StarEventLedger.displayValues(input(
+            base: baseline([(childA, 10, 40)]),
+            candidates: [DatedStarEvent(event: wrongClock, serverSeenAt: min(wrongClock.at, now))]))
+        XCTAssertEqual(display[childA]?.currentStars, 15)
+    }
+
     /// §4.4 I3 的修剪例外：A 裡的 id 被修掉（超過保留期）時，同一筆事件的年齡一定也超過接受窗口，
     /// 所以不會被重新套用。
     func testPrunedAppliedIdCannotComeBackBecauseTheEventIsAlreadyExpired() {

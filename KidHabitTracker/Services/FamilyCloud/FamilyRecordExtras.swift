@@ -420,6 +420,10 @@ enum ExtDay {
         return UInt32(min((seconds / 86_400).rounded(.down), Double(UInt32.max)))
     }
 
+    /// 1.17.1 第二輪 F13：早於 2026-01-01 的時間不可能是真的事件時間（雙向同步 2026 才有），只可能是裝置時鐘被設錯。
+    /// `day(for:)` 把它夾成 0，拿來計齡會算出「幾百天前」→ 全部判過期；計齡的地方遇到它要直接當成窗口內。
+    static func isBeforeEpoch(_ date: Date) -> Bool { date < epochStart }
+
     static func date(forDay day: UInt32) -> Date {
         epochStart.addingTimeInterval(TimeInterval(day) * 86_400)
     }

@@ -135,6 +135,20 @@ struct CreatorDeletionDetector: CreatorDeletionDetecting {
         return detected
     }
 
+    /// 1.17.1 第二輪 M14：這一輪建立者路線要不要「只讀不發布」。
+    ///
+    /// 本機 store 是空的（建立者裝置清除後重裝、同 Apple ID 重加：preRound 沒有小孩、任務範本、獎勵）而 canonical
+    /// 有內容時，(A) 在空的 preRound 裡找不到任何實體——成員帶來的刪除標記全部不會被偵測（不進 vault、不延遲、
+    /// 不記日誌）就直接合併發布。這一輪只把 canonical 合併進本機；下一輪 preRound 有了內容，再照常偵測、合併、發布。
+    /// 兩邊都空（新家庭）沒有東西會被誤刪，照常走。
+    static func readOnlyFirstRound(preRound: FamilySnapshotData, canonical: FamilySnapshotData) -> Bool {
+        hasNoContent(preRound) && !hasNoContent(canonical)
+    }
+
+    private static func hasNoContent(_ snapshot: FamilySnapshotData) -> Bool {
+        snapshot.children.isEmpty && snapshot.taskTemplates.isEmpty && snapshot.rewards.isEmpty
+    }
+
     /// 同一 (id, kind) 多位成員都帶時取 `deletedAt` 最新的一筆（同時間再比 memberId，結果要決定性）。
     /// 順序照第一次出現的位置（＝疊合順序，由舊到新）。
     static func newestPerKey(_ candidates: [CandidateTombstone]) -> [CandidateTombstone] {
