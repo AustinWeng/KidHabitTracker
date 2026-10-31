@@ -809,17 +809,22 @@ enum TimeTravelAdapter {
         return copy
     }
 
+    /// 1.17.2 G2：H4-2 之後 outbox 是兩個檔（熱檔＋封存檔），**各自**原樣推（不能讀合併的那一份寫回熱檔，
+    /// 那會把封存檔的事件複製一份進熱檔）。
     static func ageOutbox(_ outbox: StarEventOutbox, code: String, by seconds: TimeInterval) throws {
-        let url = outbox.fileURL(code: code)
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        var file = outbox.load(code: code).file
-        // 1.17.2 G2：第一次上傳的時間（`upAt`，X1 C2）一起推，不然永遠到不了 90 天。
-        file.events = file.events.map {
-            StoredStarEvent(event: aged($0.event, by: seconds), st: $0.st, upAt: $0.upAt?.addingTimeInterval(-seconds))
+        for (url, loaded) in [(outbox.fileURL(code: code), outbox.loadHot(code: code)),
+                              (outbox.archiveURL(code: code), outbox.loadArchive(code: code))] {
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            var file = loaded.file
+            // 1.17.2 G2：第一次上傳的時間（`upAt`，X1 C2）一起推，不然永遠到不了 90 天。
+            file.events = file.events.map {
+                StoredStarEvent(event: aged($0.event, by: seconds), st: $0.st,
+                                upAt: $0.upAt?.addingTimeInterval(-seconds))
+            }
+            file.expired = file.expired.map { aged($0, by: seconds) }
+            let data = try StarEventOutbox.encoder.encode(file)
+            try StarEventOutbox.writeAtomicallyWithFsync(data, to: url)
         }
-        file.expired = file.expired.map { aged($0, by: seconds) }
-        let data = try StarEventOutbox.encoder.encode(file)
-        try StarEventOutbox.writeAtomicallyWithFsync(data, to: url)
     }
 
     /// 伺服器上每一筆記錄的伺服器時間、成員記錄的 updatedAt／baseCanonicalAt 與記錄上事件的 `at`。

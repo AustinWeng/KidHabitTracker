@@ -11,6 +11,7 @@ import XCTest
 /// | X1-a | T2：成員 iPad 閒置 125 天，A 在第 121 天修剪 | `testX1_T2_memberIdle125Days_eventAppliedOnce` |
 /// | X1-b | 同一個 Apple ID 的兄弟裝置天天用、這台閒置 125 天 | `testX1_siblingIdle125Days_outboxEventNotResent` |
 /// | H4 | T1：建立者久未開，成員累積 4,500 筆（事件超過 1 MB） | `testH4_T1_creatorAway_backlogDrainsWithoutLimitExceeded` |
+/// | P3-2 | 成員 outbox 已有 5,000 筆，再校正一次 | `testP3_2_memberOutboxPastFiveThousand_stillRecordsStars` |
 @MainActor
 final class TimeTravelLongIdleScenarioTests: TimeTravelSyncHarness {
 
@@ -205,5 +206,26 @@ final class TimeTravelLongIdleScenarioTests: TimeTravelSyncHarness {
         XCTAssertTrue(TimeTravelAdapter.unexplainedChildIds(code: code).isEmpty, "H4：手機沒有 §4.8 旗標")
         await switchTo(p.creator)
         XCTAssertTrue(TimeTravelAdapter.unexplainedChildIds(code: code).isEmpty, "H4：建立者沒有 §4.8 旗標")
+    }
+
+    // MARK: - P3-2：outbox 5,000 筆之後照樣能加扣星
+
+    /// 成員 outbox 已經有 5,000 筆 committed（建立者久未開的積壓）。目標（H4-2）：家長在手機校正 +1 照樣成功、
+    /// 事件進 outbox；下一輪同步把 committed 搬進封存檔（熱檔只剩 0 筆 committed）。
+    /// 修復前：outbox 硬上限 5,000 → `appendPending` 丟 atCapacity，加扣星直接失敗（「星星紀錄寫入失敗」）。
+    func testP3_2_memberOutboxPastFiveThousand_stillRecordsStars() async throws {
+        let p = try await bringUp(kidStars: 10)
+        let kid = p.seed.kidId
+        try await bulkFillOutbox(on: p.member, kid: kid, count: 5_000)
+        let added = try await adjust(1, kid: kid, on: p.member)
+        XCTAssertEqual(added.count, 1, "P3-2：第 5,001 筆照樣記下")
+        XCTAssertEqual(p.member.stars(kid), 10 + 5_001)
+        let ids = Set(p.member.outbox.committedEvents(code: code).map(\.id))
+        XCTAssertEqual(ids.count, 5_001, "P3-2：舊的一筆都沒少")
+
+        try await memberRound(p, "P3-2 手機一輪")
+        XCTAssertEqual(try bulkHotCommittedCount(on: p.member), 0, "P3-2：committed 已搬進封存檔")
+        XCTAssertEqual(Set(p.member.outbox.committedEvents(code: code).map(\.id)), ids, "P3-2：合併讀取不多不少")
+        XCTAssertEqual(p.member.stars(kid), 10 + 5_001, "P3-2：顯示值不變")
     }
 }

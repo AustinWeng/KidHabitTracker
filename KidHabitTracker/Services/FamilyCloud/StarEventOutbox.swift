@@ -16,6 +16,20 @@ import Foundation
 // **絕對不做的事（設計 §4.3）：** 任何「解不開就從頭來」「滿了就砍最舊的」的邏輯。
 // outbox 的每一筆都是家長或小孩真的做過的動作，靜默丟掉就是 F2。
 // 解不開 → 改名留證、起新檔；滿了 → 拒絕新事件（使用者看得到、可以求救）。
+//
+// **1.17.2 H4-2：兩層檔案。** 以前只有一個檔，每次加星（`appendPending`＋`commit`）整檔讀寫兩次再 fsync，
+// 筆數一多（建立者久未開時成員端會一直累積）就越來越慢，5,000 筆的硬上限還會讓加扣星直接失敗。現在拆成：
+//
+//   <code>.json          熱檔：格式和以前一樣（另加 optional 的 `archivedCount`）。每次加星只碰它。
+//   <code>.archive.json  封存檔：同一種格式，裡面的事件都是 `st: c`。每輪同步 `consolidate` 搬一次。
+//
+//   加星 ──► 熱檔 appendPending／commit／discard／dropPending（成本只看熱檔大小）
+//   每輪 ──► consolidate：熱檔的 committed ──► 封存檔（先寫封存檔 fsync，再改熱檔 fsync）
+//   讀取 ──► 兩個檔合併去重（同一個 id：committed 優先；兩邊都是 committed 取熱檔那份；upAt 取最早的）
+//   remove／expire／markUploaded／clear ──► 兩個檔都處理
+//
+// consolidate 兩次寫入之間被殺掉＝同一筆同時在兩個檔裡；讀取合併去重，所以**不會遺失，也不會多出一筆**。
+// 公開 API 不變：呼叫端一行都不用改。舊版留下的單檔就是熱檔，升級後第一次 consolidate 才開始搬。
 
 /// outbox 檔案裡的一筆事件。`st` 是設計 §3.4 的兩階段提交狀態。
 ///
@@ -68,7 +82,7 @@ struct StoredStarEvent: Codable, Sendable, Equatable {
     }
 }
 
-/// outbox 檔案本體（設計 §4.1 的格式）。
+/// outbox 檔案本體（設計 §4.1 的格式）。熱檔與封存檔共用這一種格式。
 struct StarEventOutboxFile: Codable, Sendable, Equatable {
 
     static let currentVersion = 1
@@ -80,6 +94,9 @@ struct StarEventOutboxFile: Codable, Sendable, Equatable {
     var events: [StoredStarEvent] = []
     /// 超過 90 天、已經不可能被套用的事件（§4.4 I5：過期要提示，不是靜默消失）。
     var expired: [StarEvent] = []
+    /// 1.17.2 H4-2：**只有熱檔有**——封存檔裡的事件筆數（最近一次寫封存檔時的值），容量判斷用，
+    /// 這樣每次加星不必讀封存檔。optional：舊檔沒有＝0（舊版只有一個檔）；舊 build 讀到時忽略。
+    var archivedCount: Int?
 
     init(code: String = "", epoch: String = "") {
         self.code = code
@@ -88,6 +105,36 @@ struct StarEventOutboxFile: Codable, Sendable, Equatable {
 
     var committed: [StarEvent] { events.filter { $0.st == .committed }.map(\.event) }
     var pending: [StarEvent] { events.filter { $0.st == .pending }.map(\.event) }
+
+    /// 1.17.2 H4-2：熱檔與封存檔合併成呼叫端看到的那一份。順序＝封存檔在前（較早的）、熱檔在後。
+    /// 同一個 id：committed 優先於 pending；兩邊都是 committed（consolidate 兩次寫入之間被殺掉）取熱檔那份；
+    /// `upAt` 取兩份裡最早的（第一次上傳的時間）。`expired` 以 id 去重、熱檔那份優先。
+    static func merged(hot: StarEventOutboxFile, archive: StarEventOutboxFile) -> StarEventOutboxFile {
+        var file = StarEventOutboxFile(code: hot.code.isEmpty ? archive.code : hot.code,
+                                       epoch: hot.epoch.isEmpty ? archive.epoch : hot.epoch)
+        var index: [UUID: Int] = [:]
+        for item in archive.events + hot.events {
+            guard let position = index[item.event.id] else {
+                index[item.event.id] = file.events.count
+                file.events.append(item)
+                continue
+            }
+            let earlier = file.events[position]
+            var winner = (earlier.st == .committed && item.st == .pending) ? earlier : item
+            winner.upAt = [earlier.upAt, item.upAt].compactMap { $0 }.min()
+            file.events[position] = winner
+        }
+        var expiredIndex: [UUID: Int] = [:]
+        for event in archive.expired + hot.expired {
+            if let position = expiredIndex[event.id] {
+                file.expired[position] = event
+            } else {
+                expiredIndex[event.id] = file.expired.count
+                file.expired.append(event)
+            }
+        }
+        return file
+    }
 }
 
 enum StarEventOutboxError: Error, Equatable {
@@ -104,12 +151,16 @@ enum StarEventOutboxError: Error, Equatable {
 /// 每個動作都是「讀檔 → 改 → 整檔同步寫回（含 fsync）」。
 struct StarEventOutbox: Sendable {
 
-    /// 設計 §4.3：約 5,000 筆 ≈ 750 KB。到上限就拒絕新事件。
-    static let capacity = 5_000
+    /// 1.17.2 H4-2（P3-2）：硬上限＝熱檔＋封存檔的事件總數。以前是 5,000（每天 10 筆約 500 天就讓加扣星直接失敗）；
+    /// 拆成兩層之後加星的成本只看熱檔，上限改成 50,000（每天 10 筆約 13 年，實際上碰不到）。
+    /// 「拒絕新事件、不丟舊事件」的原則（設計 §4.3）不變。
+    static let defaultCapacity = 50_000
     /// §4.4 I5：成員端事件在 outbox 超過 90 天（以本機記錄時間為準）就過期。
     static let expiryDays = 90
 
     let directory: URL
+    /// 這一個 outbox 的上限（可注入；測試用小上限驗「拒絕新事件、不丟舊事件」）。
+    let capacity: Int
 
     /// 正式位置：`Application Support/SyncOutbox/`。
     static func `default`() -> StarEventOutbox {
@@ -118,12 +169,19 @@ struct StarEventOutbox: Sendable {
         return StarEventOutbox(directory: base.appendingPathComponent("SyncOutbox", isDirectory: true))
     }
 
-    init(directory: URL) {
+    init(directory: URL, capacity: Int = defaultCapacity) {
         self.directory = directory
+        self.capacity = capacity
     }
 
+    /// 熱檔（和 1.17.2 之前的單檔同一個位置、同一種格式）。
     func fileURL(code: String) -> URL {
         directory.appendingPathComponent("\(code).json")
+    }
+
+    /// 1.17.2 H4-2：封存檔。
+    func archiveURL(code: String) -> URL {
+        directory.appendingPathComponent("\(code).archive.json")
     }
 
     // MARK: - 讀
@@ -135,9 +193,23 @@ struct StarEventOutbox: Sendable {
         var corruptedBackup: URL?
     }
 
-    /// 讀檔。**解不開時不清空**：把原檔改名留證，回一個空檔案。
+    /// 讀檔（熱檔＋封存檔合併）。**解不開時不清空**：把原檔改名留證，那一個檔當成空的。
     func load(code: String) -> LoadResult {
-        let url = fileURL(code: code)
+        let hot = loadHot(code: code)
+        let archive = loadArchive(code: code)
+        var file = StarEventOutboxFile.merged(hot: hot.file, archive: archive.file)
+        if file.code.isEmpty { file.code = code }
+        file.archivedCount = nil
+        return LoadResult(file: file, corruptedBackup: hot.corruptedBackup ?? archive.corruptedBackup)
+    }
+
+    /// 只讀熱檔（加星的熱路徑、測試骨架用）。
+    func loadHot(code: String) -> LoadResult { loadFile(at: fileURL(code: code), code: code) }
+
+    /// 只讀封存檔（consolidate 與跨檔操作、測試骨架用）。
+    func loadArchive(code: String) -> LoadResult { loadFile(at: archiveURL(code: code), code: code) }
+
+    private func loadFile(at url: URL, code: String) -> LoadResult {
         guard let data = try? Data(contentsOf: url), !data.isEmpty else {
             return LoadResult(file: StarEventOutboxFile(code: code), corruptedBackup: nil)
         }
@@ -160,7 +232,7 @@ struct StarEventOutbox: Sendable {
 
     func count(code: String) -> Int { load(code: code).file.events.count }
 
-    // MARK: - 寫
+    // MARK: - 寫（只碰熱檔：每次加星都會走的路）
 
     struct AppendResult: Sendable {
         var corruptedBackup: URL?
@@ -171,30 +243,34 @@ struct StarEventOutbox: Sendable {
     ///
     /// 失敗就丟錯 —— 呼叫端（`StarEventRecorder`）據此回 `.failed`，
     /// **星星就不會被改**（§4.2「原子性」：不會出現「星星改了、outbox 沒記」）。
+    /// 1.17.2 H4-2：只讀寫熱檔；上限看「熱檔筆數＋熱檔記的封存檔筆數」。
     @discardableResult
     func appendPending(_ event: StarEvent, code: String, epoch: String) throws -> AppendResult {
-        let loaded = load(code: code)
+        let loaded = loadHot(code: code)
         var file = loaded.file
         file.code = code
         if !epoch.isEmpty { file.epoch = epoch }
-        guard file.events.count < Self.capacity else {
-            throw StarEventOutboxError.atCapacity(file.events.count)
+        let total = file.events.count + (file.archivedCount ?? 0)
+        guard total < capacity else {
+            throw StarEventOutboxError.atCapacity(total)
         }
         // 同一個 id 又寫一次（重試、連點）只更新內容，不加第二筆——
-        // 一般事件的 id 由 src 決定，本來就該冪等。
+        // 一般事件的 id 由 src 決定，本來就該冪等。封存檔裡同一個 id 的 committed 那一份不動
+        // （讀取合併時 committed 優先；這一筆之後被 discard 也不會把它帶走）。
         if let index = file.events.firstIndex(where: { $0.event.id == event.id }) {
-            file.events[index] = StoredStarEvent(event: event, st: .pending)
+            file.events[index] = StoredStarEvent(event: event, st: .pending, upAt: file.events[index].upAt)
         } else {
             file.events.append(StoredStarEvent(event: event, st: .pending))
         }
-        try write(file, code: code)
-        return AppendResult(corruptedBackup: loaded.corruptedBackup, count: file.events.count)
+        try write(file, to: fileURL(code: code))
+        return AppendResult(corruptedBackup: loaded.corruptedBackup,
+                            count: file.events.count + (file.archivedCount ?? 0))
     }
 
-    /// 本機 store 存檔成功 → 把這次交易的事件標成 `c`（設計 §3.4 第 3 步）。
+    /// 本機 store 存檔成功 → 把這次交易的事件標成 `c`（設計 §3.4 第 3 步）。只有熱檔會有 pending。
     func commit(ids: Set<UUID>, code: String) throws {
         guard !ids.isEmpty else { return }
-        var file = load(code: code).file
+        var file = loadHot(code: code).file
         var changed = false
         for index in file.events.indices where ids.contains(file.events[index].event.id) {
             if file.events[index].st != .committed {
@@ -203,91 +279,147 @@ struct StarEventOutbox: Sendable {
             }
         }
         guard changed else { return }
-        try write(file, code: code)
+        try write(file, to: fileURL(code: code))
     }
 
-    /// 本機 store 存檔失敗或使用者回捲 → 把這次交易寫下的事件整批移除。
+    /// 本機 store 存檔失敗或使用者回捲 → 把這次交易寫下的事件整批移除（只移除 pending，只在熱檔）。
     /// 兩邊都沒發生，才不會有「事件送出去了、動作其實沒發生」的幽靈加星。
     func discard(ids: Set<UUID>, code: String) throws {
         guard !ids.isEmpty else { return }
-        var file = load(code: code).file
+        var file = loadHot(code: code).file
         let before = file.events.count
         file.events.removeAll { ids.contains($0.event.id) && $0.st == .pending }
         guard file.events.count != before else { return }
-        try write(file, code: code)
+        try write(file, to: fileURL(code: code))
     }
+
+    /// 啟動時清掉上次殘留的 `p`（設計 §3.4 第 5 步）：代表上次在「寫 outbox」與
+    /// 「存檔」之間被殺掉，model 也沒存檔，兩邊都沒發生，一致。只有熱檔會有 pending。
+    @discardableResult
+    func dropPending(code: String) throws -> [StarEvent] {
+        var file = loadHot(code: code).file
+        let dropped = file.pending
+        guard !dropped.isEmpty else { return [] }
+        file.events.removeAll { $0.st == .pending }
+        try write(file, to: fileURL(code: code))
+        return dropped
+    }
+
+    // MARK: - 寫（兩個檔都處理）
 
     /// 事件已經出現在 A 或 extDecidedStarEvents（§4.4 I5：成員看到了才移除）。呼叫點在 PR5／PR6a。
     /// 1.17.1 第二輪審查（P3-1）：`expired` 裡同一個 id 也一起移除——舊版留下的目前世代 `expired` 每一輪照樣送出，
     /// 有了結局卻一直留著的話，A 修剪（120 天）之後會被重送、重複套用。
+    /// 1.17.2 H4-2：兩個檔都移除（先封存檔、再熱檔；中途失敗只是那幾筆下一輪再移除一次）。
     func remove(ids: Set<UUID>, code: String) throws {
         guard !ids.isEmpty else { return }
-        var file = load(code: code).file
-        let before = file.events.count + file.expired.count
-        file.events.removeAll { ids.contains($0.event.id) }
-        file.expired.removeAll { ids.contains($0.id) }
-        guard file.events.count + file.expired.count != before else { return }
-        try write(file, code: code)
-    }
-
-    /// 1.17.2 X1（C2）：成員記錄寫入成功之後，記錄上這幾筆事件**第一次**上傳的時間。只填還沒有 `upAt` 的
-    /// （第一次上傳的時間不被之後的重寫蓋掉），有變動才寫一次檔。
-    func markUploaded(ids: Set<UUID>, at date: Date, code: String) throws {
-        guard !ids.isEmpty else { return }
-        var file = load(code: code).file
-        var changed = false
-        for index in file.events.indices
-        where file.events[index].upAt == nil && ids.contains(file.events[index].event.id) {
-            file.events[index].upAt = date
-            changed = true
+        try updateBoth(code: code) { file in
+            let before = file.events.count + file.expired.count
+            file.events.removeAll { ids.contains($0.event.id) }
+            file.expired.removeAll { ids.contains($0.id) }
+            return file.events.count + file.expired.count != before
         }
-        guard changed else { return }
-        try write(file, code: code)
-    }
-
-    /// 啟動時清掉上次殘留的 `p`（設計 §3.4 第 5 步）：代表上次在「寫 outbox」與
-    /// 「存檔」之間被殺掉，model 也沒存檔，兩邊都沒發生，一致。
-    @discardableResult
-    func dropPending(code: String) throws -> [StarEvent] {
-        var file = load(code: code).file
-        let dropped = file.pending
-        guard !dropped.isEmpty else { return [] }
-        file.events.removeAll { $0.st == .pending }
-        try write(file, code: code)
-        return dropped
     }
 
     /// 超過 `olderThanDays` 天的事件移進 `expired`（§4.4 I5：要提示，不是靜默消失）。
-    /// 年齡以事件的 `at`（記錄時就夾過的本機時間）為準。
+    /// 年齡以事件的 `at`（記錄時就夾過的本機時間）為準。兩個檔各自移進自己的 `expired`。
     @discardableResult
     func expire(now: Date, code: String, olderThanDays: Int = expiryDays) throws -> [StarEvent] {
-        var file = load(code: code).file
         let cutoff = now.addingTimeInterval(-Double(olderThanDays) * 86_400)
-        let stale = file.events.filter { $0.event.at < cutoff }
-        guard !stale.isEmpty else { return [] }
-        file.events.removeAll { $0.event.at < cutoff }
-        file.expired.append(contentsOf: stale.map(\.event))
-        try write(file, code: code)
-        return stale.map(\.event)
+        var moved: [StarEvent] = []
+        try updateBoth(code: code) { file in
+            let stale = file.events.filter { $0.event.at < cutoff }
+            guard !stale.isEmpty else { return false }
+            file.events.removeAll { $0.event.at < cutoff }
+            file.expired.append(contentsOf: stale.map(\.event))
+            moved.append(contentsOf: stale.map(\.event))
+            return true
+        }
+        var seen: Set<UUID> = []
+        return moved.filter { seen.insert($0.id).inserted }
     }
 
-    /// 成員啟用（§6.2 第 4 步）與換世代（§6.5）時清空（§4.2）。
-    func clear(code: String) throws {
-        let url = fileURL(code: code)
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        do {
-            try FileManager.default.removeItem(at: url)
-        } catch {
-            throw StarEventOutboxError.writeFailed(error.localizedDescription)
+    /// 1.17.2 X1（C2）：成員記錄寫入成功之後，記錄上這幾筆事件**第一次**上傳的時間。只填還沒有 `upAt` 的
+    /// （第一次上傳的時間不被之後的重寫蓋掉），有變動的檔才寫。
+    func markUploaded(ids: Set<UUID>, at date: Date, code: String) throws {
+        guard !ids.isEmpty else { return }
+        try updateBoth(code: code) { file in
+            var changed = false
+            for index in file.events.indices
+            where file.events[index].upAt == nil && ids.contains(file.events[index].event.id) {
+                file.events[index].upAt = date
+                changed = true
+            }
+            return changed
         }
+    }
+
+    /// 1.17.2 H4-2：把熱檔裡 committed 的事件搬進封存檔。成員路線在 outbox 清理之後、建立者路線在過期之後
+    /// 各呼叫一次（每輪一次）。順序固定：**先寫封存檔（fsync）→ 再把熱檔裡那幾筆刪掉、更新 `archivedCount`（fsync）**。
+    /// 兩次寫入之間被殺掉，同一筆會同時在兩個檔裡；讀取合併去重，不會遺失，也不會多出一筆。
+    /// 沒有東西可搬時只校正熱檔記的封存筆數（不一致才寫）。
+    func consolidate(code: String) throws {
+        var hot = loadHot(code: code).file
+        var archive = loadArchive(code: code).file
+        let moving = hot.events.filter { $0.st == .committed }
+        if moving.isEmpty {
+            guard (hot.archivedCount ?? 0) != archive.events.count,
+                  FileManager.default.fileExists(atPath: fileURL(code: code).path) else { return }
+            hot.archivedCount = archive.events.count
+            try write(hot, to: fileURL(code: code))
+            return
+        }
+        archive.code = code
+        if !hot.epoch.isEmpty { archive.epoch = hot.epoch }
+        archive.archivedCount = nil
+        archive = StarEventOutboxFile.merged(hot: StarEventOutboxFile(code: code, epoch: archive.epoch)
+                                                .with(events: moving),
+                                             archive: archive)
+        try write(archive, to: archiveURL(code: code))
+        let moved = Set(moving.map(\.event.id))
+        hot.events.removeAll { moved.contains($0.event.id) && $0.st == .committed }
+        hot.archivedCount = archive.events.count
+        try write(hot, to: fileURL(code: code))
+    }
+
+    /// 成員啟用（§6.2 第 4 步）與換世代（§6.5）、離開與清除時清空（§4.2）。
+    /// 1.17.2 H4-2：兩個檔都刪（先封存檔、再熱檔：中途失敗時留下的是熱檔＝升級前的單檔狀態）。
+    func clear(code: String) throws {
+        for url in [archiveURL(code: code), fileURL(code: code)] {
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch {
+                throw StarEventOutboxError.writeFailed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// 跨兩個檔的修改：先封存檔、再熱檔，各自有變動才寫。封存檔有變動時，熱檔記的封存筆數一起更新。
+    private func updateBoth(code: String, _ change: (inout StarEventOutboxFile) -> Bool) throws {
+        var archive = loadArchive(code: code).file
+        let archiveChanged = change(&archive)
+        if archiveChanged {
+            archive.archivedCount = nil
+            try write(archive, to: archiveURL(code: code))
+        }
+        var hot = loadHot(code: code).file
+        var hotChanged = change(&hot)
+        if archiveChanged, hot.archivedCount != archive.events.count,
+           FileManager.default.fileExists(atPath: fileURL(code: code).path) || hotChanged {
+            hot.archivedCount = archive.events.count
+            hotChanged = true
+        }
+        guard hotChanged else { return }
+        try write(hot, to: fileURL(code: code))
     }
 
     // MARK: - 同步寫入 ＋ fsync
 
-    private func write(_ file: StarEventOutboxFile, code: String) throws {
+    private func write(_ file: StarEventOutboxFile, to url: URL) throws {
         try ensureDirectory()
         guard let data = try? Self.encoder.encode(file) else { throw StarEventOutboxError.encodeFailed }
-        try Self.writeAtomicallyWithFsync(data, to: fileURL(code: code))
+        try Self.writeAtomicallyWithFsync(data, to: url)
     }
 
     private func ensureDirectory() throws {
@@ -346,4 +478,12 @@ struct StarEventOutbox: Sendable {
 
     static var encoder: JSONEncoder { .snapshotEncoder }
     static var decoder: JSONDecoder { .snapshotDecoder }
+}
+
+private extension StarEventOutboxFile {
+    func with(events: [StoredStarEvent]) -> StarEventOutboxFile {
+        var copy = self
+        copy.events = events
+        return copy
+    }
 }

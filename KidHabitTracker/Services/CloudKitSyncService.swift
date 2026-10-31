@@ -1320,6 +1320,8 @@ final class CloudKitSyncService {
         // 事件不會在 90 天後被當成「沒能傳回」。移除不影響這一輪的任何計算——⑥b 的 `mergeEvents`
         // 本來就會把它們濾掉。
         pruneResolvedMemberOutbox(code: code, extras: gate.extras)
+        // 1.17.2 H4-2：熱檔裡 committed 的事件搬進封存檔（每輪一次；加星的成本只看熱檔）。失敗只是下一輪再搬。
+        try? starOutbox.consolidate(code: code)
         // 1.17.1 第二輪（D）：成員端**不再**把超過 90 天的自己事件移進 `expired`。它們還沒有結局（年齡由建立者以成員記錄的
         // 伺服器時間判，記錄每 30 天會重寫），照樣送、照樣算進顯示值，不是「沒能傳回」——那個提示換成「建立家庭的裝置已超過
         // N 天沒同步」（`memberCreatorQuiet`）。`expired` 裡舊版留下的事件照舊讀（提示與上傳都還看得到）。
@@ -1583,6 +1585,8 @@ final class CloudKitSyncService {
         // 建立者自己的事件 `serverSeenAt` 一律是 now，ledger 永遠不會把它們判成過期，所以指到
         // 已永久刪除小孩的 held 事件只有這一條路離開候選。
         expireStaleOutboxEvents(code: code, now: now)
+        // 1.17.2 H4-2：熱檔裡 committed 的事件搬進封存檔（每輪一次）。失敗只是下一輪再搬。
+        try? outbox.consolidate(code: code)
         // 1.17.1 第二輪 L2：建立者這邊過期的事件（發布一直失敗、或指向已永久刪除的小孩）也要提示，不是靜默消失。
         noteCreatorExpiredStarEvents(code: code, extras: gate.extras)
         // §5.3：vault 檔 30 天壽命，回合開頭修剪一次（和 outbox 的過期同一處）。
