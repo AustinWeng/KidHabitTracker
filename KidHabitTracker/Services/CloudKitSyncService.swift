@@ -119,6 +119,9 @@ final class CloudKitSyncService {
     /// 1.17 §2.3（建立者路線，PR7 驗收必修 6）：A 到上限 8,000 筆、這一輪沒有套用的事件筆數
     /// （事件留在成員記錄與 outbox，不遺失；設定頁提示）。
     var creatorRefusedAtCapacity = 0
+    /// 1.17.1 第二輪 L2：建立者自己的 outbox 裡超過 90 天沒能發布、還沒提示過的事件筆數（以前只有成員路線有提示）。
+    /// 建立者路線每輪重算；［知道了］和成員共用 `acknowledgeExpiredStarEvents`（同一份 `SeenExpiredStarEvents`）。
+    var creatorExpiredStarEvents = 0
     /// 1.17 §4.7（建立者路線）：上一次寫 dataJSON 的是建立者 Apple ID 上的舊版裝置、而且改了
     /// 星星。nil＝沒有偵測到（或記錄上還沒有 extEpoch）。確認卡讀持久層 `LegacyOverwriteStore`。
     var creatorLegacyOverwrite: CreatorLegacyOverwrite?
@@ -1047,6 +1050,7 @@ final class CloudKitSyncService {
         if creatorMembersNeedingUpgrade != 0 { creatorMembersNeedingUpgrade = 0 }
         if creatorStoppedAbsorbing { creatorStoppedAbsorbing = false }
         if creatorRefusedAtCapacity != 0 { creatorRefusedAtCapacity = 0 }
+        if creatorExpiredStarEvents != 0 { creatorExpiredStarEvents = 0 }
         if !creatorPendingConfirmations.isEmpty { creatorPendingConfirmations = [] }
     }
 
@@ -1520,6 +1524,8 @@ final class CloudKitSyncService {
         // 建立者自己的事件 `serverSeenAt` 一律是 now，ledger 永遠不會把它們判成過期，所以指到
         // 已永久刪除小孩的 held 事件只有這一條路離開候選。
         expireStaleOutboxEvents(code: code, now: now)
+        // 1.17.1 第二輪 L2：建立者這邊過期的事件（發布一直失敗、或指向已永久刪除的小孩）也要提示，不是靜默消失。
+        noteCreatorExpiredStarEvents(code: code, extras: gate.extras)
         // §5.3：vault 檔 30 天壽命，回合開頭修剪一次（和 outbox 的過期同一處）。
         vault.prune(code: code, now: now)
         // §5.4：這一輪的延遲時數，整輪固定（AppConfig 缺欄位＝24、明確 0＝立即；只讀本機快取，
@@ -2065,12 +2071,21 @@ final class CloudKitSyncService {
         if memberSkippedStarEvents != skipped { memberSkippedStarEvents = skipped }
     }
 
+    /// 1.17.1 第二輪 L2：建立者路線的過期提示筆數（沒結局、還沒提示過的），值真的變了才寫。
+    private func noteCreatorExpiredStarEvents(code: String, extras: FamilyRecordExtras) {
+        let expired = SeenExpiredStarEvents.unseen(expired: starOutbox.expiredEvents(code: code),
+                                                   seen: SeenExpiredStarEvents.ids(code: code),
+                                                   applied: extras.applied, decided: extras.decided).count
+        if creatorExpiredStarEvents != expired { creatorExpiredStarEvents = expired }
+    }
+
     /// 「有 N 筆星星變動超過 90 天沒能傳回」的［知道了］：把目前的過期事件記成已提示
-    /// （資訊提示，不改資料，所以不需要 PIN）。
+    /// （資訊提示，不改資料，所以不需要 PIN）。建立者版的提示（L2）也用這一個。
     func acknowledgeExpiredStarEvents() {
         guard let code = familyStatusCode, !code.isEmpty else { return }
         SeenExpiredStarEvents.add(Set(starOutbox.expiredEvents(code: code).map(\.id)), code: code)
         memberExpiredStarEvents = 0
+        creatorExpiredStarEvents = 0
     }
 
     /// 「家長略過了 N 筆星星變動」的［知道了］（資訊提示，不需要 PIN）。
@@ -2775,6 +2790,7 @@ final class CloudKitSyncService {
         twoWaySyncRoute = nil
         memberExpiredStarEvents = 0
         memberSkippedStarEvents = 0
+        creatorExpiredStarEvents = 0
         creatorExtrasRebuilt = false
         creatorMembersNeedingUpgrade = 0
         creatorStoppedAbsorbing = false

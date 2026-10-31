@@ -34322,6 +34322,30 @@
           }
         }
       }
+    },
+    "這台記下的 %lld 筆星星變動超過 90 天沒能發布到家庭資料，已不再嘗試。": {
+      "comment": "1.17.1 第二輪 L2：建立者 outbox 過期提示",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld star changes recorded on this device couldn’t be published to the family data for over 90 days and will no longer be retried."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で記録したほしの変動 %lld 件が90日以上家族データに反映できなかったため、反映を打ち切りました。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台記下的 %lld 筆星星變動超過 90 天沒能發布到家庭資料，已不再嘗試。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
