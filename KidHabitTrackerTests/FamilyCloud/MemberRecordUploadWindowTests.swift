@@ -1,0 +1,211 @@
+import XCTest
+@testable import KidHabitTracker
+
+/// 1.17.2 H4-1：成員記錄的上傳視窗（`MemberRecordPlanner.uploadWindow`）。
+/// 設計：`DESIGN_sync_followups.md` 第 2 節 (c) H4-1、(e) 第 1 點。
+///
+/// 記錄上已有的事件一律帶上（X1 C2 規則成立的前提：記錄上的事件只會因為有了結局而消失）；新的依 `at` 由舊到新、
+/// 配對（§4.9）同進，事件 JSON ≤ `uploadEventBytesCap`、整筆 ≤ `uploadRecordBytesTarget`；光是內容加上記錄上已有的
+/// 事件就超過整筆預算時，內容延後送出（`deferContent`）。
+final class MemberRecordUploadWindowTests: XCTestCase {
+
+    private let code = "WINDOW0001"
+    private let me = "_0123456789abcdef0123456789abcdef"   // 真的 userRecordName 的形狀：底線＋32 個 hex
+    private let epoch = UUID().uuidString
+    private let t0 = Date(timeIntervalSince1970: 1_790_000_000)
+    private let child = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
+
+    // MARK: - 實測每筆事件的 bytes（預算常數的依據）
+
+    /// 印出各種事件在成員記錄上（`MemberRecordCoder.encoder`：ISO8601＋sortedKeys）的實際大小，並釘住
+    /// 「預算÷最大一筆」的筆數下限，常數改了會在這裡看到。
+    func testPrintsTheRealEncodedBytesOfEachEventKind() throws {
+        let redemption = UUID(), penalty = UUID()
+        let samples: [(String, StarEvent)] = [
+            ("asg 任務核准", general(StarEventSource.taskAward(assignmentId: UUID(), day: "20261031"), 5, 5)),
+            ("asgx 無指派核准", general(StarEventSource.taskAwardWithoutAssignment(instanceId: UUID()), 5, 5)),
+            ("adj 校正", general(StarEventSource.adjustment(), -3, 0)),
+            ("rdm 兌換扣星", general(StarEventSource.rewardSpend(redemptionId: redemption), -120, 0)),
+            ("rdm 兌換退回", general(StarEventSource.rewardRefund(redemptionId: redemption), 120, 0)),
+            ("pen 約定扣星", general(StarEventSource.penaltyApply(penaltyId: penalty), -2, 0)),
+            ("pen 補救", general(StarEventSource.penaltyMakeup(penaltyId: penalty), 2, 0)),
+            ("bonusset 全勤", StarEvent.bonusSet(child: child, dayKey: "20261031", amount: 10, ep: epoch, by: me,
+                                                at: t0, now: t0)),
+            ("rdm 捨棄的扣星", general(StarEventSource.rewardSpend(redemptionId: UUID()), -120, 0).markedDiscarded()),
+            ("import 匯入", general(StarEventSource.familyImport(), 1_234, 1_234)),
+        ]
+        var largest = 0
+        for (name, event) in samples {
+            let bytes = try MemberRecordCoder.encoder.encode(event).count
+            largest = max(largest, bytes)
+            print("[H4-BYTES] \(name)：\(bytes) B")
+        }
+        let mixed = (0..<1_000).map { samples[$0 % samples.count].1 }.enumerated().map { index, event -> StarEvent in
+            var copy = event
+            copy.id = UUID()
+            copy.at = t0.addingTimeInterval(Double(index))
+            return copy
+        }
+        let list = try XCTUnwrap(StarEvent.encodeList(mixed, encoder: MemberRecordCoder.encoder))
+        print("[H4-BYTES] 1,000 筆混合陣列：\(list.count) B，平均 \(list.count / 1_000) B／筆；最大單筆 \(largest) B")
+        print("[H4-BYTES] 預算：事件 \(MemberRecordPlanner.uploadEventBytesCap) B、整筆 \(MemberRecordPlanner.uploadRecordBytesTarget) B"
+              + "、額外開銷 \(MemberRecordPlanner.uploadRecordOverheadBytes) B")
+        XCTAssertLessThan(largest, 400, "單筆事件不該超過 400 B（格式變了要回頭看預算）")
+        XCTAssertGreaterThanOrEqual(MemberRecordPlanner.uploadEventBytesCap / (largest + 1), 1_300,
+                                    "一個視窗至少送得出 1,300 筆最大的事件")
+        XCTAssertLessThan(MemberRecordPlanner.uploadRecordBytesTarget, FamilySnapshotSizeCheck.recordLimitBytes,
+                          "整筆預算在 CloudKit 1 MB 之內")
+    }
+
+    // MARK: - 視窗規則
+
+    /// 4,000 筆新事件、記錄上沒有：送出的事件 JSON ≤ 預算、是最舊的那一批（依 at）。
+    func testFreshBacklogSendsTheOldestBatchWithinTheBudget() throws {
+        let events = (0..<4_000).map { adjustment(at: t0.addingTimeInterval(Double($0) * 60)) }
+        let window = MemberRecordPlanner.uploadWindow(events: events.shuffled(), recordedIds: [],
+                                                      dataBytes: 250_000, otherBytes: 1_000)
+        XCTAssertFalse(window.deferContent)
+        XCTAssertFalse(window.events.isEmpty)
+        XCTAssertLessThan(window.events.count, 4_000, "超過預算的留在下一窗")
+        let bytes = try XCTUnwrap(StarEvent.encodeList(window.events, encoder: MemberRecordCoder.encoder)).count
+        XCTAssertLessThanOrEqual(bytes, MemberRecordPlanner.uploadEventBytesCap, "事件 JSON 不超過預算")
+        XCTAssertLessThanOrEqual(250_000 + bytes + 1_000 + MemberRecordPlanner.uploadRecordOverheadBytes,
+                                 MemberRecordPlanner.uploadRecordBytesTarget, "整筆不超過預算")
+        let sent = Set(window.events.map(\.id))
+        let oldest = Set(events.prefix(window.events.count).map(\.id))
+        XCTAssertEqual(sent, oldest, "送出的是最舊的那一批")
+    }
+
+    /// 記錄上已有 3,000 筆、outbox 再 2,000 筆：記錄上的一筆都不少（即使已經超過事件預算），新的不再加。
+    func testRecordedEventsAreAlwaysCarriedEvenOverTheBudget() {
+        let recorded = (0..<3_000).map { adjustment(at: t0.addingTimeInterval(Double($0))) }
+        let fresh = (0..<2_000).map { adjustment(at: t0.addingTimeInterval(-Double($0) - 10)) }
+        let window = MemberRecordPlanner.uploadWindow(events: recorded + fresh, recordedIds: Set(recorded.map(\.id)),
+                                                      dataBytes: 0, otherBytes: 0)
+        XCTAssertTrue(Set(window.events.map(\.id)).isSuperset(of: recorded.map(\.id)), "記錄上已有的一律帶上")
+        XCTAssertEqual(window.events.count, 3_000, "已經超過事件預算：新的不再加（即使它們比較舊）")
+    }
+
+    /// 記錄上已有 100 筆、outbox 再 100 筆、預算還夠：全部送出。
+    func testEverythingFitsWhenTheBudgetAllows() {
+        let recorded = (0..<100).map { adjustment(at: t0.addingTimeInterval(Double($0))) }
+        let fresh = (0..<100).map { adjustment(at: t0.addingTimeInterval(1_000 + Double($0))) }
+        let window = MemberRecordPlanner.uploadWindow(events: recorded + fresh, recordedIds: Set(recorded.map(\.id)),
+                                                      dataBytes: 300_000, otherBytes: 2_000)
+        XCTAssertEqual(Set(window.events.map(\.id)), Set((recorded + fresh).map(\.id)))
+        XCTAssertFalse(window.deferContent)
+    }
+
+    /// 配對（§4.9）同進：扣星排在窗口最後一個位置時，它的退回（時間在很後面）也一起帶上。
+    func testPairedRefundTravelsWithItsSpend() throws {
+        let redemption = UUID()
+        let spend = general(StarEventSource.rewardSpend(redemptionId: redemption), -50, 0, at: t0)
+        let refund = general(StarEventSource.rewardRefund(redemptionId: redemption), 50, 0,
+                             at: t0.addingTimeInterval(9_999_999))
+        let filler = (0..<4_000).map { adjustment(at: t0.addingTimeInterval(Double($0 + 1))) }
+        let window = MemberRecordPlanner.uploadWindow(events: filler + [refund, spend], recordedIds: [],
+                                                      dataBytes: 0, otherBytes: 0)
+        let sent = Set(window.events.map(\.id))
+        XCTAssertTrue(sent.contains(spend.id), "最舊的扣星一定在第一窗")
+        XCTAssertTrue(sent.contains(refund.id), "它的退回（時間最晚）跟著同進")
+        // 反方向：退回在記錄上、扣星還沒送過——扣星一定跟著帶上。
+        let carried = MemberRecordPlanner.uploadWindow(events: filler + [refund, spend], recordedIds: [refund.id],
+                                                       dataBytes: 0, otherBytes: 0)
+        XCTAssertTrue(Set(carried.events.map(\.id)).isSuperset(of: [refund.id, spend.id]))
+    }
+
+    /// 光是內容加上記錄上已有的事件就超過整筆預算：內容延後送出，事件照預算送。
+    func testContentIsDeferredWhenItCannotFitWithTheRecordedEvents() {
+        let recorded = (0..<350).map { adjustment(at: t0.addingTimeInterval(Double($0))) }   // 約 100 KB
+        let window = MemberRecordPlanner.uploadWindow(events: recorded, recordedIds: Set(recorded.map(\.id)),
+                                                      dataBytes: 850_000, otherBytes: 1_000)
+        XCTAssertTrue(window.deferContent, "850 KB 內容＋約 100 KB 記錄上的事件 > 900 KB")
+        XCTAssertEqual(window.events.count, 350, "記錄上的事件照帶")
+    }
+
+    /// 內容剛好卡在預算邊緣、記錄上沒有事件：內容也要延後，讓最舊的一組新事件送得出去（每一輪一定有進度）。
+    func testContentNeverStarvesTheEvents() {
+        let fresh = (0..<10).map { adjustment(at: t0.addingTimeInterval(Double($0))) }
+        let window = MemberRecordPlanner.uploadWindow(events: fresh, recordedIds: [],
+                                                      dataBytes: 891_700, otherBytes: 0)
+        XCTAssertTrue(window.deferContent, "內容＋最舊一筆＋開銷 > 900 KB")
+        XCTAssertEqual(window.events.count, 10, "內容延後之後事件全部送得出去")
+    }
+
+    // MARK: - plan 整合
+
+    /// 4,000 筆新事件、`existing == nil`：寫出去的事件 ≤ 預算、是最舊的一批；idle 看完整事件（不是 idle）。
+    func testPlanWritesTheWindowAndIdleLooksAtEveryEvent() throws {
+        let events = (0..<4_000).map { adjustment(at: t0.addingTimeInterval(Double($0) * 60)) }
+        let plan = MemberRecordPlanner.plan(inputs(events: events, existing: nil, dataBytes: 200_000))
+        guard case .write(let dto, _) = plan else { return XCTFail("要寫") }
+        XCTAssertEqual(dto.state, MemberRecordState.active, "還有事件沒送完：不是 idle")
+        let sent = StarEvent.decodeList(dto.starEventsJSON).events
+        XCTAssertFalse(sent.isEmpty)
+        XCTAssertLessThan(sent.count, events.count)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(dto.starEventsJSON).count, MemberRecordPlanner.uploadEventBytesCap)
+        XCTAssertNotNil(dto.dataJSON, "內容照送")
+    }
+
+    /// 內容延後：dataJSON 與 contentHash 都清掉（走 snapshot＝nil 那一條），事件照送。
+    func testPlanDefersTheContentWhenTheRecordWouldBeTooLarge() throws {
+        let recorded = (0..<350).map { adjustment(at: t0.addingTimeInterval(Double($0))) }
+        var existing = MemberRecordDTO(recordName: "family-\(code)-m-\(me)")
+        existing.starEventsJSON = StarEvent.encodeList(recorded, encoder: MemberRecordCoder.encoder)
+        existing.state = MemberRecordState.active
+        existing.modificationDate = t0
+        let plan = MemberRecordPlanner.plan(inputs(events: recorded, existing: existing, dataBytes: 850_000))
+        guard case .write(let dto, _) = plan else { return XCTFail("要寫") }
+        XCTAssertNil(dto.dataJSON)
+        XCTAssertNil(dto.contentHash)
+        XCTAssertTrue(dto.clearedFields.contains(MemberRecordDTO.Field.dataJSON))
+        XCTAssertTrue(dto.clearedFields.contains(MemberRecordDTO.Field.contentHash))
+        XCTAssertEqual(StarEvent.decodeList(dto.starEventsJSON).events.count, 350)
+        XCTAssertTrue(MemberRecordPlanner.contentDeferred(plan: plan, existing: existing), "診斷看得出來")
+    }
+
+    /// 視窗滿了、又沒有新的結局：和記錄上的一樣 → noChange（不會每一輪都重寫）。
+    func testFullWindowWithoutChangesIsNoChange() throws {
+        let events = (0..<4_000).map { adjustment(at: t0.addingTimeInterval(Double($0) * 60)) }
+        let first = MemberRecordPlanner.plan(inputs(events: events, existing: nil, dataBytes: 200_000))
+        guard case .write(var written, _) = first else { return XCTFail("要寫") }
+        written.recordChangeTag = "tag-1"
+        written.modificationDate = t0
+        written.clearedFields = []
+        let second = MemberRecordPlanner.plan(inputs(events: events, existing: written, dataBytes: 200_000))
+        XCTAssertEqual(second, .skip(reason: .noChange), "視窗內容和記錄上的一樣")
+    }
+
+    /// §6 的啟用流程（`MemberActivationFlow`）不套視窗：它拿寫上記錄的事件反推要從 outbox 移除哪些，
+    /// 套了視窗會把沒送出的事件當成捨棄（F2）。沒打開視窗＝和 1.17.1 一樣整批寫。
+    func testPlanWithoutTheWindowWritesEveryEventLikeBefore() {
+        let events = (0..<4_000).map { adjustment(at: t0.addingTimeInterval(Double($0) * 60)) }
+        let plan = MemberRecordPlanner.plan(inputs(events: events, existing: nil, dataBytes: 200_000, window: false))
+        guard case .write(let dto, _) = plan else { return XCTFail("要寫") }
+        XCTAssertEqual(StarEvent.decodeList(dto.starEventsJSON).events.count, 4_000, "整批寫（記錄大小交給 CloudKit 判）")
+        XCTAssertNotNil(dto.dataJSON)
+    }
+
+    // MARK: - 工具
+
+    private func general(_ src: String, _ dCur: Int, _ dTot: Int, at: Date? = nil) -> StarEvent {
+        // now＝at：不讓記錄端的「at 超過 now＋1 天就改成 now」把排序用的時間夾平。
+        StarEvent.general(src: src, child: child, dCur: dCur, dTot: dTot, ep: epoch, by: me,
+                          at: at ?? t0, now: at ?? t0)
+    }
+
+    private func adjustment(at: Date) -> StarEvent {
+        general(StarEventSource.adjustment(), 1, 1, at: at)
+    }
+
+    private func inputs(events: [StarEvent], existing: MemberRecordDTO?, dataBytes: Int,
+                        window: Bool = true) -> MemberWriteInputs {
+        let payload = MemberSnapshotPayload(dataJSON: Data(repeating: 0x20, count: dataBytes), contentHash: "hash-\(dataBytes)")
+        return MemberWriteInputs(
+            recordName: "family-\(code)-m-\(me)", code: code, me: me, existing: existing,
+            rosterStatus: MemberRosterStatus.active, snapshot: payload, events: events, discarded: DiscardList(),
+            activation: MemberActivation(activatedAt: t0, generation: 1, reviewedByDevice: ["tag"]),
+            epoch: epoch, hasLocalOnlyContent: false, differsFromCanonical: true, absorbedTagMatches: false,
+            now: t0.addingTimeInterval(60), appliesUploadWindow: window)
+    }
+}

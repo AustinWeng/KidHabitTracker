@@ -39,6 +39,38 @@ enum MemberOutboxResolution {
         return result
     }
 
+    /// 1.17.2 X1（C2）：上傳超過 90 天的事件從成員記錄上消失、A／已決定又都沒有它 → 視為同一個 Apple ID 的
+    /// 另一台已經看過它的結局（套用或決定），從這台的 outbox 移除、不再送出（規格 §4.4 I3 第二點 (ii)）。
+    ///
+    /// 正常路徑上，事件從記錄上消失只有一個原因：某一台看到它已經有結局（`mergeEvents` 永遠帶著記錄上的事件；
+    /// H4 的上傳視窗「記錄上已有的一律帶上」；30 天強制重寫用記錄上那一份；idle 的前提是沒有事件）。上傳後
+    /// 120 天內 A／已決定一定還記得它（A 修剪的起算點是建立者第一次看到的日子，不早於 upAt），所以 90 天之前
+    /// 根本不需要這條規則；放在 90 天＝給時鐘偏差留 30 天緩衝，同時把「不正常路徑的誤丟」限縮在上傳 90 天以後。
+    /// §6.4／§6.5 檢視捨棄掉的事件也會從記錄上消失——那是家長同意的結果，跟著丟和家長的決定一致。
+    ///
+    /// 回傳同時符合下列條件的 id：`st == .committed`；有 `upAt`；`now − upAt > minDays 天`；不在 `recordedIds`
+    /// （這一輪讀到的自己的記錄上的事件）；不在 A；不在已決定。`now` 早於 2026-01-01（時鐘被設錯，F13）時一律空集合。
+    static func resolvedBySibling(stored: [StoredStarEvent],
+                                  recordedIds: Set<UUID>,
+                                  applied: AppliedStarEventSet,
+                                  decided: DecidedStarEventSet,
+                                  now: Date,
+                                  minDays: Int = siblingResolvedDays) -> Set<UUID> {
+        guard !ExtDay.isBeforeEpoch(now) else { return [] }
+        let cutoff = now.addingTimeInterval(-Double(minDays) * 86_400)
+        var ids: Set<UUID> = []
+        for item in stored where item.st == .committed {
+            guard let upAt = item.upAt, upAt < cutoff else { continue }
+            let id = item.event.id
+            guard !recordedIds.contains(id), !applied.contains(id), decided.decision(for: id) == nil else { continue }
+            ids.insert(id)
+        }
+        return ids
+    }
+
+    /// `resolvedBySibling` 的門檻：上傳後超過這麼多天。
+    static let siblingResolvedDays = 90
+
     /// 還沒有結局的事件（開關關閉時「有 N 筆暫停傳回」也只算這一種）。
     static func unresolved(_ events: [StarEvent],
                            applied: AppliedStarEventSet,

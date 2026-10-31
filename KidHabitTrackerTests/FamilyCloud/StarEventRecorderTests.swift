@@ -163,19 +163,23 @@ final class StarEventRecorderTests: XCTestCase {
     }
 
     /// 上限到了 **拒絕新事件**，不丟舊事件（設計 §4.3：丟舊事件＝星星遺失）。
+    /// 1.17.2 H4-2（P3-2）：上限改成可注入、預設 50,000——這裡注入 10 筆，斷言的語意不變
+    /// （照預設值要塞 50,000 筆、約 15 MB，測試會很慢）。
     func testCapacityRefusesNewEventsInsteadOfDroppingOld() throws {
+        let capacity = 10
+        let small = StarEventOutbox(directory: outbox.directory, capacity: capacity)
         var file = StarEventOutboxFile(code: code, epoch: epoch)
-        file.events = (0 ..< StarEventOutbox.capacity).map {
+        file.events = (0 ..< capacity).map {
             StoredStarEvent(event: sampleEvent("adj:\($0)"), st: .committed)
         }
         try FileManager.default.createDirectory(at: outbox.directory, withIntermediateDirectories: true)
         let data = try StarEventOutbox.encoder.encode(file)
-        try StarEventOutbox.writeAtomicallyWithFsync(data, to: outbox.fileURL(code: code))
+        try StarEventOutbox.writeAtomicallyWithFsync(data, to: small.fileURL(code: code))
 
-        XCTAssertThrowsError(try outbox.appendPending(sampleEvent("adj:new"), code: code, epoch: epoch)) { error in
-            XCTAssertEqual(error as? StarEventOutboxError, .atCapacity(StarEventOutbox.capacity))
+        XCTAssertThrowsError(try small.appendPending(sampleEvent("adj:new"), code: code, epoch: epoch)) { error in
+            XCTAssertEqual(error as? StarEventOutboxError, .atCapacity(capacity))
         }
-        XCTAssertEqual(outbox.count(code: code), StarEventOutbox.capacity, "一筆舊事件都不能被丟掉")
+        XCTAssertEqual(small.count(code: code), capacity, "一筆舊事件都不能被丟掉")
     }
 
     /// 檔案解不開時 **不清空**：改名留證、起新檔（設計 §4.3）。

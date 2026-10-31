@@ -1289,8 +1289,11 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertEqual(display[childA]?.currentStars, 15)
     }
 
-    /// §4.4 I3 的修剪例外：A 裡的 id 被修掉（超過保留期）時，同一筆事件的年齡一定也超過接受窗口，
-    /// 所以不會被重新套用。
+    /// ledger 的接受窗口：A 裡的 id 被修掉之後，**以同一個伺服器時間**再送來的同一筆事件已經超過接受窗口，不會被重新套用。
+    /// 1.17.2（X1）：這一支只釘 ledger 的窗口。規格 §4.4 I3 以前據此主張「id 被修剪時事件年齡一定已經超過 90 天」——
+    /// 不成立（成員記錄被重寫後伺服器時間會變新）；修剪的例外現在靠「保留還在 active 成員記錄上的 id」
+    /// （`CreatorEventPins`）與成員端的 upAt 規則（`MemberOutboxResolution.resolvedBySibling`），見
+    /// `TimeTravelLongIdleScenarioTests` 的 X1 兩支。
     func testPrunedAppliedIdCannotComeBackBecauseTheEventIsAlreadyExpired() {
         let event = award(child: childA, assignment: UUID(), stars: 5)
         let seenAt = t(-121 * 86_400)

@@ -314,6 +314,9 @@ struct CreatorRoundContent: Sendable {
     /// dataJSON 已經沒有他，B 就從這裡補回來；按［刪除］之後他不在這個集合、而這台上一輪認得他（鏡像），
     /// 暫存就丟掉。另一台建立者裝置 park 的小孩不會在這裡（這台本機沒有他），由步驟 6 的續帶處理。
     var parkedChildIds: Set<UUID>
+    /// 1.17.2 X1（C1）：這一輪修剪 A／已決定時要保留的 id（還在 active 成員記錄上的，`CreatorEventPins.make`），
+    /// 或整輪不修剪（有 active 成員這一輪沒讀到）。預設 `.keep([])` ＝ 舊行為（只看天數）。
+    var eventPinning: EventPinning = .keep([])
 
     /// 餵給 `StarEventLedger.apply` 的 `knownChildIds`＝**合併之後、匯出快照裡的小孩**
     /// （`family.profiles` − `PendingChildDeletions`，呼叫端在 `mergeRemoteChain` 之後匯出）。
@@ -340,7 +343,8 @@ struct CreatorRoundContent: Sendable {
          roster: CreatorRosterChanges = CreatorRosterChanges(),
          journal: [DeletionLogEntry] = [],
          heldTombstones: [HeldTombstone]? = nil,
-         parkedChildIds: Set<UUID> = []) {
+         parkedChildIds: Set<UUID> = [],
+         eventPinning: EventPinning = .keep([])) {
         self.snapshot = snapshot
         self.gate = gate
         self.memberCandidates = memberCandidates
@@ -350,6 +354,7 @@ struct CreatorRoundContent: Sendable {
         self.journal = journal
         self.heldTombstones = heldTombstones
         self.parkedChildIds = parkedChildIds
+        self.eventPinning = eventPinning
     }
 }
 
@@ -614,11 +619,16 @@ enum CreatorPublishPlanner {
         let approvals = content.approvals?.epoch == state.epoch ? content.approvals : nil
         // 規格 §9 F27 (e)：這一筆記錄上的關閉紀錄（建立者在最後一次關閉之前記的退回，整個 id 照建立者的舊世代退回處理）。
         let closeHistory = state.extras.syncState?.closeHistory ?? .none
+        // 1.17.2 X1（C3）：舊版建立者剪掉、但還在 active 成員記錄上的 id，用這台的鏡像補回（只補這台寫出去過的）。
+        // 補回的 A／已決定和記錄上的一樣當成「套用前」的那一份：ledger、§4.8 比對、決定記帳、寫出去的 ext 都用它。
+        let pinned = CreatorEventPins.restoringPinned(applied: state.extras.applied, decided: state.extras.decided,
+                                                      mirror: context.mirror, epoch: state.epoch,
+                                                      pinning: content.eventPinning)
         let result = StarEventLedger.apply(StarApplyInput(
             base: state.baseline,                       // ← B 永遠是伺服器值（型別層面保證）
             candidates: candidates,
-            applied: state.extras.applied,
-            decided: state.extras.decided,
+            applied: pinned.applied,
+            decided: pinned.decided,
             register: state.extras.dailyBonus,
             epoch: state.epoch,
             approvedOldGenerationIds: approvals?.applied ?? [],
@@ -638,8 +648,8 @@ enum CreatorPublishPlanner {
         let ownExpected = StarEventLedger.displayValues(StarApplyInput(
             base: state.baseline,
             candidates: content.creatorOutbox.map { DatedStarEvent(event: $0, serverSeenAt: context.now) },
-            applied: state.extras.applied,
-            decided: state.extras.decided,
+            applied: pinned.applied,
+            decided: pinned.decided,
             register: state.extras.dailyBonus,
             epoch: state.epoch,
             approvedOldGenerationIds: approvals?.applied ?? [],
@@ -655,6 +665,8 @@ enum CreatorPublishPlanner {
         let dataJSON = try JSONEncoder.snapshotEncoder.encode(snapshot)
 
         var extras = state.extras
+        extras.applied = pinned.applied                 // C3 補回的（沒有補回時就是記錄上的那一份）
+        extras.decided = pinned.decided
         extras.applied.insert(result.newlyApplied)      // A 只新增（I1 單調）
         extras.dailyBonus = result.register
         extras.epoch = state.epoch
@@ -662,8 +674,8 @@ enum CreatorPublishPlanner {
         // 家長的決定與配對規則衍生的略過寫進 extDecidedStarEvents，和 A 同一次寫入（`recordDecisions`；
         // 性質測試直接呼叫同一個函式，不另抄一份）。
         let consumed = recordDecisions(result: result, approvals: approvals,
-                                       appliedBefore: state.extras.applied,
-                                       decidedBefore: state.extras.decided,
+                                       appliedBefore: pinned.applied,
+                                       decidedBefore: pinned.decided,
                                        into: &extras.decided,
                                        today: ExtDay.day(for: context.now))
 
@@ -735,7 +747,8 @@ enum CreatorPublishPlanner {
                                    from: state.baseline)
         extras.starsWritten = written.entries
         extras.writer = context.writer
-        extras.prune(now: context.now, retentionDays: budget.retentionDays)
+        // 1.17.2 X1（C1）：還在 active 成員記錄上的 id 不剪（有成員這一輪沒讀到就整輪不剪），規格 §4.4 I3。
+        extras.prune(now: context.now, retentionDays: budget.retentionDays, pinning: content.eventPinning)
         // `prune` 用的是刪除紀錄的預設保留期；容量階梯縮短時要再夾一次。
         extras.deletionLog = DeletionLogEntry.pruned(extras.deletionLog, now: context.now,
                                                      retentionDays: budget.deletionLogRetentionDays)
