@@ -503,13 +503,16 @@ class TimeTravelSyncHarness: XCTestCase {
         try device.context.save()
     }
 
-    /// SettingsView.deleteChild 的資料面（建立者在自己裝置刪小孩：先寫標記再刪列）。
+    /// SettingsView.deleteChild 的資料面（建立者在自己裝置刪小孩）。
+    ///
+    /// 1.17.1 第二輪（I）起產品碼改走兩段式卡片［刪除］同一條路（`PendingChildDeletionDecision.confirmDelete`：
+    /// 建立者路線上 cascade 前切 vault、存檔後記 journal decision＝deleted，再寫標記刪列）。以前這裡逐行照抄的是
+    /// 舊的「先寫標記再刪列」，繞過了 vault／journal，H2 就量不到修法（vault 內 30 天才算 parked、基準才續帶）。
     func deleteChildOnCreator(_ kidId: UUID, on device: TimeTravelDevice) async throws {
         await switchTo(device)
         let child = try XCTUnwrap(device.kid(kidId))
-        device.family.appendTombstone(id: child.id, kind: .profile)
-        device.context.delete(child)
-        try device.context.save()
+        try TimeTravelAdapter.deleteChildFromSettings(child, family: device.family, context: device.context,
+                                                      deviceDirectory: device.directory)
     }
 
     /// 家長總覽「另一台裝置刪除了『X』」卡的［保留］。
@@ -722,6 +725,13 @@ enum TimeTravelAdapter {
                                          deviceDirectory: URL) throws {
         try PendingChildDeletionDecision.keep(child, family: family, context: context, defaults: .standard,
                                               deletionStore: CreatorDeletionStore(directory: deviceDirectory))
+    }
+
+    /// 設定頁刪小孩（`SettingsView.deleteChild`）：和卡片［刪除］同一支，deletions.json／vault 在這台的目錄。
+    static func deleteChildFromSettings(_ child: UserProfile, family: Family, context: ModelContext,
+                                        deviceDirectory: URL) throws {
+        try PendingChildDeletionDecision.confirmDelete(child, family: family, context: context, defaults: .standard,
+                                                       deletionStore: CreatorDeletionStore(directory: deviceDirectory))
     }
 
     static func pendingRemoteChildDeletions() -> Set<UUID> { PendingChildDeletions.ids() }
