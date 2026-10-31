@@ -18,7 +18,7 @@ import XCTest
 /// | 比這台新的記錄整輪不發布（版本探測在解碼之前，照 1.16） | `testRecordFromANewerAppStopsTheRoundBeforeBuildAndSave`、`testConflictRetryOntoANewerAppRecordStopsToo` |
 /// | §4.8 的比對對象是「B ＋ 自己的事件」，不是含成員 δ 的 V | `testMemberStarsReachTheCreatorsStoreWhenTheParentAlsoAwardedThisRound`、`testLocalExtraNotExplainedByOwnEventsIsStillFlaggedEvenWithMemberEvents` |
 /// | 換世代與寫新 generation 綁死 | `testRotationAlwaysLandsTheNewGenerationInTheSameWrite` |
-/// | parked 小孩的基準暫存：這台 park 的帶 B 值、別台 park 的（這台不認得）續帶、這台認得卻沒了的丟（設計 §5.5） | `testParkedChildKeepsHisBaselineInExtStarsWrittenAndItSeedsTheNextRoundsB`、`testStashOfAChildThisDeviceNeverKnewIsCarriedForwardAndTheMirrorRemembersThat`、`testStashOfAChildThisDeviceRecognizedLastRoundIsDroppedOnceHeIsGone` |
+/// | parked 小孩的基準暫存：這台 park 的帶 B 值、別台 park 的（這台不認得）續帶、這台認得卻沒了的丟（設計 §5.5）；1.17.2 6b：認得卻沒了、但 vault 在別台（刪除經私有庫鏡射過來）的續帶 | `testParkedChildKeepsHisBaselineInExtStarsWrittenAndItSeedsTheNextRoundsB`、`testStashOfAChildThisDeviceNeverKnewIsCarriedForwardAndTheMirrorRemembersThat`、`testStashOfAChildThisDeviceRecognizedLastRoundIsDroppedOnceHeIsGone`、`testRecognizedChildGoneIsCarriedForwardOnlyWhenHisVaultIsOnAnotherDevice`、`testStateOnlyPublishCarriesTheStashOfAChildWhoseVaultIsOnAnotherDevice`、`testForeignVaultChildIdsReadTheDeviceOutOfTheVaultRef` |
 /// | §4.7 逐一比對只看 dataJSON 有的小孩，暫存項目不算「舊版改過」 | `testLegacyWriteBackDoesNotReportAParkedStashAsAnOverwrite` |
 @MainActor
 final class CreatorPublishTests: XCTestCase {
@@ -1623,8 +1623,10 @@ final class CreatorPublishTests: XCTestCase {
     }
 
     /// 反向確認：鏡像說這台上一輪**認得** childB（在快照裡或這台 park 的），這一輪他既不在快照也沒
-    /// parked ＝ 這台按了［刪除］（或刪除已鏡射過來）→ 暫存丟掉、不續帶；B 這一輪仍然有他（丟的是
-    /// 寫出去的那一份，不是讀進來的）。同一份鏡像、但他還 parked → 照 parked 那一半帶。
+    /// parked ＝ 這台按了［刪除］→ 暫存丟掉、不續帶；B 這一輪仍然有他（丟的是寫出去的那一份，不是讀進來的）。
+    /// 同一份鏡像、但他還 parked → 照 parked 那一半帶。1.17.2 6b：這一份記錄沒有刪除紀錄（續帶與「vault 在別台」
+    /// 都是空的）所以照舊丟；刪除紀錄指向別台的 vault（刪除經私有庫鏡射過來）時改成續帶，見
+    /// `testRecognizedChildGoneIsCarriedForwardOnlyWhenHisVaultIsOnAnotherDevice`。
     func testStashOfAChildThisDeviceRecognizedLastRoundIsDroppedOnceHeIsGone() async throws {
         let stash = StarsWrittenEntry(currentStars: 20, totalStarsEarned: 30, starsUpdatedAt: at(-200))
         let gateway = await seeded(serverStars: [childA: 5], extraFields: [
@@ -1658,6 +1660,96 @@ final class CreatorPublishTests: XCTestCase {
             }
         XCTAssertEqual(kept.extras.starsWritten[childB], stash, "parked → 帶")
         XCTAssertTrue(kept.plan.carriedForward.isEmpty, "parked 帶的不算續帶")
+    }
+
+    /// 1.17.2 6b（`DESIGN_sync_followups.md` 第 3 節）：鏡像認得 childB、他這一輪不在快照也沒 parked、記錄上有他的暫存——
+    /// 丟或續帶看記錄上那筆 profile 刪除紀錄的 `vaultRef` 指向誰。指向**別台**（或沒有 vaultRef）＝刪除是同一個 Apple ID 的
+    /// 另一台做的、經私有庫鏡射過來：這台沒按［刪除］、也沒有 vault 撐 30 天 → 照「不認得」那條續帶（記成 carriedForward，
+    /// 期限仍是紀錄的 30 天）。指向**這台**＝這台按了［刪除］或這台偵測到、而 vault 已過期 → 照舊丟。
+    /// 修法前三種都丟（第一種與第三種是 6b 的缺口：另一台按［保留］寫回時 B 沒有他，(g) 中和成 0）。
+    func testRecognizedChildGoneIsCarriedForwardOnlyWhenHisVaultIsOnAnotherDevice() async throws {
+        let stash = StarsWrittenEntry(currentStars: 20, totalStarsEarned: 30, starsUpdatedAt: at(-200))
+        let recognizing = AppliedMirror(epoch: epoch,
+                                        starsWritten: [childA: entry(5, clock: at(-600)), childB: stash],
+                                        savedAt: at(-10))
+        XCTAssertEqual(recognizing.recognizedChildIds, [childA, childB], "前置：這台上一輪認得 childB")
+        let cases: [(label: String, vaultRef: String?, carried: Bool)] = [
+            ("vault 在別台", "other-device|20260922T000000Z-profile-\(childB.uuidString).json", true),
+            ("vault 在這台", "_this_device|20260922T000000Z-profile-\(childB.uuidString).json", false),
+            ("沒有 vaultRef", nil, true),
+        ]
+        for item in cases {
+            var seed = FamilyRecordExtras()
+            seed.deletionLog = [DeletionLogEntry(kind: "profile", entityId: childB.uuidString, deletedAt: at(-300),
+                                                 title: "沛沛", publishedAt: at(-290), vaultRef: item.vaultRef)]
+            let gateway = await seeded(serverStars: [childA: 5], extras: seed, extraFields: [
+                FamilyRecordExtras.Key.starsWritten: starsWrittenField([childA: entry(5, clock: at(-600)), childB: stash])
+            ])
+            let record = try await gateway.fetchFamilyRecord(name: familyName)
+            let outcome = try await CreatorPublisher(gateway: gateway)
+                .publish(serverRecord: record, context: context(mirror: recognizing)) { _ in
+                    self.content(localStars: [self.childA: 5])            // childB 不在快照、不 parked
+                }
+            XCTAssertEqual(outcome.baselineValues[childB], stash.starsValue, "\(item.label)：讀進來的 B 這一輪還有他")
+            if item.carried {
+                XCTAssertEqual(outcome.extras.starsWritten[childB], stash, "\(item.label)：刪除是別台做的 → 續帶")
+                XCTAssertEqual(outcome.plan.carriedForward, [childB], "\(item.label)：記成續帶（下一輪鏡像不再算認得）")
+            } else {
+                XCTAssertNil(outcome.extras.starsWritten[childB], "\(item.label)：這台持有 vault、已過期 → 丟")
+                XCTAssertTrue(outcome.plan.carriedForward.isEmpty, item.label)
+            }
+            XCTAssertEqual(outcome.extras.starsWritten[childA]?.currentStars, 5, item.label)
+            let saved = try await savedSnapshot(gateway)
+            XCTAssertNil(saved.children.first { $0.id == childB }, "\(item.label)：續帶不進 dataJSON")
+        }
+    }
+
+    /// 6b：state-only 發布（開關還沒生效／已經不再生效那幾輪）用同一條規則——vault 在別台的小孩續帶，在這台的丟。
+    func testStateOnlyPublishCarriesTheStashOfAChildWhoseVaultIsOnAnotherDevice() async throws {
+        let stash = StarsWrittenEntry(currentStars: 20, totalStarsEarned: 30, starsUpdatedAt: at(-200))
+        let recognizing = AppliedMirror(epoch: epoch,
+                                        starsWritten: [childA: entry(5, clock: at(-600)), childB: stash],
+                                        savedAt: at(-10))
+        for (label, device, carried) in [("vault 在別台", "other-device", true), ("vault 在這台", "_this_device", false)] {
+            var seed = FamilyRecordExtras()
+            seed.deletionLog = [DeletionLogEntry(kind: "profile", entityId: childB.uuidString, deletedAt: at(-300),
+                                                 title: "沛沛", publishedAt: at(-290),
+                                                 vaultRef: DeletionVault.ref(device: device, fileName: "f.json"))]
+            let gateway = await seeded(serverStars: [childA: 5], extras: seed, extraFields: [
+                FamilyRecordExtras.Key.starsWritten: starsWrittenField([childA: entry(5, clock: at(-600)), childB: stash])
+            ])
+            let record = try await gateway.fetchFamilyRecord(name: familyName)
+            let state = try CreatorServerState(record: record, context: context(mirror: recognizing))
+            let upload = snapshot(stars: [childA: 5], clock: t0)
+            let fields = CreatorStateOnlyPublish.fields(state: state,
+                                                        dataJSON: try JSONEncoder.snapshotEncoder.encode(upload),
+                                                        snapshot: upload, context: context(mirror: recognizing))
+            let data = try XCTUnwrap(fields[FamilyRecordExtras.Key.starsWritten]?.dataValue)
+            let written = try JSONDecoder.snapshotDecoder.decode([String: StarsWrittenEntry].self, from: data)
+            if carried {
+                XCTAssertEqual(written[childB.uuidString], stash, "\(label)：續帶")
+            } else {
+                XCTAssertNil(written[childB.uuidString], "\(label)：丟")
+            }
+        }
+    }
+
+    /// 6b 的判定（純函式）：只看 profile 紀錄；vaultRef 的裝置不是這台、沒有 vaultRef、或解不開 → 算「vault 在別台」。
+    func testForeignVaultChildIdsReadTheDeviceOutOfTheVaultRef() {
+        let childC = UUID(uuidString: "CCCCCCCC-0000-0000-0000-000000000003")!
+        let childD = UUID(uuidString: "DDDDDDDD-0000-0000-0000-000000000004")!
+        let template = UUID(uuidString: "7E7E7E7E-0000-0000-0000-000000000031")!
+        let log = [
+            DeletionLogEntry(kind: "profile", entityId: childA.uuidString, deletedAt: at(-10), vaultRef: "other-device|a.json"),
+            DeletionLogEntry(kind: "profile", entityId: childB.uuidString, deletedAt: at(-10), vaultRef: "_this_device|b.json"),
+            DeletionLogEntry(kind: "profile", entityId: childC.uuidString, deletedAt: at(-10)),
+            DeletionLogEntry(kind: "profile", entityId: childD.uuidString, deletedAt: at(-10), vaultRef: "沒有分隔線"),
+            DeletionLogEntry(kind: "template", entityId: template.uuidString, deletedAt: at(-10), vaultRef: "other-device|t.json"),
+            DeletionLogEntry(kind: DeletionLogEntry.starsClampedKind, entityId: childB.uuidString, deletedAt: at(-10)),
+        ]
+        XCTAssertEqual(CreatorPublishPlanner.foreignVaultChildIds(in: log, device: "_this_device"), [childA, childC, childD])
+        XCTAssertEqual(CreatorPublishPlanner.foreignVaultChildIds(in: log, device: "other-device"), [childB, childC, childD])
+        XCTAssertTrue(CreatorPublishPlanner.foreignVaultChildIds(in: [], device: "_this_device").isEmpty)
     }
 
     /// 續帶的壽命（6b 設計 §5.4、P1）：記錄上有 childB 的暫存、這台不認得他，但記錄上**沒有**他的 profile

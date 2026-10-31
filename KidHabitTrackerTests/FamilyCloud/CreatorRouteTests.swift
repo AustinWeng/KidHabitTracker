@@ -22,7 +22,7 @@ import XCTest
 /// | 等家長決定刪除的小孩不算「已知」：事件留成 held、不進 A，［保留］後才套用（§4.5、I5） | `testEventsForAChildParkedByAMemberTombstoneAreHeldUntilTheParentKeepsHim` |
 /// | ［保留］那一輪 B[X] 從 `extStarsWritten` 的基準暫存補回，不是 0（設計 §5.5；F2 第二層） | 同上（初值 20／30 → 25／35）、`testCreatorsOwnHeldEventIsAppliedTogetherWithTheMembersAfterKeep` |
 /// | ［刪除］之後暫存停掉、held 事件保留到 90 天過期；過期在回合開頭做（§4.4 I5、§4.5） | `testConfirmingTheDeletionDropsTheParkedBaselineButKeepsHeldEventsForExpiry`、`testOutboxEventsOlderThan90DaysExpireAtTheStartOfTheRound` |
-/// | 另一台建立者裝置（本機從沒有 X）續帶暫存、不進 dataJSON；按［刪除］的那台照樣丟（設計 §5.5 的續帶） | `testAnotherCreatorDeviceThatNeverHadTheChildCarriesHisStashForward`、`testTheDeletingDeviceDropsAStashAnotherDeviceCarriedForward` |
+/// | 另一台建立者裝置（本機從沒有 X）續帶暫存、不進 dataJSON；這台持有 vault（刪除紀錄指向這台）→ vault 過期後照樣丟（設計 §5.5 的續帶；1.17.2 6b） | `testAnotherCreatorDeviceThatNeverHadTheChildCarriesHisStashForward`、`testTheDeletingDeviceDropsAStashAnotherDeviceCarriedForward` |
 @MainActor
 final class CreatorRouteTests: XCTestCase {
 
@@ -491,7 +491,8 @@ final class CreatorRouteTests: XCTestCase {
 
     /// 家長按［刪除］（走產品碼 `PendingChildDeletionDecision.confirmDelete`）：X 從 store 消失、標記寫進本機。
     /// 6b（設計 §5.3、P2）：X 的 vault 檔還在 30 天內 → 仍算 `parkedChildIds`，基準暫存**繼續留**在
-    /// `extStarsWritten`（vault 復原時 B[X] 才不會從 0 起算）；vault 過期（31 天）之後的那一輪才拿掉。
+    /// `extStarsWritten`（vault 復原時 B[X] 才不會從 0 起算）；vault 過期（31 天）之後的那一輪才拿掉——1.17.2 6b：
+    /// 因為記錄上 X 的刪除紀錄 vaultRef 指向這台（這台持有 vault）；指向別台或沒有 vaultRef 的會照「不認得」續帶。
     /// e0／e1 仍然是候選、仍然 held（I5：指到永久刪除小孩的事件保留到 90 天過期，不進 A、不靜默消失），
     /// e0 留在 outbox。
     func testConfirmingTheDeletionDropsTheParkedBaselineButKeepsHeldEventsForExpiry() async throws {
@@ -552,7 +553,7 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertTrue(outbox.expiredEvents(code: code).isEmpty, "還沒 90 天，不能提早過期")
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
 
-        // vault 過期（31 天後的回合開頭修剪掉）：X 不再 parked、這台認得他 → 暫存這一輪才停掉。
+        // vault 過期（31 天後的回合開頭修剪掉）：X 不再 parked、這台認得他、刪除紀錄指向這台的 vault → 暫存這一輪才停掉。
         let vault = DeletionVault.sibling(of: directory)
         XCTAssertEqual(vault.childIds(code: code, now: Date()), [kidId], "前置：偵測那一輪寫了 X 的 vault 檔")
         XCTAssertEqual(vault.prune(code: code, now: Date().addingTimeInterval(31 * 86_400)), 1)
@@ -618,8 +619,9 @@ final class CreatorRouteTests: XCTestCase {
 
     /// 反向確認（跨裝置）：B 台續帶過的暫存，A 台按［刪除］之後——6b（P2）：A 台的 vault 還有 X（30 天）
     /// → 仍算 parked → 暫存留著、B 台也照樣續帶；A 台的 vault 過期之後那一輪才被丟（A 台的鏡像記得自己
-    /// park 過 X，現在他既不在 store 也不在 vault ＝ 家長決定刪除）；B 台再跑一輪，記錄上已經沒有東西可
-    /// 續帶，鏡像的續帶集合也跟著清空。
+    /// park 過 X，現在他既不在 store 也不在 vault，而且記錄上 X 的刪除紀錄 vaultRef 指向 A 台 ＝ A 台持有 vault、
+    /// 家長決定刪除；1.17.2 6b。這個類別的兩台共用行程內同一個識別碼，所以 vaultRef 對 B 台也算「這台」——
+    /// B 台本來就不認得 X，走的是「不認得」那條，不受影響）；B 台再跑一輪，記錄上已經沒有東西可續帶，鏡像的續帶集合也跟著清空。
     func testTheDeletingDeviceDropsAStashAnotherDeviceCarriedForward() async throws {
         let devices = try await parkOnDeviceAThenCarryOnDeviceB()
         let kid = devices.kid
@@ -653,7 +655,8 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertEqual(afterB2[kidId]?.currentStars, 20)
         XCTAssertEqual(devices.storeB.loadMirror(code: code)?.carriedForward, [kidId])
 
-        // A 台的 vault 過期（31 天）：A 台認得 X、現在既不在 store 也不在 vault → 丟，即使 B 台剛續帶過。
+        // A 台的 vault 過期（31 天）：A 台認得 X、現在既不在 store 也不在 vault、刪除紀錄指向 A 台的 vault → 丟，
+        // 即使 B 台剛續帶過。
         let vaultA = DeletionVault.sibling(of: directory)
         XCTAssertEqual(vaultA.prune(code: code, now: Date().addingTimeInterval(31 * 86_400)), 1)
         let uploadedA3 = await devices.serviceA.syncAndWait(family: devices.world.family,

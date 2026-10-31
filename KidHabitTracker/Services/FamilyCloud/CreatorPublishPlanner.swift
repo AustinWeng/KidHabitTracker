@@ -478,6 +478,25 @@ enum CreatorPublishPlanner {
         Set(log.filter { $0.kind == Tombstone.Kind.profile.rawValue }.compactMap { UUID(uuidString: $0.entityId) })
     }
 
+    /// 1.17.2 6b：記錄上的 profile 刪除紀錄裡，vault 不在這台（`vaultRef` 指向別台，或沒有／解不開 vaultRef）的小孩。
+    ///
+    /// 這台「上一輪認得、現在不在快照也沒 park」的小孩如果在這裡，代表刪除是同一個 Apple ID 的另一台做的、經私有庫
+    /// 鏡射過來——這台沒有按［刪除］，也沒有 vault 可以撐 30 天。呼叫端把這個集合從 `recognized` 拿掉，他就照
+    /// 「不認得」那條續帶（期限仍是紀錄的 30 天，記成 `carriedForward`，下一輪鏡像也不再算認得）；vault 指向這台的
+    /// （這台按了［刪除］，或這台偵測到而 vault 已過期）照舊丟。這個集合一定包含在 `carryableChildIds` 裡（同一份
+    /// profile 紀錄），所以不會讓沒有刪除紀錄的孤兒暫存被續帶。
+    ///
+    /// `device` 是 `CreatorPublishContext.deviceIdentifier`——和寫 vaultRef 時用的是同一個值
+    /// （`CloudKitSyncService.localDeviceIdentifier`，SVC 偵測時與 `CreatorDeletionHooks` 按［刪除］時都用它）。
+    /// 同一個小孩有多筆紀錄時，任何一筆指向別台就算（錯的方向只有多續帶，最多 30 天、只有數字）。
+    static func foreignVaultChildIds(in log: [DeletionLogEntry], device: String) -> Set<UUID> {
+        Set(log.filter { entry in
+            guard entry.kind == Tombstone.Kind.profile.rawValue else { return false }
+            guard let ref = entry.vaultRef, let parsed = DeletionVault.parse(ref: ref) else { return true }
+            return parsed.device != device
+        }.compactMap { UUID(uuidString: $0.entityId) })
+    }
+
     /// ext 與 1.16 的四個 key 合成**同一份** fields（§4.4 I2：套用結果與記帳在同一次寫入）。
     static func fields(extras: FamilyRecordExtras, dataJSON: Data,
                        code: String, device: String, now: Date) -> [String: FamilyFieldValue] {
@@ -704,7 +723,9 @@ enum CreatorPublishPlanner {
         // 被修剪掉，孤兒暫存就跟著停，不會被永遠續帶。
         let written = starsWritten(of: snapshot, carrying: content.parkedChildIds,
                                    recorded: state.extras.starsWritten,
-                                   recognized: context.mirror?.recognizedChildIds ?? [],
+                                   recognized: (context.mirror?.recognizedChildIds ?? [])
+                                       .subtracting(foreignVaultChildIds(in: extras.deletionLog,
+                                                                         device: context.deviceIdentifier)),
                                    carryable: carryableChildIds(in: extras.deletionLog),
                                    from: state.baseline)
         extras.starsWritten = written.entries
@@ -783,12 +804,15 @@ enum CreatorStateOnlyPublish {
         // §7.3 最後一列：只要記錄上有 extEpoch，每次寫 dataJSON 都維護 extDataHash 與 extStarsWritten，
         // 暫時關閉的 1.17 才不會被下一輪誤判成「舊版覆寫了星星」（§4.7）。
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
+        // 1.17.2 6b：「認得」扣掉 vault 在別台的小孩，和 `carryable` 用同一份（修剪過的）刪除紀錄。
+        let deletionLog = DeletionLogEntry.pruned(state.extras.deletionLog, now: context.now)
         extras.starsWritten = CreatorPublishPlanner.starsWritten(
             of: snapshot, carrying: parkedChildIds,
             recorded: state.extras.starsWritten,
-            recognized: context.mirror?.recognizedChildIds ?? [],
-            carryable: CreatorPublishPlanner.carryableChildIds(
-                in: DeletionLogEntry.pruned(state.extras.deletionLog, now: context.now)),
+            recognized: (context.mirror?.recognizedChildIds ?? [])
+                .subtracting(CreatorPublishPlanner.foreignVaultChildIds(in: deletionLog,
+                                                                        device: context.deviceIdentifier)),
+            carryable: CreatorPublishPlanner.carryableChildIds(in: deletionLog),
             from: state.baseline).entries
         extras.writer = context.writer
         return extras.encodedFields()
