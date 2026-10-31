@@ -1569,6 +1569,64 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertEqual(third.values[childA]?.currentStars, 25)
     }
 
+    /// 1.17.3 3a（H4-4）：成員事件指向**已永久刪除**的小孩（快照沒有、profile 墓碑 91 天、沒有刪除紀錄、不 parked、
+    /// 記錄上的 `extStarsWritten` 沒有他、沒有成員快照帶著他）→ planner 在同一次寫入裡記成略過：已決定含它們、A 不含、
+    /// V 不變（其他小孩的事件照常套用）、`heldResolved` 計數。對照：墓碑只有 89 天、或記錄上的暫存還有他 → 照舊 held、不結案。
+    func testMemberEventsForAPermanentlyDeletedChildAreSkippedInTheSameWrite() async throws {
+        let gone1 = memberAward("asg:gone:1", child: childB, delta: 3, seenAt: at(-60))
+        let gone2 = memberAward("asg:gone:2", child: childB, delta: 1, seenAt: at(-60))
+        let live = memberAward("asg:live", child: childA, delta: 2, seenAt: at(-60))
+        let own = award("asg:own-gone", child: childB, delta: 4)
+        func round(tombstoneDays: Double) -> CreatorRoundContent {
+            var round = content(localStars: [childA: 10], outbox: [own], memberEvents: [gone1, gone2, live])
+            round.snapshot = round.snapshot.replacingTombstones([
+                FamilySnapshotData.TombstoneSnap(id: childB, kind: Tombstone.Kind.profile.rawValue,
+                                                 deletedAt: at(-tombstoneDays * 86_400))
+            ])
+            return round
+        }
+
+        let gateway = await seeded(serverStars: [childA: 10])
+        let outcome = try await publish(gateway, record: try await gateway.fetchFamilyRecord(name: familyName),
+                                        content: round(tombstoneDays: 91))
+        XCTAssertEqual(Set(outcome.plan.result.heldForMissingChild.map(\.id)), [gone1.event.id, gone2.event.id, own.id],
+                       "前置：三筆都 held（小孩不在快照）")
+        XCTAssertEqual(outcome.extras.decided.decision(for: gone1.event.id), .skipped, "成員事件以略過結案")
+        XCTAssertEqual(outcome.extras.decided.decision(for: gone2.event.id), .skipped)
+        XCTAssertNil(outcome.extras.decided.decision(for: own.id), "建立者自己的事件不收（照舊走 outbox 90 天過期）")
+        XCTAssertFalse(outcome.extras.applied.contains(gone1.event.id), "略過不進 A")
+        XCTAssertFalse(outcome.extras.applied.contains(gone2.event.id))
+        XCTAssertTrue(outcome.extras.applied.contains(live.event.id), "其他小孩的事件照常套用")
+        XCTAssertEqual(outcome.values[childA]?.currentStars, 12, "V＝B＋其他小孩的 δ")
+        XCTAssertNil(outcome.values[childB], "已刪除的小孩不在 V")
+        XCTAssertEqual(outcome.plan.heldResolved, 2)
+        let written = DecidedStarEventSet.unpack(await gateway.fields(of: familyName)[FamilyRecordExtras.Key.decidedStarEvents]?.dataValue)
+        XCTAssertEqual(written.decision(for: gone1.event.id), .skipped, "和 A 同一次條件寫入")
+
+        // 對照一：墓碑 89 天 → 不結案。
+        let young = await seeded(serverStars: [childA: 10])
+        let notYet = try await publish(young, record: try await young.fetchFamilyRecord(name: familyName),
+                                       content: round(tombstoneDays: 89))
+        XCTAssertNil(notYet.extras.decided.decision(for: gone1.event.id), "墓碑未滿 90 天：照舊 held")
+        XCTAssertEqual(notYet.plan.heldResolved, 0)
+
+        // 對照二：記錄上的暫存還有他（另一台 park 中、或 vault 續帶中）→ 不結案。
+        let stash = StarsWrittenEntry(currentStars: 7, totalStarsEarned: 7, starsUpdatedAt: at(-200))
+        let carried = await seeded(serverStars: [childA: 10], extraFields: [
+            FamilyRecordExtras.Key.starsWritten: starsWrittenField([childA: entry(10, clock: at(-600)), childB: stash])
+        ])
+        let stashed = try await publish(carried, record: try await carried.fetchFamilyRecord(name: familyName),
+                                        content: round(tombstoneDays: 91))
+        XCTAssertNil(stashed.extras.decided.decision(for: gone1.event.id), "extStarsWritten 有他：照舊 held")
+
+        // 對照三：合併鏈上的成員快照有他 → 不結案。
+        let busy = await seeded(serverStars: [childA: 10])
+        var withMember = round(tombstoneDays: 91)
+        withMember.memberSnapshotChildIds = [childB]
+        let kept = try await publish(busy, record: try await busy.fetchFamilyRecord(name: familyName), content: withMember)
+        XCTAssertNil(kept.extras.decided.decision(for: gone1.event.id), "成員快照有他：照舊 held")
+    }
+
     /// 暫存的來源限定 `ServerBaseline`：從沒進過 canonical 的 parked 小孩沒有東西可帶（不會寫本機值）。
     func testParkedChildUnknownToTheServerIsNotCarried() async throws {
         let gateway = await seeded(serverStars: [childA: 5])

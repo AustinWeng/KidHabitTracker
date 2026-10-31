@@ -1871,7 +1871,10 @@ final class CloudKitSyncService {
                                                parkedChildIds: parked.union(self.vault.childIds(code: code, now: now)),
                                                // 1.17.2 X1（C1）：修剪 A／已決定時保留還在 active 成員記錄上的 id。
                                                eventPinning: CreatorEventPins.make(roster: roster, batch: batch,
-                                                                                   plan: plan))
+                                                                                   plan: plan),
+                                               // 1.17.3 3a：合併鏈上成員快照裡的小孩（成員按過［保留］或還在用的，held 事件不結案）。
+                                               memberSnapshotChildIds: Set(plan.chain.dropFirst()
+                                                   .flatMap { $0.children.compactMap(\.id) }))
                 }
         } catch let error as CreatorPublishError {
             switch error {
@@ -2027,6 +2030,8 @@ final class CloudKitSyncService {
             // 實測前必修 C：配對規則——跟著略過幾筆（含第二輪的扣星跟著退回、§6.5 捨棄的扣星）／退回等扣星幾筆。
             "paired=\(result.pairSkipped.count)/\(result.waitingForPairedDebit.count)",
             "held=\(result.heldForMissingChild.count)",
+            // 1.17.3 3a：指向已永久刪除小孩、這一輪以略過結案的成員事件。
+            "heldResolved=\(outcome.plan.heldResolved)",
             "unexplained=\(report.unexplained.count)",
             "deletions=\(deletions.detected)",
             "delayed=\(deletions.delayed)",

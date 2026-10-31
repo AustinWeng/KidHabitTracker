@@ -8,6 +8,7 @@ import XCTest
 /// | 項目 | 情境 | 測試 |
 /// |---|---|---|
 /// | G14 | 骨架：只推一個小孩的刪除時間 | `testHarness_ageChildDeletionMovesOnlyThatChild` |
+/// | 3a（H4-4） | 成員記錄塞滿指向已永久刪除小孩的事件 | `testH4_4_eventsForAPermanentlyDeletedChild_areResolvedAndStopBlocking` |
 @MainActor
 final class TimeTravelCreatorHousekeepingScenarioTests: TimeTravelSyncHarness {
 
@@ -100,6 +101,80 @@ final class TimeTravelCreatorHousekeepingScenarioTests: TimeTravelSyncHarness {
                        "成員重寫記錄之後仍是推過的時間")
         XCTAssertNil(p.creator.kid(kid2), "kid2 沒有復活")
         XCTAssertNil(p.member.kid(kid2), "kid2 沒有復活")
+    }
+
+    // MARK: - 3a（H4-4）：指向已永久刪除小孩的成員事件由建立者結案
+
+    /// 成員記錄上一整窗的 kid2 事件（held）、建立者刪掉 kid2：
+    /// * 刪除當下（墓碑新、刪除紀錄還在、vault 30 天內）：held、不進 A、**不**結案；
+    /// * 刪除推到 91 天前：建立者第一輪 `extStarsWritten` 還帶著 kid2（vault 續帶的暫存這一輪才丟），第二輪把記錄上那一整窗
+    ///   以 `.skipped` 記進已決定、A 不含、診斷 `heldResolved=`；
+    /// * 成員下一輪照 I5 從記錄與 outbox 拿掉，剩下沒上傳過的那幾筆送上去、再結案一次，outbox 清空；
+    /// * 之後 kid1 的新星星照常前進（canonical 10＋1）。
+    /// 修復前：第二輪之後已決定一筆都沒有，held 永遠沒有結局（第 5 步的斷言紅）。
+    func testH4_4_eventsForAPermanentlyDeletedChild_areResolvedAndStopBlocking() async throws {
+        let p = try await bringUp(kidStars: 10)
+        let kid1 = p.seed.kidId
+        let kid2 = try await addKid(on: p.creator)
+        try await memberRound(p, "3a-1 成員拿到 kid2")
+        XCTAssertNotNil(p.member.kid(kid2), "前置：成員有 kid2")
+
+        let bulk = try await bulkFillOutbox(on: p.member, kid: kid2, count: 2_100)
+        let bulkIds = Set(bulk.map(\.id))
+        try await memberRound(p, "3a-2 成員送出第一窗")
+        let recorded = Set(await memberRecordEvents().map(\.id)).intersection(bulkIds)
+        XCTAssertGreaterThan(recorded.count, 1_000, "前置：記錄上有一整窗的 kid2 事件")
+        XCTAssertLessThan(recorded.count, bulkIds.count, "前置：視窗沒有全部送上去（記錄上已有的佔滿視窗）")
+
+        try await deleteChildOnCreator(kid2, on: p.creator)
+        try await creatorRound(p, "3a-3 建立者刪掉 kid2")
+        let appliedAfterDelete = Set(await bulkServerApplied().entries.keys)
+        XCTAssertTrue(appliedAfterDelete.isDisjoint(with: bulkIds), "刪除當下：kid2 的事件不進 A（I5）")
+        let decidedAfterDelete = await bulkServerDecided()
+        XCTAssertTrue(bulkIds.allSatisfy { decidedAfterDelete.decision(for: $0) == nil },
+                      "刪除當下：還不是永久刪除（墓碑新、刪除紀錄還在、vault 30 天內），不結案")
+        let heldDiag = p.creator.service.creatorRoundDiagnostic ?? ""
+        XCTAssertFalse(heldDiag.contains("held=0 "), "刪除當下：診斷 held 大於 0（\(heldDiag)）")
+
+        try await memberRound(p, "3a-4 成員收到墓碑")
+        if p.member.kid(kid2) != nil {
+            XCTAssertTrue(TimeTravelAdapter.pendingRemoteChildDeletions().contains(kid2), "前置：成員出現兩段式卡片")
+            try await deleteChildOnCreator(kid2, on: p.member)
+            try await memberRound(p, "3a-4b 成員確認刪除")
+        }
+        XCTAssertNil(p.member.kid(kid2), "前置：kid2 已從成員 store 消失")
+
+        try await ageChildDeletion(kid2, byDays: 91)
+        try await creatorRound(p, "3a-5a 建立者（記錄上的 extStarsWritten 可能還帶著 kid2）")
+        try await creatorRound(p, "3a-5b 建立者再一輪")
+        let decided = await bulkServerDecided()
+        let unresolved = recorded.filter { decided.decision(for: $0) != .skipped }
+        XCTAssertTrue(unresolved.isEmpty, "3a：記錄上那一整窗都以略過結案（還有 \(unresolved.count) 筆沒有）")
+        let appliedAfterResolve = Set(await bulkServerApplied().entries.keys)
+        XCTAssertTrue(appliedAfterResolve.isDisjoint(with: bulkIds), "3a：結案是略過，不進 A")
+        let resolvedDiag = p.creator.service.creatorRoundDiagnostic ?? ""
+        XCTAssertTrue(resolvedDiag.contains("heldResolved=\(recorded.count)"), "3a：診斷記下結案筆數（\(resolvedDiag)）")
+        let kid1AfterResolve = try await requireServerKid(kid1).currentStars
+        XCTAssertEqual(kid1AfterResolve, 10, "3a：kid1 不受影響")
+
+        try await memberRound(p, "3a-6a 成員看到已決定")
+        let onRecordAfter = Set(await memberRecordEvents().map(\.id)).intersection(bulkIds)
+        XCTAssertTrue(onRecordAfter.isDisjoint(with: recorded), "成員：已結案的從記錄拿掉")
+        let leftInOutbox = Set(p.member.outbox.allEvents(code: code).map(\.event.id)).intersection(bulkIds)
+        XCTAssertEqual(leftInOutbox, bulkIds.subtracting(recorded), "成員：outbox 只剩從沒上傳過的那幾筆")
+        try await memberRound(p, "3a-6b 成員送出剩下的")
+        try await creatorRound(p, "3a-6c 建立者結案剩下的")
+        try await memberRound(p, "3a-6d 成員看到已決定")
+        let finalOutbox = Set(p.member.outbox.allEvents(code: code).map(\.event.id)).intersection(bulkIds)
+        XCTAssertTrue(finalOutbox.isEmpty, "成員：kid2 的事件全部有了結局（outbox 還有 \(finalOutbox.count) 筆）")
+        let finalRecord = Set(await memberRecordEvents().map(\.id)).intersection(bulkIds)
+        XCTAssertTrue(finalRecord.isEmpty, "成員：記錄上不再帶 kid2 的事件")
+
+        try await adjust(1, kid: kid1, on: p.member)
+        try await memberRound(p, "3a-7a 成員替 kid1 加一顆")
+        try await creatorRound(p, "3a-7b 建立者套用")
+        let kid1Final = try await requireServerKid(kid1).currentStars
+        XCTAssertEqual(kid1Final, 11, "kid1 的新星星照常前進")
     }
 
     // MARK: - 工具
