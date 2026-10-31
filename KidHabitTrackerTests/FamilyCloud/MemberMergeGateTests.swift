@@ -705,10 +705,11 @@ final class MemberMergeGateTests: XCTestCase {
 
         XCTAssertEqual(plan.chain.map(\.familyName), ["canonical", "比較舊", "比較新"])
         // PR7 驗收必修 3：合併過內容的那一位也帶著記錄上的暱稱（名單要更新 label）。
+        // 1.17.1 第二輪（M12）：也帶記錄的 modificationDate（名單的 lastSeenAt 記它）。
         XCTAssertEqual(plan.absorbed, [MemberMergeGate.AbsorbedMember(memberId: m1, recordChangeTag: "tag-1",
-                                                                      label: "媽媽的 iPhone"),
+                                                                      label: "媽媽的 iPhone", modificationDate: at(10)),
                                        MemberMergeGate.AbsorbedMember(memberId: m2, recordChangeTag: "tag-2",
-                                                                      label: "媽媽的 iPhone")])
+                                                                      label: "媽媽的 iPhone", modificationDate: at(20))])
         XCTAssertFalse(plan.stoppedEarly)
     }
 

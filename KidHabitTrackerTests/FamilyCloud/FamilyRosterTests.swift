@@ -157,7 +157,8 @@ final class FamilyRosterTests: XCTestCase {
         XCTAssertEqual(outcome.added, [])
         XCTAssertEqual(roster.members.count, 1, "名單一筆都沒有長大")
         let known = try XCTUnwrap(roster.member(memberId: "_known"))
-        XCTAssertEqual(known.lastSeenAt, at(60), "已知成員的最後出現時間照樣更新")
+        // 1.17.1 第二輪（M12）：最後出現時間記記錄的 modificationDate（`record` 預設 t0），不是查到的 at(60)。
+        XCTAssertEqual(known.lastSeenAt, t0, "已知成員的最後出現時間照樣更新")
     }
 
     // MARK: - 2. 核准：一定要家長 PIN（§3.4）
@@ -371,9 +372,10 @@ final class FamilyRosterTests: XCTestCase {
                              code: code, me: me, now: now)
 
         XCTAssertEqual(try XCTUnwrap(roster.member(memberId: "_quiet")).lastSeenAt, now.addingTimeInterval(-70 * 86_400))
-        XCTAssertEqual(Set(roster.staleMembers(now: now).map(\.memberId)), ["_quiet"], "pending 的另有核准卡")
+        XCTAssertEqual(Set(roster.staleMembers(now: now).map(\.memberId)), ["_quiet", "_waiting"],
+                       "久未同步照舊含 pending（30 天）")
         XCTAssertEqual(roster.staleContentMembers(now: now).map(\.memberId), ["_quiet"],
-                       "超過 60 天：合併關卡只收星星、不合併內容（.staleContent），家庭成員頁要標出來")
+                       "超過 60 天的 active：合併關卡只收星星、不合併內容（.staleContent），家庭成員頁要標出來；pending 不算")
         XCTAssertEqual(MemberMergeGate.contentStaleDays, 60)
     }
 
