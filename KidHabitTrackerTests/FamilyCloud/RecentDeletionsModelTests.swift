@@ -221,6 +221,80 @@ final class RecentDeletionsModelTests: XCTestCase {
         XCTAssertFalse(published.tombstones?.contains { $0.id == assignment.id } ?? false)
     }
 
+    /// 1.17.1 第二輪 M15：成員刪範本會連帶停用它的指派（N＋1 筆標記）。範本的 vault 帶著同一輪被刪的指派：
+    /// 先按指派的［復原］→ 要家長先復原範本（不然 `reconcileAssignments` 會立刻再停用、決定卻記成已復原）；
+    /// 按範本的［復原］→ 範本與指派一起回來、兩筆標記都消失、兩列都記成已復原；發布出去也都是活的。
+    func testRestoringATemplateAlsoRestoresTheAssignmentsDeletedWithIt() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.updatedAt = canonicalClock
+        kid.starsUpdatedAt = canonicalClock
+        let template = TaskTemplate(family: world.family, title: "刷牙", iconName: "tooth", category: .hygiene, difficulty: .easy)
+        template.updatedAt = canonicalClock
+        world.context.insert(template)
+        let assignment = TaskAssignment(template: template, assignedTo: kid, recurrenceRule: .daily)
+        assignment.updatedAt = canonicalClock
+        world.context.insert(assignment)
+        try world.context.save()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member)])
+        // 成員端 `TaskManagementView.deleteTemplates` 的做法：範本停用＋標記，指派也停用＋標記。
+        let memberSnapshot = try memberWorldSnapshot(cloning: world) { family2, _ in
+            let clone = try XCTUnwrap(family2.taskTemplates?.first { $0.id == template.id })
+            clone.isActive = false
+            clone.updatedAt = Date()
+            family2.appendTombstone(id: clone.id, kind: .template)
+            for linked in (clone.assignments ?? []) where linked.isActive {
+                linked.isActive = false
+                linked.updatedAt = Date()
+                family2.appendTombstone(id: linked.id, kind: .assignment)
+            }
+        }
+        await gateway.setMemberRecord(memberRecord(snapshot: memberSnapshot, tag: "tag-1"))
+        let service = makeService(gateway)
+        let round1 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(round1)
+        XCTAssertFalse(template.isActive)
+        XCTAssertFalse(assignment.isActive)
+
+        let model = service.makeRecentDeletionsModel(code: code)
+        model.reload(published: service.creatorDeletionLog)
+        XCTAssertEqual(model.rows.count, 2, "範本＋指派各一列")
+        let assignmentRow = try XCTUnwrap(model.rows.first { $0.kind == .assignment })
+        let templateRow = try XCTUnwrap(model.rows.first { $0.kind == .template })
+        let templateFile = try XCTUnwrap(vault.load(ref: try XCTUnwrap(templateRow.entry.vaultRef), code: code, device: device))
+        XCTAssertEqual(templateFile.payload.children.flatMap { $0.assignments.compactMap(\.id) }, [assignment.id],
+                       "範本的切片帶著同一輪被刪的指派")
+
+        XCTAssertThrowsError(try model.restore(assignmentRow, family: world.family, context: world.context,
+                                               proof: try proof(world))) { error in
+            XCTAssertEqual(error as? RecentDeletionError, .templateDeletedFirst("刷牙"))
+        }
+        XCTAssertFalse(assignment.isActive, "被擋下：什麼都沒動")
+        XCTAssertTrue(deletionStore.decided(code: code).isEmpty, "也沒有記成已復原")
+
+        XCTAssertEqual(try model.restore(templateRow, family: world.family, context: world.context, proof: try proof(world)),
+                       .restored)
+        XCTAssertTrue(template.isActive)
+        XCTAssertTrue(assignment.isActive, "指派跟著範本回來")
+        XCTAssertTrue(assignment.template?.id == template.id)
+        XCTAssertFalse(world.family.tombstones.contains { $0.id == template.id })
+        XCTAssertFalse(world.family.tombstones.contains { $0.id == assignment.id }, "指派的標記也消失")
+        TaskSchedulerService.reconcileAssignments(in: world.context, for: world.family)
+        XCTAssertTrue(assignment.isActive, "reconcile 不再把它停用")
+        XCTAssertEqual(Set(deletionStore.decided(code: code).map(\.kind)), ["template", "assignment"], "兩列都記成已復原")
+        XCTAssertTrue(deletionStore.decided(code: code).allSatisfy { $0.decision == .restored })
+
+        let round2 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(round2)
+        let published = try await serverSnapshot(gateway)
+        XCTAssertTrue(published.taskTemplates.contains { $0.id == template.id })
+        let publishedAssignment = try XCTUnwrap(published.children.first { $0.id == kid.id }?.assignments.first { $0.id == assignment.id })
+        XCTAssertTrue(publishedAssignment.isActive)
+        XCTAssertFalse(published.tombstones?.contains { $0.id == assignment.id || $0.id == template.id } ?? false)
+    }
+
     // MARK: - 2. 小孩：星星只走種子或 restore 事件
 
     /// 時數 0 → 成員的刪除立即 park → 家長按［刪除］（vault 重寫、暫存留 30 天）→ 在「最近刪除」復原：

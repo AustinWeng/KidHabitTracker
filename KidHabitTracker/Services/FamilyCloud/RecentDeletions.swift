@@ -263,8 +263,13 @@ enum VaultRestoreBuilder {
                                 stars seed: StarsValue?) -> FamilySnapshotData {
         switch kind {
         case .template:
+            // M15：範本切片帶著同一輪被連帶刪除的指派（殼層小孩，1.17.1 第二輪起）——一起改時鐘、一起復原。
+            // 舊的 vault 檔沒有 children，結果和以前相同。
             return VaultPayloadBuilder.shell(payload, taskTemplates: payload.taskTemplates.map {
                 $0.id == id ? restamped($0, updatedAt) : $0
+            }, children: payload.children.map { child in
+                replacing(child, assignments: child.assignments.map { restamped($0, updatedAt) },
+                          growthRecords: child.growthRecords, updatedAt: child.updatedAt, stars: nil)
             })
         case .reward:
             return VaultPayloadBuilder.shell(payload, rewards: payload.rewards.map {
@@ -387,6 +392,8 @@ enum RecentDeletionError: LocalizedError, Equatable {
     case unknownKind
     /// 這個小孩不在延遲清單（已到期、已撤銷、或這台不是建立者路線）。
     case notHeld
+    /// M15：指派的任務範本已經被刪，要先復原範本（範本會帶著同一次被刪的指派一起回來）。
+    case templateDeletedFirst(String)
 
     var errorDescription: String? {
         switch self {
@@ -407,6 +414,8 @@ enum RecentDeletionError: LocalizedError, Equatable {
             return String(localized: "這一筆的資料格式無法辨識。")
         case .notHeld:
             return String(localized: "這一筆已不在延遲發布中。")
+        case .templateDeletedFirst(let title):
+            return String(localized: "任務「\(title)」已被刪除，請先復原這個任務，它的指派會一起回來。")
         }
     }
 }
@@ -519,10 +528,20 @@ final class RecentDeletionsModel {
            (family.profiles ?? []).contains(where: { $0.role == .child && $0.id != id && $0.name == snap.name }) {
             throw RecentDeletionError.sameNameChild(snap.name)
         }
+        // M15：指派的範本已經被刪（停用）→ 復原指派也會被 `reconcileAssignments` 立刻再停用、決定卻記成已復原。
+        // 要家長先復原範本（範本的 vault 帶著同一輪被刪的指派，會一起回來）。
+        if kind == .assignment, let title = Self.retiredTemplateTitle(ofAssignment: id, in: file.payload, family: family) {
+            throw RecentDeletionError.templateDeletedFirst(title)
+        }
+        // M15：範本切片帶著的指派（舊檔沒有 → 空）。
+        let bundledAssignmentIds: [UUID] = kind == .template
+            ? file.payload.children.flatMap { $0.assignments.compactMap(\.id) } : []
 
         // 3. 復原快照：updatedAt 晚於本機與紀錄已知的同 (id, kind) 標記中最新的一筆 ＋ 1 秒。
+        //    範本帶著指派時，也要晚於那些指派的標記（整秒、標記贏平手）。
         let localTombstone = family.tombstones
-            .filter { $0.id == id && $0.kind == kind.rawValue }
+            .filter { ($0.id == id && $0.kind == kind.rawValue)
+                || ($0.kind == Tombstone.Kind.assignment.rawValue && bundledAssignmentIds.contains($0.id)) }
             .map(\.deletedAt).max() ?? .distantPast
         let latestTombstone = max(file.deletedAt, row.entry.deletedAt, localTombstone)
         let updatedAt = max(now, latestTombstone.addingTimeInterval(1))
@@ -547,6 +566,10 @@ final class RecentDeletionsModel {
             if family.tombstones.contains(where: { $0.id == id && $0.kind == kind.rawValue }) {
                 family.removeTombstone(id: id, kind: kind)
             }
+            for assignmentId in bundledAssignmentIds
+            where family.tombstones.contains(where: { $0.id == assignmentId && $0.kind == Tombstone.Kind.assignment.rawValue }) {
+                family.removeTombstone(id: assignmentId, kind: .assignment)
+            }
             try context.save()
         } catch {
             context.rollback()
@@ -556,7 +579,23 @@ final class RecentDeletionsModel {
         // 5. 決定；vault 檔留到 30 天（重按是 no-op：實體活著）。
         deletionStore.decide(entityId: id.uuidString, kind: kind.rawValue, deletedAt: row.entry.deletedAt,
                              decision: .restored, title: row.entry.title ?? file.title, code: code, now: now)
+        // M15：跟著回來的指派各自的那一列也記成已復原（鍵＝它們自己的 vault 檔，和摘要同一個整秒 deletedAt）。
+        for assignmentId in bundledAssignmentIds {
+            guard let entry = vault.latestEntry(kind: Tombstone.Kind.assignment.rawValue,
+                                                entityId: assignmentId.uuidString, code: code) else { continue }
+            deletionStore.decide(entityId: assignmentId.uuidString, kind: Tombstone.Kind.assignment.rawValue,
+                                 deletedAt: entry.deletedAt, decision: .restored, code: code, now: now)
+        }
         return .restored
+    }
+
+    /// M15：指派指向的範本在這台已經被刪（停用）時回範本標題；範本活著、或指派沒有範本 id（v3）→ nil。
+    static func retiredTemplateTitle(ofAssignment id: UUID, in payload: FamilySnapshotData, family: Family) -> String? {
+        guard let snap = payload.children.lazy.compactMap({ $0.assignments.first { $0.id == id } }).first,
+              let templateId = snap.templateId else { return nil }
+        let template = (family.taskTemplates ?? []).first { $0.id == templateId }
+        if let template, template.isActive { return nil }
+        return template?.title ?? snap.templateTitle
     }
 
     /// 實體是否已經活著（活著就不必重建，只記決定）。

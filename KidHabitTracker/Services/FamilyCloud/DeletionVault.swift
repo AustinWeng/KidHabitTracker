@@ -248,11 +248,15 @@ struct DeletionVault: Sendable {
               vaultDeviceName: String? = nil,
               now: Date) -> [DeletionKey: String] {
         var refs: [DeletionKey: String] = [:]
+        // 1.17.1 第二輪 M15：成員刪範本會連帶停用它的指派（同一輪 N＋1 筆）。範本的切片一併帶上同一輪被刪的指派，
+        // 復原範本時指派跟著回來（不然範本回來了、指派仍是停用；先復原指派又會被 `reconcileAssignments` 再停用）。
+        let sameRoundAssignmentIds = Set(deletions.filter { $0.kind == Tombstone.Kind.assignment.rawValue }.map(\.id))
         for deletion in deletions {
             guard let kind = Tombstone.Kind(rawValue: deletion.kind) else { continue }
             let stars = deletion.isChild ? canonicalStars[deletion.id] : nil
             guard let payload = VaultPayloadBuilder.slice(preRound, kind: kind, entityId: deletion.id,
-                                                          canonicalStars: stars) else { continue }
+                                                          canonicalStars: stars,
+                                                          sameRoundAssignmentIds: sameRoundAssignmentIds) else { continue }
             let file = VaultFile(kind: deletion.kind, entityId: deletion.id.uuidString,
                                  deletedAt: deletion.candidate.deletedAt, title: deletion.title,
                                  byMemberId: deletion.byMemberId, byLabel: byLabel(deletion.byMemberId),
@@ -350,14 +354,23 @@ struct DeletionVault: Sendable {
 enum VaultPayloadBuilder {
 
     /// 找不到實體 → nil（沒有東西可存）。
+    /// - Parameter sameRoundAssignmentIds: 範本專用（M15）：同一輪也被刪的指派 id；指向這個範本的那幾筆
+    ///   以殼層小孩一起放進切片（復原時一起回來）。
     static func slice(_ snapshot: FamilySnapshotData,
                       kind: Tombstone.Kind,
                       entityId id: UUID,
-                      canonicalStars: StarsValue? = nil) -> FamilySnapshotData? {
+                      canonicalStars: StarsValue? = nil,
+                      sameRoundAssignmentIds: Set<UUID> = []) -> FamilySnapshotData? {
         switch kind {
         case .template:
             guard let template = snapshot.taskTemplates.first(where: { $0.id == id }) else { return nil }
-            return shell(snapshot, taskTemplates: [template])
+            let bundled = snapshot.children.compactMap { child -> FamilySnapshotData.ChildSnap? in
+                let assignments = child.assignments.filter { assignment in
+                    assignment.templateId == id && (assignment.id.map { sameRoundAssignmentIds.contains($0) } ?? false)
+                }
+                return assignments.isEmpty ? nil : childShell(child, assignments: assignments, growthRecords: nil)
+            }
+            return shell(snapshot, taskTemplates: [template], children: bundled)
         case .reward:
             guard let reward = snapshot.rewards.first(where: { $0.id == id }) else { return nil }
             return shell(snapshot, rewards: [reward])

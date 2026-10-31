@@ -34274,6 +34274,30 @@
           }
         }
       }
+    },
+    "任務「%@」已被刪除，請先復原這個任務，它的指派會一起回來。": {
+      "comment": "1.17.1 第二輪 M15：最近刪除，先復原指派但範本已刪",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The task \"%@\" was deleted. Restore that task first — its assignments will come back with it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスク「%@」は削除されています。先にこのタスクを復元してください。割り当ても一緒に戻ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任務「%@」已被刪除，請先復原這個任務，它的指派會一起回來。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
