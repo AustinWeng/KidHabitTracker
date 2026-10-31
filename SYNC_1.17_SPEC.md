@@ -473,7 +473,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | 情況 | 行為 |
 |---|---|
 | 成員自己「離開家庭」或「清除這台」（會走到 DeviceLocalWipe） | 先做一次同步把 outbox 送出；送不出去時，列出「還有 N 筆星星變動沒有傳回」並要家長確認才繼續。接著把自己的記錄改成 state＝left，再刪除記錄，之後才清本機。刪除失敗（例如離線）時，放進 PendingMemberRecordCleanup，跨家庭保留，下次開 App、iCloud 可用時重試 |
-| 建立者裝置「只清除這台」或離開 | 同樣先同步發布自己的 outbox（建立者寫入即套用）；失敗時列出未發布的星星變動並警告。DeletionVault、AppliedMirror、PendingPublishJournal 一起清掉（清之前如果 PendingPublishJournal 不是空的，也要警告） |
+| 建立者裝置「只清除這台」或離開 | 同樣先同步發布自己的 outbox（建立者寫入即套用）；失敗時列出未發布的星星變動並警告。DeletionVault、AppliedMirror、PendingPublishJournal 一起清掉（清之前如果 PendingPublishJournal 不是空的，也要警告）。1.17.3：這台走過建立者路線（role＝creator）就盤點；雙向沒有在這台啟用時（開關關閉期間、重新打開後第一次發布成功之前）outbox 不算（效果已照 1.16 上傳），journal 照算（state-only 發布不帶 journal，關閉期間送不出去） |
 | 建立者移除成員 | 名單設為 status＝removed，隨 family-<code> 一起寫入。建立者之後忽略這位成員的記錄。被移除的 1.17 裝置下一輪會看到自己被移除：停止寫入、刪掉自己的記錄，並顯示「你已被移出這個家庭」頁 |
 | 成員換 Apple ID、登出 iCloud、刪了 App | 舊記錄刪不掉，變成孤兒記錄。建立者批次讀取時發現記錄已經 30 天沒更新，就在名單上標成「久未同步」，由家長決定是否移除。孤兒記錄大多是 idle，不帶內容 |
 | 讀取權 | 「移除」只是不再採納他的修改，並沒有收回讀取權：他仍然知道代碼，FamilySync 是 `_world`＝Read。這一點要在移除確認頁照實寫。換代碼列入後續版本 |

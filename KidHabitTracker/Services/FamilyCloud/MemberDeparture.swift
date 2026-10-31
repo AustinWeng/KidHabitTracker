@@ -68,6 +68,19 @@ struct MemberDeparture {
         return state.role == FamilySyncRoute.creator.diagnosticName && state.activated
     }
 
+    /// 1.17.3（審查 P3-7）：這台在這個代碼上走過建立者雙向路線嗎（**不看** `activated`）。「只清除這台」用它決定要不要
+    /// 盤點 `PendingPublishJournal`。
+    ///
+    /// 和 `isCreatorRoute` 分開的理由：關閉期間（或開過再關之後重新打開、第一次發布成功之前）`activated` 是 false，
+    /// outbox 事件的效果已經照 1.16 上傳、不該再問（1.17.2 P3-7）；可是 journal 裡開著時偵測到、還沒寫進
+    /// `extDeletionLogJSON` 的刪除紀錄不一樣——state-only 發布只帶記錄上既有的刪除紀錄，關閉期間沒有任何一條路會發布
+    /// journal，清掉就永遠送不出去。所以 journal 的盤點只看這個（role＝creator），outbox 的盤點才看 `isCreatorRoute`。
+    /// 開關從沒開過時沒有這個 key → false，呼叫端走和 1.16 逐字相同的路。
+    static func hasCreatorRole(code: String, defaults: UserDefaults = .standard) -> Bool {
+        guard !code.isEmpty, let state = MemberSyncState.load(code: code, in: defaults) else { return false }
+        return state.role == FamilySyncRoute.creator.diagnosticName
+    }
+
     /// 1.17.1 第二輪（H3）：建立者裝置「只清除這台」之前的盤點。以前建立者分支直接清掉 outbox／vault／journal，
     /// 上次加星後離線的話，那幾筆星星變動與刪除紀錄就跟著裝置一起消失、沒有任何警告。
     struct CreatorReadiness: Sendable, Equatable {
@@ -85,10 +98,14 @@ struct MemberDeparture {
     }
 
     /// 正式路徑：讀這台的 outbox 與 `<code>.deletions.json`。
+    /// 1.17.3（審查 P3-7）：`countsOutbox` 為 false（雙向沒有在這台啟用：關閉期間、或重新打開後第一次發布成功之前）時
+    /// 只盤點 journal——outbox 事件的效果已經照 1.16 上傳；journal 的刪除紀錄沒有，仍要問。
     static func creatorReadiness(code: String,
                                  outbox: StarEventOutbox = .default(),
-                                 deletionStore: CreatorDeletionStore = .default()) -> CreatorReadiness {
-        creatorReadiness(outboxEvents: outbox.committedEvents(code: code), journal: deletionStore.entries(code: code))
+                                 deletionStore: CreatorDeletionStore = .default(),
+                                 countsOutbox: Bool = true) -> CreatorReadiness {
+        creatorReadiness(outboxEvents: countsOutbox ? outbox.committedEvents(code: code) : [],
+                         journal: deletionStore.entries(code: code))
     }
 
     /// ①＋②：先送一次，再盤點還剩幾筆。

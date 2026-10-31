@@ -394,13 +394,15 @@ final class MemberDepartureTests: XCTestCase {
     }
 
     /// 接線：建立者分支先 `syncAndWait`、再盤點，有剩就出確認（「仍要清除」才繼續），之後才 arm。
+    /// 1.17.3（審查 P3-7）：分支的進入條件從 `isCreatorRoute`（要 activated）改成 `hasCreatorRole`（只看 role），
+    /// 盤點帶 `countsOutbox`——這支釘的分支字串正是這次要反轉的行為，所以跟著改；順序（送 → 盤點 → 問 → arm）不變。
     func testCreatorClearThisDeviceSyncsAndAsksBeforeWiping() throws {
         let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
         let armBody = try body(of: "private func armDeferredDeviceWipe()", in: settings)
-        let branch = try XCTUnwrap(armBody.range(of: "MemberDeparture.isCreatorRoute(code: familyCode)"))
+        let branch = try XCTUnwrap(armBody.range(of: "MemberDeparture.hasCreatorRole(code: familyCode)"))
         let tail = armBody[branch.lowerBound...]
         let sync = try XCTUnwrap(tail.range(of: "syncService.syncAndWait("))
-        let count = try XCTUnwrap(tail.range(of: "MemberDeparture.creatorReadiness(code: code)"))
+        let count = try XCTUnwrap(tail.range(of: "MemberDeparture.creatorReadiness(code: code, countsOutbox: countsOutbox)"))
         let ask = try XCTUnwrap(tail.range(of: "creatorUnpublished = readiness"))
         let arm = try XCTUnwrap(tail.range(of: "DeviceLocalWipe.armClearingLocalState()"))
         XCTAssertLessThan(sync.lowerBound, count.lowerBound, "先送一次再盤點")
@@ -446,7 +448,8 @@ final class MemberDepartureTests: XCTestCase {
 
     /// 1.17.2（P3-7）：開關開過再關——`StarEventRecorder.deactivate` 只把 `activated` 翻成 false，
     /// `MemberSyncState` 還在、role 仍是 creator。以前 `isCreatorRoute` 照樣是 true，「只清除這台」把效果已經照 1.16
-    /// 上傳過的 outbox 事件算成「沒發布」多問一次；現在關閉期間是 false，走和 1.16 逐字相同的清除，不多問。
+    /// 上傳過的 outbox 事件算成「沒發布」多問一次；現在關閉期間是 false，outbox 不算、不為它多問。
+    /// （1.17.3 審查 P3-7：journal 仍會盤點，見 `testCreatorClearStillCountsTheJournalWhileTheSwitchIsOff`。）
     func testIsCreatorRouteIsFalseWhileTheSwitchIsOffSoClearingDoesNotAskAgain() throws {
         let outbox = makeOutbox()
         let deletionStore = CreatorDeletionStore(directory: outbox.directory)
@@ -469,7 +472,7 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertEqual(MemberDeparture.creatorReadiness(code: code, outbox: outbox, deletionStore: deletionStore)
                         .unpublishedStarEvents, 1, "前置：outbox 裡那一筆還在（效果已經照 1.16 上傳）")
         XCTAssertFalse(MemberDeparture.isCreatorRoute(code: code, defaults: defaults),
-                       "關閉期間不走建立者的盤點：「只清除這台」不多問")
+                       "關閉期間 outbox 不算：「只清除這台」不為它多問")
         XCTAssertFalse(MemberDeparture.isMemberRoute(code: code, defaults: defaults))
 
         // 重新打開（下一輪 `activateCreatorRecorder`）→ 又是建立者雙向路線。
@@ -479,17 +482,74 @@ final class MemberDepartureTests: XCTestCase {
     }
 
     /// 1.17.2（P3-7）接線：建立者分支送完一輪之後**再判一次**——這一輪才看到開關關閉（記錄器剛停用、已照 1.16 上傳）
-    /// 就不盤點、不問。
+    /// 就不算 outbox。
+    /// 1.17.3（審查 P3-7）：再判的結果只決定**要不要算 outbox**（`countsOutbox`），journal 一律盤點；分支本身不再用
+    /// `isCreatorRoute` 擋。這支以前釘的是「再判通過才盤點（整個不盤點）」，正是這次要反轉的行為，所以跟著改。
     func testCreatorClearThisDeviceRechecksTheRouteAfterSyncing() throws {
         let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
         let armBody = try body(of: "private func armDeferredDeviceWipe()", in: settings)
-        let branch = try XCTUnwrap(armBody.range(of: "MemberDeparture.isCreatorRoute(code: familyCode)"))
+        XCTAssertNil(armBody.range(of: "MemberDeparture.isCreatorRoute(code: familyCode)"),
+                     "P3-7：分支不看 activated（關閉期間 journal 仍要盤點）")
+        let branch = try XCTUnwrap(armBody.range(of: "MemberDeparture.hasCreatorRole(code: familyCode)"))
         let tail = armBody[branch.upperBound...]
         let sync = try XCTUnwrap(tail.range(of: "syncService.syncAndWait("))
-        let recheck = try XCTUnwrap(tail.range(of: "MemberDeparture.isCreatorRoute(code: code)"))
-        let count = try XCTUnwrap(tail.range(of: "MemberDeparture.creatorReadiness(code: code)"))
+        let recheck = try XCTUnwrap(tail.range(of: "let countsOutbox = MemberDeparture.isCreatorRoute(code: code)"))
+        let count = try XCTUnwrap(tail.range(of: "MemberDeparture.creatorReadiness(code: code, countsOutbox: countsOutbox)"))
         XCTAssertLessThan(sync.lowerBound, recheck.lowerBound, "送完一輪才再判")
-        XCTAssertLessThan(recheck.lowerBound, count.lowerBound, "再判通過才盤點")
+        XCTAssertLessThan(recheck.lowerBound, count.lowerBound, "再判的結果決定盤點要不要算 outbox")
+    }
+
+    /// 1.17.3（審查 P3-7）：開關開過再關（`activated` 是 false）——outbox 不算（效果已經照 1.16 上傳），但 journal 裡開著時
+    /// 偵測到、還沒寫進 `extDeletionLogJSON` 的刪除紀錄照樣盤點、要家長確認：state-only 發布只帶記錄上既有的刪除紀錄，
+    /// 關閉期間沒有任何一條路送得出去。journal 空的時候關閉期間不問；開關從沒開過（沒有 key）時兩個判定都是 false（1.16）。
+    func testCreatorClearStillCountsTheJournalWhileTheSwitchIsOff() throws {
+        let outbox = makeOutbox()
+        let deletionStore = CreatorDeletionStore(directory: outbox.directory)
+        StarEventRecorder.shared.configure(outbox: outbox, defaults: defaults)
+        defer { StarEventRecorder.shared.configure(outbox: .default(), defaults: .standard) }
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: "e", by: StarEvent.creatorAuthor),
+                                          generation: 1, role: FamilySyncRoute.creator.diagnosticName)
+        // 開著時：記下一筆星星變動、偵測到一筆刪除，都還沒發布；接著開關關閉（.legacy 分支只 deactivate）。
+        let event = StarEvent.general(src: StarEventSource.adjustment(), child: UUID(), dCur: 5, dTot: 5,
+                                      ep: "e", by: StarEvent.creatorAuthor)
+        _ = try outbox.appendPending(event, code: code, epoch: "e")
+        try outbox.commit(ids: [event.id], code: code)
+        let entry = DeletionLogEntry(kind: "profile", entityId: UUID().uuidString, deletedAt: now, title: "小倢",
+                                     decision: DeletionDecision.deleted.rawValue)
+        XCTAssertTrue(deletionStore.record([entry], code: code))
+        StarEventRecorder.shared.deactivate(code: code)
+
+        XCTAssertFalse(MemberDeparture.isCreatorRoute(code: code, defaults: defaults), "前置：關閉期間 outbox 不算")
+        XCTAssertTrue(MemberDeparture.hasCreatorRole(code: code, defaults: defaults),
+                      "P3-7：關閉期間照樣走建立者的清除分支（要盤點 journal）")
+        XCTAssertFalse(MemberDeparture.isMemberRoute(code: code, defaults: defaults))
+        let paused = MemberDeparture.creatorReadiness(
+            code: code, outbox: outbox, deletionStore: deletionStore,
+            countsOutbox: MemberDeparture.isCreatorRoute(code: code, defaults: defaults))
+        XCTAssertEqual(paused, MemberDeparture.CreatorReadiness(unpublishedStarEvents: 0, unpublishedDeletionEntries: 1),
+                       "P3-7：outbox 不算（已照 1.16 上傳），journal 的一筆照算")
+        XCTAssertTrue(paused.needsConfirmation, "P3-7：關閉期間有沒發布的刪除紀錄，清除前要問")
+
+        deletionStore.clear([entry], code: code)
+        XCTAssertFalse(MemberDeparture.creatorReadiness(code: code, outbox: outbox, deletionStore: deletionStore,
+                                                        countsOutbox: false).needsConfirmation,
+                       "journal 空了：關閉期間不問（outbox 那一筆不算）")
+
+        // 重新打開（activated）：兩邊都算。
+        XCTAssertTrue(deletionStore.record([entry], code: code))
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: "e", by: StarEvent.creatorAuthor),
+                                          generation: 2, role: FamilySyncRoute.creator.diagnosticName)
+        XCTAssertEqual(MemberDeparture.creatorReadiness(
+                           code: code, outbox: outbox, deletionStore: deletionStore,
+                           countsOutbox: MemberDeparture.isCreatorRoute(code: code, defaults: defaults)),
+                       MemberDeparture.CreatorReadiness(unpublishedStarEvents: 1, unpublishedDeletionEntries: 1))
+
+        // 開關從沒開過＝沒有這個 key：兩個判定都是 false，走和 1.16 逐字相同的清除。
+        StarEventRecorder.shared.deactivate(code: code)
+        MemberSyncState.clear(code: code, in: defaults)
+        XCTAssertFalse(MemberDeparture.hasCreatorRole(code: code, defaults: defaults))
+        XCTAssertFalse(MemberDeparture.isCreatorRoute(code: code, defaults: defaults))
+        XCTAssertFalse(MemberDeparture.hasCreatorRole(code: "", defaults: defaults))
     }
 
     /// 1.17.1 第二輪（M13）：清除也刪 §6 啟用前的備份（明文完整家庭資料）——只刪這個代碼的。

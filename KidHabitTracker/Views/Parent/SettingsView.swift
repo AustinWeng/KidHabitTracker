@@ -1401,20 +1401,21 @@ struct SettingsView: View {
         }
         // 1.17.1 第二輪（H3）：建立者路線也先送一次——上次加星或刪除後離線的話，outbox 與
         // PendingPublishJournal 裡還有沒發布的東西，清掉就永遠送不出去。送完還有剩就列筆數、要家長確認。
-        // 1.17.2（P3-7）：判定要 `MemberSyncState.<code>` 的 role＝creator **而且 activated**。開關從沒開過時
-        // 沒有這個 key；開過再關時 key 還在（role 仍是 creator），但 `activated` 是 false——那段期間建立者照 1.16
-        // 上傳，outbox 事件的效果已經在上傳的星星裡，不該再算成「沒發布」。這兩種都走下面和 1.16 逐字相同的兩行。
-        if MemberDeparture.isCreatorRoute(code: familyCode), let family = families.first {
+        // 1.17.3（審查 P3-7）：進這一段看 `hasCreatorRole`（role＝creator，**不看** activated）；開關從沒開過時沒有
+        // 這個 key，走下面和 1.16 逐字相同的兩行。1.17.2 曾改成要 activated，副作用是關閉期間（或重新打開、第一次發布
+        // 成功之前）不再盤點 journal：開著時偵測到、還沒發布的刪除紀錄，state-only 發布不會帶，關閉期間沒有任何一條路
+        // 送得出去，就這樣跟著清掉。現在 journal 一律盤點；outbox 才看 `isCreatorRoute`（activated）——關閉期間建立者照
+        // 1.16 上傳，outbox 事件的效果已經在上傳的星星裡，不該再算成「沒發布」。
+        if MemberDeparture.hasCreatorRole(code: familyCode), let family = families.first {
             let code = familyCode
             let profiles = allProfiles
             let context = modelContext
             let confirmed = memberDepartureConfirmed
             Task { @MainActor in
                 _ = await syncService.syncAndWait(family: family, profiles: profiles, context: context)
-                // 這一輪才看到開關關閉（記錄器剛停用、這一輪已照 1.16 上傳）：同上，不問。
-                let readiness = MemberDeparture.isCreatorRoute(code: code)
-                    ? MemberDeparture.creatorReadiness(code: code)
-                    : MemberDeparture.CreatorReadiness(unpublishedStarEvents: 0, unpublishedDeletionEntries: 0)
+                // 送完一輪再判一次：這一輪才看到開關關閉（記錄器剛停用、這一輪已照 1.16 上傳）也算「沒有啟用」，不算 outbox。
+                let countsOutbox = MemberDeparture.isCreatorRoute(code: code)
+                let readiness = MemberDeparture.creatorReadiness(code: code, countsOutbox: countsOutbox)
                 if readiness.needsConfirmation && !confirmed {
                     creatorUnpublished = readiness
                     return
