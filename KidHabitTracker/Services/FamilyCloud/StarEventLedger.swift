@@ -609,6 +609,8 @@ enum StarEventLedger {
     /// 接受窗口（§4.4 I3）：以 `serverSeenAt` 計，窗口＝保留期 − 30 天。
     static func isWithinAcceptanceWindow(serverSeenAt: Date, now: Date,
                                          retentionDays: UInt32 = AppliedStarEventSet.defaultRetentionDays) -> Bool {
+        // F13：任一端的時間早於 epochStart＝裝置時鐘設錯（成員端的 serverSeenAt 是自己的 `at`），視為窗口內。
+        if ExtDay.isBeforeEpoch(now) || ExtDay.isBeforeEpoch(serverSeenAt) { return true }
         let today = ExtDay.day(for: now)
         let seen = ExtDay.day(for: serverSeenAt)
         guard today > seen else { return true }
