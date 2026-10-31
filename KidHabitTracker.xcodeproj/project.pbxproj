@@ -223,6 +223,7 @@
 		C7387556E346DF6069F3E2FE /* DemoAgreementSeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE6C8FB2BEAD163EE95394A7 /* DemoAgreementSeedTests.swift */; };
 		C7C5DD9264C0F30118314143 /* StarEventLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A1D2A836AEED8D6633992E /* StarEventLedger.swift */; };
 		CCAAD73473E01D9B9B139334 /* DiaryAudioValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658006D0D0A8E7248C2BB87C /* DiaryAudioValidator.swift */; };
+		CCFC8D08908727445B8961C5 /* MemberOutboxSiblingResolutionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6694F00423287FEAE93E6C58 /* MemberOutboxSiblingResolutionTests.swift */; };
 		CDB34CCC4EE386CB204DBE61 /* LevelDefinition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FEE585742D4D2BC632C44D /* LevelDefinition.swift */; };
 		CE6E97F039928E379B2AABD6 /* ConfirmationCardsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56B259A1CC33430FFB13221E /* ConfirmationCardsTests.swift */; };
 		CF67C51100F15655B7DC0A4E /* who_lms_boys.json in Resources */ = {isa = PBXBuildFile; fileRef = E10B30106F7B32B565E5294C /* who_lms_boys.json */; };
@@ -439,6 +440,7 @@
 		65AC923F17972B1CA08BF451 /* Enums.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Enums.swift; sourceTree = "<group>"; };
 		65B251B82E9FFCFDEC0CC8BD /* TravelShareUIText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelShareUIText.swift; sourceTree = "<group>"; };
 		663C4CD7181F410D2F4B8B2F /* MergeSemanticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MergeSemanticsTests.swift; sourceTree = "<group>"; };
+		6694F00423287FEAE93E6C58 /* MemberOutboxSiblingResolutionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberOutboxSiblingResolutionTests.swift; sourceTree = "<group>"; };
 		68CE204F9E3EC4D8226AA775 /* MemberActivationFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberActivationFlow.swift; sourceTree = "<group>"; };
 		699184756EBB2FA7E504CD17 /* TravelPhoto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelPhoto.swift; sourceTree = "<group>"; };
 		6C67B4FE2924A44075E8C467 /* DiaryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryDetailView.swift; sourceTree = "<group>"; };
@@ -630,6 +632,7 @@
 				901B8FB0CB8A08269CE51995 /* MemberActivationTests.swift */,
 				77E8147775151417474D6456 /* MemberDepartureTests.swift */,
 				B6FF61C4DC140834D6198646 /* MemberMergeGateTests.swift */,
+				6694F00423287FEAE93E6C58 /* MemberOutboxSiblingResolutionTests.swift */,
 				7DBB6F38FA2A17E74F6B359A /* MemberRecordStoreTests.swift */,
 				1DAA655193023A861131A411 /* MemberRouteTests.swift */,
 				2B18D8FD1FE34FA0FBAC0ECF /* PendingPublishJournalTests.swift */,
@@ -1429,6 +1432,7 @@
 				C29665090B371B6B09FD1B5A /* MemberActivationTests.swift in Sources */,
 				172A0BEB0A52814718A56D1B /* MemberDepartureTests.swift in Sources */,
 				290D6D3EFEA7448D8D6DEB9E /* MemberMergeGateTests.swift in Sources */,
+				CCFC8D08908727445B8961C5 /* MemberOutboxSiblingResolutionTests.swift in Sources */,
 				65C361B64248734FB91EC570 /* MemberRecordStoreTests.swift in Sources */,
 				D1086584B5E4EA7E58225563 /* MemberRouteTests.swift in Sources */,
 				7A616E231D7BB1BB5BA59642 /* MergeSemanticsTests.swift in Sources */,

@@ -1441,6 +1441,11 @@ final class CloudKitSyncService {
             generation: Int(generation),
             role: FamilySyncRoute.member.diagnosticName
         )
+        // 1.17.2 X1（C2）：上傳超過 90 天、記錄上已經沒有、A／已決定也沒有的自己事件＝同一個 Apple ID 的另一台
+        // 看過它的結局之後把它從記錄上拿掉（A 之後又修剪了）。不再送出，也不算進顯示值（規格 §4.4 I3）。
+        // 走到這裡＝記錄就是自己的（.mine）、這台在目前世代的 activation 裡，兩者是同一條記錄血緣。
+        // 記錄上的事件有任何一筆解不開時這一輪不做（不知道記錄上有什麼，寧可多送）。
+        pruneSiblingResolvedMemberOutbox(code: code, existing: existing, extras: gate.extras)
         // 1.17.1 第二輪（D）：90 天移進 `expired` 的目前世代事件照樣送、照樣算進顯示值（`expired` 只影響提示）——
         // 年齡由建立者以成員記錄的伺服器時間判，記錄上還帶著它們。
         let events = MemberRecordPlanner.mergeEvents(
@@ -1528,6 +1533,13 @@ final class CloudKitSyncService {
             memberLastWrite = (tag, writeStartedAt)
             memberClockAheadBy = MemberClockSkew.aheadBy(localWriteStartedAt: writeStartedAt,
                                                          serverModifiedAt: saved.modificationDate)
+        }
+        // 1.17.2 X1（C2）：記錄上真的有的 outbox 事件記下第一次上傳的時間（伺服器時間）。**一定要在寫入成功的同一輪**：
+        // 兄弟裝置情境（X1-b）裡這台上傳完就閒置了，沒有下一輪可以補。沒有寫（內容沒變）時，記錄上既有的事件也算
+        // 上傳過，時間取那一版記錄的伺服器時間（只會比真正第一次上傳晚，方向保守）。寫檔失敗只是少一層保護。
+        if let uploaded = saved ?? existing {
+            let onRecord = Set(StarEvent.decodeList(uploaded.starEventsJSON).events.map(\.id))
+            try? starOutbox.markUploaded(ids: onRecord, at: uploaded.modificationDate ?? writeStartedAt, code: code)
         }
         // ⑧ F12：成員路線的每一條出口都是 false。
         return false
@@ -2128,6 +2140,21 @@ final class CloudKitSyncService {
             return
         }
         SkippedStarEventsNotice.add(resolution.skippedIds.count, code: code)
+    }
+
+    /// 1.17.2 X1（C2）：`MemberOutboxResolution.resolvedBySibling` 的移除點（成員路線、§6 閘門之後、⑥b 之前）。
+    /// 記錄上的事件解不開（整包或單筆）時不做：不知道記錄上有什麼，就不能說「記錄上已經沒有」。
+    /// 寫檔失敗就這一輪不移除（下一輪再試；這幾筆照舊送出，建立者端的保留集合仍會擋住已在 A 的）。
+    private func pruneSiblingResolvedMemberOutbox(code: String, existing: MemberRecordDTO?, extras: FamilyRecordExtras) {
+        guard let existing else { return }
+        let recorded = StarEvent.decodeList(existing.starEventsJSON)
+        guard recorded.issues.isEmpty else { return }
+        let resolved = MemberOutboxResolution.resolvedBySibling(
+            stored: starOutbox.allEvents(code: code),
+            recordedIds: Set(recorded.events.map(\.id)),
+            applied: extras.applied, decided: extras.decided, now: Date())
+        guard !resolved.isEmpty else { return }
+        try? starOutbox.remove(ids: resolved, code: code)
     }
 
     /// 成員狀態卡的兩個一次性提示（過期、被略過）的筆數，值真的變了才寫。

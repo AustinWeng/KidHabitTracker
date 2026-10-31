@@ -21,6 +21,9 @@ import Foundation
 ///
 /// 線上格式是**平的**：事件本身的欄位（§4.1）再加一個 `st`，所以
 /// `{"id":…,"src":…,"dCur":5,"dTot":5,"at":…,"ep":…,"by":…,"st":"c"}`。
+/// 1.17.2 X1（C2）：上傳過的事件多一個 `"up"`（第一次出現在伺服器上成員記錄裡的伺服器時間，ISO8601）。
+/// 只存在本機 outbox 檔，**不會進成員記錄**（`StarEvent.encode` 不知道這個欄位）。舊 build 讀到時忽略、
+/// 重寫時丟掉（只有降版才會遇到），失效方向是「少了這一層保護」，不是事件遺失。
 struct StoredStarEvent: Codable, Sendable, Equatable {
 
     /// `p`＝已寫檔、本機 store 還沒存檔成功；`c`＝已確認。
@@ -32,25 +35,36 @@ struct StoredStarEvent: Codable, Sendable, Equatable {
 
     var event: StarEvent
     var st: State
+    /// 1.17.2 X1（C2）：這筆事件**第一次**出現在伺服器上這個 Apple ID 的成員記錄裡的時間（寫入成功時伺服器回的
+    /// modificationDate）。nil＝還沒上傳過（或舊版 build 記的）。`MemberOutboxResolution.resolvedBySibling` 用它判斷
+    /// 「上傳很久、記錄上已經沒有、A 也沒有」＝同一個 Apple ID 的另一台已經看過它的結局。
+    var upAt: Date?
 
-    init(event: StarEvent, st: State) {
+    init(event: StarEvent, st: State, upAt: Date? = nil) {
         self.event = event
         self.st = st
+        self.upAt = upAt
     }
 
-    private enum StateKey: String, CodingKey { case st }
+    private enum StateKey: String, CodingKey {
+        case st
+        case upAt = "up"
+    }
 
     /// 少了 `st` 的舊檔一律視為 `.committed`——失效方向要是「事件還在」，不是「事件不見」。
+    /// `up` 解不開就當成沒有（失效方向＝少一層保護，不是丟事件）。
     init(from decoder: Decoder) throws {
         event = try StarEvent(from: decoder)
         let container = try decoder.container(keyedBy: StateKey.self)
         st = (try? container.decode(State.self, forKey: .st)) ?? .committed
+        upAt = (try? container.decodeIfPresent(Date.self, forKey: .upAt)) ?? nil
     }
 
     func encode(to encoder: Encoder) throws {
         try event.encode(to: encoder)
         var container = encoder.container(keyedBy: StateKey.self)
         try container.encode(st, forKey: .st)
+        if let upAt { try container.encode(upAt, forKey: .upAt) }
     }
 }
 
@@ -213,6 +227,21 @@ struct StarEventOutbox: Sendable {
         file.events.removeAll { ids.contains($0.event.id) }
         file.expired.removeAll { ids.contains($0.id) }
         guard file.events.count + file.expired.count != before else { return }
+        try write(file, code: code)
+    }
+
+    /// 1.17.2 X1（C2）：成員記錄寫入成功之後，記錄上這幾筆事件**第一次**上傳的時間。只填還沒有 `upAt` 的
+    /// （第一次上傳的時間不被之後的重寫蓋掉），有變動才寫一次檔。
+    func markUploaded(ids: Set<UUID>, at date: Date, code: String) throws {
+        guard !ids.isEmpty else { return }
+        var file = load(code: code).file
+        var changed = false
+        for index in file.events.indices
+        where file.events[index].upAt == nil && ids.contains(file.events[index].event.id) {
+            file.events[index].upAt = date
+            changed = true
+        }
+        guard changed else { return }
         try write(file, code: code)
     }
 

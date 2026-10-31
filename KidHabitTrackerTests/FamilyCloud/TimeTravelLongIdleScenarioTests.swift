@@ -9,6 +9,7 @@ import XCTest
 /// |---|---|---|
 /// | G10 | 骨架：`advance` 推 A／已決定的天數與建立者鏡像 | `testHarness_advanceAgesExtDays` |
 /// | X1-a | T2：成員 iPad 閒置 125 天，A 在第 121 天修剪 | `testX1_T2_memberIdle125Days_eventAppliedOnce` |
+/// | X1-b | 同一個 Apple ID 的兄弟裝置天天用、這台閒置 125 天 | `testX1_siblingIdle125Days_outboxEventNotResent` |
 @MainActor
 final class TimeTravelLongIdleScenarioTests: TimeTravelSyncHarness {
 
@@ -97,5 +98,55 @@ final class TimeTravelLongIdleScenarioTests: TimeTravelSyncHarness {
                       "X1-a：記錄上已經沒有 e，A 照常修剪")
         try await memberRound(p, "X1-a-5 iPad 再一輪")
         XCTAssertEqual(p.member.stars(kid), base + earned.delta, "X1-a：iPad 最終＝canonical")
+    }
+
+    /// X1-b（同一個 Apple ID 的兄弟成員裝置）：iPad（B1）第 0 天核准、送出 e 之後閒置；iPhone（B2）天天用，
+    /// 第 2 天看到 e 在 A 就把它從記錄上拿掉。第 121 天 A 修剪 e（記錄上已經沒有，照常剪）。
+    /// 第 125 天 B1 回來：outbox 裡的 e 已上傳超過 90 天、記錄上沒有、A 也沒有 → 視為兄弟裝置處理過（C2 upAt 規則），不再送出。
+    /// 修復前：B1 把 e 聯集回記錄，建立者第二次套用（10＋2δ）。
+    func testX1_siblingIdle125Days_outboxEventNotResent() async throws {
+        let p = try await bringUp(kidStars: 10)
+        let kid = p.seed.kidId
+        let base = try await requireServerKid(kid).currentStars
+        let b2 = try await joinSiblingOfMember(mirrorOf: p.member, seed: p.seed)
+        let review = try await memberActivation(on: b2, expecting: .secondDevice, keep: true, deviceTag: "b2-tag")
+        XCTAssertEqual(review.phase, .activated, "前置：B2 §6.4 完成（\(review.diagnostic ?? "-")）")
+        try await round(b2, "X1-b 前置 B2 第一輪")
+
+        let earned = try await completeTask(p.seed.instance1, kid: kid, on: p.member)
+        let ids = Set(earned.events.map(\.id))
+        XCTAssertFalse(ids.isEmpty, "前置：B1 核准記了事件 e")
+        try await memberRound(p, "X1-b-0 第 0 天 B1 送出後閒置")
+        let uploaded = Dictionary(uniqueKeysWithValues: p.member.outbox.allEvents(code: code).map { ($0.event.id, $0) })
+        for id in ids {
+            XCTAssertNotNil(uploaded[id]?.upAt, "X1-b：B1 寫入成功的同一輪替 e 記下第一次上傳時間")
+        }
+
+        try await creatorRound(p, at: 1, "X1-b-1 第 1 天建立者套用")
+        try await advanceTo(day: 2)
+        try await round(b2, "X1-b-2 第 2 天 B2（看到 e 在 A）")
+        let snapshot6 = Set(await memberRecordEvents().map(\.id))
+        XCTAssertTrue(snapshot6.isDisjoint(with: ids), "前置：B2 把 e 從記錄上拿掉")
+
+        for (creatorDay, siblingDay) in [(30.0, 31.0), (60, 61), (90, 91)] {
+            try await creatorRound(p, at: creatorDay, "X1-b 第 \(Int(creatorDay)) 天建立者")
+            try await advanceTo(day: siblingDay)
+            try await round(b2, "X1-b 第 \(Int(siblingDay)) 天 B2")
+        }
+        try await creatorRound(p, at: 121, "X1-b 第 121 天建立者")
+        let snapshot7 = Set(await bulkServerApplied().entries.keys)
+        XCTAssertTrue(snapshot7.isDisjoint(with: ids),
+                      "前置：記錄上沒有 e，第 121 天 A 照常修剪")
+
+        try await memberRound(p, at: 125, "X1-b-3 第 125 天 B1 回來")
+        XCTAssertTrue(Set(p.member.outbox.allEvents(code: code).map(\.event.id)).isDisjoint(with: ids),
+                      "X1-b：B1 判定 e 已由兄弟裝置處理，從 outbox 拿掉")
+        let snapshot8 = Set(await memberRecordEvents().map(\.id))
+        XCTAssertTrue(snapshot8.isDisjoint(with: ids), "X1-b：e 沒有被送回記錄")
+        XCTAssertEqual(p.member.stars(kid), base + earned.delta, "X1-b：B1 顯示值只含 δ 一次")
+
+        try await creatorRound(p, at: 125, "X1-b-4 第 125 天建立者")
+        let canonical = try await requireServerKid(kid).currentStars
+        XCTAssertEqual(canonical, base + earned.delta, "X1-b：canonical 不重複套用")
     }
 }

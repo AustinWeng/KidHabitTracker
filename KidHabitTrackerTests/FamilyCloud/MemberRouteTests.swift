@@ -1400,6 +1400,101 @@ final class MemberRouteTests: XCTestCase {
                        "A 修剪之後也不重送")
     }
 
+    /// 1.17.2 X1（C2）：成員記錄寫入成功的同一輪，記錄上真的有的 outbox 事件記下**第一次**上傳的時間
+    /// （寫入成功時伺服器回的 modificationDate）；之後的重寫不蓋掉它。
+    func testUploadedOutboxEventsRememberTheirFirstUploadTime() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let first = pendingEvent(child: kid.id, dCur: 1, dTot: 1)
+        try outbox.appendPending(first, code: code, epoch: epoch)
+        try outbox.commit(ids: [first.id], code: code)
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        let savedRaw = await gateway.memberRecords[memberName]
+        let saved = try XCTUnwrap(savedRaw)
+        XCTAssertTrue(StarEvent.decodeList(saved.starEventsJSON).events.contains { $0.id == first.id }, "前置：送上記錄")
+        let firstUpload = try XCTUnwrap(saved.modificationDate)
+        // outbox 檔是 ISO8601（整秒），所以比到秒。
+        let firstUpAt = try XCTUnwrap(outbox.allEvents(code: code).first { $0.event.id == first.id }?.upAt)
+        XCTAssertEqual(firstUpAt.timeIntervalSince(firstUpload), 0, accuracy: 1,
+                       "C2：upAt＝寫入成功時伺服器回的修改時間")
+
+        // 再加一筆、再寫一次：第一筆的 upAt 不被蓋掉，第二筆記下這一次的時間。
+        let second = pendingEvent(child: kid.id, dCur: 2, dTot: 2)
+        try outbox.appendPending(second, code: code, epoch: epoch)
+        try outbox.commit(ids: [second.id], code: code)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let resavedRaw = await gateway.memberRecords[memberName]
+        let resaved = try XCTUnwrap(resavedRaw)
+        let byId = Dictionary(uniqueKeysWithValues: outbox.allEvents(code: code).map { ($0.event.id, $0.upAt) })
+        XCTAssertEqual(byId[first.id] ?? nil, firstUpAt, "C2：第一次上傳的時間不被重寫蓋掉")
+        let secondUpAt = try XCTUnwrap(byId[second.id] ?? nil)
+        XCTAssertEqual(secondUpAt.timeIntervalSince(try XCTUnwrap(resaved.modificationDate)), 0, accuracy: 1,
+                       "C2：第二筆記這一次的時間")
+    }
+
+    /// 1.17.2 X1（C2）：上傳超過 90 天、記錄上已經沒有、A／已決定也沒有的自己事件（同一個 Apple ID 的另一台
+    /// 看過它的結局、A 又修剪了）——從 outbox 移除、不再送回記錄、不算進顯示值。上傳才 89 天的照常送。
+    func testOutboxEventUploadedLongAgoAndGoneFromTheRecordIsNotResent() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 10
+        kid.totalStarsEarned = 10
+        try world.context.save()
+        let now = Date()
+        let handled = pendingEvent(child: kid.id, dCur: 3, dTot: 3)
+        let recent = pendingEvent(child: kid.id, dCur: 1, dTot: 1)
+        try outbox.appendPending(handled, code: code, epoch: epoch)
+        try outbox.appendPending(recent, code: code, epoch: epoch)
+        try outbox.commit(ids: [handled.id, recent.id], code: code)
+        try outbox.markUploaded(ids: [handled.id], at: now.addingTimeInterval(-91 * 86_400), code: code)
+        try outbox.markUploaded(ids: [recent.id], at: now.addingTimeInterval(-89 * 86_400), code: code)
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(outbox.allEvents(code: code).contains { $0.event.id == handled.id },
+                       "C2：兄弟裝置處理過的從 outbox 移除")
+        XCTAssertTrue(outbox.allEvents(code: code).contains { $0.event.id == recent.id }, "C2：89 天的留著")
+        let records = await gateway.memberRecords
+        let onRecord = Set(StarEvent.decodeList(records[memberName]?.starEventsJSON).events.map(\.id))
+        XCTAssertFalse(onRecord.contains(handled.id), "C2：不送回記錄")
+        XCTAssertTrue(onRecord.contains(recent.id), "C2：89 天的照常送")
+    }
+
+    /// 記錄上的事件解不開時，不知道「記錄上已經沒有」是不是真的——這一輪不套 C2 規則（寧可多送）。
+    func testSiblingRuleSkipsTheRoundWhenTheRecordedEventsCannotBeDecoded() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let handled = pendingEvent(child: kid.id, dCur: 3, dTot: 3)
+        try outbox.appendPending(handled, code: code, epoch: epoch)
+        try outbox.commit(ids: [handled.id], code: code)
+        try outbox.markUploaded(ids: [handled.id], at: Date().addingTimeInterval(-120 * 86_400), code: code)
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        guard var record = await gateway.memberRecords[memberName] else { return XCTFail("前置") }
+        record.starEventsJSON = Data(#"[{"id":"not-a-uuid"}]"#.utf8)
+        await gateway.setMemberRecord(record)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(outbox.allEvents(code: code).contains { $0.event.id == handled.id },
+                      "記錄上有解不開的事件：這一輪不移除")
+    }
+
     /// §4.4 I3／I5：已經套用過的事件放到 90 天，照樣從 outbox 移除。1.17.1 第二輪（D）：沒有結局的那一筆**不再**變成
     /// 「沒能傳回」——它留在 outbox、照樣送出（建立者照伺服器時間計齡）；修正前這一支釘的是「移進 expired、提示一次」。
     /// 提示改成「建立家庭的裝置已超過 N 天沒同步」（`memberCreatorQuiet`）。

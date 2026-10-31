@@ -813,7 +813,10 @@ enum TimeTravelAdapter {
         let url = outbox.fileURL(code: code)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         var file = outbox.load(code: code).file
-        file.events = file.events.map { StoredStarEvent(event: aged($0.event, by: seconds), st: $0.st) }
+        // 1.17.2 G2：第一次上傳的時間（`upAt`，X1 C2）一起推，不然永遠到不了 90 天。
+        file.events = file.events.map {
+            StoredStarEvent(event: aged($0.event, by: seconds), st: $0.st, upAt: $0.upAt?.addingTimeInterval(-seconds))
+        }
         file.expired = file.expired.map { aged($0, by: seconds) }
         let data = try StarEventOutbox.encoder.encode(file)
         try StarEventOutbox.writeAtomicallyWithFsync(data, to: url)
