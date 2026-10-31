@@ -30613,6 +30613,30 @@
         }
       }
     },
+    "這台有 %lld 筆星星變動還沒傳回去。開著「保留這台多出的星星」時，它們的星星會合併成一筆調整傳回去。": {
+      "comment": "1.17.1 第二輪 B：§6.5 換世代檢視，保留開著時舊世代事件的星星折進一筆保留事件；%lld=筆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device has %lld star changes that were never sent back. With “Keep the extra stars on this device” on, their stars are combined into one adjustment and sent back."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には、まだ送られていないほしの変動が %lld 件あります。「この端末で多いほしを残す」をオンにすると、それらのほしは1件の調整にまとめて送られます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台有 %lld 筆星星變動還沒傳回去。開著「保留這台多出的星星」時，它們的星星會合併成一筆調整傳回去。"
+          }
+        }
+      }
+    },
     "只有這台有": {
       "comment": "1.17 §6.2 檢視清單分區標題（PR5，PR7 補三語）",
       "extractionState": "manual",
@@ -31257,6 +31281,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "這台已經和家庭資料一致了，但還沒把狀態傳回雲端。下次開啟 App 會自動補上。"
+          }
+        }
+      }
+    },
+    "保留星星的紀錄沒有存成功，這台的資料沒有變動。請確認儲存空間後再試一次。": {
+      "comment": "1.17.1 第二輪 C：§6 啟用時保留星星事件寫不進 outbox，中止啟用（本機沒動）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The kept stars couldn’t be saved. Nothing on this device has changed. Check your storage and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残すほしの記録を保存できませんでした。この端末のデータは変わっていません。空き容量を確認して、もう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留星星的紀錄沒有存成功，這台的資料沒有變動。請確認儲存空間後再試一次。"
           }
         }
       }
@@ -32437,6 +32485,30 @@
         }
       }
     },
+    "雙向同步暫停中，這台有 %lld 顆保留中的星星，會在重新開啟後補回。": {
+      "comment": "1.17.1 第二輪 B：開關關閉期間，這台自己還沒套用的星星留在本機；%lld=顆數（設定頁同步狀態卡）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two-way sync is paused. This device is holding %lld stars that will be added back when two-way sync is turned on again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期は一時停止中です。この端末で保留中のほし %lld こは、再開後に家族のデータへ戻されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雙向同步暫停中，這台有 %lld 顆保留中的星星，會在重新開啟後補回。"
+          }
+        }
+      }
+    },
     "有 %lld 筆星星變動超過 90 天沒能傳回，已不再嘗試。": {
       "comment": "1.17 §4.4 I5 過期提示（PR7；呼叫點待接）",
       "extractionState": "manual",
@@ -32461,6 +32533,78 @@
         }
       }
     },
+    "建立家庭的裝置已超過 %lld 天沒同步，這台的 %lld 顆星星要等它打開 App 才會進家庭資料。": {
+      "comment": "1.17.1 第二輪 D：成員設定頁同步卡；第一個 %lld=天數（family 記錄最後發布到現在），第二個=這台在等合併的星星顆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device that created the family hasn’t synced for over %lld days. %lld stars on this device will be added to the family data once that device opens the app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーを作成した端末が%lld日以上同期していません。この端末のほし %lld こは、その端末がアプリを開くと家族のデータに加わります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立家庭的裝置已超過 %lld 天沒同步，這台的 %lld 顆星星要等它打開 App 才會進家庭資料。"
+          }
+        }
+      }
+    },
+    "建立家庭的裝置已超過 %lld 天沒同步": {
+      "comment": "1.17.1 第二輪 D：成員總覽橫幅標題（7 天以上）；%lld=天數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The family creator’s device hasn’t synced for over %lld days"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーを作成した端末が%lld日以上同期していません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立家庭的裝置已超過 %lld 天沒同步"
+          }
+        }
+      }
+    },
+    "這台的 %lld 顆星星要等它打開 App 才會進家庭資料。": {
+      "comment": "1.17.1 第二輪 D：成員總覽橫幅說明；%lld=這台在等合併的星星顆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld stars on this device will be added to the family data once that device opens the app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末のほし %lld こは、その端末がアプリを開くと家族のデータに加わります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台的 %lld 顆星星要等它打開 App 才會進家庭資料。"
+          }
+        }
+      }
+    },
     "家長略過了 %lld 筆星星變動，這些星星不會加進家庭資料。": {
       "comment": "1.17 §4.6 成員端被略過提示（PR7；呼叫點待接）",
       "extractionState": "manual",
@@ -32481,6 +32625,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "家長略過了 %lld 筆星星變動，這些星星不會加進家庭資料。"
+          }
+        }
+      }
+    },
+    "有 %lld 筆每日完成獎勵超過 7 天還沒合併，建立家庭的裝置打開 App 後仍會照常加進家庭資料。": {
+      "comment": "1.17.1 第二輪 H：成員狀態卡診斷；%lld=日期已超過暫存器 7 天、還沒合併的每日完成獎勵筆數（仍會照常套用）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld daily completion bonuses haven’t been merged for over 7 days. They’ll still be added to the family data once the family creator’s device opens the app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "毎日達成ボーナス %lld 件が7日以上反映されていません。ファミリーを作成した端末がアプリを開くと、通常どおり家族のデータに加わります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 %lld 筆每日完成獎勵超過 7 天還沒合併，建立家庭的裝置打開 App 後仍會照常加進家庭資料。"
           }
         }
       }

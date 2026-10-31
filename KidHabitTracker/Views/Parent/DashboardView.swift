@@ -138,6 +138,12 @@ struct DashboardView: View {
                         MemberJoinRequestBanner(request: request)
                     }
 
+                    // 1.17.1 第二輪（D）：成員裝置——建立家庭的裝置 7 天以上沒發布、這台還有星星在等它合併。
+                    // 只有成員路線會設 `memberCreatorQuiet`（開關關閉時永遠 nil → 一格都不長）。
+                    if let quiet = syncService.memberCreatorQuiet, quiet.showsBanner {
+                        CreatorQuietBanner(quiet: quiet)
+                    }
+
                     // Pending approvals banner
                     if !pendingApprovals.isEmpty {
                         PendingApprovalBanner(pendingCount: pendingApprovals.count)
@@ -674,6 +680,31 @@ private struct MemberJoinRequestBanner: View {
     static func open(_ appState: AppState) {
         appState.pendingFamilyMembersPush = true
         appState.selectedParentTab = 4
+    }
+}
+
+/// 1.17.1 第二輪（D）：「建立家庭的裝置已超過 N 天沒同步」橫幅（和設定頁同步卡同一句，拆成標題與說明）。
+/// 點了切到「設定」分頁，同步狀態卡在那裡。四種風格走 `DashboardBannerContent`（同 G1 橫幅）。
+private struct CreatorQuietBanner: View {
+    let quiet: MemberCreatorQuiet
+
+    @Environment(AppState.self) private var appState
+    @Environment(\.doodleTheme) private var theme
+
+    var body: some View {
+        Button {
+            appState.selectedParentTab = 4
+        } label: {
+            DashboardBannerContent(
+                icon: "clock.badge.exclamationmark",
+                title: TwoWaySyncNoticeText.creatorQuietTitle(days: quiet.days),
+                subtitle: TwoWaySyncNoticeText.creatorQuietDetail(stars: quiet.stars),
+                tint: theme.orange,
+                kind: .review,
+                action: nil
+            )
+        }
+        .buttonStyle(.plain)
     }
 }
 

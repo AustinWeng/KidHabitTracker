@@ -642,22 +642,25 @@ final class StarEventLedgerTests: XCTestCase {
                                                  candidates: candidates, applied: applied,
                                                  decided: decided, children: [childA]))
 
+        // 1.17.1 第二輪（H）：`staleBonus` 不再是桶子——超過暫存器窗口的全勤事件照常套用（在 newlyApplied 裡），
+        // `staleBonus` 只是診斷清單，不加進總數。
         let buckets = result.newlyApplied.count
             + result.skippedAlreadyApplied.count + result.skippedAlreadyDecided.count
             + result.skippedDuplicateInBatch.count + result.needsConfirmation.count
             + result.expired.count + result.heldForMissingChild.count
-            + result.malformed.count + result.staleBonus.count + result.refusedAtCapacity.count
+            + result.malformed.count + result.refusedAtCapacity.count
             + result.skippedWithPairedDebit.count + result.waitingForPairedDebit.count
             + result.skippedWithPairedCredit.count + result.skippedDiscardedByMember.count
         XCTAssertEqual(buckets, candidates.count, "有事件既沒被套用也沒被歸類＝靜默消失")
         XCTAssertEqual(result.expired.map(\.id), [tooOld.id])
         XCTAssertEqual(result.malformed.map(\.id), [malformed.id])
-        XCTAssertEqual(result.staleBonus.map(\.id), [staleBonus.id])
+        XCTAssertEqual(result.staleBonus.map(\.id), [staleBonus.id], "診斷清單照樣有它")
+        XCTAssertNotNil(result.newlyApplied[staleBonus.id], "第二輪（H）：照常套用、進 A")
         XCTAssertEqual(result.skippedWithPairedDebit.map(\.id), [refundOfSkipped.id])
         XCTAssertEqual(result.waitingForPairedDebit.map(\.id), [refundOfPending.id])
         XCTAssertEqual(result.skippedWithPairedCredit.map(\.id), [spendOfSkippedRefund.id])
         XCTAssertEqual(result.skippedDiscardedByMember.map(\.id), [discardedSpend.id])
-        XCTAssertEqual(result.values[childA]?.currentStars, 11, "只有那一筆正常事件生效")
+        XCTAssertEqual(result.values[childA]?.currentStars, 14, "正常事件 ＋1、超過暫存器窗口的全勤 ＋3（第二輪 H）")
     }
 
     // MARK: - 6b. 實測前必修 C：退回跟著配對扣星（兌換被拒、撤銷約定、補救）
@@ -1220,6 +1223,33 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertEqual(result.expired.map(\.id), [old.id])
     }
 
+    /// 1.17.1 第二輪（D）：成員端顯示值（`ignoresAcceptanceWindow`）不套接受窗口——第 91 天的保留事件仍算進顯示值；
+    /// 建立者套用（預設）照舊以伺服器時間計齡。
+    func testMemberDisplayIgnoresTheAcceptanceWindow() {
+        let keep = StarEvent.general(src: "adj:keep", child: childA, dCur: 5, dTot: 5,
+                                     ep: epoch, by: "m1", at: t(-91 * 86_400), now: now)
+        let dated = [DatedStarEvent(event: keep, serverSeenAt: t(-91 * 86_400))]
+        var memberInput = input(base: baseline([(childA, 37, 50)]), candidates: dated, clockPolicy: .keepCanonical)
+        memberInput.ignoresAcceptanceWindow = true
+        XCTAssertEqual(StarEventLedger.displayValues(memberInput)[childA]?.currentStars, 42, "第 91 天仍含 K")
+
+        let creator = StarEventLedger.apply(input(base: baseline([(childA, 37, 50)]), candidates: dated))
+        XCTAssertEqual(creator.expired.map(\.id), [keep.id], "建立者套用照舊計齡")
+        XCTAssertEqual(creator.values[childA]?.currentStars, 37)
+    }
+
+    func testCreatorQuietNeedsADayAndWaitingStars() {
+        let now = t(0)
+        XCTAssertEqual(MemberCreatorQuiet.make(lastPublishedAt: t(-8 * 86_400 - 60), now: now, pendingStars: 4),
+                       MemberCreatorQuiet(days: 8, stars: 4))
+        XCTAssertEqual(MemberCreatorQuiet.make(lastPublishedAt: t(-8 * 86_400), now: now, pendingStars: 4)?.showsBanner, true)
+        XCTAssertEqual(MemberCreatorQuiet.make(lastPublishedAt: t(-3 * 86_400), now: now, pendingStars: 4)?.showsBanner, false,
+                       "設定頁寫、總覽要 7 天以上才出橫幅")
+        XCTAssertNil(MemberCreatorQuiet.make(lastPublishedAt: t(-3_600), now: now, pendingStars: 4), "不到一天")
+        XCTAssertNil(MemberCreatorQuiet.make(lastPublishedAt: t(-9 * 86_400), now: now, pendingStars: 0), "沒有在等的星星")
+        XCTAssertNil(MemberCreatorQuiet.make(lastPublishedAt: nil, now: now, pendingStars: 4))
+    }
+
     /// 接受窗口＝保留期 − 30 天，§2.3 縮減時兩者一起縮。
     func testAcceptanceWindowShrinksWithRetention() {
         XCTAssertEqual(AppliedStarEventSet.acceptanceWindowDays(retentionDays: 120), 90)
@@ -1363,14 +1393,49 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertNil(register.byChild[childA]?[today]?.at)
     }
 
-    /// 暫存器只保留 7 天；更舊的 bonusset 直接視為已決定（skipped），不套用。
-    func testBonusOlderThanTheRegisterWindowIsStale() {
+    /// 暫存器只保留 7 天。1.17.1 第二輪（H）：更舊的 bonusset **照一般事件套用**（δ＝金額）、進 A，不寫回暫存器；
+    /// `staleBonus` 只留診斷。修正前這一支釘的是「視為已決定、不套用」：建立者超過 7 天沒開，成員的全勤星就靜默消失（B1）。
+    func testBonusOlderThanTheRegisterWindowIsAppliedAsAGeneralEvent() {
         let oldDay = StarEventLedger.dayKey(t(-9 * 86_400), calendar: calendar)
         let event = bonus(child: childA, day: oldDay, amount: 3, at: t(-9 * 86_400))
         let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated([event])))
+        XCTAssertEqual(result.values[childA]?.currentStars, 13)
+        XCTAssertEqual(result.values[childA]?.totalStarsEarned, 43)
+        XCTAssertEqual(result.staleBonus.map(\.id), [event.id], "診斷")
+        XCTAssertNotNil(result.newlyApplied[event.id], "進 A，成員才會從 outbox 移除它（I5）")
+        XCTAssertNil(result.register.byChild[childA]?[oldDay], "暫存器不寫窗口外的格子")
+    }
+
+    /// H 的規格測試：成員第 1 天全勤 +2，建立者第 8 天才讀到（伺服器時間＝成員記錄的修改時間）→ canonical +2；
+    /// 成員第 8 天的顯示值（同一個純函式、不套接受窗口）也仍含 +2。
+    func testMemberBonusFromDay1ReadByTheCreatorOnDay8StillCounts() {
+        let day1 = t(-7 * 86_400)
+        let event = StarEvent.bonusSet(child: childA, dayKey: StarEventLedger.dayKey(day1, calendar: calendar),
+                                       amount: 2, ep: epoch, by: "m1", at: day1, now: day1)
+        let creator = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                  candidates: [DatedStarEvent(event: event, serverSeenAt: now)]))
+        XCTAssertEqual(creator.values[childA]?.currentStars, 12, "canonical +2")
+        XCTAssertEqual(creator.values[childA]?.totalStarsEarned, 42)
+        XCTAssertNotNil(creator.newlyApplied[event.id])
+
+        var member = input(base: baseline([(childA, 10, 40)]),
+                           candidates: [DatedStarEvent(event: event, serverSeenAt: min(event.at, now))],
+                           clockPolicy: .keepCanonical)
+        member.ignoresAcceptanceWindow = true
+        XCTAssertEqual(StarEventLedger.displayValues(member)[childA]?.currentStars, 12, "成員第 8 天顯示值仍含 +2")
+        XCTAssertEqual(StarEventLedger.lateBonusEvents([event], now: now, calendar: calendar).map(\.id), [event.id],
+                       "成員狀態卡的診斷計數")
+    }
+
+    /// 同一個窗口外的日子先設 2、再撤銷成 0：當天最後一筆（0）才算數，δ＝0；兩筆都進 A。
+    func testStaleBonusDayUsesItsLastAmountOnly() {
+        let oldDay = StarEventLedger.dayKey(t(-10 * 86_400), calendar: calendar)
+        let set = bonus(child: childA, day: oldDay, amount: 2, at: t(-10 * 86_400))
+        let revoke = bonus(child: childA, day: oldDay, amount: 0, at: t(-10 * 86_400 + 60))
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated([set, revoke])))
         XCTAssertEqual(result.values[childA]?.currentStars, 10)
-        XCTAssertEqual(result.staleBonus.map(\.id), [event.id])
-        XCTAssertTrue(result.newlyApplied.isEmpty)
+        XCTAssertEqual(Set(result.newlyApplied.keys), [set.id, revoke.id])
+        XCTAssertEqual(result.supersededBonus.map(\.id), [set.id])
     }
 
     /// 同一個 `at` 的兩筆：用 id 的位元組比大小，結果必須是決定性的。
@@ -1472,6 +1537,44 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertEqual(future.values[childA]?.starsUpdatedAt, t(5_001))
     }
 
+    /// 1.17.1 第二輪（E）：建立者前推時鐘用伺服器時間的估計（本機 now − 量到的偏差），不用建立者本機 now。
+    /// 建立者時鐘快 10 分鐘（now＝t(600)、伺服器其實是 t(-60)）：canonical 的時鐘不會落在未來，成員在 t(0) 本機加的星
+    /// 在 ③ 的最後寫入者勝不會被蓋回（F4 (a)）。
+    func testStarsClockUsesTheServerClockNotTheCreatorsFastNow() {
+        let event = award(child: childA, assignment: UUID(), stars: 5, at: t(-120))
+        var creatorInput = input(base: baseline([(childA, 10, 40)], clock: t(-600)), candidates: dated([event], seenAt: t(-60)),
+                                 now: t(600))
+        creatorInput.serverClock = t(-60)
+        let published = StarEventLedger.apply(creatorInput)
+        XCTAssertEqual(published.values[childA]?.starsUpdatedAt, t(-60), "伺服器時間，不是建立者的 t(600)")
+
+        // 成員在 t(0) 又加了 2 顆（本機時鐘 t(0)），之後才讀到這一版 canonical：本機時鐘比較新，不被蓋回。
+        let canonical = snapshot([childSnap(id: childA, current: 15, total: 45, starsUpdatedAt: t(-60))])
+        let local = snapshot([childSnap(id: childA, current: 17, total: 47, starsUpdatedAt: t(0))])
+        let mergedSnap = SnapshotMergeService.merge(local: local, remote: canonical).merged
+        XCTAssertEqual(mergedSnap.children.first?.currentStars, 17, "成員本機剛加的星不會在 ③ 被蓋回")
+
+        // 拿不到伺服器時間：退回 now（既有行為）。
+        let fallback = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)], clock: t(-600)),
+                                                   candidates: dated([event]), now: t(600)))
+        XCTAssertEqual(fallback.values[childA]?.starsUpdatedAt, t(600))
+    }
+
+    /// E：建立者時鐘偏差的量法——這一輪開始的本機時間 − 伺服器記下的寫入時間，只取快的那一側；伺服器現在時間＝本機 − 偏差。
+    func testCreatorClockSkewIsMeasuredFromTheServerWriteTime() throws {
+        let suite = "CreatorClockSkew-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(CreatorClockSkew.aheadBy(roundStartedAt: t(600), serverModifiedAt: t(5)), 595, "快了將近 10 分鐘")
+        XCTAssertEqual(CreatorClockSkew.aheadBy(roundStartedAt: t(0), serverModifiedAt: t(2)), 0, "慢或準：0")
+        XCTAssertNil(CreatorClockSkew.aheadBy(roundStartedAt: t(0), serverModifiedAt: nil))
+        XCTAssertEqual(CreatorClockSkew.serverNow(localNow: t(600), code: "C1", in: defaults), t(600), "沒量過：本機 now")
+        CreatorClockSkew.note(595, code: "C1", in: defaults)
+        XCTAssertEqual(CreatorClockSkew.serverNow(localNow: t(700), code: "C1", in: defaults), t(105))
+        CreatorClockSkew.note(0, code: "C1", in: defaults)
+        XCTAssertEqual(CreatorClockSkew.serverNow(localNow: t(700), code: "C1", in: defaults), t(700), "時鐘修好：回到 0")
+    }
+
     func testStarsClockIsUntouchedWhenNothingChanged() {
         let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)], clock: t(-600)), candidates: []))
         XCTAssertEqual(result.values[childA]?.starsUpdatedAt, t(-600))
@@ -1504,7 +1607,10 @@ final class StarEventLedgerTests: XCTestCase {
 
     // MARK: - 11. §4.8 無法解釋的本機差異
 
-    func testUnexplainedNeedsBothANewerLocalClockAndADifferentValue() {
+    /// 1.17.1 第二輪（E）：判定只看值（本機 ≠ canonical ＋ 自己的待套用事件），**不比時鐘**；「是不是自己寫的」由呼叫端的
+    /// 出處（`SelfWrittenStars`）判。修正前要求本機時鐘比 canonical 新：建立者時鐘快的時候 canonical 時鐘在未來，
+    /// 同 Apple ID 1.16 兄弟裝置鏡射來的星星（F18）就再也不會出 §4.8 卡、被靜默覆寫（F4 (b)）。
+    func testUnexplainedIsDecidedByValueNotByClock() {
         let canonical = StarsValue(currentStars: 10, totalStarsEarned: 40, starsUpdatedAt: t(-600))
         let expected = StarsValue(currentStars: 15, totalStarsEarned: 45, starsUpdatedAt: t(-600))
 
@@ -1512,9 +1618,14 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertFalse(StarEventLedger.isUnexplained(
             local: StarsValue(currentStars: 15, totalStarsEarned: 45, starsUpdatedAt: t(-100)),
             canonical: canonical, expected: expected))
-        // 值不同、但本機時鐘比 canonical 舊 → 不算（canonical 比較新，照 §4.3 覆蓋就好）。
-        XCTAssertFalse(StarEventLedger.isUnexplained(
+        // 值不同、本機時鐘比 canonical 舊（建立者時鐘快，canonical 時鐘在未來）→ 照樣算（以前是 false，F4）。
+        XCTAssertTrue(StarEventLedger.isUnexplained(
             local: StarsValue(currentStars: 18, totalStarsEarned: 48, starsUpdatedAt: t(-900)),
+            canonical: StarsValue(currentStars: 10, totalStarsEarned: 40, starsUpdatedAt: t(600)),
+            expected: expected))
+        // 值不同、本機時鐘**等於** canonical：1.17 照 canonical 時鐘重算寫回的值（被略過的事件退回去）→ 不算，照常覆蓋。
+        XCTAssertFalse(StarEventLedger.isUnexplained(
+            local: StarsValue(currentStars: 18, totalStarsEarned: 48, starsUpdatedAt: t(-600)),
             canonical: canonical, expected: expected))
         // 值不同、而且本機時鐘比較新 → 這一輪不覆蓋這個小孩。
         XCTAssertTrue(StarEventLedger.isUnexplained(

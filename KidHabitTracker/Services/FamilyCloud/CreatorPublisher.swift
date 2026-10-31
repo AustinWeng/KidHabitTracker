@@ -335,3 +335,38 @@ enum CreatorPublishCommit {
         return report
     }
 }
+
+// MARK: - 1.17.1 第二輪（E）：建立者裝置的時鐘偏差
+
+/// 建立者裝置的時鐘比伺服器快多少：上一次成功發布時，「這一輪開始的本機時間 − 伺服器記下的寫入時間」（只取快的那一側；
+/// 這一輪本身要花的時間讓它偏小，方向保守）。下一輪前推星星時鐘時用「本機 now − 這個值」當伺服器時間（F4）。
+/// 存在 `UserDefaults`（`CreatorClockAheadBy.<code>`）；每一次成功發布都重量一次，時鐘修好之後下一輪就回到 0。
+enum CreatorClockSkew {
+
+    static func key(code: String) -> String { "CreatorClockAheadBy.\(code)" }
+
+    /// 伺服器沒給時間 → nil（不改存著的值）；本機比伺服器慢或一樣 → 0。
+    static func aheadBy(roundStartedAt: Date, serverModifiedAt: Date?) -> TimeInterval? {
+        guard let serverModifiedAt else { return nil }
+        return max(0, roundStartedAt.timeIntervalSince(serverModifiedAt))
+    }
+
+    static func load(code: String, in defaults: UserDefaults = .standard) -> TimeInterval {
+        guard !code.isEmpty else { return 0 }
+        return max(0, defaults.double(forKey: key(code: code)))
+    }
+
+    static func note(_ ahead: TimeInterval?, code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty, let ahead else { return }
+        if ahead > 0 {
+            defaults.set(ahead, forKey: key(code: code))
+        } else if defaults.object(forKey: key(code: code)) != nil {
+            defaults.removeObject(forKey: key(code: code))
+        }
+    }
+
+    /// 伺服器現在時間的估計。沒量過（或時鐘不快）＝本機 now。
+    static func serverNow(localNow: Date, code: String, in defaults: UserDefaults = .standard) -> Date {
+        localNow.addingTimeInterval(-load(code: code, in: defaults))
+    }
+}

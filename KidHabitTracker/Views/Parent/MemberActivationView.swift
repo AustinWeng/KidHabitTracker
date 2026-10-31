@@ -316,7 +316,9 @@ private struct MemberActivationReviewBody: View {
             .fixedSize(horizontal: false, vertical: true)
 
         if coordinator.mode == .generationChanged && coordinator.pendingStarEventCount > 0 {
-            MemberActivationPendingStarsNotice(count: coordinator.pendingStarEventCount)
+            // 1.17.1 第二輪（B）：§6.5 也給保留；開著時這些事件的星星（本機值裡多出來的）會合併成一筆保留事件傳回去。
+            MemberActivationPendingStarsNotice(count: coordinator.pendingStarEventCount,
+                                               folded: coordinator.offersKeepLocalStars && coordinator.keepLocalStars)
         }
 
         MemberActivationChangeSection(title: String(localized: "只有這台有"), items: coordinator.report.localOnly)
@@ -360,12 +362,14 @@ private struct MemberActivationReviewBody: View {
 /// §6.5 換世代：這台還有沒傳回去的星星變動（也不會補送）。
 private struct MemberActivationPendingStarsNotice: View {
     let count: Int
+    /// 1.17.1 第二輪（B）：「保留這台多出的星星」開著——這些變動的星星會合併成一筆調整傳回去，不是「不會補送」。
+    var folded: Bool = false
 
     @Environment(\.doodleTheme) private var theme
 
     var body: some View {
         Label {
-            Text("這台有 \(count) 筆星星變動還沒傳回去，這些也不會補送。")
+            message
                 .parentFont(.doodleHeadline(16))
                 .parentInk()
                 .fixedSize(horizontal: false, vertical: true)
@@ -378,6 +382,12 @@ private struct MemberActivationPendingStarsNotice: View {
         .doodleCardStyle(background: theme.red.opacity(0.3),
                          classicBackground: Color.appDangerFill.opacity(0.35))
         .doodleShadowOffsetPadding()
+    }
+
+    private var message: Text {
+        folded
+            ? Text("這台有 \(count) 筆星星變動還沒傳回去。開著「保留這台多出的星星」時，它們的星星會合併成一筆調整傳回去。")
+            : Text("這台有 \(count) 筆星星變動還沒傳回去，這些也不會補送。")
     }
 }
 
@@ -472,8 +482,10 @@ private struct MemberActivationStarSection: View {
                                 .parentFont(.doodleBody(12))
                                 .parentInkSoft()
                         }
-                        if let keepLocalStars {
-                            outcome(for: diff, keeping: keepLocalStars.wrappedValue)
+                        // 1.17.1 第二輪（A）：開始之後的值不等於家庭資料（這台還有會留在記錄上的事件）時，
+                        // 沒給保留也要寫出開始後是幾顆，不然兩個數字一樣看不懂。
+                        if keepLocalStars != nil || diff.afterStars != diff.canonicalStars {
+                            outcome(for: diff, keeping: keepLocalStars?.wrappedValue ?? false)
                                 .parentFont(.doodleBody(13))
                                 .parentInk()
                                 .fixedSize(horizontal: false, vertical: true)
@@ -493,11 +505,12 @@ private struct MemberActivationStarSection: View {
 
 private extension MemberActivationStarSection {
     /// 開始之後這個小孩會是幾顆（1.17.1）。只有「這台比較多」的小孩能保留；其他一律以家庭資料為準。
+    /// 第二輪（A）：「會變成」寫的是開始之後真的會顯示的值（canonical ＋ 啟用後仍留著的這台自己的事件）。
     func outcome(for diff: StarDiffItem, keeping: Bool) -> Text {
         if diff.canKeepLocalStars && keeping {
             return Text("→ 開始後維持 \(diff.localStars) 顆，多出的 \(diff.keepCurrentDelta) 顆會傳給建立家庭的裝置")
-        } else if diff.canKeepLocalStars {
-            return Text("→ 開始後會變成 \(diff.canonicalStars) 顆")
+        } else if diff.canKeepLocalStars || diff.afterStars != diff.canonicalStars {
+            return Text("→ 開始後會變成 \(diff.afterStars) 顆")
         } else {
             return Text("→ 以家庭資料為準，\(diff.canonicalStars) 顆")
         }

@@ -458,6 +458,28 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertFalse(StarEventRecorder.shared.isRecording)
     }
 
+    /// 1.17.1 第二輪（C）：§6 已經走過 ③ 對齊、記錄器以目前世代啟用，只是 ④ 寫記錄失敗（記錄上還沒有 activation）——
+    /// 成員路線照樣判定「還要檢視」，但**不停**記錄器：重試之前新賺的星星要是事件。換世代之後舊的記錄器照舊停。
+    func testRecorderKeepsRecordingWhileTheActivationIsStillMissingFromTheRecord() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: nil)
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: me),
+                                          generation: 1, role: FamilySyncRoute.member.diagnosticName)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(service.memberNeedsActivationReview)
+        XCTAssertTrue(StarEventRecorder.shared.isRecording, "③ 已經對齊、只差 ④：繼續記")
+        let memberWrites = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(memberWrites, 0, "記錄照舊等 §6 完成才寫")
+
+        await seedFamilyForMemberRoute(gateway, world: world, generation: 2)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertFalse(StarEventRecorder.shared.isRecording, "換世代：舊世代的記錄器照舊停")
+    }
+
     /// §6.4：同一個 Apple ID 的第二台——記錄上有 activation，但這台不在 `reviewedByDevice` 裡。
     func testSecondDeviceOfTheSameAppleIDStillNeedsItsOwnReview() async throws {
         let world = try makeWorld()
@@ -517,10 +539,11 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty, "這是解釋得了的差異")
     }
 
-    /// §4.4 I3／I5、§4.5：成員端 outbox 超過 90 天（以本機記錄時間 `at` 為準）的事件在**回合開頭**移進
-    /// `expired`——這一輪就不送去成員記錄、也不算進本機顯示值；提示「有 N 筆星星變動沒能傳回」在
-    /// 第 7 個 PR，來源就是 `StarEventOutbox.expiredEvents`。沒有這一步，`expire` 在產品碼裡沒有任何呼叫點。
-    func testOutboxEventsOlderThan90DaysAreNotSentToTheMemberRecord() async throws {
+    /// §4.4 I3／I5、§4.5：成員端 outbox 超過 90 天（以本機記錄時間 `at` 為準）的事件在**回合開頭**移進 `expired`。
+    /// 1.17.1 第二輪（D）：`expired` 只影響提示——這台自己還沒有結局的事件不管多老，照樣送去成員記錄、照樣算進顯示值
+    /// （年齡由建立者以成員記錄的伺服器時間判）。修正前這一支釘的是「過期的不送、顯示值不算」：建立者 90 天沒開，
+    /// 成員的星星（含保留事件 K）先從顯示值掉下去，建立者一開又回來（F2）。
+    func testOwnEventsOlderThan90DaysStillReachTheRecordAndTheDisplay() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("MemberRouteTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -546,11 +569,40 @@ final class MemberRouteTests: XCTestCase {
 
         let records = await gateway.memberRecords
         let saved = try XCTUnwrap(records[memberName])
-        XCTAssertEqual(StarEvent.decodeList(saved.starEventsJSON).events.map(\.id), [fresh.id],
-                       "過期的那一筆不送去成員記錄")
-        XCTAssertEqual(outbox.expiredEvents(code: code).map(\.id), [stale.id], "移進 expired，有提示、不靜默消失")
+        XCTAssertEqual(Set(StarEvent.decodeList(saved.starEventsJSON).events.map(\.id)), [stale.id, fresh.id],
+                       "第 91 天的那一筆照樣送（記錄上帶著，建立者照伺服器時間計齡）")
+        XCTAssertEqual(outbox.expiredEvents(code: code).map(\.id), [stale.id], "移進 expired：只影響提示")
         XCTAssertEqual(outbox.allEvents(code: code).map(\.event.id), [fresh.id])
-        XCTAssertEqual(kid.currentStars, 3, "本機顯示值 ＝ canonical 0 ＋ 待套用的 3；過期的 100 不算")
+        XCTAssertEqual(kid.currentStars, 103, "本機顯示值 ＝ canonical 0 ＋ 3 ＋ 第 91 天的 100（不套 90 天窗口）")
+    }
+
+    /// 1.17.1 第二輪（D）：建立家庭的裝置 10 天沒發布（family 記錄的伺服器時間），這台還有 3 顆星星在等它——
+    /// 設定頁同步卡與總覽（≥ 7 天）都寫「建立家庭的裝置已超過 10 天沒同步，這台的 3 顆星星要等它打開 App 才會進家庭資料」。
+    func testQuietCreatorNoticeNamesTheDaysAndTheWaitingStars() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertNil(service.memberCreatorQuiet, "沒有在等的星星：不提示")
+        try ownStarChange(kid, dCur: 3, dTot: 3, world: world)
+        let fields = await gateway.fields(of: familyName)
+        await gateway.setRecord(familyName, FakeFamilyCloudGateway.FakeRecord(
+            fields: fields, creator: creator, lastModifier: creator,
+            modificationDate: Date().addingTimeInterval(-10 * 86_400 - 3_600)))
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(service.memberCreatorQuiet, MemberCreatorQuiet(days: 10, stars: 3))
+        XCTAssertEqual(service.memberCreatorQuiet?.showsBanner, true)
+        XCTAssertTrue(TwoWaySyncNoticesView.hasAny(service))
+        let text = TwoWaySyncNoticeText.creatorQuiet(days: 10, stars: 3)
+        XCTAssertEqual(text, String(localized: "建立家庭的裝置已超過 \(10) 天沒同步，這台的 \(3) 顆星星要等它打開 App 才會進家庭資料。"))
+        XCTAssertTrue(text.contains("10"), "提示文字含天數：\(text)")
+        XCTAssertEqual(kid.currentStars, 3, "星星照樣顯示")
     }
 
     /// PR6a 上線後必然出現的情境：建立者把成員的事件判成「等家長確認後略過」
@@ -937,10 +989,10 @@ final class MemberRouteTests: XCTestCase {
     // 拿掉 → 前兩支必翻紅（本機停在含待套用事件的 8 顆）；把 `memberPausedStarEvents` 的設定拿掉
     // → 第一支必翻紅。
 
-    /// 開關從開變關：成員先把本機星星還原成 canonical（含待套用事件的「虛的星星」不能拿去兌換），
-    /// 顯示「雙向同步暫停中，有 N 筆暫停傳回」，**不刪任何東西**（成員記錄、outbox、ext* 都留著）。
-    /// 還原只做一次：之後關閉期間照 1.16 在本機加減的星星不會再被還原。
-    func testSwitchOffRestoresCanonicalStarsShowsTheNoticeAndDeletesNothing() async throws {
+    /// 開關從開變關：顯示「雙向同步暫停中」，**不刪任何東西**（成員記錄、outbox、ext* 都留著）。
+    /// 1.17.1 第二輪（B）：這台自己記的、還沒有結局的 +3 **不退**（以前退回 canonical 5，重開換世代之後那 3 顆就消失了，F8）；
+    /// 設定頁寫「這台有 3 顆保留中的星星，會在重新開啟後補回」。之後關閉期間照 1.16 在本機加減的星星照常。
+    func testSwitchOffKeepsOwnUnresolvedStarsShowsTheNoticeAndDeletesNothing() async throws {
         let outbox = try makeTemporaryOutbox()
         let world = try makeWorld()
         let kid = try XCTUnwrap(world.profiles.first)
@@ -966,10 +1018,11 @@ final class MemberRouteTests: XCTestCase {
         await gateway.rejectWrites(with: .permissionFailure)   // 成員照 1.16 寫不進 family-<code>
         _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
 
-        XCTAssertEqual(kid.currentStars, 5, "S12：還原成 canonical，虛的 3 顆不能拿去兌換")
-        XCTAssertEqual(kid.totalStarsEarned, 10)
-        XCTAssertEqual(kid.starsUpdatedAt, canonicalClock)
+        XCTAssertEqual(kid.currentStars, 8, "B：自己還沒有結局的 +3 留在本機（canonical 5 ＋ 3）")
+        XCTAssertEqual(kid.totalStarsEarned, 13)
+        XCTAssertEqual(kid.starsUpdatedAt, canonicalClock, "時鐘照 canonical")
         XCTAssertEqual(service.memberPausedStarEvents, 1, "「有 1 筆星星變動暫停傳回」")
+        XCTAssertEqual(service.memberPausedKeptStars, 3, "「這台有 3 顆保留中的星星，會在重新開啟後補回」")
         XCTAssertFalse(StarEventRecorder.shared.isRecording, "停止記錄事件")
         XCTAssertEqual(outbox.committedEvents(code: code).map(\.id), [ownId], "outbox 不刪")
         let records = await gateway.memberRecords
@@ -984,8 +1037,67 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertEqual(PointsService.applyPenalty(child: kid, stars: 1, recordId: UUID()), 1)
         try world.context.save()
         _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
-        XCTAssertEqual(kid.currentStars, 4, "還原只在「開 → 關」那一輪做一次")
+        XCTAssertEqual(kid.currentStars, 7, "還原只在「開 → 關」那一輪做一次：關閉期間的 −1 照 1.16 留著")
         XCTAssertEqual(service.memberPausedStarEvents, 1)
+    }
+
+    /// B 測試 (2)：kill switch 關 → 開。關閉那一輪 +3 留在本機（不退）；Austin 加 generation 重開之後，§6.5 檢視
+    /// 把這筆舊世代事件丟掉、淨差額折進一筆新的保留事件（+3），顯示值一路都是 8，不會「關一次就少 3 顆」。
+    func testKillSwitchOffThenOnFoldsTheUnresolvedStarsIntoOneKeepEvent() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.currentStars = 5
+        kid.totalStarsEarned = 10
+        kid.starsUpdatedAt = Date(timeIntervalSince1970: 1_000)
+        try world.context.save()
+        let canonicalFields = try snapshotFields(of: world)
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let ownId = try ownStarChange(kid, dCur: 3, dTot: 3, world: world)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(kid.currentStars, 8, "前置")
+
+        // 關：建立者寫 off（+3 沒被套用）。成員照 1.16 寫不進 family-<code>（成員記錄照常寫得進去）。
+        await seedCreatorRound(gateway, canonical: canonicalFields, applied: [], syncOn: false)
+        await gateway.setErrorAlways("saveFamilyRecord",
+                                     FamilyCloudError(code: .permissionFailure, message: "Fake write rejected"))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(kid.currentStars, 8, "關閉那一輪不退")
+
+        // 開：generation 加 1、換新 epoch。成員路線停在 §6.5 檢視。
+        await seedCreatorRound(gateway, canonical: canonicalFields, applied: [], syncOn: true,
+                               generation: 2, epochValue: "epoch-2")
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(service.memberNeedsActivationReview, "前置：§6.5 換世代要檢視")
+        XCTAssertEqual(kid.currentStars, 8, "檢視之前也不變")
+
+        let backup = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MemberRouteTests-backup-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: backup) }
+        let coordinator = MemberActivationCoordinator(code: code, gateway: gateway,
+                                                      deviceTag: service.memberDeviceTag, outbox: outbox,
+                                                      defaults: .standard, backupDirectory: backup,
+                                                      appVersion: "1.17.1")
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.mode, .generationChanged)
+        XCTAssertTrue(coordinator.offersKeepLocalStars)
+        XCTAssertEqual(coordinator.report.starDiffs.first?.keepCurrentDelta, 3)
+        coordinator.unlock()
+        await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.phase, .activated)
+
+        let records = await gateway.memberRecords
+        let events = StarEvent.decodeList(records[memberName]?.starEventsJSON).events
+        XCTAssertFalse(events.contains { $0.id == ownId }, "舊世代那一筆照 §6.5 丟掉")
+        XCTAssertEqual(events.map(\.dCur), [3], "由一筆新世代的保留事件折回")
+        XCTAssertEqual(events.first?.ep, "epoch-2")
+        XCTAssertEqual(kid.currentStars, 8, "顯示值不變")
+        XCTAssertEqual(kid.totalStarsEarned, 13)
     }
 
     /// 還原只拿掉**這台自己造成**的虛的星星：同 Apple ID 的 1.16 鏡射來的 2 顆（F18，交代不出來的
@@ -1014,8 +1126,8 @@ final class MemberRouteTests: XCTestCase {
         await gateway.rejectWrites(with: .permissionFailure)
         _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
 
-        XCTAssertEqual(kid.currentStars, 7, "canonical 5 ＋ 1.16 的 2（自己待套用的 3 拿掉）")
-        XCTAssertEqual(kid.totalStarsEarned, 12)
+        XCTAssertEqual(kid.currentStars, 10, "canonical 5 ＋ 自己還沒有結局的 3（第二輪 B 起不退）＋ 1.16 的 2")
+        XCTAssertEqual(kid.totalStarsEarned, 15)
         XCTAssertEqual(kid.starsUpdatedAt, mirroredClock, "時鐘留著，1.16 的合併才不會把那 2 顆蓋掉")
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty, "關閉期間不跑 §4.8，旗標清掉")
     }
@@ -1764,10 +1876,12 @@ final class MemberRouteTests: XCTestCase {
     private func seedCreatorRound(_ gateway: FakeFamilyCloudGateway,
                                   canonical: [String: FamilyFieldValue],
                                   applied: [UUID],
-                                  syncOn: Bool = true) async {
+                                  syncOn: Bool = true,
+                                  generation: Int64 = 1,
+                                  epochValue: String? = nil) async {
         var extras = FamilyRecordExtras()
-        extras.syncState = ExtSyncState(on: syncOn, generation: 1, decidedAt: Date())
-        extras.epoch = epoch
+        extras.syncState = ExtSyncState(on: syncOn, generation: generation, decidedAt: Date())
+        extras.epoch = epochValue ?? epoch
         extras.roster = FamilyRosterPayload(members: [
             FamilyRosterPayload.Member(memberId: me, recordName: memberName,
                                        status: MemberRosterStatus.active, firstSeenAt: Date())

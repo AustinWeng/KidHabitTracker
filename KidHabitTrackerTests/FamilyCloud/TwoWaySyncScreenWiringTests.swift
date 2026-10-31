@@ -242,12 +242,14 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
     func testEveryNoticeInTheVerdictTableIsRenderedBySettings() throws {
         let views = try source("KidHabitTracker/Views/Parent/TwoWaySyncSettingsViews.swift")
         let notices = try body(of: "struct TwoWaySyncNoticesView: View {", in: views, until: "\n}\n")
-        for property in ["memberRecordDiagnostic", "memberExpiredStarEvents", "memberSkippedStarEvents",
+        // 1.17.1 第二輪（D）：「超過 90 天沒能傳回」換成「建立家庭的裝置已超過 N 天沒同步」（那些事件仍會送出）；
+        // （L2）建立者 outbox 過期也在同步卡提示。
+        for property in ["memberRecordDiagnostic", "memberCreatorQuiet", "memberSkippedStarEvents",
                          "creatorMembersNeedingUpgrade", "creatorStoppedAbsorbing", "creatorRefusedAtCapacity",
                          "creatorExpiredStarEvents"] {
             XCTAssertTrue(notices.contains("syncService.\(property)"), property)
         }
-        XCTAssertTrue(notices.contains("syncService.acknowledgeExpiredStarEvents()"))
+        XCTAssertFalse(notices.contains("syncService.memberExpiredStarEvents"), "假警報不再出現（F2）")
         XCTAssertTrue(notices.contains("syncService.acknowledgeSkippedStarEvents()"))
 
         let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")

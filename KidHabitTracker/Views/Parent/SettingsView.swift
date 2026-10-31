@@ -3630,6 +3630,10 @@ private struct SettingsSyncStatusCard: View {
         // 放第一順位：關閉期間其他成員狀態（等待允許、已送出…）都停在關閉前的那一刻，已經不成立。
         // 只有 `memberPausedStarEvents` 非 nil 才出現——開關從沒開過的家庭永遠是 nil（鐵則 1）。
         if let onHold = syncService.memberPausedStarEvents {
+            // 1.17.1 第二輪（B）：這台自己記的星星不再在關閉那一輪退掉，重新開啟後由 §6.5 的保留事件補回。
+            if syncService.memberPausedKeptStars > 0 {
+                return String(localized: "雙向同步暫停中，這台有 \(syncService.memberPausedKeptStars) 顆保留中的星星，會在重新開啟後補回。")
+            }
             return onHold > 0
                 ? String(localized: "雙向同步暫停中，有 \(onHold) 筆星星變動暫停傳回。")
                 : String(localized: "雙向同步暫停中。")
