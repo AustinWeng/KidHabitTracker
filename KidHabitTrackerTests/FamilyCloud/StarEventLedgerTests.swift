@@ -1577,6 +1577,8 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertNil(CreatorClockSkew.serverNow(localNow: t(700), code: "C1", in: defaults), "時鐘修好：回到 0")
         // 第一次量到（用掉的是 0）、或時鐘剛變快：同一次同步補一輪把剛寫出去的時鐘拉回；量到的和用掉的差不多就不補。
         XCTAssertTrue(CreatorClockSkew.needsCorrection(used: 0, measured: 600))
+        XCTAssertTrue(CreatorClockSkew.needsCorrection(used: 600, measured: 0),
+                      "審查 P2-3 (a)：時鐘修回正常那一輪用了舊偏差，同樣補一輪")
         XCTAssertFalse(CreatorClockSkew.needsCorrection(used: 600, measured: 598))
         XCTAssertFalse(CreatorClockSkew.needsCorrection(used: 0, measured: 200))
         XCTAssertFalse(CreatorClockSkew.needsCorrection(used: 0, measured: nil))
@@ -1594,6 +1596,12 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertEqual(result.values[childA]?.starsUpdatedAt, t(0), "值有變：拉回伺服器時間，不是 B＋1 秒")
         XCTAssertEqual(result.values[childB]?.currentStars, 7)
         XCTAssertEqual(result.values[childB]?.starsUpdatedAt, t(0), "值沒變：只把時鐘拉回")
+
+        // 審查 P2-3 (b)：只抵銷量到的偏差、不多拉。B 是更快的時鐘寫的（t(1800)），這一輪量到快 600 秒（now t(1200)、
+        // 伺服器 t(600)）：拉回到 B − 600＝t(1200)，不是一口氣拉到 t(600)。
+        var faster = input(base: baseline([(childA, 10, 40)], clock: t(1800)), candidates: dated([event]), now: t(1200))
+        faster.serverClock = t(600)
+        XCTAssertEqual(StarEventLedger.apply(faster).values[childA]?.starsUpdatedAt, t(1200))
 
         // B 只比伺服器時間快一點點（容忍內）：照常比 B 新一秒。
         var near = input(base: baseline([(childA, 10, 40)], clock: t(60)), candidates: dated([event]), now: t(600))
