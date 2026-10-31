@@ -580,6 +580,76 @@ final class MemberActivationTests: XCTestCase {
                        "顯示＝canonical＋另一台的 2 筆＋這台完整的 5,000 筆")
     }
 
+    // MARK: - 7d. 1.17.3（審查 P2-A）：§6 衝突重試以重讀到的 activation 為底
+
+    /// §6.4 第二台（B3）的畫面開著時，同一個 Apple ID 的另一台改了記錄上的代號清單；按下開始、寫入衝突、重讀之後：
+    /// (a) B2 剛「只清除這台」摘掉自己 → 寫上去的也沒有 B2（以前沿用掃描那一版，把 B2 寫回去，之後最後一台離開只摘自己、
+    /// 留下帶事件的孤兒記錄）；(b) B4 剛完成 §6.4 → 寫上去的保留 B4（以前把它拿掉，B4 下一輪被迫重檢視）。
+    func testActivationConflictRetryRebuildsTheReviewedDevicesFromTheFresherRecord() async throws {
+        let cases: [(label: String, scanned: [String], fresher: [String])] = [
+            ("兄弟剛離開", [otherDeviceTag, "tag-b2"], [otherDeviceTag]),
+            ("兄弟剛加入", [otherDeviceTag], [otherDeviceTag, "tag-b4"]),
+        ]
+        for testCase in cases {
+            let world = try makeWorld()
+            let gateway = FakeFamilyCloudGateway()
+            await seedFamily(gateway, canonical: try canonicalWithoutLocalReward(world))
+            await seedMyRecord(gateway, activation: MemberActivation(activatedAt: older, generation: 1,
+                                                                     reviewedByDevice: testCase.scanned.sorted()))
+            let coordinator = makeCoordinator(gateway)
+            await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+            XCTAssertEqual(coordinator.mode, .secondDevice, "前置（\(testCase.label)）")
+            XCTAssertEqual(coordinator.phase, .locked, "前置（\(testCase.label)）：有東西要捨棄，停在 PIN")
+
+            // 畫面開著的期間，另一台改了記錄上的代號清單（新的 recordChangeTag：這台按開始時的條件寫入會衝突）。
+            let current = await gateway.memberRecords[memberName]
+            var newer = try XCTUnwrap(current)
+            newer.activation = MemberActivation(activatedAt: older, generation: 1,
+                                                reviewedByDevice: testCase.fresher.sorted()).encoded()
+            newer.recordChangeTag = "sibling-wrote"
+            await gateway.setMemberRecord(newer)
+
+            coordinator.unlock()
+            await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+
+            XCTAssertEqual(coordinator.phase, .activated, "\(testCase.label)：\(coordinator.diagnostic ?? "-")")
+            let writes = await gateway.callCount("saveMemberRecord")
+            XCTAssertEqual(writes, 2, "前置（\(testCase.label)）：第一次衝突、重讀之後再寫")
+            let stored = await gateway.memberRecords[memberName]
+            let activation = try XCTUnwrap(MemberActivation.decode(stored?.activation))
+            XCTAssertEqual(activation.reviewedByDevice, (testCase.fresher + [deviceTag]).sorted(),
+                           "P2-A（\(testCase.label)）：照重讀到的那一版加上這台")
+            XCTAssertEqual(activation.activatedAt, older, "沿用記錄上的 activatedAt")
+            XCTAssertEqual(activation.generation, 1)
+        }
+    }
+
+    /// 純函式：重讀到的那一版是這一代 → 加上這台；沒有 activation 或不是這一代 → 這一代只有這台。成員路線版本只在
+    /// 那一版仍是這一代、仍有這台的代號時才用它，否則 nil（這一輪不寫）。
+    func testConflictRetryActivationHelpers() {
+        let fresher = MemberActivation(activatedAt: older, generation: 2, reviewedByDevice: ["b1", "b3"])
+        XCTAssertEqual(MemberActivationPlanner.activationForConflictRetry(fresher: fresher, deviceTag: "me",
+                                                                          generation: 2, now: now),
+                       MemberActivation(activatedAt: older, generation: 2, reviewedByDevice: ["b1", "b3", "me"]))
+        XCTAssertEqual(MemberActivationPlanner.activationForConflictRetry(fresher: nil, deviceTag: "me",
+                                                                          generation: 2, now: now),
+                       MemberActivation(activatedAt: now, generation: 2, reviewedByDevice: ["me"]))
+        XCTAssertEqual(MemberActivationPlanner.activationForConflictRetry(fresher: fresher, deviceTag: "me",
+                                                                          generation: 3, now: now),
+                       MemberActivation(activatedAt: now, generation: 3, reviewedByDevice: ["me"]),
+                       "換世代：舊世代的代號不帶過來")
+
+        let mine = MemberActivation(activatedAt: older, generation: 2, reviewedByDevice: ["b3", "me"])
+        XCTAssertEqual(MemberActivationPlanner.memberRouteActivationForConflictRetry(fresher: mine, generation: 2,
+                                                                                     deviceTag: "me"), mine)
+        XCTAssertNil(MemberActivationPlanner.memberRouteActivationForConflictRetry(fresher: fresher, generation: 2,
+                                                                                   deviceTag: "me"), "沒有這台的代號")
+        XCTAssertNil(MemberActivationPlanner.memberRouteActivationForConflictRetry(fresher: mine, generation: 3,
+                                                                                   deviceTag: "me"), "不是這一代")
+        XCTAssertNil(MemberActivationPlanner.memberRouteActivationForConflictRetry(fresher: nil, generation: 2,
+                                                                                   deviceTag: "me"), "記錄不見了")
+    }
+
     // MARK: - 8. 還不能啟用的兩種情況
 
     func testCreatorNotOn117YetCannotActivate() async throws {

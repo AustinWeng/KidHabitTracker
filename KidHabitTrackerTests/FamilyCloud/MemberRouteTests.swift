@@ -1231,6 +1231,53 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertTrue(PendingMemberRecordCleanup.entries().isEmpty, "刪掉了就出佇列")
     }
 
+    /// 1.17.3（審查 P2-A）：⑦ 寫入遇到 `serverRecordChanged`（同一個 Apple ID 的另一台剛寫過）、重讀之後的 activation 照較新的
+    /// 那一版：(a) B2 剛「只清除這台」摘掉自己的代號 → 寫上去的也沒有 B2（以前沿用這一輪讀到的舊清單，把 B2 寫回去，之後最後一台
+    /// 離開只摘自己、留下孤兒記錄）；(b) B3 剛完成 §6.4 加進來 → 寫上去的保留 B3（以前把它拿掉，B3 下一輪被迫重檢視）；
+    /// (c) 較新的那一版已經沒有這台的代號 → 這一輪不寫（下一輪照記錄重判 §6），不把舊清單寫回去。
+    func testConflictRetryRecomputesTheActivationFromTheFresherRecord() async throws {
+        // (說明, 讀到時記錄上的別台代號, 重讀時記錄上的別台代號, 重讀時還有沒有這台, 寫入次數（含第一次的衝突）)
+        let cases: [(label: String, before: [String], fresher: [String], fresherHasMe: Bool, writes: Int)] = [
+            ("兄弟剛離開", ["tag-b2"], [], true, 2),
+            ("兄弟剛加入", [], ["tag-b3"], true, 2),
+            ("這台的代號不在了", [], ["tag-b3"], false, 1),
+        ]
+        for testCase in cases {
+            let world = try makeWorld()
+            let base = FakeFamilyCloudGateway()
+            let gateway = HookedFamilyCloudGateway(base: base)
+            let service = CloudKitSyncService(gateway: gateway)
+            let myTag = service.memberDeviceTag
+            await seedFamilyForMemberRoute(base, world: world)
+            await seedMyMemberRecord(base, activation: MemberActivation(
+                activatedAt: Date(timeIntervalSince1970: 1), generation: 1,
+                reviewedByDevice: (testCase.before + [myTag]).sorted()))
+            // 第一次寫入當成衝突；重讀（第二次讀自己的記錄）之前，另一台改了記錄上的代號清單。
+            await base.setErrorOnce("saveMemberRecord", FamilyCloudError(code: .serverRecordChanged, message: "stale"))
+            let fresherTags = (testCase.fresher + (testCase.fresherHasMe ? [myTag] : [])).sorted()
+            let counter = FetchCounter()
+            let name = memberName
+            await gateway.setMemberFetchHook { names in
+                guard names == [name] else { return }
+                counter.count += 1
+                guard counter.count == 2, var record = await base.memberRecords[name] else { return }
+                record.activation = MemberActivation(activatedAt: Date(timeIntervalSince1970: 1), generation: 1,
+                                                     reviewedByDevice: fresherTags).encoded()
+                record.recordChangeTag = "sibling-wrote"
+                await base.setMemberRecord(record)
+            }
+
+            _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+            XCTAssertGreaterThanOrEqual(counter.count, 2, "前置（\(testCase.label)）：真的重讀了")
+            let stored = await base.memberRecords[memberName]
+            let tags = MemberActivation.decode(stored?.activation)?.reviewedByDevice ?? []
+            XCTAssertEqual(tags, fresherTags, "P2-A（\(testCase.label)）：記錄上的代號照重讀到的那一版，不寫回舊清單")
+            let writes = await base.callCount("saveMemberRecord")
+            XCTAssertEqual(writes, testCase.writes, "P2-A（\(testCase.label)）：寫入次數（含第一次的衝突）")
+        }
+    }
+
     /// 1.17.3（P2-1 D5）：成員路線 ⑦ 寫入（或 noChange 而記錄就是自己的）之後，佇列裡同名的項目都撤掉——這台又在用
     /// 這筆記錄了（同一台離開後又用同一個代碼加回來）。摘代號的項目在回合開頭的清理本來就跳過（屬於目前的家庭代碼）；
     /// 舊的刪除項目在回合開頭刪不掉（離線）時同樣撤掉，下次開 App 才不會把這台正在用的記錄刪掉。
@@ -2355,4 +2402,10 @@ final class MemberRouteTests: XCTestCase {
             .compactMap { rest.range(of: $0)?.lowerBound }
         return String(rest[..<(ends.min() ?? rest.endIndex)])
     }
+}
+
+/// 1.17.3（審查 P2-A）測試用：數這一輪讀了幾次自己的記錄（`HookedFamilyCloudGateway` 的觀察點在 MainActor 上跑）。
+@MainActor
+private final class FetchCounter {
+    var count = 0
 }

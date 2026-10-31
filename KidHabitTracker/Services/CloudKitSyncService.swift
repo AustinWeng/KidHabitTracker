@@ -1537,6 +1537,10 @@ final class CloudKitSyncService {
                     outbox: events, applied: applied, decided: decided
                 )
                 next.discarded = DiscardList.decode(fresher?.discardedJSON).merged(with: discarded)
+                // 1.17.3（審查 P2-A）：activation 也照較新的那一版——同一個 Apple ID 的另一台剛摘掉（離開）或剛加進來（§6.4）
+                // 的代號都照記錄上的；那一版已經不是這一代、或沒有這台的代號時這一輪不寫（下一輪照記錄重判 §6）。
+                next.activation = MemberActivationPlanner.memberRouteActivationForConflictRetry(
+                    fresher: MemberActivation.decode(fresher?.activation), generation: generation, deviceTag: deviceTag)
                 return MemberRecordPlanner.plan(next)
             }
         } catch let error as FamilyCloudError {
