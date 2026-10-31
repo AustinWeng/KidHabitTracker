@@ -1572,14 +1572,17 @@ final class MemberRouteTests: XCTestCase {
         }
     }
 
-    /// 1.17.3（審查 P3-6）接線：outbox 超過一窗，第一輪寫了一窗、第二輪視窗滿而 noChange。兩輪的上傳狀態都要講出
-    /// 「還有 N 筆在排隊」（N＝outbox 裡不在記錄上的筆數），不可以是「已是最新」。修正前第二輪是 `.upToDate`。
+    /// 1.17.3（審查 P3-6）接線：outbox 超過一窗，第一輪寫了一窗、之後視窗滿而 noChange。每一輪的上傳狀態都要講出
+    /// 「還有 N 筆在排隊」（N＝outbox 裡不在記錄上的筆數），不可以是「已是最新」。修正前 noChange 那一輪是 `.upToDate`。
+    /// 1.17.3（H4-4 3b）改：視窗滿之後新事件還有一份保留預算，每一輪再多送最多 32 KB、直到整筆 900 KB 才 noChange——
+    /// 以前第二輪就 noChange。outbox 改成 5,000 筆（超過整筆預算）、一輪一輪跑到 noChange 為止（有上限），每一輪都斷言
+    /// 排隊筆數；noChange 那一輪仍是排隊中（P3-6 原本要釘的）。
     func testUploadStateKeepsCountingEventsHeldBackByAFullWindow() async throws {
         let outbox = try makeTemporaryOutbox()
         let world = try makeWorld()
         let kid = try XCTUnwrap(world.profiles.first)
         let now = Date()
-        let count = 2_600
+        let count = 5_000
         var file = StarEventOutboxFile(code: code, epoch: epoch)
         file.events = (0..<count).map { index in
             let at = now.addingTimeInterval(-Double(count - index) * 60)
@@ -1607,13 +1610,24 @@ final class MemberRouteTests: XCTestCase {
         }
         XCTAssertEqual(firstWaiting, waiting)
 
-        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
-        let writes = await gateway.callCount("saveMemberRecord")
-        XCTAssertEqual(writes, 1, "前置：第二輪視窗滿而 noChange，不重寫")
-        guard case .submittedWithBacklog(_, let secondWaiting) = service.memberUploadState else {
-            return XCTFail("P3-6：視窗滿而 noChange 時不可以說「已是最新」（實際：\(service.memberUploadState)）")
+        var writes = await gateway.callCount("saveMemberRecord")
+        var reachedNoChange = false
+        for _ in 0..<20 {
+            _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+            let after = await gateway.callCount("saveMemberRecord")
+            let raw = await gateway.memberRecords[memberName]
+            let onRecordNow = Set(StarEvent.decodeList(raw?.starEventsJSON).events.map(\.id))
+            guard case .submittedWithBacklog(_, let roundWaiting) = service.memberUploadState else {
+                return XCTFail("P3-6：視窗延後的還在排隊，不可以說「已是最新」（實際：\(service.memberUploadState)）")
+            }
+            XCTAssertEqual(roundWaiting, count - onRecordNow.count, "P3-6：講出還在這台排隊的筆數")
+            if after == writes {
+                reachedNoChange = true
+                break
+            }
+            writes = after
         }
-        XCTAssertEqual(secondWaiting, waiting, "P3-6：講出還在這台排隊的筆數")
+        XCTAssertTrue(reachedNoChange, "前置：整筆到 900 KB 之後 noChange（3b 的成長有上限）")
     }
 
     /// 1.17.3（審查 P3-9）接線：1.17.1 第一輪留下的 outbox 檔（單檔、`expired` 沒有 upAt）。升級後第一輪：目前世代的

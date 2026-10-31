@@ -76,14 +76,58 @@ final class MemberRecordUploadWindowTests: XCTestCase {
         XCTAssertEqual(sent, oldest, "送出的是最舊的那一批")
     }
 
-    /// 記錄上已有 3,000 筆、outbox 再 2,000 筆：記錄上的一筆都不少（即使已經超過事件預算），新的不再加。
-    func testRecordedEventsAreAlwaysCarriedEvenOverTheBudget() {
+    /// 記錄上已有 3,000 筆、outbox 再 2,000 筆：記錄上的一筆都不少（即使已經超過事件預算）。
+    /// 1.17.3（H4-4 3b）改：以前「新的不再加」——記錄上的事件永遠沒有結局時，新事件就永遠送不出去；現在新事件還能再送
+    /// 最多 `uploadNewEventReserveBytes`（最舊的那一批）。
+    func testRecordedEventsAreAlwaysCarriedEvenOverTheBudget() throws {
         let recorded = (0..<3_000).map { adjustment(at: t0.addingTimeInterval(Double($0))) }
         let fresh = (0..<2_000).map { adjustment(at: t0.addingTimeInterval(-Double($0) - 10)) }
         let window = MemberRecordPlanner.uploadWindow(events: recorded + fresh, recordedIds: Set(recorded.map(\.id)),
                                                       dataBytes: 0, otherBytes: 0)
         XCTAssertTrue(Set(window.events.map(\.id)).isSuperset(of: recorded.map(\.id)), "記錄上已有的一律帶上")
-        XCTAssertEqual(window.events.count, 3_000, "已經超過事件預算：新的不再加（即使它們比較舊）")
+        let freshIds = Set(fresh.map(\.id))
+        let added = window.events.filter { freshIds.contains($0.id) }
+        XCTAssertFalse(added.isEmpty, "3b：已經超過事件預算，新事件仍有保留的位置")
+        let addedBytes = try XCTUnwrap(StarEvent.encodeList(added, encoder: MemberRecordCoder.encoder)).count
+        XCTAssertLessThanOrEqual(addedBytes, MemberRecordPlanner.uploadNewEventReserveBytes + 2, "3b：最多一份保留預算")
+        let oldestFresh = Set(fresh.sorted { $0.at < $1.at }.prefix(added.count).map(\.id))
+        XCTAssertEqual(Set(added.map(\.id)), oldestFresh, "加的是最舊的那一批")
+    }
+
+    /// 1.17.3（H4-4 3b）：記錄上已有 2,100 筆（約 590 KB，超過事件預算）、dataJSON 200 KB、新事件 300 筆 →
+    /// 新事件至少收了一組、累計 ≤ 32,000 B，整筆 ≤ 900 KB，內容照送。
+    func testNewEventsKeepAReserveWhenRecordedEventsFillTheBudget() throws {
+        let recorded = (0..<2_100).map { adjustment(at: t0.addingTimeInterval(Double($0))) }
+        let fresh = (0..<300).map { adjustment(at: t0.addingTimeInterval(10_000 + Double($0))) }
+        let recordedBytes = try XCTUnwrap(StarEvent.encodeList(recorded, encoder: MemberRecordCoder.encoder)).count
+        XCTAssertGreaterThan(recordedBytes, MemberRecordPlanner.uploadEventBytesCap, "前置：記錄上已有的吃滿事件預算")
+        let window = MemberRecordPlanner.uploadWindow(events: recorded + fresh, recordedIds: Set(recorded.map(\.id)),
+                                                      dataBytes: 200_000, otherBytes: 1_000)
+        XCTAssertFalse(window.deferContent, "內容照送")
+        let freshIds = Set(fresh.map(\.id))
+        let added = window.events.filter { freshIds.contains($0.id) }
+        XCTAssertFalse(added.isEmpty, "新事件至少一組")
+        XCTAssertLessThan(added.count, fresh.count, "保留預算有上限")
+        let addedBytes = try XCTUnwrap(StarEvent.encodeList(added, encoder: MemberRecordCoder.encoder)).count
+        XCTAssertLessThanOrEqual(addedBytes, MemberRecordPlanner.uploadNewEventReserveBytes + 2, "累計 ≤ 32,000 B")
+        let total = try XCTUnwrap(StarEvent.encodeList(window.events, encoder: MemberRecordCoder.encoder)).count
+        XCTAssertLessThanOrEqual(200_000 + total + 1_000 + MemberRecordPlanner.uploadRecordOverheadBytes,
+                                 MemberRecordPlanner.uploadRecordBytesTarget, "整筆 ≤ 900 KB")
+        XCTAssertEqual(Set(window.events.map(\.id)).intersection(recorded.map(\.id)).count, recorded.count,
+                       "記錄上已有的照樣全帶")
+    }
+
+    /// 1.17.3（H4-4 3b）：記錄上已有的不到「預算 − 保留」時，結果和沒有保留預算時逐筆相同（沒有行為改變）。
+    func testReserveChangesNothingWhileTheRecordedEventsLeaveRoom() {
+        let recorded = (0..<1_000).map { adjustment(at: t0.addingTimeInterval(Double($0))) }
+        let fresh = (0..<3_000).map { adjustment(at: t0.addingTimeInterval(10_000 + Double($0))) }
+        let events = (recorded + fresh).shuffled()
+        let withReserve = MemberRecordPlanner.uploadWindow(events: events, recordedIds: Set(recorded.map(\.id)),
+                                                           dataBytes: 200_000, otherBytes: 1_000)
+        let without = MemberRecordPlanner.uploadWindow(events: events, recordedIds: Set(recorded.map(\.id)),
+                                                       dataBytes: 200_000, otherBytes: 1_000, newEventReserveBytes: 0)
+        XCTAssertEqual(withReserve, without)
+        XCTAssertLessThan(withReserve.events.count, events.count, "前置：預算有在限制")
     }
 
     /// 記錄上已有 100 筆、outbox 再 100 筆、預算還夠：全部送出。
@@ -164,16 +208,40 @@ final class MemberRecordUploadWindowTests: XCTestCase {
         XCTAssertTrue(MemberRecordPlanner.contentDeferred(plan: plan, existing: existing), "診斷看得出來")
     }
 
-    /// 視窗滿了、又沒有新的結局：和記錄上的一樣 → noChange（不會每一輪都重寫）。
+    /// 視窗滿了、又沒有新的結局：不會每一輪都重寫。
+    /// 1.17.3（H4-4 3b）改：以前第二輪就 noChange；現在記錄上已有的吃滿事件預算時，新事件還有一份保留預算，所以每一輪
+    /// 最多再多送 32 KB，直到「帶著內容的整筆」到 900 KB（留一組的空間）才 noChange（有上限、會收斂）——內容一直照送，
+    /// 不會因為保留預算自己長出來的事件被延後。
     func testFullWindowWithoutChangesIsNoChange() throws {
         let events = (0..<4_000).map { adjustment(at: t0.addingTimeInterval(Double($0) * 60)) }
         let first = MemberRecordPlanner.plan(inputs(events: events, existing: nil, dataBytes: 200_000))
         guard case .write(var written, _) = first else { return XCTFail("要寫") }
-        written.recordChangeTag = "tag-1"
-        written.modificationDate = t0
-        written.clearedFields = []
-        let second = MemberRecordPlanner.plan(inputs(events: events, existing: written, dataBytes: 200_000))
-        XCTAssertEqual(second, .skip(reason: .noChange), "視窗內容和記錄上的一樣")
+        var previous = StarEvent.decodeList(written.starEventsJSON).events.count
+        var rounds = 0
+        while true {
+            rounds += 1
+            XCTAssertLessThanOrEqual(rounds, 20, "會收斂")
+            if rounds > 20 { return }
+            written.recordChangeTag = "tag-\(rounds)"
+            written.modificationDate = t0
+            written.clearedFields = []
+            let next = MemberRecordPlanner.plan(inputs(events: events, existing: written, dataBytes: 200_000))
+            guard case .write(let dto, _) = next else {
+                XCTAssertEqual(next, .skip(reason: .noChange), "視窗內容和記錄上的一樣")
+                break
+            }
+            let onRecord = StarEvent.decodeList(dto.starEventsJSON).events
+            XCTAssertGreaterThan(onRecord.count, previous, "每一輪只會多、不會重寫一樣的東西")
+            let added = try XCTUnwrap(StarEvent.encodeList(Array(onRecord.suffix(onRecord.count - previous)),
+                                                           encoder: MemberRecordCoder.encoder)).count
+            XCTAssertLessThanOrEqual(added, MemberRecordPlanner.uploadNewEventReserveBytes + 2, "每一輪最多一份保留預算")
+            XCTAssertNotNil(dto.dataJSON, "內容照送：保留預算不把內容擠成延後")
+            let total = 200_000 + (dto.starEventsJSON?.count ?? 0) + MemberRecordPlanner.uploadRecordOverheadBytes
+            XCTAssertLessThanOrEqual(total, MemberRecordPlanner.uploadRecordBytesTarget, "帶內容的整筆 ≤ 900 KB")
+            previous = onRecord.count
+            written = dto
+        }
+        XCTAssertGreaterThan(rounds, 1, "3b：視窗滿之後第一輪仍會再送一份保留預算")
     }
 
     /// 沒打開視窗＝和 1.17.1 一樣整批寫。1.17.3（審查 P3-1）起成員路線與 §6 啟用都打開視窗（§6 的 outbox 移除改用完整

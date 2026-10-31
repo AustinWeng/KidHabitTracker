@@ -869,6 +869,13 @@ enum MemberRecordPlanner {
     static let uploadRecordBytesTarget = 900_000
     /// 字串欄位（recordName、familyCode、memberId、state、epoch、label、appVersion…）與 CloudKit 記錄本身的開銷。
     static let uploadRecordOverheadBytes = 8_192
+    /// 1.17.3（H4-4 3b，審查 P3-4）：記錄上已有的事件（一律全帶）吃掉事件預算時，新事件仍保留的預算（約 110 筆）。
+    /// 記錄上永遠沒有結局的事件（例如指向已永久刪除小孩、建立者一直 held 的）佔滿 512 KB 時，同一個 Apple ID 的新星星
+    /// 才不會永遠送不出去。代價：視窗滿而建立者還沒來消化時，每一輪再多送最多這麼多，直到整筆 `uploadRecordBytesTarget`。
+    static let uploadNewEventReserveBytes = 32_000
+    /// 保留預算那一段新事件（超過 `uploadEventBytesCap` 的部分）在內容還放得下時，整筆照「帶內容」算、再留這麼多空間給
+    /// 下一輪的第一組新事件——不讓保留預算自己把內容擠成延後送出（見 `uploadWindow`）。一組（含配對）通常 < 1 KB。
+    static let uploadReserveSlackBytes = 4_096
 
     struct UploadWindow: Sendable, Equatable {
         /// 這一輪寫上記錄的事件（順序照 `events` 原樣）。
@@ -884,6 +891,11 @@ enum MemberRecordPlanner {
     ///   對得上、也在 `events` 裡的配對那一筆同進。
     /// - 停止條件：事件 JSON 累計超過 `eventBytesCap`，或整筆（dataJSON＋事件＋`otherBytes`＋開銷）超過
     ///   `recordBytesTarget`——放不下的那一組和之後的都留到下一窗（不跳過去塞比較小的，保持由舊到新）。
+    ///   1.17.3（H4-4 3b）：事件上限取 `max(eventBytesCap, 記錄上已有的＋newEventReserveBytes)`——記錄上已有的吃滿預算時，
+    ///   新事件至少還能送 `newEventReserveBytes`；記錄上已有的不到「預算 − 保留」時就是原本的預算，結果逐位元組相同。
+    ///   保留預算那一段（超過 `eventBytesCap` 的新事件）另有一條：內容沒有延後時，整筆照「帶內容」算、再留
+    ///   `uploadReserveSlackBytes` 給下一輪的第一組——建立者久未開時，視窗滿的成員每一輪都會用到保留預算，不擋的話幾輪之後
+    ///   記錄長到 900 KB，下一輪的 `deferContent` 就會因為保留預算自己長出來的事件而把內容延後到建立者消化完。
     /// - 光是 dataJSON 加上已在記錄上的事件（還有新事件時，再加最舊的那一組）就超過 `recordBytesTarget` →
     ///   `deferContent`，之後的計算不算 dataJSON。多算「最舊的那一組」是為了保證每一輪至少送得出一組：內容剛好卡在
     ///   預算邊緣時，不延後內容的話新事件會永遠送不出去。
@@ -892,7 +904,8 @@ enum MemberRecordPlanner {
                              dataBytes: Int,
                              otherBytes: Int,
                              eventBytesCap: Int = uploadEventBytesCap,
-                             recordBytesTarget: Int = uploadRecordBytesTarget) -> UploadWindow {
+                             recordBytesTarget: Int = uploadRecordBytesTarget,
+                             newEventReserveBytes: Int = uploadNewEventReserveBytes) -> UploadWindow {
         guard !events.isEmpty else { return UploadWindow(events: [], deferContent: false) }
         let encoder = MemberRecordCoder.encoder
         var sizes: [UUID: Int] = [:]
@@ -916,6 +929,8 @@ enum MemberRecordPlanner {
         }
 
         for event in events where recordedIds.contains(event.id) { take(group(of: event)) }
+        // 1.17.3（H4-4 3b）：記錄上已有的照樣全帶，新事件的上限至少比它們多一份保留預算。整筆上限與 deferContent 不變。
+        let effectiveCap = max(eventBytesCap, eventBytes + newEventReserveBytes)
         let fixedBytes = otherBytes + uploadRecordOverheadBytes
         let fresh = events.filter { !included.contains($0.id) }
             .sorted { ($0.at, $0.id.uuidString) < ($1.at, $1.id.uuidString) }
@@ -928,8 +943,12 @@ enum MemberRecordPlanner {
         for event in fresh where !included.contains(event.id) {
             let members = group(of: event).filter { !included.contains($0.id) }
             let groupBytes = members.reduce(0) { $0 + size($1) }
-            guard eventBytes + groupBytes <= eventBytesCap,
-                  contentBytes + eventBytes + groupBytes + fixedBytes <= recordBytesTarget else { break }
+            let after = eventBytes + groupBytes
+            // 3b 保留預算那一段：內容還在這一筆上時，不讓它把內容擠成下一輪延後送出（見上面的說明）。
+            let reserveFits = after <= eventBytesCap || deferContent
+                || dataBytes + after + fixedBytes + uploadReserveSlackBytes <= recordBytesTarget
+            guard after <= effectiveCap, reserveFits,
+                  contentBytes + after + fixedBytes <= recordBytesTarget else { break }
             take(members)
         }
         return UploadWindow(events: events.filter { included.contains($0.id) }, deferContent: deferContent)
