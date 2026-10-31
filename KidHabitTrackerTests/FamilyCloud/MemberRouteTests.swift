@@ -335,6 +335,52 @@ final class MemberRouteTests: XCTestCase {
         }
     }
 
+    // MARK: - 1.17.1 第二輪 F14：從沒讀完過 AppConfig 時先讀一次再決定路線
+
+    /// 重裝／快取被清的裝置，記錄上開關是開：進閘門前先讀一次 AppConfig；這台低於 minBuild → 這一輪就走 1.16 路線，
+    /// 不會用 `?? 0` 先以雙向路線跑一輪。
+    func testF14NeverReadAppConfigReadsOnceAndHonoursMinBuildOnTheFirstRound() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setAppConfig(trustedConfigDTO(on: true, generation: 1, minBuild: 999_999))
+        await seedFamilyForMemberRoute(gateway, world: world)
+        XCTAssertNil(AppConfigCache.load())
+
+        let service = CloudKitSyncService(gateway: gateway)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        let fetches = await gateway.callCount("fetchAppConfig")
+        XCTAssertEqual(fetches, 1, "進閘門前讀一次")
+        XCTAssertEqual(AppConfigCache.load()?.lastKnownMinBuild, 999_999)
+        XCTAssertNil(service.twoWaySyncRoute, "低於 minBuild：第一輪就不走雙向路線")
+        XCTAssertFalse(service.memberNeedsActivationReview)
+
+        // 第二輪：已經有快取，不再多讀。
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let fetchesAfter = await gateway.callCount("fetchAppConfig")
+        XCTAssertEqual(fetchesAfter, 1)
+    }
+
+    /// 同一情境但讀不到（離線）：當關閉，走 1.16 路線；之後讀得到、build 也夠新才走成員路線。
+    func testF14NeverReadAppConfigAndTheReadFailsIsTreatedAsOff() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setAppConfig(trustedConfigDTO(on: true, generation: 1, minBuild: 0))
+        await gateway.setErrorOnce("fetchAppConfig", FamilyCloudError(code: .networkUnavailable, message: "offline"))
+        await seedFamilyForMemberRoute(gateway, world: world)
+
+        let service = CloudKitSyncService(gateway: gateway)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertNil(AppConfigCache.load(), "讀取失敗不動快取")
+        XCTAssertNil(service.twoWaySyncRoute, "讀不到當關閉")
+        XCTAssertFalse(service.memberNeedsActivationReview)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(service.twoWaySyncRoute, .member, "讀到了、build 夠新：照常走成員路線")
+        XCTAssertTrue(service.memberNeedsActivationReview)
+    }
+
     /// §6：沒有 activation（第一次）就停在檢視，維持 1.16 的單向行為。
     func testActivationReviewBlocksTheWriteUntilItIsDone() async throws {
         let world = try makeWorld()
@@ -1527,6 +1573,14 @@ final class MemberRouteTests: XCTestCase {
         var fields = (try? snapshotFields(of: world)) ?? [:]
         for (key, value) in extras.encodedFields() { fields[key] = value }
         await gateway.seedFamilyRecord(name: familyName, fields: fields, creator: creator)
+    }
+
+    /// 伺服器上那一筆 AppConfig（建立者、最後修改者都是寫死的擁有者）。
+    private func trustedConfigDTO(on: Bool, generation: Int64, minBuild: Int64) -> AppConfigDTO {
+        AppConfigDTO(memberSyncEnabled: on, generation: generation, minBuild: minBuild,
+                     heldChildDeletionHours: 24, note: nil, updatedAt: Date(),
+                     creatorUserRecordName: AppConfigSwitch.trustedOwnerRecordName,
+                     lastModifiedUserRecordName: AppConfigSwitch.trustedOwnerRecordName)
     }
 
     /// 本機快取一份新鮮、驗證通過的 AppConfig（同步路徑只讀這份快取，§7.3）。

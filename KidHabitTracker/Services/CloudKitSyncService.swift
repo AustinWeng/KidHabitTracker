@@ -629,6 +629,18 @@ final class CloudKitSyncService {
             }
             // WP1：每次成功讀到 family-<code> 都釘住建立者（還沒釘才寫）。
             if let serverRecord { await pinCreator(of: serverRecord, code: code) }
+            // 1.17.1 第二輪 F14：記錄上開關是開、這台卻一次都沒讀完過 AppConfig（重裝、快取被清、冷啟動的讀取還沒回來）
+            // → 進閘門之前先讀一次（await 在閘門函式之外）；讀不到的話閘門當關閉（`effectiveOn` 的 `appConfigEverRead`）。
+            // 開關從沒開過或關閉中的家庭不會走進來，呼叫序列和 1.16 相同（有快取的裝置只多一次 UserDefaults 讀取）。
+            if let serverRecord, AppConfigCache.load() == nil,
+               AppConfigSwitch.needsAppConfigReadBeforeRouting(
+                   extSyncState: FamilyRecordExtras.decode(from: serverRecord).extras.syncState,
+                   cache: nil,
+                   hasDebugOverride: debugOverrideReading() != .none) {
+                await appConfigReader.refresh()
+                guard UserDefaults.standard.string(forKey: "familyCode") == code,
+                      FamilySyncGate.allows(code: code) else { return false }
+            }
             // 1.17 第 5 個 PR：算出全家雙向狀態與這台的角色，並**分流**。
             //
             // 「開關關閉時完全不走新路徑」的機器可驗證形式就在這三行：
@@ -882,7 +894,8 @@ final class CloudKitSyncService {
             isFresh: cache?.isFresh() ?? false,
             lastKnownMinBuild: cache?.lastKnownMinBuild,
             thisBuild: AppConfigSwitch.currentBuild,
-            debugOverride: overrideBlocked ? false : override.overrideValue
+            debugOverride: overrideBlocked ? false : override.overrideValue,
+            appConfigEverRead: cache != nil
         )
         // 1.17 第 6a 個 PR（設計 §7.1 B）：建立者這一輪要不要把 AppConfig 寫進 extSyncState。
         // 純函式、同一份快取、不多一段重入窗口。「記錄上沒有 extSyncState 而 AppConfig 是關閉」→ nil，

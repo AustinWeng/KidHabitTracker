@@ -150,6 +150,9 @@ final class CreatorRouteTests: XCTestCase {
         await gateway.setMe(me)
         await seedCreatorFamily(gateway, world: world)
         MemberDiscoveryThrottle.save(MemberDiscoveryThrottle.State(lastQueryAt: Date()), code: code)
+        // 1.17.1 第二輪 F14：冷啟動已經讀過 AppConfig（記錄不存在 → unverifiable）的常態；沒有快取時同步路徑會先補讀一次。
+        AppConfigCache(config: nil, verdict: AppConfigSwitch.Verdict.unverifiable.storageValue,
+                       fetchedAt: Date()).save(to: .standard)
 
         let service = makeService(gateway)
         let uploaded = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)

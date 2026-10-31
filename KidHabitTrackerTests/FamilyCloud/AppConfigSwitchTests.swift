@@ -155,6 +155,39 @@ final class AppConfigSwitchTests: XCTestCase {
         ))
     }
 
+    /// 1.17.1 第二輪 F14：一次都沒讀完過 AppConfig（快取是 nil）→ 當關閉，不再用 `?? 0` 放行。
+    /// 讀完但驗證不通過（冒名／unverifiable）仍是原本的判讀（冒名的記錄不能拿來關）。
+    func testNeverReadAppConfigIsTreatedAsOff() {
+        XCTAssertFalse(AppConfigSwitch.effectiveOn(
+            extSyncState: on(), verifiedConfig: nil, isFresh: false,
+            lastKnownMinBuild: nil, thisBuild: 0, debugOverride: nil, appConfigEverRead: false
+        ), "沒讀過就不知道 minBuild：低於 minBuild 的 build 第一輪不可以走雙向路線")
+        XCTAssertTrue(AppConfigSwitch.effectiveOn(
+            extSyncState: on(), verifiedConfig: nil, isFresh: true,
+            lastKnownMinBuild: nil, thisBuild: 0, debugOverride: nil, appConfigEverRead: true
+        ), "讀完了、只是沒有可信的值：沿用判讀")
+        XCTAssertTrue(AppConfigSwitch.effectiveOn(
+            extSyncState: nil, verifiedConfig: nil, isFresh: false,
+            lastKnownMinBuild: nil, thisBuild: 0, debugOverride: true, appConfigEverRead: false
+        ), "本機除錯覆寫仍然最優先")
+    }
+
+    func testNeedsAppConfigReadBeforeRoutingOnlyWhenTheRecordIsOnAndThereIsNoCache() {
+        let cache = AppConfigCache(config: nil, verdict: AppConfigSwitch.Verdict.unverifiable.storageValue,
+                                   fetchedAt: .now)
+        XCTAssertTrue(AppConfigSwitch.needsAppConfigReadBeforeRouting(
+            extSyncState: on(), cache: nil, hasDebugOverride: false))
+        XCTAssertFalse(AppConfigSwitch.needsAppConfigReadBeforeRouting(
+            extSyncState: on(), cache: cache, hasDebugOverride: false), "讀過（不論結果）就不再補讀")
+        XCTAssertFalse(AppConfigSwitch.needsAppConfigReadBeforeRouting(
+            extSyncState: nil, cache: nil, hasDebugOverride: false), "開關從沒開過的家庭：一次都不多讀（1.16 序列）")
+        XCTAssertFalse(AppConfigSwitch.needsAppConfigReadBeforeRouting(
+            extSyncState: ExtSyncState(on: false, generation: 1, decidedAt: .now), cache: nil,
+            hasDebugOverride: false), "關閉中的家庭：本來就是關，不必讀")
+        XCTAssertFalse(AppConfigSwitch.needsAppConfigReadBeforeRouting(
+            extSyncState: on(), cache: nil, hasDebugOverride: true), "有覆寫：由覆寫決定")
+    }
+
     func testDebugOverrideWinsBothWays() {
         XCTAssertTrue(AppConfigSwitch.effectiveOn(
             extSyncState: nil, verifiedConfig: config(enabled: false), isFresh: true,
