@@ -154,7 +154,7 @@ struct CreatorDeviceNameRow: View {
 /// | 列 | 規格 | 資料來源 |
 /// |---|---|---|
 /// | 成員記錄寫入錯誤（資料太大／雲端暫時無法接收） | §3.1 | `memberRecordDiagnostic` → `MemberRecordProblem` |
-/// | 超過 90 天沒能傳回（［知道了］） | §4.4 I3、I5 | `memberExpiredStarEvents` |
+/// | 建立家庭的裝置已超過 N 天沒同步（1.17.1 第二輪 D；取代「超過 90 天沒能傳回」——那些事件仍會送出、仍算進顯示值） | F2 | `memberCreatorQuiet` |
 /// | 家長略過了 N 筆（［知道了］） | §4.6 | `memberSkippedStarEvents` |
 /// | 成員的版本比這台新，提示更新 | §3.2 (b) | `creatorMembersNeedingUpgrade` |
 /// | 容量踩到底、停止合併成員記錄 | §2.3 | `creatorStoppedAbsorbing` |
@@ -177,7 +177,7 @@ struct TwoWaySyncNoticesView: View {
     static func hasAny(_ service: CloudKitSyncService) -> Bool {
         MemberRecordProblem.message(for: service.memberRecordDiagnostic) != nil
             || clockAheadMinutes(service) != nil
-            || service.memberExpiredStarEvents > 0
+            || service.memberCreatorQuiet != nil
             || service.memberSkippedStarEvents > 0
             || service.creatorMembersNeedingUpgrade > 0
             || service.creatorStoppedAbsorbing
@@ -200,11 +200,11 @@ struct TwoWaySyncNoticesView: View {
             if let minutes = Self.clockAheadMinutes(syncService) {
                 notice(TwoWaySyncNoticeText.clockAhead(minutes), icon: "clock.arrow.circlepath")
             }
-            if syncService.memberExpiredStarEvents > 0 {
-                dismissableNotice(TwoWaySyncNoticeText.expired(syncService.memberExpiredStarEvents),
-                                  icon: "clock.badge.exclamationmark") {
-                    syncService.acknowledgeExpiredStarEvents()
-                }
+            // 1.17.1 第二輪（D）：「超過 90 天沒能傳回，已不再嘗試」不再成立（事件照樣送、照樣算進顯示值），
+            // 改寫建立家庭的裝置多久沒同步、這台有幾顆星星在等它。
+            if let quiet = syncService.memberCreatorQuiet {
+                notice(TwoWaySyncNoticeText.creatorQuiet(days: quiet.days, stars: quiet.stars),
+                       icon: "clock.badge.exclamationmark")
             }
             if syncService.memberSkippedStarEvents > 0 {
                 dismissableNotice(TwoWaySyncNoticeText.skipped(syncService.memberSkippedStarEvents),
@@ -259,6 +259,19 @@ enum TwoWaySyncNoticeText {
     /// WP-G（F31）：成員裝置時鐘偏快。1.17.0 只提示，正式修法排 1.17.1。
     static func clockAhead(_ minutes: Int) -> String {
         String(localized: "這台的時間比實際快約 \(minutes) 分鐘，家長退回的任務可能會跑回待審核。請到「設定 → 一般 → 日期與時間」打開「自動設定」。")
+    }
+
+    /// 1.17.1 第二輪（D）：設定頁同步卡（N ≥ 1）。總覽橫幅用下面兩句拆成標題與說明。
+    static func creatorQuiet(days: Int, stars: Int) -> String {
+        String(localized: "建立家庭的裝置已超過 \(days) 天沒同步，這台的 \(stars) 顆星星要等它打開 App 才會進家庭資料。")
+    }
+
+    static func creatorQuietTitle(days: Int) -> String {
+        String(localized: "建立家庭的裝置已超過 \(days) 天沒同步")
+    }
+
+    static func creatorQuietDetail(stars: Int) -> String {
+        String(localized: "這台的 \(stars) 顆星星要等它打開 App 才會進家庭資料。")
     }
 
     static func expired(_ count: Int) -> String {

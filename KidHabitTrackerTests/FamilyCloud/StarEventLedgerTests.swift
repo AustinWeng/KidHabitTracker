@@ -1220,6 +1220,33 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertEqual(result.expired.map(\.id), [old.id])
     }
 
+    /// 1.17.1 第二輪（D）：成員端顯示值（`ignoresAcceptanceWindow`）不套接受窗口——第 91 天的保留事件仍算進顯示值；
+    /// 建立者套用（預設）照舊以伺服器時間計齡。
+    func testMemberDisplayIgnoresTheAcceptanceWindow() {
+        let keep = StarEvent.general(src: "adj:keep", child: childA, dCur: 5, dTot: 5,
+                                     ep: epoch, by: "m1", at: t(-91 * 86_400), now: now)
+        let dated = [DatedStarEvent(event: keep, serverSeenAt: t(-91 * 86_400))]
+        var memberInput = input(base: baseline([(childA, 37, 50)]), candidates: dated, clockPolicy: .keepCanonical)
+        memberInput.ignoresAcceptanceWindow = true
+        XCTAssertEqual(StarEventLedger.displayValues(memberInput)[childA]?.currentStars, 42, "第 91 天仍含 K")
+
+        let creator = StarEventLedger.apply(input(base: baseline([(childA, 37, 50)]), candidates: dated))
+        XCTAssertEqual(creator.expired.map(\.id), [keep.id], "建立者套用照舊計齡")
+        XCTAssertEqual(creator.values[childA]?.currentStars, 37)
+    }
+
+    func testCreatorQuietNeedsADayAndWaitingStars() {
+        let now = t(0)
+        XCTAssertEqual(MemberCreatorQuiet.make(lastPublishedAt: t(-8 * 86_400 - 60), now: now, pendingStars: 4),
+                       MemberCreatorQuiet(days: 8, stars: 4))
+        XCTAssertEqual(MemberCreatorQuiet.make(lastPublishedAt: t(-8 * 86_400), now: now, pendingStars: 4)?.showsBanner, true)
+        XCTAssertEqual(MemberCreatorQuiet.make(lastPublishedAt: t(-3 * 86_400), now: now, pendingStars: 4)?.showsBanner, false,
+                       "設定頁寫、總覽要 7 天以上才出橫幅")
+        XCTAssertNil(MemberCreatorQuiet.make(lastPublishedAt: t(-3_600), now: now, pendingStars: 4), "不到一天")
+        XCTAssertNil(MemberCreatorQuiet.make(lastPublishedAt: t(-9 * 86_400), now: now, pendingStars: 0), "沒有在等的星星")
+        XCTAssertNil(MemberCreatorQuiet.make(lastPublishedAt: nil, now: now, pendingStars: 4))
+    }
+
     /// 接受窗口＝保留期 − 30 天，§2.3 縮減時兩者一起縮。
     func testAcceptanceWindowShrinksWithRetention() {
         XCTAssertEqual(AppliedStarEventSet.acceptanceWindowDays(retentionDays: 120), 90)

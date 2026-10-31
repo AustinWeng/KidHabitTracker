@@ -434,10 +434,11 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty, "這是解釋得了的差異")
     }
 
-    /// §4.4 I3／I5、§4.5：成員端 outbox 超過 90 天（以本機記錄時間 `at` 為準）的事件在**回合開頭**移進
-    /// `expired`——這一輪就不送去成員記錄、也不算進本機顯示值；提示「有 N 筆星星變動沒能傳回」在
-    /// 第 7 個 PR，來源就是 `StarEventOutbox.expiredEvents`。沒有這一步，`expire` 在產品碼裡沒有任何呼叫點。
-    func testOutboxEventsOlderThan90DaysAreNotSentToTheMemberRecord() async throws {
+    /// §4.4 I3／I5、§4.5：成員端 outbox 超過 90 天（以本機記錄時間 `at` 為準）的事件在**回合開頭**移進 `expired`。
+    /// 1.17.1 第二輪（D）：`expired` 只影響提示——這台自己還沒有結局的事件不管多老，照樣送去成員記錄、照樣算進顯示值
+    /// （年齡由建立者以成員記錄的伺服器時間判）。修正前這一支釘的是「過期的不送、顯示值不算」：建立者 90 天沒開，
+    /// 成員的星星（含保留事件 K）先從顯示值掉下去，建立者一開又回來（F2）。
+    func testOwnEventsOlderThan90DaysStillReachTheRecordAndTheDisplay() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("MemberRouteTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -463,11 +464,40 @@ final class MemberRouteTests: XCTestCase {
 
         let records = await gateway.memberRecords
         let saved = try XCTUnwrap(records[memberName])
-        XCTAssertEqual(StarEvent.decodeList(saved.starEventsJSON).events.map(\.id), [fresh.id],
-                       "過期的那一筆不送去成員記錄")
-        XCTAssertEqual(outbox.expiredEvents(code: code).map(\.id), [stale.id], "移進 expired，有提示、不靜默消失")
+        XCTAssertEqual(Set(StarEvent.decodeList(saved.starEventsJSON).events.map(\.id)), [stale.id, fresh.id],
+                       "第 91 天的那一筆照樣送（記錄上帶著，建立者照伺服器時間計齡）")
+        XCTAssertEqual(outbox.expiredEvents(code: code).map(\.id), [stale.id], "移進 expired：只影響提示")
         XCTAssertEqual(outbox.allEvents(code: code).map(\.event.id), [fresh.id])
-        XCTAssertEqual(kid.currentStars, 3, "本機顯示值 ＝ canonical 0 ＋ 待套用的 3；過期的 100 不算")
+        XCTAssertEqual(kid.currentStars, 103, "本機顯示值 ＝ canonical 0 ＋ 3 ＋ 第 91 天的 100（不套 90 天窗口）")
+    }
+
+    /// 1.17.1 第二輪（D）：建立家庭的裝置 10 天沒發布（family 記錄的伺服器時間），這台還有 3 顆星星在等它——
+    /// 設定頁同步卡與總覽（≥ 7 天）都寫「建立家庭的裝置已超過 10 天沒同步，這台的 3 顆星星要等它打開 App 才會進家庭資料」。
+    func testQuietCreatorNoticeNamesTheDaysAndTheWaitingStars() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertNil(service.memberCreatorQuiet, "沒有在等的星星：不提示")
+        try ownStarChange(kid, dCur: 3, dTot: 3, world: world)
+        let fields = await gateway.fields(of: familyName)
+        await gateway.setRecord(familyName, FakeFamilyCloudGateway.FakeRecord(
+            fields: fields, creator: creator, lastModifier: creator,
+            modificationDate: Date().addingTimeInterval(-10 * 86_400 - 3_600)))
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(service.memberCreatorQuiet, MemberCreatorQuiet(days: 10, stars: 3))
+        XCTAssertEqual(service.memberCreatorQuiet?.showsBanner, true)
+        XCTAssertTrue(TwoWaySyncNoticesView.hasAny(service))
+        let text = TwoWaySyncNoticeText.creatorQuiet(days: 10, stars: 3)
+        XCTAssertEqual(text, String(localized: "建立家庭的裝置已超過 \(10) 天沒同步，這台的 \(3) 顆星星要等它打開 App 才會進家庭資料。"))
+        XCTAssertTrue(text.contains("10"), "提示文字含天數：\(text)")
+        XCTAssertEqual(kid.currentStars, 3, "星星照樣顯示")
     }
 
     /// PR6a 上線後必然出現的情境：建立者把成員的事件判成「等家長確認後略過」

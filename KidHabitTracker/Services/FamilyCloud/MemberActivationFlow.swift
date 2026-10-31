@@ -279,7 +279,8 @@ enum MemberActivationPlanner {
             StarApplyInput(base: baseline,
                            candidates: retained.map { DatedStarEvent(event: $0, serverSeenAt: min($0.at, now)) },
                            applied: applied, decided: decided, register: register, epoch: epoch,
-                           now: now, knownChildIds: knownChildIds, clockPolicy: .keepCanonical)
+                           now: now, knownChildIds: knownChildIds, clockPolicy: .keepCanonical,
+                           ignoresAcceptanceWindow: true)
         )
     }
 
@@ -679,8 +680,9 @@ final class MemberActivationCoordinator {
             // 事件也要留著——以前的 `events: []` 會把它們一起清掉。
             let applied = resolvedApplied
             let decided = resolvedDecided
-            // 1.17.1：保留事件已經在 outbox 裡（`activationEvents` 依 id 去重）。
-            let ownEvents = outbox.committedEvents(code: code) + keepEvents
+            // 1.17.1：保留事件已經在 outbox 裡（`activationEvents` 依 id 去重）。第二輪（D）：移進 `expired` 的目前世代
+            // 事件照樣帶上。
+            let ownEvents = ownOutboxEvents(epoch: epoch) + keepEvents
             let localOnlyChildren = discarded.profileIds
             let events = MemberActivationPlanner.activationEvents(
                 recorded: StarEvent.decodeList(existingRecord?.starEventsJSON).events,
@@ -770,9 +772,15 @@ final class MemberActivationCoordinator {
     private func retainedOwnEvents(me: String, epoch: String, excludedChildIds: Set<UUID>) -> [StarEvent] {
         MemberActivationPlanner.retainedOwnEvents(
             recorded: StarEvent.decodeList(existingRecord?.starEventsJSON).events,
-            outbox: outbox.committedEvents(code: code),
+            outbox: ownOutboxEvents(epoch: epoch),
             me: me, applied: resolvedApplied, decided: resolvedDecided, epoch: epoch,
             excludedChildIds: excludedChildIds)
+    }
+
+    /// 1.17.1 第二輪（D）：這台 outbox 裡會被帶上記錄的事件——committed，加上 90 天移進 `expired`、但仍是目前世代的
+    /// （`expired` 只影響提示，不影響上傳與顯示）。
+    private func ownOutboxEvents(epoch: String) -> [StarEvent] {
+        outbox.committedEvents(code: code) + outbox.expiredEvents(code: code).filter { $0.ep == epoch }
     }
 
     /// 1.17.1 第二輪（A）：開始之後（不含新的保留事件）每個小孩會顯示的星星。基準只能是伺服器記錄（`ServerBaseline`），
@@ -835,7 +843,8 @@ final class MemberActivationCoordinator {
                            candidates: events.map { DatedStarEvent(event: $0, serverSeenAt: min($0.at, now)) },
                            applied: resolvedApplied, decided: resolvedDecided,
                            register: dailyBonusRegister, epoch: epoch,
-                           now: now, knownChildIds: Set(children.map(\.id)), clockPolicy: .keepCanonical)
+                           now: now, knownChildIds: Set(children.map(\.id)), clockPolicy: .keepCanonical,
+                           ignoresAcceptanceWindow: true)
         )
         var changed = false
         var written: [UUID: StarsValue] = [:]

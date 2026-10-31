@@ -89,6 +89,10 @@ final class CloudKitSyncService {
     /// 1.17.1 第二輪（B）：開關關閉期間，這台自己還沒有結局的事件在本機保留著的星星（canonical 之上多出的顆數）。
     /// 設定頁寫「有 N 顆保留中的星星會在重新開啟後補回」。只在 `memberPausedStarEvents` 有值的那幾輪會設。
     var memberPausedKeptStars = 0
+    /// 1.17.1 第二輪（D）：建立家庭的裝置多久沒發布（family 記錄的伺服器時間），而這台還有幾顆星星在等它合併。
+    /// 設定頁同步卡寫「建立家庭的裝置已超過 N 天沒同步，這台的 M 顆星星要等它打開 App 才會進家庭資料」，
+    /// 總覽在 N ≥ 7 時出同一句橫幅。只有成員路線會設、回到 1.16 路線時收掉；開關從沒開過的家庭永遠是 nil。
+    var memberCreatorQuiet: MemberCreatorQuiet?
     /// 1.17：成員記錄這一輪的診斷代號。**不含家庭代碼、不含 Apple ID**（PR3 的 log 規則）。
     /// 設定頁把 too-large／quota 兩種翻成家長看得懂的一句（`MemberRecordProblem`，§3.1）。
     var memberRecordDiagnostic: String?
@@ -1030,6 +1034,7 @@ final class CloudKitSyncService {
         if memberClockAheadBy != nil { memberClockAheadBy = nil }
         memberLastWrite = nil
         if memberExpiredStarEvents != 0 { memberExpiredStarEvents = 0 }
+        if memberCreatorQuiet != nil { memberCreatorQuiet = nil }
         if memberSkippedStarEvents != 0 { memberSkippedStarEvents = 0 }
         if creatorRoster != nil { creatorRoster = nil }
         if creatorMembersNeedingUpgrade != 0 { creatorMembersNeedingUpgrade = 0 }
@@ -1399,9 +1404,12 @@ final class CloudKitSyncService {
             generation: Int(generation),
             role: FamilySyncRoute.member.diagnosticName
         )
+        // 1.17.1 第二輪（D）：90 天移進 `expired` 的目前世代事件照樣送、照樣算進顯示值（`expired` 只影響提示）——
+        // 年齡由建立者以成員記錄的伺服器時間判，記錄上還帶著它們。
         let events = MemberRecordPlanner.mergeEvents(
             recorded: StarEvent.decodeList(existing?.starEventsJSON).events,
-            outbox: StarEventRecorder.shared.pendingEvents(),
+            outbox: StarEventRecorder.shared.pendingEvents()
+                + starOutbox.expiredEvents(code: code).filter { $0.ep == epoch },
             applied: gate.extras.applied,
             decided: gate.extras.decided
         )
@@ -1412,6 +1420,8 @@ final class CloudKitSyncService {
         recalculateLocalStars(family: family, profiles: profiles, context: context,
                               code: code, record: record, epoch: epoch, events: events,
                               extras: gate.extras, discarded: discarded, now: now)
+        noteCreatorQuiet(family: family, profiles: profiles, record: record, epoch: epoch, events: events,
+                         extras: gate.extras, discarded: discarded, now: now)
 
         // ⑥c 三件事，順序固定：剝旅行四欄 → 濾捨棄清單 → 夾時間戳。
         // `hiddenChildIds` 同時擋掉 PendingChildDeletions 與 §6.3 只在這台的小孩（整棵子樹）。
@@ -2123,9 +2133,9 @@ final class CloudKitSyncService {
         // 顯示值（§4.4 I5）。下面的迴圈本來就跳過 hidden，所以這裡只是讓兩條路線的規則長得一樣；
         // 事件本身留在 outbox 與成員記錄裡，等建立者那邊家長按［保留］後套用，或 90 天過期。
         let known = Set(children.map(\.id)).subtracting(hidden)
-        // 成員端沒有「建立者第一次看到這筆事件」的伺服器時間，用事件自己的記錄時間當年齡
-        // 估計，並夾到 now（快錶把 `at` 推到未來時才不會永遠不過期）。建立者套用時會用
-        // 真正的伺服器時間重新計齡（§4.5）。
+        // 成員端沒有「建立者第一次看到這筆事件」的伺服器時間，用事件自己的記錄時間當排序用的時間，
+        // 並夾到 now。1.17.1 第二輪（D）：**不拿它計齡**（`ignoresAcceptanceWindow`）——這些都是這台自己還沒有
+        // 結局的事件，不管多老都算進顯示值；年齡只由建立者以成員記錄的伺服器時間判（§4.5）。
         let candidates = events.map { DatedStarEvent(event: $0, serverSeenAt: min($0.at, now)) }
         // `events` 已經扣掉 A 與已決定（`MemberRecordPlanner.mergeEvents`）；`applied`
         // 與 `decided` 仍然照傳，讓 ledger 自己再擋一次。
@@ -2133,7 +2143,8 @@ final class CloudKitSyncService {
             StarApplyInput(base: baseline, candidates: candidates,
                            applied: extras.applied, decided: extras.decided,
                            register: extras.dailyBonus, epoch: epoch,
-                           now: now, knownChildIds: known, clockPolicy: .keepCanonical)
+                           now: now, knownChildIds: known, clockPolicy: .keepCanonical,
+                           ignoresAcceptanceWindow: true)
         )
 
         var diffs = UnexplainedStarStore.load(code: code)
@@ -2300,7 +2311,33 @@ final class CloudKitSyncService {
                            candidates: own.map { DatedStarEvent(event: $0, serverSeenAt: min($0.at, now)) },
                            applied: extras.applied, decided: extras.decided, register: extras.dailyBonus,
                            epoch: extras.epoch ?? "", now: now, knownChildIds: knownChildIds,
-                           clockPolicy: .keepCanonical))
+                           clockPolicy: .keepCanonical, ignoresAcceptanceWindow: true))
+    }
+
+    /// 1.17.1 第二輪（D）：「建立家庭的裝置已超過 N 天沒同步，這台的 M 顆星星要等它打開 App 才會進家庭資料」。
+    /// N＝family 記錄的伺服器時間（建立者最後一次發布）到現在的天數；M＝這台自己還沒有結局的事件在 canonical 之上
+    /// 多出的顆數（每個小孩只算多出來的，和 ⑥a 同一個純函式）。值真的變了才寫。
+    private func noteCreatorQuiet(family: Family, profiles: [UserProfile], record: FamilyRecordDTO, epoch: String,
+                                  events: [StarEvent], extras: FamilyRecordExtras, discarded: DiscardList, now: Date) {
+        var quiet: MemberCreatorQuiet?
+        if let baseline = ServerBaseline(serverRecord: record), !events.isEmpty {
+            let hidden = PendingChildDeletions.ids()
+            let children = (family.profiles ?? profiles).filter {
+                $0.role == .child && !hidden.contains($0.id) && !discarded.profileIds.contains($0.id)
+            }
+            let display = StarEventLedger.displayValues(
+                StarApplyInput(base: baseline,
+                               candidates: events.map { DatedStarEvent(event: $0, serverSeenAt: min($0.at, now)) },
+                               applied: extras.applied, decided: extras.decided, register: extras.dailyBonus,
+                               epoch: epoch, now: now, knownChildIds: Set(children.map(\.id)),
+                               clockPolicy: .keepCanonical, ignoresAcceptanceWindow: true))
+            let stars = children.reduce(0) { sum, child in
+                guard let canonical = baseline.values[child.id], let value = display[child.id] else { return sum }
+                return sum + max(0, value.currentStars - canonical.currentStars)
+            }
+            quiet = MemberCreatorQuiet.make(lastPublishedAt: record.modificationDate, now: now, pendingStars: stars)
+        }
+        if memberCreatorQuiet != quiet { memberCreatorQuiet = quiet }
     }
 
     /// 1.17.1 第二輪（B）：開關關閉期間「有 N 顆保留中的星星會在重新開啟後補回」的 N——這台自己還沒有結局的事件

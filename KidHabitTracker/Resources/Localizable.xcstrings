@@ -32437,6 +32437,78 @@
         }
       }
     },
+    "建立家庭的裝置已超過 %lld 天沒同步，這台的 %lld 顆星星要等它打開 App 才會進家庭資料。": {
+      "comment": "1.17.1 第二輪 D：成員設定頁同步卡；第一個 %lld=天數（family 記錄最後發布到現在），第二個=這台在等合併的星星顆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device that created the family hasn’t synced for over %lld days. %lld stars on this device will be added to the family data once that device opens the app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーを作成した端末が%lld日以上同期していません。この端末のほし %lld こは、その端末がアプリを開くと家族のデータに加わります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立家庭的裝置已超過 %lld 天沒同步，這台的 %lld 顆星星要等它打開 App 才會進家庭資料。"
+          }
+        }
+      }
+    },
+    "建立家庭的裝置已超過 %lld 天沒同步": {
+      "comment": "1.17.1 第二輪 D：成員總覽橫幅標題（7 天以上）；%lld=天數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The family creator’s device hasn’t synced for over %lld days"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーを作成した端末が%lld日以上同期していません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立家庭的裝置已超過 %lld 天沒同步"
+          }
+        }
+      }
+    },
+    "這台的 %lld 顆星星要等它打開 App 才會進家庭資料。": {
+      "comment": "1.17.1 第二輪 D：成員總覽橫幅說明；%lld=這台在等合併的星星顆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld stars on this device will be added to the family data once that device opens the app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末のほし %lld こは、その端末がアプリを開くと家族のデータに加わります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台的 %lld 顆星星要等它打開 App 才會進家庭資料。"
+          }
+        }
+      }
+    },
     "家長略過了 %lld 筆星星變動，這些星星不會加進家庭資料。": {
       "comment": "1.17 §4.6 成員端被略過提示（PR7；呼叫點待接）",
       "extractionState": "manual",

@@ -449,6 +449,10 @@ struct StarApplyInput: Sendable {
     /// 最後一次關閉之前記的。建立者路線傳記錄上的值；其他呼叫端（結算、成員重算、顯示）候選裡沒有「同一個退回 id
     /// 另有成員的一份」，傳不傳結果都一樣，預設 `.none`（照舊）。
     var closeHistory: SwitchCloseHistory
+    /// 1.17.1 第二輪（D）：成員端的顯示值（只吃這台自己還沒有結局的事件）不套接受窗口——事件的年齡只由建立者以
+    /// 成員記錄的伺服器時間判（記錄每 30 天會被重寫，建立者那邊一直是新的）；成員端拿 `at` 估年齡、90 天就從顯示值
+    /// 拿掉，會在建立者久未開啟時讓星星先掉、建立者開了又回來（F2）。建立者套用一律 false。
+    var ignoresAcceptanceWindow: Bool
 
     init(base: ServerBaseline,
          candidates: [DatedStarEvent],
@@ -462,7 +466,8 @@ struct StarApplyInput: Sendable {
          knownChildIds: Set<UUID>,
          clockPolicy: StarClockPolicy = .advanceWhenChanged,
          calendar: Calendar = .current,
-         closeHistory: SwitchCloseHistory = .none) {
+         closeHistory: SwitchCloseHistory = .none,
+         ignoresAcceptanceWindow: Bool = false) {
         self.base = base
         self.candidates = candidates
         self.applied = applied
@@ -476,6 +481,7 @@ struct StarApplyInput: Sendable {
         self.clockPolicy = clockPolicy
         self.calendar = calendar
         self.closeHistory = closeHistory
+        self.ignoresAcceptanceWindow = ignoresAcceptanceWindow
     }
 }
 
@@ -660,7 +666,8 @@ enum StarEventLedger {
             if !followingPair, event.ep != input.epoch, !input.approvedOldGenerationIds.contains(event.id) {
                 result.needsConfirmation.append(event); return
             }
-            if !isWithinAcceptanceWindow(serverSeenAt: dated.serverSeenAt, now: input.now,
+            if !input.ignoresAcceptanceWindow,
+               !isWithinAcceptanceWindow(serverSeenAt: dated.serverSeenAt, now: input.now,
                                          retentionDays: input.retentionDays) {
                 result.expired.append(event); return
             }
