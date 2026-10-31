@@ -1814,7 +1814,10 @@ final class CloudKitSyncService {
                                                roster: changes,
                                                journal: self.deletionStore.entries(code: code),
                                                heldTombstones: heldNow,
-                                               parkedChildIds: parked.union(self.vault.childIds(code: code, now: now)))
+                                               parkedChildIds: parked.union(self.vault.childIds(code: code, now: now)),
+                                               // 1.17.2 X1（C1）：修剪 A／已決定時保留還在 active 成員記錄上的 id。
+                                               eventPinning: CreatorEventPins.make(roster: roster, batch: batch,
+                                                                                   plan: plan))
                 }
         } catch let error as CreatorPublishError {
             switch error {
@@ -1980,6 +1983,11 @@ final class CloudKitSyncService {
         if let diagnostic = fetch?.diagnostic { parts.append("fetch=\(diagnostic)") }
         if report.storeSaveFailed { parts.append("store-save-failed") }
         if let plan, !plan.issues.isEmpty { parts.append("issues=\(plan.issues.count)") }
+        // 1.17.2 X1（C1）：這一輪 A／已決定整輪沒修剪（有 active 成員沒讀到）。長期成立時 A 每天多約 20 筆，要查得到。
+        if let plan, let fetch, let pins = CreatorEventPins.make(roster: FamilyRoster(state?.extras.roster),
+                                                                 batch: fetch, plan: plan).diagnostic {
+            parts.append(pins)
+        }
         creatorRoundDiagnostic = parts.joined(separator: " ")
     }
 

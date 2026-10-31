@@ -236,10 +236,16 @@ struct FamilyRecordExtras: Sendable, Equatable {
 
     // MARK: - 修剪（§2.3 的保留期）
 
-    mutating func prune(now: Date = .now, retentionDays: UInt32 = AppliedStarEventSet.defaultRetentionDays) {
+    /// 1.17.2 X1（C1）：`pinning` 決定 A／已決定怎麼修剪——`.keep(ids)` 照保留期修剪、但 ids 一律保留（還在 active
+    /// 成員記錄上的，`CreatorEventPins`）；`.suspend` 這一輪兩者都不修剪。預設 `.keep([])` ＝ 舊行為（只看天數）。
+    /// 全勤暫存器與刪除紀錄不受 `pinning` 影響，照舊修剪。
+    mutating func prune(now: Date = .now, retentionDays: UInt32 = AppliedStarEventSet.defaultRetentionDays,
+                        pinning: EventPinning = .keep([])) {
         let today = ExtDay.day(for: now)
-        applied.prune(today: today, retentionDays: retentionDays)
-        decided.prune(today: today, retentionDays: retentionDays)
+        if case .keep(let pinned) = pinning {
+            applied.prune(today: today, retentionDays: retentionDays, keeping: pinned)
+            decided.prune(today: today, retentionDays: retentionDays, keeping: pinned)
+        }
         dailyBonus.prune(today: now)
         deletionLog = DeletionLogEntry.pruned(deletionLog, now: now)
     }
@@ -495,10 +501,10 @@ struct AppliedStarEventSet: Sendable, Equatable {
         for (id, day) in entries { insert(id, firstSeenDay: day) }
     }
 
-    /// 修剪超過 `retentionDays` 的 id。
-    mutating func prune(today: UInt32, retentionDays: UInt32 = defaultRetentionDays) {
-        entries = entries.filter { _, day in
-            guard today > day else { return true }
+    /// 修剪超過 `retentionDays` 的 id。`keeping` 裡的 id 不論天數一律保留（1.17.2 X1 C1：還在成員記錄上的）。
+    mutating func prune(today: UInt32, retentionDays: UInt32 = defaultRetentionDays, keeping: Set<UUID> = []) {
+        entries = entries.filter { id, day in
+            guard today > day, !keeping.contains(id) else { return true }
             return today - day <= retentionDays
         }
     }
@@ -570,9 +576,11 @@ struct DecidedStarEventSet: Sendable, Equatable {
         entries[id] = Entry(decision: decision, day: day)
     }
 
-    mutating func prune(today: UInt32, retentionDays: UInt32 = AppliedStarEventSet.defaultRetentionDays) {
-        entries = entries.filter { _, entry in
-            guard today > entry.day else { return true }
+    /// 同 `AppliedStarEventSet.prune`：`keeping` 裡的 id 不論天數一律保留。
+    mutating func prune(today: UInt32, retentionDays: UInt32 = AppliedStarEventSet.defaultRetentionDays,
+                        keeping: Set<UUID> = []) {
+        entries = entries.filter { id, entry in
+            guard today > entry.day, !keeping.contains(id) else { return true }
             return today - entry.day <= retentionDays
         }
     }

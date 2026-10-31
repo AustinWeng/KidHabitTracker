@@ -314,6 +314,9 @@ struct CreatorRoundContent: Sendable {
     /// dataJSON 已經沒有他，B 就從這裡補回來；按［刪除］之後他不在這個集合、而這台上一輪認得他（鏡像），
     /// 暫存就丟掉。另一台建立者裝置 park 的小孩不會在這裡（這台本機沒有他），由步驟 6 的續帶處理。
     var parkedChildIds: Set<UUID>
+    /// 1.17.2 X1（C1）：這一輪修剪 A／已決定時要保留的 id（還在 active 成員記錄上的，`CreatorEventPins.make`），
+    /// 或整輪不修剪（有 active 成員這一輪沒讀到）。預設 `.keep([])` ＝ 舊行為（只看天數）。
+    var eventPinning: EventPinning = .keep([])
 
     /// 餵給 `StarEventLedger.apply` 的 `knownChildIds`＝**合併之後、匯出快照裡的小孩**
     /// （`family.profiles` − `PendingChildDeletions`，呼叫端在 `mergeRemoteChain` 之後匯出）。
@@ -340,7 +343,8 @@ struct CreatorRoundContent: Sendable {
          roster: CreatorRosterChanges = CreatorRosterChanges(),
          journal: [DeletionLogEntry] = [],
          heldTombstones: [HeldTombstone]? = nil,
-         parkedChildIds: Set<UUID> = []) {
+         parkedChildIds: Set<UUID> = [],
+         eventPinning: EventPinning = .keep([])) {
         self.snapshot = snapshot
         self.gate = gate
         self.memberCandidates = memberCandidates
@@ -350,6 +354,7 @@ struct CreatorRoundContent: Sendable {
         self.journal = journal
         self.heldTombstones = heldTombstones
         self.parkedChildIds = parkedChildIds
+        self.eventPinning = eventPinning
     }
 }
 
@@ -709,7 +714,8 @@ enum CreatorPublishPlanner {
                                    from: state.baseline)
         extras.starsWritten = written.entries
         extras.writer = context.writer
-        extras.prune(now: context.now, retentionDays: budget.retentionDays)
+        // 1.17.2 X1（C1）：還在 active 成員記錄上的 id 不剪（有成員這一輪沒讀到就整輪不剪），規格 §4.4 I3。
+        extras.prune(now: context.now, retentionDays: budget.retentionDays, pinning: content.eventPinning)
         // `prune` 用的是刪除紀錄的預設保留期；容量階梯縮短時要再夾一次。
         extras.deletionLog = DeletionLogEntry.pruned(extras.deletionLog, now: context.now,
                                                      retentionDays: budget.deletionLogRetentionDays)
