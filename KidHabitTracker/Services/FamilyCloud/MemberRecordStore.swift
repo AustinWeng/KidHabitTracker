@@ -955,6 +955,46 @@ enum MemberRecordPlanner {
     private static func eventIds(_ data: Data?) -> Set<UUID> {
         Set(StarEvent.decodeList(data).events.map(\.id))
     }
+
+    // MARK: 離開（1.17.3 審查 P2-1，設計 DESIGN_sync_followups_2.md 第 1 節 D1）
+
+    /// 「離開家庭／只清除這台」要怎麼收自己 Apple ID 的那一筆記錄。
+    ///
+    /// 同一個 Apple ID 的所有成員裝置共用一筆記錄（§2.4）。以前任何一台離開都整筆告別＋刪除：還在用的兄弟裝置
+    /// （例如閒置的 iPad）回來時記錄不見了，被迫重走 §6 第一次啟用（啟用後的修改被當成「單向期間的修改」捨棄），
+    /// outbox 裡已套用、A 又修剪掉的事件被寫回、建立者再套用一次（P2-1）。
+    enum DepartureDecision: Sendable, Equatable {
+        /// 同一個 Apple ID 還有別台在用：只摘掉這台的代號、清掉 dataJSON／contentHash，記錄留給那幾台。
+        case detach(MemberRecordDTO)
+        /// 這台是最後一台（或記錄上根本沒有啟用狀態）：照 §3.5 告別寫入（state＝left、清內容與事件）再刪除。
+        case retireWhole
+    }
+
+    /// 純函式。`existing` 是剛讀到、身分驗證過的「自己的那一筆」；`deviceTag` 是這台的代號（`MemberActivation.deviceTag`）。
+    ///
+    /// * `activation` 沒有值、`reviewedByDevice` 是空的、或只剩自己 → `.retireWhole`。
+    /// * `activation` 有值但解不開（比這台新的格式）→ `.detach`，但**不寫 activation**：看不懂的不刪。
+    /// * 其餘 → `.detach`：同一個 `activatedAt`／`generation`，`reviewedByDevice` 去掉自己（自己本來就不在也照樣 detach）。
+    ///
+    /// detach 的 `clearedFields` **剛好是** dataJSON、contentHash：兄弟還在的話，它下一輪必然重寫自己的內容（`unchanged`
+    /// 比 contentHash）；兄弟其實已經不在的話，留下的只剩 idle 等級的欄位（F14 既有的接受範圍）。**不設 state**（left 會讓
+    /// 兄弟的 upAt 規則停用，idle 有被建立者整筆跳過的風險）、**不碰** starEventsJSON（多清就是 F2：這台已送出、建立者還沒
+    /// 套用的事件跟著不見）、discardedJSON、label、epoch——`memberFields` 不寫 nil 欄位，它們原樣留著。
+    static func departure(existing: MemberRecordDTO, deviceTag: String, now: Date) -> DepartureDecision {
+        guard let data = existing.activation else { return .retireWhole }
+        var dto = MemberRecordDTO(recordName: existing.recordName)
+        dto.familyCode = existing.familyCode
+        dto.memberId = existing.memberId
+        dto.updatedAt = now
+        dto.clearedFields = [MemberRecordDTO.Field.dataJSON, MemberRecordDTO.Field.contentHash]
+        guard let activation = MemberActivation.decode(data) else { return .detach(dto) }
+        let others = activation.reviewedByDevice.filter { $0 != deviceTag }
+        guard !others.isEmpty else { return .retireWhole }
+        dto.activation = MemberActivation(activatedAt: activation.activatedAt,
+                                          generation: activation.generation,
+                                          reviewedByDevice: others).encoded()
+        return .detach(dto)
+    }
 }
 
 // MARK: - 薄殼：唯一碰 gateway 的一層

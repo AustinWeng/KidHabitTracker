@@ -561,6 +561,78 @@ final class MemberRecordStoreTests: XCTestCase {
                        "arm() 絕不能把這個 key 清掉：本機代碼已經沒了，只剩這份清單知道要刪哪一筆")
     }
 
+    // MARK: - 10b. 1.17.3 P2-1：兄弟裝置離開只摘自己的代號（設計 DESIGN_sync_followups_2.md 第 1 節 D1）
+
+    /// `departure` 的五種輸入：兩個代號（摘自己）、只剩自己、沒有 activation、空陣列、解不開；外加「自己本來就不在」。
+    /// detach 寫出的 `clearedFields` **剛好是** dataJSON、contentHash——多清 starEventsJSON 就是 F2（兄弟送出、建立者
+    /// 還沒套用的事件跟著不見）。不設 state、不碰事件／捨棄清單／暱稱／epoch：`memberFields` 不寫 nil 欄位，它們原樣留著。
+    func testDepartureDecisionOnlyDetachesWhileAnotherDeviceRemains() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let activatedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        var record = Fixture.record(name: preferredName, creator: me, memberId: me, code: code)
+        record.dataJSON = Data("家庭資料".utf8)
+        record.contentHash = "hash"
+        record.starEventsJSON = StarEvent.encodeList([Fixture.event()])
+        record.discardedJSON = DiscardList(entries: [DiscardedEntry(id: UUID(), kind: DiscardedEntry.Kind.template,
+                                                                    discardedVersion: now)]).encoded()
+        record.label = "媽媽的 iPhone"
+        record.epoch = "epoch-1"
+
+        // 兩個代號：只摘掉自己的。
+        record.activation = MemberActivation(activatedAt: activatedAt, generation: 3,
+                                             reviewedByDevice: ["aaaa1111", "bbbb2222"]).encoded()
+        guard case .detach(let dto) = MemberRecordPlanner.departure(existing: record, deviceTag: "bbbb2222", now: now) else {
+            return XCTFail("還有另一台：只摘代號")
+        }
+        XCTAssertEqual(dto.recordName, preferredName)
+        XCTAssertEqual(MemberActivation.decode(dto.activation),
+                       MemberActivation(activatedAt: activatedAt, generation: 3, reviewedByDevice: ["aaaa1111"]),
+                       "同一個 activatedAt／generation，只少這台的代號")
+        XCTAssertEqual(dto.clearedFields, [MemberRecordDTO.Field.dataJSON, MemberRecordDTO.Field.contentHash],
+                       "剛好清 dataJSON、contentHash（多清事件＝F2）")
+        XCTAssertNil(dto.state, "不改 state（left 會停掉兄弟的 upAt 規則，idle 可能被建立者整筆跳過）")
+        XCTAssertNil(dto.starEventsJSON, "不寫事件＝原樣留著")
+        XCTAssertNil(dto.discardedJSON)
+        XCTAssertNil(dto.label)
+        XCTAssertNil(dto.epoch)
+        XCTAssertNil(dto.dataJSON)
+        XCTAssertNil(dto.contentHash)
+        XCTAssertEqual(dto.familyCode, code)
+        XCTAssertEqual(dto.memberId, me)
+        XCTAssertEqual(dto.updatedAt, now)
+
+        // 自己本來就不在：照樣 detach（清內容），代號原樣。
+        guard case .detach(let notMine) = MemberRecordPlanner.departure(existing: record, deviceTag: "cccc3333",
+                                                                         now: now) else {
+            return XCTFail("自己不在、別台在：照樣只清內容")
+        }
+        XCTAssertEqual(MemberActivation.decode(notMine.activation)?.reviewedByDevice, ["aaaa1111", "bbbb2222"])
+        XCTAssertEqual(notMine.clearedFields, [MemberRecordDTO.Field.dataJSON, MemberRecordDTO.Field.contentHash])
+
+        // 只剩自己：最後一台。
+        record.activation = MemberActivation(activatedAt: activatedAt, generation: 3,
+                                             reviewedByDevice: ["bbbb2222"]).encoded()
+        XCTAssertEqual(MemberRecordPlanner.departure(existing: record, deviceTag: "bbbb2222", now: now), .retireWhole)
+
+        // 空陣列：沒有任何裝置。
+        record.activation = MemberActivation(activatedAt: activatedAt, generation: 3, reviewedByDevice: []).encoded()
+        XCTAssertEqual(MemberRecordPlanner.departure(existing: record, deviceTag: "bbbb2222", now: now), .retireWhole)
+
+        // 沒有 activation（§6 沒做完的記錄）。
+        record.activation = nil
+        XCTAssertEqual(MemberRecordPlanner.departure(existing: record, deviceTag: "bbbb2222", now: now), .retireWhole)
+
+        // 解不開（比這台新的格式）：看不懂的不刪——只清內容、不寫 activation。
+        record.activation = Data(#"{"future":true}"#.utf8)
+        guard case .detach(let unknown) = MemberRecordPlanner.departure(existing: record, deviceTag: "bbbb2222",
+                                                                        now: now) else {
+            return XCTFail("activation 解不開：detach（不刪、不改 activation）")
+        }
+        XCTAssertNil(unknown.activation, "看不懂的 activation 原樣留著（nil＝不覆寫）")
+        XCTAssertEqual(unknown.clearedFields, [MemberRecordDTO.Field.dataJSON, MemberRecordDTO.Field.contentHash])
+        XCTAssertNil(unknown.state)
+    }
+
     // MARK: - 11. 批次讀與發現查詢（§3.2 步驟 3a、§3.4；PR6a）
 
     /// 每位成員的記錄名字（建立者要讀的那些）。
