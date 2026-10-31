@@ -32725,30 +32725,6 @@
         }
       }
     },
-    "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。": {
-      "comment": "1.17 隱私頁 §3.5 清理與重試（PR7 驗收必修 2：冷啟動＋回前景重試、180 天、需登入 iCloud）",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leaving the family or clearing this device deletes your sync data in the cloud. If that fails because you’re offline, the app tries again each time you open it or return to it, for up to 180 days (requires iCloud sign-in)."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ファミリーを退出したりこの端末を消去したりすると、クラウドに残した同期データを削除します。その時点でオフラインのため削除できなかった場合は、アプリを開くたび・アプリに戻るたびに最大 180 日間再試行します（iCloud へのサインインが必要です）。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。"
-          }
-        }
-      }
-    },
     "雙向同步暫停中。": {
       "comment": "1.17 §7.3 開啟變成關閉：成員端暫停提示（沒有暫停傳回的星星變動時；PR7 驗收必修 6 S12）",
       "extractionState": "manual",
@@ -34967,6 +34943,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "已送出一批，還有 %lld 筆星星變動在這台排隊，建立家庭的手機合併這一批之後會接著送出（%@）。"
+          }
+        }
+      }
+    },
+    "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；同一個 Apple ID 還有其他裝置在同步時，只移除這台的紀錄並清掉家庭資料內容，記錄留給那幾台繼續使用。當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。": {
+      "comment": "1.17.3 隱私頁 §3.5 清理與重試（審查 P2-1：同一個 Apple ID 還有其他裝置時只摘這台的代號、清內容，記錄留著）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leaving the family or clearing this device deletes your sync data in the cloud. If other devices on the same Apple ID are still syncing, only this device is removed from the record and the family data in it is cleared; the record stays for those devices to keep using. If that fails because you’re offline, the app tries again each time you open it or return to it, for up to 180 days (requires iCloud sign-in)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファミリーを退出したりこの端末を消去したりすると、クラウドに残した同期データを削除します。同じ Apple ID のほかの端末がまだ同期している場合は、この端末の記録だけを外して家族データの内容を消去し、記録はそれらの端末が引き続き使えるように残します。その時点でオフラインのため削除できなかった場合は、アプリを開くたび・アプリに戻るたびに最大 180 日間再試行します（iCloud へのサインインが必要です）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；同一個 Apple ID 還有其他裝置在同步時，只移除這台的紀錄並清掉家庭資料內容，記錄留給那幾台繼續使用。當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。"
           }
         }
       }

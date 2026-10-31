@@ -679,8 +679,9 @@ final class MemberDepartureTests: XCTestCase {
 
     /// PR7 修正輪新增／改寫的文案三語齊全（編進 App bundle 的 en／ja 表查得到，不是退回 key 本身）。
     func testPR7FixStringsAreLocalizedInEnglishAndJapanese() throws {
+        // 1.17.3（P2-1 D6）：隱私頁「離開家庭或清除這台裝置時…」那一句改寫成新字串（舊 key 已移除），
+        // 新句子的三語在 `testDepartureStringsAreLocalizedInEnglishAndJapanese`。
         let keys = [
-            "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。",
             "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話可到「設定 → 小孩管理」點這個小孩，按「校正星星」調整。",
             "雙向同步暫停中。",
             "雙向同步暫停中，有 %lld 筆星星變動暫停傳回。",
@@ -692,6 +693,24 @@ final class MemberDepartureTests: XCTestCase {
                 let value = bundle.localizedString(forKey: key, value: "MISSING", table: nil)
                 XCTAssertNotEqual(value, "MISSING", "\(lproj) 缺：\(key)")
                 XCTAssertNotEqual(value, key, "\(lproj) 還是中文原文：\(key)")
+            }
+        }
+    }
+
+    /// 1.17.3（P2-1 D6）：隱私頁照實寫「同一個 Apple ID 還有其他裝置時只移除這台的紀錄」，三語齊全。
+    func testDepartureStringsAreLocalizedInEnglishAndJapanese() throws {
+        let page = try source("KidHabitTracker/Views/Parent/FamilySyncPrivacyView.swift")
+        XCTAssertTrue(page.contains("同一個 Apple ID 還有其他裝置在同步時，只移除這台的紀錄並清掉家庭資料內容，記錄留給那幾台繼續使用"))
+        let keys = [
+            "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；同一個 Apple ID 還有其他裝置在同步時，只移除這台的紀錄並清掉家庭資料內容，記錄留給那幾台繼續使用。當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。",
+        ]
+        for lproj in ["en", "ja", "zh-Hant"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            for key in keys {
+                let value = bundle.localizedString(forKey: key, value: "MISSING", table: nil)
+                XCTAssertNotEqual(value, "MISSING", "\(lproj) 缺：\(key)")
+                if lproj != "zh-Hant" { XCTAssertNotEqual(value, key, "\(lproj) 還是中文原文：\(key)") }
             }
         }
     }

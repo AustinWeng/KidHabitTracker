@@ -32,7 +32,9 @@ struct FamilySyncPrivacyView: View {
                     // §3.5 照實寫（PR7 驗收必修 2）：重試在 App 冷啟動與每次回前景（不需要還在家庭裡），
                     // 佇列保留 180 天（`PendingMemberRecordCleanup.retentionDays`）；沒登入 iCloud 時
                     // 刪不了也不會排進重試（問不到自己是誰，記錄名字猜不出來）。
-                    String(localized: "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。"),
+                    // 1.17.3（審查 P2-1）：同一個 Apple ID 還有別台在同步時只摘這台的代號、清掉 dataJSON，記錄不刪
+                    // （`MemberRecordPlanner.departure`）。
+                    String(localized: "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；同一個 Apple ID 還有其他裝置在同步時，只移除這台的紀錄並清掉家庭資料內容，記錄留給那幾台繼續使用。當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。"),
                     // F14 緩解：30 天久未同步標記。
                     String(localized: "30 天沒有更新的成員記錄會標成「久未同步」，由建立者決定是否移除。"),
                     // F23（Austin 2026-09-22 接受＋09-23 範圍延長到刪除後 30 天）。
