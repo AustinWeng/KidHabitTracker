@@ -34346,6 +34346,30 @@
           }
         }
       }
+    },
+    "那台裝置之後要再做一次第一次加入時的檢視，重新確認那台裝置上的星星。": {
+      "comment": "1.17.1 第二輪 L3：家庭成員頁重新允許的說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That device will need to go through the first-time review again and reconfirm the stars on it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その端末では、最初に参加したときの確認をもう一度行い、その端末のほしを確認し直す必要があります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "那台裝置之後要再做一次第一次加入時的檢視，重新確認那台裝置上的星星。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
