@@ -349,6 +349,12 @@ enum CreatorPublishCommit {
 /// 「本機 now − 這個值」當伺服器時間（F4）。第一次發布之前沒有量測值：那一輪照舊用 now，量到之後同一次同步立刻補一輪把
 /// 時鐘拉回（`CloudKitSyncService.performCreatorSync`）。
 /// 存在 `UserDefaults`（`CreatorClockAheadBy.<code>`）；每一次成功發布都重量一次，時鐘修好之後下一輪就回到 0。
+///
+/// **星星時鐘因此不再嚴格單調**（審查 P2-3）：拉回時（`StarEventLedger.apply` 的時鐘那一段）canonical 的時鐘可能比上一版早，
+/// 只抵銷量到的偏差、不早於「上一版時鐘 − 偏差」。1.13／1.16 讀端用最後寫入者勝，已經採用上一版（未來時鐘）的裝置在偏差 Δ
+/// 內可能不採用新值；Δ 是建立者時鐘的實際誤差，真實時間過了 Δ 就收斂。1.17 成員有 ⑥a 與出處兜底，照常收斂。
+/// 量到的偏差和這一輪用掉的差超過容忍（兩個方向：第一次量到／變快，或時鐘修回正常）都在同一次同步補一輪
+/// （`needsCorrection`），用舊偏差寫出去的時鐘不會停留超過一輪。
 enum CreatorClockSkew {
 
     static func key(code: String) -> String { "CreatorClockAheadBy.\(code)" }
@@ -362,6 +368,13 @@ enum CreatorClockSkew {
     static func load(code: String, in defaults: UserDefaults = .standard) -> TimeInterval {
         guard !code.isEmpty else { return 0 }
         return max(0, defaults.double(forKey: key(code: code)))
+    }
+
+    /// 1.17.1 第二輪審查（P3-5）：離開家庭、「只清除這台」、刪除整個家庭時跟著清（`MemberDeparture.clearLocalSyncState`）——
+    /// 重新加入同一個代碼後的第一次發布不該用舊的偏差。
+    static func clear(code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        defaults.removeObject(forKey: key(code: code))
     }
 
     static func note(_ ahead: TimeInterval?, code: String, in defaults: UserDefaults = .standard) {
@@ -380,11 +393,10 @@ enum CreatorClockSkew {
         return localNow.addingTimeInterval(-ahead)
     }
 
-    /// 這一輪量到的偏差比用掉的大超過容忍（時鐘剛變快、或第一次量到）：這一輪寫出去的星星時鐘可能落在伺服器時間的未來，
-    /// 同一次同步要補一輪把它們拉回。
+    /// 這一輪量到的偏差和用掉的差超過容忍：時鐘剛變快、或第一次量到（這一輪寫出去的星星時鐘可能落在伺服器時間的未來），
+    /// 或時鐘修回正常（這一輪用舊偏差把時鐘拉到了過去）——同一次同步補一輪，用量到的值重寫（審查 P2-3 (a)：兩個方向都補）。
     static func needsCorrection(used: TimeInterval, measured: TimeInterval?) -> Bool {
         guard let measured else { return false }
-        return measured > MemberMergeGate.clockSkewAllowance
-            && measured - used > MemberMergeGate.clockSkewAllowance
+        return abs(measured - used) > MemberMergeGate.clockSkewAllowance
     }
 }

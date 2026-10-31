@@ -204,12 +204,15 @@ struct StarEventOutbox: Sendable {
     }
 
     /// 事件已經出現在 A 或 extDecidedStarEvents（§4.4 I5：成員看到了才移除）。呼叫點在 PR5／PR6a。
+    /// 1.17.1 第二輪審查（P3-1）：`expired` 裡同一個 id 也一起移除——舊版留下的目前世代 `expired` 每一輪照樣送出，
+    /// 有了結局卻一直留著的話，A 修剪（120 天）之後會被重送、重複套用。
     func remove(ids: Set<UUID>, code: String) throws {
         guard !ids.isEmpty else { return }
         var file = load(code: code).file
-        let before = file.events.count
+        let before = file.events.count + file.expired.count
         file.events.removeAll { ids.contains($0.event.id) }
-        guard file.events.count != before else { return }
+        file.expired.removeAll { ids.contains($0.id) }
+        guard file.events.count + file.expired.count != before else { return }
         try write(file, code: code)
     }
 

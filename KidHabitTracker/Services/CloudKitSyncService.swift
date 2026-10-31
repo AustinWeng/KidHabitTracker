@@ -87,7 +87,8 @@ final class CloudKitSyncService {
     /// **只在 `MemberSyncState.<code>` 存在（曾經啟用）時才會設**：開關從沒開過的家庭永遠是 nil。
     var memberPausedStarEvents: Int?
     /// 1.17.1 第二輪（B）：開關關閉期間，這台自己還沒有結局的事件在本機保留著的星星（canonical 之上多出的顆數）。
-    /// 設定頁寫「有 N 顆保留中的星星會在重新開啟後補回」。只在 `memberPausedStarEvents` 有值的那幾輪會設。
+    /// 設定頁寫「這台還沒傳回的 N 顆星星留在這台；…重新開啟時以家庭資料為準」（審查 P2-2：關閉期間建立者改了同一位小孩的
+    /// 星星時，最後寫入者勝會蓋回、折不回來，所以不承諾一定補回）。只在 `memberPausedStarEvents` 有值的那幾輪會設。
     var memberPausedKeptStars = 0
     /// 1.17.1 第二輪（D）：建立家庭的裝置多久沒發布（family 記錄的伺服器時間），而這台還有幾顆星星在等它合併。
     /// 設定頁同步卡寫「建立家庭的裝置已超過 N 天沒同步，這台的 M 顆星星要等它打開 App 才會進家庭資料」，
@@ -2108,8 +2109,10 @@ final class CloudKitSyncService {
     /// （§4.6「家長略過了 N 筆」，事件只會被移除一次，所以提示要持久）。寫檔失敗就這一輪不移除、
     /// 也不累計（下一輪再試；那幾筆本來就會被 `mergeEvents` 濾掉，不會被重送或重算）。
     private func pruneResolvedMemberOutbox(code: String, extras: FamilyRecordExtras) {
-        let resolution = MemberOutboxResolution.resolve(committed: starOutbox.committedEvents(code: code),
-                                                        applied: extras.applied, decided: extras.decided)
+        // 1.17.1 第二輪審查（P3-1）：`expired` 裡（舊版留下的）有了結局的也一起清，不然 A 修剪之後會被重送。
+        let resolution = MemberOutboxResolution.resolve(
+            committed: starOutbox.committedEvents(code: code) + starOutbox.expiredEvents(code: code),
+            applied: extras.applied, decided: extras.decided)
         guard !resolution.resolvedIds.isEmpty else { return }
         do {
             try starOutbox.remove(ids: resolution.resolvedIds, code: code)
@@ -2443,7 +2446,7 @@ final class CloudKitSyncService {
         if memberCreatorQuiet != quiet { memberCreatorQuiet = quiet }
     }
 
-    /// 1.17.1 第二輪（B）：開關關閉期間「有 N 顆保留中的星星會在重新開啟後補回」的 N——這台自己還沒有結局的事件
+    /// 1.17.1 第二輪（B）：開關關閉期間「這台還沒傳回的 N 顆星星留在這台」的 N——這台自己還沒有結局的事件
     /// 在 canonical 之上多出的顆數（每個小孩只算多出來的，扣星不抵別的小孩）。讀不到基準就是 0。
     private func pausedKeptStars(family: Family, profiles: [UserProfile], record: FamilyRecordDTO?,
                                  extras: FamilyRecordExtras, code: String) -> Int {

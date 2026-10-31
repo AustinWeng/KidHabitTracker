@@ -523,6 +523,8 @@ final class MemberActivationCoordinator {
     private var resolvedDecided = DecidedStarEventSet()
     /// 1.17.1：保留星星之後立刻重算顯示值用——基準只能是伺服器記錄（`ServerBaseline`），全勤暫存器同一份記錄。
     private var serverBaseline: ServerBaseline?
+    /// 1.17.1 第二輪審查（P2-1）：掃描時讀到的家庭記錄版本；按下開始時和最新的一比，不同就重新掃描。
+    private var scannedRecordTag: String?
     private var dailyBonusRegister = DailyBonusRegister()
 
     init(code: String,
@@ -567,29 +569,10 @@ final class MemberActivationCoordinator {
                 return
             }
             self.mode = mode
-            guard let canonical else { throw MemberActivationError.notReady("no-canonical") }
-            let hidden = PendingChildDeletions.ids(in: defaults)
-            let local = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles,
-                                           hiddenChildIds: hidden)
-            // 1.17.1 第二輪（A）：星星差異比的是「開始之後會顯示的值」（canonical ＋ 啟用後仍留著的自己事件）。
-            let scanned = LegacyChangeScanner.scan(
-                local: local, canonical: canonical,
-                pendingSchedulerInstanceIds: LegacyChangeScanner.schedulerGeneratedInstanceIds(in: local),
-                valuesAfterActivation: valuesAfterActivation(knownChildIds: Set(local.children.compactMap(\.id))),
-                now: nowProvider()
-            )
-            // §6.4：第二台先用記錄上的捨棄清單過濾，第一台已經捨棄過的不再問一次。
-            report = LegacyChangeScanner.filtered(scanned, with: existingDiscarded)
-            // 實測前必修 D ＋ C 第二輪：只算真的會被捨棄的（還沒有結局、而且不是會照常送出的配對事件）。
-            // §6.3 只在這台的小孩（這一次檢視之後的捨棄清單）的事件不送，照樣算進去。
-            pendingStarEventCount = MemberActivationPlanner.discardedEventCount(
-                outbox: outbox.committedEvents(code: code),
-                recorded: StarEvent.decodeList(existingRecord?.starEventsJSON).events,
-                applied: resolvedApplied, decided: resolvedDecided, epoch: epoch ?? "",
-                excludedChildIds: MemberActivationPlanner.discardList(existing: existingDiscarded,
-                                                                      report: report).profileIds)
+            try scanReport(family: family, profiles: profiles)
             if report.isEmpty && !(mode == .generationChanged && pendingStarEventCount > 0) {
-                await activate(family: family, profiles: profiles, context: context)
+                // 剛讀過家庭記錄：不必再重讀一次（`activate` 的 P2-1 檢查）。
+                await performActivation(family: family, profiles: profiles, context: context)
             } else {
                 phase = .locked
             }
@@ -600,6 +583,31 @@ final class MemberActivationCoordinator {
             diagnostic = "prepare-failed"
             phase = .failed(MemberActivationError.notReady("unknown").localizedDescription)
         }
+    }
+
+    /// 掃描：本機 vs 剛讀到的 canonical，算出報告與 §6.5「不會補送」的筆數。`prepare` 與 `activate` 的重新掃描共用。
+    private func scanReport(family: Family, profiles: [UserProfile]) throws {
+        guard let canonical else { throw MemberActivationError.notReady("no-canonical") }
+        let hidden = PendingChildDeletions.ids(in: defaults)
+        let local = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles,
+                                       hiddenChildIds: hidden)
+        // 1.17.1 第二輪（A）：星星差異比的是「開始之後會顯示的值」（canonical ＋ 啟用後仍留著的自己事件）。
+        let scanned = LegacyChangeScanner.scan(
+            local: local, canonical: canonical,
+            pendingSchedulerInstanceIds: LegacyChangeScanner.schedulerGeneratedInstanceIds(in: local),
+            valuesAfterActivation: valuesAfterActivation(knownChildIds: Set(local.children.compactMap(\.id))),
+            now: nowProvider()
+        )
+        // §6.4：第二台先用記錄上的捨棄清單過濾，第一台已經捨棄過的不再問一次。
+        report = LegacyChangeScanner.filtered(scanned, with: existingDiscarded)
+        // 實測前必修 D ＋ C 第二輪：只算真的會被捨棄的（還沒有結局、而且不是會照常送出的配對事件）。
+        // §6.3 只在這台的小孩（這一次檢視之後的捨棄清單）的事件不送，照樣算進去。
+        pendingStarEventCount = MemberActivationPlanner.discardedEventCount(
+            outbox: outbox.committedEvents(code: code),
+            recorded: StarEvent.decodeList(existingRecord?.starEventsJSON).events,
+            applied: resolvedApplied, decided: resolvedDecided, epoch: epoch ?? "",
+            excludedChildIds: MemberActivationPlanner.discardList(existing: existingDiscarded,
+                                                                  report: report).profileIds)
     }
 
     /// 家長 PIN 通過。
@@ -617,7 +625,61 @@ final class MemberActivationCoordinator {
 
     // MARK: 啟用（§6.2 的四件事）
 
+    /// 家長按「開始」。
+    ///
+    /// 1.17.1 第二輪審查（P2-1）：掃描到按下開始之間可能隔了很久（PIN、看清單），這段期間建立者可能已經發布過——例如在
+    /// 舊世代卡上對這台的舊世代保留事件 K 按了［套用］，K 進了 A、canonical 已經含它。沿用掃描時的基準算淨差額，K 的
+    /// 效果會被折進新的保留事件 K′ 再加一次。所以開始之前先重讀家庭記錄：版本（recordChangeTag）變了就重新掃描（重算
+    /// 淨差額與保留事件）。要捨棄的東西（只有這台有、只在這台的小孩）跟著變了就回到清單讓家長再看一次；只有星星數字變了
+    /// 就照新的數字直接開始（家長同意的是「保留這台多出的星星」，不是某個數字）。
     func activate(family: Family, profiles: [UserProfile], context: ModelContext) async {
+        phase = .activating
+        diagnostic = nil
+        do {
+            switch try await recheckFamilyRecord(family: family, profiles: profiles) {
+            case .unchanged, .rescanned:
+                break
+            case .discardsChanged:
+                phase = .review
+                return
+            case .alreadyActivated:
+                phase = .activated
+                return
+            }
+        } catch let error as MemberActivationError {
+            diagnostic = error.diagnostic
+            phase = .failed(error.localizedDescription)
+            return
+        } catch {
+            diagnostic = "recheck-failed"
+            phase = .failed(MemberActivationError.notReady("unknown").localizedDescription)
+            return
+        }
+        await performActivation(family: family, profiles: profiles, context: context)
+    }
+
+    private enum RecheckOutcome { case unchanged, rescanned, discardsChanged, alreadyActivated }
+
+    /// P2-1：重讀家庭記錄；和掃描時同一版就什麼都不做，不同就重新讀一次脈絡、重新掃描。
+    private func recheckFamilyRecord(family: Family, profiles: [UserProfile]) async throws -> RecheckOutcome {
+        guard let scanned = scannedRecordTag else { return .unchanged }
+        let latest: FamilyRecordDTO
+        do {
+            latest = try await gateway.fetchFamilyRecord(name: "family-\(code)")
+        } catch let error as FamilyCloudError {
+            throw MemberActivationError.notReady(MemberRecordStore.diagnostic(error))
+        }
+        guard latest.recordChangeTag != scanned else { return .unchanged }
+        let before = report
+        guard let mode = try await loadContext() else { return .alreadyActivated }
+        self.mode = mode
+        try scanReport(family: family, profiles: profiles)
+        let discardsBefore = Set((before.localOnly + before.localOnlyChildren).map(\.id))
+        let discardsAfter = Set((report.localOnly + report.localOnlyChildren).map(\.id))
+        return discardsBefore == discardsAfter ? .rescanned : .discardsChanged
+    }
+
+    private func performActivation(family: Family, profiles: [UserProfile], context: ModelContext) async {
         phase = .activating
         diagnostic = nil
         let now = nowProvider()
@@ -920,6 +982,7 @@ final class MemberActivationCoordinator {
         self.epoch = epoch
         generation = extras.syncState?.generation ?? 0
         baseCanonicalAt = record.modificationDate
+        scannedRecordTag = record.recordChangeTag
         rosterStatus = roster.members.first { $0.memberId == me }?.status ?? MemberRosterStatus.pending
         guard rosterStatus != MemberRosterStatus.removed else {
             throw MemberActivationError.notReady("removed")

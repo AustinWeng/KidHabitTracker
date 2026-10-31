@@ -1035,7 +1035,8 @@ final class MemberRouteTests: XCTestCase {
 
     /// 開關從開變關：顯示「雙向同步暫停中」，**不刪任何東西**（成員記錄、outbox、ext* 都留著）。
     /// 1.17.1 第二輪（B）：這台自己記的、還沒有結局的 +3 **不退**（以前退回 canonical 5，重開換世代之後那 3 顆就消失了，F8）；
-    /// 設定頁寫「這台有 3 顆保留中的星星，會在重新開啟後補回」。之後關閉期間照 1.16 在本機加減的星星照常。
+    /// 設定頁寫「這台還沒傳回的 3 顆星星留在這台；…重新開啟時以家庭資料為準」（審查 P2-2：不承諾一定補回）。
+    /// 之後關閉期間照 1.16 在本機加減的星星照常。
     func testSwitchOffKeepsOwnUnresolvedStarsShowsTheNoticeAndDeletesNothing() async throws {
         let outbox = try makeTemporaryOutbox()
         let world = try makeWorld()
@@ -1066,7 +1067,7 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertEqual(kid.totalStarsEarned, 13)
         XCTAssertEqual(kid.starsUpdatedAt, canonicalClock, "時鐘照 canonical")
         XCTAssertEqual(service.memberPausedStarEvents, 1, "「有 1 筆星星變動暫停傳回」")
-        XCTAssertEqual(service.memberPausedKeptStars, 3, "「這台有 3 顆保留中的星星，會在重新開啟後補回」")
+        XCTAssertEqual(service.memberPausedKeptStars, 3, "「這台還沒傳回的 3 顆星星留在這台」")
         XCTAssertFalse(StarEventRecorder.shared.isRecording, "停止記錄事件")
         XCTAssertEqual(outbox.committedEvents(code: code).map(\.id), [ownId], "outbox 不刪")
         let records = await gateway.memberRecords
@@ -1369,6 +1370,34 @@ final class MemberRouteTests: XCTestCase {
         }
         XCTAssertEqual(service.memberSkippedStarEvents, 0, "套用過的不算「被略過」")
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
+    }
+
+    /// 審查 P3-1：舊版留下的 `expired` 裡有一筆已經進 A 的事件——這一輪一起清掉，之後（A 修剪了）不會再出現在成員記錄上。
+    func testResolvedEventsLeftInTheExpiredBucketArePrunedAndNeverResent() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let now = Date()
+        let old = StarEvent.general(src: "adj:old-expired", child: kid.id, dCur: 4, dTot: 4, ep: epoch, by: me,
+                                    at: now.addingTimeInterval(-95 * 86_400), now: now)
+        try outbox.appendPending(old, code: code, epoch: epoch)
+        try outbox.commit(ids: [old.id], code: code)
+        _ = try outbox.expire(now: now, code: code)          // 舊版（f0ecfb0 之前）會這樣移進 expired
+        XCTAssertEqual(outbox.expiredEvents(code: code).map(\.id), [old.id], "前置")
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world, applied: [old.id])
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(outbox.expiredEvents(code: code).isEmpty, "有了結局：expired 裡也清掉")
+
+        // 建立者那邊 A 修剪掉這個 id 之後，成員再跑一輪：它不在 outbox 任何一區，不會被送回記錄上。
+        await seedFamilyForMemberRoute(gateway, world: world)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let records = await gateway.memberRecords
+        XCTAssertFalse(StarEvent.decodeList(records[memberName]?.starEventsJSON).events.contains { $0.id == old.id },
+                       "A 修剪之後也不重送")
     }
 
     /// §4.4 I3／I5：已經套用過的事件放到 90 天，照樣從 outbox 移除。1.17.1 第二輪（D）：沒有結局的那一筆**不再**變成

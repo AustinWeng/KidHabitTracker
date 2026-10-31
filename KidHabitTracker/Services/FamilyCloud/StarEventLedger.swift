@@ -850,7 +850,10 @@ enum StarEventLedger {
                     let baseClock = baseValue.starsUpdatedAt ?? .distantPast
                     let futureBase = baseClock > serverNow.addingTimeInterval(MemberMergeGate.clockSkewAllowance)
                     if futureBase {
-                        value.starsUpdatedAt = serverNow
+                        // 審查 P2-3 (b)：只抵銷量到的偏差、不多拉——不早於「B 的時鐘 − 偏差」。B 是更快的時鐘寫的時候，
+                        // 拉回之後仍可能比伺服器時間新，那一段留給下一輪。
+                        let skew = max(0, input.now.timeIntervalSince(serverNow))
+                        value.starsUpdatedAt = max(serverNow, baseClock.addingTimeInterval(-skew))
                     } else if changed {
                         value.starsUpdatedAt = max(serverNow, baseClock.addingTimeInterval(1))
                     }
