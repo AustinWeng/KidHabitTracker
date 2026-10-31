@@ -93,6 +93,9 @@ final class CloudKitSyncService {
     /// 設定頁同步卡寫「建立家庭的裝置已超過 N 天沒同步，這台的 M 顆星星要等它打開 App 才會進家庭資料」，
     /// 總覽在 N ≥ 7 時出同一句橫幅。只有成員路線會設、回到 1.16 路線時收掉；開關從沒開過的家庭永遠是 nil。
     var memberCreatorQuiet: MemberCreatorQuiet?
+    /// 1.17.1 第二輪（H）：這台還沒有結局的全勤事件裡，日期已經超過暫存器 7 天的筆數（診斷計數）。它們照樣會被套用
+    /// （以前 7 天後靜默作廢，B1），成員狀態卡提示一句。只有成員路線會設、回到 1.16 路線時收掉。
+    var memberLateBonusEvents = 0
     /// 1.17：成員記錄這一輪的診斷代號。**不含家庭代碼、不含 Apple ID**（PR3 的 log 規則）。
     /// 設定頁把 too-large／quota 兩種翻成家長看得懂的一句（`MemberRecordProblem`，§3.1）。
     var memberRecordDiagnostic: String?
@@ -1035,6 +1038,7 @@ final class CloudKitSyncService {
         memberLastWrite = nil
         if memberExpiredStarEvents != 0 { memberExpiredStarEvents = 0 }
         if memberCreatorQuiet != nil { memberCreatorQuiet = nil }
+        if memberLateBonusEvents != 0 { memberLateBonusEvents = 0 }
         if memberSkippedStarEvents != 0 { memberSkippedStarEvents = 0 }
         if creatorRoster != nil { creatorRoster = nil }
         if creatorMembersNeedingUpgrade != 0 { creatorMembersNeedingUpgrade = 0 }
@@ -1422,6 +1426,8 @@ final class CloudKitSyncService {
                               extras: gate.extras, discarded: discarded, now: now)
         noteCreatorQuiet(family: family, profiles: profiles, record: record, epoch: epoch, events: events,
                          extras: gate.extras, discarded: discarded, now: now)
+        let lateBonus = StarEventLedger.lateBonusEvents(events, now: now).count
+        if memberLateBonusEvents != lateBonus { memberLateBonusEvents = lateBonus }
 
         // ⑥c 三件事，順序固定：剝旅行四欄 → 濾捨棄清單 → 夾時間戳。
         // `hiddenChildIds` 同時擋掉 PendingChildDeletions 與 §6.3 只在這台的小孩（整棵子樹）。

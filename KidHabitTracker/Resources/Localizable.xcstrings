@@ -32533,6 +32533,30 @@
         }
       }
     },
+    "有 %lld 筆每日完成獎勵超過 7 天還沒合併，建立家庭的裝置打開 App 後仍會照常加進家庭資料。": {
+      "comment": "1.17.1 第二輪 H：成員狀態卡診斷；%lld=日期已超過暫存器 7 天、還沒合併的每日完成獎勵筆數（仍會照常套用）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld daily completion bonuses haven’t been merged for over 7 days. They’ll still be added to the family data once the family creator’s device opens the app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "毎日達成ボーナス %lld 件が7日以上反映されていません。ファミリーを作成した端末がアプリを開くと、通常どおり家族のデータに加わります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 %lld 筆每日完成獎勵超過 7 天還沒合併，建立家庭的裝置打開 App 後仍會照常加進家庭資料。"
+          }
+        }
+      }
+    },
     "上個月": {
       "comment": "1.17 第 5 批長尾畫面：月曆紀錄的左圓鈕（VoiceOver）",
       "extractionState": "manual",

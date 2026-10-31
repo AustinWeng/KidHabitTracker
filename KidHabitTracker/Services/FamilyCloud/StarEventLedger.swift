@@ -514,7 +514,10 @@ struct StarApplyResult: Sendable, Equatable {
     var heldForMissingChild: [StarEvent] = []
     /// A 已達 8,000 上限：停止接受新事件，**不修剪窗口內的 id**（§2.3）。
     var refusedAtCapacity: [StarEvent] = []
-    /// 超過暫存器保留天數的 bonusset：視為已決定（skipped），並提示成員（§4.2）。
+    /// 超過暫存器保留天數的 bonusset。1.17.1 第二輪（H）：**不再是另一個桶子**——它們照一般事件套用（δ＝那一天最後一筆的
+    /// 金額，`StarEventLedger.applyBonusSets`），同時也在 `newlyApplied`（或其他照常的桶子）裡；這裡只留一份診斷清單
+    /// （成員狀態卡的「全勤獎勵超過 7 天還沒合併」）。以前直接丟在這裡、不套用也不進 A：建立者超過 7 天沒開，
+    /// 成員那幾天的全勤星就靜默消失（成員顯示值走同一個過濾，B1）。
     var staleBonus: [StarEvent] = []
     /// bonusset 的 src 解不開，或 src 裡的小孩和 `child` 欄位不一致。
     var malformed: [StarEvent] = []
@@ -621,6 +624,16 @@ enum StarEventLedger {
         return today - seen <= AppliedStarEventSet.acceptanceWindowDays(retentionDays: retentionDays)
     }
 
+    /// 1.17.1 第二輪（H）：全勤事件裡，日期已經在暫存器保留天數之外的那幾筆（成員狀態卡的診斷計數）。
+    /// 它們仍會被套用（`applyBonusSets` 當一般事件），只是提醒家長「建立家庭的裝置超過 7 天沒合併」。
+    static func lateBonusEvents(_ events: [StarEvent], now: Date, calendar: Calendar = .current) -> [StarEvent] {
+        let cutoff = bonusCutoffDayKey(now: now, calendar: calendar)
+        return events.filter { event in
+            guard event.kind == .bonusSet, let parsed = StarEventSource.parseDailyBonus(event.src) else { return false }
+            return parsed.day < cutoff
+        }
+    }
+
     /// 暫存器保留天數之外的 `yyyyMMdd`（和 `DailyBonusRegister.prune` 同一條線）。
     static func bonusCutoffDayKey(now: Date,
                                   keepingDays: Int = DailyBonusRegister.defaultKeepingDays,
@@ -678,7 +691,9 @@ enum StarEventLedger {
                 guard let parsed = StarEventSource.parseDailyBonus(event.src), parsed.child == event.child else {
                     result.malformed.append(event); return
                 }
-                if parsed.day < bonusCutoff { result.staleBonus.append(event); return }
+                // 1.17.1 第二輪（H）：暫存器窗口之外的全勤事件照常收下（年齡仍由上面的接受窗口以伺服器時間計），
+                // 在 `applyBonusSets` 當一般事件套用；這裡只記一份診斷。
+                if parsed.day < bonusCutoff { result.staleBonus.append(event) }
             }
             guard projectedAppliedCount < AppliedStarEventSet.capacity else {
                 result.refusedAtCapacity.append(event); return
@@ -795,7 +810,8 @@ enum StarEventLedger {
         }
 
         // 3. 全勤暫存器：每個 (child, day) 取「夾限後 at 最新」的一筆當目標值（§4.2）。
-        applyBonusSets(survivors.filter { $0.event.kind == .bonusSet }, into: &result)
+        //    暫存器窗口之外的日子（第二輪 H）：格子早就被修剪掉，δ＝那一天最後一筆的金額，不寫回暫存器。
+        applyBonusSets(survivors.filter { $0.event.kind == .bonusSet }, cutoff: bonusCutoff, into: &result)
 
         // 4. 夾到 0（§4.3）：全部加完才夾，**不要邊加邊夾**（邊加邊夾就變成順序相依）。
         //    再處理星星時鐘。
@@ -939,7 +955,14 @@ enum StarEventLedger {
 
     /// §4.2 的四個步驟。**同一批的每一筆 id 都要進 A（贏家與輸家都進）**，
     /// 否則輸家會永遠留在成員的 outbox（違反 I5）。
-    private static func applyBonusSets(_ events: [DatedStarEvent], into result: inout StarApplyResult) {
+    ///
+    /// 1.17.1 第二輪（H）：`day < cutoff`（暫存器保留天數之外）的那一格當**一般事件**套用——暫存器的格子已經修剪掉，
+    /// 拿不到「之前套用過多少」，就以「沒有套用過」計：δ＝這一批夾限後 `at` 最新那一筆的金額（同一天先設 2 再撤銷成 0，
+    /// 贏家是 0，δ＝0，不會把兩筆都加上去）；不寫回暫存器（寫了也會在下一次修剪掉）。兩端同一條規則：建立者套用、
+    /// 成員顯示都走這個函式。已知的邊角：同一天的前一筆在 7 天內已經被套用、後一筆超過 7 天才到，後一筆的 δ 會多算
+    /// 前一筆的金額（暫存器沒有那一格可扣）；要等建立者同一天先套用一筆、成員同一天又改、建立者之後 7 天以上不開才會發生。
+    private static func applyBonusSets(_ events: [DatedStarEvent], cutoff: String,
+                                       into result: inout StarApplyResult) {
         guard !events.isEmpty else { return }
 
         var groups: [BonusKey: [(dated: DatedStarEvent, at: Date)]] = [:]
@@ -960,7 +983,8 @@ enum StarEventLedger {
                 lhs.at == rhs.at ? ExtBinary.less(lhs.dated.event.id, rhs.dated.event.id) : lhs.at < rhs.at
             }) else { continue }
 
-            let slot = result.register.byChild[key.child]?[key.day]
+            let stale = key.day < cutoff
+            let slot = stale ? nil : result.register.byChild[key.child]?[key.day]
             // PR3 寫出的舊 JSON 沒有 `at`（解出 nil）→ 視為 .distantPast，照常被新事件決定。
             let slotAt = slot?.at ?? .distantPast
 
@@ -974,10 +998,12 @@ enum StarEventLedger {
                 value.currentStars += delta
                 value.totalStarsEarned += delta
                 result.values[key.child] = value
-                result.register.set(DailyBonusRegister.Slot(amount: target,
-                                                            opId: winner.dated.event.id,
-                                                            at: winner.at),
-                                    childId: key.child, dayKey: key.day)
+                if !stale {
+                    result.register.set(DailyBonusRegister.Slot(amount: target,
+                                                                opId: winner.dated.event.id,
+                                                                at: winner.at),
+                                        childId: key.child, dayKey: key.day)
+                }
                 result.supersededBonus.append(contentsOf: batch
                     .filter { $0.dated.event.id != winner.dated.event.id }
                     .map { $0.dated.event })

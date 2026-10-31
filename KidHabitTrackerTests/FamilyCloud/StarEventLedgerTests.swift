@@ -642,22 +642,25 @@ final class StarEventLedgerTests: XCTestCase {
                                                  candidates: candidates, applied: applied,
                                                  decided: decided, children: [childA]))
 
+        // 1.17.1 第二輪（H）：`staleBonus` 不再是桶子——超過暫存器窗口的全勤事件照常套用（在 newlyApplied 裡），
+        // `staleBonus` 只是診斷清單，不加進總數。
         let buckets = result.newlyApplied.count
             + result.skippedAlreadyApplied.count + result.skippedAlreadyDecided.count
             + result.skippedDuplicateInBatch.count + result.needsConfirmation.count
             + result.expired.count + result.heldForMissingChild.count
-            + result.malformed.count + result.staleBonus.count + result.refusedAtCapacity.count
+            + result.malformed.count + result.refusedAtCapacity.count
             + result.skippedWithPairedDebit.count + result.waitingForPairedDebit.count
             + result.skippedWithPairedCredit.count + result.skippedDiscardedByMember.count
         XCTAssertEqual(buckets, candidates.count, "有事件既沒被套用也沒被歸類＝靜默消失")
         XCTAssertEqual(result.expired.map(\.id), [tooOld.id])
         XCTAssertEqual(result.malformed.map(\.id), [malformed.id])
-        XCTAssertEqual(result.staleBonus.map(\.id), [staleBonus.id])
+        XCTAssertEqual(result.staleBonus.map(\.id), [staleBonus.id], "診斷清單照樣有它")
+        XCTAssertNotNil(result.newlyApplied[staleBonus.id], "第二輪（H）：照常套用、進 A")
         XCTAssertEqual(result.skippedWithPairedDebit.map(\.id), [refundOfSkipped.id])
         XCTAssertEqual(result.waitingForPairedDebit.map(\.id), [refundOfPending.id])
         XCTAssertEqual(result.skippedWithPairedCredit.map(\.id), [spendOfSkippedRefund.id])
         XCTAssertEqual(result.skippedDiscardedByMember.map(\.id), [discardedSpend.id])
-        XCTAssertEqual(result.values[childA]?.currentStars, 11, "只有那一筆正常事件生效")
+        XCTAssertEqual(result.values[childA]?.currentStars, 14, "正常事件 ＋1、超過暫存器窗口的全勤 ＋3（第二輪 H）")
     }
 
     // MARK: - 6b. 實測前必修 C：退回跟著配對扣星（兌換被拒、撤銷約定、補救）
@@ -1370,14 +1373,49 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertNil(register.byChild[childA]?[today]?.at)
     }
 
-    /// 暫存器只保留 7 天；更舊的 bonusset 直接視為已決定（skipped），不套用。
-    func testBonusOlderThanTheRegisterWindowIsStale() {
+    /// 暫存器只保留 7 天。1.17.1 第二輪（H）：更舊的 bonusset **照一般事件套用**（δ＝金額）、進 A，不寫回暫存器；
+    /// `staleBonus` 只留診斷。修正前這一支釘的是「視為已決定、不套用」：建立者超過 7 天沒開，成員的全勤星就靜默消失（B1）。
+    func testBonusOlderThanTheRegisterWindowIsAppliedAsAGeneralEvent() {
         let oldDay = StarEventLedger.dayKey(t(-9 * 86_400), calendar: calendar)
         let event = bonus(child: childA, day: oldDay, amount: 3, at: t(-9 * 86_400))
         let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated([event])))
+        XCTAssertEqual(result.values[childA]?.currentStars, 13)
+        XCTAssertEqual(result.values[childA]?.totalStarsEarned, 43)
+        XCTAssertEqual(result.staleBonus.map(\.id), [event.id], "診斷")
+        XCTAssertNotNil(result.newlyApplied[event.id], "進 A，成員才會從 outbox 移除它（I5）")
+        XCTAssertNil(result.register.byChild[childA]?[oldDay], "暫存器不寫窗口外的格子")
+    }
+
+    /// H 的規格測試：成員第 1 天全勤 +2，建立者第 8 天才讀到（伺服器時間＝成員記錄的修改時間）→ canonical +2；
+    /// 成員第 8 天的顯示值（同一個純函式、不套接受窗口）也仍含 +2。
+    func testMemberBonusFromDay1ReadByTheCreatorOnDay8StillCounts() {
+        let day1 = t(-7 * 86_400)
+        let event = StarEvent.bonusSet(child: childA, dayKey: StarEventLedger.dayKey(day1, calendar: calendar),
+                                       amount: 2, ep: epoch, by: "m1", at: day1, now: day1)
+        let creator = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                  candidates: [DatedStarEvent(event: event, serverSeenAt: now)]))
+        XCTAssertEqual(creator.values[childA]?.currentStars, 12, "canonical +2")
+        XCTAssertEqual(creator.values[childA]?.totalStarsEarned, 42)
+        XCTAssertNotNil(creator.newlyApplied[event.id])
+
+        var member = input(base: baseline([(childA, 10, 40)]),
+                           candidates: [DatedStarEvent(event: event, serverSeenAt: min(event.at, now))],
+                           clockPolicy: .keepCanonical)
+        member.ignoresAcceptanceWindow = true
+        XCTAssertEqual(StarEventLedger.displayValues(member)[childA]?.currentStars, 12, "成員第 8 天顯示值仍含 +2")
+        XCTAssertEqual(StarEventLedger.lateBonusEvents([event], now: now, calendar: calendar).map(\.id), [event.id],
+                       "成員狀態卡的診斷計數")
+    }
+
+    /// 同一個窗口外的日子先設 2、再撤銷成 0：當天最後一筆（0）才算數，δ＝0；兩筆都進 A。
+    func testStaleBonusDayUsesItsLastAmountOnly() {
+        let oldDay = StarEventLedger.dayKey(t(-10 * 86_400), calendar: calendar)
+        let set = bonus(child: childA, day: oldDay, amount: 2, at: t(-10 * 86_400))
+        let revoke = bonus(child: childA, day: oldDay, amount: 0, at: t(-10 * 86_400 + 60))
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]), candidates: dated([set, revoke])))
         XCTAssertEqual(result.values[childA]?.currentStars, 10)
-        XCTAssertEqual(result.staleBonus.map(\.id), [event.id])
-        XCTAssertTrue(result.newlyApplied.isEmpty)
+        XCTAssertEqual(Set(result.newlyApplied.keys), [set.id, revoke.id])
+        XCTAssertEqual(result.supersededBonus.map(\.id), [set.id])
     }
 
     /// 同一個 `at` 的兩筆：用 id 的位元組比大小，結果必須是決定性的。

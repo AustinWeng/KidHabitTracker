@@ -155,6 +155,7 @@ struct CreatorDeviceNameRow: View {
 /// |---|---|---|
 /// | 成員記錄寫入錯誤（資料太大／雲端暫時無法接收） | §3.1 | `memberRecordDiagnostic` → `MemberRecordProblem` |
 /// | 建立家庭的裝置已超過 N 天沒同步（1.17.1 第二輪 D；取代「超過 90 天沒能傳回」——那些事件仍會送出、仍算進顯示值） | F2 | `memberCreatorQuiet` |
+/// | 全勤獎勵超過 7 天還沒合併（1.17.1 第二輪 H，診斷；仍會照常套用） | B1 | `memberLateBonusEvents` |
 /// | 家長略過了 N 筆（［知道了］） | §4.6 | `memberSkippedStarEvents` |
 /// | 成員的版本比這台新，提示更新 | §3.2 (b) | `creatorMembersNeedingUpgrade` |
 /// | 容量踩到底、停止合併成員記錄 | §2.3 | `creatorStoppedAbsorbing` |
@@ -178,6 +179,7 @@ struct TwoWaySyncNoticesView: View {
         MemberRecordProblem.message(for: service.memberRecordDiagnostic) != nil
             || clockAheadMinutes(service) != nil
             || service.memberCreatorQuiet != nil
+            || service.memberLateBonusEvents > 0
             || service.memberSkippedStarEvents > 0
             || service.creatorMembersNeedingUpgrade > 0
             || service.creatorStoppedAbsorbing
@@ -205,6 +207,10 @@ struct TwoWaySyncNoticesView: View {
             if let quiet = syncService.memberCreatorQuiet {
                 notice(TwoWaySyncNoticeText.creatorQuiet(days: quiet.days, stars: quiet.stars),
                        icon: "clock.badge.exclamationmark")
+            }
+            // 1.17.1 第二輪（H）：超過暫存器 7 天的全勤事件以前會靜默作廢；現在照常套用，這裡只提示一句。
+            if syncService.memberLateBonusEvents > 0 {
+                notice(TwoWaySyncNoticeText.lateBonus(syncService.memberLateBonusEvents), icon: "calendar.badge.clock")
             }
             if syncService.memberSkippedStarEvents > 0 {
                 dismissableNotice(TwoWaySyncNoticeText.skipped(syncService.memberSkippedStarEvents),
@@ -272,6 +278,11 @@ enum TwoWaySyncNoticeText {
 
     static func creatorQuietDetail(stars: Int) -> String {
         String(localized: "這台的 \(stars) 顆星星要等它打開 App 才會進家庭資料。")
+    }
+
+    /// 1.17.1 第二輪（H）。
+    static func lateBonus(_ count: Int) -> String {
+        String(localized: "有 \(count) 筆每日完成獎勵超過 7 天還沒合併，建立家庭的裝置打開 App 後仍會照常加進家庭資料。")
     }
 
     static func expired(_ count: Int) -> String {
