@@ -256,15 +256,22 @@ enum LegacyChangeScanner {
 
         // -- 星星：兩邊都有的小孩才比（只在這台的小孩沒有 canonical 值可比） --------
         // 1.17.1 第二輪（A）：比的是「開始之後會顯示的值」（canonical ＋ 啟用後仍留著的自己事件）。
-        // 本機值和它一樣＝差異全部由那些事件交代得出來（第二台鏡射來的保留事件、④ 失敗前記下的事件）：
-        // 開始之後顯示不會變，不列、不提供保留，也不寫「會變成 N 顆」（F10）。
+        // 這個小孩有留著的事件（開始後的值 ≠ canonical）時，**淨差額 ≤ 0 不列**：差異由那些事件交代得出來（第二台鏡射來的
+        // 保留事件、④ 失敗前記下的事件），對齊之後 ⑥a 會把它們加回來，不提供保留、也不寫「會變成 N 顆」（F10）。
+        // 沒有留著的事件時照舊：和 canonical 不同就列（這台比較少的小孩也列，開始後以家庭資料為準）。
         for (id, localChild) in localChildren {
             guard let canonicalChild = canonicalChildren[id] else { continue }
             let after = valuesAfterActivation[id]
             let afterStars = after?.currentStars ?? canonicalChild.currentStars
             let afterTotal = after?.totalStarsEarned ?? canonicalChild.totalStarsEarned
-            guard localChild.currentStars != afterStars
-                    || localChild.totalStarsEarned != afterTotal else { continue }
+            let explainedByEvents = afterStars != canonicalChild.currentStars
+                || afterTotal != canonicalChild.totalStarsEarned
+            if explainedByEvents {
+                guard localChild.currentStars > afterStars else { continue }
+            } else {
+                guard localChild.currentStars != afterStars
+                        || localChild.totalStarsEarned != afterTotal else { continue }
+            }
             report.starDiffs.append(
                 StarDiffItem(id: id, childName: localChild.name,
                              localStars: localChild.currentStars,

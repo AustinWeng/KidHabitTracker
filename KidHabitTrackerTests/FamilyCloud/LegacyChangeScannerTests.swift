@@ -154,7 +154,8 @@ final class LegacyChangeScannerTests: XCTestCase {
     }
 
     /// 1.17.1 第二輪（A）：星星差異比的是「開始之後會顯示的值」（canonical ＋ 啟用後仍留在記錄上的自己事件），
-    /// 不是 canonical。和它一樣的小孩不列（顯示不會變）；多出來的只算淨差額；比它少的照列（開始後會變多），不給保留。
+    /// 不是 canonical。有留著的事件時淨差額 ≤ 0 不列（顯示不會變少，對齊後事件會加回來）；多出來的只算淨差額；
+    /// 沒有留著的事件時照舊和 canonical 比。
     func testStarDiffIsNetOfEventsThatStayOnTheRecord() {
         let explained = UUID(), extra = UUID(), behind = UUID(), plain = UUID()
         let local = makeSnap(children: [child(explained, "小倢", stars: 42, total: 60, updatedAt: older),
@@ -180,8 +181,7 @@ final class LegacyChangeScannerTests: XCTestCase {
         XCTAssertEqual(byId[extra]?.keepTotalDelta, 3)
         XCTAssertEqual(byId[extra]?.afterStars, 42)
         XCTAssertEqual(byId[extra]?.canonicalStars, 37, "畫面上「家庭資料」那個數字照舊是 canonical")
-        XCTAssertEqual(byId[behind]?.canKeepLocalStars, false, "比開始後的值少：不給保留")
-        XCTAssertEqual(byId[behind]?.afterStars, 42, "照列，畫面寫開始後會變成 42")
+        XCTAssertNil(byId[behind], "淨差額 40 − 42 ≤ 0：不列（規格 A：對齊後事件會加回來）")
         XCTAssertEqual(byId[plain]?.keepCurrentDelta, 2, "沒有留著的事件：照舊和 canonical 比")
         XCTAssertEqual(byId[plain]?.afterStars, 10)
     }

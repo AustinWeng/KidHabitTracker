@@ -86,6 +86,9 @@ final class CloudKitSyncService {
     /// 送出的事件數（事件、成員記錄、ext 一筆都不刪，§7.3）。nil＝不是這個狀態。
     /// **只在 `MemberSyncState.<code>` 存在（曾經啟用）時才會設**：開關從沒開過的家庭永遠是 nil。
     var memberPausedStarEvents: Int?
+    /// 1.17.1 第二輪（B）：開關關閉期間，這台自己還沒有結局的事件在本機保留著的星星（canonical 之上多出的顆數）。
+    /// 設定頁寫「有 N 顆保留中的星星會在重新開啟後補回」。只在 `memberPausedStarEvents` 有值的那幾輪會設。
+    var memberPausedKeptStars = 0
     /// 1.17：成員記錄這一輪的診斷代號。**不含家庭代碼、不含 Apple ID**（PR3 的 log 規則）。
     /// 設定頁把 too-large／quota 兩種翻成家長看得懂的一句（`MemberRecordProblem`，§3.1）。
     var memberRecordDiagnostic: String?
@@ -666,6 +669,7 @@ final class CloudKitSyncService {
             }
             // §7.3 S12 的「雙向同步暫停中」只屬於 `.legacy`；其他路線一律收掉（值真的變了才寫）。
             if gate.route != .legacy, memberPausedStarEvents != nil { memberPausedStarEvents = nil }
+            if gate.route != .legacy, memberPausedKeptStars != 0 { memberPausedKeptStars = 0 }
             // PR7 驗收（必修 5／6）：記下這一輪的雙向路線；回到 1.16 路線時把只屬於雙向路線的畫面狀態
             // 收掉（§6 檢視入口、成員狀態、家庭成員入口…）。開關從沒開過的家庭每一個都是初始值，一行都不寫。
             // 成員在等建立家庭的那支手機寫出開關時，「等建立家庭的那支手機更新」的旗標在這裡設（§8）。
@@ -698,6 +702,10 @@ final class CloudKitSyncService {
                                                                        applied: gate.extras.applied,
                                                                        decided: gate.extras.decided).count
                         if memberPausedStarEvents != onHold { memberPausedStarEvents = onHold }
+                        // 1.17.1 第二輪（B）：這些事件的星星留在本機（不再退回），重新開啟後由 §6.5 的保留事件折回。
+                        let kept = pausedKeptStars(family: family, profiles: profiles, record: serverRecord,
+                                                   extras: gate.extras, code: code)
+                        if memberPausedKeptStars != kept { memberPausedKeptStars = kept }
                     }
                 }
             case .member:
@@ -2210,12 +2218,16 @@ final class CloudKitSyncService {
     }
 
     /// §7.3「開啟變成關閉」（PR7 驗收必修 6 的 S12）：成員第一次看到開關關閉的那一輪，
-    /// 把本機星星還原成這一輪讀到的 canonical（避免含待套用事件的「虛的星星」被拿去兌換）。
+    /// 把本機星星重算成這一輪讀到的 canonical ＋ 這台自己還沒有結局的事件。
     ///
+    /// * 1.17.1 第二輪（B）：**自己記的、尚未 applied／decided 的事件不退**（以前整個退回 canonical，F8）。
+    ///   它們留在 outbox 與成員記錄上；開關關著時建立者不會套用，重新開啟一定換世代（§7.3），§6.5 檢視時由淨差額
+    ///   （`MemberActivationPlanner.keepLocalStarEvents`）折進一筆新的保留事件——退掉的話，本機值裡就沒有它們，
+    ///   §6.5 算不出差額，那些星星第二次消失。
     /// * **只還原這台自己造成的部分**：本機值裡交代不出來的那一份（本機 − 出處，§4.8 的 F18：
     ///   同 Apple ID 的舊版裝置鏡射來的星星）照樣留著，連同它的時鐘——那不是虛的星星，
     ///   還原成 canonical 會經私有庫鏡射回那台舊裝置，等於靜默刪掉（§4.8 明文不允許）。
-    ///   沒有出處（交代不出任何部分）就整個還原成 canonical（規格字面）。
+    ///   沒有出處（交代不出任何部分）就整個還原成 canonical ＋ 自己的事件。
     /// * 等家長決定刪除的小孩、canonical 沒有的小孩（§6.3 只在這台）不碰，和 ⑥a 同一條規則。
     /// * **不刪任何東西**：成員記錄、outbox、ext* 都留著（呼叫端不碰）。§4.8 的旗標清掉：
     ///   關閉期間不跑 §4.8，那張卡的兩顆按鈕在關閉時都不再成立。
@@ -2232,15 +2244,20 @@ final class CloudKitSyncService {
         }
         let hidden = PendingChildDeletions.ids()
         let anchors = SelfWrittenStars.load(code: code)
+        let (extras, _) = FamilyRecordExtras.decode(from: record)
+        let own = ownPendingDisplay(baseline: baseline, extras: extras, code: code,
+                                    knownChildIds: Set((family.profiles ?? profiles)
+                                        .filter { $0.role == .child && !hidden.contains($0.id) }.map(\.id)))
         var changed = false
         for child in (family.profiles ?? profiles) where child.role == .child {
             guard !hidden.contains(child.id), let canonical = baseline.values[child.id] else { continue }
             let local = StarsValue(of: child)
-            var target = canonical
+            // canonical ＋ 這台自己還沒有結局的事件（時鐘照 canonical）。
+            var target = own[child.id] ?? canonical
             if let foreign = SelfWrittenStars.unaccounted(local: local, recorded: anchors[child.id]),
                foreign.cur != 0 || foreign.tot != 0 {
-                target.currentStars = max(0, canonical.currentStars + foreign.cur)
-                target.totalStarsEarned = max(0, canonical.totalStarsEarned + foreign.tot)
+                target.currentStars = max(0, target.currentStars + foreign.cur)
+                target.totalStarsEarned = max(0, target.totalStarsEarned + foreign.tot)
                 target.starsUpdatedAt = local.starsUpdatedAt
             }
             guard target != local else { continue }
@@ -2256,6 +2273,44 @@ final class CloudKitSyncService {
         } catch {
             context.rollback()
             print("[FamilySync] switch-off restore save failed")
+        }
+    }
+
+    /// 1.17.1 第二輪（B）：這台自己還沒有結局的事件——outbox（committed，以及 90 天移進 expired、仍是目前世代的）
+    /// 扣掉這一份記錄的 A 與已決定清單。成員記錄上的那一份和 outbox 是同一批（記錄由 outbox 帶上去）。
+    private func ownUnresolvedEvents(code: String, extras: FamilyRecordExtras) -> [StarEvent] {
+        let epoch = extras.epoch ?? ""
+        let expired = starOutbox.expiredEvents(code: code).filter { !epoch.isEmpty && $0.ep == epoch }
+        return MemberOutboxResolution.unresolved(starOutbox.committedEvents(code: code) + expired,
+                                                 applied: extras.applied, decided: extras.decided)
+    }
+
+    /// 1.17.1 第二輪（B）：canonical ＋ 這台自己還沒有結局的事件（`ownUnresolvedEvents`）的顯示值，和 ⑥a 同一個純函式。
+    private func ownPendingDisplay(baseline: ServerBaseline, extras: FamilyRecordExtras, code: String,
+                                   knownChildIds: Set<UUID>) -> [UUID: StarsValue] {
+        let now = Date()
+        let own = ownUnresolvedEvents(code: code, extras: extras)
+        guard !own.isEmpty else { return baseline.values }
+        return StarEventLedger.displayValues(
+            StarApplyInput(base: baseline,
+                           candidates: own.map { DatedStarEvent(event: $0, serverSeenAt: min($0.at, now)) },
+                           applied: extras.applied, decided: extras.decided, register: extras.dailyBonus,
+                           epoch: extras.epoch ?? "", now: now, knownChildIds: knownChildIds,
+                           clockPolicy: .keepCanonical))
+    }
+
+    /// 1.17.1 第二輪（B）：開關關閉期間「有 N 顆保留中的星星會在重新開啟後補回」的 N——這台自己還沒有結局的事件
+    /// 在 canonical 之上多出的顆數（每個小孩只算多出來的，扣星不抵別的小孩）。讀不到基準就是 0。
+    private func pausedKeptStars(family: Family, profiles: [UserProfile], record: FamilyRecordDTO?,
+                                 extras: FamilyRecordExtras, code: String) -> Int {
+        guard let record, let baseline = ServerBaseline(serverRecord: record) else { return 0 }
+        let hidden = PendingChildDeletions.ids()
+        let children = (family.profiles ?? profiles).filter { $0.role == .child && !hidden.contains($0.id) }
+        let display = ownPendingDisplay(baseline: baseline, extras: extras, code: code,
+                                        knownChildIds: Set(children.map(\.id)))
+        return children.reduce(0) { sum, child in
+            guard let canonical = baseline.values[child.id], let value = display[child.id] else { return sum }
+            return sum + max(0, value.currentStars - canonical.currentStars)
         }
     }
 

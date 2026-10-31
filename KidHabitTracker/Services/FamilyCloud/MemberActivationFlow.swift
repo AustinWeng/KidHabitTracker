@@ -268,39 +268,58 @@ enum MemberActivationPlanner {
 
     // MARK: 1.17.1「保留這台多出的星星」
 
-    /// 保留事件的 src：`adj:<UUIDv5>`，token 由（家庭代碼、成員 Apple ID、小孩、世代）決定，所以
+    /// 保留事件的 src：`adj:<UUIDv5>`，token 由（家庭代碼、成員 Apple ID、小孩、世代、序號 n）決定，所以
     /// **同一次啟用重跑**（④ 寫記錄失敗後重試、同一個協調器再按一次開始）一定得到同一個事件 id——
     /// `activationEvents` 依 id 去重、建立者依 A 只套用一次，不會重複加星。
     ///
     /// * 帶成員 Apple ID：兩位不同 Apple ID 的成員各自在單向期間多出來的星星是兩筆不同的事件，
     ///   不能共用 id（共用的話建立者只會套用先到的那一筆）。
     /// * 帶 epoch＋generation：換世代之後是新的一次檢視，舊世代那一筆不在這一輪的記錄上。
+    /// * 1.17.1 第二輪（B）帶序號 n（`nextKeepIndex`）：同一個世代裡可以有第二筆（④ 失敗之後、重試之前這台又多出的
+    ///   星星，F3）。重跑時淨差額已經扣掉第一筆，算出來是 0，不會多一筆；n＝0 沿用 1.17.1 (12) 的名字
+    ///   （不帶 `:0`），已經寫出去的第一筆保留事件 id 不變。
     /// * 雜湊之後才進 src：成員記錄上只看得到 UUID，看不到家庭代碼或 Apple ID。
     static func keepLocalStarsSource(code: String, me: String, childId: UUID,
-                                     epoch: String, generation: Int64) -> String {
+                                     epoch: String, generation: Int64, index: Int = 0) -> String {
+        let suffix = index == 0 ? "" : ":\(index)"
         let token = StarEventLedger.uuidV5(
             namespace: StarEventLedger.namespace,
-            name: "keep-local-stars:\(code):\(me):\(childId.uuidString):\(epoch):\(generation)")
+            name: "keep-local-stars:\(code):\(me):\(childId.uuidString):\(epoch):\(generation)\(suffix)")
         return StarEventSource.adjustment(token)
     }
 
     static func keepLocalStarsEventId(code: String, me: String, childId: UUID,
-                                      epoch: String, generation: Int64) -> UUID {
+                                      epoch: String, generation: Int64, index: Int = 0) -> UUID {
         StarEventLedger.eventId(src: keepLocalStarsSource(code: code, me: me, childId: childId,
-                                                          epoch: epoch, generation: generation))
+                                                          epoch: epoch, generation: generation, index: index))
     }
 
-    /// 家長選「保留這台多出的星星」時要補送的事件：每個「這台的目前星星比家庭資料多」的小孩一筆，
-    /// dCur ＝ local − canonical、dTot ＝ max(0, localTotal − canonicalTotal)（`StarDiffItem.keep*Delta`），
-    /// ep ＝ 目前世代。比家庭資料少或一樣的小孩**沒有事件**（只補、絕不扣）。
+    /// 這個小孩這一世代下一筆保留事件的序號：第一個**還沒被用過**的 n（＝啟用後仍留著的保留事件數）。
+    /// 已經被建立者套用（在 A）或決定過的 id 也算用過——重用它，建立者會當成重放直接略過，星星就不見了。
+    static func nextKeepIndex(code: String, me: String, childId: UUID, epoch: String, generation: Int64,
+                              isTaken: (UUID) -> Bool) -> Int {
+        var index = 0
+        while index < 10_000,
+              isTaken(keepLocalStarsEventId(code: code, me: me, childId: childId, epoch: epoch,
+                                            generation: generation, index: index)) {
+            index += 1
+        }
+        return index
+    }
+
+    /// 家長選「保留這台多出的星星」時要補送的事件：畫面上「可以保留」的小孩（`StarDiffItem.canKeepLocalStars`）各一筆，
+    /// ep ＝ 目前世代。比開始後的值少或一樣的小孩**沒有事件**（只補、絕不扣）。
     ///
-    /// 數字取自畫面上那一份報告（掃描當下的本機值）：家長同意的就是畫面寫的「維持 42 顆」。
-    /// §6.3 只在這台的小孩本來就不在 `starDiffs` 裡（沒有 canonical 可比），`excludedChildIds` 再擋一次。
+    /// 1.17.1 第二輪（B）：差額是**淨差額**——本機值 − 開始之後（不含這一筆）會顯示的值（canonical ＋ 啟用後仍留在記錄上的
+    /// 這台自己的事件，`valuesAfterActivation`）。§6.4 第二台與同一世代的重試，記錄上／outbox 裡已經有的保留事件扣掉、
+    /// 不重複加星；§6.5 會被丟掉的舊世代事件不扣，它們的效果折進這一筆。
     ///
-    /// - Parameter alreadyRecorded: outbox（committed）與成員記錄上已有的事件 id（Codex 審查修正）。
-    ///   保留事件 id 可重現：第一次啟用 ③ 已經把 42 對齊成 37、留下 +5 之後 ④ 寫記錄失敗，小孩又賺了星、
-    ///   家長再進 §6 時重新掃描的差額不一樣（例如 +3），同 id 重寫會把第一次家長同意的 +5 蓋掉——星星算錯。
-    ///   所以同一個 id 已經存在的小孩**一律沿用既有那一筆**，不產生新事件、不重算。
+    /// - Parameters:
+    ///   - currentLocal／afterActivation: 啟用**當下**的本機值與開始後的值（`activate` 在 ③ 對齊之前重算一次）：畫面開著的
+    ///     期間小孩又賺了星、或上一次重試已經寫下一筆保留事件，都以這一刻為準。沒給的小孩用報告上的淨差額。
+    ///   - alreadyRecorded／applied／decided: 用過的事件 id（outbox、成員記錄、A、已決定清單）。序號 n 取第一個沒用過的
+    ///     （`nextKeepIndex`）——Codex 審查修正的「同 id 重寫會蓋掉第一次家長同意的 +5」改由序號避開：既有那一筆原樣留著
+    ///     （而且已經從淨差額扣掉），新多出來的另成一筆。
     static func keepLocalStarEvents(report: LegacyChangeReport,
                                     code: String,
                                     me: String,
@@ -308,18 +327,36 @@ enum MemberActivationPlanner {
                                     generation: Int64,
                                     now: Date,
                                     excludedChildIds: Set<UUID> = [],
-                                    alreadyRecorded: Set<UUID> = []) -> [StarEvent] {
-        report.starDiffs
+                                    alreadyRecorded: Set<UUID> = [],
+                                    applied: AppliedStarEventSet = AppliedStarEventSet(),
+                                    decided: DecidedStarEventSet = DecidedStarEventSet(),
+                                    currentLocal: [UUID: StarsValue] = [:],
+                                    afterActivation: [UUID: StarsValue] = [:]) -> [StarEvent] {
+        func taken(_ id: UUID) -> Bool {
+            alreadyRecorded.contains(id) || applied.contains(id) || decided.decision(for: id) != nil
+        }
+        return report.starDiffs
             .filter { $0.canKeepLocalStars && !excludedChildIds.contains($0.id) }
-            .filter {
-                !alreadyRecorded.contains(keepLocalStarsEventId(code: code, me: me, childId: $0.id,
-                                                                epoch: epoch, generation: generation))
-            }
-            .map { diff in
-                StarEvent.general(src: keepLocalStarsSource(code: code, me: me, childId: diff.id,
-                                                            epoch: epoch, generation: generation),
-                                  child: diff.id, dCur: diff.keepCurrentDelta, dTot: diff.keepTotalDelta,
-                                  ep: epoch, by: me, at: now, now: now)
+            .compactMap { diff -> StarEvent? in
+                let dCur: Int
+                let dTot: Int
+                if let local = currentLocal[diff.id] {
+                    let after = afterActivation[diff.id]
+                        ?? StarsValue(currentStars: diff.canonicalStars, totalStarsEarned: diff.canonicalTotal)
+                    dCur = local.currentStars - after.currentStars
+                    dTot = max(0, local.totalStarsEarned - after.totalStarsEarned)
+                } else {
+                    dCur = diff.keepCurrentDelta
+                    dTot = diff.keepTotalDelta
+                }
+                guard dCur > 0 else { return nil }
+                let index = nextKeepIndex(code: code, me: me, childId: diff.id, epoch: epoch,
+                                          generation: generation, isTaken: taken)
+                return StarEvent.general(src: keepLocalStarsSource(code: code, me: me, childId: diff.id,
+                                                                   epoch: epoch, generation: generation,
+                                                                   index: index),
+                                         child: diff.id, dCur: dCur, dTot: dTot,
+                                         ep: epoch, by: me, at: now, now: now)
             }
             .sorted { $0.id.uuidString < $1.id.uuidString }
     }
@@ -475,12 +512,13 @@ final class MemberActivationCoordinator {
         self.nowProvider = now
     }
 
-    /// 1.17.1：畫面要不要給「保留這台多出的星星」。只在**第一次啟用**、而且至少一個小孩這台的星星比家庭資料多。
+    /// 1.17.1：畫面要不要給「保留這台多出的星星」：至少一個小孩這台的星星比開始之後會顯示的值多。
     ///
-    /// 第二台（§6.4）與換世代（§6.5）不給：那兩種情況成員記錄上已經帶著事件（同一個 Apple ID 另一台的、
-    /// 舊世代配對的退回），本機值又含著它們（第二台是私有庫鏡射來的重算值），「本機 − canonical」會把
-    /// 這些事件再算一次——保留就是重複加星。第一次啟用時記錄上還沒有任何事件，差額就是單向期間這台多出來的。
-    var offersKeepLocalStars: Bool { mode == .firstTime && report.hasKeepableStars }
+    /// 1.17.1 第二輪（B）：三種檢視（第一次、§6.4 第二台、§6.5 換世代）都給。以前只在第一次給，因為「本機 − canonical」
+    /// 會把記錄上已經帶著的事件再算一次；現在報告上的差額是淨差額（扣掉啟用後仍留在記錄上的自己事件，A 節），
+    /// 第二台鏡射來的保留事件不會再加一次；換世代時會被丟掉的舊世代事件（舊的保留事件、名單 pending 期間累積的事件）
+    /// 不扣，效果折進一筆新的保留事件——以前那些星星在 §6.5 就這樣消失了（F1、H1）。
+    var offersKeepLocalStars: Bool { report.hasKeepableStars }
 
     // MARK: 掃描
 
@@ -563,6 +601,10 @@ final class MemberActivationCoordinator {
             // ② 捨棄清單（只收 localOnly ＋ localOnlyChildren）。
             let discarded = MemberActivationPlanner.discardList(existing: existingDiscarded, report: report)
 
+            // 1.17.1 第二輪（B）：③ 對齊之前的本機星星——保留的淨差額在啟用這一刻重算（畫面開著的期間又賺的星、
+            // 上一次重試已經寫下的保留事件都算進去）。
+            let localBefore = starValues(family: family, profiles: profiles)
+
             // ③ 對齊：canonical 全勝。
             do {
                 try SnapshotMergeService.applyCanonicalWins(canonical, to: family, context: context,
@@ -574,15 +616,24 @@ final class MemberActivationCoordinator {
             // ③b 1.17.1：保留這台多出的星星——差額記成 `adj:` 事件（canonicalWins 本身不改）。
             //     對齊成功之後才寫進 outbox（committed）：④ 寫記錄失敗時本機已經是 canonical，下一次自動啟用
             //     （報告是空的）從 outbox 把它帶上記錄，家長的選擇不會因為一次網路錯誤就消失；③ 失敗時
-            //     什麼都沒寫，重來時照家長當下的選擇。id 可重現；outbox 或記錄上已經有同一筆的小孩沿用既有那一筆
-            //     （第一次檢視時家長同意的數字），不覆寫、不重算（Codex 審查修正）。
-            let alreadyRecorded = Set(outbox.committedEvents(code: code).map(\.id))
-                .union(StarEvent.decodeList(existingRecord?.starEventsJSON).events.map(\.id))
-            let keepEvents = (offersKeepLocalStars && keepLocalStars)
-                ? MemberActivationPlanner.keepLocalStarEvents(
+            //     什麼都沒寫，重來時照家長當下的選擇。
+            //     第二輪（B）：差額是淨差額（本機 − canonical − 啟用後仍留在記錄上的自己事件）；outbox 或記錄上已經有的
+            //     保留事件原樣留著（第一次家長同意的數字不覆寫），新多出來的另成一筆（序號 n，`nextKeepIndex`）。
+            let keepEvents: [StarEvent]
+            if offersKeepLocalStars && keepLocalStars {
+                let usedIds = Set(outbox.allEvents(code: code).map(\.event.id))
+                    .union(outbox.expiredEvents(code: code).map(\.id))
+                    .union(StarEvent.decodeList(existingRecord?.starEventsJSON).events.map(\.id))
+                keepEvents = MemberActivationPlanner.keepLocalStarEvents(
                     report: report, code: code, me: me, epoch: epoch, generation: generation, now: now,
-                    excludedChildIds: discarded.profileIds, alreadyRecorded: alreadyRecorded)
-                : []
+                    excludedChildIds: discarded.profileIds, alreadyRecorded: usedIds,
+                    applied: resolvedApplied, decided: resolvedDecided,
+                    currentLocal: localBefore,
+                    afterActivation: valuesAfterActivation(knownChildIds: Set(localBefore.keys),
+                                                           excludedChildIds: discarded.profileIds))
+            } else {
+                keepEvents = []
+            }
             persistKeepEvents(keepEvents, epoch: epoch)
 
             // ④ 寫記錄。
@@ -650,10 +701,10 @@ final class MemberActivationCoordinator {
                 clearingOutbox: true
             )
             existingDiscarded = discarded
-            // ⑥ 1.17.1：記錄上有保留事件的小孩，立刻把本機重算成「canonical ＋ 待套用事件」，小孩馬上看到原本的
-            //    數字（不必等 cover 收起之後那一輪同步；那一輪的 ⑥a 用同一個純函式、同一批事件，算出同一個值）。
-            refreshKeptStars(family: family, profiles: profiles, context: context, me: me,
-                             events: writtenEvents, epoch: epoch, now: now)
+            // ⑥ 1.17.1：立刻把本機重算成「canonical ＋ 記錄上的待套用事件」，小孩馬上看到原本的數字（不必等 cover
+            //    收起之後那一輪同步；那一輪的 ⑥a 用同一個純函式、同一批事件，算出同一個值）。
+            refreshKeptStars(family: family, profiles: profiles, context: context,
+                             events: writtenEvents, epoch: epoch, excludedChildIds: discarded.profileIds, now: now)
             phase = .activated
         } catch let error as MemberActivationError {
             diagnostic = error.diagnostic
@@ -697,9 +748,11 @@ final class MemberActivationCoordinator {
 
     /// 1.17.1 第二輪（A）：開始之後（不含新的保留事件）每個小孩會顯示的星星。基準只能是伺服器記錄（`ServerBaseline`），
     /// 讀不到就回空（掃描退回「和 canonical 比」的舊行為）。
-    private func valuesAfterActivation(knownChildIds: Set<UUID>) -> [UUID: StarsValue] {
+    private func valuesAfterActivation(knownChildIds: Set<UUID>,
+                                       excludedChildIds: Set<UUID>? = nil) -> [UUID: StarsValue] {
         guard let me, let epoch, let baseline = serverBaseline else { return [:] }
-        let retained = retainedOwnEvents(me: me, epoch: epoch, excludedChildIds: existingDiscarded.profileIds)
+        let retained = retainedOwnEvents(me: me, epoch: epoch,
+                                         excludedChildIds: excludedChildIds ?? existingDiscarded.profileIds)
         guard !retained.isEmpty else { return [:] }
         return MemberActivationPlanner.valuesAfterActivation(
             baseline: baseline, retained: retained, applied: resolvedApplied, decided: resolvedDecided,
@@ -719,21 +772,26 @@ final class MemberActivationCoordinator {
         }
     }
 
-    /// ⑥ 1.17.1：記錄上有保留事件的小孩，用和成員同步 ⑥a（`recalculateLocalStars`）同一個純函式
-    /// （`StarEventLedger.displayValues`，基準＝伺服器記錄、時鐘照 canonical）把本機星星重算成
-    /// 「canonical ＋ 待套用事件」。**只動有保留事件的小孩**，其他小孩維持既有流程（下一輪同步才重算）。
-    /// 存檔失敗就回捲：本機維持 canonical，下一輪同步照樣算出同一個值。
+    /// ⑥ 1.17.1：用和成員同步 ⑥a（`recalculateLocalStars`）同一個純函式（`StarEventLedger.displayValues`，
+    /// 基準＝伺服器記錄、時鐘照 canonical）把本機星星重算成「canonical ＋ 記錄上的待套用事件」。
+    ///
+    /// 1.17.1 第二輪（B）：**每個比得到的小孩**都重算（以前只動有保留事件的小孩）。保留事件可以有第二筆（序號 n），
+    /// §6.4／§6.5 記錄上也可能帶著留下來的目前世代事件與配對退回；③ 對齊之後本機是 canonical，這些都要立刻加回來，
+    /// 不然下一次掃描會把它們算成「這台比較少」。只在這台的小孩（`excludedChildIds`）、等家長決定刪除的小孩、
+    /// canonical 沒有的小孩一律不碰（和 ⑥a 同一條規則）。
+    ///
+    /// 寫完記下 §4.8 的出處（`SelfWrittenStars` 寫入點 (a) 的同一條規則：這些值完全交代得出來）。不記的話，保留事件在
+    /// 下一輪 ⑥a 之前就被建立者略過時，本機值和預期對不上、又沒有出處，會被誤判成別台鏡射來的差異。
+    /// 存檔失敗就回捲：本機維持 canonical，出處也不記；下一輪同步照樣算出同一個值。
     private func refreshKeptStars(family: Family, profiles: [UserProfile], context: ModelContext,
-                                  me: String, events: [StarEvent], epoch: String, now: Date) {
-        guard let baseline = serverBaseline, !events.isEmpty else { return }
+                                  events: [StarEvent], epoch: String, excludedChildIds: Set<UUID>, now: Date) {
+        guard let baseline = serverBaseline else { return }
         let hidden = PendingChildDeletions.ids(in: defaults)
-        let children = (family.profiles ?? profiles).filter { $0.role == .child && !hidden.contains($0.id) }
-        let eventIds = Set(events.map(\.id))
-        let kept = children.filter { child in
-            eventIds.contains(MemberActivationPlanner.keepLocalStarsEventId(
-                code: code, me: me, childId: child.id, epoch: epoch, generation: generation))
+        let children = (family.profiles ?? profiles).filter {
+            $0.role == .child && !hidden.contains($0.id) && !excludedChildIds.contains($0.id)
+                && baseline.values[$0.id] != nil
         }
-        guard !kept.isEmpty else { return }
+        guard !children.isEmpty else { return }
         let expected = StarEventLedger.displayValues(
             StarApplyInput(base: baseline,
                            candidates: events.map { DatedStarEvent(event: $0, serverSeenAt: min($0.at, now)) },
@@ -742,23 +800,38 @@ final class MemberActivationCoordinator {
                            now: now, knownChildIds: Set(children.map(\.id)), clockPolicy: .keepCanonical)
         )
         var changed = false
-        for child in kept {
-            guard let value = expected[child.id],
-                  child.currentStars != value.currentStars || child.totalStarsEarned != value.totalStarsEarned
-            else { continue }
-            child.currentStars = value.currentStars
-            child.totalStarsEarned = value.totalStarsEarned
-            // 時鐘照 canonical（§4.3）：憑空做出比 canonical 新的時鐘，下一輪會被判成 §4.8 的無法解釋差異。
-            child.starsUpdatedAt = value.starsUpdatedAt
-            changed = true
+        var written: [UUID: StarsValue] = [:]
+        for child in children {
+            guard let value = expected[child.id] else { continue }
+            if child.currentStars != value.currentStars || child.totalStarsEarned != value.totalStarsEarned {
+                child.currentStars = value.currentStars
+                child.totalStarsEarned = value.totalStarsEarned
+                // 時鐘照 canonical（§4.3）：憑空做出比 canonical 新的時鐘，下一輪會被判成 §4.8 的無法解釋差異。
+                child.starsUpdatedAt = value.starsUpdatedAt
+                changed = true
+            }
+            written[child.id] = StarsValue(of: child)
         }
-        guard changed else { return }
-        do {
-            try context.save()
-        } catch {
-            context.rollback()
-            print("[MemberActivation] 保留星星重算存檔失敗，等下一輪同步")
+        if changed {
+            do {
+                try context.save()
+            } catch {
+                context.rollback()
+                print("[MemberActivation] 保留星星重算存檔失敗，等下一輪同步")
+                return
+            }
         }
+        SelfWrittenStars.record(written, code: code, in: defaults)
+    }
+
+    /// ③ 對齊之前的本機星星（等家長決定刪除的小孩不算）。
+    private func starValues(family: Family, profiles: [UserProfile]) -> [UUID: StarsValue] {
+        let hidden = PendingChildDeletions.ids(in: defaults)
+        var values: [UUID: StarsValue] = [:]
+        for child in (family.profiles ?? profiles) where child.role == .child && !hidden.contains(child.id) {
+            values[child.id] = StarsValue(of: child)
+        }
+        return values
     }
 
     /// 讀 canonical、extras 與自己的成員記錄，把 `mode` 決定出來。

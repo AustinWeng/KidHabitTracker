@@ -30565,6 +30565,30 @@
         }
       }
     },
+    "這台有 %lld 筆星星變動還沒傳回去。開著「保留這台多出的星星」時，它們的星星會合併成一筆調整傳回去。": {
+      "comment": "1.17.1 第二輪 B：§6.5 換世代檢視，保留開著時舊世代事件的星星折進一筆保留事件；%lld=筆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device has %lld star changes that were never sent back. With “Keep the extra stars on this device” on, their stars are combined into one adjustment and sent back."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には、まだ送られていないほしの変動が %lld 件あります。「この端末で多いほしを残す」をオンにすると、それらのほしは1件の調整にまとめて送られます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台有 %lld 筆星星變動還沒傳回去。開著「保留這台多出的星星」時，它們的星星會合併成一筆調整傳回去。"
+          }
+        }
+      }
+    },
     "只有這台有": {
       "comment": "1.17 §6.2 檢視清單分區標題（PR5，PR7 補三語）",
       "extractionState": "manual",
@@ -32337,6 +32361,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "雙向同步暫停中，有 %lld 筆星星變動暫停傳回。"
+          }
+        }
+      }
+    },
+    "雙向同步暫停中，這台有 %lld 顆保留中的星星，會在重新開啟後補回。": {
+      "comment": "1.17.1 第二輪 B：開關關閉期間，這台自己還沒套用的星星留在本機；%lld=顆數（設定頁同步狀態卡）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two-way sync is paused. This device is holding %lld stars that will be added back when two-way sync is turned on again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方向同期は一時停止中です。この端末で保留中のほし %lld こは、再開後に家族のデータへ戻されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雙向同步暫停中，這台有 %lld 顆保留中的星星，會在重新開啟後補回。"
           }
         }
       }

@@ -210,10 +210,9 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         let coordinator = makeCoordinator(gateway)
 
         await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
-        // 1.17.1 第二輪（A）：差額扣掉 outbox 裡已經有的保留事件——開始後是 37 ＋ 5 ＝ 42，本機 40 沒有多出來的。
-        // （修正前這裡釘的是「本機 − canonical」＝ +3。）
-        XCTAssertEqual(coordinator.report.starDiffs.first?.afterStars, 42)
-        XCTAssertEqual(coordinator.report.starDiffs.first?.keepCurrentDelta, 0, "淨差額 40 − 42 ≤ 0：沒有新的保留")
+        // 1.17.1 第二輪（A）：差額扣掉 outbox 裡已經有的保留事件——開始後是 37 ＋ 5 ＝ 42，本機 40 沒有多出來的：
+        // 淨差額 ≤ 0 不列、沒有新的保留，沒有東西要問就直接啟用。（修正前這裡釘的是「本機 − canonical」＝ +3。）
+        XCTAssertTrue(coordinator.report.starDiffs.isEmpty, "\(coordinator.report.starDiffs)")
         XCTAssertFalse(coordinator.offersKeepLocalStars)
         if coordinator.phase == .locked { coordinator.unlock() }
         await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
@@ -238,8 +237,11 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         let coordinator = makeCoordinator(gateway)
 
         await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
-        coordinator.unlock()
-        await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+        // 1.17.1 第二輪（A）：淨差額 40 −（37 ＋ 5）≤ 0 → 報告是空的 → prepare 直接啟用，這一次的 ④ 就是那一次失敗。
+        if coordinator.phase == .locked {
+            coordinator.unlock()
+            await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+        }
 
         guard case .failed = coordinator.phase else { return XCTFail("④ 失敗要停在 .failed，phase=\(coordinator.phase)") }
         let stored = outbox.allEvents(code: code)
@@ -323,10 +325,10 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         XCTAssertEqual(fewer.totalStarsEarned, 50)
     }
 
-    // MARK: - 只在第一次啟用給
+    // MARK: - §6.4 第二台：淨差額 0 就不給（1.17.1 第二輪 B 起三種檢視都可能給）
 
-    /// 同一個 Apple ID 的第二台（§6.4）：記錄上已經帶著第一台的事件、本機值又是鏡射來的重算值，
-    /// 「本機 − canonical」會把那些事件再算一次——不給保留，維持既有行為。
+    /// 同一個 Apple ID 的第二台（§6.4）：記錄上已經帶著第一台的事件、本機值又是鏡射來的重算值——
+    /// 淨差額（本機 − canonical − 留著的事件）是 0：不給保留、不多一筆（B 測試 (3)）。
     func testSecondDeviceIsNotOfferedToKeepStars() async throws {
         let world = try makeWorld([Kid(name: "小倢", local: (42, 60), canonical: (37, 50))])
         let kid = world.kids[0]
@@ -349,6 +351,126 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         }
         let events = try await recordedEvents(gateway)
         XCTAssertEqual(events.map(\.id), [firstDevices.id], "沒有多一筆保留事件")
+    }
+
+    // MARK: - 1.17.1 第二輪 B：§6.4／§6.5 也提供保留，淨差額折進新的保留事件
+
+    /// B 測試 (1)：第一次啟用留下的保留事件 K（+5／+10）還沒被建立者套用，Austin 就加了 generation（換世代）。
+    /// §6.5：K 是舊世代、會被丟掉，所以淨差額**不扣**它——本機 45 ＝ 37 ＋ K 5 ＋ 換世代前直接改值的 3，
+    /// 新的保留事件一筆 +8 把兩者折回；開始後顯示仍是 45。同一個協調器再按一次開始，不多一筆。
+    func testGenerationChangeFoldsTheUnappliedKeepEventIntoANewOne() async throws {
+        let world = try makeWorld([Kid(name: "小倢", local: (45, 63), canonical: (37, 50))])
+        let kid = world.kids[0]
+        let gateway = FakeFamilyCloudGateway()
+        await seedFamily(gateway, canonical: world.canonical, generation: 2, epoch: "epoch-2")
+        let oldKeep = StarEvent.general(
+            src: MemberActivationPlanner.keepLocalStarsSource(code: code, me: me, childId: kid.id,
+                                                              epoch: epoch, generation: 1),
+            child: kid.id, dCur: 5, dTot: 10, ep: epoch, by: me, at: older, now: now)
+        try outbox.appendPending(oldKeep, code: code, epoch: epoch)
+        try outbox.commit(ids: [oldKeep.id], code: code)
+        await seedMyRecord(gateway,
+                           activation: MemberActivation(activatedAt: older, generation: 1,
+                                                        reviewedByDevice: [deviceTag]),
+                           events: [oldKeep])
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.mode, .generationChanged)
+        XCTAssertTrue(coordinator.offersKeepLocalStars, "§6.5 也給保留（F1）")
+        let diff = try XCTUnwrap(coordinator.report.starDiffs.first)
+        XCTAssertEqual(diff.keepCurrentDelta, 8, "舊世代的 K 會被丟掉：不扣，效果折進新的一筆")
+        XCTAssertEqual(diff.keepTotalDelta, 13)
+        coordinator.unlock()
+        await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.phase, .activated)
+
+        let newKeepId = MemberActivationPlanner.keepLocalStarsEventId(code: code, me: me, childId: kid.id,
+                                                                      epoch: "epoch-2", generation: 2)
+        let events = try await recordedEvents(gateway)
+        XCTAssertEqual(events.map(\.id), [newKeepId], "舊的 K 不送（換世代捨棄），新的一筆帶著全部差額")
+        XCTAssertEqual(events.first?.dCur, 8)
+        XCTAssertEqual(events.first?.dTot, 13)
+        XCTAssertEqual(events.first?.ep, "epoch-2")
+        XCTAssertEqual(kid.currentStars, 45, "顯示值不變")
+        XCTAssertEqual(kid.totalStarsEarned, 63)
+
+        await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+        let saves = await gateway.memberSaves
+        for save in saves {
+            XCTAssertEqual(StarEvent.decodeList(save.starEventsJSON).events.map(\.id), [newKeepId], "重跑不多一筆")
+        }
+        XCTAssertEqual(kid.currentStars, 45)
+    }
+
+    /// B 測試 (4)：名單 pending 30 天，這台累積了 20 筆一般事件（都沒被套用），然後換世代。§6.5 把它們丟掉，
+    /// 星星由一筆保留事件折回總量（+20），不是靜默消失（H1）。
+    func testGenerationChangeFoldsEventsAccumulatedWhileTheRosterWasPending() async throws {
+        let world = try makeWorld([Kid(name: "小倢", local: (57, 70), canonical: (37, 50))])
+        let kid = world.kids[0]
+        let gateway = FakeFamilyCloudGateway()
+        await seedFamily(gateway, canonical: world.canonical, generation: 2, epoch: "epoch-2",
+                         rosterStatus: MemberRosterStatus.pending)
+        let start = now.addingTimeInterval(-30 * 86_400)
+        let pendingEvents = (0 ..< 20).map { day in
+            StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 1, dTot: 1, ep: epoch,
+                              by: me, at: start.addingTimeInterval(Double(day) * 86_400), now: now)
+        }
+        for event in pendingEvents { try outbox.appendPending(event, code: code, epoch: epoch) }
+        try outbox.commit(ids: Set(pendingEvents.map(\.id)), code: code)
+        await seedMyRecord(gateway,
+                           activation: MemberActivation(activatedAt: older, generation: 1,
+                                                        reviewedByDevice: [deviceTag]),
+                           events: pendingEvents)
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.mode, .generationChanged)
+        XCTAssertEqual(coordinator.pendingStarEventCount, 20)
+        XCTAssertEqual(coordinator.report.starDiffs.first?.keepCurrentDelta, 20)
+        coordinator.unlock()
+        await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+
+        let events = try await recordedEvents(gateway)
+        XCTAssertEqual(events.count, 1, "20 筆舊世代事件不送，由一筆保留事件代表")
+        XCTAssertEqual(events.first?.dCur, 20)
+        XCTAssertEqual(events.first?.dTot, 20)
+        XCTAssertEqual(kid.currentStars, 57)
+        XCTAssertEqual(kid.totalStarsEarned, 70)
+        XCTAssertTrue(Set(outbox.committedEvents(code: code).map(\.id)).isDisjoint(with: Set(pendingEvents.map(\.id))),
+                      "被丟掉的舊世代事件從 outbox 移除，不會再被送出（否則建立者那邊會再出一張舊世代卡）")
+    }
+
+    /// §6.4 第二台這台**真的**比較多（第一台的 K 之外又多了 3）：給保留，只補淨差額 3，序號避開 K 的 id。
+    func testSecondDeviceWithGenuinelyExtraStarsKeepsOnlyTheNetDifference() async throws {
+        let world = try makeWorld([Kid(name: "小倢", local: (45, 63), canonical: (37, 50))])
+        let kid = world.kids[0]
+        let gateway = FakeFamilyCloudGateway()
+        await seedFamily(gateway, canonical: world.canonical)
+        let firstDevicesKeep = StarEvent.general(
+            src: MemberActivationPlanner.keepLocalStarsSource(code: code, me: me, childId: kid.id,
+                                                              epoch: epoch, generation: 1),
+            child: kid.id, dCur: 5, dTot: 10, ep: epoch, by: me, at: older, now: now)
+        await seedMyRecord(gateway,
+                           activation: MemberActivation(activatedAt: older, generation: 1,
+                                                        reviewedByDevice: [otherDeviceTag]),
+                           events: [firstDevicesKeep])
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.mode, .secondDevice)
+        XCTAssertTrue(coordinator.offersKeepLocalStars)
+        coordinator.unlock()
+        await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+
+        let events = try await recordedEvents(gateway)
+        let second = MemberActivationPlanner.keepLocalStarsEventId(code: code, me: me, childId: kid.id,
+                                                                   epoch: epoch, generation: 1, index: 1)
+        XCTAssertEqual(Set(events.map(\.id)), [firstDevicesKeep.id, second], "第一台那一筆原樣，新的一筆用下一個序號")
+        XCTAssertEqual(events.first { $0.id == second }?.dCur, 3)
+        XCTAssertEqual(events.first { $0.id == second }?.dTot, 3)
+        XCTAssertEqual(kid.currentStars, 45)
+        XCTAssertEqual(kid.totalStarsEarned, 63)
     }
 
     // MARK: - 純函式：事件 id
@@ -378,8 +500,10 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         XCTAssertFalse(src.contains(me), "也看不到 Apple ID")
     }
 
-    /// 已經有同一個 id 的小孩不產生新事件（Codex 審查修正）；其他小孩照常。
-    func testKeepEventsSkipChildrenWhoseEventAlreadyExists() {
+    /// 第二輪（B）：已經有同一個 id 的小孩不覆寫那一筆（Codex 審查修正的本意），新的差額改用下一個序號；
+    /// 報告上的差額已經是淨差額（扣掉留著的那一筆），所以不會重複加星。其他小孩照常從序號 0 起。
+    /// （修正前這一支釘的是「整個小孩略過」：④ 失敗後重試期間多出來的星星因此遺失，F3。）
+    func testKeepEventsTakeTheNextFreeIndexWhenTheFirstIdIsTaken() {
         let kept = UUID(), fresh = UUID()
         let report = LegacyChangeReport(starDiffs: [
             StarDiffItem(id: kept, childName: "小倢", localStars: 40, canonicalStars: 37,
@@ -392,8 +516,25 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         let events = MemberActivationPlanner.keepLocalStarEvents(
             report: report, code: code, me: me, epoch: epoch, generation: 1, now: now,
             alreadyRecorded: [existing])
-        XCTAssertEqual(events.map(\.child), [fresh])
-        XCTAssertEqual(events.first?.dCur, 2)
+        let byChild = Dictionary(uniqueKeysWithValues: events.map { ($0.child, $0) })
+        XCTAssertEqual(byChild[kept]?.id, MemberActivationPlanner.keepLocalStarsEventId(
+            code: code, me: me, childId: kept, epoch: epoch, generation: 1, index: 1))
+        XCTAssertEqual(byChild[kept]?.dCur, 3)
+        XCTAssertEqual(byChild[fresh]?.id, MemberActivationPlanner.keepLocalStarsEventId(
+            code: code, me: me, childId: fresh, epoch: epoch, generation: 1))
+        XCTAssertEqual(byChild[fresh]?.dCur, 2)
+
+        // 已經被建立者套用（在 A）的 id 也不能重用——重用的話建立者當成重放直接略過，星星就不見了。
+        var applied = AppliedStarEventSet()
+        applied.insert(existing, firstSeenDay: ExtDay.day(for: now))
+        let afterApplied = MemberActivationPlanner.keepLocalStarEvents(
+            report: report, code: code, me: me, epoch: epoch, generation: 1, now: now, applied: applied)
+        XCTAssertEqual(afterApplied.first { $0.child == kept }?.id, MemberActivationPlanner.keepLocalStarsEventId(
+            code: code, me: me, childId: kept, epoch: epoch, generation: 1, index: 1))
+        // 序號 0 沿用 1.17.1 (12) 的名字：已經寫出去的第一筆 id 不變。
+        XCTAssertEqual(MemberActivationPlanner.keepLocalStarsEventId(code: code, me: me, childId: kept,
+                                                                     epoch: epoch, generation: 1, index: 0),
+                       existing)
     }
 
     // MARK: - 測試世界
@@ -468,13 +609,15 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         return gateway
     }
 
-    private func seedFamily(_ gateway: FakeFamilyCloudGateway, canonical: FamilySnapshotData) async {
+    private func seedFamily(_ gateway: FakeFamilyCloudGateway, canonical: FamilySnapshotData,
+                            generation: Int64 = 1, epoch currentEpoch: String? = nil,
+                            rosterStatus: String = MemberRosterStatus.active) async {
         var extras = FamilyRecordExtras()
-        extras.syncState = ExtSyncState(on: true, generation: 1, decidedAt: now)
-        extras.epoch = epoch
+        extras.syncState = ExtSyncState(on: true, generation: generation, decidedAt: now)
+        extras.epoch = currentEpoch ?? epoch
         extras.roster = FamilyRosterPayload(members: [
             FamilyRosterPayload.Member(memberId: me, recordName: memberName,
-                                       status: MemberRosterStatus.active, firstSeenAt: older)
+                                       status: rosterStatus, firstSeenAt: older)
         ])
         var fields: [String: FamilyFieldValue] = [
             "familyCode": .string(code),
@@ -488,13 +631,14 @@ final class MemberActivationKeepStarsTests: XCTestCase {
 
     private func seedMyRecord(_ gateway: FakeFamilyCloudGateway,
                               activation: MemberActivation?,
-                              events: [StarEvent] = []) async {
+                              events: [StarEvent] = [],
+                              epoch recordEpoch: String? = nil) async {
         var record = MemberRecordDTO(recordName: memberName)
         record.creatorUserRecordName = me
         record.memberId = me
         record.familyCode = code
         record.state = MemberRecordState.active
-        record.epoch = epoch
+        record.epoch = recordEpoch ?? epoch
         record.activation = activation?.encoded()
         record.starEventsJSON = events.isEmpty ? nil : StarEvent.encodeList(events, encoder: MemberRecordCoder.encoder)
         record.modificationDate = older
