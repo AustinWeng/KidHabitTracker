@@ -1307,6 +1307,31 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertFalse(TwoWaySyncNoticesView.hasAny(service))
     }
 
+    /// 1.17.3（H4-4 3c）接線：指向本機已經不在的小孩、被建立者以略過結案的事件照樣從 outbox 移除，但不算進
+    /// 「家長略過了 N 筆」；還在的小孩被略過的照舊算。
+    func testSkippedEventsOfAChildNoLongerHereAreRemovedWithoutTheNotice() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let skippedHere = pendingEvent(child: kid.id, dCur: 5, dTot: 5)
+        let skippedGone = pendingEvent(child: UUID(), dCur: 3, dTot: 3)
+        for event in [skippedHere, skippedGone] {
+            try outbox.appendPending(event, code: code, epoch: epoch)
+        }
+        try outbox.commit(ids: [skippedHere.id, skippedGone.id], code: code)
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world, decided: [skippedHere.id, skippedGone.id])
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "兩筆都有結局：都從 outbox 移除")
+        XCTAssertEqual(service.memberSkippedStarEvents, 1, "只算還在這台的小孩那一筆")
+        XCTAssertEqual(SkippedStarEventsNotice.count(code: code), 1)
+    }
+
     /// 實測前必修 C（成員這一側）：扣星（舊世代，家長在建立者手機上略過了）之後，家長在這台按「拒絕」——
     /// 1. 退回照樣記事件、送去成員記錄（結局由建立者決定）；
     /// 2. 這台的星星**不把它算進去**（§4.3 顯示值和建立者同一套配對規則），不會出現可以拿去兌換的虛的星星；

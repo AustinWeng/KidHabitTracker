@@ -1332,7 +1332,9 @@ final class CloudKitSyncService {
         // 被略過的累計成一次性提示「家長略過了 N 筆」（§4.6）。**先移除、再過期**：已經套用或決定過的
         // 事件不會在 90 天後被當成「沒能傳回」。移除不影響這一輪的任何計算——⑥b 的 `mergeEvents`
         // 本來就會把它們濾掉。
-        pruneResolvedMemberOutbox(code: code, extras: gate.extras)
+        // 1.17.3（H4-4 3c）：本機 store 裡已經不在的小孩，他的事件被略過不算「家長略過了 N 筆」（移除照舊）。
+        pruneResolvedMemberOutbox(code: code, extras: gate.extras,
+                                  knownChildIds: Set((family.profiles ?? profiles).filter { $0.role == .child }.map(\.id)))
         // 1.17.2 H4-2：熱檔裡 committed 的事件搬進封存檔（每輪一次；加星的成本只看熱檔）。失敗只是下一輪再搬。
         try? starOutbox.consolidate(code: code)
         // 1.17.1 第二輪（D）：成員端**不再**把超過 90 天的自己事件移進 `expired`。它們還沒有結局（年齡由建立者以成員記錄的
@@ -2175,11 +2177,12 @@ final class CloudKitSyncService {
     /// extDecidedStarEvents（這一輪讀到的記錄）才移除；被略過的筆數累計進 `SkippedStarEventsNotice`
     /// （§4.6「家長略過了 N 筆」，事件只會被移除一次，所以提示要持久）。寫檔失敗就這一輪不移除、
     /// 也不累計（下一輪再試；那幾筆本來就會被 `mergeEvents` 濾掉，不會被重送或重算）。
-    private func pruneResolvedMemberOutbox(code: String, extras: FamilyRecordExtras) {
+    private func pruneResolvedMemberOutbox(code: String, extras: FamilyRecordExtras, knownChildIds: Set<UUID>? = nil) {
         // 1.17.1 第二輪審查（P3-1）：`expired` 裡（舊版留下的）有了結局的也一起清，不然 A 修剪之後會被重送。
+        // 1.17.3（H4-4 3c）：`knownChildIds`＝本機 store 裡的小孩；指向已經不在的小孩的略過照樣移除、不累計提示。
         let resolution = MemberOutboxResolution.resolve(
             committed: starOutbox.committedEvents(code: code) + starOutbox.expiredEvents(code: code),
-            applied: extras.applied, decided: extras.decided)
+            applied: extras.applied, decided: extras.decided, knownChildIds: knownChildIds)
         guard !resolution.resolvedIds.isEmpty else { return }
         do {
             try starOutbox.remove(ids: resolution.resolvedIds, code: code)
