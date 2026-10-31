@@ -54,10 +54,15 @@ struct MemberDeparture {
         return state.role == FamilySyncRoute.member.diagnosticName
     }
 
-    /// 1.17.1 第二輪（H3）：這台在這個代碼上走過**建立者**路線嗎（同 `isMemberRoute`，開關關閉時恆為 false）。
+    /// 1.17.1 第二輪（H3）：這台**現在**在這個代碼上走建立者雙向路線嗎（「只清除這台」先送、再盤點用）。
+    ///
+    /// 1.17.2（P3-7）：除了 role＝creator，還要 `activated`。開關從沒開過時沒有這個 key → false；
+    /// 開過再關（或 halted，行為同 1.16）時 `StarEventRecorder.deactivate` 只把 `activated` 翻成 false、
+    /// role 留著——以前照樣是 true，「只清除這台」把效果已經照 1.16 上傳過的 outbox 事件算成「沒發布」多問一次。
+    /// 現在這兩種都是 false，呼叫端走和 1.16 逐字相同的路。
     static func isCreatorRoute(code: String, defaults: UserDefaults = .standard) -> Bool {
         guard !code.isEmpty, let state = MemberSyncState.load(code: code, in: defaults) else { return false }
-        return state.role == FamilySyncRoute.creator.diagnosticName
+        return state.role == FamilySyncRoute.creator.diagnosticName && state.activated
     }
 
     /// 1.17.1 第二輪（H3）：建立者裝置「只清除這台」之前的盤點。以前建立者分支直接清掉 outbox／vault／journal，

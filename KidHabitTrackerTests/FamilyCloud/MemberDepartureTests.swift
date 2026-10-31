@@ -357,6 +357,54 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertTrue(settings.contains(".alert(\"還有變動沒有發布給家庭\""))
     }
 
+    /// 1.17.2（P3-7）：開關開過再關——`StarEventRecorder.deactivate` 只把 `activated` 翻成 false，
+    /// `MemberSyncState` 還在、role 仍是 creator。以前 `isCreatorRoute` 照樣是 true，「只清除這台」把效果已經照 1.16
+    /// 上傳過的 outbox 事件算成「沒發布」多問一次；現在關閉期間是 false，走和 1.16 逐字相同的清除，不多問。
+    func testIsCreatorRouteIsFalseWhileTheSwitchIsOffSoClearingDoesNotAskAgain() throws {
+        let outbox = makeOutbox()
+        let deletionStore = CreatorDeletionStore(directory: outbox.directory)
+        StarEventRecorder.shared.configure(outbox: outbox, defaults: defaults)
+        defer { StarEventRecorder.shared.configure(outbox: .default(), defaults: .standard) }
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: "e", by: StarEvent.creatorAuthor),
+                                          generation: 1, role: FamilySyncRoute.creator.diagnosticName)
+        XCTAssertTrue(MemberDeparture.isCreatorRoute(code: code, defaults: defaults), "開關打開：建立者雙向路線")
+
+        // 開啟期間記下、還沒發布的一筆；接著開關關閉（`CloudKitSyncService` 的 .legacy 分支：只 deactivate、不刪東西）。
+        let event = StarEvent.general(src: StarEventSource.adjustment(), child: UUID(), dCur: 5, dTot: 5,
+                                      ep: "e", by: StarEvent.creatorAuthor)
+        _ = try outbox.appendPending(event, code: code, epoch: "e")
+        try outbox.commit(ids: [event.id], code: code)
+        StarEventRecorder.shared.deactivate(code: code)
+
+        let state = try XCTUnwrap(MemberSyncState.load(code: code, in: defaults), "前置：key 還在")
+        XCTAssertEqual(state.role, FamilySyncRoute.creator.diagnosticName, "前置：role 仍是 creator")
+        XCTAssertFalse(state.activated)
+        XCTAssertEqual(MemberDeparture.creatorReadiness(code: code, outbox: outbox, deletionStore: deletionStore)
+                        .unpublishedStarEvents, 1, "前置：outbox 裡那一筆還在（效果已經照 1.16 上傳）")
+        XCTAssertFalse(MemberDeparture.isCreatorRoute(code: code, defaults: defaults),
+                       "關閉期間不走建立者的盤點：「只清除這台」不多問")
+        XCTAssertFalse(MemberDeparture.isMemberRoute(code: code, defaults: defaults))
+
+        // 重新打開（下一輪 `activateCreatorRecorder`）→ 又是建立者雙向路線。
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: "e", by: StarEvent.creatorAuthor),
+                                          generation: 2, role: FamilySyncRoute.creator.diagnosticName)
+        XCTAssertTrue(MemberDeparture.isCreatorRoute(code: code, defaults: defaults))
+    }
+
+    /// 1.17.2（P3-7）接線：建立者分支送完一輪之後**再判一次**——這一輪才看到開關關閉（記錄器剛停用、已照 1.16 上傳）
+    /// 就不盤點、不問。
+    func testCreatorClearThisDeviceRechecksTheRouteAfterSyncing() throws {
+        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        let armBody = try body(of: "private func armDeferredDeviceWipe()", in: settings)
+        let branch = try XCTUnwrap(armBody.range(of: "MemberDeparture.isCreatorRoute(code: familyCode)"))
+        let tail = armBody[branch.upperBound...]
+        let sync = try XCTUnwrap(tail.range(of: "syncService.syncAndWait("))
+        let recheck = try XCTUnwrap(tail.range(of: "MemberDeparture.isCreatorRoute(code: code)"))
+        let count = try XCTUnwrap(tail.range(of: "MemberDeparture.creatorReadiness(code: code)"))
+        XCTAssertLessThan(sync.lowerBound, recheck.lowerBound, "送完一輪才再判")
+        XCTAssertLessThan(recheck.lowerBound, count.lowerBound, "再判通過才盤點")
+    }
+
     /// 1.17.1 第二輪（M13）：清除也刪 §6 啟用前的備份（明文完整家庭資料）——只刪這個代碼的。
     func testClearLocalSyncStateDeletesThisCodesPreActivationBackups() throws {
         let outbox = makeOutbox()

@@ -1393,7 +1393,9 @@ struct SettingsView: View {
         }
         // 1.17.1 第二輪（H3）：建立者路線也先送一次——上次加星或刪除後離線的話，outbox 與
         // PendingPublishJournal 裡還有沒發布的東西，清掉就永遠送不出去。送完還有剩就列筆數、要家長確認。
-        // `MemberSyncState.<code>` 只有開關打開時才寫得到：開關關閉（1.16）這個判定恆為 false。
+        // 1.17.2（P3-7）：判定要 `MemberSyncState.<code>` 的 role＝creator **而且 activated**。開關從沒開過時
+        // 沒有這個 key；開過再關時 key 還在（role 仍是 creator），但 `activated` 是 false——那段期間建立者照 1.16
+        // 上傳，outbox 事件的效果已經在上傳的星星裡，不該再算成「沒發布」。這兩種都走下面和 1.16 逐字相同的兩行。
         if MemberDeparture.isCreatorRoute(code: familyCode), let family = families.first {
             let code = familyCode
             let profiles = allProfiles
@@ -1401,7 +1403,10 @@ struct SettingsView: View {
             let confirmed = memberDepartureConfirmed
             Task { @MainActor in
                 _ = await syncService.syncAndWait(family: family, profiles: profiles, context: context)
-                let readiness = MemberDeparture.creatorReadiness(code: code)
+                // 這一輪才看到開關關閉（記錄器剛停用、這一輪已照 1.16 上傳）：同上，不問。
+                let readiness = MemberDeparture.isCreatorRoute(code: code)
+                    ? MemberDeparture.creatorReadiness(code: code)
+                    : MemberDeparture.CreatorReadiness(unpublishedStarEvents: 0, unpublishedDeletionEntries: 0)
                 if readiness.needsConfirmation && !confirmed {
                     creatorUnpublished = readiness
                     return
