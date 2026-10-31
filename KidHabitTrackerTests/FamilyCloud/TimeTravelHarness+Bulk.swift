@@ -35,4 +35,57 @@ extension TimeTravelSyncHarness {
     func bulkMirror(of device: TimeTravelDevice) -> AppliedMirror? {
         CreatorSyncStore(directory: device.directory).loadMirror(code: code)
     }
+
+    // MARK: G3：大量塞 outbox
+
+    /// 在 `device` 的 outbox **熱檔**直接寫進 `count` 筆 committed 的 `adj:` +1 事件（`at` 由 `spanDays` 天前到現在
+    /// 均勻分布），本機小孩星星同步加 `count`、§4.8 出處（`SelfWrittenStars`）一起加——等於這台在那段期間一筆一筆
+    /// 校正過，只是不經 `PointsService` 逐筆寫（5,000 次整檔重寫太慢）。回傳寫進去的事件。
+    @discardableResult
+    func bulkFillOutbox(on device: TimeTravelDevice, kid kidId: UUID, count: Int,
+                        spanDays: Double = 200) async throws -> [StarEvent] {
+        await switchTo(device)
+        let state = try XCTUnwrap(MemberSyncState.load(code: code), "前置：這台已啟用記錄器")
+        let child = try XCTUnwrap(device.kid(kidId))
+        let now = Date()
+        let events = (0..<count).map { index -> StarEvent in
+            let fraction = count > 1 ? Double(index) / Double(count - 1) : 1
+            let at = now.addingTimeInterval(-spanDays * 86_400 * (1 - fraction))
+            return StarEvent.general(src: StarEventSource.adjustment(), child: kidId, dCur: 1, dTot: 1,
+                                     ep: state.epoch, by: state.by, at: at, now: now)
+        }
+        let url = device.outbox.fileURL(code: code)
+        var file = StarEventOutboxFile(code: code, epoch: state.epoch)
+        if let data = try? Data(contentsOf: url), !data.isEmpty {
+            file = try StarEventOutbox.decoder.decode(StarEventOutboxFile.self, from: data)
+        }
+        file.events.append(contentsOf: events.map { StoredStarEvent(event: $0, st: .committed) })
+        try StarEventOutbox.writeAtomicallyWithFsync(try StarEventOutbox.encoder.encode(file), to: url)
+
+        let before = StarsValue(of: child)
+        child.currentStars += count
+        child.totalStarsEarned += count
+        child.starsUpdatedAt = now
+        child.updatedAt = now
+        try device.context.save()
+        SelfWrittenStars.accumulate(childId: kidId, before: before, after: StarsValue(of: child), code: code)
+        return events
+    }
+
+    /// outbox 熱檔（`fileURL`）裡 committed 的筆數——直接解檔，不經合併讀取（H4-2 之後封存檔另算）。
+    func bulkHotCommittedCount(on device: TimeTravelDevice) throws -> Int {
+        guard let data = try? Data(contentsOf: device.outbox.fileURL(code: code)), !data.isEmpty else { return 0 }
+        return try StarEventOutbox.decoder.decode(StarEventOutboxFile.self, from: data)
+            .events.filter { $0.st == .committed }.count
+    }
+
+    /// 伺服器上這台成員記錄的整筆大小（G4 的同一套算法：各欄位 bytes 加總）。
+    func bulkMemberRecordBytes() async -> Int {
+        guard let saved = await gateway.memberRecords[memberRecordName] else { return 0 }
+        let strings = [saved.recordName, saved.familyCode, saved.memberId, saved.state, saved.contentHash,
+                       saved.epoch, saved.label, saved.appVersion].compactMap { $0 }
+        return (saved.dataJSON?.count ?? 0) + (saved.starEventsJSON?.count ?? 0)
+            + (saved.discardedJSON?.count ?? 0) + (saved.activation?.count ?? 0)
+            + strings.reduce(0) { $0 + $1.utf8.count } + 3 * 8
+    }
 }
