@@ -34755,6 +34755,54 @@
         }
       }
     },
+    "任務「%@」目前已封存，請先到設定的「已封存的任務與獎勵」重新上架，再復原這個指派。": {
+      "comment": "1.17.2 P3-6：最近刪除，復原指派但範本只是停用（或範本的 vault 已過期／在別台）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The task \"%@\" is archived. Restore it from Settings > \"Archived Tasks & Rewards\" first, then restore this assignment."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスク「%@」はアーカイブされています。先に設定の「アーカイブしたタスクとごほうび」で再登録してから、この割り当てを復元してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任務「%@」目前已封存，請先到設定的「已封存的任務與獎勵」重新上架，再復原這個指派。"
+          }
+        }
+      }
+    },
+    "任務「%@」不在這台裝置上。請先同步一次再復原這個指派；同步之後還是沒有這個任務，這個指派就無法復原。": {
+      "comment": "1.17.2 P3-6：最近刪除，復原指派但範本不在這台、vault 也沒有",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The task \"%@\" isn't on this device. Sync once, then restore this assignment. If the task still isn't here after syncing, this assignment can't be restored."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスク「%@」はこの端末にありません。一度同期してから、この割り当てを復元してください。同期してもタスクがない場合、この割り当ては復元できません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任務「%@」不在這台裝置上。請先同步一次再復原這個指派；同步之後還是沒有這個任務，這個指派就無法復原。"
+          }
+        }
+      }
+    },
     "這台裝置暫時無法保存刪除紀錄，這一輪先不合併其他家人的變更。請確認儲存空間後再同步一次。": {
       "comment": "1.17.1 第二輪 L4：建立者路線刪除日誌或 vault 寫入失敗",
       "extractionState": "manual",
