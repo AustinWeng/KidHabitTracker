@@ -55,7 +55,10 @@ extension TimeTravelSyncHarness {
     ///   `extDeletionLogJSON` 裡 entityId 是他的紀錄（`deletedAt`／`publishedAt`，vaultRef 跟著改名）、`extHeldTombstonesJSON`；
     /// * 每一筆成員記錄 dataJSON 裡他的 profile 墓碑（`contentHash` 一起重算，`recordChangeTag` 不動＝建立者不會因此重讀內容）；
     /// * 每台本機 `Family.tombstones` 裡他的那一筆；
-    /// * 每台 `<code>.deletions.json`（journal、decisions、held）與 vault 裡他的項目（vault 的 `deletedAt` 在檔名裡 → 改名）。
+    /// * 每台 `<code>.deletions.json`（journal、decisions、held）與 vault 裡他的項目（vault 的 `deletedAt` 在檔名裡 → 改名）；
+    /// * （1.17.3 審查 P3-2）指向他的**事件**的 `at`：每台 outbox（熱檔、封存檔的 events 與 expired）與每筆成員記錄上的事件
+    ///   （`TimeTravelAdapter.aged`，全勤 src 的日期一起推；`upAt` 不動）。這些事件都是刪除之前記的，`at` 一定早於墓碑——只推墓碑
+    ///   不推它們，就會造出假的「刪除之後還有人替他記星星」，3a 的第 7 條會因此不結案。
     ///
     /// **只能推已經從所有 store 消失的小孩**：store 裡還有他時把墓碑推舊，下一次合併會照「刪除之後又被編輯」讓他復活。
     /// 前置不成立就 XCTFail、什麼都不動。
@@ -147,6 +150,32 @@ extension TimeTravelSyncHarness {
             dto.dataJSON = try MemberSnapshotCodec.payload(aged)
             dto.contentHash = try MemberSnapshotCodec.contentHash(aged)
             await gateway.setMemberRecord(dto)
+        }
+
+        // 指向他的事件的 `at`：伺服器上每一筆成員記錄、每台 outbox 的兩個檔。
+        for (_, var dto) in await gateway.memberRecords {
+            let events = StarEvent.decodeList(dto.starEventsJSON).events
+            guard events.contains(where: { $0.child == kidId }) else { continue }
+            let aged = events.map { $0.child == kidId ? TimeTravelAdapter.aged($0, by: seconds) : $0 }
+            dto.starEventsJSON = StarEvent.encodeList(aged, encoder: MemberRecordCoder.encoder)
+            await gateway.setMemberRecord(dto)
+        }
+        for device in devices {
+            let outbox = device.outbox
+            for (url, loaded) in [(outbox.fileURL(code: code), outbox.loadHot(code: code)),
+                                  (outbox.archiveURL(code: code), outbox.loadArchive(code: code))] {
+                guard FileManager.default.fileExists(atPath: url.path) else { continue }
+                var file = loaded.file
+                guard file.events.contains(where: { $0.event.child == kidId })
+                        || file.expired.contains(where: { $0.child == kidId }) else { continue }
+                file.events = file.events.map { stored in
+                    guard stored.event.child == kidId else { return stored }
+                    return StoredStarEvent(event: TimeTravelAdapter.aged(stored.event, by: seconds), st: stored.st,
+                                           upAt: stored.upAt)
+                }
+                file.expired = file.expired.map { $0.child == kidId ? TimeTravelAdapter.aged($0, by: seconds) : $0 }
+                try StarEventOutbox.writeAtomicallyWithFsync(try StarEventOutbox.encoder.encode(file), to: url)
+            }
         }
     }
 

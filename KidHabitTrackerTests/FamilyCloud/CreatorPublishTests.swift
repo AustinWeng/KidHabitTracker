@@ -1571,14 +1571,20 @@ final class CreatorPublishTests: XCTestCase {
 
     /// 1.17.3 3a（H4-4）：成員事件指向**已永久刪除**的小孩（快照沒有、profile 墓碑 91 天、沒有刪除紀錄、不 parked、
     /// 記錄上的 `extStarsWritten` 沒有他、沒有成員快照帶著他）→ planner 在同一次寫入裡記成略過：已決定含它們、A 不含、
-    /// V 不變（其他小孩的事件照常套用）、`heldResolved` 計數。對照：墓碑只有 89 天、或記錄上的暫存還有他 → 照舊 held、不結案。
+    /// V 不變（其他小孩的事件照常套用）、`heldResolved` 計數。對照：墓碑只有 89 天、記錄上的暫存還有他、成員快照有他、
+    /// 或（審查 P3-2）有一筆他的 held 事件是墓碑之後才記的 → 照舊 held、不結案。
+    /// 指向 childB 的事件都記在刪除之前（100 天前），記錄的伺服器時間是 1 分鐘前（窗口內，所以是 held 不是 expired）。
     func testMemberEventsForAPermanentlyDeletedChildAreSkippedInTheSameWrite() async throws {
-        let gone1 = memberAward("asg:gone:1", child: childB, delta: 3, seenAt: at(-60))
-        let gone2 = memberAward("asg:gone:2", child: childB, delta: 1, seenAt: at(-60))
+        func beforeDeletion(_ src: String, delta: Int, by author: String) -> StarEvent {
+            StarEvent.general(src: src, child: childB, dCur: delta, dTot: delta, ep: epoch, by: author,
+                              at: at(-100 * 86_400), now: t0)
+        }
+        let gone1 = DatedStarEvent(event: beforeDeletion("asg:gone:1", delta: 3, by: member), serverSeenAt: at(-60))
+        let gone2 = DatedStarEvent(event: beforeDeletion("asg:gone:2", delta: 1, by: member), serverSeenAt: at(-60))
         let live = memberAward("asg:live", child: childA, delta: 2, seenAt: at(-60))
-        let own = award("asg:own-gone", child: childB, delta: 4)
-        func round(tombstoneDays: Double) -> CreatorRoundContent {
-            var round = content(localStars: [childA: 10], outbox: [own], memberEvents: [gone1, gone2, live])
+        let own = beforeDeletion("asg:own-gone", delta: 4, by: StarEvent.creatorAuthor)
+        func round(tombstoneDays: Double, extra: [DatedStarEvent] = []) -> CreatorRoundContent {
+            var round = content(localStars: [childA: 10], outbox: [own], memberEvents: [gone1, gone2, live] + extra)
             round.snapshot = round.snapshot.replacingTombstones([
                 FamilySnapshotData.TombstoneSnap(id: childB, kind: Tombstone.Kind.profile.rawValue,
                                                  deletedAt: at(-tombstoneDays * 86_400))
@@ -1625,6 +1631,16 @@ final class CreatorPublishTests: XCTestCase {
         withMember.memberSnapshotChildIds = [childB]
         let kept = try await publish(busy, record: try await busy.fetchFamilyRecord(name: familyName), content: withMember)
         XCTAssertNil(kept.extras.decided.decision(for: gone1.event.id), "成員快照有他：照舊 held")
+
+        // 對照四（審查 P3-2）：成員按了［保留］、內容這一輪沒合併，但他之後記的一筆送上了記錄（`at` 晚於墓碑）→ 整個小孩不結案。
+        let stillUsed = await seeded(serverStars: [childA: 10])
+        let afterKeep = memberAward("adj:after-keep", child: childB, delta: 1, seenAt: at(-60))
+        let late = try await publish(stillUsed, record: try await stillUsed.fetchFamilyRecord(name: familyName),
+                                     content: round(tombstoneDays: 91, extra: [afterKeep]))
+        XCTAssertTrue(late.plan.result.heldForMissingChild.contains { $0.id == afterKeep.event.id }, "前置：那一筆也 held")
+        XCTAssertNil(late.extras.decided.decision(for: gone1.event.id), "刪除之後還有人替他記星星：照舊 held")
+        XCTAssertNil(late.extras.decided.decision(for: afterKeep.event.id))
+        XCTAssertEqual(late.plan.heldResolved, 0)
     }
 
     /// 暫存的來源限定 `ServerBaseline`：從沒進過 canonical 的 parked 小孩沒有東西可帶（不會寫本機值）。
