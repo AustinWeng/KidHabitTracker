@@ -31237,6 +31237,30 @@
         }
       }
     },
+    "保留星星的紀錄沒有存成功，這台的資料沒有變動。請確認儲存空間後再試一次。": {
+      "comment": "1.17.1 第二輪 C：§6 啟用時保留星星事件寫不進 outbox，中止啟用（本機沒動）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The kept stars couldn’t be saved. Nothing on this device has changed. Check your storage and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残すほしの記録を保存できませんでした。この端末のデータは変わっていません。空き容量を確認して、もう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留星星的紀錄沒有存成功，這台的資料沒有變動。請確認儲存空間後再試一次。"
+          }
+        }
+      }
+    },
     "這台還有 %lld 筆星星變動沒有傳回家庭，清除之後就送不出去了。要先連上網路再試一次嗎？": {
       "comment": "1.17 §3.5 離開／清除前 outbox 未送出警告（PR5，PR7 補三語）",
       "extractionState": "manual",

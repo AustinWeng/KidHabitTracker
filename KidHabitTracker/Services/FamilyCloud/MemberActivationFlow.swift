@@ -10,16 +10,18 @@ import SwiftData
 //   ①【備份】完整本機快照寫檔（同步寫入＋fsync）。**寫不成功就整個中止，本機一個位元都不動。**
 //   ②【建清單】DiscardList ← 只收 localOnly ＋ localOnlyChildren（§6.2 第 2 步）。
 //   ③【對齊】SnapshotMergeService.applyCanonicalWins → 本機退回 canonical。
-//      1.17.1：家長選「保留這台多出的星星」時，對齊之後把每個小孩多出的差額記成一筆 `adj:`
-//      事件（id 可重現），和其他啟用事件一起在 ④ 寫進成員記錄，建立者照一般事件套用。
+//      1.17.1：家長選「保留這台多出的星星」時，把每個小孩多出的淨差額記成一筆 `adj:` 事件（id 可重現），
+//      和其他啟用事件一起在 ④ 寫進成員記錄，建立者照一般事件套用。
+//      1.17.1 第二輪（C）：保留事件在 ③ **之前**寫進 outbox（寫不進去＝中止，本機沒動）；③ 成功後、④ 之前
+//      立刻啟用記錄器並把本機重算成 canonical ＋ 留著的事件——④ 失敗到重試之間新賺的星星都是事件。
 //   ④【寫記錄】discardedJSON（與記錄上既有的聯集）、activation、epoch。
-//              成功之後才：StarEventRecorder.activate（清空 outbox、標記 MemberSyncState）。
+//   ⑤ 成功之後：outbox 只移除這一次沒有帶上記錄的事件（第二輪 C 起不再整檔清空）。
 //
 // 中途失敗的兩個方向都安全：
 //   * ③ 失敗 → ② 的清單還在記憶體裡沒寫出去，本機還是舊的，下一輪重跑 `scan` 會算出
 //     同樣的差異，不會半套；
-//   * ④ 失敗 → 本機已對齊 canonical，但記錄上沒有 activation。下一輪 `scan` 會算出
-//     空報告，畫面不打擾家長，直接重寫一次記錄就補上。
+//   * ④ 失敗 → 本機已對齊 canonical（＋ 留著的事件），記錄上沒有 activation。記錄器照樣在記（第二輪 C），
+//     下一輪 `scan` 的淨差額是 0（新賺的星星都是事件），畫面不打擾家長，直接重寫一次記錄就補上。
 //
 // 安全網（規格明寫）：就算 ③ 沒有完全對齊，捨棄清單也保證被捨棄的那一版不會出現在
 // 成員記錄裡（`MemberSnapshotCodec.filtered` 在匯出時過濾）。
@@ -98,6 +100,8 @@ enum MemberActivationError: Error, Sendable, Equatable, LocalizedError {
     case alignFailed(String)
     /// ④ 成員記錄寫入失敗（本機已對齊，下一輪會補寫）。
     case recordWriteFailed(String)
+    /// 1.17.1 第二輪（C）：③ 之前把保留事件寫進 outbox 失敗——**本機完全沒有被動過**，下一次檢視照樣提供保留。
+    case keepStarsFailed(String)
     /// 還不能啟用：建立者不是 1.17、讀不到 canonical、拿不到身分…
     case notReady(String)
 
@@ -109,6 +113,8 @@ enum MemberActivationError: Error, Sendable, Equatable, LocalizedError {
             return String(localized: "對齊家庭資料時失敗了，請再試一次。備份檔已經存好。")
         case .recordWriteFailed:
             return String(localized: "這台已經和家庭資料一致了，但還沒把狀態傳回雲端。下次開啟 App 會自動補上。")
+        case .keepStarsFailed:
+            return String(localized: "保留星星的紀錄沒有存成功，這台的資料沒有變動。請確認儲存空間後再試一次。")
         case .notReady:
             return String(localized: "現在還不能開始雙向同步，請稍後再試。")
         }
@@ -120,6 +126,7 @@ enum MemberActivationError: Error, Sendable, Equatable, LocalizedError {
         case .backupFailed(let reason): return "backup-\(reason)"
         case .alignFailed(let reason): return "align-\(reason)"
         case .recordWriteFailed(let reason): return "record-\(reason)"
+        case .keepStarsFailed(let reason): return "keep-\(reason)"
         case .notReady(let reason): return "not-ready-\(reason)"
         }
     }
@@ -151,6 +158,16 @@ enum MemberActivationPlanner {
         guard let activation else { return .firstTime }
         if activation.generation != generation { return .generationChanged }
         return activation.hasReviewed(deviceTag: deviceTag) ? nil : .secondDevice
+    }
+
+    /// 1.17.1 第二輪（C）：成員路線判定「還要檢視」時，記錄器要不要繼續記。只有這台已經走過 ③ 對齊、以**目前**世代啟用了
+    /// 記錄器（`MemberSyncState`：activated、role＝member、epoch 與 generation 都是現在的），只差 ④ 寫記錄的時候——
+    /// 這段期間新賺的星星要是事件，重試時才不會被對齊掉、也不會被淨差額重複算。其他情況（第一次還沒對齊、第二台、
+    /// 換世代之前的舊記錄器）照舊停用，維持 1.16 的單向行為。
+    static func keepsRecordingWhileAwaitingRecord(_ state: MemberSyncState?, epoch: String, generation: Int64) -> Bool {
+        guard let state, state.activated else { return false }
+        return state.role == FamilySyncRoute.member.diagnosticName
+            && state.epoch == epoch && state.generation == Int(generation)
     }
 
     /// 這一次檢視完成之後要寫進記錄的 activation。
@@ -605,20 +622,12 @@ final class MemberActivationCoordinator {
             // 上一次重試已經寫下的保留事件都算進去）。
             let localBefore = starValues(family: family, profiles: profiles)
 
-            // ③ 對齊：canonical 全勝。
-            do {
-                try SnapshotMergeService.applyCanonicalWins(canonical, to: family, context: context,
-                                                            pendingDefaults: defaults)
-            } catch {
-                throw MemberActivationError.alignFailed("apply")
-            }
-
-            // ③b 1.17.1：保留這台多出的星星——差額記成 `adj:` 事件（canonicalWins 本身不改）。
-            //     對齊成功之後才寫進 outbox（committed）：④ 寫記錄失敗時本機已經是 canonical，下一次自動啟用
-            //     （報告是空的）從 outbox 把它帶上記錄，家長的選擇不會因為一次網路錯誤就消失；③ 失敗時
-            //     什麼都沒寫，重來時照家長當下的選擇。
+            // ③a 1.17.1：保留這台多出的星星——差額記成 `adj:` 事件（canonicalWins 本身不改），寫進 outbox（committed）。
             //     第二輪（B）：差額是淨差額（本機 − canonical − 啟用後仍留在記錄上的自己事件）；outbox 或記錄上已經有的
             //     保留事件原樣留著（第一次家長同意的數字不覆寫），新多出來的另成一筆（序號 n，`nextKeepIndex`）。
+            //     第二輪（C）：**在 ③ 對齊之前**寫，寫不進去就中止、回報錯誤（F11）——本機一個位元都沒動，下一次檢視
+            //     重新掃描，差額還在、照樣提供保留。以前在 ③ 之後寫、失敗只記 log：④ 再失敗時本機已經是 canonical、
+            //     保留事件兩處都沒有，下一次掃描算不出差額，星星就沒了。
             let keepEvents: [StarEvent]
             if offersKeepLocalStars && keepLocalStars {
                 let usedIds = Set(outbox.allEvents(code: code).map(\.event.id))
@@ -634,7 +643,31 @@ final class MemberActivationCoordinator {
             } else {
                 keepEvents = []
             }
-            persistKeepEvents(keepEvents, epoch: epoch)
+            do {
+                try persistKeepEvents(keepEvents, epoch: epoch)
+            } catch {
+                throw MemberActivationError.keepStarsFailed("outbox")
+            }
+
+            // ③ 對齊：canonical 全勝。
+            do {
+                try SnapshotMergeService.applyCanonicalWins(canonical, to: family, context: context,
+                                                            pendingDefaults: defaults)
+            } catch {
+                // 本機沒對齊：剛寫進 outbox 的保留事件拿掉，重來時照家長當下的選擇重新算。拿不掉就留著——它們會從
+                // 下一次的淨差額扣掉、跟著下一次啟用送出，方向是「星星還在」。
+                try? outbox.remove(ids: Set(keepEvents.map(\.id)), code: code)
+                throw MemberActivationError.alignFailed("apply")
+            }
+
+            // ③b 1.17.1 第二輪（C）：對齊成功就啟用記錄器（④ 之前），並立刻把本機重算成「canonical ＋ 會帶上記錄的事件
+            //     （含保留事件）」。④ 寫記錄失敗到重試之間新賺的星星因此都是事件（不再是直接改值，F3），重試時淨差額
+            //     扣掉它們、不會重複加星，也不會被對齊掉；成員路線在這段期間也不停用記錄器
+            //     （`MemberActivationPlanner.keepsRecordingWhileAwaitingRecord`）。§4.8 的出處從這裡重新建立。
+            let session = StarEventRecorder.Session(code: code, epoch: epoch, by: me,
+                                                    excludedChildIds: discarded.profileIds)
+            activateRecorder(session)
+            SelfWrittenStars.clear(code: code, in: defaults)
 
             // ④ 寫記錄。
             let activation = MemberActivationPlanner.activation(
@@ -646,13 +679,16 @@ final class MemberActivationCoordinator {
             // 事件也要留著——以前的 `events: []` 會把它們一起清掉。
             let applied = resolvedApplied
             let decided = resolvedDecided
-            // 1.17.1：保留事件已經在 outbox 裡；寫 outbox 失敗時也照樣帶上（`activationEvents` 依 id 去重）。
+            // 1.17.1：保留事件已經在 outbox 裡（`activationEvents` 依 id 去重）。
             let ownEvents = outbox.committedEvents(code: code) + keepEvents
             let localOnlyChildren = discarded.profileIds
             let events = MemberActivationPlanner.activationEvents(
                 recorded: StarEvent.decodeList(existingRecord?.starEventsJSON).events,
                 outbox: ownEvents, applied: applied, decided: decided, epoch: epoch,
                 excludedChildIds: localOnlyChildren)
+            // ③b（續）本機＝canonical ＋ 這一批事件，和 ④ 之後每一輪 ⑥a 算出來的一樣。
+            refreshKeptStars(family: family, profiles: profiles, context: context,
+                             events: events, epoch: epoch, excludedChildIds: localOnlyChildren, now: now)
             let inputs = MemberActivationPlanner.writeInputs(
                 recordName: recordName, code: code, me: me, existing: existingRecord,
                 rosterStatus: rosterStatus, discarded: discarded, activation: activation,
@@ -685,26 +721,19 @@ final class MemberActivationCoordinator {
                 throw MemberActivationError.recordWriteFailed(MemberRecordStore.diagnostic(error))
             }
 
-            // ⑤ 成功之後才動記錄器：清空 outbox（舊世代事件不再從這台送；要留的扣星／退回已經在 ④ 寫進
-            //    成員記錄，之後每一輪由記錄帶著走，直到建立者給了結局——I5），
-            //    並把 §6.3 只在這台的小孩排除在事件之外（他不同步，事件送出去沒有意義）。
-            //
-            //    outbox 清兩次是刻意的：正式路徑上這兩個 `StarEventOutbox` 指向同一個檔案
-            //    （都是 `.default()`），清第二次是 no-op；測試可以各自注入，清自己那一份
-            //    才不會有「協調器說清空了、記錄器其實沒清」的空隙。
-            try? outbox.clear(code: code)
-            StarEventRecorder.shared.activate(
-                StarEventRecorder.Session(code: code, epoch: epoch, by: me,
-                                          excludedChildIds: discarded.profileIds),
-                generation: Int(generation),
-                role: FamilySyncRoute.member.diagnosticName,
-                clearingOutbox: true
-            )
+            // ⑤ 1.17.1 第二輪（C）：**不再整檔清 outbox**。這一次考慮過、卻沒有帶上記錄的事件（§6.5 捨棄的舊世代事件、
+            //    §6.3 只在這台的小孩的事件、已經有結局的）才移除——留著的話下一輪會被當成待送事件再送一次。帶上記錄的
+            //    留著（記錄與 outbox 是同一批，建立者套用／決定之後照常移除，I5）；③b 之後才記的事件（④ 等網路的那段
+            //    期間）不在這一批裡，原樣留著，下一輪 ⑥ 送出——整檔清空會把它們丟掉，星星改了、事件卻沒了（F2）。
+            let dropped = Set(ownEvents.map(\.id)).subtracting(writtenEvents.map(\.id))
+            try? outbox.remove(ids: dropped, code: code)
+            activateRecorder(session)
             existingDiscarded = discarded
-            // ⑥ 1.17.1：立刻把本機重算成「canonical ＋ 記錄上的待套用事件」，小孩馬上看到原本的數字（不必等 cover
-            //    收起之後那一輪同步；那一輪的 ⑥a 用同一個純函式、同一批事件，算出同一個值）。
-            refreshKeptStars(family: family, profiles: profiles, context: context,
-                             events: writtenEvents, epoch: epoch, excludedChildIds: discarded.profileIds, now: now)
+            // ⑥ 衝突重試時真正寫上去的那一批可能不一樣（同一個 Apple ID 的另一台剛寫過）：照它再重算一次。
+            if Set(writtenEvents.map(\.id)) != Set(events.map(\.id)) {
+                refreshKeptStars(family: family, profiles: profiles, context: context,
+                                 events: writtenEvents, epoch: epoch, excludedChildIds: discarded.profileIds, now: now)
+            }
             phase = .activated
         } catch let error as MemberActivationError {
             diagnostic = error.diagnostic
@@ -759,17 +788,26 @@ final class MemberActivationCoordinator {
             register: dailyBonusRegister, epoch: epoch, now: nowProvider(), knownChildIds: knownChildIds)
     }
 
-    /// ③b：保留事件寫進 outbox 並立刻 commit（只有 committed 的事件會被帶上記錄）。寫不進去只記 log——
-    /// 這一次 ④ 照樣從記憶體帶上記錄；只有「outbox 寫不進去、④ 又失敗」時這次的保留才會遺失。
-    private func persistKeepEvents(_ events: [StarEvent], epoch: String) {
+    /// ③a：保留事件寫進 outbox 並立刻 commit（只有 committed 的事件會被帶上記錄）。
+    /// 1.17.1 第二輪（C）：寫不進去就丟錯（呼叫端中止啟用）；已經寫進去的那幾筆盡量拿掉，不留半套。
+    private func persistKeepEvents(_ events: [StarEvent], epoch: String) throws {
         guard !events.isEmpty else { return }
         do {
             for event in events { try outbox.appendPending(event, code: code, epoch: epoch) }
             try outbox.commit(ids: Set(events.map(\.id)), code: code)
         } catch {
-            diagnostic = "keep-stars-outbox"
+            try? outbox.remove(ids: Set(events.map(\.id)), code: code)
             print("[MemberActivation] 保留星星事件寫入 outbox 失敗：\(error)")
+            throw error
         }
+    }
+
+    /// 1.17.1 第二輪（C）：啟用成員記錄器（不清 outbox）。已經是同一個 session 就不重複 activate——`activate` 會重設
+    /// 進行中的交易，③b 之後、⑤ 之前家長剛加的星若還沒 commit 就會被丟掉（建立者路線 `activateCreatorRecorder` 同一個理由）。
+    private func activateRecorder(_ session: StarEventRecorder.Session) {
+        guard StarEventRecorder.shared.session != session else { return }
+        StarEventRecorder.shared.activate(session, generation: Int(generation),
+                                          role: FamilySyncRoute.member.diagnosticName)
     }
 
     /// ⑥ 1.17.1：用和成員同步 ⑥a（`recalculateLocalStars`）同一個純函式（`StarEventLedger.displayValues`，

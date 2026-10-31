@@ -353,6 +353,28 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertFalse(StarEventRecorder.shared.isRecording)
     }
 
+    /// 1.17.1 第二輪（C）：§6 已經走過 ③ 對齊、記錄器以目前世代啟用，只是 ④ 寫記錄失敗（記錄上還沒有 activation）——
+    /// 成員路線照樣判定「還要檢視」，但**不停**記錄器：重試之前新賺的星星要是事件。換世代之後舊的記錄器照舊停。
+    func testRecorderKeepsRecordingWhileTheActivationIsStillMissingFromTheRecord() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: nil)
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: epoch, by: me),
+                                          generation: 1, role: FamilySyncRoute.member.diagnosticName)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(service.memberNeedsActivationReview)
+        XCTAssertTrue(StarEventRecorder.shared.isRecording, "③ 已經對齊、只差 ④：繼續記")
+        let memberWrites = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(memberWrites, 0, "記錄照舊等 §6 完成才寫")
+
+        await seedFamilyForMemberRoute(gateway, world: world, generation: 2)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertFalse(StarEventRecorder.shared.isRecording, "換世代：舊世代的記錄器照舊停")
+    }
+
     /// §6.4：同一個 Apple ID 的第二台——記錄上有 activation，但這台不在 `reviewedByDevice` 裡。
     func testSecondDeviceOfTheSameAppleIDStillNeedsItsOwnReview() async throws {
         let world = try makeWorld()

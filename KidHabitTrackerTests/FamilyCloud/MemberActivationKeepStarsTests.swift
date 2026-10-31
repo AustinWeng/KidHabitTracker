@@ -179,7 +179,9 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         first.unlock()
         await first.activate(family: world.family, profiles: world.profiles, context: world.context)
         guard case .failed = first.phase else { return XCTFail("④ 失敗要停在 .failed，phase=\(first.phase)") }
-        XCTAssertEqual(kid.currentStars, 37, "③ 已經對齊")
+        // 1.17.1 第二輪（C）：③ 對齊之後立刻把保留事件加回來（37 ＋ 5），記錄器也已經在記。
+        XCTAssertEqual(kid.currentStars, 42, "③ 已經對齊，③b 立刻重算成 canonical ＋ 保留事件")
+        XCTAssertTrue(StarEventRecorder.shared.isRecording, "③b 之後就在記事件，不必等 ④")
         let keepId = MemberActivationPlanner.keepLocalStarsEventId(code: code, me: me, childId: kid.id,
                                                                    epoch: epoch, generation: 1)
         XCTAssertEqual(outbox.committedEvents(code: code).map(\.id), [keepId], "保留事件已經落在 outbox")
@@ -194,7 +196,107 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         XCTAssertEqual(events.first?.dTot, 10)
         XCTAssertEqual(kid.currentStars, 42)
         XCTAssertEqual(kid.totalStarsEarned, 60)
-        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "寫上記錄之後 outbox 清空（由記錄帶著走）")
+        // 第二輪（C）：⑤ 不再整檔清空——帶上記錄的那一筆留著，等建立者套用或決定之後照常移除（I5）。
+        XCTAssertEqual(outbox.committedEvents(code: code).map(\.id), [keepId])
+    }
+
+    // MARK: - 1.17.1 第二輪 C：啟用順序與失敗處理
+
+    /// C 的規格測試：④ 寫記錄失敗之後，記錄器已經在記（③b 啟用），小孩在重試之前又完成一個任務（awardPoints +3）
+    /// ＝一筆事件，不是直接改值。重試時淨差額＝45 −（37 ＋ 5 ＋ 3）＝ 0：沒有新的保留事件，記錄上是 K（+5）與賺星事件，
+    /// 顯示 45。
+    func testStarsEarnedAfterARecordFailureBecomeEventsAndTheRetryAddsNoNewKeep() async throws {
+        let world = try makeWorld([Kid(name: "小倢", local: (42, 60), canonical: (37, 50))])
+        let kid = world.kids[0]
+        let gateway = try await seededGateway(world)
+        await gateway.setErrorOnce("saveMemberRecord",
+                                   FamilyCloudError(code: .networkUnavailable, message: "Fake offline"))
+        let first = makeCoordinator(gateway)
+        await first.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        first.unlock()
+        await first.activate(family: world.family, profiles: world.profiles, context: world.context)
+        guard case .failed = first.phase else { return XCTFail("④ 失敗要停在 .failed，phase=\(first.phase)") }
+        XCTAssertEqual(kid.currentStars, 42)
+
+        let task = TaskInstance(makeupFor: kid, title: "收玩具", pointValue: 3, date: now)
+        world.context.insert(task)
+        XCTAssertTrue(PointsService.awardPoints(for: task, child: kid))
+        try world.context.save()
+        StarEventRecorder.shared.commit()
+        XCTAssertEqual(kid.currentStars, 45)
+        let keepId = MemberActivationPlanner.keepLocalStarsEventId(code: code, me: me, childId: kid.id,
+                                                                   epoch: epoch, generation: 1)
+        let committed = outbox.committedEvents(code: code)
+        XCTAssertEqual(committed.count, 2, "保留事件 ＋ 賺星事件：\(committed.map(\.src))")
+        let earned = try XCTUnwrap(committed.first { $0.id != keepId })
+        XCTAssertEqual(earned.dCur, 3)
+
+        let second = makeCoordinator(gateway)
+        await second.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(second.report.starDiffs.isEmpty, "淨差額 0：\(second.report.starDiffs)")
+        XCTAssertFalse(second.offersKeepLocalStars)
+        // 補救任務的實例只在這台（「只有這台有」那一區，和星星無關）：照常要家長看過再開始。
+        if second.phase == .locked {
+            second.unlock()
+            await second.activate(family: world.family, profiles: world.profiles, context: world.context)
+        }
+        XCTAssertEqual(second.phase, .activated)
+        let events = try await recordedEvents(gateway)
+        XCTAssertEqual(Set(events.map(\.id)), [keepId, earned.id], "K 與賺星事件；沒有新的保留事件")
+        XCTAssertEqual(kid.currentStars, 45)
+        XCTAssertEqual(kid.totalStarsEarned, 63)
+    }
+
+    /// F11：保留事件寫不進 outbox → 中止啟用、回報錯誤，**本機沒動**（還是 42、沒有對齊）、不寫記錄、不啟用記錄器；
+    /// 下一次檢視照樣看得到差額、照樣提供保留。
+    func testKeepEventOutboxFailureAbortsBeforeAligning() async throws {
+        let world = try makeWorld([Kid(name: "小倢", local: (42, 60), canonical: (37, 50))])
+        let kid = world.kids[0]
+        let gateway = try await seededGateway(world)
+        // outbox 資料夾的位置被一個「檔案」佔住 → 寫入一定失敗。
+        let blocked = tempRoot.appendingPathComponent("blocked-outbox")
+        try Data("not a directory".utf8).write(to: blocked)
+        let broken = MemberActivationCoordinator(
+            code: code, gateway: gateway, deviceTag: deviceTag,
+            outbox: StarEventOutbox(directory: blocked), defaults: defaults, backupDirectory: backupDirectory,
+            appVersion: "1.17.1", now: { [now] in now })
+
+        await broken.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(broken.offersKeepLocalStars)
+        broken.unlock()
+        await broken.activate(family: world.family, profiles: world.profiles, context: world.context)
+
+        guard case .failed = broken.phase else { return XCTFail("要停在 .failed，phase=\(broken.phase)") }
+        XCTAssertEqual(broken.diagnostic, "keep-outbox")
+        XCTAssertEqual(kid.currentStars, 42, "③ 沒有做：本機一個位元都沒動")
+        XCTAssertEqual(kid.totalStarsEarned, 60)
+        let saves = await gateway.memberSaves
+        XCTAssertTrue(saves.isEmpty, "不進 ④")
+        XCTAssertFalse(StarEventRecorder.shared.isRecording)
+
+        let retry = makeCoordinator(gateway)
+        await retry.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(retry.report.starDiffs.first?.keepCurrentDelta, 5, "差額還在")
+        XCTAssertTrue(retry.offersKeepLocalStars, "照樣提供保留")
+    }
+
+    /// C：成員路線判定「還要檢視」時，只有「③ 已經對齊、以目前世代啟用了記錄器、只差 ④」才繼續記。
+    func testRecorderKeepsRecordingOnlyWhileTheCurrentGenerationAwaitsItsRecord() {
+        let role = FamilySyncRoute.member.diagnosticName
+        let current = MemberSyncState(epoch: epoch, generation: 1, by: me, role: role, activated: true)
+        XCTAssertTrue(MemberActivationPlanner.keepsRecordingWhileAwaitingRecord(current, epoch: epoch, generation: 1))
+        XCTAssertFalse(MemberActivationPlanner.keepsRecordingWhileAwaitingRecord(nil, epoch: epoch, generation: 1),
+                       "從來沒啟用過（第一次、第二台）")
+        var off = current
+        off.activated = false
+        XCTAssertFalse(MemberActivationPlanner.keepsRecordingWhileAwaitingRecord(off, epoch: epoch, generation: 1),
+                       "家長按了「暫時不要」")
+        XCTAssertFalse(MemberActivationPlanner.keepsRecordingWhileAwaitingRecord(current, epoch: epoch, generation: 2),
+                       "換世代之前的舊記錄器")
+        XCTAssertFalse(MemberActivationPlanner.keepsRecordingWhileAwaitingRecord(current, epoch: "epoch-2", generation: 1))
+        let creator = MemberSyncState(epoch: epoch, generation: 1, by: StarEvent.creatorAuthor,
+                                      role: FamilySyncRoute.creator.diagnosticName, activated: true)
+        XCTAssertFalse(MemberActivationPlanner.keepsRecordingWhileAwaitingRecord(creator, epoch: epoch, generation: 1))
     }
 
     // MARK: - Codex 審查修正：重試不覆寫第一次的保留事件

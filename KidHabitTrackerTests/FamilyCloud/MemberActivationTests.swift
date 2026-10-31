@@ -411,7 +411,9 @@ final class MemberActivationTests: XCTestCase {
         XCTAssertEqual(Set(events.map(\.id)), [oldSpend.id, oldRefund.id], "扣星與退回留下，其他舊世代事件不送")
         XCTAssertEqual(events.first { $0.id == oldSpend.id }?.discarded, true, "扣星帶著捨棄標記")
         XCTAssertEqual(events.first { $0.id == oldRefund.id }?.discarded, false, "退回原樣")
-        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "outbox 照舊清空（留下的兩筆由記錄帶著走）")
+        // 1.17.1 第二輪（C）：⑤ 不再整檔清空——捨棄的那一筆（其他舊世代事件）移除，帶上記錄的兩筆留著，
+        // 等建立者給了結局之後照常移除（記錄與 outbox 是同一批；記錄上那一份帶著捨棄標記、優先）。
+        XCTAssertEqual(Set(outbox.committedEvents(code: code).map(\.id)), [oldSpend.id, oldRefund.id])
         XCTAssertEqual(saved.state, MemberRecordState.active, "有事件就不是 idle，建立者才會讀到它們")
 
         // 建立者那一側：家長之後在建立者手機按「拒絕」這筆兌換（退回是建立者記的、目前世代）。

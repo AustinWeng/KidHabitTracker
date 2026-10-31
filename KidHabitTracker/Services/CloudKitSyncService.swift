@@ -1377,7 +1377,11 @@ final class CloudKitSyncService {
                                            deviceTag: deviceTag) == nil else {
             memberNeedsActivationReview = true
             memberUploadState = .waitingForReview
-            StarEventRecorder.shared.deactivate(code: code)
+            // 1.17.1 第二輪（C）：③ 已經對齊、記錄器以目前世代啟用、只差 ④ 寫記錄時不停（新賺的星星要是事件）。
+            if !MemberActivationPlanner.keepsRecordingWhileAwaitingRecord(MemberSyncState.load(code: code),
+                                                                          epoch: epoch, generation: generation) {
+                StarEventRecorder.shared.deactivate(code: code)
+            }
             return false
         }
         memberNeedsActivationReview = false
