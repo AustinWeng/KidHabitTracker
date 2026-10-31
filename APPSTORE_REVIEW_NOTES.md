@@ -118,7 +118,7 @@ Info.plist 只有兩個 usage description：
 
 ## 資料刪除（Guideline 5.1.1(v)）
 
-**1.17 補充**：用家庭代碼加入的家長按「離開家庭並清除這台裝置」（或只清除這台）時，會刪除自己留在公開資料庫的成員記錄；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（App 內「關於家庭同步資料」頁照實寫明）。建立者移除某位成員時，對方的裝置顯示「你已被移出這個家庭」，由對方決定保留離線副本或清除。
+**1.17 補充**（1.17.3 更新）：用家庭代碼加入的家長按「離開家庭並清除這台裝置」（或只清除這台）時，會刪除自己留在公開資料庫的成員記錄；同一個 Apple ID 還有其他裝置在同步時，只移除這台的紀錄並清掉家庭資料內容（記錄上的家庭快照），記錄留給那幾台繼續使用，最後一台離開時才整筆刪除。當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天。App 內「關於家庭同步資料」頁照實寫明：「離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；同一個 Apple ID 還有其他裝置在同步時，只移除這台的紀錄並清掉家庭資料內容，記錄留給那幾台繼續使用。當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。」／“Leaving the family or clearing this device deletes your sync data in the cloud. If other devices on the same Apple ID are still syncing, only this device is removed from the record and the family data in it is cleared; the record stays for those devices to keep using. If that fails because you’re offline, the app tries again each time you open it or return to it, for up to 180 days (requires iCloud sign-in).”建立者移除某位成員時，對方的裝置顯示「你已被移出這個家庭」，由對方決定保留離線副本或清除。
 
 
 **1.16 起依裝置角色分開兩個動作**（FAMILY_DELETE_1.16_SPEC；審核機乾淨安裝後「建立新家庭」＝建立者，看到的是第一種）：
