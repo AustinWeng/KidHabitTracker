@@ -135,3 +135,20 @@ memberId 用真的 userRecordName 形狀「底線＋32 個 hex」、ep 是 UUID 
    - §6 啟用那一次不套視窗（第 4 節第 1 點）。
 5. 規格 §9 只改了 F2／F13 的緩解欄（照指示）；X1 本質是重複加星（F1），F1 那一列沒動，相關說明放在 §4.4 I3。
 6. `SYNC_REVIEW_2026-10-30.md` 沒動（設計說由指揮官合併後更新）。
+
+## 8. 審查補修（fresh Opus 審查 `review_1.17.2_opus.md` 之後，基準 7839b33）
+
+分支 `fix/1.17.2-member-events` 先確認已快轉到 7839b33（`git log -1`），在 `kht-fu-a` 做。三個 commit，沒有 push、沒有 merge。
+
+| hash | 內容 |
+|---|---|
+| 02aed8b | **P1-1（必修）**：`SVC` `pruneSiblingResolvedMemberOutbox`（約 :2180）加一道 `existing.state` 必須是 active 或 idle，否則不套 upAt 規則；新測試 `MemberRouteTests.testSiblingRuleIsNotAppliedToALeftRecord` |
+| 8df2a1a | **P3-5 補測試**：`MemberRouteTests.testEventsHeldBackByTheUploadWindowGetNoUploadTime`（outbox 2,600 筆超過一窗，只有記錄上的有 upAt、延後的全是 nil） |
+| c11cdab | **規格**：§3.1 6b（left 不套）、§4.4 I3（needsUpgrade 補進保留集合；「只有兩條路」改「正常路徑上」並列 P2-1／P3-8／P3-9 三條殘留與 P2-1 的另案根本修法）、§9 F1（X1 緩解＋殘留）、F2（left 不套；P3-4 永無結局事件擋住新事件、P3-6 上傳狀態誤顯示、P3-2 `.suspend` 長期成立、P3-3 降版遺失與孤兒封存檔）、F13（P3-1 §6 不開視窗的後果） |
+
+測試（負載降到個位數時跑，iPhone 17，用完 shutdown；log `scratchpad/logs-a/p11-red.log`、`p11.log`）：
+
+- 紅燈：只還原 `SVC` 的修法、留著兩支新測試跑 → `testSiblingRuleIsNotAppliedToALeftRecord` **紅**（事件被移出 outbox、沒有送回記錄，兩個斷言都失敗）；`testEventsHeldBackByTheUploadWindowGetNoUploadTime` 綠（目前實作本來就對，這支是防退化的守門測試）。
+- 綠燈：MemberRouteTests、MemberOutboxSiblingResolutionTests（upAt 規則的單元測試在這個類別）、MemberRecordStoreTests、TimeTravelLongIdleScenarioTests，**125 支全綠**。
+
+沒做的（照指揮官這一輪的範圍）：P2-1 的根本修法（離開時還有別台代號只移除自己的代號）、P3-1 §6 開視窗、P3-4 替新事件保留預算、P3-6 上傳狀態、P3-7 journal 盤點、P3-9 expired 搬回 events——都只寫進規格殘留，程式沒動。
