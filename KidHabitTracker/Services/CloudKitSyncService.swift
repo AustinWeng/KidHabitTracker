@@ -249,6 +249,8 @@ final class CloudKitSyncService {
     /// on completion so the newest mutation still gets pushed.
     private var syncInFlight = false
     private var followUpRequested = false
+    /// 1.17.1 第二輪 M14：這次開 App 已經做過「本機 store 空、只讀不發布」那一輪的代碼（只在記憶體）。
+    private var creatorReadOnlyRoundDone: Set<String> = []
     /// 雙向開啟 G5：這一輪改了「下一輪才生效」的雙向狀態——建立者把開關寫開（state-only 寫入之後，下一輪才走
     /// 建立者路線：讀成員、發現查詢）、或家長在「家庭成員」按的「允許」寫進了名單（這一輪的合併關卡用的還是舊名單）。
     /// `startSyncTask` 在這一輪結束後補跑一輪，不必等下一次回前景或下一個修改。只有 `performSync` 裡那兩個
@@ -1551,6 +1553,8 @@ final class CloudKitSyncService {
         var lastDetected: [DetectedDeletion] = []
         var deletionStats = CreatorDeletionRoundStats()
         var buildError: Error?
+        /// 1.17.1 第二輪 M14：這一輪是「本機 store 空、只讀不發布」的第一輪。
+        var readOnlyFirstRound = false
 
         let outcome: CreatorPublishOutcome
         do {
@@ -1565,6 +1569,25 @@ final class CloudKitSyncService {
                     lastState = state
                     // F15：每個 await 回來都要再確認一次代碼沒換、家庭還在、這一輪沒被取消。
                     guard Self.mayStillMerge(family: family, code: code) else { return nil }
+                    // 1.17.1 第二輪 M14：本機 store 是空的（清除後重裝再用代碼加回來）而 canonical 有內容 → 這一輪
+                    // 只把 canonical 合併進本機、不讀成員記錄、不發布；接著補一輪，(h) 才有 preRound 可以比對
+                    // 成員帶來的刪除標記。同一個代碼這次開 App 只做一次（合併後仍是空的也不會卡住）。
+                    if !self.creatorReadOnlyRoundDone.contains(code),
+                       CreatorDeletionDetector.readOnlyFirstRound(preRound: preRound, canonical: state.decoded.snapshot) {
+                        self.creatorReadOnlyRoundDone.insert(code)
+                        do {
+                            // 只有 canonical 一份（＝1.16 下載那一折）；成員的東西一筆都沒進來，日誌先於合併的保證不受影響。
+                            _ = try SnapshotMergeService.mergeRemote(state.decoded.snapshot, into: family, context: context)
+                        } catch {
+                            buildError = error
+                            return nil
+                        }
+                        Self.noteStarsMatchingCanonical(local: Self.localStars(of: family.profiles ?? profiles),
+                                                        canonical: state.decoded.snapshot, code: code)
+                        self.lastDownloadSyncTime = Date()
+                        readOnlyFirstRound = true
+                        return nil
+                    }
                     // §4.8 卡［加進家庭］的安全閘（`StarSiblingWriters`）：這一筆 family-<code> 是
                     // 同一個 Apple ID 的另一台寫的（1.17 會自己發布事件、舊版會自己寫星星）。
                     if let writer = state.record.deviceName, !writer.isEmpty, writer != self.deviceIdentifier {
@@ -1736,6 +1759,8 @@ final class CloudKitSyncService {
             case .stopped:
                 // 代碼換了／家庭沒了／合併失敗：這一輪什麼都沒寫。
                 if let buildError { throw buildError }
+                // M14：只讀的第一輪（本機剛拿到 canonical）→ 馬上補一輪照常偵測、合併、發布。
+                if readOnlyFirstRound { followUpRequested = true }
                 return false
             }
         }

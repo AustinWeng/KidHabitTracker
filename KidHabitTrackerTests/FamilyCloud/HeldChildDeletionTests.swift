@@ -179,6 +179,42 @@ final class HeldChildDeletionTests: XCTestCase {
         XCTAssertTrue(publishedB.children.contains { $0.id == kid.id })
     }
 
+    // MARK: - 1b. 1.17.1 第二輪 M14：本機 store 空的建立者第一輪只讀不發布
+
+    /// 建立者裝置清除後重裝、同 Apple ID 用代碼重加（本機 store 空、outbox／AppliedMirror／journal 都是新的），
+    /// 這時成員剛刪了小孩、標記還沒被任何一台偵測過。第一輪只把 canonical 合併進本機（不讀成員記錄、不寫）；
+    /// 補的那一輪 (h) 才看得到小孩 → 照常進 24 小時延遲、切 vault、記摘要，刪除不會直接發布。
+    func testEmptyStoreCreatorFirstRoundReadsOnlyThenDetectsTheMembersDeletion() async throws {
+        // 原本那台的 world 要活到最後（放掉的話 container 一釋放，`kid` 就不能再讀）。
+        let (world, kid, gateway, _) = try await heldScenario()
+        let kidId = kid.id
+        let fresh = try makeWorld(withChild: false)
+        let directoryB = directory.appendingPathComponent("reinstalled", isDirectory: true)
+        try FileManager.default.createDirectory(at: directoryB, withIntermediateDirectories: true)
+        let storeB = CreatorDeletionStore(directory: directoryB)
+        let serviceB = CloudKitSyncService(gateway: gateway, outbox: StarEventOutbox(directory: directoryB),
+                                           creatorStore: CreatorSyncStore(directory: directoryB), deletionStore: storeB)
+
+        let uploaded = await serviceB.syncAndWait(family: fresh.family, profiles: fresh.profiles, context: fresh.context)
+
+        XCTAssertTrue(uploaded, "補的那一輪照常發布")
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 1, "只讀的那一輪不寫")
+        let memberFetches = await gateway.callCount("fetchMemberRecords")
+        XCTAssertEqual(memberFetches, 1, "只讀的那一輪也不讀成員記錄")
+        XCTAssertTrue((fresh.family.profiles ?? []).contains { $0.id == kidId }, "本機從 canonical 拿到小孩，延遲中不被殺")
+        XCTAssertFalse(fresh.family.tombstones.contains { $0.id == kidId })
+        let published = try await serverSnapshot(gateway)
+        XCTAssertTrue(published.children.contains { $0.id == kidId }, "刪除沒有直接發布")
+        let held = try await serverHeld(gateway)
+        XCTAssertEqual(held.map(\.childId), [kidId], "照常進 24 小時延遲")
+        XCTAssertEqual(storeB.held(code: code).map(\.childId), [kidId])
+        let log = try await serverDeletionLog(gateway)
+        XCTAssertEqual(log.count, 1)
+        XCTAssertNotNil(log.first?.vaultRef, "也切了 vault")
+        withExtendedLifetime(world) {}
+    }
+
     // MARK: - 2. 到期 → park → ［刪除］
 
     /// 延遲中 → 把本機清單的到期時間撥到過去（模擬 24 小時過去）→ 下一輪：合成標記（時間戳重蓋成這一輪）
