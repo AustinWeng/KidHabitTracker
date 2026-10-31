@@ -1847,6 +1847,8 @@ final class CloudKitSyncService {
                     changes.absorbed = plan.absorbed          // 只有真的合併過內容的 active 成員前進 absorbedTag
                     changes.sighted = plan.sighted
                     changes.missingRecordNames = batch.missing
+                    // 1.17.3（審查 P3-8）：重新允許中的成員記錄（家長這一輪按「允許」時，移出之前的舊事件記成已決定）。
+                    changes.reallowedRecords = CreatorEventPins.reallowedRecords(roster: roster, batch: batch, plan: plan)
                     // 匯出（合併之後、覆寫星星之前）：剝旅行四欄（F12）、排除 PendingChildDeletions。
                     // 這一份同時決定 ledger 的 knownChildIds（`CreatorRoundContent.knownChildIds`）：
                     // 這一輪被 park 的小孩不在裡面，他的事件留成 held、不進 A，家長按［保留］後才套用。

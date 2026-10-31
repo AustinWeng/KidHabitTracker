@@ -29,6 +29,14 @@ enum EventPinning: Sendable, Equatable {
     }
 }
 
+/// 1.17.3（審查 P3-8）：這一輪讀到的一筆「重新允許中」成員記錄（等待允許、而且以前 active 過）。
+struct ReallowedRecord: Sendable, Equatable {
+    /// 那一版記錄的伺服器時間（`modificationDate`；缺＝nil，當成剛寫的）。
+    var modifiedAt: Date?
+    /// 那一版記錄上的事件 id。
+    var eventIds: Set<UUID>
+}
+
 enum CreatorEventPins {
 
     /// 只在三個條件**同時成立**時回 `.keep(...)`：
@@ -67,6 +75,56 @@ enum CreatorEventPins {
             pins.formUnion(StarEvent.decodeList(record.starEventsJSON).events.map(\.id))
         }
         return .keep(pins)
+    }
+
+    // MARK: - 1.17.3（審查 P3-8）：移出之後又重新允許的成員
+
+    /// 這一輪讀到、名單上還在等待允許、而且**以前 active 過**（`lastMergedAt` 有值）的成員記錄（memberId → 那一版的時間與
+    /// 事件 id）。`lastMergedAt` 只有真的合併過內容才會寫、`apply` 不會清（只有 §4.6 的 `resetAllToPending` 會清），
+    /// 所以「pending 而且 `lastMergedAt` 有值」＝被移出之後家長按了「重新允許」，第一次加入的成員一定是 nil。
+    /// 只收身分驗證通過的（`plan.skipped` 裡 `.pendingApproval` 的那幾筆才有 memberId）。
+    static func reallowedRecords(roster: FamilyRoster,
+                                 batch: MemberRecordStore.BatchFetch,
+                                 plan: MemberMergeGate.MergePlan) -> [String: ReallowedRecord] {
+        let foundByName = Dictionary(batch.found.map { ($0.recordName, $0) }, uniquingKeysWith: { first, _ in first })
+        var records: [String: ReallowedRecord] = [:]
+        for note in plan.skipped where note.reason == .pendingApproval {
+            guard let memberId = note.memberId, let member = roster.member(memberId: memberId),
+                  member.status == MemberRosterStatus.pending, member.lastMergedAt != nil,
+                  let record = foundByName[note.recordName] else { continue }
+            records[memberId] = ReallowedRecord(modifiedAt: record.modificationDate,
+                                                eventIds: Set(StarEvent.decodeList(record.starEventsJSON).events.map(\.id)))
+        }
+        return records
+    }
+
+    /// 家長按的「允許」把重新允許中的成員轉回 active 的那一次條件寫入裡，要記成已決定（略過）的事件 id。
+    ///
+    /// 情境（審查 P3-8）：成員被移出期間不在保留集合裡（C1 只收 active），A 照天數剪掉他已套用的事件；他的裝置那段期間
+    /// 一直沒開（沒走到 `retire` 清掉 outbox、刪掉記錄），記錄停在移出之前那一版。家長超過 120 天後重新允許，那台一開 App，
+    /// 記錄上與 outbox 裡已套用過的事件就以新的修改時間送回來，建立者再套用一次（X1 的同類）。
+    ///
+    /// 修法：轉回 active 的那一次，把那一版記錄上**已經超出接受窗口**、又不在 A／已決定的事件記成已決定（略過）。成員端照
+    /// 既有規則（I5）看到已決定就從 outbox 移除、不再送，並提示「家長略過了 N 筆」——舊版成員 build 也一樣認得。
+    /// - 只收以前 active 過的（`reallowedRecords`）：第一次允許的成員，記錄上是 §6 送上來、還沒有結局的事件。
+    /// - 只在那一版超出接受窗口時：這些事件這一輪本來就會被 ledger 判成過期、不會套用，記成略過不改變建立者這一輪的結果，
+    ///   只擋掉「閒置裝置用新的修改時間把它們救回來」。窗口內的那一版不處理：已套用的事件 A 從記錄的伺服器時間起算 120 天，
+    ///   還沒被剪，從這一輪起又有 C1 保護。
+    /// - 和沒閒置的裝置一致：移出時它會走 `retire`，outbox（含還沒有結局的）整個清掉、記錄刪掉；閒置的這台只是晚了一步。
+    static func reallowSettlement(decision: FamilyRoster.Decision,
+                                  memberBefore: FamilyRosterPayload.Member?,
+                                  outcome: FamilyRoster.DecisionOutcome,
+                                  record: ReallowedRecord?,
+                                  applied: AppliedStarEventSet,
+                                  decided: DecidedStarEventSet,
+                                  now: Date,
+                                  retentionDays: UInt32) -> Set<UUID> {
+        guard decision == .allow, outcome == .changed(status: MemberRosterStatus.active),
+              let memberBefore, memberBefore.status == MemberRosterStatus.pending, memberBefore.lastMergedAt != nil,
+              let record, let modifiedAt = record.modifiedAt,
+              !StarEventLedger.isWithinAcceptanceWindow(serverSeenAt: modifiedAt, now: now,
+                                                        retentionDays: retentionDays) else { return [] }
+        return record.eventIds.filter { !applied.contains($0) && decided.decision(for: $0) == nil }
     }
 
     /// C3（降低混版本的殘留）：舊版（1.17.0／1.17.1）建立者裝置照天數修剪，會把**仍在 active 成員記錄上**的 id 剪掉；

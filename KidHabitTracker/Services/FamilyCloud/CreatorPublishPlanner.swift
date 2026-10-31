@@ -284,6 +284,9 @@ struct CreatorRosterChanges: Sendable {
     var sighted: [MemberMergeGate.SightedMember] = []
     /// 批次讀回 unknownItem 的 recordName（名單標記「記錄已不在」，不刪）。
     var missingRecordNames: [String] = []
+    /// 1.17.3（審查 P3-8）：這一輪讀到的「重新允許中」成員記錄（`CreatorEventPins.reallowedRecords`）。家長的「允許」
+    /// 真的把他轉回 active 時，planner 用它把移出之前、已經超出接受窗口的舊事件記成已決定（略過）。
+    var reallowedRecords: [String: ReallowedRecord] = [:]
 
     init() {}
 }
@@ -686,8 +689,18 @@ enum CreatorPublishPlanner {
                                   me: content.me, now: context.now)
         }
         for decision in content.roster.decisions {
-            _ = roster.apply(decision.decision, memberId: decision.memberId,
-                             proof: decision.proof, at: context.now)
+            let before = roster.member(memberId: decision.memberId)
+            let outcome = roster.apply(decision.decision, memberId: decision.memberId,
+                                       proof: decision.proof, at: context.now)
+            // 1.17.3（審查 P3-8）：重新允許的成員轉回 active 的這一次，移出之前那一版記錄上已經超出接受窗口、又不在
+            // A／已決定的事件記成已決定（略過）——閒置的那台回來時照 I5 移除、不再用新的修改時間送回來（A 在移出期間
+            // 照天數剪掉了它們，送回來就會再套用一次）。和 A 同一次寫入。
+            let settled = CreatorEventPins.reallowSettlement(
+                decision: decision.decision, memberBefore: before, outcome: outcome,
+                record: content.roster.reallowedRecords[decision.memberId],
+                applied: extras.applied, decided: extras.decided,
+                now: context.now, retentionDays: budget.retentionDays)
+            for id in settled { extras.decided.record(id, .skipped, day: ExtDay.day(for: context.now)) }
         }
         if !budget.stopAbsorbing {
             // **只有真的合併過內容的 active 成員才前進 `absorbedTag`**：被 schemaV／時效擋下、

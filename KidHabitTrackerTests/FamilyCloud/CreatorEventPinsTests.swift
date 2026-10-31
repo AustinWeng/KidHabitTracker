@@ -226,6 +226,79 @@ final class CreatorEventPinsTests: XCTestCase {
         XCTAssertEqual(unrestored.values[childA]?.currentStars, 16, "對照：沒有鏡像時照舊再套用")
     }
 
+    // MARK: - 1.17.3（審查 P3-8）：移出之後又重新允許
+
+    /// 只收「pending、以前 active 過（`lastMergedAt` 有值）、身分驗證通過」的記錄：第一次加入的 pending、active、
+    /// 身分不符的都不收。
+    func testReallowedRecordsOnlyCoverPendingMembersThatWereActiveBefore() {
+        let returning = FamilyRosterPayload.Member(memberId: "back", recordName: recordName("back"),
+                                                   status: MemberRosterStatus.pending, firstSeenAt: t0,
+                                                   lastMergedAt: t0.addingTimeInterval(-200 * 86_400))
+        let newcomer = FamilyRosterPayload.Member(memberId: "new", recordName: recordName("new"),
+                                                  status: MemberRosterStatus.pending, firstSeenAt: t0)
+        let active = FamilyRosterPayload.Member(memberId: "m1", recordName: recordName("m1"),
+                                                status: MemberRosterStatus.active, firstSeenAt: t0, lastMergedAt: t0)
+        let roster = FamilyRoster(FamilyRosterPayload(members: [returning, newcomer, active]))
+        let old = event("adj:old"), fresh = event("adj:fresh"), mine = event("adj:m1")
+        var batch = fetch(found: ["back": [old], "new": [fresh], "m1": [mine]])
+        batch.found = batch.found.map { dto in
+            var copy = dto
+            copy.modificationDate = t0.addingTimeInterval(-130 * 86_400)
+            return copy
+        }
+        var plan = MemberMergeGate.MergePlan()
+        plan.candidates = [dated(mine)]
+        plan.skipped = [
+            MemberMergeGate.SkipNote(memberId: "back", recordName: recordName("back"), reason: .pendingApproval),
+            MemberMergeGate.SkipNote(memberId: "new", recordName: recordName("new"), reason: .pendingApproval),
+        ]
+        XCTAssertEqual(CreatorEventPins.reallowedRecords(roster: roster, batch: batch, plan: plan),
+                       ["back": ReallowedRecord(modifiedAt: t0.addingTimeInterval(-130 * 86_400), eventIds: [old.id])])
+
+        plan.skipped = [MemberMergeGate.SkipNote(memberId: "intruder", recordName: recordName("back"),
+                                                 reason: .identityMismatch("creator-vs-memberid"))]
+        XCTAssertTrue(CreatorEventPins.reallowedRecords(roster: roster, batch: batch, plan: plan).isEmpty,
+                      "身分驗證不過的記錄不收")
+    }
+
+    /// 判斷表：只有「允許」真的把以前 active 過的 pending 成員轉回 active、而且那一版記錄已經超出接受窗口時，才把記錄上
+    /// 不在 A／已決定的事件記成略過。
+    func testReallowSettlementOnlySettlesStaleRecordsOfReturningMembers() {
+        let applied = event("adj:applied"), decided = event("adj:decided"), loose = event("adj:loose")
+        var appliedSet = AppliedStarEventSet()
+        appliedSet.insert(applied.id, firstSeenDay: ExtDay.day(for: t0))
+        var decidedSet = DecidedStarEventSet()
+        decidedSet.record(decided.id, .applied, day: ExtDay.day(for: t0))
+        let returning = FamilyRosterPayload.Member(memberId: "back", recordName: recordName("back"),
+                                                   status: MemberRosterStatus.pending, firstSeenAt: t0,
+                                                   lastMergedAt: t0.addingTimeInterval(-200 * 86_400))
+        var newcomer = returning
+        newcomer.lastMergedAt = nil
+        let stale = ReallowedRecord(modifiedAt: t0.addingTimeInterval(-130 * 86_400),
+                                    eventIds: [applied.id, decided.id, loose.id])
+        var recent = stale
+        recent.modifiedAt = t0.addingTimeInterval(-60 * 86_400)
+        var undated = stale
+        undated.modifiedAt = nil
+        let activeNow = FamilyRoster.DecisionOutcome.changed(status: MemberRosterStatus.active)
+        func settle(_ decision: FamilyRoster.Decision = .allow,
+                    before: FamilyRosterPayload.Member? = returning,
+                    outcome: FamilyRoster.DecisionOutcome = activeNow,
+                    record: ReallowedRecord? = stale) -> Set<UUID> {
+            CreatorEventPins.reallowSettlement(decision: decision, memberBefore: before, outcome: outcome,
+                                               record: record, applied: appliedSet, decided: decidedSet,
+                                               now: t0, retentionDays: AppliedStarEventSet.defaultRetentionDays)
+        }
+        XCTAssertEqual(settle(), [loose.id], "超出接受窗口、不在 A／已決定的那一筆")
+        XCTAssertEqual(settle(before: newcomer), [], "第一次允許：§6 剛送上來的事件不碰")
+        XCTAssertEqual(settle(record: recent), [], "那一版還在接受窗口內：已套用的還在 A，從這一輪起有 C1 保護")
+        XCTAssertEqual(settle(record: undated), [], "沒有伺服器時間＝當成剛寫的")
+        XCTAssertEqual(settle(record: nil), [], "這一輪沒讀到他的記錄")
+        XCTAssertEqual(settle(.remove, outcome: .changed(status: MemberRosterStatus.removed)), [])
+        XCTAssertEqual(settle(outcome: .unchanged(status: MemberRosterStatus.active)), [], "已經是 active（重複的決定）")
+        XCTAssertEqual(settle(.reallow, outcome: .changed(status: MemberRosterStatus.pending)), [])
+    }
+
     // MARK: - 工具
 
     private func recordName(_ memberId: String) -> String { "family-\(code)-m-\(memberId)" }
