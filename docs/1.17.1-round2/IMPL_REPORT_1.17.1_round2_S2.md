@@ -1,4 +1,4 @@
-<!-- 1.17.1 第二輪實作報告（S2：修法 I–L（建立者自刪小孩、只清除這台、小孩端入口、F5/F6/M3/M5/M12/M13）＋合併後 H2 骨架修正）。由實作 agent 在 2026-10-30～31 寫成，原檔在該 session 的暫存區，此為入 repo 的副本；文中提到的 scratchpad 路徑與截圖不在 repo 內。行號以各報告標示的 commit 為準。 -->
+<!-- 1.17.1 第二輪實作報告（S2：修法 I–L（建立者自刪小孩、只清除這台、小孩端入口、F5/F6/M3/M5/M12/M13）＋合併後 H2 骨架修正＋fresh Opus 審查後 P2-4／P3-9／P3-10／P3-12 與文件收尾）。由實作 agent 在 2026-10-30～31 寫成，原檔在該 session 的暫存區，此為入 repo 的副本；文中提到的 scratchpad 路徑與截圖不在 repo 內。行號以各報告標示的 commit 為準。 -->
 
 # 1.17.1 第二輪 S2 實作報告（I、J、K、L；Opus 5.5，2026-10-31）
 
@@ -45,3 +45,32 @@
 - **修法**：`TimeTravelHarness.swift:506-517` 改呼叫 `TimeTravelAdapter.deleteChildFromSettings`（:730-735），內容是 `confirmDelete`，deletions.json 與 vault 放在這台的目錄，劇本本身不動。
 - **為什麼沒改產品碼**：試過讓「30 天內有 profile 刪除標記、但沒有 vault 的小孩」也續帶基準。H2 兩支會綠，但 `CreatorRouteTests` 三支（`testTheDeletingDeviceDropsAStash…`、`testAnotherCreatorDevice…CarriesHisStashForward`、`testConfirmingTheDeletionDropsTheParkedBaseline…`）和 `HeldChildDeletionTests.testExpiredHoldParksTheChild…` 跟著紅。這四支釘的是 6b 的設計：這台認得的小孩，在 vault 過期或按［刪除］後就丟掉暫存；續帶只給這台不認得的小孩。所以撤回，改成修骨架。
 - **剩下的缺口**（本輪沒做，建議另案）：同一個 Apple ID 的另一台建立者裝置刪了小孩，刪除經私有庫鏡射到這台，而這台上一輪認得他、也沒有 vault，暫存就會被丟掉。之後成員按［保留］，在這台合併仍是 0 顆。要補就得改上面那條 6b 規則。
+
+## fresh Opus 審查後（commit b1626f2 程式、3d4a194 文件；基於 0d9c0d7）
+- **結論：P2-4、P3-9、P3-10、P3-12 (a)–(d) 與審查報告入 repo 都做完。相關 5 類 150 個測試 0 失敗。**跑的是 MemberRecordStore、MemberRoute、TwoWaySyncScreenWiring、TimeTravelSyncScenario、TwoAppleIDFriendScenario，結果包 `scratchpad/s2_t6.xcresult`。照指示沒跑全量。
+- **P2-4**：`FC/MemberRecordStore.swift` 的 `MemberRecordPlanner.plan`（步驟 5）改成：內容沒變、但記錄修改時間（`modificationDate`，缺才看 `updatedAt`）超過 30 天，**不論有沒有事件**都原樣重寫一次。重寫時 dataJSON、contentHash、starEventsJSON 沿用記錄上那一份，只更新修改時間，所以不影響最後寫入者勝。29 天不重寫，文案沒動。新增兩個測試：`MemberRecordStoreTests.testPlanRewritesAStaleRecordEvenWithoutEvents`（純函式）、`MemberRouteTests.testMemberRewritesAnUntouchedRecordAfterThirtyDays`（跑真的成員路線：29 天不寫，31 天寫一次且內容位元相同，下一輪不再寫）。舊的「有事件才重寫」那支照舊通過。
+- **P3-9**：`TwoWaySyncScreenWiringTests.testEveryNoticeInTheVerdictTableIsRenderedBySettings` 補回斷言：建立者「過期」那一列的［知道了］會呼叫 `acknowledgeExpiredStarEvents()`。
+- **P3-10**：`SettingsView` 的 `-screenshotMemberNotices` 改設 `memberCreatorQuiet`（9 天／5 顆）和 `memberLateBonusEvents`（2）。
+- **P3-12**：
+  - (a) `SYNC_1.17_SPEC.md`：四處「清空 outbox」與三處「成員端 90 天過期」改寫。§4.2 歷史決策表那一列保留原文。
+  - (b) `SYNC_REVIEW_2026-10-30.md`：第一節 29 列處置改成實際 commit，L4 標「只修前半」、F8 標「一半留給 P2-2」；新增第四節列出 P2 四條的處置、X1 與七條 P3 已知待辦。
+  - (c) `SUBMISSION.md`：填入 1,616／1,615／1／0。
+  - (d) `WHATS_NEW_1.17.1.md`：三語補兩條，字數用指定算法重算，舊字數先驗證能重現：zh 1,074／CRLF 1,088、en 3,231／3,245、ja 1,512／1,526。
+- 審查報告：`docs/1.17.1-round2/REVIEW_round2_opus.md`，內文與 scratchpad 原檔逐字相同，檔頭加一行出處說明。
+- **沒做或要注意**：
+  - P2-4 只對「已完成 §6 檢視」的成員有效。還在等檢視的成員本來就不寫記錄，名單照樣會標「久未同步」。
+  - 第四節的 P2-1、P2-3 寫「S1 修」，P2-2 寫「改文案」，都沒附 commit，合併後請補。
+  - 第四節的 P3-1、P3-5 我寫成「由指揮官另行分派」。
+  - 新的 What's New 兩條沒有對照實機畫面。
+  - iPhone 17e 已關機。
+
+## 最後一次文件收尾（基於 e745c3f，只改文件，一個 commit）
+- `SYNC_REVIEW_2026-10-30.md` 第四節補上 S1 的 commit：P2-1 dbb1c05、P2-2 12a739f（改文案）、P2-3 5c66c1d、P3-1 f798e2b、P3-5 892a3f0。上一節說的「待補 commit」「由指揮官另行分派」都已補上。
+  - P2-3 加一句說明：拉回只抵銷量到的偏差，不早於「上一版時鐘 − 偏差」；時鐘修回正常那一輪靠雙向補一輪；值沒變的小孩時鐘會留在過去，直到下次改值（方向安全）。
+  - 第一節的 F4、F8 兩列也補上這兩個 commit。
+- `SYNC_1.17_SPEC.md` 寫進 S1 列的三處措辭：
+  - §6.2：「開始」前重讀家庭記錄，版本變了就重新掃描，寫成新增的第 0 步。
+  - §6.5：關閉期間建立者也改了同一位小孩的星星時，以家庭資料為準、不折回，列為既有限制。
+  - §4.3：時鐘偏差超過 5 分鐘時用「本機 now − 偏差」，未來時鐘只抵銷偏差地拉回，不再嚴格單調；§3.2 步驟 5 補一句指向 §4.3。
+  - **§9 的 F4 指的是規格自己的「1.13 硬刪」**，所以時鐘這一句寫進同一張表的 F6（時鐘偏差）列。
+- `docs/1.17.1-round2/` 的 S1、S2 報告用 scratchpad 原檔重新覆蓋，檔頭出處那一行照原格式，描述補上審查後的修正。

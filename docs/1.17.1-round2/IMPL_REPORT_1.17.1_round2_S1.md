@@ -1,4 +1,4 @@
-<!-- 1.17.1 第二輪實作報告（S1：修法 A–E、H（星星事件不因時間／世代／開關／重試／時鐘消失）＋合併後 F2／F4 補修）。由實作 agent 在 2026-10-30～31 寫成，原檔在該 session 的暫存區，此為入 repo 的副本；文中提到的 scratchpad 路徑與截圖不在 repo 內。行號以各報告標示的 commit 為準。 -->
+<!-- 1.17.1 第二輪實作報告（S1：修法 A–E、H（星星事件不因時間／世代／開關／重試／時鐘消失）＋合併後 F2／F4 補修＋fresh Opus 審查後 P2-1／P2-2／P2-3／P3-1／P3-5）。由實作 agent 在 2026-10-30～31 寫成，原檔在該 session 的暫存區，此為入 repo 的副本；文中提到的 scratchpad 路徑與截圖不在 repo 內。行號以各報告標示的 commit 為準。 -->
 
 # 1.17.1 第二輪 S1（A、B、C、D、H、E）實作報告（Opus 5.5，2026-10-31）
 
@@ -79,3 +79,25 @@
   - **沒採 (b)**：(b) 以「讀到的 modificationDate ＋ 經過時間」為估計，建立者久未開時那是好幾天前，會讓 1.16 裝置不再採用新值。
   - **為什麼還符合 F4 的意圖**：時鐘快的建立者，canonical 時鐘最多在第一次發布後一輪內留在未來；同一次同步就修正，之後一直用伺服器時間。偏差不到 5 分鐘、或沒量過時，行為和原本完全一樣，既有測試都沒翻紅。
 - 新測試：`testFutureBaselineClockIsPulledBackWhenTheCreatorClockIsKnownToBeFast`；`testCreatorClockSkewIsMeasuredFromTheServerWriteTime` 加了容忍與補一輪的判定。
+
+## 審查後修正（review_round2_opus.md 的 P2-1／P2-2／P2-3／P3-1／P3-5；在 0d9c0d7 之上，每條一個 commit）
+
+**五條都改完了，每條都只跑了動到的類別加 TimeTravelSyncScenarioTests，全部 0 失敗；TimeTravel 12 支全綠（H2 已由 S2 修好）。** 行號以 HEAD 892a3f0 為準。
+
+| 條目 | commit | 主要改動（檔案:行號） | 測試 |
+|---|---|---|---|
+| P2-1 | dbb1c05 | `FC/MemberActivationFlow.swift:635` activate 開頭先重讀家庭記錄；`:664` recheckFamilyRecord：recordChangeTag 和掃描時（`:985` 記下）不同，就重新讀脈絡並重新掃描（`:589` scanReport，重算淨差額與保留事件）。要捨棄的項目變了 → 回到清單；只有星星數字變了 → 直接開始。prepare 的自動啟用剛讀過記錄，不再重讀。 | 新增 `testCreatorAppliesTheOldKeepEventWhileTheReviewIsOpenSoNothingIsAddedTwice`（K 已被套用 → 沒有 K′、本機 42 不是 47）；KeepStars／Activation／MemberRoute／TwoAppleID／TimeTravel 共 119 支 |
+| P2-2 | 12a739f | `Views/Parent/SettingsView.swift:3637` 文案改成「雙向同步暫停中。這台還沒傳回的 N 顆星星留在這台；如果建立家庭的裝置在這段期間也改了同一位小孩的星星，重新開啟時以家庭資料為準。」；xcstrings 舊 key 換成新 key（en／ja 一起換），產品行為不變 | 85 支 |
+| P2-3 | 5c66c1d | `FC/CreatorPublisher.swift:398` needsCorrection 改成兩個方向（差超過 5 分鐘就補一輪）；`FC/StarEventLedger.swift:856` 拉回到 max(伺服器時間, B − 偏差)；CreatorClockSkew 註解寫明「時鐘不再嚴格單調；1.13／1.16 讀端在偏差 Δ 內可能不採用新值，Δ 是建立者時鐘的實際誤差」 | 補一輪判定加 (600→0)；新增「更快的時鐘寫的 B 只拉回 600 秒」；227 支 |
+| P3-1 | f798e2b | `FC/StarEventOutbox.swift:214` remove 一併清 expired；pruneResolvedMemberOutbox 改成依 A／已決定清理 committed ∪ expired | 新增 `testResolvedEventsLeftInTheExpiredBucketArePrunedAndNeverResent`；114 支 |
+| P3-5 | 892a3f0 | `FC/CreatorPublisher.swift:375` CreatorClockSkew.clear；`FC/MemberDeparture.swift:183` clearLocalSyncState 呼叫它（離開、只清除這台、刪除整個家庭都經過這裡） | testClearLocalSyncStateOnlyTouchesTheGivenCode 加斷言；31 支 |
+
+**P2-3 (b) 和指揮官的期待不完全一樣：**
+- 「不早於上一版時鐘 − 偏差」只防得住「拉過頭」。
+- 防不住「時鐘修回正常那一輪用舊偏差，把正常的 B 拉到過去」：那一輪 B − 600 本來就早於伺服器時間的估計。這種情況靠 (a) 補一輪，下一輪用偏差 0，值有變的小孩回到 now。
+- **值沒變的小孩，時鐘會停在過去一段時間**：要等它下一次改值才前推。時鐘在過去不會讓新值被蓋掉，只會讓讀端本機較新的值先保留，方向是安全的；沒有另外寫測試。
+
+**要同步到文件的措辭（S2 改）：**
+- SYNC_1.17_SPEC §6.5 那一句「1.17.1 起成員會在 §6.5 以一筆保留事件把差額折回」，後面補「關閉期間建立家庭的裝置（1.16 行為）若也改了同一位小孩的星星，以家庭資料為準，那幾顆不會折回（既有限制）」。
+- §4.3／§9 F4：建立者的星星時鐘在偏差超過 5 分鐘時用「本機 now − 量到的偏差」，未來時鐘只抵銷偏差地拉回，不再嚴格單調。
+- §6.2：按「開始」前重讀家庭記錄，版本變了就重新掃描。
