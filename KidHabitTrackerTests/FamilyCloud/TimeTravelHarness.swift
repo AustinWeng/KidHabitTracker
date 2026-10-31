@@ -47,9 +47,14 @@ final class TimeTravelDevice {
     let service: CloudKitSyncService
     /// 不在前景時，這台的 per-device UserDefaults。
     var defaults: [String: Any] = [:]
+    /// 1.17.2（G6）：這台的裝置識別碼（`CloudKitSyncService.deviceIdentifierOverride`，`switchTo` 時設定或清空）。
+    /// nil＝沿用測試行程共用的那一個（既有情境全部是 nil，行為不變：同一個 Apple ID 的成員兄弟裝置靠共用的
+    /// 識別碼才算檢視過）。只有「同一個 Apple ID 的兩台建立者」要分出 vault 在哪一台時才給（6b、L4）。
+    /// 改這一欄用 `assignDeviceId(_:to:)`（`+CreatorSibling.swift`），測試結束時覆寫一定會清掉。
+    var deviceId: String?
 
     init(label: String, me: String, container: ModelContainer, context: ModelContext, family: Family,
-         directory: URL, outbox: StarEventOutbox, service: CloudKitSyncService) {
+         directory: URL, outbox: StarEventOutbox, service: CloudKitSyncService, deviceId: String? = nil) {
         self.label = label
         self.me = me
         self.container = container
@@ -58,6 +63,7 @@ final class TimeTravelDevice {
         self.directory = directory
         self.outbox = outbox
         self.service = service
+        self.deviceId = deviceId
     }
 
     var profiles: [UserProfile] { family.profiles ?? [] }
@@ -364,6 +370,8 @@ class TimeTravelSyncHarness: XCTestCase {
         StarEventRecorder.shared.configure(outbox: device.outbox, defaults: .standard)
         StarEventRecorder.shared.prime(code: code)
         await gateway.setMe(device.me)
+        // 1.17.2（G6）：這台的裝置識別碼（nil＝清掉覆寫，回到行程共用的那一個）。
+        CloudKitSyncService.deviceIdentifierOverride = device.deviceId
         current = device
     }
 
@@ -568,7 +576,9 @@ class TimeTravelSyncHarness: XCTestCase {
 
     // MARK: - 內部
 
-    private func makeDevice(_ label: String, me: String, role: FamilyRole) throws -> TimeTravelDevice {
+    /// 1.17.2（G5、G6）：不再是 private——`+CreatorSibling.swift` 的 `joinSiblingOfCreator` 用它建第二台建立者。
+    /// `deviceId` 見 `TimeTravelDevice.deviceId`；給了就登記測試結束時清掉覆寫。
+    func makeDevice(_ label: String, me: String, role: FamilyRole, deviceId: String? = nil) throws -> TimeTravelDevice {
         let schema = Schema([
             Family.self, UserProfile.self, TaskTemplate.self,
             TaskAssignment.self, TaskInstance.self, Reward.self,
@@ -591,7 +601,8 @@ class TimeTravelSyncHarness: XCTestCase {
         let store = CreatorSyncStore(directory: directory)
         let service = CloudKitSyncService(gateway: hooked, outbox: outbox, creatorStore: store)
         let device = TimeTravelDevice(label: label, me: me, container: container, context: context, family: family,
-                                      directory: directory, outbox: outbox, service: service)
+                                      directory: directory, outbox: outbox, service: service, deviceId: deviceId)
+        if deviceId != nil { clearDeviceIdentifierOverrideOnTeardown() }
         device.defaults[FamilyRoleStore.key] = role.rawValue
         if let config = configForNewDevices, let data = try? JSONEncoder().encode(config) {
             device.defaults[AppConfigCache.defaultsKey] = data

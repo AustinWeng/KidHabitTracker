@@ -428,9 +428,20 @@ final class CloudKitSyncService {
     /// idempotent against our own uploads) — written for diagnostics only.
     private var deviceIdentifier: String { Self.localDeviceIdentifier }
 
+    #if DEBUG
+    /// 1.17.2（G6）：測試用的 per-device 識別碼覆寫。測試行程裡 Keychain 的 `syncDeviceId` 整個行程只有一個值，
+    /// 同一支測試裡的「同一個 Apple ID 的兩台建立者」分不出 vault 在哪一台（6b、L4 的情境）；骨架切換裝置時設定或清空。
+    /// 預設 nil＝完全沿用下面的 Keychain 值。整個屬性包在 `#if DEBUG` 裡，Release 建置根本不存在
+    /// （同 `ICloudSignInTestOverride`）。`@MainActor`（和整個類別一樣），只有測試在 MainActor 上寫。
+    static var deviceIdentifierOverride: String?
+    #endif
+
     /// 同一個值的靜態入口（`@MainActor`，和整個類別一樣）：兩段式卡片的［刪除］掛鉤替 vault 檔補
     /// `vaultRef` 時用（`CreatorDeletionHooks`，不經 `shared`）。
     static var localDeviceIdentifier: String {
+        #if DEBUG
+        if let override = deviceIdentifierOverride { return override }
+        #endif
         let key = "syncDeviceId"
         if let fromKeychain = KeychainStore.string(for: key) { return fromKeychain }
         if let legacy = UserDefaults.standard.string(forKey: key) {
