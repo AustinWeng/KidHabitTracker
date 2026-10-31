@@ -1458,9 +1458,13 @@ final class CloudKitSyncService {
         // 看過它的結局之後把它從記錄上拿掉（A 之後又修剪了）。不再送出，也不算進顯示值（規格 §4.4 I3）。
         // 走到這裡＝記錄就是自己的（.mine）、這台在目前世代的 activation 裡，兩者是同一條記錄血緣。
         // 記錄上的事件有任何一筆解不開時這一輪不做（不知道記錄上有什麼，寧可多送）。
+        // 1.17.3（審查 P3-9）：先把舊版（1.17.0／1.17.1）移進 `expired` 的目前世代事件搬回 committed，記錄上有的以那一版的
+        // 伺服器時間補記 upAt——它們從此和一般事件一樣受這條規則保護。只有舊版留下的才有，搬完之後這一步什麼都不做。
+        reviveLegacyExpiredMemberEvents(code: code, epoch: epoch, existing: existing)
         pruneSiblingResolvedMemberOutbox(code: code, existing: existing, extras: gate.extras)
         // 1.17.1 第二輪（D）：90 天移進 `expired` 的目前世代事件照樣送、照樣算進顯示值（`expired` 只影響提示）——
-        // 年齡由建立者以成員記錄的伺服器時間判，記錄上還帶著它們。
+        // 年齡由建立者以成員記錄的伺服器時間判，記錄上還帶著它們。1.17.3 起它們在上一步就搬回 committed；這裡照舊併入，
+        // 是給「搬的那一次寫檔失敗」留的退路（這一輪照舊送，下一輪再搬）。
         let events = MemberRecordPlanner.mergeEvents(
             recorded: StarEvent.decodeList(existing?.starEventsJSON).events,
             outbox: StarEventRecorder.shared.pendingEvents()
@@ -2195,6 +2199,16 @@ final class CloudKitSyncService {
             applied: extras.applied, decided: extras.decided, now: Date())
         guard !resolved.isEmpty else { return }
         try? starOutbox.remove(ids: resolved, code: code)
+    }
+
+    /// 1.17.3（審查 P3-9）：`StarEventOutbox.reviveExpired` 的呼叫點（成員路線、§6 閘門之後、upAt 規則之前）。
+    /// 走到這裡＝記錄就是自己的（.mine 或還沒有）、這台在目前世代的 activation 裡。沒有目前世代的 `expired` 就不解記錄、
+    /// 不寫檔。記錄上的事件解不開的那幾筆只是不補 upAt（照樣搬回）。寫檔失敗＝這一輪照舊從 `expired` 送出，下一輪再搬。
+    private func reviveLegacyExpiredMemberEvents(code: String, epoch: String, existing: MemberRecordDTO?) {
+        guard starOutbox.expiredEvents(code: code).contains(where: { $0.ep == epoch }) else { return }
+        let recorded = Set(StarEvent.decodeList(existing?.starEventsJSON).events.map(\.id))
+        _ = try? starOutbox.reviveExpired(epoch: epoch, recordedIds: recorded,
+                                          recordedAt: existing?.modificationDate, code: code)
     }
 
     /// 成員狀態卡的兩個一次性提示（過期、被略過）的筆數，值真的變了才寫。

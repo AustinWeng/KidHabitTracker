@@ -1586,6 +1586,98 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertEqual(secondWaiting, waiting, "P3-6：講出還在這台排隊的筆數")
     }
 
+    /// 1.17.3（審查 P3-9）接線：1.17.1 第一輪留下的 outbox 檔（單檔、`expired` 沒有 upAt）。升級後第一輪：目前世代的
+    /// `expired` 搬回 committed；記錄上那一版已經有的，upAt＝那一版的伺服器時間（不是這一輪寫入的時間）；不在記錄上的
+    /// 照常送上去、由寫入那一輪補記；其他世代的留在 `expired`、不送。修正前它們一直留在 `expired`、永遠沒有 upAt。
+    func testLegacyExpiredEventsOfTheCurrentEpochMoveBackWithTheRecordsUploadTime() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let old = Date().addingTimeInterval(-150 * 86_400)
+        let onRecord = StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 2, dTot: 2,
+                                         ep: epoch, by: me, at: old, now: Date())
+        let notOnRecord = StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 3, dTot: 3,
+                                            ep: epoch, by: me, at: old, now: Date())
+        let otherEpoch = StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 4, dTot: 4,
+                                           ep: "epoch-0", by: me, at: old, now: Date())
+        var legacy = StarEventOutboxFile(code: code, epoch: epoch)
+        legacy.expired = [onRecord, notOnRecord, otherEpoch]
+        try FileManager.default.createDirectory(at: outbox.directory, withIntermediateDirectories: true)
+        try StarEventOutbox.writeAtomicallyWithFsync(try StarEventOutbox.encoder.encode(legacy),
+                                                     to: outbox.fileURL(code: code))
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service), events: [onRecord])
+        let recordedAt = Date().addingTimeInterval(-10 * 86_400)
+        guard var record = await gateway.memberRecords[memberName] else { return XCTFail("前置") }
+        record.modificationDate = recordedAt
+        await gateway.setMemberRecord(record)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        let byId = Dictionary(uniqueKeysWithValues: outbox.allEvents(code: code).map { ($0.event.id, $0) })
+        XCTAssertEqual(byId[onRecord.id]?.st, .committed, "P3-9：目前世代的搬回 committed")
+        let stamped = try XCTUnwrap(byId[onRecord.id]?.upAt, "P3-9：記錄上已經有的補記 upAt")
+        XCTAssertEqual(stamped.timeIntervalSince(recordedAt), 0, accuracy: 1, "upAt＝記錄上那一版的伺服器時間")
+        let savedRaw = await gateway.memberRecords[memberName]
+        let saved = try XCTUnwrap(savedRaw)
+        let sent = Set(StarEvent.decodeList(saved.starEventsJSON).events.map(\.id))
+        XCTAssertTrue(sent.isSuperset(of: [onRecord.id, notOnRecord.id]), "目前世代的照常送")
+        XCTAssertFalse(sent.contains(otherEpoch.id), "其他世代的不送")
+        let sentAt = try XCTUnwrap(byId[notOnRecord.id]?.upAt, "不在記錄上的：寫上去的那一輪補記")
+        XCTAssertEqual(sentAt.timeIntervalSince(try XCTUnwrap(saved.modificationDate)), 0, accuracy: 1)
+        XCTAssertEqual(outbox.expiredEvents(code: code).map(\.id), [otherEpoch.id], "其他世代的留在 expired")
+    }
+
+    /// 1.17.3（審查 P3-9）：X1-b 對舊版 `expired` 事件也成立了。舊版留下的 e 搬回時以記錄那一版（100 天前）的時間補記 upAt；
+    /// 之後同一個 Apple ID 的另一台看到 e 有了結局、把它從記錄上拿掉（A 又修剪了）→ 這台下一輪判定為兄弟裝置處理過，
+    /// 不再送回記錄。修正前 e 留在 `expired`、沒有 upAt，每一輪都從 `expired` 送回記錄，建立者再套用一次。
+    func testLegacyExpiredEventHandledBySiblingIsNotResentAfterRevival() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let old = Date().addingTimeInterval(-200 * 86_400)
+        let handled = StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 3, dTot: 3,
+                                        ep: epoch, by: me, at: old, now: Date())
+        var legacy = StarEventOutboxFile(code: code, epoch: epoch)
+        legacy.expired = [handled]
+        try FileManager.default.createDirectory(at: outbox.directory, withIntermediateDirectories: true)
+        try StarEventOutbox.writeAtomicallyWithFsync(try StarEventOutbox.encoder.encode(legacy),
+                                                     to: outbox.fileURL(code: code))
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service), events: [handled])
+        guard var record = await gateway.memberRecords[memberName] else { return XCTFail("前置") }
+        record.modificationDate = Date().addingTimeInterval(-100 * 86_400)
+        await gateway.setMemberRecord(record)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let upAt = try XCTUnwrap(outbox.allEvents(code: code).first { $0.event.id == handled.id }?.upAt,
+                                 "前置：搬回時補記 upAt（記錄那一版的時間）")
+        XCTAssertGreaterThan(Date().timeIntervalSince(upAt), 90 * 86_400, "前置：upAt 超過 90 天")
+
+        // 同一個 Apple ID 的另一台看到 e 在 A，把它從記錄上拿掉；之後 A 修剪掉 e（這裡的 family 記錄本來就沒有 e）。
+        guard var afterSibling = await gateway.memberRecords[memberName] else { return XCTFail("前置") }
+        XCTAssertTrue(StarEvent.decodeList(afterSibling.starEventsJSON).events.contains { $0.id == handled.id },
+                      "前置：第一輪 e 還在記錄上")
+        afterSibling.starEventsJSON = nil
+        afterSibling.recordChangeTag = nil
+        await gateway.setMemberRecord(afterSibling)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(outbox.allEvents(code: code).contains { $0.event.id == handled.id },
+                       "P3-9：搬回的事件受 upAt 規則保護，判定為兄弟裝置處理過")
+        XCTAssertFalse(outbox.expiredEvents(code: code).contains { $0.id == handled.id })
+        let records = await gateway.memberRecords
+        XCTAssertFalse(StarEvent.decodeList(records[memberName]?.starEventsJSON).events.contains { $0.id == handled.id },
+                       "P3-9：不再送回記錄")
+    }
+
     /// 記錄上的事件解不開時，不知道「記錄上已經沒有」是不是真的——這一輪不套 C2 規則（寧可多送）。
     func testSiblingRuleSkipsTheRoundWhenTheRecordedEventsCannotBeDecoded() async throws {
         let outbox = try makeTemporaryOutbox()

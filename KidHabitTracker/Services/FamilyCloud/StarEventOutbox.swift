@@ -354,6 +354,40 @@ struct StarEventOutbox: Sendable {
         }
     }
 
+    /// 1.17.3（審查 P3-9）：1.17.0／1.17.1 的成員端第一輪曾把超過 90 天的事件移進 `expired`（`[StarEvent]`，沒有地方
+    /// 放 upAt）。1.17.1 第二輪（D）起成員端不再移，`expired` 裡**目前世代**的那幾筆照樣每一輪送出，卻永遠記不到 upAt——
+    /// X1 C2（同一個 Apple ID 的另一台看過它的結局、A 又修剪了）對它們不成立，閒置的這台回來會重送。這裡把它們搬回
+    /// `events`（committed），之後和一般事件走同一條路（`markUploaded`、`resolvedBySibling`、consolidate）。
+    ///
+    /// - `recordedIds`／`recordedAt`：這一輪讀到的自己的成員記錄上的事件 id，與那一版的伺服器時間。搬回的事件在記錄上
+    ///   ＝已經上傳過，直接補記 upAt＝`recordedAt`（只會比真正第一次上傳晚，方向保守；和 1.17.2 A「沒寫入時也用記錄那一版
+    ///   的時間補記」同一個原則）。不在記錄上、或 `recordedAt` 是 nil 的不補，之後寫上記錄的那一輪由 `markUploaded` 記。
+    /// - 其他世代的 `expired` 不動：本來就不送、不算進顯示值，離開／清除時隨 outbox 一起清掉。
+    /// - `events` 裡已經有同一個 id（正常不會發生）：保留原本那一筆，只在它還沒有 upAt 時補記。
+    /// 兩個檔各自處理（成員的 `expired` 只會在熱檔，封存檔照樣處理）。沒有目前世代的 `expired` 就一個檔都不寫。
+    /// 回傳搬回的筆數（以 id 去重）。
+    @discardableResult
+    func reviveExpired(epoch: String, recordedIds: Set<UUID>, recordedAt: Date?, code: String) throws -> Int {
+        guard !epoch.isEmpty else { return 0 }
+        var revived: Set<UUID> = []
+        try updateBoth(code: code) { file in
+            let current = file.expired.filter { $0.ep == epoch }
+            guard !current.isEmpty else { return false }
+            file.expired.removeAll { $0.ep == epoch }
+            for event in current {
+                let upAt = recordedIds.contains(event.id) ? recordedAt : nil
+                if let index = file.events.firstIndex(where: { $0.event.id == event.id }) {
+                    if file.events[index].upAt == nil { file.events[index].upAt = upAt }
+                } else {
+                    file.events.append(StoredStarEvent(event: event, st: .committed, upAt: upAt))
+                }
+                revived.insert(event.id)
+            }
+            return true
+        }
+        return revived.count
+    }
+
     /// 1.17.2 H4-2：把熱檔裡 committed 的事件搬進封存檔。成員路線在 outbox 清理之後、建立者路線在過期之後
     /// 各呼叫一次（每輪一次）。順序固定：**先寫封存檔（fsync）→ 再把熱檔裡那幾筆刪掉、更新 `archivedCount`（fsync）**。
     /// 兩次寫入之間被殺掉，同一筆會同時在兩個檔裡；讀取合併去重，不會遺失，也不會多出一筆。
