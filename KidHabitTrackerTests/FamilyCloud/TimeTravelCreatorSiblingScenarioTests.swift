@@ -12,6 +12,8 @@ import XCTest
 /// | 骨架自測 | 兩台建立者各自發布、識別碼分得開，成員裝置仍用共用的那一個 | `testHarness_creatorSiblingSharesTheRecord` |
 /// | 6b | C1 自刪小孩（42）→ 私有庫鏡射到 C2 → C2 發布 → 成員［保留］→ C2 合併：canonical 42 | `testSixB_creatorSiblingMirroredDeletion_memberKeeps_canonicalKeeps42` |
 /// | 6b 對照 | 同一個劇本、在 C1（有 vault）合併：修法前就綠 | `testSixB_control_mergedOnTheDeletingCreator_canonicalKeeps42` |
+/// | L4 假刪除 | 成員刪範本 T、C2 之後改了 T 並發布、C1（preRound 舊）一輪：不記、不存 vault、沒有橫幅 | `testL4_creatorSiblingEditedTheTemplate_noPhantomDeletion` |
+/// | L4 漏記 | C2 新建 T2、成員刪掉、C1（preRound 沒有 T2）一輪：照記、vault 從 canonical 切、這一輪不中止 | `testL4_templateOnlyOnCanonical_memberDeletes_isLoggedAndVaulted` |
 @MainActor
 final class TimeTravelCreatorSiblingScenarioTests: TimeTravelSyncHarness {
 
@@ -117,5 +119,106 @@ final class TimeTravelCreatorSiblingScenarioTests: TimeTravelSyncHarness {
 
         try await memberRound(p, "\(tag)-7 成員拿到合併結果")
         XCTAssertEqual(p.member.stars(kid), 42, "\(tag)：成員最終 42")
+    }
+
+    // MARK: - L4 後半：偵測器只看本輪開始前的本機快照
+
+    /// 假刪除：成員刪了範本 T；同一個 Apple ID 的 C2 晚一點改了 T 並發布（canonical 的 T 比成員的標記新）；
+    /// C1 還沒收到 C2 的修改（preRound 是舊的 T）。目標：C1 不記刪除（沒有紀錄、沒有 vault、橫幅沒有 T），canonical
+    /// 仍有新標題的 T。修法前：C1 只看 preRound → 「殺得掉」→ 寫 vault、journal、發布刪除紀錄、跳橫幅，
+    /// 但同一輪的合併裡 canonical 的 T 贏，T 根本沒被刪。**全部在同一天**（避開骨架 (e) 夾限的已知限制）。
+    ///
+    /// 和設計文件 (e) 的步驟差一處：C2 那一輪**讀不到成員記錄**（一次性的網路錯誤）。C2 若讀到並合併了成員記錄，
+    /// 名單上這位成員的 absorbedTag 就前進到記錄目前的 tag，C1 下一輪對同一份記錄只解事件、不合併內容
+    /// （`MemberMergeGate.decodePolicy` → eventsOnly），根本沒有候選標記，假刪除不會出現（修法前也綠，量不到）。
+    /// 真實世界會出現假刪除的，正是「C2 改了 T 並發布，卻沒有吸收到成員帶著標記的那一版記錄」：C2 那一輪讀成員失敗、
+    /// C2 是直接寫 dataJSON 的舊版、或成員 ③ 讀到舊 canonical 之後才寫記錄而 C2 剛好在中間發布。
+    func testL4_creatorSiblingEditedTheTemplate_noPhantomDeletion() async throws {
+        let p = try await bringUp(kidStars: 10)
+        let t = p.seed.template1
+        assignDeviceId("dev-C1", to: p.creator)
+        let c2 = try await joinSiblingOfCreator(seed: p.seed, deviceId: "dev-C2")
+        try await round(c2, "L4a-1 C2 第一輪")
+
+        try await deleteTemplateOnMember(t, on: p.member)
+        try await memberRound(p, "L4a-2 成員刪範本")
+        try await waitForNextWholeSecond()
+        try await editTemplate(t, title: "刷牙（改）", on: c2)
+        await gateway.setMemberFetchError(memberRecordName, FamilyCloudError(code: .networkUnavailable, message: "flaky"),
+                                          once: true)
+        try await round(c2, "L4a-3 C2 改了範本並發布（這一輪讀不到成員記錄）")
+        XCTAssertEqual(c2.service.creatorRoundDiagnostic?.contains("skipped=1"), true,
+                       "前置：C2 這一輪略過成員（\(c2.service.creatorRoundDiagnostic ?? "nil")）")
+        let afterC2 = try await serverSnapshot()
+        XCTAssertEqual(afterC2.taskTemplates.first { $0.id == t }?.title, "刷牙（改）",
+                       "前置：C2 發布了修改 → T 在 canonical、標題是新的")
+        XCTAssertFalse(afterC2.tombstones?.contains { $0.id == t && $0.kind == "template" } ?? false,
+                       "前置：canonical 沒有 T 的標記")
+        let logAfterC2 = try await serverDeletionLog()
+        XCTAssertFalse(logAfterC2.contains { $0.entityId == t.uuidString && $0.kind == "template" }, "前置：C2 沒記 T")
+        XCTAssertEqual(template(t, on: p.creator)?.title, "刷牙", "前置：C1 還沒收到 C2 的修改")
+
+        try await creatorRound(p, "L4a-4 C1（preRound 是舊的 T）一輪")
+        XCTAssertNil(p.creator.service.syncError, p.creator.service.syncError ?? "")
+        let log = try await serverDeletionLog()
+        XCTAssertFalse(log.contains { $0.entityId == t.uuidString && $0.kind == "template" },
+                       "L4：C1 不能記 T 的刪除（合併裡 canonical 的 T 贏）")
+        XCTAssertNil(vault(of: p.creator).latestEntry(kind: "template", entityId: t.uuidString, code: code),
+                     "L4：C1 的 vault 沒有 T 的檔")
+        let banner = p.creator.service.creatorNewDeletionBanner
+        XCTAssertFalse(banner?.keys.contains { $0.entityId == t.uuidString && $0.kind == "template" } ?? false,
+                       "L4：C1 的橫幅沒有 T")
+        let canonical = try await serverSnapshot()
+        XCTAssertEqual(canonical.taskTemplates.first { $0.id == t }?.title, "刷牙（改）", "canonical 仍有 T（新標題）")
+        XCTAssertEqual(template(t, on: p.creator)?.title, "刷牙（改）", "C1 本機拿到 C2 的修改")
+        XCTAssertEqual(template(t, on: p.creator)?.isActive, true, "C1 本機的 T 沒被退役")
+    }
+
+    /// 漏掉的真刪除：C2 新建範本 T2 並發布；成員拿到後刪掉；C1 的 preRound 沒有 T2（還沒鏡射過來）。目標：C1 這一輪
+    /// 照常偵測——canonical 沒有 T2、有 T2 的標記；刪除紀錄有 T2、vaultRef 指向 C1；C1 的 vault 有 T2 的檔，而且是從
+    /// canonical 切出來的（含同一輪被停用的指派）。修法前：找不到實體 → 不記、沒有 vault，T2 就這樣被刪、無法復原（F3）。
+    /// 這一支也覆蓋 vault 的後備切片：只修偵測器、不修 vault 時 `vaultRefs.count != detected.count`，這一輪（以及之後
+    /// 每一輪）都會中止。
+    func testL4_templateOnlyOnCanonical_memberDeletes_isLoggedAndVaulted() async throws {
+        let p = try await bringUp(kidStars: 10)
+        let kid = p.seed.kidId
+        assignDeviceId("dev-C1", to: p.creator)
+        let c2 = try await joinSiblingOfCreator(seed: p.seed, deviceId: "dev-C2")
+        try await round(c2, "L4b-1 C2 第一輪")
+
+        let t2 = try await createTemplate("新範本", kid: kid, on: c2)
+        try await round(c2, "L4b-2 C2 新建範本並發布")
+        let afterC2 = try await serverSnapshot()
+        XCTAssertNotNil(afterC2.taskTemplates.first { $0.id == t2 }, "前置：canonical 有 T2")
+        let assignment = try XCTUnwrap(afterC2.children.first { $0.id == kid }?.assignments.first { $0.templateId == t2 }?.id,
+                                       "前置：canonical 有 T2 的指派")
+
+        try await memberRound(p, "L4b-3 成員拿到 T2")
+        XCTAssertEqual(template(t2, on: p.member)?.isActive, true, "前置：成員有 T2")
+        try await deleteTemplateOnMember(t2, on: p.member)
+        try await memberRound(p, "L4b-4 成員刪掉 T2")
+        XCTAssertNil(template(t2, on: p.creator), "前置：C1 本機沒有 T2（還沒鏡射過來）")
+
+        try await creatorRound(p, "L4b-5 C1（preRound 沒有 T2）一輪")
+        XCTAssertNil(p.creator.service.syncError, "L4：這一輪不能中止（\(p.creator.service.syncError ?? "")）")
+        XCTAssertNotEqual(p.creator.service.creatorRoundDiagnostic, "deletion-vault-write-failed",
+                          "L4：vault 切不到就每一輪中止（死結）")
+        let canonical = try await serverSnapshot()
+        XCTAssertNil(canonical.taskTemplates.first { $0.id == t2 }, "canonical 沒有 T2")
+        XCTAssertTrue(canonical.tombstones?.contains { $0.id == t2 && $0.kind == "template" } ?? false, "canonical 有 T2 的標記")
+        let log = try await serverDeletionLog()
+        let entry = log.first { $0.entityId == t2.uuidString && $0.kind == "template" }
+        XCTAssertNotNil(entry, "L4：刪除紀錄有 T2")
+        XCTAssertEqual(entry?.title, "新範本", "標題取自 canonical")
+        XCTAssertEqual(entry?.vaultRef?.hasPrefix("dev-C1|"), true, "L4：vaultRef 指向 C1（\(entry?.vaultRef ?? "nil")）")
+        let c1Vault = vault(of: p.creator)
+        let file = try XCTUnwrap(entry?.vaultRef.flatMap { c1Vault.load(ref: $0, code: code, device: "dev-C1") },
+                                 "L4：C1 的 vault 有 T2 的檔")
+        XCTAssertEqual(file.payload.taskTemplates.map(\.id), [t2], "切片只有 T2")
+        XCTAssertEqual(file.payload.taskTemplates.first?.title, "新範本", "從 canonical 切出來的（C1 本機從沒有 T2）")
+        XCTAssertEqual(file.payload.children.flatMap(\.assignments).compactMap(\.id), [assignment],
+                       "同一輪被停用的指派一起放進切片（M15）")
+        let assignmentEntry = log.first { $0.entityId == assignment.uuidString && $0.kind == "assignment" }
+        XCTAssertEqual(assignmentEntry?.vaultRef?.hasPrefix("dev-C1|"), true, "指派也記了、也有 vault")
     }
 }

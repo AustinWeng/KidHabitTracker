@@ -1735,8 +1735,14 @@ final class CloudKitSyncService {
                                                logged: state.extras.deletionLog,
                                                held: heldState.held,
                                                decided: self.deletionStore.decided(code: code) + heldState.newDecisions)
+                    // 1.17.2（L4 後半）：實體在 preRound ∪ 這一次讀到的 canonical 裡找，時鐘也計入 canonical 與合併鏈上的
+                    // 成員快照（`plan.chain` 第一折就是 canonical）——同一個 Apple ID 的另一台改過或新建、還沒鏡射到這台的
+                    // 實體，偵測結果才和合併結果一致（不記假刪除、不漏記只在 canonical 有的真刪除）。
                     let detected = self.deletionDetector.newDeletions(from: plan.candidateTombstones,
-                                                                      preRound: preRound, known: known,
+                                                                      preRound: preRound,
+                                                                      canonical: state.decoded.snapshot,
+                                                                      memberSnapshots: Array(plan.chain.dropFirst()),
+                                                                      known: known,
                                                                       localActivity: localDiary, now: now)
                     let label: (String) -> String? = { roster.member(memberId: $0)?.label }
                     let split = HeldDeletionPolicy.split(detected, hours: heldHours, now: now, byLabel: label)
@@ -1744,12 +1750,14 @@ final class CloudKitSyncService {
                     // （讀的那台顯示中性字樣）。不寫真實裝置名（`UIDevice.name` 進 `_world` 可讀的摘要，
                     // iOS 16 起沒有 entitlement 也只回「iPhone」）。`vaultRef` 的比對鍵仍是識別碼。
                     let vaultDeviceName = CreatorDeviceLabel.stored(code: code)
-                    let vaultRefs = self.vault.save(detected, from: preRound, canonicalStars: state.baseline.values,
+                    let vaultRefs = self.vault.save(detected, from: preRound, fallback: state.decoded.snapshot,
+                                                    canonicalStars: state.baseline.values,
                                                     byLabel: label, code: code, device: self.deviceIdentifier,
                                                     vaultDeviceName: vaultDeviceName, now: now)
                     // 1.17.1 第二輪 L4：vault 寫不進去（空間不足、檔案被佔住）＝被刪的資料這台沒有留底，和日誌寫不進去
                     // 同一種處理——這一輪不合併、不發布，提示家長；下一輪重新偵測、重新切 vault（檔名固定，覆寫同一檔）。
-                    // 偵測到的實體一定在 preRound 裡（(A) 的前提），切片找得到，少一筆 ref 只可能是寫檔失敗。
+                    // 偵測到的實體一定在 preRound 或 canonical 裡（(A) 的前提；1.17.2 起 preRound 切不到就從 canonical 切），
+                    // 切片找得到，少一筆 ref 只可能是寫檔失敗。
                     guard vaultRefs.count == detected.count else {
                         self.creatorRoundDiagnostic = "deletion-vault-write-failed"
                         self.syncError = Self.deletionSafetyWriteFailedMessage
