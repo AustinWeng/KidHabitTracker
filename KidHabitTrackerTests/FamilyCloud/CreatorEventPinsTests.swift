@@ -44,7 +44,8 @@ final class CreatorEventPinsTests: XCTestCase {
         XCTAssertEqual(CreatorEventPins.make(roster: roster, batch: batch, plan: plan), .suspend)
     }
 
-    /// active 超過一輪的讀取上限（20 位）：一定有人這一輪沒讀 → 整輪不修剪。
+    /// active 超過一輪的讀取上限（20 位）：一定有人這一輪沒讀 → 整輪不修剪（`make`＝空狀態；有記憶時見
+    /// `testMemoryOfAnUnreadMemberJoinsThePins`，輪流讀見 `FamilyRosterTests`）。
     func testMoreActiveMembersThanTheFetchLimitSuspendsPruning() {
         let names = (1...(FamilyRoster.maxFetchTargets + 1)).map { "m\($0)" }
         let roster = roster(active: names)
@@ -108,6 +109,150 @@ final class CreatorEventPinsTests: XCTestCase {
     func testNoMembersKeepsNothing() {
         XCTAssertEqual(CreatorEventPins.make(roster: FamilyRoster(), batch: MemberRecordStore.BatchFetch(),
                                              plan: MemberMergeGate.MergePlan()), .keep([]))
+    }
+
+    // MARK: - 1.17.3（審查 P3-2）：decide——輪流讀、保留記憶、lapsed
+
+    /// 這一輪沒讀到的 active 成員有記憶：記憶裡的 id 進保留集合（不再整輪 `.suspend`），診斷 `pins=memory:1`。
+    func testMemoryOfAnUnreadMemberJoinsThePins() {
+        let roster = roster(active: ["m1", "m2"])
+        let e1 = event("adj:1"), old = event("adj:old")
+        var plan = MemberMergeGate.MergePlan()
+        plan.candidates = [dated(e1)]
+        plan.skipped = [verifiedNote("m1")]
+        let batch = fetch(found: ["m1": [e1]])
+        let state = PinState(memory: ["m2": PinState.Memory(ids: [old.id], readAt: t0.addingTimeInterval(-86_400))])
+        let decision = CreatorEventPins.decide(roster: roster, targets: [recordName("m1")], batch: batch, plan: plan,
+                                               state: state, now: t0)
+        XCTAssertEqual(decision.pinning, .keep([e1.id, old.id]))
+        XCTAssertEqual(decision.diagnostic, "pins=memory:1")
+        XCTAssertEqual(decision.state.memory["m2"]?.ids, [old.id], "沒讀到：記憶不變")
+        XCTAssertEqual(decision.state.memory["m1"], PinState.Memory(ids: [e1.id], readAt: t0), "讀到：記憶換成這一輪的")
+    }
+
+    /// 沒讀到、沒有記憶：第一次沒讀到起 30 天內整輪 `.suspend`（`pins=suspend(unread)`），滿 30 天 → lapsed（不擋、
+    /// 保留集合裡沒有他的 id）。`firstMissedAt` 記第一次的時間，之後不覆寫。
+    func testUnreadMemberWithoutMemorySuspendsThirtyDaysThenLapses() {
+        let roster = roster(active: ["m1", "m2"])
+        let e1 = event("adj:1")
+        var plan = MemberMergeGate.MergePlan()
+        plan.candidates = [dated(e1)]
+        plan.skipped = [verifiedNote("m1")]
+        var batch = fetch(found: ["m1": [e1]])
+        batch.skipped = [MemberRecordStore.SkippedMember(recordName: recordName("m2"), reason: "busy")]
+        let targets = [recordName("m1"), recordName("m2")]
+
+        let first = CreatorEventPins.decide(roster: roster, targets: targets, batch: batch, plan: plan,
+                                            state: PinState(), now: t0)
+        XCTAssertEqual(first.pinning, .suspend)
+        XCTAssertEqual(first.diagnostic, "pins=suspend(unread)")
+        XCTAssertEqual(first.state.firstMissedAt["m2"], t0)
+
+        let day29 = CreatorEventPins.decide(roster: roster, targets: targets, batch: batch, plan: plan,
+                                            state: first.state, now: t0.addingTimeInterval(29 * 86_400))
+        XCTAssertEqual(day29.pinning, .suspend, "未滿 30 天")
+        XCTAssertEqual(day29.state.firstMissedAt["m2"], t0, "第一次的時間不覆寫")
+
+        let day30 = CreatorEventPins.decide(roster: roster, targets: targets, batch: batch, plan: plan,
+                                            state: day29.state, now: t0.addingTimeInterval(30 * 86_400))
+        XCTAssertEqual(day30.pinning, .keep([e1.id]), "滿 30 天：不擋，他的 id 不在保留集合")
+        XCTAssertEqual(day30.diagnostic, "pins=lapsed:1")
+    }
+
+    /// 讀到一次就清掉 `firstMissedAt`、建立記憶；missing（記錄不在）記成空集合。
+    func testReadingOnceClearsFirstMissedAtAndMissingRemembersNothing() {
+        let roster = roster(active: ["m1", "m2"])
+        let e1 = event("adj:1")
+        var plan = MemberMergeGate.MergePlan()
+        plan.candidates = [dated(e1)]
+        plan.skipped = [verifiedNote("m1")]
+        let batch = fetch(found: ["m1": [e1]], missing: ["m2"])
+        let state = PinState(firstMissedAt: ["m1": t0.addingTimeInterval(-10 * 86_400),
+                                             "m2": t0.addingTimeInterval(-40 * 86_400)])
+        let decision = CreatorEventPins.decide(roster: roster, targets: [recordName("m1"), recordName("m2")],
+                                               batch: batch, plan: plan, state: state, now: t0)
+        XCTAssertEqual(decision.pinning, .keep([e1.id]))
+        XCTAssertNil(decision.diagnostic)
+        XCTAssertTrue(decision.state.firstMissedAt.isEmpty, "讀到（found 或 missing）就清掉")
+        XCTAssertEqual(decision.state.memory["m2"], PinState.Memory(ids: [], readAt: t0), "記錄不在：沒東西可保留")
+        XCTAssertEqual(decision.state.memory["m1"]?.ids, [e1.id])
+    }
+
+    /// 不再是 active 的成員（移除、回到 pending）：記憶與 `firstMissedAt` 刪掉；不在名單上的嘗試時間也刪掉。
+    func testMembersNoLongerActiveAreForgotten() {
+        let members = [
+            FamilyRosterPayload.Member(memberId: "m1", recordName: recordName("m1"), status: MemberRosterStatus.active,
+                                       firstSeenAt: t0),
+            FamilyRosterPayload.Member(memberId: "gone", recordName: recordName("gone"), status: MemberRosterStatus.removed,
+                                       firstSeenAt: t0),
+            FamilyRosterPayload.Member(memberId: "back", recordName: recordName("back"), status: MemberRosterStatus.pending,
+                                       firstSeenAt: t0),
+        ]
+        let roster = FamilyRoster(FamilyRosterPayload(members: members))
+        let memory = PinState.Memory(ids: [UUID()], readAt: t0)
+        let state = PinState(lastAttemptedAt: ["gone": t0, "back": t0, "stranger": t0],
+                             memory: ["gone": memory, "back": memory, "stranger": memory],
+                             firstMissedAt: ["gone": t0, "back": t0])
+        var plan = MemberMergeGate.MergePlan()
+        plan.skipped = [verifiedNote("m1")]
+        let decision = CreatorEventPins.decide(roster: roster, targets: [recordName("m1")],
+                                               batch: fetch(found: ["m1": []]), plan: plan, state: state, now: t0)
+        XCTAssertEqual(Set(decision.state.memory.keys), ["m1"], "只留 active 的記憶")
+        XCTAssertTrue(decision.state.firstMissedAt.isEmpty)
+        XCTAssertEqual(Set(decision.state.lastAttemptedAt.keys), ["m1", "back"], "removed 與不在名單上的嘗試時間刪掉")
+        XCTAssertEqual(decision.state.lastAttemptedAt["m1"], t0, "這一輪嘗試讀的記成 now")
+    }
+
+    /// 身分不符的記錄（佔著 active 成員的名字）：照現行算「讀到」、事件不算，記憶不變。
+    func testIdentityMismatchDoesNotUpdateTheMemory() {
+        let roster = roster(active: ["m1"])
+        let squatted = event("asg:squat:award"), remembered = event("adj:remembered")
+        var plan = MemberMergeGate.MergePlan()
+        plan.skipped = [MemberMergeGate.SkipNote(memberId: "m1", recordName: recordName("m1"),
+                                                 reason: .identityMismatch("creator-vs-memberid"))]
+        let state = PinState(memory: ["m1": PinState.Memory(ids: [remembered.id], readAt: t0.addingTimeInterval(-60))])
+        let decision = CreatorEventPins.decide(roster: roster, targets: [recordName("m1")],
+                                               batch: fetch(found: ["m1": [squatted]]), plan: plan, state: state, now: t0)
+        XCTAssertEqual(decision.pinning, .keep([]), "搶名記錄上的 id 不算")
+        XCTAssertEqual(decision.state.memory["m1"]?.ids, [remembered.id], "記憶不變")
+    }
+
+    /// active 成員的記錄比這台新（needsUpgrade）：記錄上的 id 進保留集合（現行），也進記憶。
+    func testNeedsUpgradeRecordIdsGoIntoTheMemory() {
+        let roster = roster(active: ["m1"])
+        let onRecord = event("adj:newer")
+        var plan = MemberMergeGate.MergePlan()
+        plan.skipped = [MemberMergeGate.SkipNote(memberId: "m1", recordName: recordName("m1"), reason: .needsUpgrade)]
+        let decision = CreatorEventPins.decide(roster: roster, targets: [recordName("m1")],
+                                               batch: fetch(found: ["m1": [onRecord]]), plan: plan,
+                                               state: PinState(), now: t0)
+        XCTAssertEqual(decision.pinning, .keep([onRecord.id]))
+        XCTAssertEqual(decision.state.memory["m1"]?.ids, [onRecord.id])
+    }
+
+    /// 這台身分拿不到：`.suspend`（`pins=suspend(no-identity)`），記憶與 `firstMissedAt` 都不動。
+    func testUnknownSelfSuspendsWithoutTouchingTheMemory() {
+        let roster = roster(active: ["m1"])
+        var plan = MemberMergeGate.MergePlan()
+        plan.skipped = [MemberMergeGate.SkipNote(memberId: nil, recordName: recordName("m1"), reason: .identityUnknown)]
+        let state = PinState(memory: ["m1": PinState.Memory(ids: [UUID()], readAt: t0)])
+        let decision = CreatorEventPins.decide(roster: roster, targets: [recordName("m1")],
+                                               batch: fetch(found: ["m1": []]), plan: plan, state: state, now: t0)
+        XCTAssertEqual(decision.pinning, .suspend)
+        XCTAssertEqual(decision.diagnostic, "pins=suspend(no-identity)")
+        XCTAssertEqual(decision.state.memory, state.memory)
+    }
+
+    /// 三參數的 `make` ＝ 空狀態、targets＝`roster.fetchTargets` 的 `decide`（1.17.2 的行為）。
+    func testMakeIsDecideWithAnEmptyState() {
+        let names = (1...(FamilyRoster.maxFetchTargets + 1)).map { "m\($0)" }
+        let roster = roster(active: names)
+        var batch = MemberRecordStore.BatchFetch()
+        batch.found = roster.fetchTargets.map { record(name: $0, events: []) }
+        let decision = CreatorEventPins.decide(roster: roster, targets: roster.fetchTargets, batch: batch,
+                                               plan: MemberMergeGate.MergePlan(), state: PinState(), now: t0)
+        XCTAssertEqual(decision.pinning, CreatorEventPins.make(roster: roster, batch: batch, plan: MemberMergeGate.MergePlan()))
+        XCTAssertEqual(decision.pinning, .suspend)
     }
 
     // MARK: - FamilyRecordExtras.prune(pinning:)
@@ -302,6 +447,11 @@ final class CreatorEventPinsTests: XCTestCase {
     // MARK: - 工具
 
     private func recordName(_ memberId: String) -> String { "family-\(code)-m-\(memberId)" }
+
+    /// 身分驗過、名單 active、只收事件的那一種判決（`plan.skipped` 裡的一筆；合併過內容的走 `plan.absorbed`）。
+    private func verifiedNote(_ memberId: String) -> MemberMergeGate.SkipNote {
+        MemberMergeGate.SkipNote(memberId: memberId, recordName: recordName(memberId), reason: .noContent)
+    }
 
     private func roster(active: [String], pending: [String] = []) -> FamilyRoster {
         let members = active.map {
