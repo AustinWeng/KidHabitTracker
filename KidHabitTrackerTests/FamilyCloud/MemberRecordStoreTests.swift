@@ -324,6 +324,36 @@ final class MemberRecordStoreTests: XCTestCase {
         XCTAssertEqual(MemberRecordPlanner.plan(inputs), .skip(reason: .noChange), "29 天不重寫")
     }
 
+    /// 1.17.1 第二輪（審查 P2-4）：**沒有事件**、內容也沒變的記錄，修改時間（伺服器時間）超過 30 天 → 照樣原樣重寫一次，
+    /// 建立者名單的「久未同步」才會在那台打開 App 後消失。重寫的內容沿用記錄上那一份（dataJSON／contentHash／
+    /// starEventsJSON 一個位元都不動），只更新 updatedAt；29 天不重寫。
+    func testPlanRewritesAStaleRecordEvenWithoutEvents() throws {
+        var inputs = Fixture.inputs(me: me, code: code)
+        inputs.events = []
+        guard case .write(let first, _) = MemberRecordPlanner.plan(inputs) else { return XCTFail("應該要寫") }
+
+        var stale = first
+        stale.dataJSON = Data(#"{"on-the-record":true}"#.utf8)   // 記錄上那一份的位元組（內容雜湊相同）
+        stale.modificationDate = inputs.now.addingTimeInterval(-31 * 86_400)
+        stale.updatedAt = inputs.now.addingTimeInterval(-31 * 86_400)
+        inputs.existing = stale
+        guard case .write(let refreshed, let base) = MemberRecordPlanner.plan(inputs) else {
+            return XCTFail("31 天沒更新 → 沒有事件也要原樣重寫")
+        }
+        XCTAssertEqual(base, stale, "條件寫入以記錄上那一版為底")
+        XCTAssertEqual(refreshed.dataJSON, stale.dataJSON, "dataJSON 沿用記錄上那一份，不重新匯出")
+        XCTAssertEqual(refreshed.contentHash, stale.contentHash)
+        XCTAssertEqual(refreshed.starEventsJSON, stale.starEventsJSON)
+        XCTAssertEqual(refreshed.updatedAt, inputs.now, "只更新修改時間")
+        XCTAssertTrue(MemberRecordPlanner.unchanged(refreshed, comparedTo: stale))
+
+        var fresh = first
+        fresh.modificationDate = inputs.now.addingTimeInterval(-29 * 86_400)
+        fresh.updatedAt = inputs.now.addingTimeInterval(-29 * 86_400)
+        inputs.existing = fresh
+        XCTAssertEqual(MemberRecordPlanner.plan(inputs), .skip(reason: .noChange), "29 天不重寫")
+    }
+
     /// idle 縮減（§2.4、F14）：建立者已經吸收完 → 不帶內容，而且 `dataJSON` 要**真的被清掉**。
     func testIdleClearsTheContentFieldsOnTheServer() throws {
         var inputs = Fixture.inputs(me: me, code: code)

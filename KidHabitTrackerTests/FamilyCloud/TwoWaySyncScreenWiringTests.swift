@@ -251,6 +251,14 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
         }
         XCTAssertFalse(notices.contains("syncService.memberExpiredStarEvents"), "假警報不再出現（F2）")
         XCTAssertTrue(notices.contains("syncService.acknowledgeSkippedStarEvents()"))
+        // 1.17.1 第二輪（審查 P3-9）：建立者 L2 的「outbox 過期」那一列仍用［知道了］→ acknowledgeExpiredStarEvents()
+        // （040aff0 合併時連同成員那一列的斷言一起被拿掉了）。
+        let expiredRow = try XCTUnwrap(notices.range(of: "if syncService.creatorExpiredStarEvents > 0 {"))
+        let acknowledge = try XCTUnwrap(notices.range(of: "syncService.acknowledgeExpiredStarEvents()",
+                                                      range: expiredRow.upperBound..<notices.endIndex))
+        let nextRow = notices.range(of: "\n            if ", range: expiredRow.upperBound..<notices.endIndex)
+        XCTAssertLessThan(acknowledge.lowerBound, nextRow?.lowerBound ?? notices.endIndex,
+                          "［知道了］就在建立者過期那一列")
 
         let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
         let card = try body(of: "private var syncStatusCard: some View {", in: settings, until: "\n    }\n")

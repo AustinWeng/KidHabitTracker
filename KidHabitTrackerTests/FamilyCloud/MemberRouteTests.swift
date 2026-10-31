@@ -163,6 +163,50 @@ final class MemberRouteTests: XCTestCase {
         }
     }
 
+    /// 1.17.1 第二輪（審查 P2-4）：天天開 App、只是沒有修改的成員——自己的記錄修改時間超過 30 天，開 App 跑一輪
+    /// 就原樣重寫一次：修改時間更新、內容（dataJSON／contentHash／事件）一個位元都不變。29 天不重寫。
+    func testMemberRewritesAnUntouchedRecordAfterThirtyDays() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let written = await gateway.memberRecords[memberName]
+        var record = try XCTUnwrap(written)
+        let writesBefore = await gateway.callCount("saveMemberRecord")
+
+        // 29 天：不重寫。
+        record.modificationDate = Date().addingTimeInterval(-29 * 86_400)
+        record.updatedAt = record.modificationDate
+        await gateway.setMemberRecord(record)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let writes29 = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(writes29, writesBefore, "29 天、內容沒變：不重寫")
+
+        // 31 天：原樣重寫一次。
+        record.modificationDate = Date().addingTimeInterval(-31 * 86_400)
+        record.updatedAt = record.modificationDate
+        await gateway.setMemberRecord(record)
+        let before = Date()
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let writes31 = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(writes31, writesBefore + 1, "31 天沒更新：開 App 一輪就重寫一次")
+        let rewrittenRecord = await gateway.memberRecords[memberName]
+        let rewritten = try XCTUnwrap(rewrittenRecord)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(rewritten.modificationDate), before, "修改時間更新")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(rewritten.updatedAt), before)
+        XCTAssertEqual(rewritten.dataJSON, record.dataJSON, "內容一個位元都不變")
+        XCTAssertEqual(rewritten.contentHash, record.contentHash)
+        XCTAssertEqual(rewritten.starEventsJSON, record.starEventsJSON)
+        XCTAssertEqual(rewritten.state, record.state)
+
+        // 剛重寫過：下一輪不再寫。
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let writesAfter = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(writesAfter, writes31)
+    }
+
     // MARK: - 3. 被移除之後不再寫入（§3.1 步驟 4）
 
     func testRemovedMemberStopsWritingAndDeletesItsRecord() async throws {

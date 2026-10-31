@@ -695,9 +695,11 @@ enum MemberWritePlan: Sendable, Equatable {
 /// 誤用在型別層面就做不出來（和 PR4 用 `ServerDecodedSnapshot` 擋住基準誤用同一招）。
 enum MemberRecordPlanner {
 
-    /// 記錄超過這麼久、而且還有未決事件 → 強制重寫一次（只更新 updatedAt），
+    /// 記錄超過這麼久沒更新 → 原樣重寫一次（只更新 updatedAt／修改時間），
     /// 避免被建立者端的 60 天時效（§3.2 (d)）擋掉。30 天的安全邊界和
     /// `AppliedStarEventSet.acceptanceMargin` 同一個用意。
+    /// 1.17.1 第二輪（審查 P2-4）：**不論有沒有未決事件**都重寫——建立者名單的「久未同步」與 60 天標示看的是
+    /// 這筆記錄的修改時間（M12），天天開 App、只是沒有修改的成員裝置不重寫的話，標示永遠不會消失。
     static let forcedRewriteDays = 30
 
     static let schemaVersion: Int64 = 1
@@ -789,9 +791,17 @@ enum MemberRecordPlanner {
 
         // 5. 和**記錄上目前的值**比（不是和這台上次寫的值比）。
         if let existing = inputs.existing, unchanged(dto, comparedTo: existing) {
-            let stale = inputs.now.timeIntervalSince(existing.updatedAt ?? .distantPast)
-                > Double(forcedRewriteDays) * 86_400
-            if !(stale && !inputs.events.isEmpty) { return .skip(reason: .noChange) }
+            // 1.17.1 第二輪（審查 P2-4）：記錄的修改時間（伺服器時間；缺才看 updatedAt）超過 30 天 → 原樣重寫一次，
+            // 有沒有事件都一樣。內容一個位元都不動：dataJSON／contentHash／starEventsJSON 沿用記錄上的那一份
+            // （快照裡的時鐘不變，不影響最後寫入者勝），只更新 updatedAt 與伺服器的修改時間。
+            let lastWrite = existing.modificationDate ?? existing.updatedAt ?? .distantPast
+            let stale = inputs.now.timeIntervalSince(lastWrite) > Double(forcedRewriteDays) * 86_400
+            guard stale else { return .skip(reason: .noChange) }
+            var refreshed = dto
+            refreshed.dataJSON = existing.dataJSON
+            refreshed.contentHash = existing.contentHash
+            refreshed.starEventsJSON = existing.starEventsJSON
+            return .write(refreshed, base: existing)
         }
         return .write(dto, base: inputs.existing)
     }

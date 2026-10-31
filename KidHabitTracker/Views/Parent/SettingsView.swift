@@ -763,13 +763,14 @@ struct SettingsView: View {
                let onHold = Int(arg.dropFirst("-screenshotMemberPaused=".count)) {
                 syncService.memberPausedStarEvents = onHold
             }
-            // 1.17 PR7 驗收必修 3／6：成員端——暱稱列＋狀態卡下方的三個提示（資料太大、過期、被略過）
-            // （取景搭配 -screenshotScroll=familyCode）。
+            // 1.17 PR7 驗收必修 3／6：成員端——暱稱列＋狀態卡下方的提示（資料太大、建立者久未同步、晚到的全勤、被略過）
+            // （取景搭配 -screenshotScroll=familyCode）。1.17.1 第二輪（審查 P3-10）：「過期」已不顯示，改設 D／H 的新提示。
             if args.contains("-screenshotMemberNotices") {
                 syncService.twoWaySyncRoute = .member
                 syncService.memberUploadState = .submittedWaitingForMerge(at: Date())
                 syncService.memberRecordDiagnostic = MemberRecordProblem.tooLargeCode
-                syncService.memberExpiredStarEvents = 2
+                syncService.memberCreatorQuiet = MemberCreatorQuiet(days: 9, stars: 5)
+                syncService.memberLateBonusEvents = 2
                 syncService.memberSkippedStarEvents = 3
                 syncService.memberClockAheadBy = 600   // WP-G：時鐘偏快提示（512 KB 堆疊閘門一起走）
                 MemberRecordLabel.set(String(localized: "媽媽的 iPhone"), code: familyCode)
