@@ -208,6 +208,79 @@ extension TimeTravelSyncHarness {
         try StarEventOutbox.writeAtomicallyWithFsync(try JSONEncoder.snapshotEncoder.encode(file), to: url)
     }
 
+    // MARK: - G15：直接種 active 成員
+
+    /// 種進伺服器的一位成員。
+    struct HousekeepingSeededMember: Sendable, Equatable {
+        let memberId: String
+        let recordName: String
+    }
+
+    /// 直接在伺服器上種 `count` 位 active 成員，不經 §6 與核准畫面：
+    /// * 成員記錄：身分三者一致（recordName `family-<code>-m-<memberId>`、`memberId`、`creatorUserRecordName`）、
+    ///   `familyCode`、state＝active、epoch＝伺服器上的、`schemaV`＝這一版、沒有 dataJSON（idle 縮減之後的樣子）、
+    ///   `modificationDate`＝`idle` 時 200 天前（`modifiedDaysAgo` 可另外指定）、`events[i]` 是第 i 位記錄上的事件；
+    ///   `activation` 不寫（建立者路線不讀它，只有成員自己的 §6 用）。
+    /// * 名單：每一位加成 active（`lastSeenAt`＝記錄的修改時間，和 M12 之後的產品碼一致），family-<code> 換一個 changeTag
+    ///   （手上還拿著舊 token 的寫入一律衝突重讀，不會把這次種的名單蓋回去）。
+    /// `idPrefix` 讓同一支劇本種好幾批（memberId＝`<idPrefix><兩位數序號>`，不要和既有的撞名）。回傳各成員的 memberId 與記錄名。
+    @discardableResult
+    func seedActiveMembers(count: Int, idle: Bool = true, modifiedDaysAgo: Double? = nil,
+                           events: [Int: [StarEvent]] = [:],
+                           idPrefix: String = "_seed") async throws -> [HousekeepingSeededMember] {
+        let epoch = try await serverEpoch()
+        let modified = Date().addingTimeInterval(-(modifiedDaysAgo ?? (idle ? 200 : 0)) * 86_400)
+        var seeded: [HousekeepingSeededMember] = []
+        for index in 0..<count {
+            let memberId = idPrefix + String(format: "%02d", index)
+            let recordName = "family-\(code)-m-\(memberId)"
+            var dto = MemberRecordDTO(recordName: recordName)
+            dto.creatorUserRecordName = memberId
+            dto.memberId = memberId
+            dto.familyCode = code
+            dto.state = MemberRecordState.active
+            dto.epoch = epoch
+            dto.schemaV = MemberRecordPlanner.schemaVersion
+            dto.label = memberId
+            dto.appVersion = "1.17.3"
+            dto.modificationDate = modified
+            dto.updatedAt = modified
+            dto.recordChangeTag = UUID().uuidString
+            if let list = events[index], !list.isEmpty {
+                dto.starEventsJSON = StarEvent.encodeList(list, encoder: MemberRecordCoder.encoder)
+            }
+            await gateway.setMemberRecord(dto)
+            seeded.append(HousekeepingSeededMember(memberId: memberId, recordName: recordName))
+        }
+
+        guard var record = await gateway.records[familyName] else {
+            XCTFail("G15 前置：家庭記錄不在")
+            return seeded
+        }
+        var payload = FamilyRosterPayload()
+        if let data = record.fields[FamilyRecordExtras.Key.roster]?.dataValue {
+            payload = try JSONDecoder.snapshotDecoder.decode(FamilyRosterPayload.self, from: data)
+        }
+        for member in seeded where !payload.members.contains(where: { $0.memberId == member.memberId }) {
+            payload.members.append(FamilyRosterPayload.Member(
+                memberId: member.memberId, recordName: member.recordName, label: member.memberId,
+                status: MemberRosterStatus.active, firstSeenAt: modified, decidedAt: modified, lastSeenAt: modified))
+        }
+        record.fields[FamilyRecordExtras.Key.roster] = .data(try JSONEncoder.snapshotEncoder.encode(payload))
+        record.changeTag = UUID().uuidString
+        await gateway.setRecord(familyName, record)
+        return seeded
+    }
+
+    /// 成員記錄「被那台裝置重寫了一次」：內容與事件不動，只把伺服器時間與 changeTag 換成現在（閒置裝置回來、強制重寫）。
+    func housekeepingTouchMemberRecord(_ recordName: String) async {
+        guard var dto = await gateway.memberRecords[recordName] else { return XCTFail("前置：\(recordName) 不在") }
+        dto.modificationDate = Date()
+        dto.updatedAt = Date()
+        dto.recordChangeTag = UUID().uuidString
+        await gateway.setMemberRecord(dto)
+    }
+
     // MARK: - 讀（G14 自測與 3a 情境用）
 
     /// 伺服器 dataJSON 裡的 profile 墓碑（小孩 id → deletedAt）。
