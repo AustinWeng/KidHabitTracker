@@ -1116,8 +1116,10 @@ final class CloudKitSyncService {
     }
 
     /// §3.5 的離開／清除流程。
+    /// 1.17.3（P2-1 D4）：outbox 用這個服務正在用的那一份（正式路徑兩者都是 `.default()`；測試注入暫存目錄時，盤點與
+    /// 清除才看得到同一份），並帶這台的代號——同一個 Apple ID 還有別台時只摘自己的代號，記錄留給它們。
     func makeDeparture(code: String) -> MemberDeparture {
-        MemberDeparture(code: code, gateway: gateway)
+        MemberDeparture(code: code, gateway: gateway, outbox: starOutbox, deviceTag: memberDeviceTag)
     }
 
     /// §5.3「最近刪除」的模型：journal／vault／鏡像都是這個服務正在用的那幾份（同一棵目錄樹）。
@@ -1548,6 +1550,9 @@ final class CloudKitSyncService {
         memberUploadNotAllowed = false
         // 寫完之後（沒寫就是記錄上目前那一版）記錄上的事件。上傳狀態與 upAt（下面）用同一份。
         let uploaded = saved ?? existing
+        // 1.17.3（P2-1 D5）：這台又在用這筆記錄（寫上去了，或 noChange 而記錄就是自己的）→ 佇列裡同名的項目（同一台離開後
+        // 又用同一個代碼加回來時留下的摘代號或刪除）都不該再執行。
+        if let uploaded { PendingMemberRecordCleanup.remove(uploaded.recordName) }
         let onRecord = Set(StarEvent.decodeList(uploaded?.starEventsJSON).events.map(\.id))
         // 1.17.3（審查 P3-6）：視窗滿而 noChange 時不再一律說「已是最新」——完整事件裡還有被視窗延後的，就說還有 N 筆在排隊。
         memberUploadState = MemberUploadState.afterMemberWrite(wrote: saved != nil, events: events,

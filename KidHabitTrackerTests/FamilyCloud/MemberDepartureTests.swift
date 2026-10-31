@@ -183,6 +183,47 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertTrue(deleted.isEmpty)
     }
 
+    // MARK: - 2b. 1.17.3 P2-1：同一個 Apple ID 還有別台時只摘自己的代號
+
+    /// `retire()` 預設走 `.detaching`：記錄上還有同一個 Apple ID 另一台的代號 → 不刪、只摘掉這台的代號並清掉 dataJSON；
+    /// 本機（outbox、`MemberSyncState`、記錄器）照樣清，和最後一台離開一樣。
+    func testRetireByDefaultKeepsTheRecordForASiblingButStillClearsThisDevice() async throws {
+        let gateway = FakeFamilyCloudGateway()
+        await seedMyRecord(gateway, withContent: true, tags: ["tag-sibling", myTag])
+        let outbox = makeOutbox()
+        let event = StarEvent.general(src: "x", child: UUID(), dCur: 1, dTot: 1, ep: "e", by: me)
+        _ = try outbox.appendPending(event, code: code, epoch: "e")
+        try outbox.commit(ids: [event.id], code: code)
+        MemberSyncState(epoch: "e", generation: 1, by: me,
+                        role: FamilySyncRoute.member.diagnosticName, activated: true)
+            .save(code: code, in: defaults)
+
+        let done = await makeDeparture(gateway, outbox: outbox).retire(now: now)
+
+        XCTAssertTrue(done, "這台的部分收乾淨了")
+        let deleted = await gateway.deletedNames
+        XCTAssertTrue(deleted.isEmpty, "還有別台在用：不刪")
+        let stored = await gateway.memberRecords[memberName]
+        let record = try XCTUnwrap(stored, "記錄留給同一個 Apple ID 的另一台")
+        XCTAssertEqual(MemberActivation.decode(record.activation)?.reviewedByDevice, ["tag-sibling"], "只摘自己的代號")
+        XCTAssertNil(record.dataJSON, "F14：家庭資料內容清掉")
+        XCTAssertEqual(record.state, MemberRecordState.active, "state 不變")
+        XCTAssertTrue(PendingMemberRecordCleanup.entries(now: now, in: defaults).isEmpty)
+        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "本機照樣清")
+        XCTAssertNil(MemberSyncState.load(code: code, in: defaults))
+        XCTAssertFalse(StarEventRecorder.shared.isRecording)
+    }
+
+    /// D4：服務建的 departure 用服務自己的 outbox 與代號（以前固定用 `.default()`、也不知道這台的代號）。
+    func testServiceDepartureUsesTheServicesOutboxAndDeviceTag() throws {
+        let outbox = makeOutbox()
+        let service = CloudKitSyncService(gateway: FakeFamilyCloudGateway(), outbox: outbox)
+        let departure = service.makeDeparture(code: code)
+        XCTAssertEqual(departure.outbox.directory, outbox.directory, "盤點與清除看的是服務正在用的那一份")
+        XCTAssertEqual(departure.deviceTag, service.memberDeviceTag, "只摘這台的代號")
+        XCTAssertEqual(departure.code, code)
+    }
+
     // MARK: - 3. 清掉本機的成員狀態
 
     func testRetireStopsRecordingAndClearsTheLocalMemberState() async throws {
@@ -682,13 +723,17 @@ final class MemberDepartureTests: XCTestCase {
         StarEventOutbox(directory: tempRoot.appendingPathComponent("outbox", isDirectory: true))
     }
 
+    /// 1.17.3（P2-1 D4）：這台的代號（`MemberDeparture` 現在一定要帶）。
+    private let myTag = "tag-mine"
+
     private func makeDeparture(_ gateway: FakeFamilyCloudGateway,
                                outbox: StarEventOutbox? = nil) -> MemberDeparture {
         MemberDeparture(code: code, gateway: gateway,
-                        outbox: outbox ?? makeOutbox(), defaults: defaults)
+                        outbox: outbox ?? makeOutbox(), deviceTag: myTag, defaults: defaults)
     }
 
-    private func seedMyRecord(_ gateway: FakeFamilyCloudGateway, withContent: Bool) async {
+    /// `tags`：記錄上 activation 的裝置代號（nil＝沒有 activation，和 1.17.3 以前的種法相同）。
+    private func seedMyRecord(_ gateway: FakeFamilyCloudGateway, withContent: Bool, tags: [String]? = nil) async {
         var record = MemberRecordDTO(recordName: memberName)
         record.creatorUserRecordName = me
         record.memberId = me
@@ -696,6 +741,8 @@ final class MemberDepartureTests: XCTestCase {
         record.state = MemberRecordState.active
         record.dataJSON = withContent ? Data("{\"version\":4}".utf8) : nil
         record.contentHash = withContent ? "hash" : nil
+        record.activation = tags.map { MemberActivation(activatedAt: now, generation: 1, reviewedByDevice: $0).encoded() }
+            ?? nil
         record.modificationDate = now
         await gateway.setMemberRecord(record)
     }

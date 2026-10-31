@@ -1231,6 +1231,36 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertTrue(PendingMemberRecordCleanup.entries().isEmpty, "刪掉了就出佇列")
     }
 
+    /// 1.17.3（P2-1 D5）：成員路線 ⑦ 寫入（或 noChange 而記錄就是自己的）之後，佇列裡同名的項目都撤掉——這台又在用
+    /// 這筆記錄了（同一台離開後又用同一個代碼加回來）。摘代號的項目在回合開頭的清理本來就跳過（屬於目前的家庭代碼）；
+    /// 舊的刪除項目在回合開頭刪不掉（離線）時同樣撤掉，下次開 App 才不會把這台正在用的記錄刪掉。
+    func testMemberWriteCancelsQueuedCleanupsOfTheRecordItIsUsing() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        PendingMemberRecordCleanup.enqueue(memberName, mode: PendingMemberRecordCleanup.Mode.detach)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let first = await gateway.memberRecords[memberName]
+        XCTAssertNotNil(first, "摘代號的項目屬於目前家庭：清理時跳過")
+        let writes = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(writes, 1, "前置：⑦ 寫了")
+        XCTAssertTrue(PendingMemberRecordCleanup.entries().isEmpty, "⑦ 寫入之後撤掉")
+
+        PendingMemberRecordCleanup.enqueue(memberName)   // 舊項目（刪除）
+        await gateway.setErrorOnce("deleteRecord", FamilyCloudError(code: .networkUnavailable, message: "offline"))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let second = await gateway.memberRecords[memberName]
+        XCTAssertNotNil(second, "前置：回合開頭刪不掉")
+        let deleteAttempts = await gateway.callCount("deleteRecord")
+        XCTAssertEqual(deleteAttempts, 1, "前置：回合開頭試過一次")
+        let writesAfter = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(writesAfter, 1, "前置：這一輪 noChange")
+        XCTAssertTrue(PendingMemberRecordCleanup.entries().isEmpty, "noChange 而記錄是自己的：同樣撤掉")
+    }
+
     // MARK: - 5f. PR7 驗收 UI 接線：outbox 的結局、成員狀態卡的提示與暱稱（必修 3／5／6）
 
     /// §4.4 I5：自己的事件出現在 A 或 extDecidedStarEvents 之後才從 outbox 移除（成員端的移除點，
