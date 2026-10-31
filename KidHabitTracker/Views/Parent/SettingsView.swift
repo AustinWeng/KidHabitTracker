@@ -372,8 +372,10 @@ struct SettingsView: View {
                 if let child = childToDelete {
                     // 1.13：日記只存本機＋私有庫、不進家庭快照——刪小孩會 cascade
                     // 清光且另一台裝置沒有副本，警語必須點名並引導先備份。
-                    // 1.17 PR7（§5.5 緩解 2）：成員路線才追加舊版裝置警語（開關關閉時
-                    // isMemberRoute 永遠 false，字面與 1.16 相同）。
+                    // 1.17 PR7（§5.5 緩解 2）：成員路線才追加舊版裝置警語。開關從沒開過時
+                    // isMemberRoute 是 false，字面與 1.16 相同；1.17.2 更正：開過再關時 role 仍是
+                    // member、照樣追加——關閉期間的刪除標記留在本機，重新開啟後會經成員記錄送出，
+                    // 警語仍然成立（多一段提醒，不會多問、也不會擋）。
                     Text(Self.deleteChildMessage(name: child.name,
                                                  memberRoute: MemberDeparture.isMemberRoute(code: familyCode)))
                 }
@@ -1369,8 +1371,14 @@ struct SettingsView: View {
         guard !isDeletingAll else { return }
         travelShareDeleteError = nil
         // 1.17 §3.5：這台走過成員路線才多做「送出 outbox → 記錄清成 left → 刪記錄」。
-        // `MemberSyncState.<code>` 只有成員／建立者路線寫得到——**開關關閉時這個判定
-        // 永遠是 false**，下面那兩行和 1.16 逐字相同。
+        // `MemberSyncState.<code>` 只有成員／建立者路線寫得到——**開關從沒開過時這個判定是 false**，
+        // 下面那兩行和 1.16 逐字相同。1.17.2 更正：開過再關時 key 還在（role 仍是 member、`activated`
+        // 是 false），照樣走這一段，而且**刻意不比照建立者分支（P3-7）加 activated 判定**：
+        // ① 關閉期間成員照 1.16 寫不進 family-<code>、建立者也不讀成員記錄（state-only 發布），outbox
+        //    裡沒有結局的事件（不在 A、也沒被決定）確實沒進家庭資料——盤點後要家長確認是對的，筆數和
+        //    關閉期間狀態卡「有 N 筆星星變動暫停傳回」是同一份（`readiness` 讀記錄上的 A／已決定）；
+        // ② 成員記錄還在公開庫（含 dataJSON），要照 §3.5 清成 left 並刪除（F14），跳過這一段就留下孤兒記錄。
+        // 建立者那邊不同：關閉期間它照 1.16 直接上傳星星，outbox 事件的效果已經在上傳的值裡，才不該再問。
         if MemberDeparture.isMemberRoute(code: familyCode), let family = families.first {
             let code = familyCode
             let profiles = allProfiles

@@ -47,8 +47,11 @@ struct MemberDeparture {
     /// 這台在這個代碼上走過成員路線嗎。
     ///
     /// `MemberSyncState.<code>` 只有 `StarEventRecorder.activate`／`deactivate` 會寫，
-    /// 而它們的唯一呼叫點是成員／建立者路線——**開關關閉時這個 key 從來沒被寫過**，
+    /// 而它們的唯一呼叫點是成員／建立者路線——**開關從沒開過時這個 key 從來沒被寫過**，
     /// 所以 1.16 行為下這個判定只有一次 UserDefaults 讀取，一個網路呼叫都不多打。
+    /// 1.17.2 更正：開過再關時 key 還在（`deactivate` 只把 `activated` 翻成 false、role 留著），這裡照樣是 true，
+    /// 而且**刻意不看 `activated`**（和 `isCreatorRoute` 不同）：關閉期間成員的事件確實送不出去、成員記錄也還在
+    /// 公開庫，離開／「只清除這台」仍要盤點、確認、把記錄清成 left 並刪除（見 SettingsView `armDeferredDeviceWipe`）。
     static func isMemberRoute(code: String, defaults: UserDefaults = .standard) -> Bool {
         guard !code.isEmpty, let state = MemberSyncState.load(code: code, in: defaults) else { return false }
         return state.role == FamilySyncRoute.member.diagnosticName
