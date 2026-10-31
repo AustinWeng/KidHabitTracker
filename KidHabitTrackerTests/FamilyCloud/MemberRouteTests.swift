@@ -1542,6 +1542,50 @@ final class MemberRouteTests: XCTestCase {
         }
     }
 
+    /// 1.17.3（審查 P3-6）接線：outbox 超過一窗，第一輪寫了一窗、第二輪視窗滿而 noChange。兩輪的上傳狀態都要講出
+    /// 「還有 N 筆在排隊」（N＝outbox 裡不在記錄上的筆數），不可以是「已是最新」。修正前第二輪是 `.upToDate`。
+    func testUploadStateKeepsCountingEventsHeldBackByAFullWindow() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let now = Date()
+        let count = 2_600
+        var file = StarEventOutboxFile(code: code, epoch: epoch)
+        file.events = (0..<count).map { index in
+            let at = now.addingTimeInterval(-Double(count - index) * 60)
+            return StoredStarEvent(event: StarEvent.general(src: StarEventSource.adjustment(), child: kid.id,
+                                                            dCur: 1, dTot: 1, ep: epoch, by: me, at: at, now: now),
+                                   st: .committed)
+        }
+        try FileManager.default.createDirectory(at: outbox.directory, withIntermediateDirectories: true)
+        try StarEventOutbox.writeAtomicallyWithFsync(try StarEventOutbox.encoder.encode(file),
+                                                     to: outbox.fileURL(code: code))
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        let firstRaw = await gateway.memberRecords[memberName]
+        let onRecord = Set(StarEvent.decodeList(firstRaw?.starEventsJSON).events.map(\.id))
+        XCTAssertFalse(onRecord.isEmpty, "前置：送出了第一窗")
+        XCTAssertLessThan(onRecord.count, count, "前置：一窗送不完")
+        let waiting = count - onRecord.count
+        guard case .submittedWithBacklog(_, let firstWaiting) = service.memberUploadState else {
+            return XCTFail("第一輪：寫了一窗、還有剩（實際：\(service.memberUploadState)）")
+        }
+        XCTAssertEqual(firstWaiting, waiting)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let writes = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(writes, 1, "前置：第二輪視窗滿而 noChange，不重寫")
+        guard case .submittedWithBacklog(_, let secondWaiting) = service.memberUploadState else {
+            return XCTFail("P3-6：視窗滿而 noChange 時不可以說「已是最新」（實際：\(service.memberUploadState)）")
+        }
+        XCTAssertEqual(secondWaiting, waiting, "P3-6：講出還在這台排隊的筆數")
+    }
+
     /// 記錄上的事件解不開時，不知道「記錄上已經沒有」是不是真的——這一輪不套 C2 規則（寧可多送）。
     func testSiblingRuleSkipsTheRoundWhenTheRecordedEventsCannotBeDecoded() async throws {
         let outbox = try makeTemporaryOutbox()

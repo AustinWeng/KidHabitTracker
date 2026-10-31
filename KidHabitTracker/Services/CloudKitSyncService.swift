@@ -1542,7 +1542,12 @@ final class CloudKitSyncService {
         // 和 1.16 的 race guard 同一種檢查：await 期間家庭可能已經被離開／清除／刪除。
         guard UserDefaults.standard.string(forKey: "familyCode") == code else { return false }
         memberUploadNotAllowed = false
-        memberUploadState = saved == nil ? .upToDate(at: now) : .submittedWaitingForMerge(at: now)
+        // 寫完之後（沒寫就是記錄上目前那一版）記錄上的事件。上傳狀態與 upAt（下面）用同一份。
+        let uploaded = saved ?? existing
+        let onRecord = Set(StarEvent.decodeList(uploaded?.starEventsJSON).events.map(\.id))
+        // 1.17.3（審查 P3-6）：視窗滿而 noChange 時不再一律說「已是最新」——完整事件裡還有被視窗延後的，就說還有 N 筆在排隊。
+        memberUploadState = MemberUploadState.afterMemberWrite(wrote: saved != nil, events: events,
+                                                               onRecord: onRecord, at: now)
         // WP-G（F31）：寫入成功就拿伺服器回來的 modificationDate 對本機開始寫入的時間（只提示，不改合併）。
         if let saved, let tag = saved.recordChangeTag {
             memberLastWrite = (tag, writeStartedAt)
@@ -1552,8 +1557,7 @@ final class CloudKitSyncService {
         // 1.17.2 X1（C2）：記錄上真的有的 outbox 事件記下第一次上傳的時間（伺服器時間）。**一定要在寫入成功的同一輪**：
         // 兄弟裝置情境（X1-b）裡這台上傳完就閒置了，沒有下一輪可以補。沒有寫（內容沒變）時，記錄上既有的事件也算
         // 上傳過，時間取那一版記錄的伺服器時間（只會比真正第一次上傳晚，方向保守）。寫檔失敗只是少一層保護。
-        if let uploaded = saved ?? existing {
-            let onRecord = Set(StarEvent.decodeList(uploaded.starEventsJSON).events.map(\.id))
+        if let uploaded {
             try? starOutbox.markUploaded(ids: onRecord, at: uploaded.modificationDate ?? writeStartedAt, code: code)
         }
         // 1.17.2 H4-1：記錄太大、這一輪內容延後送出（事件照送）。只記診斷代號，不出畫面文字。

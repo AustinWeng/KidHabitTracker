@@ -3666,6 +3666,10 @@ private struct SettingsSyncStatusCard: View {
         if syncService.memberRosterStatus == MemberRosterStatus.pending {
             return String(localized: "已把這台的修改送到雲端，等建立家庭的手機上的家長允許後才會開始合併。")
         }
+        // 1.17.3（審查 P3-6）：還有被上傳視窗延後的事件——不說「已是最新」，講出還在排隊的筆數。
+        if case .submittedWithBacklog(let at, let waiting) = syncService.memberUploadState {
+            return TwoWaySyncNoticeText.memberUploadBacklog(waiting: waiting, time: Self.timeText(at))
+        }
         if case .submittedWaitingForMerge(let at) = syncService.memberUploadState {
             return String(localized: "已送出，等建立家庭的手機合併（\(Self.timeText(at))）。合併通常在幾分鐘到幾小時內完成。")
         }

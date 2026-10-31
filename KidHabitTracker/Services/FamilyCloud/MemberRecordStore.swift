@@ -256,6 +256,22 @@ enum MemberUploadState: Sendable, Equatable {
     case submittedWaitingForMerge(at: Date)
     /// 內容、事件、捨棄清單都和記錄上目前的值相同，這一輪不需要寫。
     case upToDate(at: Date)
+    /// 1.17.3（審查 P3-6）：記錄上的那一批已經送出（這一輪寫的，或之前寫的），但還有 `waiting` 筆事件被上傳視窗
+    /// （1.17.2 H4-1）延後、只在這台的 outbox——建立者合併掉記錄上那一批、記錄變小之後，下一輪才送得出去。
+    /// 以前視窗滿而 noChange 時一律說「已是最新」，可是 outbox 裡還有沒送出的事件。
+    case submittedWithBacklog(at: Date, waiting: Int)
+
+    /// 成員路線 ⑦ 寫入（或沒寫）之後的狀態。純函式。
+    /// - Parameters:
+    ///   - wrote: 這一輪有沒有寫入（`saved != nil`）。
+    ///   - events: 這一輪的完整事件（記錄上的 ∪ outbox − A − 已決定；視窗之前的那一份）。
+    ///   - onRecord: 寫完之後（沒寫就是記錄上目前那一版）記錄上的事件 id。
+    /// 完整事件裡有 id 不在記錄上＝被視窗延後 → `.submittedWithBacklog`；沒有延後的才照舊分「已送出」與「已是最新」。
+    static func afterMemberWrite(wrote: Bool, events: [StarEvent], onRecord: Set<UUID>, at: Date) -> MemberUploadState {
+        let waiting = events.reduce(into: 0) { count, event in if !onRecord.contains(event.id) { count += 1 } }
+        if waiting > 0 { return .submittedWithBacklog(at: at, waiting: waiting) }
+        return wrote ? .submittedWaitingForMerge(at: at) : .upToDate(at: at)
+    }
 }
 
 // MARK: - 快照正規化與編碼（§2.4 的 `dataJSON`／`contentHash`）

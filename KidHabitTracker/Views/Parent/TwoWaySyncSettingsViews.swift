@@ -280,6 +280,12 @@ enum TwoWaySyncNoticeText {
         String(localized: "這台的時間比實際快約 \(minutes) 分鐘，家長退回的任務可能會跑回待審核。請到「設定 → 一般 → 日期與時間」打開「自動設定」。")
     }
 
+    /// 1.17.3（審查 P3-6）：成員狀態卡——記錄上的那一批已送出，還有 N 筆被上傳視窗延後、在這台排隊。
+    /// `time` 是 `SettingsView.timeText` 排好的時間（和「已送出」「已是最新」同一種寫法）。
+    static func memberUploadBacklog(waiting: Int, time: String) -> String {
+        String(localized: "已送出一批，還有 \(waiting) 筆星星變動在這台排隊，建立家庭的手機合併這一批之後會接著送出（\(time)）。")
+    }
+
     /// 1.17.1 第二輪（D）：設定頁同步卡（N ≥ 1）。總覽橫幅用下面兩句拆成標題與說明。
     static func creatorQuiet(days: Int, stars: Int) -> String {
         String(localized: "建立家庭的裝置已超過 \(days) 天沒同步，這台的 \(stars) 顆星星要等它打開 App 才會進家庭資料。")

@@ -34946,6 +34946,30 @@
           }
         }
       }
+    },
+    "已送出一批，還有 %lld 筆星星變動在這台排隊，建立家庭的手機合併這一批之後會接著送出（%@）。": {
+      "comment": "1.17.3 審查 P3-6：成員狀態卡，上傳視窗延後的事件還在這台排隊；%lld=筆數，%@=時間",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One batch has been sent; %1$lld more star changes are queued on this device and will be sent after the family creator’s phone merges this batch (%2$@)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1回分を送信しました。この端末には送信待ちのほしの変動があと %1$lld 件あり、ファミリーを作成した端末がこの分を反映すると続けて送信されます（%2$@）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已送出一批，還有 %lld 筆星星變動在這台排隊，建立家庭的手機合併這一批之後會接著送出（%@）。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

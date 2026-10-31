@@ -186,6 +186,44 @@ final class MemberRecordUploadWindowTests: XCTestCase {
         XCTAssertNotNil(dto.dataJSON)
     }
 
+    // MARK: - 1.17.3（審查 P3-6）：視窗延後的事件反映在上傳狀態
+
+    /// 純函式：完整事件裡有 id 不在記錄上（被視窗延後）→「還有 N 筆在排隊」，寫了沒寫都一樣；沒有延後的照舊分
+    /// 「已送出」（這一輪寫了）與「已是最新」（沒寫）。以前沒寫就一律「已是最新」，視窗滿時會誤導。
+    func testUploadStateSaysHowManyEventsTheWindowHeldBack() {
+        let events = (0..<5).map { adjustment(at: t0.addingTimeInterval(Double($0) * 60)) }
+        let ids = events.map(\.id)
+        let at = t0.addingTimeInterval(3_600)
+        XCTAssertEqual(MemberUploadState.afterMemberWrite(wrote: false, events: events, onRecord: Set(ids.prefix(2)), at: at),
+                       .submittedWithBacklog(at: at, waiting: 3), "視窗滿而 noChange：不是「已是最新」")
+        XCTAssertEqual(MemberUploadState.afterMemberWrite(wrote: true, events: events, onRecord: Set(ids.prefix(4)), at: at),
+                       .submittedWithBacklog(at: at, waiting: 1), "這一輪寫了一窗、還有剩：一樣講排隊筆數")
+        XCTAssertEqual(MemberUploadState.afterMemberWrite(wrote: false, events: events, onRecord: Set(ids), at: at),
+                       .upToDate(at: at), "全部都在記錄上、沒寫：已是最新")
+        XCTAssertEqual(MemberUploadState.afterMemberWrite(wrote: true, events: events, onRecord: Set(ids), at: at),
+                       .submittedWaitingForMerge(at: at), "全部都在記錄上、這一輪寫了：已送出")
+        XCTAssertEqual(MemberUploadState.afterMemberWrite(wrote: false, events: [], onRecord: [], at: at),
+                       .upToDate(at: at), "沒有事件")
+        XCTAssertEqual(MemberUploadState.afterMemberWrite(wrote: false, events: [], onRecord: Set(ids), at: at),
+                       .upToDate(at: at), "記錄上多出來的（已經有結局、這一輪沒帶）不算排隊")
+    }
+
+    /// 狀態卡那一句：講出筆數與時間，三語都編進 App bundle（不是退回中文 key）。
+    func testUploadBacklogTextIsLocalized() throws {
+        let text = TwoWaySyncNoticeText.memberUploadBacklog(waiting: 1_234, time: "10:05")
+        XCTAssertTrue(text.contains("10:05"))
+        XCTAssertTrue(text.contains("1234") || text.contains("1,234"), text)
+        let key = "已送出一批，還有 %lld 筆星星變動在這台排隊，建立家庭的手機合併這一批之後會接著送出（%@）。"
+        for lproj in ["en", "ja", "zh-Hant"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            let value = bundle.localizedString(forKey: key, value: "MISSING", table: nil)
+            XCTAssertNotEqual(value, "MISSING", "\(lproj) 缺這一句")
+            XCTAssertTrue(value.contains("lld") && value.contains("@"), "\(lproj) 兩個參數都在：\(value)")
+            if lproj != "zh-Hant" { XCTAssertNotEqual(value, key, "\(lproj) 還是中文原文") }
+        }
+    }
+
     // MARK: - 工具
 
     private func general(_ src: String, _ dCur: Int, _ dTot: Int, at: Date? = nil) -> StarEvent {
