@@ -128,7 +128,10 @@ struct DoodlePaletteSwitcher: View {
                 .parentInk()
                 .scribbleUnderline()
 
-            HStack(spacing: 12) {
+            // 1.17.1：四格各佔等寬一欄（同 B／C 的主題色列與上方畫面風格卡的排法）。1.16 是 74pt 固定寬
+            // ＋間距 12＝332pt 靠左排：手機手繪塗鴉的卡內只有約 291pt，整張卡被撐寬、左右凸出上方的卡；
+            // iPad 的全寬卡則四格擠在左邊、右半空白。
+            HStack(spacing: Self.legacyTileSpacing) {
                 ForEach(DoodlePalette.allCases) { palette in
                     tile(palette)
                 }
@@ -186,10 +189,16 @@ struct DoodlePaletteSwitcher: View {
 
                 Self.legacyName(emoji: palette.emoji, name: palette.displayName)
             }
-            .padding(6)
+            // 左右不留 6pt：四格最窄 4×62＋3×4＝260pt，放得進手機的卡；欄寬由 maxWidth 平分。
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
+
+    /// 1.16 主題色格（62pt 寬）之間的最小間距；實際間距由等寬欄位撐開。
+    static let legacyTileSpacing: CGFloat = 4
 
     /// 主題色卡的名稱（1.16：emoji＋名稱、手寫字 13）。
     ///
