@@ -1328,6 +1328,34 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
     }
 
+    /// 審查 P3-1：舊版留下的 `expired` 裡有一筆已經進 A 的事件——這一輪一起清掉，之後（A 修剪了）不會再出現在成員記錄上。
+    func testResolvedEventsLeftInTheExpiredBucketArePrunedAndNeverResent() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let now = Date()
+        let old = StarEvent.general(src: "adj:old-expired", child: kid.id, dCur: 4, dTot: 4, ep: epoch, by: me,
+                                    at: now.addingTimeInterval(-95 * 86_400), now: now)
+        try outbox.appendPending(old, code: code, epoch: epoch)
+        try outbox.commit(ids: [old.id], code: code)
+        _ = try outbox.expire(now: now, code: code)          // 舊版（f0ecfb0 之前）會這樣移進 expired
+        XCTAssertEqual(outbox.expiredEvents(code: code).map(\.id), [old.id], "前置")
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world, applied: [old.id])
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(outbox.expiredEvents(code: code).isEmpty, "有了結局：expired 裡也清掉")
+
+        // 建立者那邊 A 修剪掉這個 id 之後，成員再跑一輪：它不在 outbox 任何一區，不會被送回記錄上。
+        await seedFamilyForMemberRoute(gateway, world: world)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let records = await gateway.memberRecords
+        XCTAssertFalse(StarEvent.decodeList(records[memberName]?.starEventsJSON).events.contains { $0.id == old.id },
+                       "A 修剪之後也不重送")
+    }
+
     /// §4.4 I3／I5：已經套用過的事件放到 90 天，照樣從 outbox 移除。1.17.1 第二輪（D）：沒有結局的那一筆**不再**變成
     /// 「沒能傳回」——它留在 outbox、照樣送出（建立者照伺服器時間計齡）；修正前這一支釘的是「移進 expired、提示一次」。
     /// 提示改成「建立家庭的裝置已超過 N 天沒同步」（`memberCreatorQuiet`）。

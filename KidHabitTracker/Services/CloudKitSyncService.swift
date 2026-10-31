@@ -2109,8 +2109,10 @@ final class CloudKitSyncService {
     /// （§4.6「家長略過了 N 筆」，事件只會被移除一次，所以提示要持久）。寫檔失敗就這一輪不移除、
     /// 也不累計（下一輪再試；那幾筆本來就會被 `mergeEvents` 濾掉，不會被重送或重算）。
     private func pruneResolvedMemberOutbox(code: String, extras: FamilyRecordExtras) {
-        let resolution = MemberOutboxResolution.resolve(committed: starOutbox.committedEvents(code: code),
-                                                        applied: extras.applied, decided: extras.decided)
+        // 1.17.1 第二輪審查（P3-1）：`expired` 裡（舊版留下的）有了結局的也一起清，不然 A 修剪之後會被重送。
+        let resolution = MemberOutboxResolution.resolve(
+            committed: starOutbox.committedEvents(code: code) + starOutbox.expiredEvents(code: code),
+            applied: extras.applied, decided: extras.decided)
         guard !resolution.resolvedIds.isEmpty else { return }
         do {
             try starOutbox.remove(ids: resolution.resolvedIds, code: code)
