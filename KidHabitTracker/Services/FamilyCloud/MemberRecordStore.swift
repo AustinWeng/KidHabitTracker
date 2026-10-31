@@ -650,13 +650,17 @@ struct MemberWriteInputs: Sendable {
     /// 名單上自己的 `absorbedTag` ==  記錄目前的 `recordChangeTag`（建立者已吸收完）。
     var absorbedTagMatches: Bool
     var now: Date
+    /// 1.17.2 H4-1：要不要套上傳視窗（`MemberRecordPlanner.uploadWindow`）。**只有成員路線（⑦）打開**：
+    /// §6 的啟用流程拿「寫上記錄的事件」反推要從 outbox 移除哪些（沒寫上去＝這次捨棄的），套了視窗會把沒送出的
+    /// 事件當成捨棄、從 outbox 刪掉（F2），所以那一條照舊整批寫（和 1.17.1 相同）。
+    var appliesUploadWindow: Bool
 
     init(recordName: String, code: String, me: String, existing: MemberRecordDTO?,
          rosterStatus: String?, snapshot: MemberSnapshotPayload?, events: [StarEvent],
          discarded: DiscardList, activation: MemberActivation?, epoch: String,
          baseCanonicalAt: Date? = nil, label: String? = nil, appVersion: String? = nil,
          hasLocalOnlyContent: Bool, differsFromCanonical: Bool, absorbedTagMatches: Bool,
-         now: Date = .now) {
+         now: Date = .now, appliesUploadWindow: Bool = false) {
         self.recordName = recordName
         self.code = code
         self.me = me
@@ -674,6 +678,7 @@ struct MemberWriteInputs: Sendable {
         self.differsFromCanonical = differsFromCanonical
         self.absorbedTagMatches = absorbedTagMatches
         self.now = now
+        self.appliesUploadWindow = appliesUploadWindow
     }
 }
 
@@ -767,24 +772,35 @@ enum MemberRecordPlanner {
         dto.epoch = inputs.epoch
         dto.activation = activation.encoded()
         dto.discardedJSON = inputs.discarded.isEmpty ? nil : inputs.discarded.encoded()
-        dto.starEventsJSON = inputs.events.isEmpty ? nil : StarEvent.encodeList(inputs.events, encoder: MemberRecordCoder.encoder)
         dto.baseCanonicalAt = inputs.baseCanonicalAt
         dto.label = inputs.label
         dto.appVersion = inputs.appVersion
         dto.schemaV = schemaVersion
         dto.updatedAt = inputs.now
+        // 4. 1.17.2 H4-1：上傳視窗。記錄上已有的事件一律帶上，新的依 at 由舊到新補到預算為止（配對同進）；
+        //    光是內容加上記錄上已有的事件就超過整筆預算時，內容延後送出（記錄縮小之後再送）。idle 判定（上面）看的是
+        //    **完整的** `inputs.events`；`unchanged`（下面）比的是視窗之後的 id 集合——視窗滿了、又沒有新的結局時是 noChange。
+        //    視窗只在成員路線打開（`appliesUploadWindow`，理由見那個欄位）；沒打開＝和 1.17.1 一樣整批寫。
+        let window = inputs.appliesUploadWindow && !idle
+            ? uploadWindow(events: inputs.events,
+                           recordedIds: Set(StarEvent.decodeList(inputs.existing?.starEventsJSON).events.map(\.id)),
+                           dataBytes: inputs.snapshot?.dataJSON.count ?? 0,
+                           otherBytes: otherFieldBytes(dto) + (inputs.snapshot?.contentHash.utf8.count ?? 0))
+            : UploadWindow(events: inputs.events, deferContent: false)
+        dto.starEventsJSON = window.events.isEmpty ? nil : StarEvent.encodeList(window.events, encoder: MemberRecordCoder.encoder)
+        let snapshot = window.deferContent ? nil : inputs.snapshot
         if idle {
             // idle／left 一定要**真的清掉**伺服器上的欄位，不是「不寫」——`memberFields`
             // 只覆寫非 nil 的 key，不清的話 200–300 KB 的家庭資料會留在公開庫（F14）。
             dto.clearedFields = [MemberRecordDTO.Field.dataJSON, MemberRecordDTO.Field.contentHash]
         } else {
-            dto.dataJSON = inputs.snapshot?.dataJSON
-            dto.contentHash = inputs.snapshot?.contentHash
-            if inputs.snapshot == nil {
+            dto.dataJSON = snapshot?.dataJSON
+            dto.contentHash = snapshot?.contentHash
+            if snapshot == nil {
                 dto.clearedFields = [MemberRecordDTO.Field.dataJSON, MemberRecordDTO.Field.contentHash]
             }
         }
-        if inputs.events.isEmpty { dto.clearedFields.insert(MemberRecordDTO.Field.starEventsJSON) }
+        if window.events.isEmpty { dto.clearedFields.insert(MemberRecordDTO.Field.starEventsJSON) }
         if inputs.discarded.isEmpty { dto.clearedFields.insert(MemberRecordDTO.Field.discardedJSON) }
         // PR7 驗收必修 3：沒有暱稱（從沒取過、或家長清空了）＝伺服器上也不留，下一輪比對才會相等。
         if inputs.label == nil { dto.clearedFields.insert(MemberRecordDTO.Field.label) }
@@ -804,6 +820,105 @@ enum MemberRecordPlanner {
             return .write(refreshed, base: existing)
         }
         return .write(dto, base: inputs.existing)
+    }
+
+    // MARK: 上傳視窗（1.17.2 H4-1，設計 DESIGN_sync_followups.md 第 2 節 (c)）
+
+    /// 事件 JSON 的上限。實測（`MemberRecordUploadWindowTests.testPrintsTheRealEncodedBytesOfEachEventKind`，memberId 用
+    /// 真的 userRecordName 形狀）一筆 273–298 B、1,000 筆混合平均 282 B；這個上限約可送 1,700–1,800 筆，
+    /// 建立者每一輪消化一窗。比 CloudKit 1 MB 低很多，是為了給 dataJSON（成員的家庭快照 200–300 KB）留位置。
+    static let uploadEventBytesCap = 512_000
+    /// 整筆記錄（dataJSON＋事件＋其他欄位＋額外開銷）的目標上限：和建立者記錄縮減門檻（§2.3）同一個 900 KB，
+    /// 比 CloudKit 單筆 1 MB（`FamilySnapshotSizeCheck.recordLimitBytes`）留 100 KB 餘裕。
+    static let uploadRecordBytesTarget = 900_000
+    /// 字串欄位（recordName、familyCode、memberId、state、epoch、label、appVersion…）與 CloudKit 記錄本身的開銷。
+    static let uploadRecordOverheadBytes = 8_192
+
+    struct UploadWindow: Sendable, Equatable {
+        /// 這一輪寫上記錄的事件（順序照 `events` 原樣）。
+        var events: [StarEvent]
+        /// 光是內容加上記錄上已有的事件就超過整筆預算 → 這一輪不送內容（dataJSON／contentHash 清掉）。
+        var deferContent: Bool
+    }
+
+    /// 成員記錄這一輪要帶的事件。規則（設計 H4-1）：
+    /// - 「已在記錄上」（id 屬於 `recordedIds`）的**一律帶上，永遠不丟**——X1 C2 規則成立的前提：記錄上的事件
+    ///   只會因為有了結局而消失。它們在 `events` 裡的配對（§4.9）也一起帶上。
+    /// - 其餘依 `at` 由舊到新（同時間比 id）逐筆加入；`StarEventSource.pairedDebit(of:)`／`pairedCredits(of:)`
+    ///   對得上、也在 `events` 裡的配對那一筆同進。
+    /// - 停止條件：事件 JSON 累計超過 `eventBytesCap`，或整筆（dataJSON＋事件＋`otherBytes`＋開銷）超過
+    ///   `recordBytesTarget`——放不下的那一組和之後的都留到下一窗（不跳過去塞比較小的，保持由舊到新）。
+    /// - 光是 dataJSON 加上已在記錄上的事件（還有新事件時，再加最舊的那一組）就超過 `recordBytesTarget` →
+    ///   `deferContent`，之後的計算不算 dataJSON。多算「最舊的那一組」是為了保證每一輪至少送得出一組：內容剛好卡在
+    ///   預算邊緣時，不延後內容的話新事件會永遠送不出去。
+    static func uploadWindow(events: [StarEvent],
+                             recordedIds: Set<UUID>,
+                             dataBytes: Int,
+                             otherBytes: Int,
+                             eventBytesCap: Int = uploadEventBytesCap,
+                             recordBytesTarget: Int = uploadRecordBytesTarget) -> UploadWindow {
+        guard !events.isEmpty else { return UploadWindow(events: [], deferContent: false) }
+        let encoder = MemberRecordCoder.encoder
+        var sizes: [UUID: Int] = [:]
+        func size(_ event: StarEvent) -> Int {
+            if let known = sizes[event.id] { return known }
+            // ＋1：陣列裡的逗號。編不出來（理論上不會）就當成 1 KB，寧可少送。
+            let bytes = ((try? encoder.encode(event))?.count ?? 1_024) + 1
+            sizes[event.id] = bytes
+            return bytes
+        }
+        let byId = Dictionary(events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func group(of event: StarEvent) -> [StarEvent] {
+            var sources = StarEventSource.pairedCredits(of: event.src)
+            if let debit = StarEventSource.pairedDebit(of: event.src) { sources.append(debit) }
+            return [event] + sources.compactMap { byId[StarEventLedger.eventId(src: $0)] }.filter { $0.id != event.id }
+        }
+        var included: Set<UUID> = []
+        var eventBytes = 2   // []
+        func take(_ members: [StarEvent]) {
+            for member in members where included.insert(member.id).inserted { eventBytes += size(member) }
+        }
+
+        for event in events where recordedIds.contains(event.id) { take(group(of: event)) }
+        let fixedBytes = otherBytes + uploadRecordOverheadBytes
+        let fresh = events.filter { !included.contains($0.id) }
+            .sorted { ($0.at, $0.id.uuidString) < ($1.at, $1.id.uuidString) }
+        // 內容要讓得出至少一組新事件的位置：不然內容剛好卡在預算邊緣時，新事件會永遠送不出去。
+        let firstGroupBytes = fresh.first.map { group(of: $0).filter { !included.contains($0.id) }
+            .reduce(0) { $0 + size($1) } } ?? 0
+        let deferContent = dataBytes + eventBytes + firstGroupBytes + fixedBytes > recordBytesTarget
+        let contentBytes = deferContent ? 0 : dataBytes
+
+        for event in fresh where !included.contains(event.id) {
+            let members = group(of: event).filter { !included.contains($0.id) }
+            let groupBytes = members.reduce(0) { $0 + size($1) }
+            guard eventBytes + groupBytes <= eventBytesCap,
+                  contentBytes + eventBytes + groupBytes + fixedBytes <= recordBytesTarget else { break }
+            take(members)
+        }
+        return UploadWindow(events: events.filter { included.contains($0.id) }, deferContent: deferContent)
+    }
+
+    /// 視窗以外、會上記錄的欄位大小（activation、捨棄清單、暱稱、版本…）。
+    private static func otherFieldBytes(_ dto: MemberRecordDTO) -> Int {
+        (dto.activation?.count ?? 0) + (dto.discardedJSON?.count ?? 0)
+            + (dto.label?.utf8.count ?? 0) + (dto.appVersion?.utf8.count ?? 0) + (dto.epoch?.utf8.count ?? 0)
+    }
+
+    /// 1.17.2 H4-1 的診斷代號（只進同步實驗室，不出畫面文字）。
+    static let contentDeferredCode = "content-deferred"
+
+    /// 這一輪要寫的（或沒有寫時記錄上目前的）是不是「內容延後送出」：狀態是 active、卻沒有 dataJSON。
+    /// 成員路線每一輪都帶內容，active 卻沒有內容只可能是視窗延後了它。
+    static func contentDeferred(plan: MemberWritePlan, existing: MemberRecordDTO?) -> Bool {
+        switch plan {
+        case .write(let dto, _):
+            return dto.state == MemberRecordState.active && dto.dataJSON == nil
+        case .skip(.noChange):
+            return existing?.state == MemberRecordState.active && existing?.dataJSON == nil
+        case .skip:
+            return false
+        }
     }
 
     /// 要寫的內容和記錄上目前的值是不是逐欄相同。

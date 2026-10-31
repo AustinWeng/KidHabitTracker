@@ -1494,7 +1494,9 @@ final class CloudKitSyncService {
             hasLocalOnlyContent: hasLocalOnlyContent,
             differsFromCanonical: differsFromCanonical,
             absorbedTagMatches: mine?.absorbedTag != nil && mine?.absorbedTag == existing?.recordChangeTag,
-            now: now
+            now: now,
+            // 1.17.2 H4-1：成員路線套上傳視窗（記錄一定小於 1 MB；沒送出的留在 outbox，下一輪再送）。
+            appliesUploadWindow: true
         )
         let plan = MemberRecordPlanner.plan(inputs)
         let applied = gate.extras.applied
@@ -1540,6 +1542,10 @@ final class CloudKitSyncService {
         if let uploaded = saved ?? existing {
             let onRecord = Set(StarEvent.decodeList(uploaded.starEventsJSON).events.map(\.id))
             try? starOutbox.markUploaded(ids: onRecord, at: uploaded.modificationDate ?? writeStartedAt, code: code)
+        }
+        // 1.17.2 H4-1：記錄太大、這一輪內容延後送出（事件照送）。只記診斷代號，不出畫面文字。
+        if MemberRecordPlanner.contentDeferred(plan: plan, existing: existing) {
+            memberRecordDiagnostic = MemberRecordPlanner.contentDeferredCode
         }
         // ⑧ F12：成員路線的每一條出口都是 false。
         return false

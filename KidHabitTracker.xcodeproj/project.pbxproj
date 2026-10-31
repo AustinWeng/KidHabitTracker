@@ -127,6 +127,7 @@
 		7772E09786B813F0093EEEAC /* AvatarPickerGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFC41B5B7D6B07FB57FADE7F /* AvatarPickerGrid.swift */; };
 		780504A63AC515A9F04E4852 /* ParentDoodleComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D9EBC08817C55B7847EE80 /* ParentDoodleComponents.swift */; };
 		78B5A6BE237C1CBFCCAE3323 /* AppConfigSwitchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 621DE58685297C6B72F479C9 /* AppConfigSwitchTests.swift */; };
+		78D0DA6B0D058E7F6D21FF1D /* MemberRecordUploadWindowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E95EB18FE9517490B08C548A /* MemberRecordUploadWindowTests.swift */; };
 		7A616E231D7BB1BB5BA59642 /* MergeSemanticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 663C4CD7181F410D2F4B8B2F /* MergeSemanticsTests.swift */; };
 		7B36D1A3988531D0835BEF80 /* TimeTravelHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3758BB345EDE9361085E524B /* TimeTravelHarness.swift */; };
 		7BA7F18289F8FC88E6D2B8C3 /* TravelStampView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11E2A22FF4CEF3F341D7DFD9 /* TravelStampView.swift */; };
@@ -581,6 +582,7 @@
 		E66216E9B60F601AC3130239 /* TravelShareDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelShareDiff.swift; sourceTree = "<group>"; };
 		E81AEF5A389C368A76BE1D5C /* TravelShareTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelShareTypes.swift; sourceTree = "<group>"; };
 		E8B3AFAA69AB2E878A72641B /* FamilyRosterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyRosterTests.swift; sourceTree = "<group>"; };
+		E95EB18FE9517490B08C548A /* MemberRecordUploadWindowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberRecordUploadWindowTests.swift; sourceTree = "<group>"; };
 		EA447AD63D0CCC5F52501C29 /* MascotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MascotView.swift; sourceTree = "<group>"; };
 		EC3EF2D9D456DE26E6187116 /* AvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarView.swift; sourceTree = "<group>"; };
 		EE3FAF9B2EEBCBB744854DDE /* MakeupClampTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MakeupClampTests.swift; sourceTree = "<group>"; };
@@ -634,6 +636,7 @@
 				B6FF61C4DC140834D6198646 /* MemberMergeGateTests.swift */,
 				6694F00423287FEAE93E6C58 /* MemberOutboxSiblingResolutionTests.swift */,
 				7DBB6F38FA2A17E74F6B359A /* MemberRecordStoreTests.swift */,
+				E95EB18FE9517490B08C548A /* MemberRecordUploadWindowTests.swift */,
 				1DAA655193023A861131A411 /* MemberRouteTests.swift */,
 				2B18D8FD1FE34FA0FBAC0ECF /* PendingPublishJournalTests.swift */,
 				FD7270C10EBF76067710B9F9 /* PreActivationStarRestoreTests.swift */,
@@ -1434,6 +1437,7 @@
 				290D6D3EFEA7448D8D6DEB9E /* MemberMergeGateTests.swift in Sources */,
 				CCFC8D08908727445B8961C5 /* MemberOutboxSiblingResolutionTests.swift in Sources */,
 				65C361B64248734FB91EC570 /* MemberRecordStoreTests.swift in Sources */,
+				78D0DA6B0D058E7F6D21FF1D /* MemberRecordUploadWindowTests.swift in Sources */,
 				D1086584B5E4EA7E58225563 /* MemberRouteTests.swift in Sources */,
 				7A616E231D7BB1BB5BA59642 /* MergeSemanticsTests.swift in Sources */,
 				FF90BAB01C7CE0854F97E5F0 /* MyProfileLegacyLookTests.swift in Sources */,

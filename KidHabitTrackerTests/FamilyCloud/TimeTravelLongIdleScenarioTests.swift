@@ -10,6 +10,7 @@ import XCTest
 /// | G10 | 骨架：`advance` 推 A／已決定的天數與建立者鏡像 | `testHarness_advanceAgesExtDays` |
 /// | X1-a | T2：成員 iPad 閒置 125 天，A 在第 121 天修剪 | `testX1_T2_memberIdle125Days_eventAppliedOnce` |
 /// | X1-b | 同一個 Apple ID 的兄弟裝置天天用、這台閒置 125 天 | `testX1_siblingIdle125Days_outboxEventNotResent` |
+/// | H4 | T1：建立者久未開，成員累積 4,500 筆（事件超過 1 MB） | `testH4_T1_creatorAway_backlogDrainsWithoutLimitExceeded` |
 @MainActor
 final class TimeTravelLongIdleScenarioTests: TimeTravelSyncHarness {
 
@@ -148,5 +149,61 @@ final class TimeTravelLongIdleScenarioTests: TimeTravelSyncHarness {
         try await creatorRound(p, at: 125, "X1-b-4 第 125 天建立者")
         let canonical = try await requireServerKid(kid).currentStars
         XCTAssertEqual(canonical, base + earned.delta, "X1-b：canonical 不重複套用")
+    }
+
+    // MARK: - H4：成員記錄的成長上限（建立者久未開，積壓分好幾窗送完）
+
+    /// T1：建立者 iPad 很久沒開，成員手機在 200 天裡累積了 N 筆校正（+1）。N 筆的事件 JSON 超過 1 MB（實測每筆約
+    /// 250 B；骨架的 memberId 比真的 Apple ID 短，所以 N 取 4,500 才確定超過）。
+    /// 目標（H4-1）：成員記錄一律寫得進去（≤ 900 KB、沒有 too-large），建立者每一輪消化一窗、成員下一輪送下一窗，
+    /// 最多 5 個來回送完；canonical 只增不減、最後＝10＋N，A 剛好 N 筆，兩台本機都＝canonical，沒有 §4.8 旗標。
+    /// 修復前（G4 生效）：整筆超過 1 MB → `too-large`，記錄停在舊版，事件永遠送不出去。
+    func testH4_T1_creatorAway_backlogDrainsWithoutLimitExceeded() async throws {
+        let p = try await bringUp(kidStars: 10)
+        let kid = p.seed.kidId
+        let backlog = 4_500
+        try await bulkFillOutbox(on: p.member, kid: kid, count: backlog)
+        XCTAssertEqual(p.member.stars(kid), 10 + backlog, "前置：手機本機＝10＋N")
+
+        try await memberRound(p, "H4-0 手機送出第一窗")
+        XCTAssertNil(p.member.service.memberRecordDiagnostic, "H4：成員記錄寫得進去（沒有 too-large）")
+        let firstBytes = await bulkMemberRecordBytes()
+        XCTAssertLessThanOrEqual(firstBytes, MemberRecordPlanner.uploadRecordBytesTarget, "H4：整筆 ≤ 900 KB")
+        let firstWindow = await memberRecordEvents().count
+        XCTAssertGreaterThan(firstWindow, 0)
+        XCTAssertLessThan(firstWindow, backlog, "H4：一窗送不完（分好幾輪）")
+        print("[H4] 第一窗 \(firstWindow) 筆、記錄 \(firstBytes) B")
+        XCTAssertEqual(p.member.stars(kid), 10 + backlog, "H4：顯示值看完整事件，不是只看視窗")
+
+        var canonical = 10
+        var rounds = 0
+        while rounds < 5 {
+            rounds += 1
+            try await creatorRound(p, "H4-\(rounds) 建立者消化一窗")
+            let now = try await requireServerKid(kid).currentStars
+            XCTAssertGreaterThanOrEqual(now, canonical, "H4：canonical 只增不減")
+            XCTAssertLessThanOrEqual(now, 10 + backlog, "H4：canonical 不超過 10＋N")
+            canonical = now
+            try await memberRound(p, "H4-\(rounds) 手機送下一窗")
+            XCTAssertNil(p.member.service.memberRecordDiagnostic, "H4：第 \(rounds) 輪成員記錄照樣寫得進去")
+            let bytes = await bulkMemberRecordBytes()
+            XCTAssertLessThanOrEqual(bytes, MemberRecordPlanner.uploadRecordBytesTarget)
+            if await memberRecordEvents().isEmpty { break }
+        }
+        let leftOnRecord = await memberRecordEvents().count
+        XCTAssertEqual(leftOnRecord, 0, "H4：\(rounds) 個來回內送完")
+        try await creatorRound(p, "H4-收尾 建立者")
+        try await memberRound(p, "H4-收尾 手機")
+
+        let final = try await requireServerKid(kid)
+        XCTAssertEqual(final.currentStars, 10 + backlog, "H4：canonical＝10＋N")
+        let applied = await bulkServerApplied()
+        XCTAssertEqual(applied.count, backlog, "H4：A 剛好 N 筆")
+        XCTAssertEqual(p.member.stars(kid), 10 + backlog, "H4：手機本機＝canonical")
+        XCTAssertEqual(p.creator.stars(kid), 10 + backlog, "H4：建立者本機＝canonical")
+        await switchTo(p.member)
+        XCTAssertTrue(TimeTravelAdapter.unexplainedChildIds(code: code).isEmpty, "H4：手機沒有 §4.8 旗標")
+        await switchTo(p.creator)
+        XCTAssertTrue(TimeTravelAdapter.unexplainedChildIds(code: code).isEmpty, "H4：建立者沒有 §4.8 旗標")
     }
 }
