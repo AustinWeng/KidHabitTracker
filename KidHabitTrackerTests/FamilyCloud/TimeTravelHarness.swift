@@ -303,6 +303,9 @@ class TimeTravelSyncHarness: XCTestCase {
             await TimeTravelAdapter.shiftServerModificationDates(gateway, writtenSince: .distantPast, by: delta)
         }
         serverLag = seconds
+        // 1.17.1 第二輪（S1 補）：寫入的**當下**就回伺服器時間（真的 CloudKit 在 save 的回應裡就是伺服器時鐘）。以前只在
+        // 這一輪收尾才把時間往回推，產品在同一輪拿 save 回來的 modificationDate 量時鐘偏差時看到的是建立者的時鐘，量不到。
+        await hooked.setServerLag(seconds)
     }
 
     // MARK: - 一輪同步
@@ -484,9 +487,13 @@ class TimeTravelSyncHarness: XCTestCase {
     func shiftLocalClock(of device: TimeTravelDevice, kid kidId: UUID, by seconds: TimeInterval) async throws {
         await switchTo(device)
         let child = try XCTUnwrap(device.kid(kidId))
+        let before = child.starsUpdatedAt
         child.starsUpdatedAt = child.starsUpdatedAt?.addingTimeInterval(seconds)
         try device.context.save()
         try TimeTravelAdapter.ageOutbox(device.outbox, code: code, by: -seconds)
+        // 1.17.1 第二輪（S1 補）：§4.8 出處裡這個小孩的時鐘是同一個時鐘寫的（PointsService 記事件時累加），一起推——
+        // 只推星星時鐘會造出「本機≠出處」的假 §4.8 差異（檔頭「刻意不推」那一條的同一個理由）。
+        TimeTravelAdapter.shiftSelfWrittenClock(code: code, kid: kidId, from: before, by: seconds)
     }
 
     /// 家庭設定「每日完成獎勵」開、`stars` 顆（家庭層的本機設定，不進快照），並給小孩一筆連續紀錄。
@@ -641,10 +648,20 @@ actor HookedFamilyCloudGateway: FamilyCloudGateway {
 
     let base: FakeFamilyCloudGateway
     private var memberFetchHook: (@MainActor @Sendable ([String]) async -> Void)?
+    /// F4：伺服器時鐘比建立者（＝測試行程的 `Date()`）慢幾秒。寫入的當下就把伺服器時間往回推，回應裡帶的也是它。
+    private var serverLag: TimeInterval = 0
 
     init(base: FakeFamilyCloudGateway) { self.base = base }
 
     func setMemberFetchHook(_ hook: (@MainActor @Sendable ([String]) async -> Void)?) { memberFetchHook = hook }
+    func setServerLag(_ seconds: TimeInterval) { serverLag = seconds }
+
+    private func lagStoredFamilyRecord(_ name: String) async -> Date? {
+        guard serverLag != 0, var record = await base.records[name] else { return nil }
+        record.modificationDate = record.modificationDate.addingTimeInterval(-serverLag)
+        await base.setRecord(name, record)
+        return record.modificationDate
+    }
 
     func currentUserRecordName() async -> String? { await base.currentUserRecordName() }
     func invalidateIdentityCache() async { await base.invalidateIdentityCache() }
@@ -653,11 +670,14 @@ actor HookedFamilyCloudGateway: FamilyCloudGateway {
     @discardableResult
     func saveFamilyRecord(base record: FamilyRecordDTO?, name: String,
                           fields: [String: FamilyFieldValue]) async throws -> FamilyRecordDTO {
-        try await base.saveFamilyRecord(base: record, name: name, fields: fields)
+        var saved = try await base.saveFamilyRecord(base: record, name: name, fields: fields)
+        if let lagged = await lagStoredFamilyRecord(name) { saved.modificationDate = lagged }
+        return saved
     }
 
     func saveOverwritingFamilyRecord(name: String, fields: [String: FamilyFieldValue]) async throws {
         try await base.saveOverwritingFamilyRecord(name: name, fields: fields)
+        _ = await lagStoredFamilyRecord(name)
     }
 
     func deleteRecord(name: String) async throws { try await base.deleteRecord(name: name) }
@@ -674,7 +694,13 @@ actor HookedFamilyCloudGateway: FamilyCloudGateway {
 
     @discardableResult
     func saveMemberRecord(base record: MemberRecordDTO?, dto: MemberRecordDTO) async throws -> MemberRecordDTO {
-        try await base.saveMemberRecord(base: record, dto: dto)
+        var saved = try await base.saveMemberRecord(base: record, dto: dto)
+        if serverLag != 0, var stored = await base.memberRecords[dto.recordName], let modified = stored.modificationDate {
+            stored.modificationDate = modified.addingTimeInterval(-serverLag)
+            await base.setMemberRecord(stored)
+            saved.modificationDate = stored.modificationDate
+        }
+        return saved
     }
 
     func deletePrivateMirrorZone() async throws { try await base.deletePrivateMirrorZone() }
@@ -740,6 +766,15 @@ enum TimeTravelAdapter {
 
     static func unexplainedChildIds(code: String) -> Set<UUID> {
         Set(UnexplainedStarStore.load(code: code).keys)
+    }
+
+    // MARK: §4.8 出處（`SelfWrittenStars`）
+
+    /// 出處裡這個小孩的時鐘若正是 `from`（同一個時鐘寫的），一起往前／後推 `seconds`。
+    static func shiftSelfWrittenClock(code: String, kid: UUID, from clock: Date?, by seconds: TimeInterval) {
+        guard let clock, var anchor = SelfWrittenStars.load(code: code)[kid], anchor.starsUpdatedAt == clock else { return }
+        anchor.starsUpdatedAt = clock.addingTimeInterval(seconds)
+        SelfWrittenStars.record([kid: anchor], code: code)
     }
 
     // MARK: 成員狀態卡的「沒能傳回」（outbox 的 expired 桶）

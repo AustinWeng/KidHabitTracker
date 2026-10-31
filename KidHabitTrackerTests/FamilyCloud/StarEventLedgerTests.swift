@@ -1568,11 +1568,37 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertEqual(CreatorClockSkew.aheadBy(roundStartedAt: t(600), serverModifiedAt: t(5)), 595, "快了將近 10 分鐘")
         XCTAssertEqual(CreatorClockSkew.aheadBy(roundStartedAt: t(0), serverModifiedAt: t(2)), 0, "慢或準：0")
         XCTAssertNil(CreatorClockSkew.aheadBy(roundStartedAt: t(0), serverModifiedAt: nil))
-        XCTAssertEqual(CreatorClockSkew.serverNow(localNow: t(600), code: "C1", in: defaults), t(600), "沒量過：本機 now")
+        XCTAssertNil(CreatorClockSkew.serverNow(localNow: t(600), code: "C1", in: defaults), "沒量過：照舊用本機 now")
         CreatorClockSkew.note(595, code: "C1", in: defaults)
         XCTAssertEqual(CreatorClockSkew.serverNow(localNow: t(700), code: "C1", in: defaults), t(105))
+        CreatorClockSkew.note(120, code: "C1", in: defaults)
+        XCTAssertNil(CreatorClockSkew.serverNow(localNow: t(700), code: "C1", in: defaults), "快不到 5 分鐘：照舊")
         CreatorClockSkew.note(0, code: "C1", in: defaults)
-        XCTAssertEqual(CreatorClockSkew.serverNow(localNow: t(700), code: "C1", in: defaults), t(700), "時鐘修好：回到 0")
+        XCTAssertNil(CreatorClockSkew.serverNow(localNow: t(700), code: "C1", in: defaults), "時鐘修好：回到 0")
+        // 第一次量到（用掉的是 0）、或時鐘剛變快：同一次同步補一輪把剛寫出去的時鐘拉回；量到的和用掉的差不多就不補。
+        XCTAssertTrue(CreatorClockSkew.needsCorrection(used: 0, measured: 600))
+        XCTAssertFalse(CreatorClockSkew.needsCorrection(used: 600, measured: 598))
+        XCTAssertFalse(CreatorClockSkew.needsCorrection(used: 0, measured: 200))
+        XCTAssertFalse(CreatorClockSkew.needsCorrection(used: 0, measured: nil))
+    }
+
+    /// E：這台時鐘已知偏快（給了 serverClock）時，B 的時鐘落在伺服器時間的未來超過 5 分鐘（＝之前用偏快的時鐘寫的）就拉回
+    /// 伺服器時間——值有變的小孩不再「比 B 新一秒」、值沒變的小孩也一樣只改時鐘；不然 canonical 的時鐘永遠留在成員的未來。
+    func testFutureBaselineClockIsPulledBackWhenTheCreatorClockIsKnownToBeFast() {
+        let event = award(child: childA, assignment: UUID(), stars: 2)
+        var fast = input(base: baseline([(childA, 10, 40), (childB, 7, 7)], clock: t(600)),
+                         candidates: dated([event]), now: t(600))
+        fast.serverClock = t(0)
+        let result = StarEventLedger.apply(fast)
+        XCTAssertEqual(result.values[childA]?.currentStars, 12)
+        XCTAssertEqual(result.values[childA]?.starsUpdatedAt, t(0), "值有變：拉回伺服器時間，不是 B＋1 秒")
+        XCTAssertEqual(result.values[childB]?.currentStars, 7)
+        XCTAssertEqual(result.values[childB]?.starsUpdatedAt, t(0), "值沒變：只把時鐘拉回")
+
+        // B 只比伺服器時間快一點點（容忍內）：照常比 B 新一秒。
+        var near = input(base: baseline([(childA, 10, 40)], clock: t(60)), candidates: dated([event]), now: t(600))
+        near.serverClock = t(0)
+        XCTAssertEqual(StarEventLedger.apply(near).values[childA]?.starsUpdatedAt, t(61))
     }
 
     func testStarsClockIsUntouchedWhenNothingChanged() {

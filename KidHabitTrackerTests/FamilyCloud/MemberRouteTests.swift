@@ -539,10 +539,10 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty, "這是解釋得了的差異")
     }
 
-    /// §4.4 I3／I5、§4.5：成員端 outbox 超過 90 天（以本機記錄時間 `at` 為準）的事件在**回合開頭**移進 `expired`。
-    /// 1.17.1 第二輪（D）：`expired` 只影響提示——這台自己還沒有結局的事件不管多老，照樣送去成員記錄、照樣算進顯示值
-    /// （年齡由建立者以成員記錄的伺服器時間判）。修正前這一支釘的是「過期的不送、顯示值不算」：建立者 90 天沒開，
-    /// 成員的星星（含保留事件 K）先從顯示值掉下去，建立者一開又回來（F2）。
+    /// §4.4 I3／I5、§4.5：成員端 outbox 超過 90 天（以本機記錄時間 `at` 為準）的事件。
+    /// 1.17.1 第二輪（D）：這台自己還沒有結局的事件不管多老，**留在 outbox**（不移進 `expired`，不是「沒能傳回」）、
+    /// 照樣送去成員記錄、照樣算進顯示值（年齡由建立者以成員記錄的伺服器時間判）。修正前這一支釘的是「過期的移進 expired、
+    /// 不送、顯示值不算」：建立者 90 天沒開，成員的星星（含保留事件 K）先從顯示值掉下去，建立者一開又回來（F2）。
     func testOwnEventsOlderThan90DaysStillReachTheRecordAndTheDisplay() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("MemberRouteTests-\(UUID().uuidString)", isDirectory: true)
@@ -571,8 +571,8 @@ final class MemberRouteTests: XCTestCase {
         let saved = try XCTUnwrap(records[memberName])
         XCTAssertEqual(Set(StarEvent.decodeList(saved.starEventsJSON).events.map(\.id)), [stale.id, fresh.id],
                        "第 91 天的那一筆照樣送（記錄上帶著，建立者照伺服器時間計齡）")
-        XCTAssertEqual(outbox.expiredEvents(code: code).map(\.id), [stale.id], "移進 expired：只影響提示")
-        XCTAssertEqual(outbox.allEvents(code: code).map(\.event.id), [fresh.id])
+        XCTAssertTrue(outbox.expiredEvents(code: code).isEmpty, "還沒有結局：不移進 expired")
+        XCTAssertEqual(Set(outbox.allEvents(code: code).map(\.event.id)), [stale.id, fresh.id])
         XCTAssertEqual(kid.currentStars, 103, "本機顯示值 ＝ canonical 0 ＋ 3 ＋ 第 91 天的 100（不套 90 天窗口）")
     }
 
@@ -1327,9 +1327,10 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertTrue(UnexplainedStarStore.load(code: code).isEmpty)
     }
 
-    /// §4.4 I3／I5：已經套用過的事件放到 90 天，也不會變成「沒能傳回」（先移除、再過期）；
-    /// 真的沒有結局的過期事件提示一次，按［知道了］之後不再出現。
-    func testOnlyUnresolvedStaleEventsBecomeTheExpiredNotice() async throws {
+    /// §4.4 I3／I5：已經套用過的事件放到 90 天，照樣從 outbox 移除。1.17.1 第二輪（D）：沒有結局的那一筆**不再**變成
+    /// 「沒能傳回」——它留在 outbox、照樣送出（建立者照伺服器時間計齡）；修正前這一支釘的是「移進 expired、提示一次」。
+    /// 提示改成「建立家庭的裝置已超過 N 天沒同步」（`memberCreatorQuiet`）。
+    func testStaleOwnEventsAreNotReportedAsLost() async throws {
         let outbox = try makeTemporaryOutbox()
         let world = try makeWorld()
         let kid = try XCTUnwrap(world.profiles.first)
@@ -1348,17 +1349,13 @@ final class MemberRouteTests: XCTestCase {
 
         _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
 
-        XCTAssertEqual(outbox.expiredEvents(code: code).map(\.id), [staleLost.id],
-                       "套用過的那一筆先被移除，不會被當成「沒能傳回」")
-        XCTAssertEqual(service.memberExpiredStarEvents, 1)
-        XCTAssertEqual(TwoWaySyncNoticeText.expired(service.memberExpiredStarEvents),
-                       String(localized: "有 1 筆星星變動超過 90 天沒能傳回，已不再嘗試。"))
-
-        service.acknowledgeExpiredStarEvents()
-        XCTAssertEqual(service.memberExpiredStarEvents, 0)
-        XCTAssertEqual(SeenExpiredStarEvents.ids(code: code), [staleLost.id])
-        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
-        XCTAssertEqual(service.memberExpiredStarEvents, 0, "看過就不再提示")
+        XCTAssertEqual(outbox.allEvents(code: code).map(\.event.id), [staleLost.id], "套用過的那一筆移除，沒結局的留著")
+        XCTAssertTrue(outbox.expiredEvents(code: code).isEmpty, "不移進 expired")
+        XCTAssertEqual(service.memberExpiredStarEvents, 0, "不出「沒能傳回」")
+        let records = await gateway.memberRecords
+        XCTAssertTrue(StarEvent.decodeList(records[memberName]?.starEventsJSON).events.contains { $0.id == staleLost.id },
+                      "照樣送去成員記錄")
+        XCTAssertEqual(kid.currentStars, 6, "照樣算進顯示值（canonical 0 ＋ 6）")
     }
 
     /// PR7 驗收必修 5 的安全閘：開關關閉（回到 1.16 路線）時，只屬於雙向路線的畫面狀態一起收掉——

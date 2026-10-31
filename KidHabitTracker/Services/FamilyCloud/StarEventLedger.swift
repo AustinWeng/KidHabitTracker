@@ -454,8 +454,9 @@ struct StarApplyInput: Sendable {
     /// 成員記錄的伺服器時間判（記錄每 30 天會被重寫，建立者那邊一直是新的）；成員端拿 `at` 估年齡、90 天就從顯示值
     /// 拿掉，會在建立者久未開啟時讓星星先掉、建立者開了又回來（F2）。建立者套用一律 false。
     var ignoresAcceptanceWindow: Bool
-    /// 1.17.1 第二輪（E）：建立者前推星星時鐘用的「伺服器現在時間」估計值＝本機 now − 上一次成功發布量到的時鐘偏差
-    /// （`CreatorClockSkew`）。用建立者本機 now 的話，建立者裝置時鐘快 Δ 時 canonical 的時鐘落在成員的「未來」：
+    /// 1.17.1 第二輪（E）：建立者前推星星時鐘用的「伺服器現在時間」估計值＝本機 now − 量到的時鐘偏差
+    /// （`CreatorClockSkew`；只在偏差超過 `MemberMergeGate.clockSkewAllowance` 時給，沒給＝照舊用 now）。
+    /// 給了的時候，B 的時鐘落在它的未來超過容忍也一併拉回（見 `apply` 的時鐘那一段）。用建立者本機 now 的話，建立者裝置時鐘快 Δ 時 canonical 的時鐘落在成員的「未來」：
     /// 成員本機剛加的星在 ③ 的最後寫入者勝被蓋回舊值（要到 ⑥a 才補回），同 Apple ID 1.16 裝置鏡射來的星星也在 ③ 就被
     /// 蓋掉（F4）。nil＝沒量過，退回 `now`。
     ///
@@ -841,10 +842,22 @@ enum StarEventLedger {
             }
             let changed = value.currentStars != baseValue.currentStars
                 || value.totalStarsEarned != baseValue.totalStarsEarned
-            if changed, input.clockPolicy == .advanceWhenChanged {
-                let bumped = (baseValue.starsUpdatedAt ?? .distantPast).addingTimeInterval(1)
-                // 1.17.1 第二輪（E）：用伺服器時間的估計，不用建立者本機的 now（F4）。
-                value.starsUpdatedAt = max(input.serverClock ?? input.now, bumped)
+            if input.clockPolicy == .advanceWhenChanged {
+                if let serverNow = input.serverClock {
+                    // 1.17.1 第二輪（E）：這台時鐘已知偏快——用伺服器時間的估計，不用本機 now（F4）。B 的時鐘在伺服器時間的
+                    // 未來超過容忍（＝這台之前用偏快的時鐘寫的）就**拉回**伺服器時間，值沒變的小孩也一樣：不然 V 永遠得比 B 新，
+                    // canonical 的時鐘一直留在成員的未來。只動時鐘、值不變，已經採用 B 的裝置值本來就一樣。
+                    let baseClock = baseValue.starsUpdatedAt ?? .distantPast
+                    let futureBase = baseClock > serverNow.addingTimeInterval(MemberMergeGate.clockSkewAllowance)
+                    if futureBase {
+                        value.starsUpdatedAt = serverNow
+                    } else if changed {
+                        value.starsUpdatedAt = max(serverNow, baseClock.addingTimeInterval(1))
+                    }
+                } else if changed {
+                    let bumped = (baseValue.starsUpdatedAt ?? .distantPast).addingTimeInterval(1)
+                    value.starsUpdatedAt = max(input.now, bumped)
+                }
             }
             result.values[child] = value
         }
