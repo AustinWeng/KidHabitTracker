@@ -275,6 +275,8 @@ final class MemberDepartureTests: XCTestCase {
                 .save(code: c, in: defaults)
             // F30：開關關閉期間擋住「拒絕」的持久清單也是這個代碼的本機同步狀態。
             RedemptionDenyHold.replace([UUID()], code: c, in: defaults)
+            // 1.17.1 第二輪審查（P3-5）：建立者量到的時鐘偏差。
+            CreatorClockSkew.note(600, code: c, in: defaults)
         }
 
         let vault = DeletionVault.sibling(of: outbox.directory)
@@ -296,6 +298,8 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertNotNil(MemberSyncState.load(code: other, in: defaults))
         XCTAssertTrue(RedemptionDenyHold.load(code: code, in: defaults).isEmpty, "F30 的持久清單跟著清")
         XCTAssertEqual(RedemptionDenyHold.load(code: other, in: defaults).count, 1, "別的代碼的清單不動")
+        XCTAssertEqual(CreatorClockSkew.load(code: code, in: defaults), 0, "P3-5：時鐘偏差跟著清")
+        XCTAssertEqual(CreatorClockSkew.load(code: other, in: defaults), 600, "別的代碼的偏差不動")
 
         MemberDeparture.clearLocalSyncState(code: "", outbox: outbox, creatorStore: creatorStore, defaults: defaults)
         XCTAssertNotNil(creatorStore.loadMirror(code: other), "空代碼什麼都不做")

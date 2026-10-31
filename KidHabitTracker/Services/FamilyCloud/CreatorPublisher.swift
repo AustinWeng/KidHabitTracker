@@ -370,6 +370,13 @@ enum CreatorClockSkew {
         return max(0, defaults.double(forKey: key(code: code)))
     }
 
+    /// 1.17.1 第二輪審查（P3-5）：離開家庭、「只清除這台」、刪除整個家庭時跟著清（`MemberDeparture.clearLocalSyncState`）——
+    /// 重新加入同一個代碼後的第一次發布不該用舊的偏差。
+    static func clear(code: String, in defaults: UserDefaults = .standard) {
+        guard !code.isEmpty else { return }
+        defaults.removeObject(forKey: key(code: code))
+    }
+
     static func note(_ ahead: TimeInterval?, code: String, in defaults: UserDefaults = .standard) {
         guard !code.isEmpty, let ahead else { return }
         if ahead > 0 {
