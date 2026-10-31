@@ -6,7 +6,7 @@
 > - 第一路：兩種拓撲（T1＝iPad 建立、手機加入；T2＝手機建立、iPad 另一個 Apple ID 加入）× 生命週期的資料遺失／覆寫／重複路徑；編號 B／H／M／L，共 26 條。
 > - 第二路：混合版本、同 Apple ID 多台、時鐘與時效、1.17.1 新碼生命週期；編號 F，共 14 條。
 > **路徑慣例**：相對 `KidHabitTracker/`；`FC/`＝`Services/FamilyCloud/`；行號是 `60a2566` 的行號（第二輪修完之後會位移）。
-> **本檔的結構**：第一節總表（40 條，附處置）；第二節兩份原報告原文；第三節測試缺口與情境矩陣（兩路合併去重）。處置欄反映 2026-10-31 的分工，**實作結果以 PR 與 `IMPL_REPORT` 為準**；第二輪合併後請回來把「處置」改成實際 commit。
+> **本檔的結構**：第一節總表（40 條，附處置）；第二節兩份原報告原文；第三節測試缺口與情境矩陣（兩路合併去重）。處置欄已在第二輪合併後（2026-10-31，分支 `fix/1.17.1-keep-member-stars`）改成實際狀態與 commit；細節見 `docs/1.17.1-round2/` 的實作報告。合併後的 fresh Opus 審查見第四節。
 
 ---
 
@@ -24,62 +24,62 @@
 
 | 處置 | 條數 | 編號 |
 |---|---:|---|
-| 第二輪修（第一波＋第二波） | 19 | B1、H1、H2、H3、M1、M3、M5、M12、M13、F1、F2、F3、F4、F5、F6、F7、F8、F10、F11 |
-| 第二輪修（由修法 D 涵蓋，待指揮官確認） | 1 | M2（與 F2 同一現象，規格沒有單獨列它） |
-| 第三波排入 | 9 | F9、F13、F14、M14、M15、L2、L3、L4、L5（可能做不完，做不完的退回已知待辦） |
+| 第二輪已修（第一波＋第二波） | 19 | B1、H1、H2、H3、M1、M3、M5、M12、M13、F1、F2、F3、F4、F5、F6、F7、F8、F10、F11（F8 有一半留給審查 P2-2，見第四節） |
+| 第二輪已修（由修法 D＋f0ecfb0 涵蓋） | 1 | M2（與 F2 同一現象：成員端不再過期事件、不再出「沒能傳回」） |
+| 第三波已修 | 9 | F9、F13、F14、M14、M15、L2、L3、L4、L5（**L4 只修前半**：vault 寫入失敗中止該輪；「偵測時鐘只看 preRound」的後半沒做） |
 | 已知待辦（另案，PR 說明列出） | 11 | H4、M4、M6、M7、M8、M9、M10、M11、M16、L1、F12 |
 
 ### 怎麼讀處置欄
 
 - **修法 A–L** 指 `IMPL_BRIEF_1.17.1_round2.md` 的節名（A 掃描差額、B 保留星星全模式、C 啟用順序與失敗處理、D 成員端顯示不套 90 天窗口、E 建立者時鐘前推、F 校正星星累積對稱、G 還原事件 id、H 全勤事件、I 建立者自刪小孩、J 只清除這台先送 outbox、K 小孩端啟用入口、L 小修一批），和發現編號 F1–F14 是兩個不同系列。
 - **第一波**＝A、B、C、D、E、H；**第二波**＝F、G、I、J、K、L（L 含 F5、F6 與 M3、M5、M12、M13）。
-- **第三波**＝第二輪之後另一位 agent 接著修的九項；狀態寫「排入」不代表已完成。
+- **第三波**＝第二輪之後另一位 agent 接著修的九項（分支 `fix/1.17.1-sync-round2c`，合併在 e910ce7）。
 - 編號 B／H／M／L 開頭來自第一路，F 開頭來自第二路；表內依嚴重度排，同級依編號排。
 
 ### 發現總表
 
 | # | 嚴重度 | 一句話 | 程式位置（照原報告） | 處置 |
 |---|---|---|---|---|
-| B1 | 阻擋 | 每日全勤獎勵事件在建立者超過 7 天沒開時被判 `staleBonus`：不套用、不上卡，成員顯示值也同一個過濾，第 8 天起手機上那天的全勤星靜默消失 | 記錄點 `Services/PointsService.swift:127,172,189`；過濾 `FC/StarEventLedger.swift:674`；cutoff 7 天 `FC/FamilyRecordExtras.swift:602`；顯示共用 `StarEventLedger.swift:820-824` | 第二輪修：修法 H（第一波） |
-| F1 | 阻擋 | 成員保留事件 K 還在記錄上待套用時加 generation（或 kill switch 後重開）：§6.5 丟掉舊世代事件、canonicalWins 再對齊、清空 outbox、保留選項只在 firstTime 提供，星星第二次消失 | `FC/MemberActivationFlow.swift:220-224`、`:443`、`:526`、`:602-609`；`FC/CreatorPublishPlanner.swift:148-153`；`FC/FamilyRecordExtras.swift:216-229` | 第二輪修：修法 B（第一波） |
-| H1 | 高 | 名單 pending 數週、事件全未套用時換世代：§6.5 只留配對扣退、其餘舊世代事件整批丟，星星退回 canonical、outbox 清掉；世代變到家長做完 §6.5 之間記錄器停用，這段加扣星也被對齊掉 | `FC/MemberActivationFlow.swift:443`、`:220-224`、`:602`；`Services/SnapshotMergeService.swift:672`；停用 `Services/CloudKitSyncService.swift:1372` | 第二輪修：修法 B（第一波） |
-| H2 | 高 | 建立者在自己裝置刪小孩直接 tombstone＋硬刪、不經 PendingChildDeletions／vault／journal；成員按［保留］後建立者合併把星星中和成 0，小孩復活但 0 顆 | `Views/Parent/SettingsView.swift:1232-1233`；`Services/PendingChildDeletion.swift:114-133`；中和 `FC/MemberMergeGate.swift:437` → `FC/MemberRecordStore.swift:380-383`；續帶 `FC/CreatorPublishPlanner.swift:455-470` | 第二輪修：修法 I（第二波） |
-| H3 | 高 | 建立者裝置離線時有未發布事件，設定頁「只清除這台」直接清 outbox／vault／journal，無盤點、無警告 | `SettingsView.swift:1342-1364`；`FC/MemberDeparture.swift:134-138`；PendingPublishJournal 非空警告：未在程式碼找到 | 第二輪修：修法 J（第二波） |
+| B1 | 阻擋 | 每日全勤獎勵事件在建立者超過 7 天沒開時被判 `staleBonus`：不套用、不上卡，成員顯示值也同一個過濾，第 8 天起手機上那天的全勤星靜默消失 | 記錄點 `Services/PointsService.swift:127,172,189`；過濾 `FC/StarEventLedger.swift:674`；cutoff 7 天 `FC/FamilyRecordExtras.swift:602`；顯示共用 `StarEventLedger.swift:820-824` | 已修：修法 H（第一波，c0b1a73） |
+| F1 | 阻擋 | 成員保留事件 K 還在記錄上待套用時加 generation（或 kill switch 後重開）：§6.5 丟掉舊世代事件、canonicalWins 再對齊、清空 outbox、保留選項只在 firstTime 提供，星星第二次消失 | `FC/MemberActivationFlow.swift:220-224`、`:443`、`:526`、`:602-609`；`FC/CreatorPublishPlanner.swift:148-153`；`FC/FamilyRecordExtras.swift:216-229` | 已修：修法 B（第一波，2a2ad9c） |
+| H1 | 高 | 名單 pending 數週、事件全未套用時換世代：§6.5 只留配對扣退、其餘舊世代事件整批丟，星星退回 canonical、outbox 清掉；世代變到家長做完 §6.5 之間記錄器停用，這段加扣星也被對齊掉 | `FC/MemberActivationFlow.swift:443`、`:220-224`、`:602`；`Services/SnapshotMergeService.swift:672`；停用 `Services/CloudKitSyncService.swift:1372` | 已修：修法 B（第一波，2a2ad9c） |
+| H2 | 高 | 建立者在自己裝置刪小孩直接 tombstone＋硬刪、不經 PendingChildDeletions／vault／journal；成員按［保留］後建立者合併把星星中和成 0，小孩復活但 0 顆 | `Views/Parent/SettingsView.swift:1232-1233`；`Services/PendingChildDeletion.swift:114-133`；中和 `FC/MemberMergeGate.swift:437` → `FC/MemberRecordStore.swift:380-383`；續帶 `FC/CreatorPublishPlanner.swift:455-470` | 已修：修法 I（第二波，3aff043；時間旅行骨架入口 653c501） |
+| H3 | 高 | 建立者裝置離線時有未發布事件，設定頁「只清除這台」直接清 outbox／vault／journal，無盤點、無警告 | `SettingsView.swift:1342-1364`；`FC/MemberDeparture.swift:134-138`；PendingPublishJournal 非空警告：未在程式碼找到 | 已修：修法 J（第二波，5a3e885） |
 | H4 | 高 | 建立者數月不開，成員記錄上的事件只增不修剪，starEventsJSON 逼近 1 MB 後 `limitExceeded`，新事件只剩本機 outbox，90 天過期＝永久遺失 | `FC/MemberRecordStore.swift:728-742,746-797`；`FC/StarEventOutbox.swift:231-237`；診斷 `MemberRecordStore.swift:1022` | 已知待辦（需壓縮設計，另案） |
-| F2 | 高 | 建立者 90 天不開：成員端以 `min(at, now)` 計齡，K 與一般事件進 `expired` 桶、顯示值退回 canonical，並出現「有 N 筆沒能傳回」假警報；建立者日後開啟時又照套，星星回來 | `Services/CloudKitSyncService.swift:2119-2126`、`:2185-2190`；`FC/StarEventOutbox.swift:96`、`:231-240`；`FC/MemberMergeGate.swift:399-400`；`FC/MemberRecordStore.swift:699`、`:793-796` | 第二輪修：修法 D（第一波） |
-| F3 | 高 | ③ 對齊後 ④ 寫記錄失敗、記錄器仍停用，小孩再賺的星星是無事件的直接改值；重試時 `alreadyRecorded` 含 K 不發新事件、③ 再對齊，這段新賺的星星永久遺失 | `FC/MemberActivationFlow.swift:274-277`、`:537-544`、`:526` | 第二輪修：修法 A、C（第一波） |
-| F4 | 高 | 建立者時鐘快 Δ：canonical 的 `starsUpdatedAt` 用建立者 wall clock 前推，成員本機加星後 ③ 被蓋回舊值；`isUnexplained` 要求本機時鐘 > canonical 永遠 false，§4.8 保護失效 | `FC/StarEventLedger.swift:807-810`、`:831-834`、`:600-607`；`Services/SnapshotMergeService.swift:942-944`；`CloudKitSyncService.swift:2145`；`FC/CreatorPublisher.swift:290` | 第二輪修：修法 E（第一波） |
-| M1 | 中 | 小孩自己用的 iPad：§6 只掛 `ParentTabView`，家長不進家長區就永遠不啟用，小孩在 iPad 送出的任務永遠不寫記錄，小孩端無任何提示 | `Views/Parent/ParentTabView.swift:126-137`；`CloudKitSyncService.swift:1366-1374`；`memberNeedsActivationReview` 只在 `Views/Parent/*` | 第二輪修：修法 K（第二波） |
-| M2 | 中 | 手機 outbox 事件滿 90 天：成員端判過期、掉星並提示「N 筆沒能傳回」，建立者端以成員記錄 modificationDate 計齡仍照常套用，星星又回來（資料不遺失，但先掉星＋假警報） | `CloudKitSyncService.swift:2117,2008-2011`；`FC/MemberMergeGate.swift:399`；`Views/Parent/TwoWaySyncSettingsViews.swift:203-207` | 第二輪修：修法 D 涵蓋（與 F2 同一現象；規格未單列 M2，**待指揮官確認**） |
-| M3 | 中 | 被移除的成員下一輪仍先 `mergeRemote(canonical)` 再判 removed，每輪單向吸收 canonical；頁面文案「之後不再和這個家庭同步」不實 | `CloudKitSyncService.swift:1303` vs `:1318`；`Views/Launch/RemovedFromFamilyView.swift:80,141` | 第二輪修：修法 L（第二波） |
+| F2 | 高 | 建立者 90 天不開：成員端以 `min(at, now)` 計齡，K 與一般事件進 `expired` 桶、顯示值退回 canonical，並出現「有 N 筆沒能傳回」假警報；建立者日後開啟時又照套，星星回來 | `Services/CloudKitSyncService.swift:2119-2126`、`:2185-2190`；`FC/StarEventOutbox.swift:96`、`:231-240`；`FC/MemberMergeGate.swift:399-400`；`FC/MemberRecordStore.swift:699`、`:793-796` | 已修：修法 D（第一波，3738423）＋成員事件不再移進 expired（f0ecfb0） |
+| F3 | 高 | ③ 對齊後 ④ 寫記錄失敗、記錄器仍停用，小孩再賺的星星是無事件的直接改值；重試時 `alreadyRecorded` 含 K 不發新事件、③ 再對齊，這段新賺的星星永久遺失 | `FC/MemberActivationFlow.swift:274-277`、`:537-544`、`:526` | 已修：修法 A、C（第一波，af88be5、1d00b9d） |
+| F4 | 高 | 建立者時鐘快 Δ：canonical 的 `starsUpdatedAt` 用建立者 wall clock 前推，成員本機加星後 ③ 被蓋回舊值；`isUnexplained` 要求本機時鐘 > canonical 永遠 false，§4.8 保護失效 | `FC/StarEventLedger.swift:807-810`、`:831-834`、`:600-607`；`Services/SnapshotMergeService.swift:942-944`；`CloudKitSyncService.swift:2145`；`FC/CreatorPublisher.swift:290` | 已修：修法 E（第一波，c83e262）＋量伺服器時鐘偏差同一輪拉回（f0ecfb0）；副作用見第四節 P2-3 |
+| M1 | 中 | 小孩自己用的 iPad：§6 只掛 `ParentTabView`，家長不進家長區就永遠不啟用，小孩在 iPad 送出的任務永遠不寫記錄，小孩端無任何提示 | `Views/Parent/ParentTabView.swift:126-137`；`CloudKitSyncService.swift:1366-1374`；`memberNeedsActivationReview` 只在 `Views/Parent/*` | 已修：修法 K（第二波，78c84ca） |
+| M2 | 中 | 手機 outbox 事件滿 90 天：成員端判過期、掉星並提示「N 筆沒能傳回」，建立者端以成員記錄 modificationDate 計齡仍照常套用，星星又回來（資料不遺失，但先掉星＋假警報） | `CloudKitSyncService.swift:2117,2008-2011`；`FC/MemberMergeGate.swift:399`；`Views/Parent/TwoWaySyncSettingsViews.swift:203-207` | 已修：修法 D 涵蓋（3738423、f0ecfb0；與 F2 同一現象） |
+| M3 | 中 | 被移除的成員下一輪仍先 `mergeRemote(canonical)` 再判 removed，每輪單向吸收 canonical；頁面文案「之後不再和這個家庭同步」不實 | `CloudKitSyncService.swift:1303` vs `:1318`；`Views/Launch/RemovedFromFamilyView.swift:80,141` | 已修：修法 L（第二波，05137bb） |
 | M4 | 中 | `deletedUnverified` 也算 `isDeleted` → 自動刪自己的成員記錄 → 家庭回來後 activation 消失 → 重做 §6 firstTime，canonicalWins 再對齊一次 | `Services/FamilyMembership.swift:385-387`；`CloudKitSyncService.swift:2273-2282,2533-2541` | 已知待辦（另案） |
-| M5 | 中 | 24 小時延遲從成員標記時間起算；iPad 幾週後才開時偵測當下已到期 → immediate → 同輪進 `Family.tombstones`（鏡射到建立者 Apple ID 的 1.13 立即硬刪） | `FC/CreatorDeletionDetector.swift:241-242`；`SnapshotMergeService.swift:1531`；`CloudKitSyncService.swift:1656-1661` | 第二輪修：修法 L（第二波） |
+| M5 | 中 | 24 小時延遲從成員標記時間起算；iPad 幾週後才開時偵測當下已到期 → immediate → 同輪進 `Family.tombstones`（鏡射到建立者 Apple ID 的 1.13 立即硬刪） | `FC/CreatorDeletionDetector.swift:241-242`；`SnapshotMergeService.swift:1531`；`CloudKitSyncService.swift:1656-1661` | 已修：修法 L（第二波，05137bb） |
 | M6 | 中 | 成員 iPad 刪小孩 → 建立者 held → 小孩在手機交任務 → iPad 規則 2 復活並丟本機標記 → 到期 restamp 再判死 → iPad 看到發起者是自己的「另一台裝置刪除了」卡 | `SnapshotMergeService.swift:159-171,367-379,1531`；`CreatorDeletionDetector.swift:365-369` | 已知待辦（另案） |
 | M7 | 中 | 成員本機刪除標記每次 `setTombstones` 剪 >180 天；iPad 超過 180 天沒合併 → 標記消失 → canonical 仍有實體 → 成員裝置復活自己刪過的範本／獎勵／成長紀錄 | `Models/Family.swift:223,261`；`MemberMergeGate.swift:143,409-411` | 已知待辦（另案） |
 | M8 | 中 | 成員時鐘快 >5 分鐘：建立者在偏差內撤銷／保留／復原（updatedAt＝夾後＋1s），成員裝置實體再被自己的標記殺死；其標記落在 decided 容許窗被 strip，拿不回 | `PendingChildDeletion.swift:122,238`；`FC/RecentDeletions.swift:528`；`CreatorDeletionDetector.swift:350-360` | 已知待辦（另案） |
 | M9 | 中 | 1.17.1 救不到的基線：成員路線 ③ 是 1.16 原樣 LWW，canonical 星星時鐘較新就整組蓋掉本機，備份在 ③ 之後才寫、`starDiffs` 也不列 | `CloudKitSyncService.swift:1303`；`SnapshotMergeService.swift:942-944`；`MemberActivationFlow.swift:519` | 已知待辦（1.16 既有 LWW 基線；建議文案說明，不在本輪） |
 | M10 | 中 | 單向期間成員「花掉」星：local < canonical → `canKeepLocalStars` false；本機多出的兌換被硬刪、星星退回 canonical，兌換紀錄消失（獎勵已實際兌現） | `FC/LegacyChangeScanner.swift:59-66`；`SnapshotMergeService.swift:714-719` | 已知待辦（另案） |
 | M11 | 中 | 兩支手機（兩個 Apple ID）單向期間都核准同一任務各 +δ，兩台 §6 各自保留，keep 事件 id 含 me，兩筆都套用 → 重複加星 | `MemberActivationFlow.swift:239-245,264-285` | 已知待辦（另案） |
-| M12 | 中 | 建立者「久未同步」名單提示失效：`sawRecord` 把 lastSeenAt 設成讀到的 now 而非記錄 modificationDate；60 天 `.staleContent` 無任何 UI | `FC/FamilyRoster.swift:129`；`MemberMergeGate.swift:409-411` | 第二輪修：修法 L（第二波） |
-| M13 | 中 | `PreActivationBackup/` 不在 `DeviceLocalWipe` 與 `clearLocalSyncState` 清單：清除／離開後明文家庭資料殘留，加入新家庭會列出舊家庭檔 | `MemberActivationFlow.swift:32-35`；`Services/DeviceLocalWipe.swift:155-158`；`MemberDeparture.swift:126-152` | 第二輪修：修法 L（第二波） |
-| M14 | 中 | iPad 清除後重裝、同 Apple ID 用代碼重加：釘回自己走建立者路線、本機空 → `preRound` 空，成員帶來的刪小孩標記不偵測、不 vault、不延遲，直接發布 | `CloudKitSyncService.swift:631`；`CreatorDeletionDetector.swift:11-13,127` | 第三波排入 |
-| M15 | 中 | 成員刪範本連帶指派：N+1 筆 vault；［復原］範本不復原指派；先復原指派會被 `reconcileAssignments` 立刻再停用、決定卻記 restored | `Views/Parent/TaskManagementView.swift:447-456`；`FC/DeletionVault.swift:365-367`；`Services/TaskSchedulerService.swift:178-180` | 第三波排入 |
+| M12 | 中 | 建立者「久未同步」名單提示失效：`sawRecord` 把 lastSeenAt 設成讀到的 now 而非記錄 modificationDate；60 天 `.staleContent` 無任何 UI | `FC/FamilyRoster.swift:129`；`MemberMergeGate.swift:409-411` | 已修：修法 L（第二波，05137bb、45bc586）＋成員記錄 30 天沒更新就原樣重寫（審查 P2-4，b1626f2） |
+| M13 | 中 | `PreActivationBackup/` 不在 `DeviceLocalWipe` 與 `clearLocalSyncState` 清單：清除／離開後明文家庭資料殘留，加入新家庭會列出舊家庭檔 | `MemberActivationFlow.swift:32-35`；`Services/DeviceLocalWipe.swift:155-158`；`MemberDeparture.swift:126-152` | 已修：修法 L（第二波，05137bb） |
+| M14 | 中 | iPad 清除後重裝、同 Apple ID 用代碼重加：釘回自己走建立者路線、本機空 → `preRound` 空，成員帶來的刪小孩標記不偵測、不 vault、不延遲，直接發布 | `CloudKitSyncService.swift:631`；`CreatorDeletionDetector.swift:11-13,127` | 已修：第三波（66ec5e8） |
+| M15 | 中 | 成員刪範本連帶指派：N+1 筆 vault；［復原］範本不復原指派；先復原指派會被 `reconcileAssignments` 立刻再停用、決定卻記 restored | `Views/Parent/TaskManagementView.swift:447-456`；`FC/DeletionVault.swift:365-367`；`Services/TaskSchedulerService.swift:178-180` | 已修：第三波（1030e56） |
 | M16 | 中 | 待決小孩卡片放超過 90 天再［保留］：建立者自己 outbox 對該小孩的事件已過期 → 少算 | `CloudKitSyncService.swift:1497-1502`；`StarEventLedger.swift:667-668` | 已知待辦（另案） |
-| F5 | 中 | 校正星星向上 +100（誤按）再向下 −100：currentStars 復原，`totalStarsEarned` 永久 +100（`dTot = max(0, dCur)`），等級永久跳升；還原星星同理 | `Services/PointsService.swift:222-223`、`:233`；`Views/Parent/StarCorrectionViews.swift:193`；`Models/UserProfile.swift:135` | 第二輪修：修法 F、L（第二波） |
-| F6 | 中 | 熱修前的救援（iPad 匯入手機備份，`import:` 事件隨機 id）尚未發布時，手機又按「還原」（差額以本機現值算）→ 兩筆 +5 都套用 | `FC/PreActivationStarRestore.swift:128-130`；`FC/StarEventRecorder.swift:566-590` | 第二輪修：修法 G、L（第二波） |
-| F7 | 中 | 成員在未啟用狀態（等升級／等檢視／開關關閉／維持單向）校正或還原 → `.notRecording` 直接改值不記事件；之後走 §6.4／§6.5 被 canonicalWins 抹掉且無保留選項 | `FC/StarEventRecorder.swift:323`；`PointsService.swift:224-228`；`FC/MemberActivationFlow.swift:443` | 第二輪修：修法 B（第一波） |
-| F8 | 中 | kill switch 那一輪 `restoreMemberStarsAfterSwitchOff` 把保留事件 K 的星星整個退回 canonical，保留的星星再掉一次；重開必須換世代，進 F1 | `CloudKitSyncService.swift:689-692`、`:2225-2262`、`:1940-1950`；`FC/AppConfigSwitch.swift:278-287` | 第二輪修：修法 B（第一波） |
-| F9 | 中 | 同 Apple ID 兩台建立者：iPad 校正 +5 後立刻關 App，私有庫把 42 鏡射到 iPhone，§4.8 卡按［加進家庭］+5，iPad 之後發布又 +5 → 雙加 | `CloudKitSyncService.swift:1556-1558`、`:1170`；`FC/ConfirmationCards.swift:290-296`；`FC/CreatorPublisher.swift:290-305` | 第三波排入 |
-| F10 | 中 | 同 Apple ID 第二台成員（§6.4）掃描列「這台 42、家庭 37 → 開始後會變成 37 顆」且不給保留；按下去結果正確（`refreshKeptStars` 立刻回 42），但文案錯、家長會被嚇到 | `FC/MemberActivationFlow.swift:443`、`:670-673`；`Views/Parent/MemberActivationView.swift:495-498` | 第二輪修：修法 A、B（第一波） |
-| F11 | 中 | ③ 成功、`persistKeepEvents` 寫 outbox 失敗（只記 log）、④ 又失敗 → K 兩處都沒有，下次 `prepare` 掃不到差異、自動啟用、不再提供保留 | `FC/MemberActivationFlow.swift:647-658`、`:480-481` | 第二輪修：修法 C（第一波） |
+| F5 | 中 | 校正星星向上 +100（誤按）再向下 −100：currentStars 復原，`totalStarsEarned` 永久 +100（`dTot = max(0, dCur)`），等級永久跳升；還原星星同理 | `Services/PointsService.swift:222-223`、`:233`；`Views/Parent/StarCorrectionViews.swift:193`；`Models/UserProfile.swift:135` | 已修：修法 F、L（第二波，05137bb） |
+| F6 | 中 | 熱修前的救援（iPad 匯入手機備份，`import:` 事件隨機 id）尚未發布時，手機又按「還原」（差額以本機現值算）→ 兩筆 +5 都套用 | `FC/PreActivationStarRestore.swift:128-130`；`FC/StarEventRecorder.swift:566-590` | 已修：修法 G、L（第二波，05137bb；只擋同一台同一份備份，跨裝置 `import:` 仍靠「家庭資料目前 N 顆」提醒，審查 P3-8） |
+| F7 | 中 | 成員在未啟用狀態（等升級／等檢視／開關關閉／維持單向）校正或還原 → `.notRecording` 直接改值不記事件；之後走 §6.4／§6.5 被 canonicalWins 抹掉且無保留選項 | `FC/StarEventRecorder.swift:323`；`PointsService.swift:224-228`；`FC/MemberActivationFlow.swift:443` | 已修：修法 B（第一波，2a2ad9c） |
+| F8 | 中 | kill switch 那一輪 `restoreMemberStarsAfterSwitchOff` 把保留事件 K 的星星整個退回 canonical，保留的星星再掉一次；重開必須換世代，進 F1 | `CloudKitSyncService.swift:689-692`、`:2225-2262`、`:1940-1950`；`FC/AppConfigSwitch.swift:278-287` | 已修一半：修法 B（第一波，2a2ad9c）；關閉期間建立者改了同一小孩星星仍會丟（審查 P2-2，本輪改文案） |
+| F9 | 中 | 同 Apple ID 兩台建立者：iPad 校正 +5 後立刻關 App，私有庫把 42 鏡射到 iPhone，§4.8 卡按［加進家庭］+5，iPad 之後發布又 +5 → 雙加 | `CloudKitSyncService.swift:1556-1558`、`:1170`；`FC/ConfirmationCards.swift:290-296`；`FC/CreatorPublisher.swift:290-305` | 已修：第三波（d4dcb06，建立者的 §4.8 卡只給［以家庭資料為準］） |
+| F10 | 中 | 同 Apple ID 第二台成員（§6.4）掃描列「這台 42、家庭 37 → 開始後會變成 37 顆」且不給保留；按下去結果正確（`refreshKeptStars` 立刻回 42），但文案錯、家長會被嚇到 | `FC/MemberActivationFlow.swift:443`、`:670-673`；`Views/Parent/MemberActivationView.swift:495-498` | 已修：修法 A、B（第一波，af88be5、2a2ad9c） |
+| F11 | 中 | ③ 成功、`persistKeepEvents` 寫 outbox 失敗（只記 log）、④ 又失敗 → K 兩處都沒有，下次 `prepare` 掃不到差異、自動啟用、不再提供保留 | `FC/MemberActivationFlow.swift:647-658`、`:480-481` | 已修：修法 C（第一波，1d00b9d） |
 | L1 | 低 | 附錄 B 第 4 件「1.16 寫回只設四欄位、ext* 保留」仍標尚未驗證；I1（A 單調）全靠它；T1 的 iPad 若仍是 1.16 開一次就是這條路 | `SYNC_1.17_SPEC.md:1440`；`TWO_PHONE_TEST_1.17.md:765` | 已知待辦（需模擬器跑 1.16 build 實測一次） |
-| L2 | 低 | 建立者 outbox 過期無提示（提示只在成員路線），只靠 §4.8 卡補救 | `CloudKitSyncService.swift:1280` vs `:1502` | 第三波排入 |
-| L3 | 低 | 被移除 → 重新允許：成員記錄已刪 → 重做 §6 firstTime，確認頁沒說 | `FC/FamilyRoster.swift:328`；`CloudKitSyncService.swift:1325` | 第三波排入 |
-| L4 | 低 | `vault.save` 失敗只記診斷仍合併發布；detector 時鐘只看 preRound，canonical 第三方更新時多一筆假刪除紀錄 | `CloudKitSyncService.swift:1638-1640`；`CreatorDeletionDetector.swift:127-129` | 第三波排入 |
-| L5 | 低 | pending 期間成員刪除不生效、其他裝置照常，成員端無提示；整個家庭被刪時 FamilyDeletedView 有匯出但不顯示未合併事件數 | `MemberMergeGate.swift:382`；`Views/Launch/FamilyDeletedView.swift:207-235` | 第三波排入 |
+| L2 | 低 | 建立者 outbox 過期無提示（提示只在成員路線），只靠 §4.8 卡補救 | `CloudKitSyncService.swift:1280` vs `:1502` | 已修：第三波（2fd8301） |
+| L3 | 低 | 被移除 → 重新允許：成員記錄已刪 → 重做 §6 firstTime，確認頁沒說 | `FC/FamilyRoster.swift:328`；`CloudKitSyncService.swift:1325` | 已修：第三波（41e484a） |
+| L4 | 低 | `vault.save` 失敗只記診斷仍合併發布；detector 時鐘只看 preRound，canonical 第三方更新時多一筆假刪除紀錄 | `CloudKitSyncService.swift:1638-1640`；`CreatorDeletionDetector.swift:127-129` | **只修前半**：第三波（99b5321，vault 寫入失敗中止該輪並提示）；偵測時鐘只看 preRound 的後半沒做 |
+| L5 | 低 | pending 期間成員刪除不生效、其他裝置照常，成員端無提示；整個家庭被刪時 FamilyDeletedView 有匯出但不顯示未合併事件數 | `MemberMergeGate.swift:382`；`Views/Launch/FamilyDeletedView.swift:207-235` | 已修：第三波（cdf6e42） |
 | F12 | 低 | ledger 的 `expired` 桶不進 A、不進 decided；成員記錄保留並每 30 天重寫 → 事件幾乎永不真正過期，建立者端對它們沒有結局 | `FC/StarEventLedger.swift:663-666`；`CloudKitSyncService.swift:1817-1821` | 已知待辦（另案；與 F2 同一組的另一面） |
-| F13 | 低 | 裝置時鐘誤設在 2026-01-01 之前：`ExtDay.day` 回 0，成員端 `min(at, now)` 計齡巨大 → 全部事件判過期不顯示 | `FC/FamilyRecordExtras.swift:417-421`；`FC/StarEventLedger.swift:612-615` | 第三波排入 |
-| F14 | 低 | 從沒讀成功過 AppConfig（重裝、快取清掉）時 `minBuild ?? 0` 不檢查，低於 minBuild 的 build 第一輪可能以雙向路線跑 | `FC/AppConfigSwitch.swift:146-147` | 第三波排入 |
+| F13 | 低 | 裝置時鐘誤設在 2026-01-01 之前：`ExtDay.day` 回 0，成員端 `min(at, now)` 計齡巨大 → 全部事件判過期不顯示 | `FC/FamilyRecordExtras.swift:417-421`；`FC/StarEventLedger.swift:612-615` | 已修：第三波（818b54f） |
+| F14 | 低 | 從沒讀成功過 AppConfig（重裝、快取清掉）時 `minBuild ?? 0` 不檢查，低於 minBuild 的 build 第一輪可能以雙向路線跑 | `FC/AppConfigSwitch.swift:146-147` | 已修：第三波（06fc5bd） |
 
 **第一路自己確認「守得住」的部分**（不列缺陷）：成員路線每條出口 `return false`（`:1264-1267`）；B 一律伺服器值、V 與 A 同一次寫入（`CreatorPublisher.swift:247-336`）；`recalculateLocalStars` 在成員時鐘快或慢於建立者兩個方向都收斂（`:2143-2190`）；保留事件冪等（`MemberActivationKeepStarsTests` 140,205,227）；§6.3 只在這台的小孩不碰（`SnapshotMergeService.swift:777`）；T2 久未開的 iPad 本機舊狀態不會翻回審核／兌換裁決。原文在第二節。
 
@@ -277,3 +277,37 @@ T1＝iPad 建立、手機加入（手機天天用、iPad 幾乎不開）；T2＝
 
 - 兩路都是**唯讀程式碼分析**，沒有實機或模擬器重現；每一條在修之前都應先寫出重現測試，再修。
 - 第二路對混合版本（1.16 建立者＋1.17 成員、1.17 建立者＋1.16／1.13 成員）判定為無新發現，依據在第二節第二路原文。1.13 收到成員發起的小孩 tombstone 會串聯硬刪、只有 24 小時 held 延遲這一點，是規格 §5.5 的已知限制。
+
+---
+
+## 第四節：fresh Opus 審查（2026-10-31）
+
+> 合併後（0d9c0d7）由一位 fresh Opus 5.5 唯讀審查本輪改動，原文在 `docs/1.17.1-round2/REVIEW_round2_opus.md`。結論：**可合併、沒有本輪引入的 P1**；P2 四條、既有的重複加星一條（X1）、P3 十二條。下表是處置。
+
+### P2（行為錯誤或修法不完整）
+
+| # | 一句話 | 處置 |
+|---|---|---|
+| P2-1 | §6.5 從掃描到 ④ 之間，建立者在舊世代卡按［套用］，成員又用舊基準把同一筆折進保留事件 → 重複加星 | S1 修（`activate` 前重讀 family 記錄，基準變了就回到掃描） |
+| P2-2 | F8 只修一半：開關關閉期間建立者改了同一個小孩的星星，保留中的星星仍會被 LWW 蓋掉，設定頁卻寫「會在重新開啟後補回」 | 改文案（由指揮官另行分派），行為列已知待辦 |
+| P2-3 | E 補（f0ecfb0）把 canonical 星星時鐘往回拉，時鐘不再單調，1.16／1.13 讀端會短暫跟不上 | S1 修（時鐘保持單調） |
+| P2-4 | M12 讓天天開 App、只是沒有修改的成員被標「久未同步」，打開也不會消失 | 已修（b1626f2）：成員記錄修改時間超過 30 天，開 App 一輪就原樣重寫一次（內容不動、只更新修改時間），文案維持「打開那台同步一次」 |
+
+### 已知待辦（本輪不修，PR 說明列出）
+
+| # | 一句話 | 位置（行號 0d9c0d7） |
+|---|---|---|
+| X1 | 既有、非本輪引入：成員裝置閒置超過 120 天後回來，A 已修剪的事件會被建立者再套用一次（I3 的「id 被修剪時年齡一定超過 90 天」前提不成立） | `FC/MemberRecordStore.swift:728-742`；`FC/MemberMergeGate.swift:279`、`:422`；`FC/CreatorPublishPlanner.swift:712`；`SYNC_1.17_SPEC.md:591` |
+| P3-2 | 成員 outbox 跟著「建立者多久沒合併」線性成長，到 5,000 筆上限時成員裝置加扣星直接失敗（和 H4 同一量級） | `Services/CloudKitSyncService.swift:1321-1324`；`FC/StarEventOutbox.swift:166` |
+| P3-3 | 窗口外的全勤日不看暫存器；同一天的全勤金額在第一次套用後被調高，δ 會算成整個金額 | `FC/StarEventLedger.swift:1021-1022` |
+| P3-4 | F9 之後建立者路線一律記 `StarSiblingWriters`；只靠私有庫鏡射的兄弟裝置，差異只剩［以家庭資料為準］可選 | `Services/CloudKitSyncService.swift:1649-1655` |
+| P3-6 | M15：範本只是停用或 vault 已過期時，復原指派被擋下，提示卻叫家長先復原那個任務 | `FC/RecentDeletions.swift:593-599` |
+| P3-7 | J：開關關閉後 MemberSyncState 仍是 creator，關閉期間「只清除這台」會多問一次確認；註解「開關關閉時恆為 false」不正確 | `Views/Parent/SettingsView.swift:1393-1407` |
+| P3-8 | F6 只擋同一台同一份備份；熱修前 iPad 用 `import:` 匯入、還沒發布時手機再還原仍會加兩次；`restoredEventIds` 是全域 key、永不清 | `FC/PreActivationStarRestore.swift:108-125` |
+| P3-11 | L5 算的是 committed 全部（含已套用、還沒 prune 的），筆數偏多 | `Views/Launch/FamilyDeletedView.swift:244-249` |
+
+### 本輪已處理的 P3
+
+- P3-9（040aff0 合併時拿掉的 `acknowledgeExpiredStarEvents()` 接線斷言）、P3-10（截圖假資料改設 D 的新提示）：b1626f2。
+- P3-12（文件）：規格「清空 outbox」與「成員端 90 天過期」改成 C／D 之後的行為、本檔處置欄改成實際狀態、SUBMISSION 1.17.1 的測試數字、What's New 第二輪草稿補 F9 與 M12：與本節同一個文件 commit。
+- P3-1、P3-5：由指揮官另行分派，不在本節。

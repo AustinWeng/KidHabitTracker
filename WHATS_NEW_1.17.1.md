@@ -4,9 +4,10 @@
 > 背景：1.17.0 用家庭代碼加入的裝置（成員裝置）第一次開始雙向同步時，這台在單向期間多加的星星會被改回建立家庭那支手機的舊數字，畫面上沒有保留的選項；App 也沒有讓家長直接調整星星的地方。
 > 按鈕與路徑名稱照 App 內字串（Localizable.xcstrings）：「保留這台多出的星星（建議）」「設定 → 資料管理 → 雙向同步前的備份」「還原這份備份的星星」「設定 → 小孩管理」「校正星星」。
 > 尚未定稿：送審前請 Austin 確認文字。每段上方的字數是 2026-10-31 用 python `len()` 算的（三語都沒有 BMP 以外的字元，UTF-16 數與 `len()` 相同；「換行以 CRLF 計」另列），定稿改字後要重算。
-> **第二輪草稿（2026-10-31）**：依 `IMPL_BRIEF_1.17.1_round2.md` 的修法 B、D、F、G、H、I、J、K 寫成使用者可見的八條，放在每個語言的「第二輪追加」區塊；**待實作合併後對照實際行為與 Localizable.xcstrings 的字串定稿**。文中的 N 是實際天數／顆數的占位。
+> **第二輪草稿（2026-10-31）**：依 `IMPL_BRIEF_1.17.1_round2.md` 的修法 B、D、F、G、H、I、J、K 寫成使用者可見的八條（合併審查後再補 F9、M12 兩條，共十條），放在每個語言的「第二輪追加」區塊；**待實作合併後對照實際行為與 Localizable.xcstrings 的字串定稿**。文中的 N 是實際天數／顆數的占位。
 > 第二輪合併後已處理（2026-10-31）：(1) 第一輪第三條末句改成「套用前會先顯示累積星星與等級，往下校正時兩者一起調整」，對應修法 F5 的實際行為；(2) 三語標題行改成涵蓋同步更穩的總括。送審前仍請 Austin 確認文字。
-> 第二輪沒寫進文案的使用者可見變更：修法 L 的 M3、M5、M12、M13（被移除成員不再單向吸收、成員刪小孩的 24 小時延遲改算法、成員頁標示久未同步、清除時一併刪備份），可見度低，待指揮官決定要不要寫。第二輪各項的原始問題編號見 `SYNC_REVIEW_2026-10-30.md`。
+> 第二輪合併審查後補兩條（2026-10-31）：F9（建立家庭的裝置上，星星對不起來的確認卡只剩［以家庭資料為準］，要補星改用校正星星）與 M12（「家庭成員」頁的久未同步標示；成員記錄 30 天沒更新時，那台打開 App 就會重寫一次，標示會消失——審查 P2-4）。第二輪追加因此是十條。
+> 第二輪仍沒寫進文案的使用者可見變更：修法 L 的 M3、M5、M13（被移除成員不再單向吸收、成員刪小孩的 24 小時延遲改從偵測時間起算、清除時一併刪備份）與第三波其他項，可見度低，待指揮官決定要不要寫。第二輪各項的原始問題編號見 `SYNC_REVIEW_2026-10-30.md`。
 > **出版本注意：build 號（CURRENT_PROJECT_VERSION）不可小於 Production appconfig-v1 的 minBuild（目前 4）**，也不要從 1 重新起算：`AppConfigSwitch` 拿 CFBundleVersion 的整數和 minBuild 比（`AppConfigSwitch.swift:146-147`、`:249`），低於 minBuild 的 build 一律走 1.16 單向路線，雙向同步整個關掉。所以這一版是 1.17.1 (12)，比已送審的 1.17.0 (11) 大。
 
 ---
@@ -25,7 +26,7 @@
 
 ### 第二輪追加（草稿，待實作合併後對照實際行為定稿）
 
-**追加 537 字元；與第一輪合計 909 字元（換行以 CRLF 計 921，上限 4,000）**
+**追加 702 字元；與第一輪合計 1,074 字元（換行以 CRLF 計 1,088，上限 4,000）**
 
 貼上時接在第一輪最後一條之後：
 
@@ -38,6 +39,8 @@
 - 小孩自己用的那台裝置（例如 iPad）會出現「需要家長在這台完成一次設定」，點進去輸入家長 PIN 就能完成，不必再自己找入口
 - 建立家庭的裝置刪除小孩後，如果另一台裝置按了「保留」，小孩回來時星星不會再變成 0
 - 在建立家庭的裝置選「只清除這台裝置」之前，會先把還沒傳出去的星星送出，並告訴你還有幾筆沒送出，確認後才會清除
+- 建立家庭的裝置上，星星和家庭資料對不起來的確認卡改成只提供「以家庭資料為準」，不會再因為按了「加進家庭」而重複加星；要補星請到「設定 → 小孩管理」用「校正星星」
+- 「家庭成員」頁會標出很久沒同步的裝置：超過 30 天顯示「久未同步」、超過 60 天顯示「超過 60 天沒同步」；在那台打開 App 同步一次，標示就會消失
 ```
 
 ---
@@ -56,7 +59,7 @@ Steadier two-way sync: stars no longer drop or disappear, and parents can correc
 
 ### 第二輪追加（草稿，待實作合併後對照實際行為定稿）
 
-**追加 1,618 字元；與第一輪合計 2,797 字元（換行以 CRLF 計 2,809，上限 4,000）**
+**追加 2,052 字元；與第一輪合計 3,231 字元（換行以 CRLF 計 3,245，上限 4,000）**
 
 貼上時接在第一輪最後一條之後：
 
@@ -69,6 +72,8 @@ Steadier two-way sync: stars no longer drop or disappear, and parents can correc
 - The device a child uses (an iPad, for example) now shows "A parent needs to finish a one-time setup on this device". Tap it, enter the parent PIN, and you're done
 - If a child is deleted on the device that created the family and another device taps "Keep", the child now comes back with their stars instead of zero
 - Before "Clear Only This Device" on the device that created the family, any stars not yet sent are sent first, and you're told how many are still waiting before you confirm
+- On the device that created the family, the card for stars that don't match the family data now offers only "Use Family Data", so "Add to Family" can no longer add stars twice. To add stars, use "Correct Stars" in Settings > Children
+- Family Members now marks devices that haven't synced in a while: "Inactive" after 30 days and "No sync for 60+ days" after 60 days. Open the app on that device to sync once and the label goes away
 ```
 
 ---
@@ -87,7 +92,7 @@ Steadier two-way sync: stars no longer drop or disappear, and parents can correc
 
 ### 第二輪追加（草稿，待實作合併後對照實際行為定稿）
 
-**追加 726 字元；與第一輪合計 1,281 字元（換行以 CRLF 計 1,293，上限 4,000）**
+**追加 957 字元；與第一輪合計 1,512 字元（換行以 CRLF 計 1,526，上限 4,000）**
 
 貼上時接在第一輪最後一條之後：
 
@@ -100,4 +105,6 @@ Steadier two-way sync: stars no longer drop or disappear, and parents can correc
 - お子さまが使う端末（iPadなど）にも「保護者がこの端末で1回だけ設定を完了する必要があります」と表示します。タップして保護者PINを入力すれば完了です
 - ファミリーを作成した端末でお子さまを削除したあと、別の端末で「残す」をタップしても、お子さまのほしが0になりません
 - ファミリーを作成した端末で「この端末だけを消去」を選ぶ前に、まだ送れていないほしを先に送信し、未送信の件数を表示してから確認します
+- ファミリーを作成した端末では、ほしが家族のデータと合わないときの確認カードに「家族のデータに合わせる」だけを表示します。「家族のデータに加える」でほしが二重に加わることはなくなりました。ほしを足したいときは「設定 > お子さまの管理」の「ほしを調整」を使ってください
+- 「家族のメンバー」で、しばらく同期していない端末に印を付けます。30日以上は「長期間未同期」、60日以上は「60日以上同期なし」と表示し、その端末でアプリを開いて一度同期すると消えます
 ```

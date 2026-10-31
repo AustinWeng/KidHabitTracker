@@ -9,7 +9,7 @@
 ## 1.17.1 (12) 熱修＋同步第二輪（2026-10-31；**尚未上傳成功、未送審**）
 
 ### 現況
-- 內容：1.17.1 (12) 第一輪熱修（PR #9，分支 `fix/1.17.1-keep-member-stars`：開始雙向同步前保留星星、備份一鍵還原星星、家長校正星星，根因與修法見 `HOTFIX_1.17.1_ANALYSIS.md`、`WHATS_NEW_1.17.1.md`）＋2026-10-30 同步完整審查（`SYNC_REVIEW_2026-10-30.md`，40 條）的第二輪修復（第一波 `fix/1.17.1-sync-round2`、第二波 `fix/1.17.1-sync-round2b`，第三波另開分支；合併由指揮官做）。
+- 內容：1.17.1 (12) 第一輪熱修（PR #9，分支 `fix/1.17.1-keep-member-stars`：開始雙向同步前保留星星、備份一鍵還原星星、家長校正星星，根因與修法見 `HOTFIX_1.17.1_ANALYSIS.md`、`WHATS_NEW_1.17.1.md`）＋2026-10-30 同步完整審查（`SYNC_REVIEW_2026-10-30.md`，40 條）的第二輪修復（第一波 `fix/1.17.1-sync-round2`、第二波 `fix/1.17.1-sync-round2b`、第三波 `fix/1.17.1-sync-round2c`，已全部合進 `fix/1.17.1-keep-member-stars`；修了哪些、還剩哪些見 `SYNC_REVIEW_2026-10-30.md` 第一節處置欄與第四節的 fresh Opus 審查）。
 - 上傳：2026-10-30 22:38 第一次上傳被 ASC 退，原因是 Xcode 版本（見下）。本節寫成時（2026-10-31）已知的上傳嘗試只有這一次；之後若重傳成功，請回來更新這裡與頂部現況段。
 - 這一版**沒有改 Production appconfig-v1**（{memberSyncEnabled 1, generation 1, minBuild 4, heldChildDeletionHours 24} 維持不動）、沒有改 CloudKit schema、沒有改 `FamilySnapshotData` 欄位。
 
@@ -25,7 +25,7 @@
 
 ### 全量測試要用序列參數
 - 指令加 `-parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1`。平行模式在機器高負載（同時開多個 worktree、build）時，模擬器分身（clone）會被殺掉，整批測試失敗，不是程式問題。模擬器壞掉時先 `killall -9 com.apple.CoreSimulator.CoreSimulatorService` 再試，不要下載 runtime。
-- 基準（序列模式，iPhone 17 iOS 27.0）：main 1,513 個、1,512 通過、1 略過、0 失敗；第一輪熱修後 1,546／1,545／1／0。唯一的略過是 `StarSimulatorTests/testStarProperty_exploreRange`（沒設 `STAR_PROPERTY_RANGE`，排查用）。第二輪的實際數字待合併後補上。
+- 基準（序列模式，iPhone 17 iOS 27.0）：main 1,513 個、1,512 通過、1 略過、0 失敗；第一輪熱修後 1,546／1,545／1／0；第二輪合併後（2026-10-31）**1,616 個、1,615 通過、1 略過、0 失敗**。唯一的略過是 `StarSimulatorTests/testStarProperty_exploreRange`（沒設 `STAR_PROPERTY_RANGE`，排查用）。
 
 ### 程式碼正本
 - **正本是 GitHub `AustinWeng/KidHabitTracker` 的 `main`**（含合併後的 1.17.1）。Google Drive 上的副本停在 1.11.0，**不要拿 Drive 副本來 build 或當基準**。改程式一律走 branch＋PR；只改文件的提交不影響任何 build。

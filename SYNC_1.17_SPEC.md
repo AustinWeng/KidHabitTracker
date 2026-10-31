@@ -539,7 +539,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 **記錄方式與隔離：**
 - 在上表的變動點加一行 `StarEventRecorder.record(...)`，寫進本機 outbox。
 - 只有在這台「已啟用」時才記錄：成員是 activation 存在而且 epoch＝extEpoch；建立者是 extSyncState.on 而且 extEpoch 存在。其他時候這行什麼都不做（未啟用的成員星星完全維持 1.16 行為）。
-- 成員啟用（§6.2 第 4 步）與換世代（§6.5）的那一刻清空 outbox。
+- 成員啟用（§6.2 第 4 步）與換世代（§6.5）時，outbox 只移除已在 A／已決定、或這一次沒有帶上記錄的事件，不整檔清空（1.17.1 第二輪 C；以前是「那一刻清空 outbox」，④ 失敗到重試之間的事件會跟著被清掉）。
 - **Swift 6 隔離：** PointsService 目前是沒有隔離的 struct，用 `nonisolated(unsafe) static`（PointsService.swift:4-9），呼叫端都在 View 裡（HEAD:ApprovalQueueView.swift:226、239、298，RewardShopView.swift:173、424，AgreementSheetView.swift:410、517，SettingsView.swift:1106、1113、1143）。PointsService 與 StarEventRecorder 都標成 @MainActor；現有測試呼叫它們的地方也要一起加標註，列入第 4 個 PR。
 - **原子性：** outbox 在同一個主執行緒區段裡同步寫入並 fsync。寫入失敗就不改星星，顯示錯誤。§4.3 的重算只在本機 store 存檔成功之後執行。這樣不會出現「星星改了、outbox 沒記」而被下一輪重算蓋掉的情況。
 - 建立者裝置也記錄自己的事件，讓「建立者自己加的星」和「成員的事件」走同一套規則。
@@ -591,7 +591,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
   - 建立者只接受年齡 90 天以內的事件；A 的 id 保留 120 天。A 裡記的是建立者自己的時間，所以 id 被修剪時，同一筆事件的年齡一定已經超過 90 天，不會再被接受。
   - 容量縮減時（§2.3），保留期與接受窗口一起縮，永遠維持「接受窗口＝保留期－30 天」。
   - A 到上限時停止接受新事件，不修剪窗口內的 id。
-- 成員端：事件在 outbox 超過 90 天（以本機記錄時間為準）就過期，在成員裝置提示「有 N 筆星星變動沒能傳回」。
+- 成員端（1.17.1 第二輪 D）：自己的事件不在成員端過期——一直留在 outbox 與成員記錄上、顯示值照算，直到出現在 A 或 extDecidedStarEvents。建立者久未同步時改成提示「建立家庭的裝置已超過 N 天沒同步，這台的 M 顆星星要等它打開 App 才會進家庭資料」（N ≥ 7 時總覽也出橫幅）。以前「超過 90 天就過期、提示沒能傳回」會讓建立者久未開時星星從成員畫面消失（F2）。
 
 **I4（世代）：**
 - 事件帶有產生時看到的 `ep`。extEpoch 改變，代表擴充欄位遺失後重建（§4.6）或開關換世代（§7.3），這時 A 可能遺失一部分，或事件效果不確定。
@@ -602,7 +602,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 - 事件在被 A 或 extDecidedStarEvents 收錄之前，一直留在產生它的裝置 outbox，成員的也留在成員記錄裡。
 - 成員只在看到 id 出現在 A 或 extDecidedStarEvents 之後才移除事件。
 - 建立者的 outbox 只存在本機，但建立者寫入即套用，所以它只在「本機加星到下一次成功寫入」之間存在；清除或離開前先同步發布（§3.5）。
-- 事件的結局只有四種：被套用；家長決定略過（有紀錄）；超過 90 天而過期（有提示）；還在等確認（有卡片）。不會靜默消失。
+- 事件的結局只有四種：被套用；家長決定略過（有紀錄）；還在等確認（有卡片）；建立者自己 outbox 的事件超過 90 天而過期（有提示）。成員的事件自 1.17.1 第二輪 D 起不在成員端過期（見 I3）。不會靜默消失。
 
 ### 4.5 亂序、重放、衝突與被舊版覆寫的情境
 
@@ -620,7 +620,7 @@ dataJSON 維持 v4 FamilySnapshotData，不升版。原因是 1.13 和 1.16 會�
 | 建立者 Apple ID 上的舊版裝置用最後寫入者勝覆寫了星星群組 | extDataHash 與 extStarsWritten 偵測，出卡片讓家長確認；家長的選擇轉成 `adj:` 事件 | §4.7 |
 | 舊版新建了 family-<code>，ext* 全部遺失 | 用 AppliedMirror 還原 A；無法還原的事件改為等確認（預設略過）；名單全部退回 pending | §4.6 |
 | 開關關閉後又重新打開 | generation 變大 → 換新 extEpoch；舊世代事件在成員端依 §6.5 列出並捨棄，在建立者端列為等確認（預設略過）。建立者自己在關閉那一輪（或之後的 1.16 上傳）效果已經上傳的事件，同一次寫入已記進 A（§4.9「建立者裝置照 1.16 上傳時的結算」），不上卡、不再套一次 | §7.3、§4.9 |
-| 事件指到的小孩已被刪除（或延遲刪除中） | 事件保留，不套用。小孩復原後照常套用——基準 B 從 `extStarsWritten` 留著的最後 canonical 值補回，不是從 0 起算（§4.7 最後一條）；小孩永久刪除則在 90 天後過期（outbox 的過期在每一輪同步開頭做） | I5 |
+| 事件指到的小孩已被刪除（或延遲刪除中） | 事件保留，不套用。小孩復原後照常套用——基準 B 從 `extStarsWritten` 留著的最後 canonical 值補回，不是從 0 起算（§4.7 最後一條）；小孩永久刪除時，建立者自己的事件在 90 天後過期（建立者 outbox 的過期在每一輪同步開頭做）；成員的事件留在成員 outbox 與記錄上（1.17.1 第二輪 D 起成員端不過期） | I5 |
 | 成員送出的時間戳偏快 | `at` 記錄時夾到 now＋1 天、建立者端再夾到 modificationDate＋5 分鐘；年齡以伺服器時間為準 | I3 |
 
 ### 4.6 擴充欄位遺失的偵測與已決定事件
@@ -919,7 +919,7 @@ A、已決定清單、全勤暫存器三個欄位任何一個在這一筆記錄�
    - 「這台改過」的實體，改回 canonical 的值。
    - 「這台刪掉的」實體，從 canonical 重建，**並從 Family.tombstones 移除這台的那筆本機標記**；否則標記會在下一輪合併又把它殺掉。
    - 任務實例一律不刪（維持 SnapshotMergeService.swift:1124 的不變式）：有 canonical 對應的，把狀態、pointsAwarded、reviewedAt 等欄位退回 canonical 對應實例的值；沒有對應、已推進狀態的，保留在本機但列入捨棄清單（不送出）。
-   - 星星設為 canonical 的值，清空 outbox。
+   - 星星設為 canonical 的值（家長選「保留這台多出的星星」時另記一筆保留事件，§6.5）；outbox 只移除已有結局的事件，不整檔清空（1.17.1 第二輪 C）。
 4. 寫出成員記錄：`discardedJSON`（與記錄上既有的聯集）、`activation`（activatedAt、目前 generation）、`epoch`＝目前的 extEpoch。這一點之後的修改才會被記錄和送出。
 
 **捨棄清單怎麼擋：** 匯出成員快照時，實體若在清單裡、而且目前的 updatedAt ≤ discardedVersion，就不匯出；updatedAt 較新（捨棄之後又被家長改過），就照常匯出。這樣捨棄只擋「捨棄當下那一版」，不會永久封鎖。
@@ -949,7 +949,7 @@ A、已決定清單、全勤暫存器三個欄位任何一個在這一筆記錄�
 
 - AppConfig 的 generation 變大後，建立者寫入新的 extEpoch 與 extSyncState.generation（§7.3）。
 - 成員看到記錄上的 activation.generation 比目前舊，就重跑簡短版 §6：只列兩類——星星差異（含舊世代 outbox 裡還沒套用的事件），以及關閉期間這台做了、沒有傳回去的修改。
-- 同樣預設捨棄、明確告知、自動備份；確認後更新 activation.generation、epoch，清空 outbox。
+- 同樣預設捨棄、明確告知、自動備份；確認後更新 activation.generation、epoch；outbox 只移除已有結局或這一次沒帶上記錄的事件（1.17.1 第二輪 C 起不整檔清空）。
 - **加 generation 會作廢成員所有尚未套用的事件；1.17.1 起成員會在 §6.5 以一筆保留事件把差額折回**（1.17.1 第二輪 B）：「保留這台多出的星星」在 §6.2／§6.4／§6.5 都提供，差額＝本機 − canonical − 啟用後仍留在記錄上的這台自己的事件（`MemberActivationPlanner.keepLocalStarEvents`）；被捨棄的舊世代事件（含舊的保留事件、名單 pending 期間累積的事件）不扣，它們的效果折進新的那一筆。開關關閉那一輪成員也不再把自己還沒有結局的事件退掉（§7.3），重開後才折得回來。outbox 自 1.17.1 第二輪 C 起只移除這一次沒有帶上記錄的事件，不再整檔清空。
 - **捨棄時留下配對資訊（實測前必修第二輪，殘留二）。** 這一次寫進成員記錄的事件＝（記錄上既有的 ∪ 這台 outbox 的）扣掉已在 A／已決定的，再依下表處理（`MemberActivationPlanner.activationEvents`，§6.2 第一次啟用與 §6.4 第二台同一套）：
 
@@ -1206,7 +1206,7 @@ A、已決定清單、全勤暫存器三個欄位任何一個在這一筆記錄�
 | 範圍 | 測試 |
 |---|---|
 | `StarEventLedger`（純函式） | UUIDv5 標準測試向量；相同 src 得到相同 id；打包與解包 A；120 天修剪與「接受窗口＝保留期－30 天」；年齡以伺服器時間計；夾到 0；全勤暫存器（關掉再打開、3→4→3→4、兩台同日各發）；基準取伺服器值（建立者本機先加 5 顆再同步，canonical 只多 5 顆） |
-| `StarEventRecorder` | 未啟用時不記錄；outbox 寫入失敗時星星不變；啟用與換世代時清空 outbox |
+| `StarEventRecorder` | 未啟用時不記錄；outbox 寫入失敗時星星不變；啟用與換世代時只移除已有結局的事件（1.17.1 第二輪 C 起不整檔清空） |
 | `MemberMergeGate` | 身分三者一致（含 `__defaultOwner__`）；dataJSON 60 天時效但事件不受影響；時鐘夾限（每一種時間戳）；剝除旅行四欄；星星群組中和（本機有、本機沒有、PendingChildDeletions 中）；新刪除判定（會殺掉本機實體、未決定過）；偵測到刪除後遇到衝突重試，刪除紀錄只有 1 筆；保留或復原之後下一輪不再跳橫幅 |
 | `FamilyRecordExtras` | ext* 編解碼；extDataHash 偵測；extEpoch 遺失偵測與 AppliedMirror 還原；extSyncState 的 generation 比較。**只驗本機編解碼；「舊版四欄寫回後伺服器保留 ext*」以階段 0 做法 C 的結果為準** |
 | `FamilyRoster` | pending、active、removed 狀態機；超過 20 筆的處理；absorbedTag 只寫給這一輪合併過的 active 成員 |
