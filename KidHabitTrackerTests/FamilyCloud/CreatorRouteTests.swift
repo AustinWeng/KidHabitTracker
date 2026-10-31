@@ -1170,7 +1170,9 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertFalse(body.contains("ServerBaseline("), "B 只能在 CreatorServerState 裡從伺服器記錄建")
         XCTAssertFalse(body.contains("currentStars ="), "本機星星只在 CreatorPublishCommit 裡改")
         for required in ["CreatorPublisher(gateway:", "CreatorPublishCommit.commit(", "MemberMergeGate.prepare(",
-                         "MemberMergeGate.fold(", "mergeRemoteChain(", "fetchMembers(names: roster.fetchTargets)",
+                         // 1.17.3（審查 P3-2）：成員記錄仍只在 ③a 讀一次，待讀名單改成輪流（帶這台上次嘗試的時間）。
+                         "MemberMergeGate.fold(", "mergeRemoteChain(",
+                         "roster.fetchTargets(lastAttemptedAt: pinState.lastAttemptedAt)", "fetchMembers(names: targets)",
                          "MemberDiscoveryThrottle.shouldQuery", "loadMirror(code:", "loadApprovals(code:",
                          "mayStillMerge", "strippingTravelShare()", "return true",
                          "deletionDetector.newDeletions(", "deletionStore.record(", "localDiaryActivity(of:"] {

@@ -1629,6 +1629,9 @@ final class CloudKitSyncService {
             code: code, deviceIdentifier: deviceIdentifier, writer: creatorWriter, now: now,
             syncStateToWrite: gate.creatorStateWrite, mirror: store.loadMirror(code: code),
             serverNow: CreatorClockSkew.serverNow(localNow: now, code: code))
+        // 1.17.3（審查 P3-2）：建立者本機的保留狀態（輪流讀的上次嘗試時間、每位 active 成員的保留記憶、從沒讀到的起算時間），
+        // 和鏡像同一處讀一次、整輪共用（衝突重試不重讀）；發布成功才存回（⑦）。
+        let pinState = store.loadPins(code: code)
 
         // ②c 本輪開始前的本機快照：(h) 刪除偵測的比對基準。**在任何合併之前取、衝突重試之間
         //    不重取**（合併過再取就看不到被 canonical 殺掉的實體，成員發起的刪除會被誤判成沒有）。
@@ -1639,6 +1642,10 @@ final class CloudKitSyncService {
 
         // ③ 的結果整輪只讀一次：衝突重試沿用讀回來的成員 DTO（設計 §2 步驟 6）。
         var fetched: MemberRecordStore.BatchFetch?
+        /// 1.17.3（審查 P3-2）：③a 這一輪真的嘗試讀的名字（和 `fetched` 一樣只在第一次嘗試取，衝突重試沿用）。
+        var fetchedTargets: [String] = []
+        /// 1.17.3：這一輪 build 算的保留方式與新的本機狀態（發布成功才存；診斷也用這一份，不重算）。
+        var lastPinDecision: PinDecision?
         var discovered: [MemberRecordDTO] = []
         var discoveryOutcome: FamilyRoster.DiscoveryOutcome?
         /// PR7：這一輪最後一次嘗試帶出去的家長決定（寫入成功才從佇列移除）。
@@ -1709,7 +1716,9 @@ final class CloudKitSyncService {
                     if fetched == nil {
                         // ③a 名單上 active／pending 的成員（上限 20）以 recordID 批次讀，每批 5 筆，
                         //     partialFailure 逐筆：unknownItem＝記錄已不在，其他錯誤＝這一位這一輪略過。
-                        let batch = await memberStore.fetchMembers(names: roster.fetchTargets)
+                        //     1.17.3（審查 P3-2）：active 依「這台上次嘗試讀他的時間」輪流（active ≤ 40 位兩輪讀遍）。
+                        let targets = roster.fetchTargets(lastAttemptedAt: pinState.lastAttemptedAt)
+                        let batch = await memberStore.fetchMembers(names: targets)
                         guard Self.mayStillMerge(family: family, code: code) else { return nil }
                         // ③b 需要時跑發現查詢（§3.4，10 分鐘節流；失敗不更新計時，只記診斷）。
                         // PR7 交接項 (1)：手動同步與「家庭成員」頁 onAppear 排進來的觸發不受節流；
@@ -1729,6 +1738,7 @@ final class CloudKitSyncService {
                             guard Self.mayStillMerge(family: family, code: code) else { return nil }
                         }
                         fetched = batch
+                        fetchedTargets = targets
                     }
                     guard let batch = fetched else { return nil }
 
@@ -1860,6 +1870,11 @@ final class CloudKitSyncService {
                     let exported = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles,
                                                       hiddenChildIds: parked)
                         .strippingTravelShare()
+                    // 1.17.2 X1（C1）：修剪 A／已決定時保留還在 active 成員記錄上的 id。1.17.3（審查 P3-2）：這一輪沒讀到的
+                    // active 成員用本機記憶補保留集合；從沒讀到過的 30 天內整輪不修剪、之後 lapsed（`CreatorEventPins.decide`）。
+                    let pinDecision = CreatorEventPins.decide(roster: roster, targets: fetchedTargets, batch: batch,
+                                                              plan: plan, state: pinState, now: now)
+                    lastPinDecision = pinDecision
                     return CreatorRoundContent(snapshot: exported,
                                                gate: ctx,
                                                memberCandidates: plan.candidates,
@@ -1869,9 +1884,7 @@ final class CloudKitSyncService {
                                                journal: self.deletionStore.entries(code: code),
                                                heldTombstones: heldNow,
                                                parkedChildIds: parked.union(self.vault.childIds(code: code, now: now)),
-                                               // 1.17.2 X1（C1）：修剪 A／已決定時保留還在 active 成員記錄上的 id。
-                                               eventPinning: CreatorEventPins.make(roster: roster, batch: batch,
-                                                                                   plan: plan),
+                                               eventPinning: pinDecision.pinning,
                                                // 1.17.3 3a：合併鏈上成員快照裡的小孩（成員按過［保留］或還在用的，held 事件不結案）。
                                                memberSnapshotChildIds: Set(plan.chain.dropFirst()
                                                    .flatMap { $0.children.compactMap(\.id) }))
@@ -1923,6 +1936,9 @@ final class CloudKitSyncService {
         // 設計 §7.2：這一輪建的（或換的）epoch 現在才算數。
         activateCreatorRecorder(code: code, epoch: outcome.epoch,
                                 generation: outcome.extras.syncState?.generation ?? 0)
+        // 1.17.3（審查 P3-2）：保留狀態只記成功的那一輪（和鏡像一樣）；發布失敗的那一輪不存，下一輪重讀同一批。
+        // 沒變（例如還沒有任何成員）就不重寫檔。
+        if let lastPinDecision, lastPinDecision.state != pinState { store.savePins(lastPinDecision.state, code: code) }
         // PR7 §3.4：這一輪真的寫出去的家長決定出清；await 期間才進佇列的留到下一輪。
         if !consumedDecisions.isEmpty {
             pendingRosterDecisions.removeAll { consumedDecisions.contains($0) }
@@ -1943,6 +1959,7 @@ final class CloudKitSyncService {
         deletionStats.detected = lastDetected.count
         noteCreatorRound(state: lastState, plan: lastPlan, fetch: fetched, outcome: outcome, report: report,
                          hadMirror: publishContext.mirror != nil, deletions: deletionStats,
+                         pins: lastPinDecision?.diagnostic,
                          requestedRedemptionIds: Self.requestedRedemptionIds(of: family.profiles ?? profiles))
 
         // ⑧ 只有 family-<code> 的條件寫入成功才回 true（`syncAndWait` 的語意不變；旅行共享的
@@ -1974,7 +1991,8 @@ final class CloudKitSyncService {
     private func noteCreatorRound(state: CreatorServerState?, plan: MemberMergeGate.MergePlan?,
                                   fetch: MemberRecordStore.BatchFetch?, outcome: CreatorPublishOutcome,
                                   report: CreatorPublishCommit.Report, hadMirror: Bool,
-                                  deletions: CreatorDeletionRoundStats, requestedRedemptionIds: [UUID]) {
+                                  deletions: CreatorDeletionRoundStats, pins: String?,
+                                  requestedRedemptionIds: [UUID]) {
         // §4.6 第 1 條的兩種情況只有鏡像分得出來：這台從沒寫過 ext（沒有鏡像）就是第一次啟用，
         // 不是「被舊版重建」——第一次開啟不該跳「成員需要重新允許」的卡片。
         creatorExtrasRebuilt = (state?.extrasRebuilt ?? false) && hadMirror
@@ -2042,11 +2060,10 @@ final class CloudKitSyncService {
         if let diagnostic = fetch?.diagnostic { parts.append("fetch=\(diagnostic)") }
         if report.storeSaveFailed { parts.append("store-save-failed") }
         if let plan, !plan.issues.isEmpty { parts.append("issues=\(plan.issues.count)") }
-        // 1.17.2 X1（C1）：這一輪 A／已決定整輪沒修剪（有 active 成員沒讀到）。長期成立時 A 每天多約 20 筆，要查得到。
-        if let plan, let fetch, let pins = CreatorEventPins.make(roster: FamilyRoster(state?.extras.roster),
-                                                                 batch: fetch, plan: plan).diagnostic {
-            parts.append(pins)
-        }
+        // 1.17.2 X1（C1）／1.17.3（審查 P3-2）：保留集合怎麼來的——`pins=suspend(unread|no-identity)`（整輪沒修剪）、
+        // `pins=memory:<n>`（n 位沒讀到、用記憶保留）、`pins=lapsed:<n>`（n 位 30 天以上讀不到、不再擋）。用這一輪 build 算的
+        // 那一份，不重算（重算用的待讀名單會不同）。長期 suspend 時 A 每天多約 20 筆，要查得到。
+        if let pins { parts.append(pins) }
         creatorRoundDiagnostic = parts.joined(separator: " ")
     }
 

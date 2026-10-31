@@ -9,6 +9,9 @@ import XCTest
 /// |---|---|---|
 /// | G14 | 骨架：只推一個小孩的刪除時間 | `testHarness_ageChildDeletionMovesOnlyThatChild` |
 /// | 3a（H4-4） | 成員記錄塞滿指向已永久刪除小孩的事件 | `testH4_4_eventsForAPermanentlyDeletedChild_areResolvedAndStopBlocking` |
+/// | 4（P3-2） | active 22 位（超過一輪讀取上限）：輪流讀、記憶保留、天天用的那位不再餓死 | `testSuspend_moreThanTwentyActiveMembers_pruningResumesAndNobodyStarves` |
+/// | 4（P3-2） | 一位成員長期讀不到、但讀到過（有記憶） | `testSuspend_oneMemberUnreadableWithMemory_pruningContinues` |
+/// | 4（P3-2） | 一位成員從一開始就讀不到（沒有記憶）：30 天內 suspend、之後 lapsed | `testSuspend_unreadableWithoutMemory_suspendsThirtyDaysThenLapses` |
 @MainActor
 final class TimeTravelCreatorHousekeepingScenarioTests: TimeTravelSyncHarness {
 
@@ -175,6 +178,148 @@ final class TimeTravelCreatorHousekeepingScenarioTests: TimeTravelSyncHarness {
         try await creatorRound(p, "3a-7b 建立者套用")
         let kid1Final = try await requireServerKid(kid1).currentStars
         XCTAssertEqual(kid1Final, 11, "kid1 的新星星照常前進")
+    }
+
+    // MARK: - 4（審查 P3-2）：`.suspend` 長期成立
+
+    /// active 22 位：20 位閒置 200 天（G15）、1 位 x 的記錄帶 x1（剛寫的）、加上天天用的成員。
+    /// * 第 1 天兩輪讀遍 22 位（輪流讀，F1），x1、e 進 A；第 2 天成員把 e 從記錄拿掉。
+    /// * 第 30、60、90、121、122 天建立者各一輪：每輪只讀 20 位，沒讀到的用記憶當保留集合（F2）→ 不再整輪 `.suspend`，
+    ///   第 122 天 A 剪掉 e；x 那幾輪沒讀到時靠記憶保住 x1（第 122 天正是靠記憶的那一輪）。
+    /// * 第 123 天 x 的裝置回來重寫記錄（x1 還在、修改時間是新的）：x1 在 A → 不再套用；成員加一顆星 → 兩輪內合併。
+    /// 修復前：fetchTargets 只看 `lastSeenAt`，閒置的 20 位每輪佔滿名額，x 與成員永遠讀不到（餓死：e、x1、+1 都不進 canonical），
+    /// 而且每輪都 `.suspend`、A 從不修剪。
+    func testSuspend_moreThanTwentyActiveMembers_pruningResumesAndNobodyStarves() async throws {
+        let p = try await bringUp(kidStars: 10)
+        let kid = p.seed.kidId
+        let epoch = try await serverEpoch()
+        try await seedActiveMembers(count: 20, idle: true, idPrefix: "_idle")
+        let x1 = StarEvent.general(src: "adj:housekeeping-x1", child: kid, dCur: 3, dTot: 3, ep: epoch, by: "_x00")
+        let xSeeded = try await seedActiveMembers(count: 1, idle: false, events: [0: [x1]], idPrefix: "_x")
+        let x = try XCTUnwrap(xSeeded.first)
+        let activeCount = try await serverRoster().members.filter { $0.status == MemberRosterStatus.active }.count
+        XCTAssertEqual(activeCount, 22, "前置：active 22 位（超過一輪讀取上限 \(FamilyRoster.maxFetchTargets)）")
+
+        let earned = try await completeTask(p.seed.instance1, kid: kid, on: p.member)
+        let eIds = Set(earned.events.map(\.id))
+        XCTAssertFalse(eIds.isEmpty, "前置：核准記了事件 e")
+        try await memberRound(p, "S1-0 第 0 天成員送出 e")
+
+        try await creatorRound(p, at: 1, "S1-1a 第 1 天建立者（讀最久沒試過的 20 位）")
+        try await creatorRound(p, at: 1, "S1-1b 第 1 天建立者再一輪（輪到其餘 2 位）")
+        var diagnostics = [p.creator.service.creatorRoundDiagnostic ?? ""]
+        let appliedDay1 = Set(await bulkServerApplied().entries.keys)
+        XCTAssertTrue(eIds.isSubset(of: appliedDay1), "輪流讀：兩輪內讀到天天用的成員，e 進 A")
+        XCTAssertTrue(appliedDay1.contains(x1.id), "輪流讀：兩輪內讀到 x，x1 進 A")
+        let canonicalDay1 = try await requireServerKid(kid).currentStars
+        XCTAssertEqual(canonicalDay1, 10 + earned.delta + 3, "前置：canonical＝10＋δ＋3")
+
+        try await memberRound(p, at: 2, "S1-2 第 2 天成員（e 從記錄拿掉）")
+        let onRecordDay2 = Set(await memberRecordEvents().map(\.id))
+        XCTAssertTrue(onRecordDay2.isDisjoint(with: eIds), "前置：e 已不在成員記錄上")
+        for day in [30.0, 60, 90, 121, 122] {
+            try await creatorRound(p, at: day, "S1 第 \(Int(day)) 天建立者")
+            diagnostics.append(p.creator.service.creatorRoundDiagnostic ?? "")
+        }
+        let appliedDay122 = Set(await bulkServerApplied().entries.keys)
+        XCTAssertTrue(appliedDay122.isDisjoint(with: eIds), "第 122 天：e 已不在任何記錄上，A 照常修剪（不再整輪 .suspend）")
+        XCTAssertTrue(appliedDay122.contains(x1.id), "第 122 天：x 的記錄還帶著 x1，沒讀到 x 的那一輪靠記憶保留")
+        let canonicalDay122 = try await requireServerKid(kid).currentStars
+        XCTAssertEqual(canonicalDay122, canonicalDay1, "canonical 不變")
+
+        await housekeepingTouchMemberRecord(x.recordName)
+        try await advanceTo(day: 123)
+        try await adjust(1, kid: kid, on: p.member)
+        try await memberRound(p, "S1-3 第 123 天成員加一顆星")
+        try await creatorRound(p, "S1-4a 第 123 天建立者")
+        diagnostics.append(p.creator.service.creatorRoundDiagnostic ?? "")
+        try await creatorRound(p, "S1-4b 第 123 天建立者再一輪")
+        diagnostics.append(p.creator.service.creatorRoundDiagnostic ?? "")
+        let canonicalDay123 = try await requireServerKid(kid).currentStars
+        XCTAssertEqual(canonicalDay123, canonicalDay1 + 1, "成員的 +1 兩輪內合併、x1 沒有被重新套用")
+        let appliedDay123 = Set(await bulkServerApplied().entries.keys)
+        XCTAssertTrue(appliedDay123.contains(x1.id), "x1 仍在 A")
+        for (index, diagnostic) in diagnostics.enumerated() {
+            XCTAssertFalse(diagnostic.contains("pins=suspend"), "第 \(index) 筆診斷不該整輪不修剪：\(diagnostic)")
+        }
+        XCTAssertTrue(diagnostics.contains { $0.contains("pins=memory:") }, "有幾輪靠記憶保留（診斷看得到）")
+    }
+
+    /// 一位成員 y 讀到過一次（記憶建立，y1 進 A），之後每輪讀取都失敗（非 unknownItem → 略過）：
+    /// 有記憶就照記憶保留，A 照常修剪——第 122 天 A 不含 e、含 y1；第 130 天錯誤消失、y 的裝置重寫記錄 → y1 不重複套用。
+    /// 修復前：y 每輪都被略過 → 整輪 `.suspend`，A 從不修剪（第 122 天 e 還在）。
+    func testSuspend_oneMemberUnreadableWithMemory_pruningContinues() async throws {
+        let p = try await bringUp(kidStars: 10)
+        let kid = p.seed.kidId
+        let epoch = try await serverEpoch()
+        let y1 = StarEvent.general(src: "adj:housekeeping-y1", child: kid, dCur: 2, dTot: 2, ep: epoch, by: "_y00")
+        let ySeeded = try await seedActiveMembers(count: 1, idle: false, events: [0: [y1]], idPrefix: "_y")
+        let y = try XCTUnwrap(ySeeded.first)
+
+        let earned = try await completeTask(p.seed.instance1, kid: kid, on: p.member)
+        let eIds = Set(earned.events.map(\.id))
+        try await memberRound(p, "S2-0 第 0 天成員送出 e")
+        try await creatorRound(p, at: 1, "S2-1 第 1 天建立者（y 讀得到，記憶建立）")
+        let appliedDay1 = Set(await bulkServerApplied().entries.keys)
+        XCTAssertTrue(eIds.isSubset(of: appliedDay1) && appliedDay1.contains(y1.id), "前置：e、y1 進 A")
+        let canonicalDay1 = try await requireServerKid(kid).currentStars
+        XCTAssertEqual(canonicalDay1, 10 + earned.delta + 2)
+
+        await gateway.setMemberFetchError(y.recordName, FamilyCloudError(code: .serviceUnavailable, message: "busy"))
+        try await memberRound(p, at: 2, "S2-2 第 2 天成員（e 從記錄拿掉）")
+        var diagnostics: [String] = []
+        for day in [30.0, 60, 90, 121, 122] {
+            try await creatorRound(p, at: day, "S2 第 \(Int(day)) 天建立者（y 讀不到）")
+            diagnostics.append(p.creator.service.creatorRoundDiagnostic ?? "")
+        }
+        let appliedDay122 = Set(await bulkServerApplied().entries.keys)
+        XCTAssertTrue(appliedDay122.isDisjoint(with: eIds), "第 122 天：A 照常修剪 e（y 讀不到但有記憶）")
+        XCTAssertTrue(appliedDay122.contains(y1.id), "第 122 天：y1 靠記憶保留")
+        for diagnostic in diagnostics {
+            XCTAssertFalse(diagnostic.contains("pins=suspend"), diagnostic)
+            XCTAssertTrue(diagnostic.contains("pins=memory:1"), diagnostic)
+        }
+
+        await gateway.clearMemberFetchErrors()
+        await housekeepingTouchMemberRecord(y.recordName)
+        try await creatorRound(p, at: 130, "S2-3 第 130 天 y 回來（記錄重寫，y1 還在上面）")
+        let canonicalDay130 = try await requireServerKid(kid).currentStars
+        XCTAssertEqual(canonicalDay130, canonicalDay1, "y1 沒有重複套用")
+        let appliedDay130 = Set(await bulkServerApplied().entries.keys)
+        XCTAssertTrue(appliedDay130.contains(y1.id))
+    }
+
+    /// 一位成員 y 從一開始就讀不到（沒有記憶）：第一次沒讀到起 30 天內整輪 `.suspend`（保守），滿 30 天之後不再擋修剪
+    /// （`pins=lapsed:1`，他的 id 不在保留集合）；第 152 天 A 不含 e。
+    /// 修復前：每輪都 `.suspend`，永遠不 lapsed，A 從不修剪。
+    func testSuspend_unreadableWithoutMemory_suspendsThirtyDaysThenLapses() async throws {
+        let p = try await bringUp(kidStars: 10)
+        let kid = p.seed.kidId
+        let ySeeded = try await seedActiveMembers(count: 1, idle: false, idPrefix: "_y")
+        let y = try XCTUnwrap(ySeeded.first)
+        await gateway.setMemberFetchError(y.recordName, FamilyCloudError(code: .serviceUnavailable, message: "busy"))
+
+        let earned = try await completeTask(p.seed.instance1, kid: kid, on: p.member)
+        let eIds = Set(earned.events.map(\.id))
+        try await memberRound(p, "S3-0 第 0 天成員送出 e")
+        try await creatorRound(p, at: 1, "S3-1 第 1 天建立者（y 第一次沒讀到）")
+        let day1 = p.creator.service.creatorRoundDiagnostic ?? ""
+        XCTAssertTrue(day1.contains("pins=suspend"), "第 1 天：沒有記憶、未滿 30 天 → 整輪不修剪（\(day1)）")
+        let appliedDay1 = Set(await bulkServerApplied().entries.keys)
+        XCTAssertTrue(eIds.isSubset(of: appliedDay1), "前置：e 進 A")
+        try await memberRound(p, at: 2, "S3-2 第 2 天成員（e 從記錄拿掉）")
+
+        try await creatorRound(p, at: 29, "S3-3 第 29 天建立者")
+        let day29 = p.creator.service.creatorRoundDiagnostic ?? ""
+        XCTAssertTrue(day29.contains("pins=suspend"), "第 29 天：還沒滿 30 天（\(day29)）")
+        for day in [31.0, 60, 90, 121, 152] {
+            try await creatorRound(p, at: day, "S3 第 \(Int(day)) 天建立者")
+            let diagnostic = p.creator.service.creatorRoundDiagnostic ?? ""
+            XCTAssertTrue(diagnostic.contains("pins=lapsed:1"), "第 \(Int(day)) 天：滿 30 天 → lapsed（\(diagnostic)）")
+            XCTAssertFalse(diagnostic.contains("pins=suspend"), diagnostic)
+        }
+        let appliedDay152 = Set(await bulkServerApplied().entries.keys)
+        XCTAssertTrue(appliedDay152.isDisjoint(with: eIds), "第 152 天：A 照常修剪 e")
     }
 
     // MARK: - 工具

@@ -2,12 +2,14 @@ import Foundation
 
 // MARK: - 建立者路線的本機狀態（SYNC_1.17_SPEC.md §2.6、§4.6、§5.2、§5.3；SYNC_PR6A_DESIGN.md §5）
 //
-// 兩份狀態，一個檔案：
+// 三份狀態，一個檔案：
 //
 //   AppliedMirror.<code>          最近一次**成功寫出去**的 A、已決定集合與全勤暫存器。
 //                                 只在步驟 7 寫；只在步驟 2 偵測到 ext 被舊版重建時讀（§4.6）。
 //   ApprovedOldGeneration.<code>  家長在確認卡上對「舊世代事件」按的［套用］／［略過］。
 //                                 **綁 epoch**：世代再換一次，同意就作廢（§4.6、F17）。
+//   PinState.<code>（1.17.3）     輪流讀的上次嘗試時間、每位 active 成員的保留記憶、從沒讀到的起算時間（審查 P3-2）。
+//                                 回合開頭讀、步驟 7 寫（只記成功的那一輪）。
 //
 // 位置和 outbox 同一個目錄（`Application Support/SyncOutbox/`），寫入共用
 // `StarEventOutbox.writeAtomicallyWithFsync`（內容 fsync → rename → 目錄 fsync）：
@@ -214,6 +216,23 @@ struct CreatorSyncStore: Sendable {
         return write(file, code: code)
     }
 
+    // MARK: 保留狀態（1.17.3，審查 P3-2）
+
+    /// 建立者路線回合開頭讀一次（和鏡像同一處）。沒有、或解不開＝空狀態（第一次啟用、1.17.2 留下的檔、降版又升版）：
+    /// 空狀態的行為＝1.17.2（沒讀到的 active 成員在 30 天內整輪不修剪），方向安全。
+    func loadPins(code: String) -> PinState {
+        load(code: code)?.pins?.value ?? PinState()
+    }
+
+    /// 步驟 7：**發布成功之後**才存（和鏡像一樣只記成功的那一輪；失敗的那一輪下一輪會重讀同一批）。
+    /// 讀-改-寫整個檔：鏡像與家長的舊世代決定原樣保留。空狀態＝把區塊拿掉。
+    @discardableResult
+    func savePins(_ pins: PinState, code: String) -> Bool {
+        var file = load(code: code) ?? StoredFile()
+        file.pins = pins.isEmpty ? nil : StoredPinState(pins)
+        return write(file, code: code)
+    }
+
     /// 「只清除這台」、離開家庭、刪除整個家庭時一起清掉（§3.5、§3.6）。
     /// 唯一的呼叫點是 `MemberDeparture.clearLocalSyncState`（三條路都經過它）。
     /// 檔案不在就什麼都不做（和 `StarEventOutbox.clear` 同一個寫法）。
@@ -230,6 +249,48 @@ struct CreatorSyncStore: Sendable {
         var v: Int = 1
         var mirror: StoredMirror?
         var decisions: StoredDecisions?
+        /// 1.17.3（審查 P3-2）：建立者本機的保留狀態（輪流讀、保留記憶、lapsed）。optional，見 `StoredPinState`。
+        var pins: StoredPinState?
+    }
+
+    /// 1.17.3：`pins` 是 optional——1.17.2 以前的檔沒有它照樣解得開（＝空狀態）；舊 build 讀到會忽略、重寫時丟掉
+    /// （＝回到 1.17.2 的行為）。`saveMirror`／`recordDecision`／`clearApprovals` 都是讀-改-寫整個檔，不會把它洗掉；
+    /// `clear(code:)` 整檔刪（離開、只清除這台、刪家庭都會清）。
+    private struct StoredPinState: Codable {
+        var lastAttemptedAt: [String: Date]?
+        var memory: [String: StoredMemory]?
+        var firstMissedAt: [String: Date]?
+
+        /// 一位成員的記憶：事件 id 16 B 一筆打包（排序＝`ExtBinary.less`，JSON 裡是 base64）。
+        struct StoredMemory: Codable {
+            var ids: Data
+            var readAt: Date
+        }
+
+        init(_ state: PinState) {
+            lastAttemptedAt = state.lastAttemptedAt.isEmpty ? nil : state.lastAttemptedAt
+            firstMissedAt = state.firstMissedAt.isEmpty ? nil : state.firstMissedAt
+            memory = state.memory.isEmpty ? nil : state.memory.mapValues { entry in
+                var data = Data(capacity: entry.ids.count * 16)
+                for id in entry.ids.sorted(by: ExtBinary.less) { data.append(contentsOf: ExtBinary.bytes(of: id)) }
+                return StoredMemory(ids: data, readAt: entry.readAt)
+            }
+        }
+
+        var value: PinState {
+            PinState(lastAttemptedAt: lastAttemptedAt ?? [:],
+                     memory: (memory ?? [:]).mapValues { stored in
+                         let bytes = [UInt8](stored.ids)
+                         var ids: Set<UUID> = []
+                         var offset = 0
+                         while offset + 16 <= bytes.count {
+                             if let id = ExtBinary.uuid(from: bytes[offset ..< offset + 16]) { ids.insert(id) }
+                             offset += 16
+                         }
+                         return PinState.Memory(ids: ids, readAt: stored.readAt)
+                     },
+                     firstMissedAt: firstMissedAt ?? [:])
+        }
     }
 
     /// A 與已決定集合在線上是二進位打包的（20 B／21 B 一筆），存檔沿用同一份打包器，

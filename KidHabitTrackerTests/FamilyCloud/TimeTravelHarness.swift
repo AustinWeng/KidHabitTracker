@@ -901,14 +901,24 @@ enum TimeTravelAdapter {
 
     /// G2：建立者本機的 `AppliedMirror`（A／已決定的天數與 savedAt）。C3 用鏡像補回 id 時沿用鏡像裡的天數，
     /// 不推的話補回來的會是「今天」，等於把保留期往後延。
+    /// 1.17.3 G16：同一個檔的 `PinState`（輪流讀的上次嘗試時間、記憶的讀取時間、從沒讀到的起算時間）一起推——
+    /// 不推的話 `firstMissedAt` 永遠是「剛剛」，30 天的 lapsed 永遠到不了；三種時間一起推，輪流的先後關係不變。
     static func ageMirror(_ store: CreatorSyncStore, code: String, by seconds: TimeInterval,
                           elapsed: TimeInterval = 0) {
-        guard seconds > 0, var mirror = store.loadMirror(code: code) else { return }
-        let days = extDayShift(by: seconds, elapsed: elapsed)
-        mirror.applied = agedApplied(mirror.applied, byDays: days)
-        mirror.decided = agedDecided(mirror.decided, byDays: days)
-        mirror.savedAt = mirror.savedAt.addingTimeInterval(-seconds)
-        store.saveMirror(mirror, code: code)
+        guard seconds > 0 else { return }
+        if var mirror = store.loadMirror(code: code) {
+            let days = extDayShift(by: seconds, elapsed: elapsed)
+            mirror.applied = agedApplied(mirror.applied, byDays: days)
+            mirror.decided = agedDecided(mirror.decided, byDays: days)
+            mirror.savedAt = mirror.savedAt.addingTimeInterval(-seconds)
+            store.saveMirror(mirror, code: code)
+        }
+        var pins = store.loadPins(code: code)
+        guard !pins.isEmpty else { return }
+        pins.lastAttemptedAt = pins.lastAttemptedAt.mapValues { $0.addingTimeInterval(-seconds) }
+        pins.memory = pins.memory.mapValues { PinState.Memory(ids: $0.ids, readAt: $0.readAt.addingTimeInterval(-seconds)) }
+        pins.firstMissedAt = pins.firstMissedAt.mapValues { $0.addingTimeInterval(-seconds) }
+        store.savePins(pins, code: code)
     }
 
     /// 只推伺服器時間（F4 的伺服器時鐘偏差）：`writtenSince` 之後寫的記錄往回推 `seconds`。

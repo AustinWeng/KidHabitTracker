@@ -1967,6 +1967,55 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertTrue(legacy.recognizedChildIds.isEmpty)
     }
 
+    // MARK: - 1.17.3（審查 P3-2，F6）：`<code>.creator.json` 的 `pins` 區塊
+
+    /// 存讀互為反函式（記憶的 id 打包成 16 B 一筆）；空狀態＝沒有這個區塊。
+    func testPinStateRoundTripsThroughTheCreatorFile() {
+        XCTAssertTrue(store.loadPins(code: code).isEmpty, "沒有檔＝空狀態")
+        let ids: Set<UUID> = [UUID(), UUID(), UUID()]
+        let pins = PinState(lastAttemptedAt: ["m1": at(-60), "m2": at(-120)],
+                            memory: ["m1": PinState.Memory(ids: ids, readAt: at(-60)),
+                                     "m3": PinState.Memory(ids: [], readAt: at(-30))],
+                            firstMissedAt: ["m2": at(-86_400)])
+        XCTAssertTrue(store.savePins(pins, code: code))
+        XCTAssertEqual(store.loadPins(code: code), pins)
+        XCTAssertTrue(store.savePins(PinState(), code: code))
+        XCTAssertTrue(store.loadPins(code: code).isEmpty)
+    }
+
+    /// 1.17.2 留下的檔（沒有 `pins`）照樣解得開：鏡像與決定都在、保留狀態是空的；寫了 `pins` 之後舊欄位不受影響。
+    func testCreatorFileWithoutPinsStillLoads() throws {
+        let mirror = AppliedMirror(epoch: epoch, savedAt: t0)
+        XCTAssertTrue(store.saveMirror(mirror, code: code))
+        XCTAssertTrue(store.recordDecision([childA], decision: .skipped, code: code, epoch: epoch))
+        let url = store.fileURL(code: code)
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertNil(file["pins"], "前置：舊格式沒有 pins")
+
+        XCTAssertTrue(store.loadPins(code: code).isEmpty)
+        XCTAssertEqual(store.loadMirror(code: code), mirror)
+        XCTAssertTrue(store.savePins(PinState(firstMissedAt: ["m1": t0]), code: code))
+        XCTAssertEqual(store.loadMirror(code: code), mirror, "寫 pins 不動鏡像")
+        XCTAssertEqual(store.loadApprovals(code: code, epoch: epoch).skipped, [childA], "寫 pins 不動家長的決定")
+    }
+
+    /// `saveMirror`／`recordDecision`／`clearApprovals` 都是讀-改-寫整個檔，不會把 `pins` 洗掉；`clear(code:)` 整檔刪。
+    func testMirrorAndApprovalWritesKeepThePinState() {
+        let pins = PinState(lastAttemptedAt: ["m1": at(-60)],
+                            memory: ["m1": PinState.Memory(ids: [UUID()], readAt: at(-60))],
+                            firstMissedAt: ["m2": at(-120)])
+        XCTAssertTrue(store.savePins(pins, code: code))
+        XCTAssertTrue(store.saveMirror(AppliedMirror(epoch: epoch, savedAt: t0), code: code))
+        XCTAssertEqual(store.loadPins(code: code), pins, "saveMirror 之後還在")
+        XCTAssertTrue(store.recordDecision([childA, childB], decision: .applied, code: code, epoch: epoch))
+        XCTAssertEqual(store.loadPins(code: code), pins, "recordDecision 之後還在")
+        XCTAssertTrue(store.clearApprovals([childA], code: code, epoch: epoch))
+        XCTAssertEqual(store.loadPins(code: code), pins, "clearApprovals 之後還在")
+        store.clear(code: code)
+        XCTAssertTrue(store.loadPins(code: code).isEmpty, "clear：整檔刪")
+        XCTAssertNil(store.loadMirror(code: code))
+    }
+
     // MARK: - §4.7：偵測舊版寫入者覆寫星星
 
     /// 1.16 寫回 dataJSON（只有四個 key，ext 留著）→ `SHA256(dataJSON) != extDataHash`，
