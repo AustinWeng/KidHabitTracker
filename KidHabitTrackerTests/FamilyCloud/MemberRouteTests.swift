@@ -381,6 +381,36 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertTrue(service.memberNeedsActivationReview)
     }
 
+    /// 1.17.1 第二輪 L5：名單還在等待允許時，建立者不合併這台（`MemberMergeGate.evaluate` 的 pending），這台的刪除
+    /// 只在這台生效 → 同步卡講出筆數；允許之後（active）筆數收掉。
+    func testPendingMemberSeesHowManyDeletionsAreNotSyncedYet() async throws {
+        let world = try makeWorld()
+        let template = TaskTemplate(family: world.family, title: "刷牙", iconName: "tooth", category: .hygiene, difficulty: .easy)
+        world.context.insert(template)
+        try world.context.save()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        await seedFamilyForMemberRoute(gateway, world: world, rosterStatus: MemberRosterStatus.pending)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        // 這台（成員）刪了範本：canonical 還沒有這筆標記。
+        template.isActive = false
+        template.updatedAt = Date()
+        world.family.appendTombstone(id: template.id, kind: .template)
+        try world.context.save()
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(service.memberRosterStatus, MemberRosterStatus.pending)
+        XCTAssertEqual(service.memberPendingDeletions, 1)
+        XCTAssertTrue(TwoWaySyncNoticesView.hasAny(service), "同步卡會顯示")
+        XCTAssertEqual(TwoWaySyncNoticeText.pendingDeletions(1),
+                       String(localized: "這台刪除的 1 筆資料要等家長允許這台之後才會同步，在那之前其他裝置仍看得到。"))
+
+        // 家長允許了（active）：建立者會合併，提示收掉。
+        await seedFamilyForMemberRoute(gateway, world: world, rosterStatus: MemberRosterStatus.active)
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(service.memberPendingDeletions, 0)
+    }
+
     /// §6：沒有 activation（第一次）就停在檢視，維持 1.16 的單向行為。
     func testActivationReviewBlocksTheWriteUntilItIsDone() async throws {
         let world = try makeWorld()

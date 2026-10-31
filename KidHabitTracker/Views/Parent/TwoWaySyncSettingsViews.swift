@@ -160,6 +160,7 @@ struct CreatorDeviceNameRow: View {
 /// | 容量踩到底、停止合併成員記錄 | §2.3 | `creatorStoppedAbsorbing` |
 /// | A 到上限、新的星星變動暫停套用 | §2.3 | `creatorRefusedAtCapacity` |
 /// | 建立者這台超過 90 天沒能發布（［知道了］，1.17.1 第二輪 L2） | §4.4 I5 | `creatorExpiredStarEvents` |
+/// | 名單等待允許中、這台的刪除只在這台生效（1.17.1 第二輪 L5） | §3.4 | `memberPendingDeletions` |
 ///
 /// 兩個［知道了］是純資訊提示、不改任何資料，所以不需要 PIN。
 struct TwoWaySyncNoticesView: View {
@@ -184,6 +185,7 @@ struct TwoWaySyncNoticesView: View {
             || service.creatorStoppedAbsorbing
             || service.creatorRefusedAtCapacity > 0
             || service.creatorExpiredStarEvents > 0
+            || service.memberPendingDeletions > 0
     }
 
     /// 1.17.0 WP-G（規格 §9 F31）：成員路線量到這台時鐘快超過 5 分鐘時的「約 N 分鐘」。
@@ -231,6 +233,9 @@ struct TwoWaySyncNoticesView: View {
                     syncService.acknowledgeExpiredStarEvents()
                 }
             }
+            if syncService.memberPendingDeletions > 0 {
+                notice(TwoWaySyncNoticeText.pendingDeletions(syncService.memberPendingDeletions), icon: "trash.slash")
+            }
         }
     }
 
@@ -276,6 +281,11 @@ enum TwoWaySyncNoticeText {
     /// 1.17.1 第二輪 L2：建立者這台記下、超過 90 天沒能發布到家庭資料的事件。
     static func creatorExpired(_ count: Int) -> String {
         String(localized: "這台記下的 \(count) 筆星星變動超過 90 天沒能發布到家庭資料，已不再嘗試。")
+    }
+
+    /// 1.17.1 第二輪 L5：名單還在等待允許，這台的刪除只在這台生效。
+    static func pendingDeletions(_ count: Int) -> String {
+        String(localized: "這台刪除的 \(count) 筆資料要等家長允許這台之後才會同步，在那之前其他裝置仍看得到。")
     }
 
     static func skipped(_ count: Int) -> String {

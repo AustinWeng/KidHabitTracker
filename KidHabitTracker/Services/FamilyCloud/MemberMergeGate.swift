@@ -207,6 +207,12 @@ enum MemberMergeGate {
         Set((snapshot?.tombstones ?? []).map(TombstoneKey.init))
     }
 
+    /// 1.17.1 第二輪 L5：成員快照裡、canonical 還沒有的刪除標記筆數（以 (id, kind) 計）。名單還在 pending 時
+    /// 建立者不合併這一位（`evaluate` 的 pending 那一條），這些刪除只在成員那台生效——成員狀態卡要講出筆數。
+    static func unmergedDeletionCount(member: FamilySnapshotData, canonical: FamilySnapshotData?) -> Int {
+        tombstoneKeys(of: member).subtracting(tombstoneKeys(of: canonical)).count
+    }
+
     // MARK: 判決
 
     /// 擋下來的原因。**只帶代號**，不帶 recordName／memberId（前者含家庭代碼＝加入憑證，

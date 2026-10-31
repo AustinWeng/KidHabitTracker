@@ -122,6 +122,9 @@ final class CloudKitSyncService {
     /// 1.17.1 第二輪 L2：建立者自己的 outbox 裡超過 90 天沒能發布、還沒提示過的事件筆數（以前只有成員路線有提示）。
     /// 建立者路線每輪重算；［知道了］和成員共用 `acknowledgeExpiredStarEvents`（同一份 `SeenExpiredStarEvents`）。
     var creatorExpiredStarEvents = 0
+    /// 1.17.1 第二輪 L5：名單還在等待允許時，這台的刪除裡 canonical 還沒有的筆數（建立者不合併 pending 成員，
+    /// 這些刪除只在這台生效）。成員路線每輪重算；不是 pending 就是 0。
+    var memberPendingDeletions = 0
     /// 1.17 §4.7（建立者路線）：上一次寫 dataJSON 的是建立者 Apple ID 上的舊版裝置、而且改了
     /// 星星。nil＝沒有偵測到（或記錄上還沒有 extEpoch）。確認卡讀持久層 `LegacyOverwriteStore`。
     var creatorLegacyOverwrite: CreatorLegacyOverwrite?
@@ -1051,6 +1054,7 @@ final class CloudKitSyncService {
         if creatorStoppedAbsorbing { creatorStoppedAbsorbing = false }
         if creatorRefusedAtCapacity != 0 { creatorRefusedAtCapacity = 0 }
         if creatorExpiredStarEvents != 0 { creatorExpiredStarEvents = 0 }
+        if memberPendingDeletions != 0 { memberPendingDeletions = 0 }
         if !creatorPendingConfirmations.isEmpty { creatorPendingConfirmations = [] }
     }
 
@@ -1438,6 +1442,10 @@ final class CloudKitSyncService {
         // 一律當成「有差異」——誤判成有差異只是多寫一次，誤判成沒差異是資料送不出去。
         let canonicalHash = (try? MemberSnapshotCodec.comparableHash(remote.strippingTravelShare())) ?? ""
         let differsFromCanonical = (try MemberSnapshotCodec.comparableHash(clamped)) != canonicalHash
+        // 1.17.1 第二輪 L5：名單還在等待允許 → 建立者不合併這台，這台的刪除只在這台生效；狀態卡講出筆數。
+        let pendingDeletions = status == MemberRosterStatus.pending
+            ? MemberMergeGate.unmergedDeletionCount(member: clamped, canonical: remote) : 0
+        if memberPendingDeletions != pendingDeletions { memberPendingDeletions = pendingDeletions }
 
         // ⑦ 寫入決策（純函式）＋條件寫入。
         let inputs = MemberWriteInputs(
@@ -2791,6 +2799,7 @@ final class CloudKitSyncService {
         memberExpiredStarEvents = 0
         memberSkippedStarEvents = 0
         creatorExpiredStarEvents = 0
+        memberPendingDeletions = 0
         creatorExtrasRebuilt = false
         creatorMembersNeedingUpgrade = 0
         creatorStoppedAbsorbing = false

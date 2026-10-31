@@ -11,6 +11,31 @@ import XCTest
 @MainActor
 final class MemberDepartureTests: XCTestCase {
 
+    /// 1.17.1 第二輪 L5：「這個家庭已被刪除」頁講出這台還沒合併進家庭資料的星星變動筆數（outbox 的 committed；
+    /// pending 還沒落地、過期的已經提示過，都不算）。0 筆不顯示。
+    func testFamilyDeletedPageCountsUnmergedStarEvents() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FamilyDeletedUnmerged-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let outbox = StarEventOutbox(directory: directory)
+        let code = "DELETEDFAM1"
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEventCount(code: code, outbox: outbox), 0)
+        XCTAssertNil(FamilyDeletedView.unmergedStarEventsText(0), "開關從沒開過的家庭：不多一行")
+
+        let child = UUID()
+        let a = StarEvent.general(src: "adj:a", child: child, dCur: 2, dTot: 2, ep: "ep", by: "_m")
+        let b = StarEvent.general(src: "adj:b", child: child, dCur: 3, dTot: 3, ep: "ep", by: "_m")
+        let pending = StarEvent.general(src: "adj:c", child: child, dCur: 1, dTot: 1, ep: "ep", by: "_m")
+        for event in [a, b, pending] { try outbox.appendPending(event, code: code, epoch: "ep") }
+        try outbox.commit(ids: [a.id, b.id], code: code)
+
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEventCount(code: code, outbox: outbox), 2)
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEventsText(2),
+                       String(localized: "這台還有 2 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"))
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEventCount(code: "", outbox: outbox), 0)
+    }
+
     private let code = "LEAVE00001"
     private let me = "_member_A"
     private let creator = "_creator_A"

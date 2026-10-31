@@ -34370,6 +34370,54 @@
           }
         }
       }
+    },
+    "這台刪除的 %lld 筆資料要等家長允許這台之後才會同步，在那之前其他裝置仍看得到。": {
+      "comment": "1.17.1 第二輪 L5：成員名單等待允許時的刪除筆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld items deleted on this device will sync only after a parent allows this device. Until then, other devices can still see them."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で削除した %lld 件は、保護者がこの端末を許可したあとに同期されます。それまではほかの端末にまだ表示されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台刪除的 %lld 筆資料要等家長允許這台之後才會同步，在那之前其他裝置仍看得到。"
+          }
+        }
+      }
+    },
+    "這台還有 %lld 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。": {
+      "comment": "1.17.1 第二輪 L5：家庭已被刪除頁，未合併的星星變動筆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld star changes on this device never made it into the family data. The family has been deleted, so they won't be merged. The exported family data has this device's current stars (including these changes)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には家族データにまとめられていないほしの変動が %lld 件あります。家族は削除されたため、今後まとめられることはありません。書き出す家族データには、この端末の現在のほし（これらの変動を含む）が入ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台還有 %lld 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
