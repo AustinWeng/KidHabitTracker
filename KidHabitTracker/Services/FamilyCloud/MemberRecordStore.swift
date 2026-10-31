@@ -1268,6 +1268,18 @@ extension MemberRecordStore {
         /// 真的送出去的批次數（測試斷言「每批最多 5 筆」用）。
         var batchCount = 0
 
+        /// 一次讀取的逐筆結果歸進三個桶子。
+        mutating func sort(_ fetched: [MemberRecordFetch]) {
+            for result in fetched {
+                switch result {
+                case .found(let dto): found.append(dto)
+                case .missing(let name): missing.append(name)
+                case .failed(let name, let error):
+                    skipped.append(SkippedMember(recordName: name, reason: MemberRecordStore.diagnostic(error)))
+                }
+            }
+        }
+
         /// 逐筆結果（`FamilyRoster.noteFetch` 吃這個）。
         var results: [MemberRecordFetch] {
             found.map { .found($0) }
@@ -1286,6 +1298,10 @@ extension MemberRecordStore {
     /// **整批丟錯**（離線、未登入、限流）時停掉剩下的批次：這種錯誤是帳號或網路層級的，
     /// 下一批一定也會失敗，多打 N 次網路只是多耗電。剩下的名字照樣算「這一輪略過」，
     /// 一個都不會被誤判成「記錄不在」——那會讓名單標成久未同步、家長誤以為成員離開了。
+    ///
+    /// 1.17.2 H4-3：整批丟 `limitExceeded`（成員記錄長大之後，5 筆一批可能超過單次 2 MB）而且這一批不只一筆
+    /// → 同一批改成一筆一筆讀，結果照樣歸進三個桶子。一筆一筆讀時單筆又是 `limitExceeded` 只略過那一位；
+    /// 其他錯誤照舊停掉剩下的（這一批剩下的與之後的批次都算這一輪略過）。
     func fetchMembers(names: [String], batchSize: Int = fetchBatchSize) async -> BatchFetch {
         var outcome = BatchFetch()
         var seen: Set<String> = []
@@ -1300,18 +1316,32 @@ extension MemberRecordStore {
             do {
                 let fetched = try await gateway.fetchMemberRecords(names: batch)
                 outcome.batchCount += 1
-                for result in fetched {
-                    switch result {
-                    case .found(let dto): outcome.found.append(dto)
-                    case .missing(let name): outcome.missing.append(name)
-                    case .failed(let name, let error):
-                        outcome.skipped.append(SkippedMember(recordName: name,
-                                                             reason: Self.diagnostic(error)))
-                    }
-                }
+                outcome.sort(fetched)
             } catch {
                 outcome.batchCount += 1
-                let reason = (error as? FamilyCloudError).map { Self.diagnostic($0) } ?? "fetch-failed"
+                if batch.count > 1, Self.isTooLarge(error) {
+                    for (offset, name) in batch.enumerated() {
+                        do {
+                            let single = try await gateway.fetchMemberRecords(names: [name])
+                            outcome.batchCount += 1
+                            outcome.sort(single)
+                        } catch {
+                            outcome.batchCount += 1
+                            let reason = Self.reason(error)
+                            if Self.isTooLarge(error) {
+                                outcome.skipped.append(SkippedMember(recordName: name, reason: reason))
+                                continue
+                            }
+                            outcome.diagnostic = reason
+                            for rest in Array(batch[offset...]) + Array(targets[index...]) {
+                                outcome.skipped.append(SkippedMember(recordName: rest, reason: reason))
+                            }
+                            return outcome
+                        }
+                    }
+                    continue
+                }
+                let reason = Self.reason(error)
                 outcome.diagnostic = reason
                 // 這一批與還沒送出的批次都算「這一輪略過」。
                 for name in targets[(index - batch.count)...] {
@@ -1321,6 +1351,14 @@ extension MemberRecordStore {
             }
         }
         return outcome
+    }
+
+    private static func reason(_ error: Error) -> String {
+        (error as? FamilyCloudError).map { diagnostic($0) } ?? "fetch-failed"
+    }
+
+    private static func isTooLarge(_ error: Error) -> Bool {
+        (error as? FamilyCloudError)?.effectiveCode == .limitExceeded
     }
 
     /// §3.4 的發現查詢。呼叫端要先問過 `MemberDiscoveryThrottle.shouldQuery`。

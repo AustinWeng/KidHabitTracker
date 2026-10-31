@@ -694,6 +694,63 @@ final class MemberRecordStoreTests: XCTestCase {
         XCTAssertEqual(outcome.results.count, names.count)
     }
 
+    /// 1.17.2 H4-3：成員記錄長大之後，5 筆一批超過單次 2 MB → 整批丟 `limitExceeded`。改成一筆一筆讀，
+    /// 結果照樣歸進三個桶子（加起來＝傳進去的名字），其他批次不受影響。修復前：整批 5 位全部「這一輪略過」，
+    /// 而且每一輪都一樣——他們的星星事件永遠讀不到。
+    func testAnOversizedBatchFallsBackToOneByOneReads() async {
+        let gateway = FakeFamilyCloudGateway()
+        await seedPeers(gateway, count: 6)
+        for index in 1...4 {
+            guard var record = await gateway.memberRecords[peerName(index)] else { return XCTFail("前置") }
+            record.dataJSON = Data(repeating: 0x20, count: 600_000)   // 4 × 600 KB > 2 MB
+            await gateway.setMemberRecord(record)
+        }
+        await gateway.setMemberFetchError(peerName(5), FamilyCloudError(code: .networkFailure, message: "item failed"))
+        let store = MemberRecordStore(gateway: gateway)
+
+        let names = (1...6).map { peerName($0) } + [peerName(42)]
+        let outcome = await store.fetchMembers(names: names)
+
+        XCTAssertEqual(outcome.found.map(\.recordName), [1, 2, 3, 4, 6].map { peerName($0) },
+                       "太大的那一批改逐筆讀，每一位都讀到")
+        XCTAssertEqual(outcome.missing, [peerName(42)])
+        XCTAssertEqual(outcome.skipped.map(\.recordName), [peerName(5)], "逐筆錯誤只略過那一位")
+        XCTAssertNil(outcome.diagnostic)
+        let covered = outcome.found.map(\.recordName) + outcome.missing + outcome.skipped.map(\.recordName)
+        XCTAssertEqual(Set(covered), Set(names))
+        XCTAssertEqual(covered.count, names.count, "三個桶子加起來＝傳進去的名字")
+        let batches = await gateway.memberFetchBatches
+        XCTAssertEqual(batches.map(\.count), [5, 1, 1, 1, 1, 1, 2], "整批一次、逐筆五次、下一批照常")
+        XCTAssertEqual(outcome.batchCount, 7)
+    }
+
+    /// 逐筆讀的途中遇到帳號／網路層級的錯誤：照舊停掉剩下的（這一批剩下的與之後的批次都算略過），不誤判成記錄不在。
+    func testOneByOneFallbackStillStopsOnAnAccountLevelError() async {
+        let gateway = FakeFamilyCloudGateway()
+        await seedPeers(gateway, count: 7)
+        for index in 1...5 {
+            guard var record = await gateway.memberRecords[peerName(index)] else { return XCTFail("前置") }
+            record.dataJSON = Data(repeating: 0x20, count: 500_000)
+            await gateway.setMemberRecord(record)
+        }
+        // 第 1 次呼叫（整批 5 × 500 KB）照 Fake 的 2 MB 規則丟 limitExceeded；第 2 次（逐筆第一位）照常；第 3 次離線。
+        let hooked = HookedFamilyCloudGateway(base: gateway)
+        let counter = H43FetchCounter()
+        await hooked.setMemberFetchHook { _ in
+            if await counter.next() == 3 {
+                await gateway.setErrorOnce("fetchMemberRecords",
+                                           FamilyCloudError(code: .networkUnavailable, message: "offline"))
+            }
+        }
+        let store = MemberRecordStore(gateway: hooked)
+        let names = (1...7).map { peerName($0) }
+        let outcome = await store.fetchMembers(names: names)
+        XCTAssertEqual(outcome.found.map(\.recordName), [peerName(1)])
+        XCTAssertEqual(outcome.missing, [], "離線不等於記錄不在")
+        XCTAssertEqual(outcome.skipped.map(\.recordName), (2...7).map { peerName($0) })
+        XCTAssertEqual(outcome.diagnostic, "offline")
+    }
+
     /// 薄殼的結果直接餵給名單狀態機：這是 §3.2 步驟 3 → 4a 的接縫。
     func testBatchResultsUpdateTheRosterInOneStep() async throws {
         let gateway = FakeFamilyCloudGateway()
@@ -844,5 +901,14 @@ final class MemberRecordStoreTests: XCTestCase {
                 travelOwnerRecordName: travel ? "_creator_A" : nil
             )
         }
+    }
+}
+
+/// H4-3 測試用：數 `fetchMemberRecords` 被呼叫了幾次。
+private actor H43FetchCounter {
+    private var calls = 0
+    func next() -> Int {
+        calls += 1
+        return calls
     }
 }
