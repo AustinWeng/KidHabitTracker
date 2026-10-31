@@ -2596,7 +2596,8 @@ final class CloudKitSyncService {
         guard !PendingMemberRecordCleanup.entries().isEmpty, Self.isICloudSignedIn else { return }
         memberRecordCleanupInFlight = true
         defer { memberRecordCleanupInFlight = false }
-        await memberStore.drainCleanupQueue()
+        // 1.17.3（P2-1 D3）：「離開／只清除這台」的項目要知道這台的代號，才分得出記錄上哪一個是自己的。
+        await memberStore.drainCleanupQueue(deviceTag: memberDeviceTag)
     }
 
     // MARK: - Fetch (join flow)

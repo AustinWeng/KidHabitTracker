@@ -633,6 +633,228 @@ final class MemberRecordStoreTests: XCTestCase {
         XCTAssertNil(unknown.state)
     }
 
+    /// D2：`retire(.detaching)` 在記錄上還有別台代號時只寫一次（條件寫入）、**不刪、不進佇列**；寫上去的是少一個代號的
+    /// activation 與清空的 dataJSON／contentHash，事件、捨棄清單、暱稱、state 原樣留著。
+    func testDetachingRetireOnlyWritesAndKeepsTheRecordForTheSibling() async throws {
+        let defaults = try Self.scratchDefaults()
+        let gateway = FakeFamilyCloudGateway()
+        let event = Fixture.event()
+        await gateway.setMemberRecord(Self.sharedRecord(name: preferredName, me: me, code: code,
+                                                        tags: ["aaaa1111", "bbbb2222"], events: [event]))
+        let stored = await gateway.memberRecords[preferredName]
+        let base = try XCTUnwrap(stored)
+
+        let store = MemberRecordStore(gateway: gateway)
+        let done = await store.retire(recordName: preferredName, base: base, code: code, me: me,
+                                      reason: .detaching, defaults: defaults, deviceTag: "bbbb2222")
+        XCTAssertTrue(done, "這台的部分收乾淨了")
+        let calls = await gateway.calls
+        XCTAssertEqual(calls, ["saveMemberRecord"], "只寫一次，沒有刪除")
+        let writes = await gateway.memberSaves
+        XCTAssertEqual(try XCTUnwrap(writes.last).clearedFields,
+                       [MemberRecordDTO.Field.dataJSON, MemberRecordDTO.Field.contentHash], "剛好清兩個欄位")
+        let after = await gateway.memberRecords[preferredName]
+        let record = try XCTUnwrap(after, "記錄留給同一個 Apple ID 的另一台")
+        XCTAssertEqual(MemberActivation.decode(record.activation)?.reviewedByDevice, ["aaaa1111"])
+        XCTAssertNil(record.dataJSON, "F14：家庭資料內容清掉")
+        XCTAssertNil(record.contentHash)
+        XCTAssertEqual(StarEvent.decodeList(record.starEventsJSON).events.map(\.id), [event.id], "事件原樣留著（F2）")
+        XCTAssertEqual(record.state, MemberRecordState.active, "state 不變")
+        XCTAssertEqual(record.label, "暱稱")
+        XCTAssertNotNil(record.discardedJSON)
+        XCTAssertTrue(PendingMemberRecordCleanup.entries(in: defaults).isEmpty, "不進佇列")
+    }
+
+    /// D2：第一次寫入 `serverRecordChanged`（另一台剛寫過、多了一個代號與一筆事件）→ 以記錄名重讀、照較新的那一版重算再寫。
+    func testDetachingRetireRereadsAndRecomputesOnConflict() async throws {
+        let defaults = try Self.scratchDefaults()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMemberRecord(Self.sharedRecord(name: preferredName, me: me, code: code,
+                                                        tags: ["aaaa1111", "bbbb2222"], events: []))
+        let stale = await gateway.memberRecords[preferredName]
+        let base = try XCTUnwrap(stale)
+        let siblingEvent = Fixture.event()
+        var newer = Self.sharedRecord(name: preferredName, me: me, code: code,
+                                      tags: ["aaaa1111", "bbbb2222", "cccc3333"], events: [siblingEvent])
+        newer.recordChangeTag = "newer"
+        await gateway.setMemberRecord(newer)
+
+        let store = MemberRecordStore(gateway: gateway)
+        let done = await store.retire(recordName: preferredName, base: base, code: code, me: me,
+                                      reason: .detaching, defaults: defaults, deviceTag: "bbbb2222")
+        XCTAssertTrue(done)
+        let calls = await gateway.calls
+        XCTAssertEqual(calls, ["saveMemberRecord", "fetchMemberRecords", "saveMemberRecord"], "衝突 → 重讀 → 重寫")
+        let after = await gateway.memberRecords[preferredName]
+        let record = try XCTUnwrap(after)
+        XCTAssertEqual(MemberActivation.decode(record.activation)?.reviewedByDevice, ["aaaa1111", "cccc3333"],
+                       "照較新的那一版重算：另一台剛加的代號留著")
+        XCTAssertEqual(StarEvent.decodeList(record.starEventsJSON).events.map(\.id), [siblingEvent.id])
+        let deleted = await gateway.deletedNames
+        XCTAssertTrue(deleted.isEmpty)
+    }
+
+    /// D2：寫不出去（離線）→ 佇列記一筆 mode＝detach；`retireMine` 找不到自己（離線）也記 detach，不是刪除。
+    func testDetachingRetireQueuesADetachWhenItCannotWrite() async throws {
+        let defaults = try Self.scratchDefaults()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMemberRecord(Self.sharedRecord(name: preferredName, me: me, code: code,
+                                                        tags: ["aaaa1111", "bbbb2222"], events: []))
+        let stored = await gateway.memberRecords[preferredName]
+        let base = try XCTUnwrap(stored)
+        await gateway.setErrorAlways("saveMemberRecord", FamilyCloudError(code: .networkUnavailable, message: "offline"))
+
+        let store = MemberRecordStore(gateway: gateway)
+        let done = await store.retire(recordName: preferredName, base: base, code: code, me: me,
+                                      reason: .detaching, defaults: defaults, deviceTag: "bbbb2222")
+        XCTAssertFalse(done)
+        let entries = PendingMemberRecordCleanup.entries(in: defaults)
+        XCTAssertEqual(entries.map(\.recordName), [preferredName])
+        XCTAssertEqual(entries.map(\.mode), [PendingMemberRecordCleanup.Mode.detach], "記的是摘代號，不是刪除")
+        let deleted = await gateway.deletedNames
+        XCTAssertTrue(deleted.isEmpty, "絕不刪除")
+
+        let offlineDefaults = try Self.scratchDefaults(function: "\(#function).undecided")
+        let offline = FakeFamilyCloudGateway()
+        await offline.goOffline()
+        let undecided = await MemberRecordStore(gateway: offline)
+            .retireMine(code: code, me: me, reason: .detaching, defaults: offlineDefaults, deviceTag: "bbbb2222")
+        XCTAssertFalse(undecided)
+        let queued = PendingMemberRecordCleanup.entries(in: offlineDefaults)
+        XCTAssertEqual(queued.map(\.recordName), [preferredName])
+        XCTAssertEqual(queued.map(\.mode), [PendingMemberRecordCleanup.Mode.detach])
+    }
+
+    /// D2：這台是最後一台（記錄上只剩自己的代號）→ 照現行告別寫入（state left、清三個欄位）再刪除。
+    func testDetachingRetireOfTheLastDeviceStillSaysFarewellAndDeletes() async throws {
+        let defaults = try Self.scratchDefaults()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMemberRecord(Self.sharedRecord(name: preferredName, me: me, code: code,
+                                                        tags: ["bbbb2222"], events: [Fixture.event()]))
+        let stored = await gateway.memberRecords[preferredName]
+        let base = try XCTUnwrap(stored)
+
+        let store = MemberRecordStore(gateway: gateway)
+        let done = await store.retire(recordName: preferredName, base: base, code: code, me: me,
+                                      reason: .detaching, defaults: defaults, deviceTag: "bbbb2222")
+        XCTAssertTrue(done)
+        let calls = await gateway.calls
+        XCTAssertEqual(calls, ["saveMemberRecord", "deleteRecord"], "先寫 left＋清內容，再刪")
+        let writes = await gateway.memberSaves
+        let farewell = try XCTUnwrap(writes.last)
+        XCTAssertEqual(farewell.state, MemberRecordState.left)
+        XCTAssertEqual(farewell.clearedFields, [MemberRecordDTO.Field.dataJSON, MemberRecordDTO.Field.contentHash,
+                                                MemberRecordDTO.Field.starEventsJSON])
+        let after = await gateway.memberRecords[preferredName]
+        XCTAssertNil(after)
+    }
+
+    /// D3：佇列裡的 detach 項目（本機已經沒有家庭代碼）。還有別台 → 只摘代號、不刪；只剩自己 → 告別＋刪除；
+    /// 記錄不在 → 移除項目；三種都出佇列。
+    func testCleanupQueueDetachEntriesFollowTheDepartureDecision() async throws {
+        let defaults = try Self.scratchDefaults()
+        let gateway = FakeFamilyCloudGateway()
+        let siblingName = "family-OTHERCODE-m-\(me)"
+        let lastName = "family-LASTCODE01-m-\(me)"
+        let goneName = "family-GONECODE01-m-\(me)"
+        await gateway.setMemberRecord(Self.sharedRecord(name: siblingName, me: me, code: "OTHERCODE",
+                                                        tags: ["aaaa1111", "bbbb2222"], events: []))
+        await gateway.setMemberRecord(Self.sharedRecord(name: lastName, me: me, code: "LASTCODE01",
+                                                        tags: ["bbbb2222"], events: []))
+        for name in [siblingName, lastName, goneName] {
+            PendingMemberRecordCleanup.enqueue(name, mode: PendingMemberRecordCleanup.Mode.detach, in: defaults)
+        }
+
+        let removed = await MemberRecordStore(gateway: gateway).drainCleanupQueue(defaults: defaults,
+                                                                                  deviceTag: "bbbb2222")
+        XCTAssertEqual(removed, 3)
+        XCTAssertTrue(PendingMemberRecordCleanup.entries(in: defaults).isEmpty)
+        let records = await gateway.memberRecords
+        let sibling = try XCTUnwrap(records[siblingName], "還有別台：記錄留著")
+        XCTAssertEqual(MemberActivation.decode(sibling.activation)?.reviewedByDevice, ["aaaa1111"])
+        XCTAssertNil(sibling.dataJSON)
+        XCTAssertNil(records[lastName], "最後一台：告別＋刪除")
+        let deleted = await gateway.deletedNames
+        XCTAssertEqual(deleted, [lastName], "只刪最後一台那一筆")
+    }
+
+    /// D3：detach 項目的記錄名屬於這台**目前的**家庭代碼＝這台又加入同一個家庭、正在用它 → 跳過（不讀、不寫、不刪）。
+    /// 舊項目（沒有 mode）照舊直接刪，不看代碼。拿不到這台的代號、或讀回來不是自己的 → 留著。
+    func testCleanupQueueSkipsDetachEntriesOfTheCurrentFamilyButStillDeletesLegacyEntries() async throws {
+        let defaults = try Self.scratchDefaults()
+        defaults.set(code, forKey: "familyCode")
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMemberRecord(Self.sharedRecord(name: preferredName, me: me, code: code,
+                                                        tags: ["bbbb2222"], events: []))
+        PendingMemberRecordCleanup.enqueue(preferredName, mode: PendingMemberRecordCleanup.Mode.detach, in: defaults)
+
+        let store = MemberRecordStore(gateway: gateway)
+        let skipped = await store.drainCleanupQueue(defaults: defaults, deviceTag: "bbbb2222")
+        XCTAssertEqual(skipped, 0)
+        let calls = await gateway.calls
+        XCTAssertTrue(calls.isEmpty, "屬於目前家庭的 detach 項目：一個網路呼叫都不打")
+        XCTAssertEqual(PendingMemberRecordCleanup.entries(in: defaults).map(\.recordName), [preferredName],
+                       "留給成員路線 ⑦ 撤銷")
+
+        // 拿不到這台的代號：分不出哪一個是自己的 → 留著。
+        defaults.removeObject(forKey: "familyCode")
+        let noTag = await store.drainCleanupQueue(defaults: defaults, deviceTag: nil)
+        XCTAssertEqual(noTag, 0)
+        let stillThere = await gateway.memberRecords[preferredName]
+        XCTAssertNotNil(stillThere)
+        XCTAssertEqual(PendingMemberRecordCleanup.entries(in: defaults).count, 1)
+
+        // 讀回來不是自己的（換了 Apple ID）→ 不碰、留著。
+        let otherDefaults = try Self.scratchDefaults(function: "\(#function).other")
+        let squatted = FakeFamilyCloudGateway()
+        await squatted.setMemberRecord(Fixture.record(name: preferredName, creator: "_squatter",
+                                                      memberId: "_squatter", code: code))
+        PendingMemberRecordCleanup.enqueue(preferredName, mode: PendingMemberRecordCleanup.Mode.detach, in: otherDefaults)
+        let notMine = await MemberRecordStore(gateway: squatted).drainCleanupQueue(defaults: otherDefaults,
+                                                                                    deviceTag: "bbbb2222")
+        XCTAssertEqual(notMine, 0)
+        let squattedSaves = await squatted.callCount("saveMemberRecord")
+        let squattedDeletes = await squatted.deletedNames
+        XCTAssertEqual(squattedSaves, 0)
+        XCTAssertTrue(squattedDeletes.isEmpty)
+
+        // 舊項目（沒有 mode）：屬於目前家庭也照舊刪——語意和 1.17.2 相同。
+        let legacyDefaults = try Self.scratchDefaults(function: "\(#function).legacy")
+        legacyDefaults.set(code, forKey: "familyCode")
+        let legacy = FakeFamilyCloudGateway()
+        await legacy.setMemberRecord(Fixture.record(name: preferredName, creator: me, memberId: me, code: code))
+        PendingMemberRecordCleanup.enqueue(preferredName, in: legacyDefaults)
+        let deleted = await MemberRecordStore(gateway: legacy).drainCleanupQueue(defaults: legacyDefaults,
+                                                                                  deviceTag: "bbbb2222")
+        XCTAssertEqual(deleted, 1)
+        let legacyDeleted = await legacy.deletedNames
+        XCTAssertEqual(legacyDeleted, [preferredName])
+    }
+
+    /// D3：佇列格式。1.17.2 寫的 JSON（沒有 mode）照樣解得開（mode＝nil）；新項目只多一個 optional key，
+    /// 舊項目重寫時不會多出 mode。
+    func testCleanupQueueReadsTheOldFormatAndOnlyAddsAnOptionalKey() throws {
+        let defaults = try Self.scratchDefaults()
+        let old = #"[{"recordName":"family-OLDCODE-m-_member_A","queuedAt":"2026-10-30T00:00:00Z"}]"#
+        defaults.set(Data(old.utf8), forKey: PendingMemberRecordCleanup.key)
+        let now = ISO8601DateFormatter().date(from: "2026-10-31T00:00:00Z")!
+        let entries = PendingMemberRecordCleanup.entries(now: now, in: defaults)
+        XCTAssertEqual(entries.map(\.recordName), ["family-OLDCODE-m-_member_A"])
+        XCTAssertEqual(entries.map(\.mode), [nil], "舊項目＝刪除")
+
+        PendingMemberRecordCleanup.enqueue(preferredName, mode: PendingMemberRecordCleanup.Mode.detach, now: now,
+                                           in: defaults)
+        let data = try XCTUnwrap(defaults.data(forKey: PendingMemberRecordCleanup.key))
+        let raw = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        XCTAssertEqual(raw.count, 2)
+        XCTAssertNil(raw[0]["mode"], "舊項目重寫時不多出 key")
+        XCTAssertEqual(raw[1]["mode"] as? String, "detach")
+        XCTAssertEqual(MemberRecordName.familyCode(of: preferredName), code, "清佇列時從記錄名拿家庭代碼")
+        XCTAssertEqual(MemberRecordName.familyCode(of: "\(preferredName)-ABC23456"), code)
+        XCTAssertNil(MemberRecordName.familyCode(of: "family-\(code)"))
+        XCTAssertNil(MemberRecordName.familyCode(of: "something-else"))
+    }
+
     // MARK: - 11. 批次讀與發現查詢（§3.2 步驟 3a、§3.4；PR6a）
 
     /// 每位成員的記錄名字（建立者要讀的那些）。
@@ -891,6 +1113,23 @@ final class MemberRecordStoreTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defaults.removePersistentDomain(forName: name)
         return defaults
+    }
+
+    /// 1.17.3（P2-1）：同一個 Apple ID 共用的那一筆（帶內容、事件、捨棄清單、暱稱與 activation 的代號）。
+    private static func sharedRecord(name: String, me: String, code: String, tags: [String],
+                                     events: [StarEvent]) -> MemberRecordDTO {
+        var dto = Fixture.record(name: name, creator: me, memberId: me, code: code)
+        dto.dataJSON = Data("家庭資料".utf8)
+        dto.contentHash = "hash"
+        dto.epoch = "epoch-1"
+        dto.label = "暱稱"
+        dto.starEventsJSON = events.isEmpty ? nil : StarEvent.encodeList(events)
+        dto.discardedJSON = DiscardList(entries: [DiscardedEntry(id: UUID(), kind: DiscardedEntry.Kind.template,
+                                                                 discardedVersion: Date(timeIntervalSince1970: 1))])
+            .encoded()
+        dto.activation = MemberActivation(activatedAt: Date(timeIntervalSince1970: 1), generation: 1,
+                                          reviewedByDevice: tags).encoded()
+        return dto
     }
 
     private enum Fixture {
