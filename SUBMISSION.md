@@ -22,6 +22,7 @@
 - 症狀：`xcodebuild -exportArchive`（upload）在 ASC 分析階段失敗，錯誤是 **「Unsupported SDK or Xcode version」**；ASC 的說明是 beta 版 SDK／Xcode 可以建置並上傳，但要送審必須用最新的 Release Candidate（RC）。紀錄在 `upload_1.17.1.log`（暫存資料夾，不入 repo）。
 - 原因：當時本機的 `/Applications/Xcode.app` 是 **Xcode 27.2 beta（build 27B52）**；同一時間可用的正式版是 **Xcode 27.1（27A9275）**，RC 是 **Xcode 27.2（27B48）**。本機 `/Applications` 只看到 `Xcode.app` 一個（2026-10-31 查），要先另外下載正式版或 RC。
 - 做法：archive、export、upload **都用正式版或 RC**（`DEVELOPER_DIR=/Applications/<正式版或RC>.app/Contents/Developer` 或 `xcode-select`）；上傳前先跑 `xcodebuild -version` 確認 build 號不是 `27B52`。beta 只拿來跑模擬器與單元測試。上傳指令的寫法與 API 金鑰照 testflight 上傳 skill。
+> **2026-10-31 更正**：27B52 是 App Store 版的 Xcode 27.2（build 號為正式版型態，beta 會是 27B5xxx），不是 beta。10-30 的「Unsupported SDK or Xcode version」是 ASC 當時尚未開放收 27.2 建的 build；10-31 同一台 Xcode 從 main（含 PR #9、#10）重新 archive 1.17.1 (12) 後 `xcodebuild -exportArchive` 直接上傳成功（Upload succeeded）。之後遇到這個錯誤，先確認 Xcode 版本是否剛發布、隔天重試，再考慮換版本。
 
 ### 全量測試要用序列參數
 - 指令加 `-parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1`。平行模式在機器高負載（同時開多個 worktree、build）時，模擬器分身（clone）會被殺掉，整批測試失敗，不是程式問題。模擬器壞掉時先 `killall -9 com.apple.CoreSimulator.CoreSimulatorService` 再試，不要下載 runtime。
