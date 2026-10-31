@@ -678,17 +678,22 @@ struct MemberWriteInputs: Sendable {
     /// 名單上自己的 `absorbedTag` ==  記錄目前的 `recordChangeTag`（建立者已吸收完）。
     var absorbedTagMatches: Bool
     var now: Date
-    /// 1.17.2 H4-1：要不要套上傳視窗（`MemberRecordPlanner.uploadWindow`）。**只有成員路線（⑦）打開**：
-    /// §6 的啟用流程拿「寫上記錄的事件」反推要從 outbox 移除哪些（沒寫上去＝這次捨棄的），套了視窗會把沒送出的
-    /// 事件當成捨棄、從 outbox 刪掉（F2），所以那一條照舊整批寫（和 1.17.1 相同）。
+    /// 1.17.2 H4-1：要不要套上傳視窗（`MemberRecordPlanner.uploadWindow`）。成員路線（⑦）與 1.17.3（審查 P3-1）起的
+    /// §6 啟用（`MemberActivationPlanner.writeInputs`）都打開。§6 以前不套：它拿「寫上記錄的事件」反推要從 outbox 移除
+    /// 哪些，套了視窗會把沒送出的事件當成捨棄刪掉（F2）；1.17.3 起它改用「寫上去的 ∪ outbox」重算出的完整集合扣，和視窗
+    /// 無關。不打開＝整批寫（記錄大小交給 CloudKit 判），只剩測試在用。
     var appliesUploadWindow: Bool
+    /// 1.17.3（審查 P3-1）：視窗裡和「記錄上已有的」一樣一律帶上（配對同進）的事件 id。§6 用它帶上「帶捨棄標記的舊世代
+    /// 扣星」——outbox 裡那一份沒有標記（標記是 `activationEvents` 當場加的），被視窗延後的話，之後成員路線會以沒標記的
+    /// 舊世代扣星送出，建立者改成上卡等確認。成員路線不用（空集合）。
+    var forcedEventIds: Set<UUID>
 
     init(recordName: String, code: String, me: String, existing: MemberRecordDTO?,
          rosterStatus: String?, snapshot: MemberSnapshotPayload?, events: [StarEvent],
          discarded: DiscardList, activation: MemberActivation?, epoch: String,
          baseCanonicalAt: Date? = nil, label: String? = nil, appVersion: String? = nil,
          hasLocalOnlyContent: Bool, differsFromCanonical: Bool, absorbedTagMatches: Bool,
-         now: Date = .now, appliesUploadWindow: Bool = false) {
+         now: Date = .now, appliesUploadWindow: Bool = false, forcedEventIds: Set<UUID> = []) {
         self.recordName = recordName
         self.code = code
         self.me = me
@@ -707,6 +712,7 @@ struct MemberWriteInputs: Sendable {
         self.absorbedTagMatches = absorbedTagMatches
         self.now = now
         self.appliesUploadWindow = appliesUploadWindow
+        self.forcedEventIds = forcedEventIds
     }
 }
 
@@ -808,10 +814,12 @@ enum MemberRecordPlanner {
         // 4. 1.17.2 H4-1：上傳視窗。記錄上已有的事件一律帶上，新的依 at 由舊到新補到預算為止（配對同進）；
         //    光是內容加上記錄上已有的事件就超過整筆預算時，內容延後送出（記錄縮小之後再送）。idle 判定（上面）看的是
         //    **完整的** `inputs.events`；`unchanged`（下面）比的是視窗之後的 id 集合——視窗滿了、又沒有新的結局時是 noChange。
-        //    視窗只在成員路線打開（`appliesUploadWindow`，理由見那個欄位）；沒打開＝和 1.17.1 一樣整批寫。
+        //    視窗在成員路線與 §6 啟用都打開（`appliesUploadWindow`，理由見那個欄位）；沒打開＝和 1.17.1 一樣整批寫。
+        //    1.17.3（P3-1）：`forcedEventIds` 和記錄上已有的走同一條「一律帶上、配對同進」規則。
         let window = inputs.appliesUploadWindow && !idle
             ? uploadWindow(events: inputs.events,
-                           recordedIds: Set(StarEvent.decodeList(inputs.existing?.starEventsJSON).events.map(\.id)),
+                           recordedIds: Set(StarEvent.decodeList(inputs.existing?.starEventsJSON).events.map(\.id))
+                               .union(inputs.forcedEventIds),
                            dataBytes: inputs.snapshot?.dataJSON.count ?? 0,
                            otherBytes: otherFieldBytes(dto) + (inputs.snapshot?.contentHash.utf8.count ?? 0))
             : UploadWindow(events: inputs.events, deferContent: false)

@@ -176,14 +176,39 @@ final class MemberRecordUploadWindowTests: XCTestCase {
         XCTAssertEqual(second, .skip(reason: .noChange), "視窗內容和記錄上的一樣")
     }
 
-    /// §6 的啟用流程（`MemberActivationFlow`）不套視窗：它拿寫上記錄的事件反推要從 outbox 移除哪些，
-    /// 套了視窗會把沒送出的事件當成捨棄（F2）。沒打開視窗＝和 1.17.1 一樣整批寫。
+    /// 沒打開視窗＝和 1.17.1 一樣整批寫。1.17.3（審查 P3-1）起成員路線與 §6 啟用都打開視窗（§6 的 outbox 移除改用完整
+    /// 集合重算，不再拿寫上去的反推），旗標關閉只剩測試在用；斷言不變。
     func testPlanWithoutTheWindowWritesEveryEventLikeBefore() {
         let events = (0..<4_000).map { adjustment(at: t0.addingTimeInterval(Double($0) * 60)) }
         let plan = MemberRecordPlanner.plan(inputs(events: events, existing: nil, dataBytes: 200_000, window: false))
         guard case .write(let dto, _) = plan else { return XCTFail("要寫") }
         XCTAssertEqual(StarEvent.decodeList(dto.starEventsJSON).events.count, 4_000, "整批寫（記錄大小交給 CloudKit 判）")
         XCTAssertNotNil(dto.dataJSON)
+    }
+
+    /// 1.17.3（審查 P3-1，E1）：`forcedEventIds` 和記錄上已有的一樣一律帶上、配對同進——最新的一筆舊世代扣星（帶捨棄
+    /// 標記）排在 4,000 筆後面，照樣在第一窗，它的退回也在；沒給的話它會被延後。
+    func testForcedEventsAreCarriedLikeRecordedOnes() throws {
+        let events = (0..<4_000).map { adjustment(at: t0.addingTimeInterval(Double($0) * 60)) }
+        let redemption = UUID()
+        let spend = general(StarEventSource.rewardSpend(redemptionId: redemption), -4, 0,
+                            at: t0.addingTimeInterval(9_999_999)).markedDiscarded()
+        let refund = general(StarEventSource.rewardRefund(redemptionId: redemption), 4, 0,
+                             at: t0.addingTimeInterval(9_999_999))
+        var forced = inputs(events: events + [spend, refund], existing: nil, dataBytes: 0)
+        forced.snapshot = nil
+        forced.forcedEventIds = [spend.id]
+        guard case .write(let dto, _) = MemberRecordPlanner.plan(forced) else { return XCTFail("要寫") }
+        let sent = Set(StarEvent.decodeList(dto.starEventsJSON).events.map(\.id))
+        XCTAssertTrue(sent.contains(spend.id), "強制帶上")
+        XCTAssertTrue(sent.contains(refund.id), "配對同進")
+        XCTAssertLessThan(sent.count, events.count, "前置：視窗有延後東西")
+
+        var plain = forced
+        plain.forcedEventIds = []
+        guard case .write(let without, _) = MemberRecordPlanner.plan(plain) else { return XCTFail("要寫") }
+        XCTAssertFalse(Set(StarEvent.decodeList(without.starEventsJSON).events.map(\.id)).contains(spend.id),
+                       "對照：沒強制時最新的一筆被延後")
     }
 
     // MARK: - 1.17.3（審查 P3-6）：視窗延後的事件反映在上傳狀態

@@ -469,6 +469,117 @@ final class MemberActivationTests: XCTestCase {
         XCTAssertEqual(events.first { $0.id == mySpend.id }?.discarded, true)
     }
 
+    // MARK: - 7c. 1.17.3（審查 P3-1）：§6 啟用寫入也開上傳視窗
+
+    /// outbox 有 5,000 筆目前世代事件（整批超過 1 MB；測試的 memberId 短，一筆約 220 B）：§6 寫一窗（≤ 事件預算）、啟用照樣完成；沒送出的一筆都不從 outbox
+    /// 移除（不是捨棄）；本機＝canonical＋完整的 4,500 筆；§6 不記 upAt（只有成員路線對記錄上的事件補記）。
+    /// 修正前：§6 整批寫 → `limitExceeded` → `record-too-large`、畫面停在失敗，每次重試都一樣。
+    func testActivationWithMoreThanAWindowWritesAWindowAndKeepsTheRest() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await seedFamily(gateway, canonical: try exportLocal(world))
+        await seedMyRecord(gateway, activation: nil)
+        let backlog = bulkEvents(count: 5_000, child: world.child.id)
+        let fullBytes = try XCTUnwrap(StarEvent.encodeList(backlog, encoder: MemberRecordCoder.encoder)).count
+        XCTAssertGreaterThan(fullBytes, FamilySnapshotSizeCheck.recordLimitBytes, "前置：整批超過 1 MB")
+        try bulkPutInOutbox(backlog)
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(coordinator.phase, .activated, "§6 照樣完成（\(coordinator.diagnostic ?? "-")）")
+        let stored = await gateway.memberRecords[memberName]
+        let record = try XCTUnwrap(stored)
+        let json = try XCTUnwrap(record.starEventsJSON, "寫上去一窗")
+        XCTAssertLessThanOrEqual(json.count, MemberRecordPlanner.uploadEventBytesCap, "事件 JSON ≤ 預算")
+        let onRecord = StarEvent.decodeList(json).events
+        XCTAssertFalse(onRecord.isEmpty)
+        XCTAssertLessThan(onRecord.count, backlog.count, "一窗送不完")
+        XCTAssertEqual(outbox.committedEvents(code: code).count, backlog.count, "沒送出的留在 outbox（不是捨棄，F2）")
+        XCTAssertEqual(world.child.currentStars, backlog.count, "本機＝canonical（0）＋完整的 5,000 筆")
+        XCTAssertTrue(outbox.allEvents(code: code).allSatisfy { $0.upAt == nil }, "§6 不記 upAt")
+    }
+
+    /// 同上，再加一筆舊世代、非配對的事件：只有它被移出 outbox（規則捨棄的）；被視窗延後的一筆都不少。
+    /// `dropped` 改用「寫上去的 ∪ outbox」重算出的完整集合扣——以前用「寫上去的」扣，開了視窗就會把延後的當成捨棄。
+    func testDeferredActivationEventsAreNotTreatedAsDiscarded() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await seedFamily(gateway, canonical: try exportLocal(world))
+        await seedMyRecord(gateway, activation: nil)
+        let backlog = bulkEvents(count: 5_000, child: world.child.id)
+        let oldOne = memberEvent("adj:old-generation", world.child.id, 2, ep: "epoch-0")
+        try bulkPutInOutbox(backlog + [oldOne])
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(coordinator.phase, .activated, "\(coordinator.diagnostic ?? "-")")
+        let remaining = Set(outbox.committedEvents(code: code).map(\.id))
+        XCTAssertEqual(remaining, Set(backlog.map(\.id)), "只有舊世代、非配對的那一筆被移出")
+    }
+
+    /// 舊世代的扣星（`rdm:x:spend`）是最新的一筆、排在視窗最後：它帶著捨棄標記、和退回一起**一定**寫上記錄。
+    /// outbox 裡那一份沒有標記（標記是 `activationEvents` 當場加的），延後的話之後會以沒標記的舊世代扣星送出，
+    /// 建立者改成上卡等確認（語意改變）。
+    func testDiscardMarkedOldDebitIsAlwaysOnTheActivationRecord() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await seedFamily(gateway, canonical: try exportLocal(world))
+        await seedMyRecord(gateway, activation: nil)
+        let backlog = bulkEvents(count: 5_000, child: world.child.id)
+        let redemption = UUID()
+        let spend = StarEvent.general(src: StarEventSource.rewardSpend(redemptionId: redemption), child: world.child.id,
+                                      dCur: -4, dTot: 0, ep: "epoch-0", by: me, at: now, now: now)
+        let refund = StarEvent.general(src: StarEventSource.rewardRefund(redemptionId: redemption), child: world.child.id,
+                                       dCur: 4, dTot: 0, ep: "epoch-0", by: me, at: now, now: now)
+        try bulkPutInOutbox(backlog + [spend, refund])
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(coordinator.phase, .activated, "\(coordinator.diagnostic ?? "-")")
+        let stored = await gateway.memberRecords[memberName]
+        let onRecord = StarEvent.decodeList(try XCTUnwrap(stored).starEventsJSON).events
+        XCTAssertLessThan(onRecord.count, backlog.count + 2, "前置：視窗有延後東西")
+        XCTAssertEqual(onRecord.first { $0.id == spend.id }?.discarded, true, "捨棄標記的扣星一定在記錄上")
+        XCTAssertNotNil(onRecord.first { $0.id == refund.id }, "它的退回同進")
+    }
+
+    /// 第一次寫入 `serverRecordChanged`：較新的記錄上多了同一個 Apple ID 另一台的兩筆事件。重試照「另一台的 ∪ 這台的
+    /// 4,500 筆」重算顯示，outbox 一筆不少。
+    func testActivationConflictRetryRecomputesTheFullSet() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        await seedFamily(gateway, canonical: try canonicalWithoutLocalReward(world))
+        await seedMyRecord(gateway, activation: nil)
+        let backlog = bulkEvents(count: 5_000, child: world.child.id)
+        try bulkPutInOutbox(backlog)
+        let coordinator = makeCoordinator(gateway)
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.phase, .locked, "前置：有東西要捨棄（只有這台有的獎勵），停在 PIN")
+
+        // 掃描之後、按下開始之前，同一個 Apple ID 的另一台寫了兩筆事件。
+        let siblingEvents = [memberEvent("adj:sibling-1", world.child.id, 1, ep: epoch),
+                             memberEvent("adj:sibling-2", world.child.id, 1, ep: epoch)]
+        let current = await gateway.memberRecords[memberName]
+        var newer = try XCTUnwrap(current)
+        newer.starEventsJSON = StarEvent.encodeList(siblingEvents, encoder: MemberRecordCoder.encoder)
+        newer.recordChangeTag = "sibling-wrote"
+        await gateway.setMemberRecord(newer)
+
+        coordinator.unlock()
+        await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertEqual(coordinator.phase, .activated, "\(coordinator.diagnostic ?? "-")")
+        let stored = await gateway.memberRecords[memberName]
+        let onRecord = Set(StarEvent.decodeList(try XCTUnwrap(stored).starEventsJSON).events.map(\.id))
+        XCTAssertTrue(onRecord.isSuperset(of: siblingEvents.map(\.id)), "另一台的事件留在記錄上")
+        XCTAssertEqual(outbox.committedEvents(code: code).count, backlog.count, "outbox 一筆不少")
+        XCTAssertEqual(world.child.currentStars, backlog.count + siblingEvents.count,
+                       "顯示＝canonical＋另一台的 2 筆＋這台完整的 5,000 筆")
+    }
+
     // MARK: - 8. 還不能啟用的兩種情況
 
     func testCreatorNotOn117YetCannotActivate() async throws {
@@ -666,6 +777,23 @@ final class MemberActivationTests: XCTestCase {
     private func memberEvent(_ src: String, _ child: UUID, _ delta: Int, ep: String) -> StarEvent {
         StarEvent.general(src: src, child: child, dCur: delta, dTot: max(delta, 0), ep: ep, by: me,
                           at: older, now: now)
+    }
+
+    /// 1.17.3（P3-1）：`count` 筆目前世代的 `adj:` +1，`at` 由舊到新每分鐘一筆（全部早於 `older`）。
+    private func bulkEvents(count: Int, child: UUID) -> [StarEvent] {
+        (0..<count).map { index in
+            StarEvent.general(src: StarEventSource.adjustment(), child: child, dCur: 1, dTot: 1, ep: epoch, by: me,
+                              at: older.addingTimeInterval(-Double(count - index) * 60), now: now)
+        }
+    }
+
+    /// 一次寫進 outbox 熱檔（committed）：逐筆 `appendPending` 是每筆整檔重寫，幾千筆太慢。
+    private func bulkPutInOutbox(_ events: [StarEvent]) throws {
+        var file = StarEventOutboxFile(code: code, epoch: epoch)
+        file.events = events.map { StoredStarEvent(event: $0, st: .committed) }
+        try FileManager.default.createDirectory(at: outbox.directory, withIntermediateDirectories: true)
+        try StarEventOutbox.writeAtomicallyWithFsync(try StarEventOutbox.encoder.encode(file),
+                                                     to: outbox.fileURL(code: code))
     }
 
     private func putInOutbox(_ events: [StarEvent], ep: String) throws {

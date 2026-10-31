@@ -13,6 +13,7 @@ import XCTest
 /// | P2-1 (2) | B2 離線離開，佇列記「摘代號」 | `testP2_1_siblingDepartsOffline_queueDetachesInsteadOfDeleting` |
 /// | P2-1 (2) | 這台又加入同一個家庭，佇列裡的摘代號撤掉 | `testP2_1_rejoinedDeviceKeepsItsRecord_queuedDetachIsCancelled` |
 /// | 守門 | 最後一台離開：照舊告別＋刪除 | `testP2_1_lastDeviceLeaves_recordIsClearedAndDeleted`、`…Offline_queueStillDeletes` |
+/// | P3-1 | 舊版兄弟刪掉記錄，4,500 筆積壓重走 §6 | `testP3_1_reactivationWithABacklogBeyondOneRecord_drainsWithoutTooLarge` |
 @MainActor
 final class TimeTravelDepartureScenarioTests: TimeTravelSyncHarness {
 
@@ -242,6 +243,54 @@ final class TimeTravelDepartureScenarioTests: TimeTravelSyncHarness {
         XCTAssertNil(record, "清佇列之後記錄不在")
         let after = await queuedCleanups(on: p.member)
         XCTAssertTrue(after.isEmpty)
+    }
+
+    // MARK: - P3-1：§6 啟用寫入開上傳視窗
+
+    /// 舊版兄弟離開把共用記錄刪掉，帶著 4,500 筆目前世代事件（全部沒上傳、沒有 upAt）的這台被迫重走 §6。
+    /// 修後：§6 寫一窗、啟用完成，沒送出的留在 outbox；之後「建立者一輪、成員一輪」分窗送完，canonical 只增不減、最後＝10＋N。
+    /// 修正前：§6 整批寫超過 1 MB → `record-too-large`，畫面停在失敗、每次重試都一樣。
+    func testP3_1_reactivationWithABacklogBeyondOneRecord_drainsWithoutTooLarge() async throws {
+        let p = try await bringUp(kidStars: 10)
+        let kid = p.seed.kidId
+        let backlog = 4_500
+        let filled = try await bulkFillOutbox(on: p.member, kid: kid, count: backlog)
+        try await gateway.deleteRecord(name: memberRecordName)   // 舊版兄弟離開：整筆刪除
+
+        try await memberRound(p, "P3-1-0 成員一輪（記錄不見了）")
+        XCTAssertTrue(p.member.service.memberNeedsActivationReview, "前置：被迫重走 §6")
+        let outcome = try await memberActivation(on: p.member, expecting: .firstTime, keep: false)
+        XCTAssertEqual(outcome.phase, .activated, "P3-1：§6 寫得進去（以前 record-too-large）")
+        let events = await memberRecordEvents()
+        let json = StarEvent.encodeList(events, encoder: MemberRecordCoder.encoder)?.count ?? 0
+        XCTAssertFalse(events.isEmpty, "P3-1：寫上去一窗")
+        XCTAssertLessThanOrEqual(json, MemberRecordPlanner.uploadEventBytesCap, "P3-1：事件 ≤ 一窗")
+        XCTAssertEqual(p.member.outbox.committedEvents(code: code).count, backlog, "P3-1：沒送出的留在 outbox")
+        XCTAssertEqual(p.member.stars(kid), 10 + backlog, "P3-1：本機＝canonical＋完整的 N 筆")
+        XCTAssertTrue(p.member.outbox.allEvents(code: code).allSatisfy { $0.upAt == nil }, "P3-1：§6 不記 upAt")
+
+        var previous = try await requireServerKid(kid).currentStars
+        for pass in 1...5 {
+            try await creatorRound(p, "P3-1 第 \(pass) 輪建立者")
+            let canonical = try await requireServerKid(kid).currentStars
+            XCTAssertGreaterThanOrEqual(canonical, previous, "P3-1：canonical 只增不減")
+            XCTAssertLessThanOrEqual(canonical, 10 + backlog, "P3-1：不超過 10＋N")
+            previous = canonical
+            try await memberRound(p, "P3-1 第 \(pass) 輪成員")
+            let remaining = await memberRecordEvents()
+            if remaining.isEmpty { break }
+        }
+        let leftover = await memberRecordEvents()
+        XCTAssertTrue(leftover.isEmpty, "P3-1：五個來回之內送完")
+        let canonical = try await requireServerKid(kid).currentStars
+        XCTAssertEqual(canonical, 10 + backlog, "P3-1：canonical＝10＋N")
+        let applied = await bulkServerApplied()
+        XCTAssertTrue(Set(applied.entries.keys).isSuperset(of: filled.map(\.id)), "P3-1：N 筆都進 A")
+        XCTAssertEqual(applied.entries.count, backlog, "P3-1：A 剛好 N 筆")
+        XCTAssertEqual(p.member.stars(kid), 10 + backlog, "P3-1：成員本機＝canonical")
+        XCTAssertEqual(p.creator.stars(kid), 10 + backlog, "P3-1：建立者本機＝canonical")
+        await switchTo(p.member)
+        XCTAssertTrue(TimeTravelAdapter.unexplainedChildIds(code: code).isEmpty, "P3-1：沒有 §4.8 旗標")
     }
 
     // MARK: - 工具：直接讀寫佇列的 JSON（釘住 UserDefaults 上的格式，舊版也解得開）
