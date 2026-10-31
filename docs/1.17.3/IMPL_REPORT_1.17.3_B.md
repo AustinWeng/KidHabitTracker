@@ -157,3 +157,71 @@ DerivedData `scratchpad/dd-fu2-b`，log 與 xcresult 在 `scratchpad/logs-fu2-b/
 - **記憶解碼的成本沒有在實機量**：每輪對讀到、身分驗過的 active 記錄各解一次 id（最多 20 筆），在 @MainActor 的 build 裡。
 - 設計第 7 節第 3–5 點的殘留照舊（3a 不可逆、只有新版建立者做、記憶空窗），已寫進規格 §4.4 I3 與 §4.5，§9 待指揮官補。
 - 沒有派 Codex 或 fresh agent 審查。
+
+---
+
+## 審查補修（fresh Opus 審查 P3-2、P3-3、P3-5、P3-6；2026-10-31）
+
+分支已快轉到整合分支 b44db4d（含 A 的全部與 §9）之後再改，4 個 commit，**沒有 push、沒有 merge**，工作區乾淨。
+`CloudKitSyncService.swift` 與 `MemberActivationFlow.swift` 一行都沒動（對 b44db4d 的 diff 是 0 行）。
+
+| commit | 項目 | 一句話 |
+|---|---|---|
+| `ddbbb39` | P3-2（做） | 3a 加第七個條件：這一輪 held 的事件有一筆指向這個小孩、`at` 晚於他最新的 profile 墓碑，就不結案 |
+| `f36f0bc` | P3-3（只寫說明） | `HeldEventResolution` 說明寫明 `dropFirst()` 依賴「合併鏈第一折是 canonical」，不改行為 |
+| `a9bd2e6` | P3-5（做） | H4-4 變體劇本：待送 4,500 筆，分三次結案（實跑 2,303 → 2,047 → 150） |
+| `666828c` | P3-6（只寫殘留） | lapsed 殘留補「這台升級前自己套用過的 id」：規格 §9 F1、§4.4 I3 新增那一行、`decide` 說明 |
+
+### P3-2（`ddbbb39`）
+- `FC/HeldEventResolution.swift`：第七個條件，不分作者（建立者自己的晚到事件也擋，多擋只是不結案）；比的是事件記錄時的 `at`，
+  「剛好等於墓碑」不算晚於；看的是**最新**的 profile 墓碑（刪除→保留→再刪除時，兩次刪除之間記的不擋）。說明寫明補的兩種情況
+  （［保留］了但內容沒進合併鏈；另一台建立者 park 著、續帶只撐 30 天）與擋不住的殘留：那段期間沒有人替他記過星星的，滿 90 天
+  照樣結案。時鐘偏快的裝置在刪除前一刻記的事件也可能晚於墓碑，方向是不結案（由 3b 的保留預算讓新事件前進）。
+- **骨架 G14 跟著改**：`ageChildDeletion` 一併把指向這個小孩的事件 `at` 往回推（每台 outbox 熱檔／封存檔的 events 與 expired、
+  每筆成員記錄上的事件；`upAt` 不動）。不推的話，bulk 事件的 `at` 分布在「200 天前到現在」，墓碑推到 91 天前之後有一半的事件
+  變成「晚於墓碑」，H4-4 兩支劇本會因為骨架造出的假象不結案。自測 `testHarness_ageChildDeletionMovesOnlyThatChild` 多驗一筆
+  held 事件的 `at` 在記錄上與 outbox 裡都推了 91 天、仍早於墓碑。
+- 新測試：`HeldEventResolutionTests` 的 `testHeldEventRecordedAfterTheTombstoneKeepsTheWholeChildOpen`、
+  `testLateCreatorEventAlsoKeepsItOpen`、`testOnlyEventsOfThatChildStrictlyAfterTheTombstoneCount`、
+  `testLateEventIsMeasuredAgainstTheNewestTombstone`；`CreatorPublishTests.testMemberEventsForAPermanentlyDeletedChildAreSkippedInTheSameWrite`
+  加「對照四」（成員［保留］之後記的一筆送上記錄 → 整個小孩不結案）。
+- 改到的既有測試（都是這個分支 3a 自己加的）：`HeldEventResolutionTests` 的事件預設時間由「現在」改成 120 天前、
+  `testCreatorEventsAreNotResolved` 的建立者事件改記在刪除之前；`CreatorPublishTests` 那支整合測試的兩筆成員事件與建立者事件改記在
+  刪除之前（100 天前，記錄的伺服器時間仍是 1 分鐘前）。理由：原本的事件 `at` 是「現在」，第七個條件正確地把它們當成「刪除之後還在用」，
+  而那幾支要測的是其他條件；斷言本身沒有放寬。
+- **修前紅**：把第七個條件停用跑一次，新加的 4 支裡 3 支紅（第四支是正例對照）、整合測試對照四 3 個斷言紅，log
+  `logs-fu2-b/r2-p32-red.log`；恢復後全綠。
+- 規格：§4.5 最後一列改成七個條件，補上兩種情況與殘留；§9 F2「剩下」補同一段。
+
+### P3-3（`f36f0bc`）
+查證後補充審查的前提：建立者路線傳給 `fold` 的 canonical 是 `state.decoded.snapshot`，**型別上不是 optional**（dataJSON 缺或
+解不開時 `CreatorServerState` 先以 `noBaseline` 停下、不發布），所以目前 `dropFirst()` 一定丟的是 canonical。說明寫在
+`HeldEventResolution.permanentlyGone` 的文件註解（不放 SVC，避開 A 正在改的檔）：之後若有呼叫端改傳 optional 的 canonical，
+要改成明確排除 canonical。
+
+### P3-5（`a9bd2e6`）
+`testH4_4_eventsForAPermanentlyDeletedChild_backlogBeyondOneWindowResolvesOverTwoRounds`：斷言 `leftInOutbox` 非空、之後第一次
+結案的 `heldResolved` 大於 0、之後幾次加起來＝第一次沒結到的筆數、4,500 筆全部略過、沒有一筆進 A、outbox 與記錄清空、kid1 +1。
+實跑診斷：`held=2303 heldResolved=2303` → `held=2047 heldResolved=2047` → `held=150 heldResolved=150`。
+（原劇本 3a-6c 那一輪實跑是 `heldResolved=0`，正是審查說的空轉。）
+
+### P3-6（`666828c`）
+只改文字。§9 F1 那一句、§4.4 I3 新增那一行改成「別台建立者、或這台升級到 1.17.3 之前自己套用過的 id（升級前沒有記憶）」；
+`CreatorEventPins.decide` 的說明補同一個殘留。
+
+### 驗證
+只跑指定的三個類別（iPhone Air，負載規則照舊，背景跑、用完關模擬器）：
+
+| 跑的東西 | 結果 | log |
+|---|---|---|
+| P3-2 修前（第七個條件停用）：HeldEventResolutionTests＋3a 整合測試 | 18 支，6 個失敗（預期） | `r2-p32-red.log` |
+| HeldEventResolutionTests、CreatorPublishTests、TimeTravelCreatorHousekeepingScenarioTests | **99 支，0 失敗**（17＋76＋6） | `r2-green.log` |
+
+這次跑的就是最後 commit 的同一份程式（4 個 commit 是從同一份已測的檔案拆出來的，提交後逐檔 `cmp` 過）；中間 3 個 commit 沒有各自 build。
+沒跑全量、沒跑 StarSimulatorTests（第七個條件只影響 planner 裡的 3a，模擬器呼叫的 `recordDecisions` 沒變）。
+
+### 殘留
+- 第七個條件擋不住「那段期間沒有人替他記星星」的兩種情況（已寫進規格 §4.5、§9 F2）。
+- 時鐘偏快的裝置在刪除前一刻記的事件，`at` 可能晚於墓碑，讓那個小孩一直不結案；方向安全（不掉星星），held 事件靠 3b 的保留預算讓新事件前進，
+  但會一直佔著記錄。
+- repo 裡 `docs/1.17.3/` 的報告副本沒有跟著更新（這一節只寫在 scratchpad 這份）。

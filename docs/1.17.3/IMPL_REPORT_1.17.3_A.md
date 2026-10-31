@@ -237,3 +237,37 @@ CloudKitSyncServiceBehaviour 15、StarSimulator 6（1 支照設計跳過），�
 **沒做的**：沒有在沒有 3b 的版本上反跑新斷言。合併前 B 分支上這支是綠的、合併 3b 後同一條路徑的數字就變了（r12），算是間接證明這一段走的是保留預算。
 
 log：`/private/tmp/claude-501/-Users-austinweng-Git-Claude--claude-worktrees-tokyo-disney-vlog-edit-af16da/e776134e-1da6-48fe-bf1d-ebeba70a1509/scratchpad/logs-fu2-a/r12_housekeeping_merged.log`（改之前）、`r13_housekeeping_3b.log`（改之後，5 支綠）。
+
+---
+
+## 審查修正（fresh Opus 審查 P2-A、P3-4；分支已快轉到 b44db4d）
+
+兩項都做完，各一個 commit，沒有 push、沒有 merge，工作區乾淨。只跑了 MemberRouteTests、MemberActivationTests、MemberActivationKeepStarsTests、TimeTravelDepartureScenarioTests（iPhone 17），117 支全綠。
+
+| commit | 內容 |
+|---|---|
+| `b1889bd` | P3-4：`APPSTORE_REVIEW_NOTES.md` 資料刪除段和新隱私頁一致 |
+| `5baba0c` | P2-A：成員路線與 §6 的衝突重試都以重讀到的 activation 為底；規格 §3.1 步驟 7 補一段 |
+
+### P2-A（`5baba0c`）
+- **新純函式**（`FC/MemberActivationFlow.swift`，`MemberActivationPlanner`）：
+  - `activationForConflictRetry(fresher:deviceTag:generation:now:)`（§6 用）：重讀到的那一版是這一代，就 `reviewed(adding: 這台)`；沒有 activation 或不是這一代，就是「這一代只有這台」（和 `.firstTime`／`.generationChanged` 一樣）。
+  - `memberRouteActivationForConflictRetry(fresher:generation:deviceTag:)`（成員路線用）：重讀到的那一版要仍是這一代、仍有這台的代號（和同步閘門同一個 `mode` 判定）才用它，否則回 nil。
+- **接線**：
+  - `SVC` 成員路線 ⑦ 的重試 closure 設 `next.activation`。回 nil 時 `plan` 回 `.notActivated`，這一輪不寫，下一輪照記錄重判 §6。
+  - `performActivation` 的重試 closure 設 `next.activation`。代號與世代先複製成區域常數，`@Sendable` closure 不碰 MainActor 屬性。
+- **行為改變**（以前不同的一處）：成員路線重試時重讀發現記錄不見了（fresher＝nil），以前會用舊 activation 重建記錄，現在這一輪不寫，下一輪走 `locateMine` → absent → §6 firstTime，和平常記錄不見的路徑一致。
+- **新測試**：
+  - `MemberRouteTests.testConflictRetryRecomputesTheActivationFromTheFresherRecord`：三種情況，兄弟剛離開、兄弟剛加入、這台的代號不在了（這一輪不寫，寫入次數 1）。用 `HookedFamilyCloudGateway` 在第二次讀記錄前改代號清單，第一次寫入注入 `serverRecordChanged`。
+  - `MemberActivationTests.testActivationConflictRetryRebuildsTheReviewedDevicesFromTheFresherRecord`：§6.4 畫面停在 PIN 時兄弟離開或加入，按開始後寫入衝突、重讀、重寫。
+  - `MemberActivationTests.testConflictRetryActivationHelpers`：兩個純函式的判斷表。
+- **紅綠**：
+  - 修正暫時停用、只保留函式時（r14），兩支情境都紅，成員路線 6 個失敗、§6 2 個；舊行為就是把 `tag-b2` 寫回去、把 `tag-b3`／`tag-b4` 拿掉。
+  - 還原修正後（r15）四個類別 117 支全綠，包括既有的 `testActivationConflictRetryRecomputesTheFullSet`。
+- **殘留**：§6 重試時，重讀到的 activation 世代比這台檢視的**更新**（畫面開著、寫入那幾秒內 AppConfig 剛好換世代），會用舊世代寫「只有這台」。結果是大家下一輪多做一次 §6.5 檢視，不會掉資料。`activate` 前的 `recheckFamilyRecord` 會擋掉大部分這種情況，沒有另外處理。
+- 規格 §3.1 步驟 7 補了重試時 activation 的規則（§6.2 第 4 步同理）。§9 沒有動；這個根因原本就是 F14 代號殘留的來源之一，修完之後殘留只剩「裝置沒走離開就消失」。
+
+### P3-4（`b1889bd`）
+`APPSTORE_REVIEW_NOTES.md`「資料刪除（Guideline 5.1.1(v)）」的 1.17 補充改成：同一個 Apple ID 還有其他裝置在同步時，只移除這台的紀錄並清掉家庭資料內容，記錄留給那幾台；最後一台離開才整筆刪除。後面附上 App 內「關於家庭同步資料」頁的中文原句與英文版，和 `Localizable.xcstrings` 逐字相同（用腳本比對過）。文件改動，沒有跑測試。
+
+log：`/private/tmp/claude-501/-Users-austinweng-Git-Claude--claude-worktrees-tokyo-disney-vlog-edit-af16da/e776134e-1da6-48fe-bf1d-ebeba70a1509/scratchpad/logs-fu2-a/r14_p2a_red.log`（修正停用時）、`r15_p2a_green.log`（修後）。
