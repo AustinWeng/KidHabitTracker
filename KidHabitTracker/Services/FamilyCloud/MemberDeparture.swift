@@ -144,7 +144,7 @@ struct MemberDeparture {
     /// 的東西：recorder 的 session、outbox（`<code>.outbox.json`）、建立者的
     /// `<code>.creator.json`（AppliedMirror／舊世代決定）、`<code>.deletions.json`
     /// （PendingPublishJournal／DecidedDeletions／延遲清單本機副本）、`DeletionVault/<code>/`
-    /// （被刪實體的完整資料，6b）、`MemberSyncState.<code>`。
+    /// （被刪實體的完整資料，6b）、`MemberSyncState.<code>`、§6 啟用前的備份與它的已還原 id（P3-8）。
     /// 少清 `<code>.creator.json` 的後果：家長在建立者手機「只清除這台」後用同一個代碼重建家庭，
     /// 舊的 AppliedMirror 還在；§4.6「舊版重建 ext」一觸發就把上一個世代的 A 聯集回去，
     /// 那批 id 從此被當成已套用 ⇒ 對應的星星永遠不會再套用（F2）。
@@ -188,6 +188,8 @@ struct MemberDeparture {
         CreatorClockSkew.clear(code: code, in: defaults)
         // 1.17.1 第二輪（M13）：§6 啟用前的備份（明文完整家庭資料）。`backupDirectory` nil＝正式位置。
         PreActivationBackup.clear(code: code, in: backupDirectory)
+        // 1.17.2（P3-8）：「還原這份備份的星星」記下的已還原 id（全域 key；備份已經跟著上一行刪掉）。
+        PreActivationStarRestore.clearRestored(in: defaults)
     }
 }
 

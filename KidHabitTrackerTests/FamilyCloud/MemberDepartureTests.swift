@@ -357,6 +357,41 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertTrue(settings.contains(".alert(\"還有變動沒有發布給家庭\""))
     }
 
+    /// 1.17.2（P3-8）：「還原這份備份的星星」記下的已還原 id 是全域 key、以前永遠不清。「只清除這台」與刪除整個家庭
+    /// （`clearLocalSyncState`）時一併清掉——同一處也刪掉這個代碼的啟用前備份，留著的 id 已經沒有備份對得上。
+    func testClearLocalSyncStateForgetsRestoredBackupEventIds() throws {
+        let outbox = makeOutbox()
+        let backups = tempRoot.appendingPathComponent("PreActivationBackup", isDirectory: true)
+        let ids: Set<UUID> = [PreActivationStarRestore.restoreEventId(backupName: "\(code)-1.json", childId: UUID()),
+                              PreActivationStarRestore.restoreEventId(backupName: "\(code)-1.json", childId: UUID())]
+        PreActivationStarRestore.noteRestored(ids, in: defaults)
+        XCTAssertEqual(PreActivationStarRestore.restoredEventIds(in: defaults), ids, "前置")
+
+        MemberDeparture.clearLocalSyncState(code: "", outbox: outbox, backupDirectory: backups, defaults: defaults)
+        XCTAssertEqual(PreActivationStarRestore.restoredEventIds(in: defaults), ids, "空代碼什麼都不做")
+
+        MemberDeparture.clearLocalSyncState(code: code, outbox: outbox,
+                                            creatorStore: CreatorSyncStore(directory: outbox.directory),
+                                            backupDirectory: backups, defaults: defaults)
+        XCTAssertNil(defaults.object(forKey: PreActivationStarRestore.restoredKey), "清除之後 key 不在")
+        XCTAssertTrue(PreActivationStarRestore.restoredEventIds(in: defaults).isEmpty)
+    }
+
+    /// 1.17.2（P3-8）：離開家庭（成員路線 `retire()`）也一併清掉。
+    func testRetireForgetsRestoredBackupEventIds() async throws {
+        let gateway = FakeFamilyCloudGateway()
+        await seedMyRecord(gateway, withContent: true)
+        PreActivationStarRestore.noteRestored([PreActivationStarRestore.restoreEventId(backupName: "\(code)-1.json",
+                                                                                     childId: UUID())],
+                                              in: defaults)
+        XCTAssertFalse(PreActivationStarRestore.restoredEventIds(in: defaults).isEmpty, "前置")
+
+        let removed = await makeDeparture(gateway).retire()
+
+        XCTAssertTrue(removed)
+        XCTAssertNil(defaults.object(forKey: PreActivationStarRestore.restoredKey), "離開之後 key 不在")
+    }
+
     /// 1.17.2（P3-7）：開關開過再關——`StarEventRecorder.deactivate` 只把 `activated` 翻成 false，
     /// `MemberSyncState` 還在、role 仍是 creator。以前 `isCreatorRoute` 照樣是 true，「只清除這台」把效果已經照 1.16
     /// 上傳過的 outbox 事件算成「沒發布」多問一次；現在關閉期間是 false，走和 1.16 逐字相同的清除，不多問。

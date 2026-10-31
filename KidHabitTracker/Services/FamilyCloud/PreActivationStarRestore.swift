@@ -91,6 +91,12 @@ enum PreActivationStarRestore {
     }
 
     // MARK: 1.17.1 第二輪（F6）：同一份備份對同一個小孩只補一次
+    //
+    // 已知限制（1.17.2 P3-8 記錄，本輪不處理）：F6 只擋得住「**同一台**、同一份備份按兩次」。熱修前 iPad 用
+    // 「匯入家庭資料」把星星補回來時記的是 `import:` 事件（隨機 id），那幾筆還沒發布到家庭資料之前，手機又按
+    // ［還原這份備份的星星］，兩台的事件 id 不同，建立者會兩筆都套用（星星加兩次）。這裡沒有辦法跨裝置認出同一筆
+    // 補星，只靠確認視窗多的那一行「家庭資料目前 N 顆」（`TwoWaySyncSettingsViews`、
+    // `CloudKitSyncService` 讀一次 family-<code>）提醒家長先看家庭資料是不是已經補回去了。
 
     /// 還原事件的 src：`adj:<UUIDv5("restore:<備份檔名>:<childId>")>`（和 §6 保留事件同一個寫法：
     /// 雜湊之後記錄上看不到家庭代碼）。同一份備份對同一個小孩永遠是同一個 id——
@@ -106,6 +112,10 @@ enum PreActivationStarRestore {
     }
 
     /// 這台已經還原過的（備份、小孩）事件 id。存檔＋commit 成功之後才記。
+    ///
+    /// 全域 key（不分家庭代碼；存的是雜湊過的 id，分不出屬於哪個代碼）。1.17.2（P3-8）：離開家庭、「只清除這台」、
+    /// 刪除整個家庭時由 `MemberDeparture.clearLocalSyncState` 一併清掉（`clearRestored`）——那幾條路同時刪掉這個
+    /// 代碼的啟用前備份（`PreActivationBackup.clear`），留著的 id 已經沒有備份對得上，只會永遠累積。
     static let restoredKey = "PreActivationStarRestore.restoredEventIds"
 
     static func restoredEventIds(in defaults: UserDefaults = .standard) -> Set<UUID> {
@@ -116,6 +126,11 @@ enum PreActivationStarRestore {
         guard !ids.isEmpty else { return }
         let all = restoredEventIds(in: defaults).union(ids)
         defaults.set(all.map(\.uuidString).sorted(), forKey: restoredKey)
+    }
+
+    /// 1.17.2（P3-8）：離開家庭／只清除這台／刪除整個家庭時清掉（`MemberDeparture.clearLocalSyncState`）。
+    static func clearRestored(in defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: restoredKey)
     }
 
     /// 這份備份裡已經還原過的小孩（這台記過，或 outbox 裡還有同一個 id 的事件）。
