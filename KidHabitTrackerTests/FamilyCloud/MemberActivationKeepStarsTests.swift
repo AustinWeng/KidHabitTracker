@@ -639,6 +639,29 @@ final class MemberActivationKeepStarsTests: XCTestCase {
                        existing)
     }
 
+    // MARK: - 1.17.1 第二輪新字串三語
+
+    func testRound2StringsAreLocalizedInEnglishAndJapanese() throws {
+        let keys = [
+            "雙向同步暫停中，這台有 %lld 顆保留中的星星，會在重新開啟後補回。",
+            "這台有 %lld 筆星星變動還沒傳回去。開著「保留這台多出的星星」時，它們的星星會合併成一筆調整傳回去。",
+            "保留星星的紀錄沒有存成功，這台的資料沒有變動。請確認儲存空間後再試一次。",
+            "建立家庭的裝置已超過 %lld 天沒同步，這台的 %lld 顆星星要等它打開 App 才會進家庭資料。",
+            "建立家庭的裝置已超過 %lld 天沒同步",
+            "這台的 %lld 顆星星要等它打開 App 才會進家庭資料。",
+            "有 %lld 筆每日完成獎勵超過 7 天還沒合併，建立家庭的裝置打開 App 後仍會照常加進家庭資料。",
+        ]
+        for lproj in ["en", "ja"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            for key in keys {
+                let value = bundle.localizedString(forKey: key, value: "MISSING", table: nil)
+                XCTAssertNotEqual(value, "MISSING", "\(lproj) 缺：\(key)")
+                XCTAssertNotEqual(value, key, "\(lproj) 還是中文原文：\(key)")
+            }
+        }
+    }
+
     // MARK: - 測試世界
 
     private struct Kid {

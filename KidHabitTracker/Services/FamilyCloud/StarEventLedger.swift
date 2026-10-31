@@ -407,8 +407,9 @@ struct DatedStarEvent: Sendable, Equatable {
 
 /// 星星時鐘要不要前推（§4.3）。
 enum StarClockPolicy: Sendable, Equatable {
-    /// 建立者上傳用：V ≠ B 的小孩把 `starsUpdatedAt` 推成 `max(now, B 的時鐘 + 1 秒)`，
-    /// 這樣 1.13／1.16 在最後寫入者勝時會採用新值。
+    /// 建立者上傳用：V ≠ B 的小孩把 `starsUpdatedAt` 推成 `max(伺服器時間, B 的時鐘 + 1 秒)`，
+    /// 這樣 1.13／1.16 在最後寫入者勝時會採用新值。伺服器時間＝建立者本機 now 扣掉量到的時鐘偏差
+    /// （`StarApplyInput.serverClock`，1.17.1 第二輪 E），沒有就退回本機 now。
     case advanceWhenChanged
     /// 顯示與本機寫回用：時鐘照 canonical，不要憑空製造比 canonical 新的時鐘
     /// （否則下一輪自己會把自己判成 §4.8 的無法解釋差異）。
@@ -453,6 +454,15 @@ struct StarApplyInput: Sendable {
     /// 成員記錄的伺服器時間判（記錄每 30 天會被重寫，建立者那邊一直是新的）；成員端拿 `at` 估年齡、90 天就從顯示值
     /// 拿掉，會在建立者久未開啟時讓星星先掉、建立者開了又回來（F2）。建立者套用一律 false。
     var ignoresAcceptanceWindow: Bool
+    /// 1.17.1 第二輪（E）：建立者前推星星時鐘用的「伺服器現在時間」估計值＝本機 now − 上一次成功發布量到的時鐘偏差
+    /// （`CreatorClockSkew`）。用建立者本機 now 的話，建立者裝置時鐘快 Δ 時 canonical 的時鐘落在成員的「未來」：
+    /// 成員本機剛加的星在 ③ 的最後寫入者勝被蓋回舊值（要到 ⑥a 才補回），同 Apple ID 1.16 裝置鏡射來的星星也在 ③ 就被
+    /// 蓋掉（F4）。nil＝沒量過，退回 `now`。
+    ///
+    /// 不直接用「讀到的記錄的 modificationDate ＋ 1 秒」（規格原文）：那是**上一次**寫入的時間，建立者久未開啟時是好幾天前，
+    /// 前推出來的時鐘比成員與 1.16 裝置這段期間的本機修改都舊——1.16 裝置不再採用新值、同 Apple ID 的 1.16 兄弟會把舊值
+    /// 寫回去（§4.7 舊版覆寫）；連續兩次發布在一秒內時又會落在未來一秒。
+    var serverClock: Date?
 
     init(base: ServerBaseline,
          candidates: [DatedStarEvent],
@@ -467,7 +477,8 @@ struct StarApplyInput: Sendable {
          clockPolicy: StarClockPolicy = .advanceWhenChanged,
          calendar: Calendar = .current,
          closeHistory: SwitchCloseHistory = .none,
-         ignoresAcceptanceWindow: Bool = false) {
+         ignoresAcceptanceWindow: Bool = false,
+         serverClock: Date? = nil) {
         self.base = base
         self.candidates = candidates
         self.applied = applied
@@ -482,6 +493,7 @@ struct StarApplyInput: Sendable {
         self.calendar = calendar
         self.closeHistory = closeHistory
         self.ignoresAcceptanceWindow = ignoresAcceptanceWindow
+        self.serverClock = serverClock
     }
 }
 
@@ -829,7 +841,8 @@ enum StarEventLedger {
                 || value.totalStarsEarned != baseValue.totalStarsEarned
             if changed, input.clockPolicy == .advanceWhenChanged {
                 let bumped = (baseValue.starsUpdatedAt ?? .distantPast).addingTimeInterval(1)
-                value.starsUpdatedAt = max(input.now, bumped)
+                // 1.17.1 第二輪（E）：用伺服器時間的估計，不用建立者本機的 now（F4）。
+                value.starsUpdatedAt = max(input.serverClock ?? input.now, bumped)
             }
             result.values[child] = value
         }
@@ -848,15 +861,22 @@ enum StarEventLedger {
 
     // MARK: §4.8 無法解釋的本機星星差異
 
-    /// 本機值和「canonical ＋ 自己的待套用事件」對不起來，而且本機時鐘比 canonical 新：
-    /// 很可能是同一個 Apple ID 上的另一台裝置（1.16，或還沒發布的 1.17）改的。
-    /// **這一輪不要覆蓋這個小孩的星星。**
+    /// 本機值和「canonical ＋ 自己的待套用事件」對不起來：很可能是同一個 Apple ID 上的另一台裝置（1.16，或還沒發布的
+    /// 1.17）改的。**這一輪不要覆蓋這個小孩的星星**——除非呼叫端的出處判定（`SelfWrittenStars`，本機值＝這台自己最後
+    /// 寫的值）說這個差異是自己造成的。
+    ///
+    /// 1.17.1 第二輪（E）：**不再比時鐘**。以前要求「本機時鐘比 canonical 新」：建立者裝置時鐘快的時候 canonical 的時鐘
+    /// 落在未來，這個條件永遠不成立，§4.8 對鏡射來的星星（F18）的保護整個失效、被 ⑥a／發布靜默覆寫（F4）。
+    /// 「是不是自己寫的」本來就只靠出處判定，時鐘不是必要條件。`canonical` 參數保留（呼叫端與性質測試的形狀不變）。
+    ///
+    /// 唯一的例外是本機時鐘**等於** canonical 的時鐘：那是 1.17 照 canonical 時鐘重算寫回的值（⑥a、發布寫回、§6 重算，
+    /// §4.3 的 keepCanonical），不是任何一台裝置改星星的結果（`PointsService` 一律寫 now，1.16 也是）——交代得出來，
+    /// 照常覆蓋（被建立者略過的事件退回去的「幽靈星星」就是這一種）。
     static func isUnexplained(local: StarsValue, canonical: StarsValue, expected: StarsValue) -> Bool {
-        let localClock = local.starsUpdatedAt ?? .distantPast
-        let canonicalClock = canonical.starsUpdatedAt ?? .distantPast
-        guard localClock > canonicalClock else { return false }
-        return local.currentStars != expected.currentStars
-            || local.totalStarsEarned != expected.totalStarsEarned
+        guard local.currentStars != expected.currentStars
+                || local.totalStarsEarned != expected.totalStarsEarned else { return false }
+        if let localClock = local.starsUpdatedAt, localClock == canonical.starsUpdatedAt { return false }
+        return true
     }
 
     /// 寬限期：30 分鐘**而且**至少經過 2 輪成功讀取 family-<code>，之後才出確認卡（卡片在 PR7）。

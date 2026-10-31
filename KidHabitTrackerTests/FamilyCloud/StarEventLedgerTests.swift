@@ -1517,6 +1517,44 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertEqual(future.values[childA]?.starsUpdatedAt, t(5_001))
     }
 
+    /// 1.17.1 第二輪（E）：建立者前推時鐘用伺服器時間的估計（本機 now − 量到的偏差），不用建立者本機 now。
+    /// 建立者時鐘快 10 分鐘（now＝t(600)、伺服器其實是 t(-60)）：canonical 的時鐘不會落在未來，成員在 t(0) 本機加的星
+    /// 在 ③ 的最後寫入者勝不會被蓋回（F4 (a)）。
+    func testStarsClockUsesTheServerClockNotTheCreatorsFastNow() {
+        let event = award(child: childA, assignment: UUID(), stars: 5, at: t(-120))
+        var creatorInput = input(base: baseline([(childA, 10, 40)], clock: t(-600)), candidates: dated([event], seenAt: t(-60)),
+                                 now: t(600))
+        creatorInput.serverClock = t(-60)
+        let published = StarEventLedger.apply(creatorInput)
+        XCTAssertEqual(published.values[childA]?.starsUpdatedAt, t(-60), "伺服器時間，不是建立者的 t(600)")
+
+        // 成員在 t(0) 又加了 2 顆（本機時鐘 t(0)），之後才讀到這一版 canonical：本機時鐘比較新，不被蓋回。
+        let canonical = snapshot([childSnap(id: childA, current: 15, total: 45, starsUpdatedAt: t(-60))])
+        let local = snapshot([childSnap(id: childA, current: 17, total: 47, starsUpdatedAt: t(0))])
+        let mergedSnap = SnapshotMergeService.merge(local: local, remote: canonical).merged
+        XCTAssertEqual(mergedSnap.children.first?.currentStars, 17, "成員本機剛加的星不會在 ③ 被蓋回")
+
+        // 拿不到伺服器時間：退回 now（既有行為）。
+        let fallback = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)], clock: t(-600)),
+                                                   candidates: dated([event]), now: t(600)))
+        XCTAssertEqual(fallback.values[childA]?.starsUpdatedAt, t(600))
+    }
+
+    /// E：建立者時鐘偏差的量法——這一輪開始的本機時間 − 伺服器記下的寫入時間，只取快的那一側；伺服器現在時間＝本機 − 偏差。
+    func testCreatorClockSkewIsMeasuredFromTheServerWriteTime() throws {
+        let suite = "CreatorClockSkew-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(CreatorClockSkew.aheadBy(roundStartedAt: t(600), serverModifiedAt: t(5)), 595, "快了將近 10 分鐘")
+        XCTAssertEqual(CreatorClockSkew.aheadBy(roundStartedAt: t(0), serverModifiedAt: t(2)), 0, "慢或準：0")
+        XCTAssertNil(CreatorClockSkew.aheadBy(roundStartedAt: t(0), serverModifiedAt: nil))
+        XCTAssertEqual(CreatorClockSkew.serverNow(localNow: t(600), code: "C1", in: defaults), t(600), "沒量過：本機 now")
+        CreatorClockSkew.note(595, code: "C1", in: defaults)
+        XCTAssertEqual(CreatorClockSkew.serverNow(localNow: t(700), code: "C1", in: defaults), t(105))
+        CreatorClockSkew.note(0, code: "C1", in: defaults)
+        XCTAssertEqual(CreatorClockSkew.serverNow(localNow: t(700), code: "C1", in: defaults), t(700), "時鐘修好：回到 0")
+    }
+
     func testStarsClockIsUntouchedWhenNothingChanged() {
         let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)], clock: t(-600)), candidates: []))
         XCTAssertEqual(result.values[childA]?.starsUpdatedAt, t(-600))
@@ -1549,7 +1587,10 @@ final class StarEventLedgerTests: XCTestCase {
 
     // MARK: - 11. §4.8 無法解釋的本機差異
 
-    func testUnexplainedNeedsBothANewerLocalClockAndADifferentValue() {
+    /// 1.17.1 第二輪（E）：判定只看值（本機 ≠ canonical ＋ 自己的待套用事件），**不比時鐘**；「是不是自己寫的」由呼叫端的
+    /// 出處（`SelfWrittenStars`）判。修正前要求本機時鐘比 canonical 新：建立者時鐘快的時候 canonical 時鐘在未來，
+    /// 同 Apple ID 1.16 兄弟裝置鏡射來的星星（F18）就再也不會出 §4.8 卡、被靜默覆寫（F4 (b)）。
+    func testUnexplainedIsDecidedByValueNotByClock() {
         let canonical = StarsValue(currentStars: 10, totalStarsEarned: 40, starsUpdatedAt: t(-600))
         let expected = StarsValue(currentStars: 15, totalStarsEarned: 45, starsUpdatedAt: t(-600))
 
@@ -1557,9 +1598,14 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertFalse(StarEventLedger.isUnexplained(
             local: StarsValue(currentStars: 15, totalStarsEarned: 45, starsUpdatedAt: t(-100)),
             canonical: canonical, expected: expected))
-        // 值不同、但本機時鐘比 canonical 舊 → 不算（canonical 比較新，照 §4.3 覆蓋就好）。
-        XCTAssertFalse(StarEventLedger.isUnexplained(
+        // 值不同、本機時鐘比 canonical 舊（建立者時鐘快，canonical 時鐘在未來）→ 照樣算（以前是 false，F4）。
+        XCTAssertTrue(StarEventLedger.isUnexplained(
             local: StarsValue(currentStars: 18, totalStarsEarned: 48, starsUpdatedAt: t(-900)),
+            canonical: StarsValue(currentStars: 10, totalStarsEarned: 40, starsUpdatedAt: t(600)),
+            expected: expected))
+        // 值不同、本機時鐘**等於** canonical：1.17 照 canonical 時鐘重算寫回的值（被略過的事件退回去）→ 不算，照常覆蓋。
+        XCTAssertFalse(StarEventLedger.isUnexplained(
+            local: StarsValue(currentStars: 18, totalStarsEarned: 48, starsUpdatedAt: t(-600)),
             canonical: canonical, expected: expected))
         // 值不同、而且本機時鐘比較新 → 這一輪不覆蓋這個小孩。
         XCTAssertTrue(StarEventLedger.isUnexplained(

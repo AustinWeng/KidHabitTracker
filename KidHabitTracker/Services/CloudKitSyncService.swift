@@ -1544,9 +1544,11 @@ final class CloudKitSyncService {
 
         // 這一輪從頭到尾不變的輸入（衝突重試之間也不變）：now、要寫的 extSyncState（§7.3）、
         // §4.6 還原用的鏡像（② 讀一次，整輪共用）。
+        // 1.17.1 第二輪（E）：星星時鐘前推用伺服器時間的估計（本機 now 扣掉上一次量到的時鐘偏差，F4）。
         let publishContext = CreatorPublishContext(
             code: code, deviceIdentifier: deviceIdentifier, writer: creatorWriter, now: now,
-            syncStateToWrite: gate.creatorStateWrite, mirror: store.loadMirror(code: code))
+            syncStateToWrite: gate.creatorStateWrite, mirror: store.loadMirror(code: code),
+            serverNow: CreatorClockSkew.serverNow(localNow: now, code: code))
 
         // ②c 本輪開始前的本機快照：(h) 刪除偵測的比對基準。**在任何合併之前取、衝突重試之間
         //    不重取**（合併過再取就看不到被 canonical 殺掉的實體，成員發起的刪除會被誤判成沒有）。
@@ -1758,6 +1760,10 @@ final class CloudKitSyncService {
         // 一般錯誤處理接（建立者＝釘住的建立者，不可能是「成員寫回被拒」）。
 
         syncBlockedNeedsUpgrade = false
+        // 1.17.1 第二輪（E）：用伺服器記下的寫入時間重量建立者裝置的時鐘偏差，下一輪前推星星時鐘用。
+        CreatorClockSkew.note(CreatorClockSkew.aheadBy(roundStartedAt: now,
+                                                       serverModifiedAt: outcome.savedRecord.modificationDate),
+                              code: code)
         // await 回來：家庭可能已經被離開／清除／刪除（和 1.16 的 race guard 同一種檢查）。
         // 伺服器已經寫成功（V 與 A 都在上面）所以回 true；本機這一份沒有東西可改，也不能改
         // （Family 可能已經從 store 刪掉）。

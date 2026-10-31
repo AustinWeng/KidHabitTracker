@@ -161,6 +161,18 @@ final class CreatorPublishTests: XCTestCase {
         XCTAssertEqual(b?.starsUpdatedAt, t0)
     }
 
+    /// 1.17.1 第二輪（E）：context 帶了伺服器時間的估計（建立者時鐘快的時候）→ V 的時鐘用它，不用建立者本機的 now（F4）。
+    func testStarClockUsesTheServerNowEstimateWhenTheCreatorClockIsFast() async throws {
+        let gateway = await seeded(serverStars: [childA: 5], clock: at(-600))
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        var fast = context()
+        fast.serverNow = at(-300)
+        let outcome = try await CreatorPublisher(gateway: gateway).publish(serverRecord: record, context: fast) { _ in
+            self.content(localStars: [self.childA: 5], outbox: [self.award("asg:a:award", child: self.childA, delta: 3)])
+        }
+        XCTAssertEqual(outcome.values[childA]?.starsUpdatedAt, at(-300), "伺服器時間的估計，不是建立者本機的 now")
+    }
+
     /// V ≠ B 的小孩把星星時鐘前推成 `max(now, B 的時鐘＋1 秒)`，沒變的不動（§4.3）。
     /// 1.13／1.16 用最後寫入者勝讀到新值時才會採用它。
     func testStarClockIsAdvancedOnlyForChildrenWhoseValueChanged() async throws {
@@ -728,7 +740,9 @@ final class CreatorPublishTests: XCTestCase {
         let child = try XCTUnwrap(world.profiles.first)
         child.currentStars = 3
         child.totalStarsEarned = 3
-        child.starsUpdatedAt = at(-700)          // 比 canonical 舊：不擋的話一定會被 V 覆蓋
+        // 時鐘和 canonical 一樣（1.17 照 canonical 時鐘重算寫回的值）：不擋的話一定會被 V 覆蓋。1.17.1 第二輪（E）以前這裡
+        // 用「比 canonical 舊」，靠的是 §4.8 的時鐘規則；現在 §4.8 只看值與出處（時鐘相等才算交代得出來）。
+        child.starsUpdatedAt = at(-600)
         try world.context.save()
 
         let gateway = await seeded(serverStars: [child.id: 5], clock: at(-600))
