@@ -505,6 +505,44 @@ final class MemberActivationKeepStarsTests: XCTestCase {
         XCTAssertEqual(kid.currentStars, 45)
     }
 
+    /// 審查 P2-1：§6.5 掃描之後、家長按開始之前，建立者在舊世代卡上對這台的舊保留事件 K 按了［套用］並發布（K 進 A、
+    /// canonical 42）。開始之前重讀家庭記錄、重新掃描：K 已經在家庭資料裡，淨差額 0，不再折一筆 K′——canonical 不會變成
+    /// 37 ＋ 2K。
+    func testCreatorAppliesTheOldKeepEventWhileTheReviewIsOpenSoNothingIsAddedTwice() async throws {
+        let world = try makeWorld([Kid(name: "小倢", local: (42, 60), canonical: (37, 50))])
+        let kid = world.kids[0]
+        let gateway = FakeFamilyCloudGateway()
+        await seedFamily(gateway, canonical: world.canonical, generation: 2, epoch: "epoch-2")
+        let oldKeep = StarEvent.general(
+            src: MemberActivationPlanner.keepLocalStarsSource(code: code, me: me, childId: kid.id,
+                                                              epoch: epoch, generation: 1),
+            child: kid.id, dCur: 5, dTot: 10, ep: epoch, by: me, at: older, now: now)
+        try outbox.appendPending(oldKeep, code: code, epoch: epoch)
+        try outbox.commit(ids: [oldKeep.id], code: code)
+        await seedMyRecord(gateway,
+                           activation: MemberActivation(activatedAt: older, generation: 1,
+                                                        reviewedByDevice: [deviceTag]),
+                           events: [oldKeep])
+        let coordinator = makeCoordinator(gateway)
+
+        await coordinator.prepare(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.report.starDiffs.first?.keepCurrentDelta, 5, "前置：掃描時 K 還沒被套用，會折進 K′")
+
+        // 家長還停在清單上：建立者在舊世代卡上對 K 按［套用］並發布。
+        let afterApply = FamilySnapshotData(from: world.family, profiles: world.profiles, hiddenChildIds: [])
+        await seedFamily(gateway, canonical: afterApply, generation: 2, epoch: "epoch-2", applied: [oldKeep.id])
+
+        coordinator.unlock()
+        await coordinator.activate(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertEqual(coordinator.phase, .activated)
+        XCTAssertTrue(coordinator.report.starDiffs.isEmpty, "重新掃描：K 已經在家庭資料裡，淨差額 0")
+        let events = try await recordedEvents(gateway)
+        XCTAssertFalse(events.contains { $0.ep == "epoch-2" && $0.src.hasPrefix("adj:") },
+                       "沒有新的保留事件 K′：\(events.map(\.src))")
+        XCTAssertEqual(kid.currentStars, 42, "canonical 42（＝37 ＋ K），不是 47")
+        XCTAssertEqual(kid.totalStarsEarned, 60)
+    }
+
     /// B 測試 (4)：名單 pending 30 天，這台累積了 20 筆一般事件（都沒被套用），然後換世代。§6.5 把它們丟掉，
     /// 星星由一筆保留事件折回總量（+20），不是靜默消失（H1）。
     func testGenerationChangeFoldsEventsAccumulatedWhileTheRosterWasPending() async throws {
@@ -736,8 +774,10 @@ final class MemberActivationKeepStarsTests: XCTestCase {
 
     private func seedFamily(_ gateway: FakeFamilyCloudGateway, canonical: FamilySnapshotData,
                             generation: Int64 = 1, epoch currentEpoch: String? = nil,
-                            rosterStatus: String = MemberRosterStatus.active) async {
+                            rosterStatus: String = MemberRosterStatus.active,
+                            applied: [UUID] = []) async {
         var extras = FamilyRecordExtras()
+        for id in applied { extras.applied.insert(id, firstSeenDay: ExtDay.day(for: now)) }
         extras.syncState = ExtSyncState(on: true, generation: generation, decidedAt: now)
         extras.epoch = currentEpoch ?? epoch
         extras.roster = FamilyRosterPayload(members: [
