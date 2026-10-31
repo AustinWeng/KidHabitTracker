@@ -715,6 +715,46 @@ final class MemberDepartureTests: XCTestCase {
         }
     }
 
+    /// 1.17.3（審查 P3-7 的文案）：「離開／只清除這台」的兩個確認框在雙向同步暫停中（開關關閉）時不說「先連上網路再試」
+    /// （那時送不出去），改說要等雙向同步恢復；平常照舊。新的兩句三語齊全；設定頁兩個分支都在問之前記下是不是暫停中。
+    func testDepartureConfirmationSaysToWaitForTwoWaySyncWhilePaused() throws {
+        let online = TwoWaySyncNoticeText.memberDepartureUnsent(3, paused: false)
+        XCTAssertEqual(online, String(localized: "這台還有 3 筆星星變動沒有傳回家庭，清除之後就送不出去了。要先連上網路再試一次嗎？"))
+        let paused = TwoWaySyncNoticeText.memberDepartureUnsent(3, paused: true)
+        XCTAssertEqual(paused, String(localized: "這台還有 3 筆星星變動沒有傳回家庭。雙向同步暫停中，要等它恢復才傳得回去；清除之後就送不出去了。"))
+        let readiness = MemberDeparture.CreatorReadiness(unpublishedStarEvents: 0, unpublishedDeletionEntries: 2)
+        XCTAssertEqual(TwoWaySyncNoticeText.creatorDepartureUnpublished(readiness, paused: true),
+                       String(localized: "這台還有 2 筆刪除紀錄還沒發布給家庭。雙向同步暫停中，要等它恢復才發布得出去；清除之後就送不出去了。"))
+        XCTAssertEqual(TwoWaySyncNoticeText.creatorDepartureUnpublished(readiness, paused: false),
+                       String(localized: "這台還有 0 筆星星變動、2 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？"))
+        XCTAssertFalse(paused.contains("連上網路"))
+
+        let keys = ["這台還有 %lld 筆星星變動沒有傳回家庭。雙向同步暫停中，要等它恢復才傳得回去；清除之後就送不出去了。",
+                    "這台還有 %lld 筆刪除紀錄還沒發布給家庭。雙向同步暫停中，要等它恢復才發布得出去；清除之後就送不出去了。"]
+        for lproj in ["en", "ja", "zh-Hant"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            for key in keys {
+                let value = bundle.localizedString(forKey: key, value: "MISSING", table: nil)
+                XCTAssertNotEqual(value, "MISSING", "\(lproj) 缺：\(key)")
+                XCTAssertTrue(value.contains("lld"), "\(lproj) 參數還在：\(value)")
+                if lproj != "zh-Hant" { XCTAssertNotEqual(value, key, "\(lproj) 還是中文原文") }
+            }
+        }
+
+        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        let armBody = try body(of: "private func armDeferredDeviceWipe()", in: settings)
+        let memberPaused = try XCTUnwrap(armBody.range(of: "departureWhileTwoWayPaused = syncService.memberPausedStarEvents != nil"))
+        let memberAsk = try XCTUnwrap(armBody.range(of: "unsentStarEvents = readiness.unsentStarEvents"))
+        XCTAssertLessThan(memberPaused.lowerBound, memberAsk.lowerBound, "成員分支：問之前記下是不是暫停中")
+        let creatorPaused = try XCTUnwrap(armBody.range(
+            of: "departureWhileTwoWayPaused = !countsOutbox && syncService.twoWaySyncRoute != .creator"))
+        let creatorAsk = try XCTUnwrap(armBody.range(of: "creatorUnpublished = readiness"))
+        XCTAssertLessThan(creatorPaused.lowerBound, creatorAsk.lowerBound, "建立者分支：問之前記下是不是暫停中")
+        XCTAssertTrue(settings.contains("TwoWaySyncNoticeText.memberDepartureUnsent(unsentStarEvents ?? 0, paused: departureWhileTwoWayPaused)"))
+        XCTAssertTrue(settings.contains("TwoWaySyncNoticeText.creatorDepartureUnpublished(readiness, paused: departureWhileTwoWayPaused)"))
+    }
+
     // MARK: - 測試世界
 
     private func source(_ relativePath: String) throws -> String {

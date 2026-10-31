@@ -106,6 +106,8 @@ struct SettingsView: View {
     @State private var memberDepartureConfirmed = false
     /// 1.17.1 第二輪（H3）：建立者「只清除這台」前，送一次之後還沒發布的星星變動與刪除紀錄（非 nil＝要確認）。
     @State private var creatorUnpublished: MemberDeparture.CreatorReadiness?
+    /// 1.17.3（審查 P3-7 的文案）：上面兩個確認框出現時，雙向同步是不是暫停中（開關關閉）——是的話不說「先連上網路再試」。
+    @State private var departureWhileTwoWayPaused = false
     @State private var lastSyncCheck: Date?
     @State private var syncDiagnostics: CloudKitSharingService.SyncDiagnostics?
     @State private var isCheckingSync = false
@@ -445,7 +447,7 @@ struct SettingsView: View {
                     armDeferredDeviceWipe()
                 }
             } message: {
-                Text("這台還有 \(unsentStarEvents ?? 0) 筆星星變動沒有傳回家庭，清除之後就送不出去了。要先連上網路再試一次嗎？")
+                Text(TwoWaySyncNoticeText.memberDepartureUnsent(unsentStarEvents ?? 0, paused: departureWhileTwoWayPaused))
             }
             // 1.17.1 第二輪（H3）：建立者裝置同一件事——outbox 與刪除紀錄還沒發布出去時要家長確認。
             .alert("還有變動沒有發布給家庭", isPresented: creatorUnpublishedBinding, presenting: creatorUnpublished) { _ in
@@ -456,7 +458,7 @@ struct SettingsView: View {
                     armDeferredDeviceWipe()
                 }
             } message: { readiness in
-                Text("這台還有 \(readiness.unpublishedStarEvents) 筆星星變動、\(readiness.unpublishedDeletionEntries) 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？")
+                Text(TwoWaySyncNoticeText.creatorDepartureUnpublished(readiness, paused: departureWhileTwoWayPaused))
             }
             .alert(
                 "刪除整個家庭",
@@ -1390,6 +1392,8 @@ struct SettingsView: View {
                     _ = await syncService.syncAndWait(family: family, profiles: profiles, context: context)
                 }
                 if readiness.needsConfirmation && !confirmed {
+                    // 1.17.3：開關關閉（狀態卡「雙向同步暫停中」）時要等雙向同步恢復才送得出去，不說「先連上網路再試」。
+                    departureWhileTwoWayPaused = syncService.memberPausedStarEvents != nil
                     unsentStarEvents = readiness.unsentStarEvents
                     return
                 }
@@ -1417,6 +1421,9 @@ struct SettingsView: View {
                 let countsOutbox = MemberDeparture.isCreatorRoute(code: code)
                 let readiness = MemberDeparture.creatorReadiness(code: code, countsOutbox: countsOutbox)
                 if readiness.needsConfirmation && !confirmed {
+                    // 1.17.3：雙向沒有在這台啟用、這一輪也沒走建立者路線＝開關關閉：journal 要等雙向同步恢復才發布得出去。
+                    // （重新打開、第一次發布還沒成功時路線是建立者，照舊請家長先連上網路再試。）
+                    departureWhileTwoWayPaused = !countsOutbox && syncService.twoWaySyncRoute != .creator
                     creatorUnpublished = readiness
                     return
                 }

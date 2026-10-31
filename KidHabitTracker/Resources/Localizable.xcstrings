@@ -34970,6 +34970,54 @@
           }
         }
       }
+    },
+    "這台還有 %lld 筆星星變動沒有傳回家庭。雙向同步暫停中，要等它恢復才傳得回去；清除之後就送不出去了。": {
+      "comment": "1.17.3 審查 P3-7：成員「離開／只清除這台」確認框，雙向同步暫停中（開關關閉）時用；%lld=筆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device still has %lld star changes that were never sent to the family. Two-way sync is paused, so they can only be sent after it resumes. After clearing, they can’t be sent."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には、家族にまだ送られていないほしの変動が %lld 件あります。双方向同期は一時停止中のため、再開するまで送れません。消去すると送れなくなります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台還有 %lld 筆星星變動沒有傳回家庭。雙向同步暫停中，要等它恢復才傳得回去；清除之後就送不出去了。"
+          }
+        }
+      }
+    },
+    "這台還有 %lld 筆刪除紀錄還沒發布給家庭。雙向同步暫停中，要等它恢復才發布得出去；清除之後就送不出去了。": {
+      "comment": "1.17.3 審查 P3-7：建立者裝置「只清除這台」確認框，雙向同步暫停中（開關關閉）時用，只剩刪除紀錄；%lld=筆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device still has %lld deletion records that haven’t been published to the family. Two-way sync is paused, so they can only be published after it resumes. After clearing, they can’t be sent."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には、家族にまだ公開していない削除の記録が %lld 件あります。双方向同期は一時停止中のため、再開するまで公開できません。消去すると送れなくなります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台還有 %lld 筆刪除紀錄還沒發布給家庭。雙向同步暫停中，要等它恢復才發布得出去；清除之後就送不出去了。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
