@@ -115,6 +115,11 @@ final class TimeTravelCreatorHousekeepingScenarioTests: TimeTravelSyncHarness {
     /// * 成員下一輪照 I5 從記錄與 outbox 拿掉，剩下沒上傳過的那幾筆送上去、再結案一次，outbox 清空；
     /// * 之後 kid1 的新星星照常前進（canonical 10＋1）。
     /// 修復前：第二輪之後已決定一筆都沒有，held 永遠沒有結局（第 5 步的斷言紅）。
+    ///
+    /// 1.17.3 A、B 合併後（3a＋3b）：成員端的上傳視窗替新事件保留 32 KB（3b），記錄上那一整窗 held 事件吃滿事件預算時，
+    /// 沒上傳過的那 53 筆在第 4 步的成員輪就送上記錄；第 4 步之後（還沒到 90 天、held 不結案）成員替 kid1 加一顆，
+    /// 也照樣送上記錄、建立者套用（canonical 10＋1）——沒有 3b 時視窗滿而 noChange，這一顆送不出去。之後的筆數改用
+    /// 「結案前記錄上的 kid2 事件」算（3b 讓它是全部 2,100 筆，不再是第一窗），kid1 最後是 10＋2。
     func testH4_4_eventsForAPermanentlyDeletedChild_areResolvedAndStopBlocking() async throws {
         let p = try await bringUp(kidStars: 10)
         let kid1 = p.seed.kidId
@@ -147,24 +152,50 @@ final class TimeTravelCreatorHousekeepingScenarioTests: TimeTravelSyncHarness {
         }
         XCTAssertNil(p.member.kid(kid2), "前置：kid2 已從成員 store 消失")
 
+        // 3a＋3b：還沒到 90 天、記錄上塞滿 kid2 的 held 事件（吃滿事件預算）——新事件靠保留預算照樣送得上記錄。
+        let heldBytes = await memberRecordOnServer()?.starEventsJSON?.count ?? 0
+        XCTAssertGreaterThan(heldBytes, MemberRecordPlanner.uploadEventBytesCap - MemberRecordPlanner.uploadNewEventReserveBytes,
+                             "前置：記錄上的事件吃滿事件預算（保留預算才派得上用場）")
+        let heldStillOnRecord = Set(await memberRecordEvents().map(\.id))
+        XCTAssertTrue(heldStillOnRecord.isSuperset(of: recorded), "前置：記錄上仍是那一整窗 kid2 的 held 事件")
+        let plusOne = try await adjust(1, kid: kid1, on: p.member)
+        let plusOneIds = Set(plusOne.map(\.id))
+        XCTAssertEqual(plusOneIds.count, 1, "前置：成員替 kid1 記了一筆")
+        try await memberRound(p, "3a＋3b-1 成員替 kid1 加一顆（記錄上的 held 吃滿預算）")
+        let withNew = Set(await memberRecordEvents().map(\.id))
+        XCTAssertTrue(withNew.isSuperset(of: plusOneIds), "3b：保留預算讓新事件送得上記錄")
+        XCTAssertTrue(withNew.isSuperset(of: recorded), "3b：記錄上已有的 held 照樣全帶")
+        try await creatorRound(p, "3a＋3b-2 建立者套用 kid1 的新星星")
+        let kid1WhileHeld = try await requireServerKid(kid1).currentStars
+        XCTAssertEqual(kid1WhileHeld, 11, "3a＋3b：held 還沒結案、佔著記錄，kid1 的新星星照樣前進（canonical 10＋1）")
+        let decidedWhileHeld = await bulkServerDecided()
+        XCTAssertTrue(bulkIds.allSatisfy { decidedWhileHeld.decision(for: $0) == nil }, "還沒到 90 天：kid2 的事件不結案")
+        let heldBeforeResolve = Set(await memberRecordEvents().map(\.id)).intersection(bulkIds)
+        XCTAssertTrue(heldBeforeResolve.isSuperset(of: recorded), "前置：結案前記錄上的 kid2 事件至少是第一窗")
+        // 合併前（只有 3a）這裡是第一窗 2,047 筆、另 53 筆留在 outbox；3b 之後 53 筆在第 4 步就靠保留預算上了記錄。
+        XCTAssertEqual(heldBeforeResolve, bulkIds, "3b：沒上傳過的那幾筆也上了記錄，一筆都沒丟")
+        XCTAssertNil(p.member.service.memberRecordDiagnostic, "3b：記錄照樣寫得進去（沒有 too-large、內容沒延後）")
+        let recordBytes = await bulkMemberRecordBytes()
+        XCTAssertLessThanOrEqual(recordBytes, MemberRecordPlanner.uploadRecordBytesTarget, "3b：整筆 ≤ 900 KB")
+
         try await ageChildDeletion(kid2, byDays: 91)
         try await creatorRound(p, "3a-5a 建立者（記錄上的 extStarsWritten 可能還帶著 kid2）")
         try await creatorRound(p, "3a-5b 建立者再一輪")
         let decided = await bulkServerDecided()
-        let unresolved = recorded.filter { decided.decision(for: $0) != .skipped }
+        let unresolved = heldBeforeResolve.filter { decided.decision(for: $0) != .skipped }
         XCTAssertTrue(unresolved.isEmpty, "3a：記錄上那一整窗都以略過結案（還有 \(unresolved.count) 筆沒有）")
         let appliedAfterResolve = Set(await bulkServerApplied().entries.keys)
         XCTAssertTrue(appliedAfterResolve.isDisjoint(with: bulkIds), "3a：結案是略過，不進 A")
         let resolvedDiag = p.creator.service.creatorRoundDiagnostic ?? ""
-        XCTAssertTrue(resolvedDiag.contains("heldResolved=\(recorded.count)"), "3a：診斷記下結案筆數（\(resolvedDiag)）")
+        XCTAssertTrue(resolvedDiag.contains("heldResolved=\(heldBeforeResolve.count)"), "3a：診斷記下結案筆數（\(resolvedDiag)）")
         let kid1AfterResolve = try await requireServerKid(kid1).currentStars
-        XCTAssertEqual(kid1AfterResolve, 10, "3a：kid1 不受影響")
+        XCTAssertEqual(kid1AfterResolve, 11, "3a：kid1 不受影響（第 4 步之後加的那一顆還在）")
 
         try await memberRound(p, "3a-6a 成員看到已決定")
         let onRecordAfter = Set(await memberRecordEvents().map(\.id)).intersection(bulkIds)
-        XCTAssertTrue(onRecordAfter.isDisjoint(with: recorded), "成員：已結案的從記錄拿掉")
+        XCTAssertTrue(onRecordAfter.isDisjoint(with: heldBeforeResolve), "成員：已結案的從記錄拿掉")
         let leftInOutbox = Set(p.member.outbox.allEvents(code: code).map(\.event.id)).intersection(bulkIds)
-        XCTAssertEqual(leftInOutbox, bulkIds.subtracting(recorded), "成員：outbox 只剩從沒上傳過的那幾筆")
+        XCTAssertEqual(leftInOutbox, bulkIds.subtracting(heldBeforeResolve), "成員：outbox 只剩從沒上傳過的那幾筆（3b 之後通常沒有）")
         try await memberRound(p, "3a-6b 成員送出剩下的")
         try await creatorRound(p, "3a-6c 建立者結案剩下的")
         try await memberRound(p, "3a-6d 成員看到已決定")
@@ -177,7 +208,7 @@ final class TimeTravelCreatorHousekeepingScenarioTests: TimeTravelSyncHarness {
         try await memberRound(p, "3a-7a 成員替 kid1 加一顆")
         try await creatorRound(p, "3a-7b 建立者套用")
         let kid1Final = try await requireServerKid(kid1).currentStars
-        XCTAssertEqual(kid1Final, 11, "kid1 的新星星照常前進")
+        XCTAssertEqual(kid1Final, 12, "kid1 的新星星照常前進（第 4 步之後那一顆＋這一顆）")
     }
 
     // MARK: - 4（審查 P3-2）：`.suspend` 長期成立
