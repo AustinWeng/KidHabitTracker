@@ -326,7 +326,8 @@ final class HeldChildDeletionTests: XCTestCase {
         XCTAssertEqual(stashAfterDelete[kid.id]?.currentStars, 20, "vault 還在 30 天內 → 暫存繼續留（P2）")
         XCTAssertTrue(PendingChildDeletions.ids().isEmpty)
 
-        // vault 過期（31 天）之後：暫存這一輪就停掉。
+        // vault 過期（31 天）之後：暫存這一輪就停掉。1.17.2 6b：丟的前提是「這台持有 vault」——記錄上這個小孩的
+        // 刪除紀錄 vaultRef 指向這台（偵測時寫的就是這台的識別碼）；指向別台或沒有 vaultRef 的才照「不認得」續帶。
         XCTAssertEqual(vault.prune(code: code, now: Date().addingTimeInterval(31 * 86_400)), 1)
         let round5 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
         XCTAssertTrue(round5)

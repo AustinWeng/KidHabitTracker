@@ -527,9 +527,9 @@ struct StarApplyResult: Sendable, Equatable {
     var heldForMissingChild: [StarEvent] = []
     /// A 已達 8,000 上限：停止接受新事件，**不修剪窗口內的 id**（§2.3）。
     var refusedAtCapacity: [StarEvent] = []
-    /// 超過暫存器保留天數的 bonusset。1.17.1 第二輪（H）：**不再是另一個桶子**——它們照一般事件套用（δ＝那一天最後一筆的
-    /// 金額，`StarEventLedger.applyBonusSets`），同時也在 `newlyApplied`（或其他照常的桶子）裡；這裡只留一份診斷清單
-    /// （成員狀態卡的「全勤獎勵超過 7 天還沒合併」）。以前直接丟在這裡、不套用也不進 A：建立者超過 7 天沒開，
+    /// 超過暫存器保留天數的 bonusset。1.17.1 第二輪（H）：**不再是另一個桶子**——它們照常套用（暫存器裡還有那一格就照常扣，
+    /// 沒有才當一般事件、δ＝那一天最後一筆的金額，`StarEventLedger.applyBonusSets`），同時也在 `newlyApplied`
+    /// （或其他照常的桶子）裡；這裡只留一份診斷清單（成員狀態卡的「全勤獎勵超過 7 天還沒合併」）。以前直接丟在這裡、不套用也不進 A：建立者超過 7 天沒開，
     /// 成員那幾天的全勤星就靜默消失（成員顯示值走同一個過濾，B1）。
     var staleBonus: [StarEvent] = []
     /// bonusset 的 src 解不開，或 src 裡的小孩和 `child` 欄位不一致。
@@ -825,7 +825,8 @@ enum StarEventLedger {
         }
 
         // 3. 全勤暫存器：每個 (child, day) 取「夾限後 at 最新」的一筆當目標值（§4.2）。
-        //    暫存器窗口之外的日子（第二輪 H）：格子早就被修剪掉，δ＝那一天最後一筆的金額，不寫回暫存器。
+        //    暫存器窗口之外的日子（第二輪 H）：不寫回暫存器；暫存器裡還有那一格就照常扣（1.17.2 P3-3），
+        //    沒有那一格才當一般事件，δ＝那一天最後一筆的金額。
         applyBonusSets(survivors.filter { $0.event.kind == .bonusSet }, cutoff: bonusCutoff, into: &result)
 
         // 4. 夾到 0（§4.3）：全部加完才夾，**不要邊加邊夾**（邊加邊夾就變成順序相依）。
@@ -994,11 +995,17 @@ enum StarEventLedger {
     /// §4.2 的四個步驟。**同一批的每一筆 id 都要進 A（贏家與輸家都進）**，
     /// 否則輸家會永遠留在成員的 outbox（違反 I5）。
     ///
-    /// 1.17.1 第二輪（H）：`day < cutoff`（暫存器保留天數之外）的那一格當**一般事件**套用——暫存器的格子已經修剪掉，
-    /// 拿不到「之前套用過多少」，就以「沒有套用過」計：δ＝這一批夾限後 `at` 最新那一筆的金額（同一天先設 2 再撤銷成 0，
-    /// 贏家是 0，δ＝0，不會把兩筆都加上去）；不寫回暫存器（寫了也會在下一次修剪掉）。兩端同一條規則：建立者套用、
-    /// 成員顯示都走這個函式。已知的邊角：同一天的前一筆在 7 天內已經被套用、後一筆超過 7 天才到，後一筆的 δ 會多算
-    /// 前一筆的金額（暫存器沒有那一格可扣）；要等建立者同一天先套用一筆、成員同一天又改、建立者之後 7 天以上不開才會發生。
+    /// 1.17.1 第二輪（H）：`day < cutoff`（暫存器保留天數之外）的那一格**不寫回暫存器**（寫了也會在這一次發布的修剪裡被丟掉）。
+    ///
+    /// 1.17.2（P3-3）：窗口外的日子**暫存器裡還有那一格就照常用**——記錄上的暫存器是以「上次發布」的時間修剪的，
+    /// 建立者上次發布時那一格往往還在；同一天的全勤在第一次套用之後被調高（先 +2 後改 +3、第二筆超過 7 天才到），
+    /// 照常扣掉那一格才是 δ＝1，以前一律當沒有那一格，δ 會算成整個 3（多加星）。過時的判斷（贏家不比那一格新 → δ＝0）
+    /// 也照常。只有暫存器裡**沒有**那一格（已經被更晚的一次發布修剪掉）才當**一般事件**：拿不到「之前套用過多少」，
+    /// 就以「沒有套用過」計，δ＝這一批夾限後 `at` 最新那一筆的金額（同一天先設 2 再撤銷成 0，贏家是 0，δ＝0，不會把兩筆
+    /// 都加上去）。兩端同一條規則：建立者套用、成員顯示都走這個函式。
+    ///
+    /// 剩下的已知邊角：同一天的前一筆已經被套用、而且之後建立者又發布過一次（那一次的修剪把格子丟掉了），後一筆才到，
+    /// 後一筆的 δ 仍會多算前一筆的金額（暫存器沒有那一格可扣）。
     private static func applyBonusSets(_ events: [DatedStarEvent], cutoff: String,
                                        into result: inout StarApplyResult) {
         guard !events.isEmpty else { return }
@@ -1021,8 +1028,9 @@ enum StarEventLedger {
                 lhs.at == rhs.at ? ExtBinary.less(lhs.dated.event.id, rhs.dated.event.id) : lhs.at < rhs.at
             }) else { continue }
 
+            // P3-3：窗口外的日子也先看暫存器——有那一格就照常扣（只是不寫回），沒有才當一般事件（slot＝nil）。
             let stale = key.day < cutoff
-            let slot = stale ? nil : result.register.byChild[key.child]?[key.day]
+            let slot = result.register.byChild[key.child]?[key.day]
             // PR3 寫出的舊 JSON 沒有 `at`（解出 nil）→ 視為 .distantPast，照常被新事件決定。
             let slotAt = slot?.at ?? .distantPast
 

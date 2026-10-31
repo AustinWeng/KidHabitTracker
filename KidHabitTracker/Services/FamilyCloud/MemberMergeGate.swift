@@ -51,14 +51,35 @@ protocol CreatorDeletionDetecting: Sendable {
     /// - Parameters:
     ///   - preRound: **本輪開始前**（任何合併之前）的本機快照。之後才取的快照看不到被 canonical
     ///     殺掉的實體，成員發起的刪除會被誤判成「沒有新刪除」；衝突重試之間也不重取。
+    ///   - canonical: 1.17.2（L4 後半）：這一次嘗試讀到、**還沒合併**的 canonical（`state.decoded.snapshot`）。
+    ///     實體在 preRound ∪ canonical 裡找、時鐘也計入它——同一個 Apple ID 的另一台改過或新建、還沒鏡射到這台的
+    ///     實體，合併鏈裡由 canonical 帶進來；只看 preRound 會記下假刪除、也會漏掉只在 canonical 有的真刪除。
+    ///     nil＝不計（舊簽名的行為）。
+    ///   - memberSnapshots: 合併鏈上的成員快照（`plan.chain.dropFirst()`，已夾時鐘、已中和）：鏈上任何一份比標記新，
+    ///     合併時實體就復活（規則 2），偵測器的時鐘也取它們的最大值。
     ///   - known: (B) 的四個集合（journal／記錄上的紀錄／延遲清單／已決定），每一次 `build` 重組。
     ///   - localActivity: `SnapshotMergeService.localDiaryActivity(of:)`——小孩的 (A) 要和合併規則 2
-    ///     判死結果一致，漏傳會把「只有日記有活動」的小孩記成刪除（假橫幅）。
+    ///     判死結果一致，漏傳會把「只有日記有活動」的小孩記成刪除（假橫幅）。只算 preRound 那一份。
+    func newDeletions(from candidates: [CandidateTombstone],
+                      preRound: FamilySnapshotData,
+                      canonical: FamilySnapshotData?,
+                      memberSnapshots: [FamilySnapshotData],
+                      known: KnownDeletions,
+                      localActivity: [UUID: Date],
+                      now: Date) -> [DetectedDeletion]
+}
+
+extension CreatorDeletionDetecting {
+    /// 1.17.2 以前的簽名（只看 preRound）：轉呼叫 `canonical: nil, memberSnapshots: []`。既有測試的呼叫照常編譯；
+    /// 產品碼的呼叫點一律傳 canonical 與合併鏈（`performCreatorSync`）。
     func newDeletions(from candidates: [CandidateTombstone],
                       preRound: FamilySnapshotData,
                       known: KnownDeletions,
                       localActivity: [UUID: Date],
-                      now: Date) -> [DetectedDeletion]
+                      now: Date) -> [DetectedDeletion] {
+        newDeletions(from: candidates, preRound: preRound, canonical: nil, memberSnapshots: [],
+                     known: known, localActivity: localActivity, now: now)
+    }
 }
 
 /// 空實作：一筆都不回報（＝6a 的行為）。測試用。
@@ -66,6 +87,8 @@ struct NoOpDeletionDetector: CreatorDeletionDetecting {
     init() {}
     func newDeletions(from candidates: [CandidateTombstone],
                       preRound: FamilySnapshotData,
+                      canonical: FamilySnapshotData?,
+                      memberSnapshots: [FamilySnapshotData],
                       known: KnownDeletions,
                       localActivity: [UUID: Date],
                       now: Date) -> [DetectedDeletion] { [] }

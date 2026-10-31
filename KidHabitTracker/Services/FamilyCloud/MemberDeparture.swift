@@ -47,17 +47,25 @@ struct MemberDeparture {
     /// 這台在這個代碼上走過成員路線嗎。
     ///
     /// `MemberSyncState.<code>` 只有 `StarEventRecorder.activate`／`deactivate` 會寫，
-    /// 而它們的唯一呼叫點是成員／建立者路線——**開關關閉時這個 key 從來沒被寫過**，
+    /// 而它們的唯一呼叫點是成員／建立者路線——**開關從沒開過時這個 key 從來沒被寫過**，
     /// 所以 1.16 行為下這個判定只有一次 UserDefaults 讀取，一個網路呼叫都不多打。
+    /// 1.17.2 更正：開過再關時 key 還在（`deactivate` 只把 `activated` 翻成 false、role 留著），這裡照樣是 true，
+    /// 而且**刻意不看 `activated`**（和 `isCreatorRoute` 不同）：關閉期間成員的事件確實送不出去、成員記錄也還在
+    /// 公開庫，離開／「只清除這台」仍要盤點、確認、把記錄清成 left 並刪除（見 SettingsView `armDeferredDeviceWipe`）。
     static func isMemberRoute(code: String, defaults: UserDefaults = .standard) -> Bool {
         guard !code.isEmpty, let state = MemberSyncState.load(code: code, in: defaults) else { return false }
         return state.role == FamilySyncRoute.member.diagnosticName
     }
 
-    /// 1.17.1 第二輪（H3）：這台在這個代碼上走過**建立者**路線嗎（同 `isMemberRoute`，開關關閉時恆為 false）。
+    /// 1.17.1 第二輪（H3）：這台**現在**在這個代碼上走建立者雙向路線嗎（「只清除這台」先送、再盤點用）。
+    ///
+    /// 1.17.2（P3-7）：除了 role＝creator，還要 `activated`。開關從沒開過時沒有這個 key → false；
+    /// 開過再關（或 halted，行為同 1.16）時 `StarEventRecorder.deactivate` 只把 `activated` 翻成 false、
+    /// role 留著——以前照樣是 true，「只清除這台」把效果已經照 1.16 上傳過的 outbox 事件算成「沒發布」多問一次。
+    /// 現在這兩種都是 false，呼叫端走和 1.16 逐字相同的路。
     static func isCreatorRoute(code: String, defaults: UserDefaults = .standard) -> Bool {
         guard !code.isEmpty, let state = MemberSyncState.load(code: code, in: defaults) else { return false }
-        return state.role == FamilySyncRoute.creator.diagnosticName
+        return state.role == FamilySyncRoute.creator.diagnosticName && state.activated
     }
 
     /// 1.17.1 第二輪（H3）：建立者裝置「只清除這台」之前的盤點。以前建立者分支直接清掉 outbox／vault／journal，
@@ -139,7 +147,7 @@ struct MemberDeparture {
     /// 的東西：recorder 的 session、outbox（`<code>.outbox.json`）、建立者的
     /// `<code>.creator.json`（AppliedMirror／舊世代決定）、`<code>.deletions.json`
     /// （PendingPublishJournal／DecidedDeletions／延遲清單本機副本）、`DeletionVault/<code>/`
-    /// （被刪實體的完整資料，6b）、`MemberSyncState.<code>`。
+    /// （被刪實體的完整資料，6b）、`MemberSyncState.<code>`、§6 啟用前的備份與它的已還原 id（P3-8）。
     /// 少清 `<code>.creator.json` 的後果：家長在建立者手機「只清除這台」後用同一個代碼重建家庭，
     /// 舊的 AppliedMirror 還在；§4.6「舊版重建 ext」一觸發就把上一個世代的 A 聯集回去，
     /// 那批 id 從此被當成已套用 ⇒ 對應的星星永遠不會再套用（F2）。
@@ -183,6 +191,8 @@ struct MemberDeparture {
         CreatorClockSkew.clear(code: code, in: defaults)
         // 1.17.1 第二輪（M13）：§6 啟用前的備份（明文完整家庭資料）。`backupDirectory` nil＝正式位置。
         PreActivationBackup.clear(code: code, in: backupDirectory)
+        // 1.17.2（P3-8）：「還原這份備份的星星」記下的已還原 id（全域 key；備份已經跟著上一行刪掉）。
+        PreActivationStarRestore.clearRestored(in: defaults)
     }
 }
 

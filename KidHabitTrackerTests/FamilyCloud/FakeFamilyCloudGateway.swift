@@ -404,6 +404,17 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
             default: break
             }
         }
+        // 1.17.2 G4：CloudKit 單筆記錄上限 1 MB（規格 §2.3，`FamilySnapshotSizeCheck.recordLimitBytes`）。寫完之後的整筆
+        // （各欄位 bytes 加總）超過就丟 limitExceeded、什麼都不存——正式 gateway 遇到的就是這個錯（診斷 too-large）。
+        let strings = [saved.recordName, saved.familyCode, saved.memberId, saved.state, saved.contentHash,
+                       saved.epoch, saved.label, saved.appVersion].compactMap { $0 }
+        let bytes = (saved.dataJSON?.count ?? 0) + (saved.starEventsJSON?.count ?? 0)
+            + (saved.discardedJSON?.count ?? 0) + (saved.activation?.count ?? 0)
+            + strings.reduce(0) { $0 + $1.utf8.count } + 3 * 8
+        guard bytes <= FamilySnapshotSizeCheck.recordLimitBytes else {
+            throw FamilyCloudError(code: .limitExceeded,
+                                   message: "Fake: member record \(bytes) bytes exceeds the 1 MB record limit.")
+        }
         saved.clearedFields = []
         saved.recordChangeTag = UUID().uuidString
         saved.writeToken = saved.recordChangeTag

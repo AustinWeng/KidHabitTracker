@@ -15,6 +15,7 @@ import XCTest
 /// | (B) DecidedDeletions 以 (id, kind) 配對、5 分鐘容許（P3 快錶爬升） | `testDecidedDeletionWithinTheToleranceWindowIsNotNew`、`testASecondDeletionAfterTheToleranceWindowIsNew`、`testDecisionCarriedOnTheRecordIsHonoured` |
 /// | 多位成員帶同一筆標記 → 一筆、取最新 | `testTheSameTombstoneFromSeveralMembersYieldsOneDetectionWithTheNewestTime` |
 /// | 摘要：標題、成員、整秒的 deletedAt | `testLogEntryCarriesTitleMemberAndAWholeSecondDeletedAt` |
+/// | 1.17.2 L4 後半：preRound ∪ canonical、時鐘取本機／canonical／合併鏈成員三者最大值、標題優先本機、日記只算本機 | `testCanonicalEditedAfterTheTombstoneIsNotANewDeletion`、`testEntityOnlyOnCanonicalThatTheTombstoneKillsIsANewDeletion`、`testAnotherMembersNewerCopyKeepsTheEntityAndTitlesPreferTheLocalCopy`、`testChildDiaryClockCountsOnlyOnThePreRoundCopy`、`testLegacySignatureForwardsWithoutCanonicalOrMembers`、`testEntityThisDeviceAlreadyDeletedIsNotAMembersNewDeletion` |
 final class CreatorDeletionDetectorTests: XCTestCase {
 
     private let m1 = "_m1"
@@ -528,5 +529,110 @@ final class CreatorDeletionDetectorTests: XCTestCase {
         // 空鏈與 replacingTombstones。
         XCTAssertEqual(local.replacingTombstones([]).tombstones?.count, 0)
         XCTAssertEqual(local.replacingTombstones([]).children.count, 1)
+    }
+
+    // MARK: - 1.17.2 L4 後半：preRound ∪ canonical，時鐘取三者最大值
+
+    /// 只有一個範本的快照（canonical／另一位成員的快照）。
+    private func templateSnapshot(title: String, clock: Date) -> FamilySnapshotData {
+        FamilySnapshotData(
+            version: 4, exportedAt: t0, familyName: "測試家庭",
+            levelDefinitions: [],
+            taskTemplates: [FamilySnapshotData.TemplateSnap(id: templateId, title: title, taskDescription: nil,
+                                                            iconName: "tooth", category: "hygiene", difficulty: "easy",
+                                                            pointValue: 1, requiresProof: false, sortOrder: 0, updatedAt: clock)],
+            rewards: [], children: [],
+            tombstones: nil, instances: nil, redemptions: nil, achievements: nil, penalties: nil,
+            penaltyCapEnabled: nil, penaltyCap: nil, penaltySettingsUpdatedAt: nil,
+            travelShareURL: nil, travelShareUpdatedAt: nil, travelShareGeneration: nil, travelOwnerRecordName: nil)
+    }
+
+    private func detect(_ candidates: [CandidateTombstone],
+                        preRound: FamilySnapshotData,
+                        canonical: FamilySnapshotData?,
+                        members: [FamilySnapshotData] = [],
+                        localActivity: [UUID: Date] = [:]) -> [DetectedDeletion] {
+        detector.newDeletions(from: candidates, preRound: preRound, canonical: canonical, memberSnapshots: members,
+                              known: KnownDeletions(), localActivity: localActivity, now: t0)
+    }
+
+    /// 假刪除：成員 10:00 刪 T；同一個 Apple ID 的另一台建立者 10:05 改了 T 並發布（canonical 的 T 是 10:05、沒有標記）；
+    /// 這台的 preRound 還是 09:00 的舊版。合併鏈 `[canonical T@10:05] + [成員標記 10:00]` 裡 T 存活（規則 2），
+    /// 偵測器也不能記成新刪除。負向對照：舊簽名（只看 preRound）同一個輸入會記一筆（＝修法前的假橫幅、假 vault）。
+    func testCanonicalEditedAfterTheTombstoneIsNotANewDeletion() {
+        let pre = preRound(clock: at(-3_600))                       // 09:00
+        let canonical = templateSnapshot(title: "刷牙（改）", clock: at(300))   // 10:05
+        let tombstone = candidate(.template, deletedAt: t0)        // 10:00
+        XCTAssertTrue(detect([tombstone], preRound: pre, canonical: canonical).isEmpty,
+                      "canonical 的 T 比標記新 → 合併後 T 活著 → 不是新刪除")
+        XCTAssertEqual(detect([tombstone], in: pre).count, 1, "負向對照：只看 preRound 會誤記一筆")
+    }
+
+    /// 漏掉的真刪除：另一台建立者新建 T2 並發布，成員拿到後刪掉；這台的 preRound 沒有 T2（還沒鏡射過來）。
+    /// 合併鏈裡 canonical 先帶進 T2、成員的標記再殺掉他 → 是新刪除，標題取 canonical 的。修法前：找不到實體 → 不記（F3）。
+    func testEntityOnlyOnCanonicalThatTheTombstoneKillsIsANewDeletion() throws {
+        let pre = preRound(clock: at(-3_600), includeTemplate: false)
+        let canonical = templateSnapshot(title: "新範本", clock: at(-3_600))
+        let tombstone = candidate(.template, deletedAt: t0)
+        let detected = try XCTUnwrap(detect([tombstone], preRound: pre, canonical: canonical).first)
+        XCTAssertEqual(detected.title, "新範本", "標題取自 canonical")
+        XCTAssertEqual(detected.entityClock, at(-3_600))
+        XCTAssertTrue(detect([tombstone], in: pre).isEmpty, "負向對照：只看 preRound 會漏掉")
+        XCTAssertTrue(detect([tombstone], preRound: pre, canonical: nil).isEmpty, "preRound 與 canonical 都沒有 → 沒有東西可失去")
+    }
+
+    /// 只在 canonical 有、但這台自己已經刪了（本機快照帶著這台的標記、還沒發布）：成員的標記沒有讓任何東西多消失，
+    /// 不算成員發起的新刪除。本機的標記比 canonical 的實體舊（實體之後又被改過）就不算數，照常偵測。
+    func testEntityThisDeviceAlreadyDeletedIsNotAMembersNewDeletion() {
+        let tombstone = candidate(.template, deletedAt: t0)
+        let canonical = templateSnapshot(title: "刷牙", clock: at(-3_600))
+        let ownMark = preRound(clock: at(-3_600), tombstones: [FamilySnapshotData.TombstoneSnap(id: templateId, kind: "template",
+                                                                                                deletedAt: at(-60))],
+                               includeTemplate: false)
+        XCTAssertTrue(detect([tombstone], preRound: ownMark, canonical: canonical).isEmpty, "這台自己已經刪了 → 不記")
+        let staleMark = preRound(clock: at(-3_600), tombstones: [FamilySnapshotData.TombstoneSnap(id: templateId, kind: "template",
+                                                                                                  deletedAt: at(-7_200))],
+                                 includeTemplate: false)
+        XCTAssertEqual(detect([tombstone], preRound: staleMark, canonical: canonical).count, 1,
+                       "本機的標記比 canonical 的實體舊 → 實體會復活 → 成員的標記才是殺掉它的那一筆")
+    }
+
+    /// 合併鏈上另一位成員的快照比標記新（他之後又改過 T）→ 合併時 T 復活，偵測器也不記。
+    /// 兩邊都比標記舊時照記，標題優先取本機的、時鐘取最大值。
+    func testAnotherMembersNewerCopyKeepsTheEntityAndTitlesPreferTheLocalCopy() throws {
+        let pre = preRound(clock: at(-3_600))
+        let canonical = templateSnapshot(title: "刷牙（雲端）", clock: at(-3_600))
+        let newerElsewhere = templateSnapshot(title: "刷牙（另一位成員）", clock: at(300))
+        let tombstone = candidate(.template, deletedAt: t0)
+        XCTAssertTrue(detect([tombstone], preRound: pre, canonical: canonical, members: [newerElsewhere]).isEmpty,
+                      "另一位成員的版本比標記新 → 不記")
+        let olderElsewhere = templateSnapshot(title: "刷牙（另一位成員）", clock: at(-60))
+        let detected = try XCTUnwrap(detect([tombstone], preRound: pre, canonical: canonical, members: [olderElsewhere]).first)
+        XCTAssertEqual(detected.title, "刷牙", "標題優先取本機")
+        XCTAssertEqual(detected.entityClock, at(-60), "時鐘取三者最大值")
+    }
+
+    /// 小孩：日記時鐘只在 preRound 那一份計入（快照帶不到日記）。preRound 有日記活動 10:05、canonical 的小孩 09:00、
+    /// 標記 10:00 → 不記；拿掉日記就記。canonical 的小孩比標記新（另一台改過）也不記。
+    func testChildDiaryClockCountsOnlyOnThePreRoundCopy() {
+        let pre = preRound(clock: at(-3_600))
+        let canonicalOld = preRound(clock: at(-3_600))
+        let tombstone = candidate(.profile, deletedAt: t0)
+        XCTAssertTrue(detect([tombstone], preRound: pre, canonical: canonicalOld, localActivity: [childId: at(300)]).isEmpty,
+                      "本機日記比標記新 → 小孩活著")
+        XCTAssertEqual(detect([tombstone], preRound: pre, canonical: canonicalOld).count, 1, "沒有日記 → 真的會被殺")
+        let canonicalNewer = preRound(clock: at(-3_600), childClock: at(300))
+        XCTAssertTrue(detect([tombstone], preRound: pre, canonical: canonicalNewer).isEmpty,
+                      "canonical 的小孩比標記新 → 合併後活著")
+    }
+
+    /// 舊簽名（`canonical: nil, memberSnapshots: []`）＝修法前的行為：`NoOpDeletionDetector` 兩種簽名都一筆不回。
+    func testLegacySignatureForwardsWithoutCanonicalOrMembers() {
+        let pre = preRound(clock: t0)
+        let tombstone = candidate(.reward, deletedAt: at(10))
+        XCTAssertEqual(detect([tombstone], in: pre), detect([tombstone], preRound: pre, canonical: nil))
+        XCTAssertTrue(NoOpDeletionDetector().newDeletions(from: [tombstone], preRound: pre, canonical: pre,
+                                                          memberSnapshots: [pre], known: KnownDeletions(),
+                                                          localActivity: [:], now: t0).isEmpty)
     }
 }

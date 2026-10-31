@@ -230,7 +230,7 @@ struct FamilyDeletedView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             // 1.17.1 第二輪 L5：還沒合併進家庭資料的星星變動筆數（家庭已被刪，不會再合併）。
-            if let unmerged = Self.unmergedStarEventsText(Self.unmergedStarEventCount(code: notice.code)) {
+            if let unmerged = Self.unmergedStarEventsText(Self.unmergedStarEvents(code: notice.code)) {
                 Text(unmerged)
                     .font(.footnote)
                     .fixedSize(horizontal: false, vertical: true)
@@ -241,16 +241,41 @@ struct FamilyDeletedView: View {
         .background(Color.appPrimary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
     }
 
-    /// 1.17.1 第二輪 L5：這台 outbox 裡還沒合併進家庭資料的星星變動（committed 事件）。家庭被刪的清理只刪成員記錄、
-    /// 不清 outbox（使用者選了保留或清除才清），所以這一頁讀得到。
-    static func unmergedStarEventCount(code: String, outbox: StarEventOutbox = .default()) -> Int {
-        guard !code.isEmpty else { return 0 }
-        return outbox.committedEvents(code: code).count
+    /// L5 的筆數，以及它是不是上限（1.17.2 P3-11）。
+    struct UnmergedStarEvents: Equatable, Sendable {
+        var count: Int
+        /// true＝拿不到 extras（A／已決定），筆數可能含已經合併、只是這台還沒收到確認的事件——文案說「最多 N 筆」。
+        var isUpperBound: Bool
+
+        static let zero = UnmergedStarEvents(count: 0, isUpperBound: false)
     }
 
-    /// 0 筆不顯示（開關從沒開過的家庭一定是 0）。
-    static func unmergedStarEventsText(_ count: Int) -> String? {
+    /// 1.17.1 第二輪 L5：這台 outbox 裡還沒合併進家庭資料的星星變動（committed 事件）。家庭被刪的清理只刪成員記錄、
+    /// 不清 outbox（使用者選了保留或清除才清），所以這一頁讀得到。
+    ///
+    /// 1.17.2（P3-11）：committed 裡可能還有**已經套用、只是還沒被 prune** 的事件（成員要等下一輪讀到 A 才移除；
+    /// 建立者寫入成功、本機還沒清 outbox 就被殺掉也會留下），直接數會偏多。家庭記錄已經不在、讀不到 A；
+    /// 這台走過建立者路線的話，`AppliedMirror`（最近一次成功寫出去的 A／已決定）就是 extras，扣掉之後是確切筆數；
+    /// 拿不到（成員裝置沒有鏡像）就只能說「最多 N 筆」。
+    static func unmergedStarEvents(code: String, outbox: StarEventOutbox = .default(),
+                                   creatorStore: CreatorSyncStore? = nil) -> UnmergedStarEvents {
+        guard !code.isEmpty else { return .zero }
+        let committed = outbox.committedEvents(code: code)
+        guard !committed.isEmpty else { return .zero }
+        guard let mirror = (creatorStore ?? CreatorSyncStore(directory: outbox.directory)).loadMirror(code: code) else {
+            return UnmergedStarEvents(count: committed.count, isUpperBound: true)
+        }
+        let unresolved = MemberOutboxResolution.unresolved(committed, applied: mirror.applied, decided: mirror.decided)
+        return UnmergedStarEvents(count: unresolved.count, isUpperBound: false)
+    }
+
+    /// 0 筆不顯示（開關從沒開過的家庭一定是 0）。拿不到 extras 時說「最多 N 筆」（P3-11）。
+    static func unmergedStarEventsText(_ unmerged: UnmergedStarEvents) -> String? {
+        let count = unmerged.count
         guard count > 0 else { return nil }
+        if unmerged.isUpperBound {
+            return String(localized: "這台最多還有 \(count) 筆星星變動沒能合併進家庭資料（有些可能已經合併、只是這台還沒收到確認），家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。")
+        }
         return String(localized: "這台還有 \(count) 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。")
     }
 

@@ -11,6 +11,7 @@ import XCTest
 /// | 切片：模板／獎勵／等級／約定各只放那一筆；指派／成長放在殼層小孩裡 | `testEverySingleEntityKindSlicesToJustThatEntity`、`testAssignmentAndGrowthSliceIntoAShellChild` |
 /// | 切片找不到實體 → nil | `testSliceOfAMissingEntityIsNil` |
 /// | 批次寫入回傳每一筆的 vaultRef，小孩的 canonicalStars 來自 B | `testSaveDetectedDeletionsReturnsARefPerEntry` |
+/// | 1.17.2 L4 後半：preRound 切不到就從 fallback（canonical）切；兩邊都有以 preRound 為準 | `testSaveFallsBackToTheCanonicalSliceWhenThePreRoundLacksTheEntity` |
 /// | 30 天修剪；`childIds(within:)` 只算沒過期的小孩 | `testPruneAndChildIdsHonourTheThirtyDayLifetime` |
 /// | 同名重寫（按［刪除］）保持檔名＝vaultRef 不變 | `testRewritingTheSameEntityKeepsTheFileName` |
 /// | `clear(code)` 只清那個代碼 | `testClearRemovesOnlyThatFamilysFolder` |
@@ -291,6 +292,41 @@ final class DeletionVaultTests: XCTestCase {
         XCTAssertEqual(vault.childIds(code: code, now: at(40)), [childA])
         XCTAssertTrue(vault.save([], from: snapshot(), canonicalStars: [:], byLabel: { _ in nil },
                                  code: code, device: device, now: at(40)).isEmpty)
+    }
+
+    /// 1.17.2 L4 後半：偵測到的實體只在 canonical（preRound 沒有：同一個 Apple ID 的另一台新建、還沒鏡射過來）→
+    /// 改從 `fallback`（＝這一輪的 canonical）切，照樣存得出檔、拿得到 ref。少一筆 ref 會讓那一輪中止，而且每一輪都中止。
+    /// 兩邊都有時以 preRound 為準；兩邊都沒有才沒有檔。
+    func testSaveFallsBackToTheCanonicalSliceWhenThePreRoundLacksTheEntity() throws {
+        let empty = FamilySnapshotData.tombstonesOnly([], exportedAt: t0)
+        let deletions = [detected(.template, id: templateId, title: "刷牙"),
+                         detected(.profile, id: childA, title: "小倢")]
+        let baseline: [UUID: StarsValue] = [childA: StarsValue(currentStars: 15, totalStarsEarned: 25, starsUpdatedAt: at(-300))]
+        XCTAssertTrue(vault.save(deletions, from: empty, canonicalStars: baseline, byLabel: { _ in nil },
+                                 code: code, device: device, now: at(40)).isEmpty, "前置：沒有後備就切不到")
+        let refs = vault.save(deletions, from: empty, fallback: snapshot(), canonicalStars: baseline,
+                              byLabel: { _ in nil }, code: code, device: device, now: at(40))
+        XCTAssertEqual(refs.count, 2, "preRound 沒有、canonical 有 → 從 canonical 切")
+        let templateFile = try XCTUnwrap(refs[deletions[0].key].flatMap { vault.load(ref: $0, code: code, device: device) })
+        XCTAssertEqual(templateFile.payload.taskTemplates.map(\.id), [templateId])
+        let childFile = try XCTUnwrap(refs[deletions[1].key].flatMap { vault.load(ref: $0, code: code, device: device) })
+        XCTAssertEqual(childFile.payload.children.map(\.id), [childA])
+        XCTAssertEqual(childFile.payload.children.first?.currentStars, 15, "小孩的星星仍改寫成 B[X]")
+
+        // 兩邊都有：preRound 優先。
+        let renamed = VaultPayloadBuilder.shell(snapshot(), taskTemplates: [
+            FamilySnapshotData.TemplateSnap(id: templateId, title: "刷牙（雲端）", taskDescription: nil, iconName: "tooth",
+                                            category: "hygiene", difficulty: "easy", pointValue: 1, requiresProof: false,
+                                            sortOrder: 0, updatedAt: at(5))])
+        let both = vault.save([deletions[0]], from: snapshot(), fallback: renamed, canonicalStars: [:],
+                              byLabel: { _ in nil }, code: code, device: device, now: at(50))
+        let bothFile = try XCTUnwrap(both[deletions[0].key].flatMap { vault.load(ref: $0, code: code, device: device) })
+        XCTAssertEqual(bothFile.payload.taskTemplates.first?.title, "刷牙", "preRound 有就用 preRound 的")
+
+        // 兩邊都沒有 → 沒有檔。
+        let missing = detected(.reward, id: UUID(), title: "找不到的")
+        XCTAssertTrue(vault.save([missing], from: empty, fallback: empty, canonicalStars: [:], byLabel: { _ in nil },
+                                 code: code, device: device, now: at(60)).isEmpty)
     }
 
     // MARK: - 壽命

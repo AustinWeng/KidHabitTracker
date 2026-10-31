@@ -393,7 +393,14 @@ enum RecentDeletionError: LocalizedError, Equatable {
     /// 這個小孩不在延遲清單（已到期、已撤銷、或這台不是建立者路線）。
     case notHeld
     /// M15：指派的任務範本已經被刪，要先復原範本（範本會帶著同一次被刪的指派一起回來）。
+    /// 1.17.2（P3-6）：只在範本有刪除標記、**而且這台的 vault 還有它**（真的能在「最近刪除」復原）時用。
     case templateDeletedFirst(String)
+    /// 1.17.2（P3-6）：範本在這台但停用了，而且「最近刪除」復原不了它（只是被停用、標記已修剪，或範本的 vault
+    /// 已過期／在別台）。要先到「已封存的任務與獎勵」重新上架範本，再復原指派。
+    case templateArchivedFirst(String)
+    /// 1.17.2（P3-6）：範本不在這台（還沒同步過來，或早就不在了），vault 也沒有它。指派的切片不帶範本，
+    /// 直接放行的話合併找不到範本會整筆跳過，決定卻記成已復原。
+    case templateMissing(String)
 
     var errorDescription: String? {
         switch self {
@@ -416,6 +423,10 @@ enum RecentDeletionError: LocalizedError, Equatable {
             return String(localized: "這一筆已不在延遲發布中。")
         case .templateDeletedFirst(let title):
             return String(localized: "任務「\(title)」已被刪除，請先復原這個任務，它的指派會一起回來。")
+        case .templateArchivedFirst(let title):
+            return String(localized: "任務「\(title)」目前已封存，請先到設定的「已封存的任務與獎勵」重新上架，再復原這個指派。")
+        case .templateMissing(let title):
+            return String(localized: "任務「\(title)」不在這台裝置上。請先同步一次再復原這個指派；同步之後還是沒有這個任務，這個指派就無法復原。")
         }
     }
 }
@@ -529,9 +540,11 @@ final class RecentDeletionsModel {
             throw RecentDeletionError.sameNameChild(snap.name)
         }
         // M15：指派的範本已經被刪（停用）→ 復原指派也會被 `reconcileAssignments` 立刻再停用、決定卻記成已復原。
-        // 要家長先復原範本（範本的 vault 帶著同一輪被刪的指派，會一起回來）。
-        if kind == .assignment, let title = Self.retiredTemplateTitle(ofAssignment: id, in: file.payload, family: family) {
-            throw RecentDeletionError.templateDeletedFirst(title)
+        // 1.17.2（P3-6）：只有範本真的能在「最近刪除」復原時才要家長先復原它；其他情況給做得到的提示。
+        if kind == .assignment,
+           let blocker = Self.assignmentRestoreBlocker(ofAssignment: id, in: file.payload, family: family,
+                                                       vault: vault, code: code, now: now) {
+            throw blocker
         }
         // M15：範本切片帶著的指派（舊檔沒有 → 空）。
         let bundledAssignmentIds: [UUID] = kind == .template
@@ -589,13 +602,32 @@ final class RecentDeletionsModel {
         return .restored
     }
 
-    /// M15：指派指向的範本在這台已經被刪（停用）時回範本標題；範本活著、或指派沒有範本 id（v3）→ nil。
-    static func retiredTemplateTitle(ofAssignment id: UUID, in payload: FamilySnapshotData, family: Family) -> String? {
+    /// 1.17.2（P3-6）：復原指派之前看它的範本，回 nil＝放行。以前只要範本不是啟用中就一律叫家長「先復原這個任務」，
+    /// 但範本只是被停用（沒有刪除標記）、或範本的 vault 已經過期時，那個任務在「最近刪除」根本復原不了。
+    ///
+    /// | 範本 | 結果 |
+    /// |---|---|
+    /// | 啟用中，或指派沒有範本 id（v3） | 放行 |
+    /// | 有刪除標記，而且這台的 vault 還有它（沒過期） | `.templateDeletedFirst`：先復原範本，同一輪被刪的指派會一起回來 |
+    /// | 在這台但停用（沒有標記、或範本的 vault 已過期／在別台） | `.templateArchivedFirst`：到「已封存的任務與獎勵」重新上架 |
+    /// | 不在這台，vault 也沒有 | `.templateMissing`：先同步；指派的切片不帶範本，合併找不到會整筆跳過 |
+    ///
+    /// 範本停用時不能直接放行：`reconcileAssignments` 會立刻把復原的指派再停用，決定卻記成已復原（M15 原本的問題）。
+    static func assignmentRestoreBlocker(ofAssignment id: UUID, in payload: FamilySnapshotData, family: Family,
+                                         vault: DeletionVault, code: String, now: Date) -> RecentDeletionError? {
         guard let snap = payload.children.lazy.compactMap({ $0.assignments.first { $0.id == id } }).first,
               let templateId = snap.templateId else { return nil }
         let template = (family.taskTemplates ?? []).first { $0.id == templateId }
         if let template, template.isActive { return nil }
-        return template?.title ?? snap.templateTitle
+        let title = template?.title ?? snap.templateTitle
+        let tombstoned = family.tombstones.contains {
+            $0.id == templateId && $0.kind == Tombstone.Kind.template.rawValue
+        }
+        let restorableHere = vault.latestEntry(kind: Tombstone.Kind.template.rawValue,
+                                               entityId: templateId.uuidString, code: code)
+            .map { !$0.isExpired(at: now) && vault.load(fileName: $0.fileName, code: code) != nil } ?? false
+        if tombstoned && restorableHere { return .templateDeletedFirst(title) }
+        return template == nil ? .templateMissing(title) : .templateArchivedFirst(title)
     }
 
     /// 實體是否已經活著（活著就不必重建，只記決定）。

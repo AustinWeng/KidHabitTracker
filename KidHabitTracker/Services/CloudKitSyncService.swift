@@ -428,9 +428,20 @@ final class CloudKitSyncService {
     /// idempotent against our own uploads) — written for diagnostics only.
     private var deviceIdentifier: String { Self.localDeviceIdentifier }
 
+    #if DEBUG
+    /// 1.17.2（G6）：測試用的 per-device 識別碼覆寫。測試行程裡 Keychain 的 `syncDeviceId` 整個行程只有一個值，
+    /// 同一支測試裡的「同一個 Apple ID 的兩台建立者」分不出 vault 在哪一台（6b、L4 的情境）；骨架切換裝置時設定或清空。
+    /// 預設 nil＝完全沿用下面的 Keychain 值。整個屬性包在 `#if DEBUG` 裡，Release 建置根本不存在
+    /// （同 `ICloudSignInTestOverride`）。`@MainActor`（和整個類別一樣），只有測試在 MainActor 上寫。
+    static var deviceIdentifierOverride: String?
+    #endif
+
     /// 同一個值的靜態入口（`@MainActor`，和整個類別一樣）：兩段式卡片的［刪除］掛鉤替 vault 檔補
     /// `vaultRef` 時用（`CreatorDeletionHooks`，不經 `shared`）。
     static var localDeviceIdentifier: String {
+        #if DEBUG
+        if let override = deviceIdentifierOverride { return override }
+        #endif
         let key = "syncDeviceId"
         if let fromKeychain = KeychainStore.string(for: key) { return fromKeychain }
         if let legacy = UserDefaults.standard.string(forKey: key) {
@@ -1320,6 +1331,8 @@ final class CloudKitSyncService {
         // 事件不會在 90 天後被當成「沒能傳回」。移除不影響這一輪的任何計算——⑥b 的 `mergeEvents`
         // 本來就會把它們濾掉。
         pruneResolvedMemberOutbox(code: code, extras: gate.extras)
+        // 1.17.2 H4-2：熱檔裡 committed 的事件搬進封存檔（每輪一次；加星的成本只看熱檔）。失敗只是下一輪再搬。
+        try? starOutbox.consolidate(code: code)
         // 1.17.1 第二輪（D）：成員端**不再**把超過 90 天的自己事件移進 `expired`。它們還沒有結局（年齡由建立者以成員記錄的
         // 伺服器時間判，記錄每 30 天會重寫），照樣送、照樣算進顯示值，不是「沒能傳回」——那個提示換成「建立家庭的裝置已超過
         // N 天沒同步」（`memberCreatorQuiet`）。`expired` 裡舊版留下的事件照舊讀（提示與上傳都還看得到）。
@@ -1441,6 +1454,11 @@ final class CloudKitSyncService {
             generation: Int(generation),
             role: FamilySyncRoute.member.diagnosticName
         )
+        // 1.17.2 X1（C2）：上傳超過 90 天、記錄上已經沒有、A／已決定也沒有的自己事件＝同一個 Apple ID 的另一台
+        // 看過它的結局之後把它從記錄上拿掉（A 之後又修剪了）。不再送出，也不算進顯示值（規格 §4.4 I3）。
+        // 走到這裡＝記錄就是自己的（.mine）、這台在目前世代的 activation 裡，兩者是同一條記錄血緣。
+        // 記錄上的事件有任何一筆解不開時這一輪不做（不知道記錄上有什麼，寧可多送）。
+        pruneSiblingResolvedMemberOutbox(code: code, existing: existing, extras: gate.extras)
         // 1.17.1 第二輪（D）：90 天移進 `expired` 的目前世代事件照樣送、照樣算進顯示值（`expired` 只影響提示）——
         // 年齡由建立者以成員記錄的伺服器時間判，記錄上還帶著它們。
         let events = MemberRecordPlanner.mergeEvents(
@@ -1489,7 +1507,9 @@ final class CloudKitSyncService {
             hasLocalOnlyContent: hasLocalOnlyContent,
             differsFromCanonical: differsFromCanonical,
             absorbedTagMatches: mine?.absorbedTag != nil && mine?.absorbedTag == existing?.recordChangeTag,
-            now: now
+            now: now,
+            // 1.17.2 H4-1：成員路線套上傳視窗（記錄一定小於 1 MB；沒送出的留在 outbox，下一輪再送）。
+            appliesUploadWindow: true
         )
         let plan = MemberRecordPlanner.plan(inputs)
         let applied = gate.extras.applied
@@ -1529,6 +1549,17 @@ final class CloudKitSyncService {
             memberClockAheadBy = MemberClockSkew.aheadBy(localWriteStartedAt: writeStartedAt,
                                                          serverModifiedAt: saved.modificationDate)
         }
+        // 1.17.2 X1（C2）：記錄上真的有的 outbox 事件記下第一次上傳的時間（伺服器時間）。**一定要在寫入成功的同一輪**：
+        // 兄弟裝置情境（X1-b）裡這台上傳完就閒置了，沒有下一輪可以補。沒有寫（內容沒變）時，記錄上既有的事件也算
+        // 上傳過，時間取那一版記錄的伺服器時間（只會比真正第一次上傳晚，方向保守）。寫檔失敗只是少一層保護。
+        if let uploaded = saved ?? existing {
+            let onRecord = Set(StarEvent.decodeList(uploaded.starEventsJSON).events.map(\.id))
+            try? starOutbox.markUploaded(ids: onRecord, at: uploaded.modificationDate ?? writeStartedAt, code: code)
+        }
+        // 1.17.2 H4-1：記錄太大、這一輪內容延後送出（事件照送）。只記診斷代號，不出畫面文字。
+        if MemberRecordPlanner.contentDeferred(plan: plan, existing: existing) {
+            memberRecordDiagnostic = MemberRecordPlanner.contentDeferredCode
+        }
         // ⑧ F12：成員路線的每一條出口都是 false。
         return false
     }
@@ -1565,6 +1596,8 @@ final class CloudKitSyncService {
         // 建立者自己的事件 `serverSeenAt` 一律是 now，ledger 永遠不會把它們判成過期，所以指到
         // 已永久刪除小孩的 held 事件只有這一條路離開候選。
         expireStaleOutboxEvents(code: code, now: now)
+        // 1.17.2 H4-2：熱檔裡 committed 的事件搬進封存檔（每輪一次）。失敗只是下一輪再搬。
+        try? outbox.consolidate(code: code)
         // 1.17.1 第二輪 L2：建立者這邊過期的事件（發布一直失敗、或指向已永久刪除的小孩）也要提示，不是靜默消失。
         noteCreatorExpiredStarEvents(code: code, extras: gate.extras)
         // §5.3：vault 檔 30 天壽命，回合開頭修剪一次（和 outbox 的過期同一處）。
@@ -1702,8 +1735,11 @@ final class CloudKitSyncService {
                     // (h) 刪除偵測：**先算 → 先寫日誌 → 再剝 → 再合併**（F3：日誌先於任何本機改動）。
                     //     ① §6.3 延遲清單以記錄重建（記錄有、本機沒有 → 加；本機有、記錄與 journal 都沒有
                     //        → 別台撤銷或到期了 → 丟，撤銷的補進 decisions；記錄解不開 → 以本機為準）。
-                    //     ② 候選＝成員標記 − canonical 標記（`fold` 算好）；新刪除＝真的會殺掉 `preRound`
-                    //        裡的實體、而且不在 journal ∪ 記錄上的紀錄 ∪ 延遲清單 ∪ 已決定（純函式）。
+                    //     ② 候選＝成員標記 − canonical 標記（`fold` 算好）；新刪除＝真的會殺掉這一輪合併後的
+                    //        實體（1.17.2 L4 後半：在 `preRound` ∪ 這一次讀到的 canonical 裡找，時鐘取本機含日記、
+                    //        canonical、合併鏈成員快照三者最大值；只在 canonical 有而本機自己的標記就殺得掉的不算）、
+                    //        而且不在 journal ∪ 記錄上的紀錄 ∪ 延遲清單 ∪ 已決定（純函式）。vault 切片 preRound
+                    //        切不到就從 canonical 切。
                     //     ③ 小孩且時數 > 0 → 延遲（§5.4）；其餘立即。每筆先切一份 vault（失敗只記診斷）。
                     //     ④ journal ＋ 延遲清單 ＋ 補進來的決定**同一次原子寫入**；寫檔失敗 ⇒ 這一輪
                     //        不合併、不發布（回 nil）。
@@ -1711,7 +1747,7 @@ final class CloudKitSyncService {
                     //        鏈尾（重蓋時間戳）。**延遲中的標記從這裡起就進不了 `Family.tombstones`**
                     //        （它會經私有庫鏡射到 1.13 裝置硬刪，§5.5）。
                     //     衝突重試：`known.journal` 已含第一次嘗試寫下的項目 ⇒ 不重複；`preRound` 不重取
-                    //     ⇒ 不漏記；到期項目由記錄重建再算一次 ⇒ 同一折照樣接上。
+                    //     ⇒ 不漏記（canonical 與合併鏈用這一次嘗試讀到的）；到期項目由記錄重建再算一次 ⇒ 同一折照樣接上。
                     let recordHeldUnknown = state.decodeIssues.contains { $0.hasPrefix(FamilyRecordExtras.Key.heldTombstones) }
                     let journalEntries = self.deletionStore.entries(code: code)
                     let heldState = HeldTombstoneFilter.reconcile(
@@ -1724,8 +1760,14 @@ final class CloudKitSyncService {
                                                logged: state.extras.deletionLog,
                                                held: heldState.held,
                                                decided: self.deletionStore.decided(code: code) + heldState.newDecisions)
+                    // 1.17.2（L4 後半）：實體在 preRound ∪ 這一次讀到的 canonical 裡找，時鐘也計入 canonical 與合併鏈上的
+                    // 成員快照（`plan.chain` 第一折就是 canonical）——同一個 Apple ID 的另一台改過或新建、還沒鏡射到這台的
+                    // 實體，偵測結果才和合併結果一致（不記假刪除、不漏記只在 canonical 有的真刪除）。
                     let detected = self.deletionDetector.newDeletions(from: plan.candidateTombstones,
-                                                                      preRound: preRound, known: known,
+                                                                      preRound: preRound,
+                                                                      canonical: state.decoded.snapshot,
+                                                                      memberSnapshots: Array(plan.chain.dropFirst()),
+                                                                      known: known,
                                                                       localActivity: localDiary, now: now)
                     let label: (String) -> String? = { roster.member(memberId: $0)?.label }
                     let split = HeldDeletionPolicy.split(detected, hours: heldHours, now: now, byLabel: label)
@@ -1733,12 +1775,14 @@ final class CloudKitSyncService {
                     // （讀的那台顯示中性字樣）。不寫真實裝置名（`UIDevice.name` 進 `_world` 可讀的摘要，
                     // iOS 16 起沒有 entitlement 也只回「iPhone」）。`vaultRef` 的比對鍵仍是識別碼。
                     let vaultDeviceName = CreatorDeviceLabel.stored(code: code)
-                    let vaultRefs = self.vault.save(detected, from: preRound, canonicalStars: state.baseline.values,
+                    let vaultRefs = self.vault.save(detected, from: preRound, fallback: state.decoded.snapshot,
+                                                    canonicalStars: state.baseline.values,
                                                     byLabel: label, code: code, device: self.deviceIdentifier,
                                                     vaultDeviceName: vaultDeviceName, now: now)
                     // 1.17.1 第二輪 L4：vault 寫不進去（空間不足、檔案被佔住）＝被刪的資料這台沒有留底，和日誌寫不進去
                     // 同一種處理——這一輪不合併、不發布，提示家長；下一輪重新偵測、重新切 vault（檔名固定，覆寫同一檔）。
-                    // 偵測到的實體一定在 preRound 裡（(A) 的前提），切片找得到，少一筆 ref 只可能是寫檔失敗。
+                    // 偵測到的實體一定在 preRound 或 canonical 裡（(A) 的前提；1.17.2 起 preRound 切不到就從 canonical 切），
+                    // 切片找得到，少一筆 ref 只可能是寫檔失敗。
                     guard vaultRefs.count == detected.count else {
                         self.creatorRoundDiagnostic = "deletion-vault-write-failed"
                         self.syncError = Self.deletionSafetyWriteFailedMessage
@@ -1814,7 +1858,10 @@ final class CloudKitSyncService {
                                                roster: changes,
                                                journal: self.deletionStore.entries(code: code),
                                                heldTombstones: heldNow,
-                                               parkedChildIds: parked.union(self.vault.childIds(code: code, now: now)))
+                                               parkedChildIds: parked.union(self.vault.childIds(code: code, now: now)),
+                                               // 1.17.2 X1（C1）：修剪 A／已決定時保留還在 active 成員記錄上的 id。
+                                               eventPinning: CreatorEventPins.make(roster: roster, batch: batch,
+                                                                                   plan: plan))
                 }
         } catch let error as CreatorPublishError {
             switch error {
@@ -1980,6 +2027,11 @@ final class CloudKitSyncService {
         if let diagnostic = fetch?.diagnostic { parts.append("fetch=\(diagnostic)") }
         if report.storeSaveFailed { parts.append("store-save-failed") }
         if let plan, !plan.issues.isEmpty { parts.append("issues=\(plan.issues.count)") }
+        // 1.17.2 X1（C1）：這一輪 A／已決定整輪沒修剪（有 active 成員沒讀到）。長期成立時 A 每天多約 20 筆，要查得到。
+        if let plan, let fetch, let pins = CreatorEventPins.make(roster: FamilyRoster(state?.extras.roster),
+                                                                 batch: fetch, plan: plan).diagnostic {
+            parts.append(pins)
+        }
         creatorRoundDiagnostic = parts.joined(separator: " ")
     }
 
@@ -2120,6 +2172,25 @@ final class CloudKitSyncService {
             return
         }
         SkippedStarEventsNotice.add(resolution.skippedIds.count, code: code)
+    }
+
+    /// 1.17.2 X1（C2）：`MemberOutboxResolution.resolvedBySibling` 的移除點（成員路線、§6 閘門之後、⑥b 之前）。
+    /// 記錄上的事件解不開（整包或單筆）時不做：不知道記錄上有什麼，就不能說「記錄上已經沒有」。
+    /// 寫檔失敗就這一輪不移除（下一輪再試；這幾筆照舊送出，建立者端的保留集合仍會擋住已在 A 的）。
+    /// 1.17.2 審查 P1-1：**只在記錄是 active 或 idle 時套**。`left`＝同一個 Apple ID 的另一台「離開／只清除這台」時的
+    /// 告別寫入（清掉了事件、activation 還在），之後刪除失敗或中途被殺就會留在伺服器上——那時記錄上沒有事件
+    /// 不代表有結局，套規則會把還沒套用的事件丟掉（F2）。其他不認得的狀態一樣不套。
+    private func pruneSiblingResolvedMemberOutbox(code: String, existing: MemberRecordDTO?, extras: FamilyRecordExtras) {
+        guard let existing else { return }
+        guard existing.state == MemberRecordState.active || existing.state == MemberRecordState.idle else { return }
+        let recorded = StarEvent.decodeList(existing.starEventsJSON)
+        guard recorded.issues.isEmpty else { return }
+        let resolved = MemberOutboxResolution.resolvedBySibling(
+            stored: starOutbox.allEvents(code: code),
+            recordedIds: Set(recorded.events.map(\.id)),
+            applied: extras.applied, decided: extras.decided, now: Date())
+        guard !resolved.isEmpty else { return }
+        try? starOutbox.remove(ids: resolved, code: code)
     }
 
     /// 成員狀態卡的兩個一次性提示（過期、被略過）的筆數，值真的變了才寫。

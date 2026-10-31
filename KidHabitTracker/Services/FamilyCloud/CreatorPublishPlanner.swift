@@ -314,6 +314,9 @@ struct CreatorRoundContent: Sendable {
     /// dataJSON 已經沒有他，B 就從這裡補回來；按［刪除］之後他不在這個集合、而這台上一輪認得他（鏡像），
     /// 暫存就丟掉。另一台建立者裝置 park 的小孩不會在這裡（這台本機沒有他），由步驟 6 的續帶處理。
     var parkedChildIds: Set<UUID>
+    /// 1.17.2 X1（C1）：這一輪修剪 A／已決定時要保留的 id（還在 active 成員記錄上的，`CreatorEventPins.make`），
+    /// 或整輪不修剪（有 active 成員這一輪沒讀到）。預設 `.keep([])` ＝ 舊行為（只看天數）。
+    var eventPinning: EventPinning = .keep([])
 
     /// 餵給 `StarEventLedger.apply` 的 `knownChildIds`＝**合併之後、匯出快照裡的小孩**
     /// （`family.profiles` − `PendingChildDeletions`，呼叫端在 `mergeRemoteChain` 之後匯出）。
@@ -340,7 +343,8 @@ struct CreatorRoundContent: Sendable {
          roster: CreatorRosterChanges = CreatorRosterChanges(),
          journal: [DeletionLogEntry] = [],
          heldTombstones: [HeldTombstone]? = nil,
-         parkedChildIds: Set<UUID> = []) {
+         parkedChildIds: Set<UUID> = [],
+         eventPinning: EventPinning = .keep([])) {
         self.snapshot = snapshot
         self.gate = gate
         self.memberCandidates = memberCandidates
@@ -350,6 +354,7 @@ struct CreatorRoundContent: Sendable {
         self.journal = journal
         self.heldTombstones = heldTombstones
         self.parkedChildIds = parkedChildIds
+        self.eventPinning = eventPinning
     }
 }
 
@@ -443,8 +448,11 @@ enum CreatorPublishPlanner {
     ///    補回 B[child]。
     /// 2. **續帶**（複驗 F2 的邊角）：`recorded`（記錄上既有的暫存）裡不在快照、也不 parked 的小孩，
     ///    分兩種——這台**上一輪認得**（`recognized`：上一次寫出去時在快照裡或這台 park 的）而現在
-    ///    既不在快照也沒 park ＝ 這台按了［刪除］（或刪除已鏡射過來），暫存丟掉；**不認得** ＝ 另一台
-    ///    建立者裝置 park 的小孩（這台本機從來沒有他，merge 沒有東西可 park），原樣續帶。沒有這一條，
+    ///    既不在快照也沒 park ＝ 這台按了［刪除］（或這台偵測到、vault 已過期），暫存丟掉；**不認得** ＝ 另一台
+    ///    建立者裝置 park 的小孩（這台本機從來沒有他，merge 沒有東西可 park），原樣續帶。
+    ///    1.17.2 6b：呼叫端傳進來的 `recognized` 已經扣掉 `foreignVaultChildIds`——記錄上這個小孩的刪除紀錄
+    ///    vaultRef 指向別台（或沒有 vaultRef）＝刪除是同一個 Apple ID 的另一台做的、經私有庫鏡射過來，這台
+    ///    沒按［刪除］也沒有 vault，照「不認得」續帶到紀錄的 30 天期限；只有指向這台的才丟。沒有這一條，
     ///    建立者 Apple ID 的另一台只要在小孩建立到被成員刪除的整段期間沒同步過，它的下一輪就會把
     ///    暫存洗掉，家長之後在原來那台按［保留］仍然從 0 起算。續帶的項目只影響 B、不進 dataJSON
     ///    （`overwritingStars` 只碰快照裡的小孩），事件對他照樣 held，沒有 F1 風險。
@@ -476,6 +484,25 @@ enum CreatorPublishPlanner {
     /// 記錄上（這一輪要寫出去的）刪除紀錄裡有 profile 紀錄的小孩：續帶只對他們做。
     static func carryableChildIds(in log: [DeletionLogEntry]) -> Set<UUID> {
         Set(log.filter { $0.kind == Tombstone.Kind.profile.rawValue }.compactMap { UUID(uuidString: $0.entityId) })
+    }
+
+    /// 1.17.2 6b：記錄上的 profile 刪除紀錄裡，vault 不在這台（`vaultRef` 指向別台，或沒有／解不開 vaultRef）的小孩。
+    ///
+    /// 這台「上一輪認得、現在不在快照也沒 park」的小孩如果在這裡，代表刪除是同一個 Apple ID 的另一台做的、經私有庫
+    /// 鏡射過來——這台沒有按［刪除］，也沒有 vault 可以撐 30 天。呼叫端把這個集合從 `recognized` 拿掉，他就照
+    /// 「不認得」那條續帶（期限仍是紀錄的 30 天，記成 `carriedForward`，下一輪鏡像也不再算認得）；vault 指向這台的
+    /// （這台按了［刪除］，或這台偵測到而 vault 已過期）照舊丟。這個集合一定包含在 `carryableChildIds` 裡（同一份
+    /// profile 紀錄），所以不會讓沒有刪除紀錄的孤兒暫存被續帶。
+    ///
+    /// `device` 是 `CreatorPublishContext.deviceIdentifier`——和寫 vaultRef 時用的是同一個值
+    /// （`CloudKitSyncService.localDeviceIdentifier`，SVC 偵測時與 `CreatorDeletionHooks` 按［刪除］時都用它）。
+    /// 同一個小孩有多筆紀錄時，任何一筆指向別台就算（錯的方向只有多續帶，最多 30 天、只有數字）。
+    static func foreignVaultChildIds(in log: [DeletionLogEntry], device: String) -> Set<UUID> {
+        Set(log.filter { entry in
+            guard entry.kind == Tombstone.Kind.profile.rawValue else { return false }
+            guard let ref = entry.vaultRef, let parsed = DeletionVault.parse(ref: ref) else { return true }
+            return parsed.device != device
+        }.compactMap { UUID(uuidString: $0.entityId) })
     }
 
     /// ext 與 1.16 的四個 key 合成**同一份** fields（§4.4 I2：套用結果與記帳在同一次寫入）。
@@ -592,11 +619,16 @@ enum CreatorPublishPlanner {
         let approvals = content.approvals?.epoch == state.epoch ? content.approvals : nil
         // 規格 §9 F27 (e)：這一筆記錄上的關閉紀錄（建立者在最後一次關閉之前記的退回，整個 id 照建立者的舊世代退回處理）。
         let closeHistory = state.extras.syncState?.closeHistory ?? .none
+        // 1.17.2 X1（C3）：舊版建立者剪掉、但還在 active 成員記錄上的 id，用這台的鏡像補回（只補這台寫出去過的）。
+        // 補回的 A／已決定和記錄上的一樣當成「套用前」的那一份：ledger、§4.8 比對、決定記帳、寫出去的 ext 都用它。
+        let pinned = CreatorEventPins.restoringPinned(applied: state.extras.applied, decided: state.extras.decided,
+                                                      mirror: context.mirror, epoch: state.epoch,
+                                                      pinning: content.eventPinning)
         let result = StarEventLedger.apply(StarApplyInput(
             base: state.baseline,                       // ← B 永遠是伺服器值（型別層面保證）
             candidates: candidates,
-            applied: state.extras.applied,
-            decided: state.extras.decided,
+            applied: pinned.applied,
+            decided: pinned.decided,
             register: state.extras.dailyBonus,
             epoch: state.epoch,
             approvedOldGenerationIds: approvals?.applied ?? [],
@@ -616,8 +648,8 @@ enum CreatorPublishPlanner {
         let ownExpected = StarEventLedger.displayValues(StarApplyInput(
             base: state.baseline,
             candidates: content.creatorOutbox.map { DatedStarEvent(event: $0, serverSeenAt: context.now) },
-            applied: state.extras.applied,
-            decided: state.extras.decided,
+            applied: pinned.applied,
+            decided: pinned.decided,
             register: state.extras.dailyBonus,
             epoch: state.epoch,
             approvedOldGenerationIds: approvals?.applied ?? [],
@@ -633,6 +665,8 @@ enum CreatorPublishPlanner {
         let dataJSON = try JSONEncoder.snapshotEncoder.encode(snapshot)
 
         var extras = state.extras
+        extras.applied = pinned.applied                 // C3 補回的（沒有補回時就是記錄上的那一份）
+        extras.decided = pinned.decided
         extras.applied.insert(result.newlyApplied)      // A 只新增（I1 單調）
         extras.dailyBonus = result.register
         extras.epoch = state.epoch
@@ -640,8 +674,8 @@ enum CreatorPublishPlanner {
         // 家長的決定與配對規則衍生的略過寫進 extDecidedStarEvents，和 A 同一次寫入（`recordDecisions`；
         // 性質測試直接呼叫同一個函式，不另抄一份）。
         let consumed = recordDecisions(result: result, approvals: approvals,
-                                       appliedBefore: state.extras.applied,
-                                       decidedBefore: state.extras.decided,
+                                       appliedBefore: pinned.applied,
+                                       decidedBefore: pinned.decided,
                                        into: &extras.decided,
                                        today: ExtDay.day(for: context.now))
 
@@ -697,19 +731,24 @@ enum CreatorPublishPlanner {
         }
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
         // parked 小孩的基準暫存跟著每一次寫入走（設計 §5.5）；B 已含上一輪留下的暫存，所以會一直帶到
-        // 家長決定為止：［保留］→ 他回到快照、由 `starsWritten(of:)` 那一半接手；［刪除］→ 不在
-        // `parkedChildIds`、而這台上一輪認得他（鏡像），這一次就丟掉。另一台建立者裝置 park 的小孩
-        // （這台不認得）原樣續帶，並記進鏡像的 `carriedForward`，下一輪才不會被當成「這台刪掉的」。
+        // 家長決定為止：［保留］→ 他回到快照、由 `starsWritten(of:)` 那一半接手；［刪除］→ vault 內 30 天
+        // 仍算 parked，vault 過期後不在 `parkedChildIds`、這台上一輪認得他（鏡像）、刪除紀錄指向這台的 vault
+        // → 這一次就丟掉。另一台建立者裝置 park 的小孩（這台不認得），以及 1.17.2 6b 起刪除紀錄的 vault 在
+        // 別台（或沒有 vaultRef）的小孩——刪除是另一台做的、經私有庫鏡射過來——都原樣續帶，並記進鏡像的
+        // `carriedForward`，下一輪才不會被當成「這台刪掉的」。
         // 續帶的壽命（6b 設計 §5.4、P1）：只在記錄上還有他的 profile 刪除紀錄時續帶——紀錄 30 天後
         // 被修剪掉，孤兒暫存就跟著停，不會被永遠續帶。
         let written = starsWritten(of: snapshot, carrying: content.parkedChildIds,
                                    recorded: state.extras.starsWritten,
-                                   recognized: context.mirror?.recognizedChildIds ?? [],
+                                   recognized: (context.mirror?.recognizedChildIds ?? [])
+                                       .subtracting(foreignVaultChildIds(in: extras.deletionLog,
+                                                                         device: context.deviceIdentifier)),
                                    carryable: carryableChildIds(in: extras.deletionLog),
                                    from: state.baseline)
         extras.starsWritten = written.entries
         extras.writer = context.writer
-        extras.prune(now: context.now, retentionDays: budget.retentionDays)
+        // 1.17.2 X1（C1）：還在 active 成員記錄上的 id 不剪（有成員這一輪沒讀到就整輪不剪），規格 §4.4 I3。
+        extras.prune(now: context.now, retentionDays: budget.retentionDays, pinning: content.eventPinning)
         // `prune` 用的是刪除紀錄的預設保留期；容量階梯縮短時要再夾一次。
         extras.deletionLog = DeletionLogEntry.pruned(extras.deletionLog, now: context.now,
                                                      retentionDays: budget.deletionLogRetentionDays)
@@ -783,12 +822,15 @@ enum CreatorStateOnlyPublish {
         // §7.3 最後一列：只要記錄上有 extEpoch，每次寫 dataJSON 都維護 extDataHash 與 extStarsWritten，
         // 暫時關閉的 1.17 才不會被下一輪誤判成「舊版覆寫了星星」（§4.7）。
         extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: dataJSON)
+        // 1.17.2 6b：「認得」扣掉 vault 在別台的小孩，和 `carryable` 用同一份（修剪過的）刪除紀錄。
+        let deletionLog = DeletionLogEntry.pruned(state.extras.deletionLog, now: context.now)
         extras.starsWritten = CreatorPublishPlanner.starsWritten(
             of: snapshot, carrying: parkedChildIds,
             recorded: state.extras.starsWritten,
-            recognized: context.mirror?.recognizedChildIds ?? [],
-            carryable: CreatorPublishPlanner.carryableChildIds(
-                in: DeletionLogEntry.pruned(state.extras.deletionLog, now: context.now)),
+            recognized: (context.mirror?.recognizedChildIds ?? [])
+                .subtracting(CreatorPublishPlanner.foreignVaultChildIds(in: deletionLog,
+                                                                        device: context.deviceIdentifier)),
+            carryable: CreatorPublishPlanner.carryableChildIds(in: deletionLog),
             from: state.baseline).entries
         extras.writer = context.writer
         return extras.encodedFields()

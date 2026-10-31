@@ -249,10 +249,15 @@ struct DeletionVault: Sendable {
     }
 
     /// §3.3：偵測那一輪，每筆新刪除從 `preRound` 切一份存起來。回傳每一筆的 `vaultRef`（寫成功的才有）。
+    /// - Parameter fallback: 1.17.2（L4 後半）：preRound 切不到時改從這一份切（呼叫端傳這一輪讀到的 canonical）。
+    ///   偵測器現在也認「只在 canonical 有」的實體（同一個 Apple ID 的另一台新建、還沒鏡射過來）；沒有這一條，
+    ///   那一筆沒有 ref，呼叫端 `vaultRefs.count == detected.count` 不成立 ⇒ 這一輪中止，下一輪偵測到同一筆又中止，
+    ///   **每一輪都中止**。兩邊都有時以 preRound 為準。nil＝只切 preRound（舊行為）。
     /// - Parameter canonicalStars: 這一輪的 B（`state.baseline.values`）；小孩的星星三欄改寫成它。
     /// - Parameter vaultDeviceName: 這台的名字（`CreatorDeviceLabel.stored`；沒取＝nil）。
     func save(_ deletions: [DetectedDeletion],
               from preRound: FamilySnapshotData,
+              fallback: FamilySnapshotData? = nil,
               canonicalStars: [UUID: StarsValue],
               byLabel: (String) -> String?,
               code: String,
@@ -266,9 +271,11 @@ struct DeletionVault: Sendable {
         for deletion in deletions {
             guard let kind = Tombstone.Kind(rawValue: deletion.kind) else { continue }
             let stars = deletion.isChild ? canonicalStars[deletion.id] : nil
-            guard let payload = VaultPayloadBuilder.slice(preRound, kind: kind, entityId: deletion.id,
-                                                          canonicalStars: stars,
-                                                          sameRoundAssignmentIds: sameRoundAssignmentIds) else { continue }
+            let slice = { (snapshot: FamilySnapshotData) in
+                VaultPayloadBuilder.slice(snapshot, kind: kind, entityId: deletion.id, canonicalStars: stars,
+                                          sameRoundAssignmentIds: sameRoundAssignmentIds)
+            }
+            guard let payload = slice(preRound) ?? fallback.flatMap(slice) else { continue }
             let file = VaultFile(kind: deletion.kind, entityId: deletion.id.uuidString,
                                  deletedAt: deletion.candidate.deletedAt, title: deletion.title,
                                  byMemberId: deletion.byMemberId, byLabel: byLabel(deletion.byMemberId),

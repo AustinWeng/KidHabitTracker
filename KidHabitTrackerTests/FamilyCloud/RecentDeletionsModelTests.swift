@@ -295,6 +295,157 @@ final class RecentDeletionsModelTests: XCTestCase {
         XCTAssertFalse(published.tombstones?.contains { $0.id == assignment.id || $0.id == template.id } ?? false)
     }
 
+    /// 1.17.2（P3-6）情況二：範本只是在這台被停用（沒有刪除標記：舊版停用、或標記已修剪），成員刪了它的一筆指派。
+    /// 「最近刪除」裡沒有範本可以復原，不能再叫家長「先復原這個任務」：提示改成到「已封存的任務與獎勵」重新上架；
+    /// 照 `ArchivedItemsView` 重新上架之後再按指派的［復原］→ 指派回來，`reconcileAssignments` 也不會再停用它。
+    func testRestoringAnAssignmentWhoseTemplateIsOnlyDeactivatedPointsToTheArchivedPage() async throws {
+        let (world, template, assignment, service) = try await deletedAssignmentScenario(alsoDeleteTemplate: false)
+        // 家長在這台停用範本，沒有刪除標記。
+        template.isActive = false
+        template.updatedAt = Date()
+        try world.context.save()
+        XCTAssertFalse(world.family.tombstones.contains { $0.id == template.id }, "前置：範本沒有刪除標記")
+
+        let model = service.makeRecentDeletionsModel(code: code)
+        model.reload(published: service.creatorDeletionLog)
+        XCTAssertNil(model.rows.first { $0.kind == .template }, "前置：「最近刪除」沒有範本那一列")
+        let assignmentRow = try XCTUnwrap(model.rows.first { $0.kind == .assignment })
+        XCTAssertEqual(assignmentRow.state, .restorable)
+        XCTAssertThrowsError(try model.restore(assignmentRow, family: world.family, context: world.context,
+                                               proof: try proof(world))) { error in
+            XCTAssertEqual(error as? RecentDeletionError, .templateArchivedFirst("刷牙"),
+                           "範本復原不了，不能叫家長「先復原這個任務」")
+        }
+        XCTAssertFalse(assignment.isActive, "被擋下：什麼都沒動")
+        XCTAssertTrue(deletionStore.decided(code: code).isEmpty, "也沒有記成已復原")
+
+        reshelveLikeArchivedItemsView(template, world: world)
+        XCTAssertEqual(try model.restore(assignmentRow, family: world.family, context: world.context,
+                                         proof: try proof(world)), .restored)
+        XCTAssertTrue(assignment.isActive)
+        TaskSchedulerService.reconcileAssignments(in: world.context, for: world.family)
+        XCTAssertTrue(assignment.isActive, "範本已重新上架：reconcile 不再把它停用")
+    }
+
+    /// 1.17.2（P3-6）情況三：成員刪範本（連帶指派），範本有刪除標記，但這台的 vault 已經沒有範本那一份
+    /// （過期修剪、或存在別台）。以前照樣叫家長「先復原這個任務」，但那一列已經復原不了 → 改成到「已封存」重新上架。
+    func testRestoringAnAssignmentWhoseTemplateVaultIsGonePointsToTheArchivedPage() async throws {
+        let (world, template, assignment, service) = try await deletedAssignmentScenario(alsoDeleteTemplate: true)
+        let templateEntry = try XCTUnwrap(vault.latestEntry(kind: Tombstone.Kind.template.rawValue,
+                                                            entityId: template.id.uuidString, code: code))
+        try FileManager.default.removeItem(at: vault.directory(code: code).appendingPathComponent(templateEntry.fileName))
+        XCTAssertTrue(world.family.tombstones.contains { $0.id == template.id && $0.kind == "template" },
+                      "前置：範本仍有刪除標記（以前這裡會叫家長先復原它）")
+
+        let model = service.makeRecentDeletionsModel(code: code)
+        model.reload(published: service.creatorDeletionLog)
+        let assignmentRow = try XCTUnwrap(model.rows.first { $0.kind == .assignment })
+        XCTAssertEqual(assignmentRow.state, .restorable)
+        XCTAssertNotEqual(model.rows.first { $0.kind == .template }?.state, .restorable, "前置：範本那一列復原不了")
+        XCTAssertThrowsError(try model.restore(assignmentRow, family: world.family, context: world.context,
+                                               proof: try proof(world))) { error in
+            XCTAssertEqual(error as? RecentDeletionError, .templateArchivedFirst("刷牙"))
+        }
+        XCTAssertFalse(assignment.isActive)
+        XCTAssertTrue(deletionStore.decided(code: code).isEmpty)
+
+        reshelveLikeArchivedItemsView(template, world: world)
+        XCTAssertEqual(try model.restore(assignmentRow, family: world.family, context: world.context,
+                                         proof: try proof(world)), .restored)
+        XCTAssertTrue(assignment.isActive)
+        TaskSchedulerService.reconcileAssignments(in: world.context, for: world.family)
+        XCTAssertTrue(assignment.isActive)
+    }
+
+    /// 1.17.2（P3-6）判斷表（純函式）：啟用 → 放行；只是停用 → 已封存；有標記但 vault 沒有 → 已封存；
+    /// 有標記而且 vault 有（沒過期）→ 先復原範本；vault 過期 → 已封存；範本不在這台 → 有標記＋vault 仍先復原範本，
+    /// 否則提示先同步（指派的切片不帶範本，直接放行合併會整筆跳過，決定卻記成已復原）。
+    func testAssignmentRestoreBlockerOnlyAsksToRestoreTheTemplateWhenItIsRestorable() throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let template = TaskTemplate(family: world.family, title: "刷牙", iconName: "tooth", category: .hygiene, difficulty: .easy)
+        world.context.insert(template)
+        let assignment = TaskAssignment(template: template, assignedTo: kid, recurrenceRule: .daily)
+        world.context.insert(assignment)
+        try world.context.save()
+        let payload = FamilySnapshotData(from: world.family, profiles: world.profiles, hiddenChildIds: [])
+        let now = Date()
+        func blocker(at time: Date = now) -> RecentDeletionError? {
+            RecentDeletionsModel.assignmentRestoreBlocker(ofAssignment: assignment.id, in: payload, family: world.family,
+                                                          vault: vault, code: code, now: time)
+        }
+
+        XCTAssertNil(blocker(), "範本啟用中：放行")
+        template.isActive = false
+        XCTAssertEqual(blocker(), .templateArchivedFirst("刷牙"), "只是停用（沒有標記）")
+        world.family.appendTombstone(id: template.id, kind: .template, deletedAt: now)
+        XCTAssertEqual(blocker(), .templateArchivedFirst("刷牙"), "有標記，但 vault 沒有範本")
+
+        let slice = try XCTUnwrap(VaultPayloadBuilder.slice(payload, kind: .template, entityId: template.id))
+        let file = VaultFile(kind: Tombstone.Kind.template.rawValue, entityId: template.id.uuidString, deletedAt: now,
+                             title: "刷牙", savedAt: now, device: device, payload: slice)
+        XCTAssertNotNil(vault.save(file, code: code))
+        XCTAssertEqual(blocker(), .templateDeletedFirst("刷牙"), "有標記而且 vault 有：先復原範本")
+        XCTAssertEqual(blocker(at: now.addingTimeInterval(31 * 86_400)), .templateArchivedFirst("刷牙"),
+                       "vault 過期（還沒被修剪）：復原不了，改成已封存")
+
+        world.context.delete(template)
+        try world.context.save()
+        XCTAssertNil((world.family.taskTemplates ?? []).first { $0.id == template.id }, "前置：範本不在這台")
+        XCTAssertEqual(blocker(), .templateDeletedFirst("刷牙"), "範本不在這台，但有標記＋vault：復原範本會把它建回來")
+        try FileManager.default.removeItem(at: vault.directory(code: code).appendingPathComponent(file.fileName))
+        XCTAssertEqual(blocker(), .templateMissing("刷牙"), "範本不在這台、vault 也沒有：先同步")
+    }
+
+    /// P3-6 的共同前置：小孩、範本「刷牙」與它的一筆指派（時鐘在過去）；成員刪了那筆指派
+    /// （`alsoDeleteTemplate`：照 `TaskManagementView.deleteTemplates` 連範本一起刪）；建立者合併一輪。
+    private func deletedAssignmentScenario(
+        alsoDeleteTemplate: Bool
+    ) async throws -> (World, TaskTemplate, TaskAssignment, CloudKitSyncService) {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.updatedAt = canonicalClock
+        kid.starsUpdatedAt = canonicalClock
+        let template = TaskTemplate(family: world.family, title: "刷牙", iconName: "tooth", category: .hygiene, difficulty: .easy)
+        template.updatedAt = canonicalClock
+        world.context.insert(template)
+        let assignment = TaskAssignment(template: template, assignedTo: kid, recurrenceRule: .daily)
+        assignment.updatedAt = canonicalClock
+        world.context.insert(assignment)
+        try world.context.save()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member)])
+        let memberSnapshot = try memberWorldSnapshot(cloning: world) { family2, _ in
+            let clone = try XCTUnwrap(family2.taskTemplates?.first { $0.id == template.id })
+            if alsoDeleteTemplate {
+                clone.isActive = false
+                clone.updatedAt = Date()
+                family2.appendTombstone(id: clone.id, kind: .template)
+            }
+            for linked in (clone.assignments ?? []) where linked.isActive {
+                linked.isActive = false
+                linked.updatedAt = Date()
+                family2.appendTombstone(id: linked.id, kind: .assignment)
+            }
+        }
+        await gateway.setMemberRecord(memberRecord(snapshot: memberSnapshot, tag: "tag-1"))
+        let service = makeService(gateway)
+        let round1 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(round1)
+        XCTAssertFalse(assignment.isActive, "前置：刪除照舊生效")
+        XCTAssertEqual(template.isActive, !alsoDeleteTemplate)
+        return (world, template, assignment, service)
+    }
+
+    /// `ArchivedItemsView.restore(template:)` 的做法：啟用、碰時鐘、拿掉刪除標記。
+    private func reshelveLikeArchivedItemsView(_ template: TaskTemplate, world: World) {
+        template.isActive = true
+        template.updatedAt = Date()
+        world.family.removeTombstone(id: template.id, kind: .template)
+        try? world.context.save()
+    }
+
     // MARK: - 2. 小孩：星星只走種子或 restore 事件
 
     /// 時數 0 → 成員的刪除立即 park → 家長按［刪除］（vault 重寫、暫存留 30 天）→ 在「最近刪除」復原：

@@ -47,9 +47,14 @@ final class TimeTravelDevice {
     let service: CloudKitSyncService
     /// 不在前景時，這台的 per-device UserDefaults。
     var defaults: [String: Any] = [:]
+    /// 1.17.2（G6）：這台的裝置識別碼（`CloudKitSyncService.deviceIdentifierOverride`，`switchTo` 時設定或清空）。
+    /// nil＝沿用測試行程共用的那一個（既有情境全部是 nil，行為不變：同一個 Apple ID 的成員兄弟裝置靠共用的
+    /// 識別碼才算檢視過）。只有「同一個 Apple ID 的兩台建立者」要分出 vault 在哪一台時才給（6b、L4）。
+    /// 改這一欄用 `assignDeviceId(_:to:)`（`+CreatorSibling.swift`），測試結束時覆寫一定會清掉。
+    var deviceId: String?
 
     init(label: String, me: String, container: ModelContainer, context: ModelContext, family: Family,
-         directory: URL, outbox: StarEventOutbox, service: CloudKitSyncService) {
+         directory: URL, outbox: StarEventOutbox, service: CloudKitSyncService, deviceId: String? = nil) {
         self.label = label
         self.me = me
         self.container = container
@@ -58,6 +63,7 @@ final class TimeTravelDevice {
         self.directory = directory
         self.outbox = outbox
         self.service = service
+        self.deviceId = deviceId
     }
 
     var profiles: [UserProfile] { family.profiles ?? [] }
@@ -72,6 +78,9 @@ struct TimeTravelSeed {
     let kidId: UUID
     let instance1: UUID
     let instance2: UUID
+    /// 1.17.2（G8）：`seedCreatorWorld` 建的兩個範本（「刷牙」→ instance1、「整理書包」→ instance2）。
+    let template1: UUID
+    let template2: UUID
 }
 
 /// 拓撲（審查第一路 §2）：T1＝建立者（iPad）幾乎不開、成員（手機）天天用；T2＝建立者（手機）天天開、成員（iPad）久久開一次。
@@ -288,10 +297,15 @@ class TimeTravelSyncHarness: XCTestCase {
 
     private func advance(seconds: TimeInterval) async throws {
         guard seconds > 0 else { return }
+        // 1.17.2 G1／G2：以「天」存的時間（A／已決定的天數、建立者鏡像）要知道這一段之前已經走了多久，
+        // 跨過幾個整天才推幾天（分次走的小數天累計起來才對）。
+        let elapsed = day * 86_400
         for device in devices {
             try TimeTravelAdapter.ageOutbox(device.outbox, code: code, by: seconds)
+            TimeTravelAdapter.ageMirror(CreatorSyncStore(directory: device.directory), code: code,
+                                        by: seconds, elapsed: elapsed)
         }
-        await TimeTravelAdapter.ageServer(gateway, by: seconds)
+        await TimeTravelAdapter.ageServer(gateway, by: seconds, elapsed: elapsed)
         day += seconds / 86_400
     }
 
@@ -364,6 +378,8 @@ class TimeTravelSyncHarness: XCTestCase {
         StarEventRecorder.shared.configure(outbox: device.outbox, defaults: .standard)
         StarEventRecorder.shared.prime(code: code)
         await gateway.setMe(device.me)
+        // 1.17.2（G6）：這台的裝置識別碼（nil＝清掉覆寫，回到行程共用的那一個）。
+        CloudKitSyncService.deviceIdentifierOverride = device.deviceId
         current = device
     }
 
@@ -568,7 +584,9 @@ class TimeTravelSyncHarness: XCTestCase {
 
     // MARK: - 內部
 
-    private func makeDevice(_ label: String, me: String, role: FamilyRole) throws -> TimeTravelDevice {
+    /// 1.17.2（G5、G6）：不再是 private——`+CreatorSibling.swift` 的 `joinSiblingOfCreator` 用它建第二台建立者。
+    /// `deviceId` 見 `TimeTravelDevice.deviceId`；給了就登記測試結束時清掉覆寫。
+    func makeDevice(_ label: String, me: String, role: FamilyRole, deviceId: String? = nil) throws -> TimeTravelDevice {
         let schema = Schema([
             Family.self, UserProfile.self, TaskTemplate.self,
             TaskAssignment.self, TaskInstance.self, Reward.self,
@@ -591,7 +609,8 @@ class TimeTravelSyncHarness: XCTestCase {
         let store = CreatorSyncStore(directory: directory)
         let service = CloudKitSyncService(gateway: hooked, outbox: outbox, creatorStore: store)
         let device = TimeTravelDevice(label: label, me: me, container: container, context: context, family: family,
-                                      directory: directory, outbox: outbox, service: service)
+                                      directory: directory, outbox: outbox, service: service, deviceId: deviceId)
+        if deviceId != nil { clearDeviceIdentifierOverrideOnTeardown() }
         device.defaults[FamilyRoleStore.key] = role.rawValue
         if let config = configForNewDevices, let data = try? JSONEncoder().encode(config) {
             device.defaults[AppConfigCache.defaultsKey] = data
@@ -624,7 +643,7 @@ class TimeTravelSyncHarness: XCTestCase {
         context.insert(i1)
         context.insert(i2)
         try context.save()
-        return TimeTravelSeed(kidId: kid.id, instance1: i1.id, instance2: i2.id)
+        return TimeTravelSeed(kidId: kid.id, instance1: i1.id, instance2: i2.id, template1: t1.id, template2: t2.id)
     }
 
     /// 1.16 建立的家庭記錄（只有四個 key），建立者＝creatorId。
@@ -804,20 +823,35 @@ enum TimeTravelAdapter {
         return copy
     }
 
+    /// 1.17.2 G2：H4-2 之後 outbox 是兩個檔（熱檔＋封存檔），**各自**原樣推（不能讀合併的那一份寫回熱檔，
+    /// 那會把封存檔的事件複製一份進熱檔）。
     static func ageOutbox(_ outbox: StarEventOutbox, code: String, by seconds: TimeInterval) throws {
-        let url = outbox.fileURL(code: code)
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        var file = outbox.load(code: code).file
-        file.events = file.events.map { StoredStarEvent(event: aged($0.event, by: seconds), st: $0.st) }
-        file.expired = file.expired.map { aged($0, by: seconds) }
-        let data = try StarEventOutbox.encoder.encode(file)
-        try StarEventOutbox.writeAtomicallyWithFsync(data, to: url)
+        for (url, loaded) in [(outbox.fileURL(code: code), outbox.loadHot(code: code)),
+                              (outbox.archiveURL(code: code), outbox.loadArchive(code: code))] {
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            var file = loaded.file
+            // 1.17.2 G2：第一次上傳的時間（`upAt`，X1 C2）一起推，不然永遠到不了 90 天。
+            file.events = file.events.map {
+                StoredStarEvent(event: aged($0.event, by: seconds), st: $0.st,
+                                upAt: $0.upAt?.addingTimeInterval(-seconds))
+            }
+            file.expired = file.expired.map { aged($0, by: seconds) }
+            let data = try StarEventOutbox.encoder.encode(file)
+            try StarEventOutbox.writeAtomicallyWithFsync(data, to: url)
+        }
     }
 
     /// 伺服器上每一筆記錄的伺服器時間、成員記錄的 updatedAt／baseCanonicalAt 與記錄上事件的 `at`。
-    static func ageServer(_ gateway: FakeFamilyCloudGateway, by seconds: TimeInterval) async {
+    /// 1.17.2 G1：family-<code> ext 欄位裡以「天」存的兩種時間（A 的 firstSeenDay、已決定集合的決定日）一起推——
+    /// 不推的話 A 永遠是「今天才看到」，120 天修剪永遠不會發生，X1 的情境會假綠。
+    /// 其餘 ext 時間（刪除紀錄、延遲清單、名單、全勤暫存器、extSyncState）刻意不推：既有劇本的延遲刪除與名單時效
+    /// 都靠它們「停在當下」，推了會改變那些劇本的行為；X1／H4 也用不到。
+    static func ageServer(_ gateway: FakeFamilyCloudGateway, by seconds: TimeInterval,
+                          elapsed: TimeInterval = 0) async {
+        let days = extDayShift(by: seconds, elapsed: elapsed)
         for (name, var record) in await gateway.records {
             record.modificationDate = record.modificationDate.addingTimeInterval(-seconds)
+            agedExtDays(&record.fields, byDays: days)
             await gateway.setRecord(name, record)
         }
         for (_, var dto) in await gateway.memberRecords {
@@ -830,6 +864,51 @@ enum TimeTravelAdapter {
             }
             await gateway.setMemberRecord(dto)
         }
+    }
+
+    /// G1：走了 `elapsed` 之後再走 `seconds`，ExtDay 跨過幾個整天（＝以天存的時間要往回推幾天）。
+    /// 以「真實的現在」為錨：整天的 advance 剛好推那麼多天；分次走的小數天累計之後也對得上。
+    static func extDayShift(by seconds: TimeInterval, elapsed: TimeInterval = 0, now: Date = Date()) -> UInt32 {
+        guard seconds > 0 else { return 0 }
+        let before = ExtDay.day(for: now.addingTimeInterval(-max(0, elapsed)))
+        let after = ExtDay.day(for: now.addingTimeInterval(-max(0, elapsed) - seconds))
+        return before > after ? before - after : 0
+    }
+
+    /// A／已決定集合裡每一筆的天數往回推 `days` 天（夾到 0）。
+    static func agedApplied(_ set: AppliedStarEventSet, byDays days: UInt32) -> AppliedStarEventSet {
+        AppliedStarEventSet(entries: set.entries.mapValues { $0 > days ? $0 - days : 0 })
+    }
+
+    static func agedDecided(_ set: DecidedStarEventSet, byDays days: UInt32) -> DecidedStarEventSet {
+        DecidedStarEventSet(entries: set.entries.mapValues {
+            DecidedStarEventSet.Entry(decision: $0.decision, day: $0.day > days ? $0.day - days : 0)
+        })
+    }
+
+    /// family-<code> 的 `extAppliedStarEvents`／`extDecidedStarEvents`（二進位打包）原地往回推。
+    static func agedExtDays(_ fields: inout [String: FamilyFieldValue], byDays days: UInt32) {
+        guard days > 0 else { return }
+        if let data = fields[FamilyRecordExtras.Key.appliedStarEvents]?.dataValue {
+            fields[FamilyRecordExtras.Key.appliedStarEvents] =
+                .data(agedApplied(AppliedStarEventSet.unpack(data), byDays: days).packed())
+        }
+        if let data = fields[FamilyRecordExtras.Key.decidedStarEvents]?.dataValue {
+            fields[FamilyRecordExtras.Key.decidedStarEvents] =
+                .data(agedDecided(DecidedStarEventSet.unpack(data), byDays: days).packed())
+        }
+    }
+
+    /// G2：建立者本機的 `AppliedMirror`（A／已決定的天數與 savedAt）。C3 用鏡像補回 id 時沿用鏡像裡的天數，
+    /// 不推的話補回來的會是「今天」，等於把保留期往後延。
+    static func ageMirror(_ store: CreatorSyncStore, code: String, by seconds: TimeInterval,
+                          elapsed: TimeInterval = 0) {
+        guard seconds > 0, var mirror = store.loadMirror(code: code) else { return }
+        let days = extDayShift(by: seconds, elapsed: elapsed)
+        mirror.applied = agedApplied(mirror.applied, byDays: days)
+        mirror.decided = agedDecided(mirror.decided, byDays: days)
+        mirror.savedAt = mirror.savedAt.addingTimeInterval(-seconds)
+        store.saveMirror(mirror, code: code)
     }
 
     /// 只推伺服器時間（F4 的伺服器時鐘偏差）：`writtenSince` 之後寫的記錄往回推 `seconds`。

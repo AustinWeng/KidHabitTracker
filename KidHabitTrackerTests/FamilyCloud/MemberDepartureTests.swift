@@ -13,6 +13,8 @@ final class MemberDepartureTests: XCTestCase {
 
     /// 1.17.1 第二輪 L5：「這個家庭已被刪除」頁講出這台還沒合併進家庭資料的星星變動筆數（outbox 的 committed；
     /// pending 還沒落地、過期的已經提示過，都不算）。0 筆不顯示。
+    /// 1.17.2（P3-11）：這台沒有建立者鏡像（成員裝置）＝拿不到 A／已決定，committed 可能含已經套用、只是還沒被 prune
+    /// 的事件 → 筆數是上限，文案改成「最多 N 筆」（以前這裡釘的是確切的「還有 N 筆」）。
     func testFamilyDeletedPageCountsUnmergedStarEvents() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("FamilyDeletedUnmerged-\(UUID().uuidString)", isDirectory: true)
@@ -20,8 +22,8 @@ final class MemberDepartureTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let outbox = StarEventOutbox(directory: directory)
         let code = "DELETEDFAM1"
-        XCTAssertEqual(FamilyDeletedView.unmergedStarEventCount(code: code, outbox: outbox), 0)
-        XCTAssertNil(FamilyDeletedView.unmergedStarEventsText(0), "開關從沒開過的家庭：不多一行")
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEvents(code: code, outbox: outbox), .zero)
+        XCTAssertNil(FamilyDeletedView.unmergedStarEventsText(.zero), "開關從沒開過的家庭：不多一行")
 
         let child = UUID()
         let a = StarEvent.general(src: "adj:a", child: child, dCur: 2, dTot: 2, ep: "ep", by: "_m")
@@ -30,10 +32,60 @@ final class MemberDepartureTests: XCTestCase {
         for event in [a, b, pending] { try outbox.appendPending(event, code: code, epoch: "ep") }
         try outbox.commit(ids: [a.id, b.id], code: code)
 
-        XCTAssertEqual(FamilyDeletedView.unmergedStarEventCount(code: code, outbox: outbox), 2)
-        XCTAssertEqual(FamilyDeletedView.unmergedStarEventsText(2),
-                       String(localized: "這台還有 2 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"))
-        XCTAssertEqual(FamilyDeletedView.unmergedStarEventCount(code: "", outbox: outbox), 0)
+        let upperBound = FamilyDeletedView.UnmergedStarEvents(count: 2, isUpperBound: true)
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEvents(code: code, outbox: outbox), upperBound)
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEventsText(upperBound),
+                       String(localized: "這台最多還有 2 筆星星變動沒能合併進家庭資料（有些可能已經合併、只是這台還沒收到確認），家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"))
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEvents(code: "", outbox: outbox), .zero)
+    }
+
+    /// 1.17.2（P3-11）：這台走過建立者路線（有 `AppliedMirror`）＝有 extras：扣掉已套用（A）與已決定的，
+    /// 剩下的是確切筆數（「還有 N 筆」）；全部都有結局就不多一行。新文案三語齊全。
+    func testFamilyDeletedPageSubtractsWhatTheCreatorMirrorAlreadyResolved() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FamilyDeletedMirror-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let outbox = StarEventOutbox(directory: directory)
+        let creatorStore = CreatorSyncStore(directory: directory)
+        let code = "DELETEDFAM2"
+        let child = UUID()
+        let applied = StarEvent.general(src: "adj:applied", child: child, dCur: 2, dTot: 2, ep: "ep", by: StarEvent.creatorAuthor)
+        let skipped = StarEvent.general(src: "adj:skipped", child: child, dCur: 3, dTot: 3, ep: "ep", by: StarEvent.creatorAuthor)
+        let pendingOne = StarEvent.general(src: "adj:open", child: child, dCur: 1, dTot: 1, ep: "ep", by: StarEvent.creatorAuthor)
+        for event in [applied, skipped, pendingOne] { try outbox.appendPending(event, code: code, epoch: "ep") }
+        try outbox.commit(ids: [applied.id, skipped.id, pendingOne.id], code: code)
+
+        var appliedSet = AppliedStarEventSet()
+        appliedSet.insert(applied.id, firstSeenDay: ExtDay.day(for: now))
+        var decidedSet = DecidedStarEventSet()
+        decidedSet.record(skipped.id, .skipped, day: ExtDay.day(for: now))
+        XCTAssertTrue(creatorStore.saveMirror(AppliedMirror(epoch: "ep", applied: appliedSet, decided: decidedSet,
+                                                            savedAt: now), code: code))
+
+        let exact = FamilyDeletedView.UnmergedStarEvents(count: 1, isUpperBound: false)
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEvents(code: code, outbox: outbox, creatorStore: creatorStore), exact,
+                       "已套用與已決定的扣掉，只剩 1 筆")
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEvents(code: code, outbox: outbox), exact,
+                       "正式路徑：鏡像和 outbox 在同一個目錄")
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEventsText(exact),
+                       String(localized: "這台還有 1 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"))
+
+        appliedSet.insert(pendingOne.id, firstSeenDay: ExtDay.day(for: now))
+        XCTAssertTrue(creatorStore.saveMirror(AppliedMirror(epoch: "ep", applied: appliedSet, decided: decidedSet,
+                                                            savedAt: now), code: code))
+        let allResolved = FamilyDeletedView.unmergedStarEvents(code: code, outbox: outbox, creatorStore: creatorStore)
+        XCTAssertEqual(allResolved, FamilyDeletedView.UnmergedStarEvents(count: 0, isUpperBound: false))
+        XCTAssertNil(FamilyDeletedView.unmergedStarEventsText(allResolved), "全部都有結局：不多一行")
+
+        let key = "這台最多還有 %lld 筆星星變動沒能合併進家庭資料（有些可能已經合併、只是這台還沒收到確認），家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"
+        for lproj in ["en", "ja"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            let value = bundle.localizedString(forKey: key, value: "MISSING", table: nil)
+            XCTAssertNotEqual(value, "MISSING", "\(lproj) 缺")
+            XCTAssertNotEqual(value, key, "\(lproj) 還是中文原文")
+        }
     }
 
     private let code = "LEAVE00001"
@@ -355,6 +407,89 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertLessThan(count.lowerBound, ask.lowerBound)
         XCTAssertLessThan(ask.lowerBound, arm.lowerBound, "有剩就先問，不直接清")
         XCTAssertTrue(settings.contains(".alert(\"還有變動沒有發布給家庭\""))
+    }
+
+    /// 1.17.2（P3-8）：「還原這份備份的星星」記下的已還原 id 是全域 key、以前永遠不清。「只清除這台」與刪除整個家庭
+    /// （`clearLocalSyncState`）時一併清掉——同一處也刪掉這個代碼的啟用前備份，留著的 id 已經沒有備份對得上。
+    func testClearLocalSyncStateForgetsRestoredBackupEventIds() throws {
+        let outbox = makeOutbox()
+        let backups = tempRoot.appendingPathComponent("PreActivationBackup", isDirectory: true)
+        let ids: Set<UUID> = [PreActivationStarRestore.restoreEventId(backupName: "\(code)-1.json", childId: UUID()),
+                              PreActivationStarRestore.restoreEventId(backupName: "\(code)-1.json", childId: UUID())]
+        PreActivationStarRestore.noteRestored(ids, in: defaults)
+        XCTAssertEqual(PreActivationStarRestore.restoredEventIds(in: defaults), ids, "前置")
+
+        MemberDeparture.clearLocalSyncState(code: "", outbox: outbox, backupDirectory: backups, defaults: defaults)
+        XCTAssertEqual(PreActivationStarRestore.restoredEventIds(in: defaults), ids, "空代碼什麼都不做")
+
+        MemberDeparture.clearLocalSyncState(code: code, outbox: outbox,
+                                            creatorStore: CreatorSyncStore(directory: outbox.directory),
+                                            backupDirectory: backups, defaults: defaults)
+        XCTAssertNil(defaults.object(forKey: PreActivationStarRestore.restoredKey), "清除之後 key 不在")
+        XCTAssertTrue(PreActivationStarRestore.restoredEventIds(in: defaults).isEmpty)
+    }
+
+    /// 1.17.2（P3-8）：離開家庭（成員路線 `retire()`）也一併清掉。
+    func testRetireForgetsRestoredBackupEventIds() async throws {
+        let gateway = FakeFamilyCloudGateway()
+        await seedMyRecord(gateway, withContent: true)
+        PreActivationStarRestore.noteRestored([PreActivationStarRestore.restoreEventId(backupName: "\(code)-1.json",
+                                                                                     childId: UUID())],
+                                              in: defaults)
+        XCTAssertFalse(PreActivationStarRestore.restoredEventIds(in: defaults).isEmpty, "前置")
+
+        let removed = await makeDeparture(gateway).retire()
+
+        XCTAssertTrue(removed)
+        XCTAssertNil(defaults.object(forKey: PreActivationStarRestore.restoredKey), "離開之後 key 不在")
+    }
+
+    /// 1.17.2（P3-7）：開關開過再關——`StarEventRecorder.deactivate` 只把 `activated` 翻成 false，
+    /// `MemberSyncState` 還在、role 仍是 creator。以前 `isCreatorRoute` 照樣是 true，「只清除這台」把效果已經照 1.16
+    /// 上傳過的 outbox 事件算成「沒發布」多問一次；現在關閉期間是 false，走和 1.16 逐字相同的清除，不多問。
+    func testIsCreatorRouteIsFalseWhileTheSwitchIsOffSoClearingDoesNotAskAgain() throws {
+        let outbox = makeOutbox()
+        let deletionStore = CreatorDeletionStore(directory: outbox.directory)
+        StarEventRecorder.shared.configure(outbox: outbox, defaults: defaults)
+        defer { StarEventRecorder.shared.configure(outbox: .default(), defaults: .standard) }
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: "e", by: StarEvent.creatorAuthor),
+                                          generation: 1, role: FamilySyncRoute.creator.diagnosticName)
+        XCTAssertTrue(MemberDeparture.isCreatorRoute(code: code, defaults: defaults), "開關打開：建立者雙向路線")
+
+        // 開啟期間記下、還沒發布的一筆；接著開關關閉（`CloudKitSyncService` 的 .legacy 分支：只 deactivate、不刪東西）。
+        let event = StarEvent.general(src: StarEventSource.adjustment(), child: UUID(), dCur: 5, dTot: 5,
+                                      ep: "e", by: StarEvent.creatorAuthor)
+        _ = try outbox.appendPending(event, code: code, epoch: "e")
+        try outbox.commit(ids: [event.id], code: code)
+        StarEventRecorder.shared.deactivate(code: code)
+
+        let state = try XCTUnwrap(MemberSyncState.load(code: code, in: defaults), "前置：key 還在")
+        XCTAssertEqual(state.role, FamilySyncRoute.creator.diagnosticName, "前置：role 仍是 creator")
+        XCTAssertFalse(state.activated)
+        XCTAssertEqual(MemberDeparture.creatorReadiness(code: code, outbox: outbox, deletionStore: deletionStore)
+                        .unpublishedStarEvents, 1, "前置：outbox 裡那一筆還在（效果已經照 1.16 上傳）")
+        XCTAssertFalse(MemberDeparture.isCreatorRoute(code: code, defaults: defaults),
+                       "關閉期間不走建立者的盤點：「只清除這台」不多問")
+        XCTAssertFalse(MemberDeparture.isMemberRoute(code: code, defaults: defaults))
+
+        // 重新打開（下一輪 `activateCreatorRecorder`）→ 又是建立者雙向路線。
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: "e", by: StarEvent.creatorAuthor),
+                                          generation: 2, role: FamilySyncRoute.creator.diagnosticName)
+        XCTAssertTrue(MemberDeparture.isCreatorRoute(code: code, defaults: defaults))
+    }
+
+    /// 1.17.2（P3-7）接線：建立者分支送完一輪之後**再判一次**——這一輪才看到開關關閉（記錄器剛停用、已照 1.16 上傳）
+    /// 就不盤點、不問。
+    func testCreatorClearThisDeviceRechecksTheRouteAfterSyncing() throws {
+        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        let armBody = try body(of: "private func armDeferredDeviceWipe()", in: settings)
+        let branch = try XCTUnwrap(armBody.range(of: "MemberDeparture.isCreatorRoute(code: familyCode)"))
+        let tail = armBody[branch.upperBound...]
+        let sync = try XCTUnwrap(tail.range(of: "syncService.syncAndWait("))
+        let recheck = try XCTUnwrap(tail.range(of: "MemberDeparture.isCreatorRoute(code: code)"))
+        let count = try XCTUnwrap(tail.range(of: "MemberDeparture.creatorReadiness(code: code)"))
+        XCTAssertLessThan(sync.lowerBound, recheck.lowerBound, "送完一輪才再判")
+        XCTAssertLessThan(recheck.lowerBound, count.lowerBound, "再判通過才盤點")
     }
 
     /// 1.17.1 第二輪（M13）：清除也刪 §6 啟用前的備份（明文完整家庭資料）——只刪這個代碼的。
