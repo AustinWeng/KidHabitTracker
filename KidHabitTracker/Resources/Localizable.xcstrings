@@ -34922,6 +34922,30 @@
           }
         }
       }
+    },
+    "這台最多還有 %lld 筆星星變動沒能合併進家庭資料（有些可能已經合併、只是這台還沒收到確認），家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。": {
+      "comment": "1.17.2 P3-11：家庭已被刪除頁，未合併的星星變動筆數（拿不到已套用清單，只能給上限）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to %lld star changes on this device may not have made it into the family data (some may already have been merged without this device getting confirmation). The family has been deleted, so they won't be merged. The exported family data has this device's current stars (including these changes)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には家族データにまとめられていないほしの変動が最大 %lld 件あります（すでにまとめられていて、この端末に確認が届いていないだけのものもあります）。家族は削除されたため、今後まとめられることはありません。書き出す家族データには、この端末の現在のほし（これらの変動を含む）が入ります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台最多還有 %lld 筆星星變動沒能合併進家庭資料（有些可能已經合併、只是這台還沒收到確認），家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

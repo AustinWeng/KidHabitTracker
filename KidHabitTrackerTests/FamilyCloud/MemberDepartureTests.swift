@@ -13,6 +13,8 @@ final class MemberDepartureTests: XCTestCase {
 
     /// 1.17.1 第二輪 L5：「這個家庭已被刪除」頁講出這台還沒合併進家庭資料的星星變動筆數（outbox 的 committed；
     /// pending 還沒落地、過期的已經提示過，都不算）。0 筆不顯示。
+    /// 1.17.2（P3-11）：這台沒有建立者鏡像（成員裝置）＝拿不到 A／已決定，committed 可能含已經套用、只是還沒被 prune
+    /// 的事件 → 筆數是上限，文案改成「最多 N 筆」（以前這裡釘的是確切的「還有 N 筆」）。
     func testFamilyDeletedPageCountsUnmergedStarEvents() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("FamilyDeletedUnmerged-\(UUID().uuidString)", isDirectory: true)
@@ -20,8 +22,8 @@ final class MemberDepartureTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let outbox = StarEventOutbox(directory: directory)
         let code = "DELETEDFAM1"
-        XCTAssertEqual(FamilyDeletedView.unmergedStarEventCount(code: code, outbox: outbox), 0)
-        XCTAssertNil(FamilyDeletedView.unmergedStarEventsText(0), "開關從沒開過的家庭：不多一行")
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEvents(code: code, outbox: outbox), .zero)
+        XCTAssertNil(FamilyDeletedView.unmergedStarEventsText(.zero), "開關從沒開過的家庭：不多一行")
 
         let child = UUID()
         let a = StarEvent.general(src: "adj:a", child: child, dCur: 2, dTot: 2, ep: "ep", by: "_m")
@@ -30,10 +32,60 @@ final class MemberDepartureTests: XCTestCase {
         for event in [a, b, pending] { try outbox.appendPending(event, code: code, epoch: "ep") }
         try outbox.commit(ids: [a.id, b.id], code: code)
 
-        XCTAssertEqual(FamilyDeletedView.unmergedStarEventCount(code: code, outbox: outbox), 2)
-        XCTAssertEqual(FamilyDeletedView.unmergedStarEventsText(2),
-                       String(localized: "這台還有 2 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"))
-        XCTAssertEqual(FamilyDeletedView.unmergedStarEventCount(code: "", outbox: outbox), 0)
+        let upperBound = FamilyDeletedView.UnmergedStarEvents(count: 2, isUpperBound: true)
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEvents(code: code, outbox: outbox), upperBound)
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEventsText(upperBound),
+                       String(localized: "這台最多還有 2 筆星星變動沒能合併進家庭資料（有些可能已經合併、只是這台還沒收到確認），家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"))
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEvents(code: "", outbox: outbox), .zero)
+    }
+
+    /// 1.17.2（P3-11）：這台走過建立者路線（有 `AppliedMirror`）＝有 extras：扣掉已套用（A）與已決定的，
+    /// 剩下的是確切筆數（「還有 N 筆」）；全部都有結局就不多一行。新文案三語齊全。
+    func testFamilyDeletedPageSubtractsWhatTheCreatorMirrorAlreadyResolved() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FamilyDeletedMirror-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let outbox = StarEventOutbox(directory: directory)
+        let creatorStore = CreatorSyncStore(directory: directory)
+        let code = "DELETEDFAM2"
+        let child = UUID()
+        let applied = StarEvent.general(src: "adj:applied", child: child, dCur: 2, dTot: 2, ep: "ep", by: StarEvent.creatorAuthor)
+        let skipped = StarEvent.general(src: "adj:skipped", child: child, dCur: 3, dTot: 3, ep: "ep", by: StarEvent.creatorAuthor)
+        let pendingOne = StarEvent.general(src: "adj:open", child: child, dCur: 1, dTot: 1, ep: "ep", by: StarEvent.creatorAuthor)
+        for event in [applied, skipped, pendingOne] { try outbox.appendPending(event, code: code, epoch: "ep") }
+        try outbox.commit(ids: [applied.id, skipped.id, pendingOne.id], code: code)
+
+        var appliedSet = AppliedStarEventSet()
+        appliedSet.insert(applied.id, firstSeenDay: ExtDay.day(for: now))
+        var decidedSet = DecidedStarEventSet()
+        decidedSet.record(skipped.id, .skipped, day: ExtDay.day(for: now))
+        XCTAssertTrue(creatorStore.saveMirror(AppliedMirror(epoch: "ep", applied: appliedSet, decided: decidedSet,
+                                                            savedAt: now), code: code))
+
+        let exact = FamilyDeletedView.UnmergedStarEvents(count: 1, isUpperBound: false)
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEvents(code: code, outbox: outbox, creatorStore: creatorStore), exact,
+                       "已套用與已決定的扣掉，只剩 1 筆")
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEvents(code: code, outbox: outbox), exact,
+                       "正式路徑：鏡像和 outbox 在同一個目錄")
+        XCTAssertEqual(FamilyDeletedView.unmergedStarEventsText(exact),
+                       String(localized: "這台還有 1 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"))
+
+        appliedSet.insert(pendingOne.id, firstSeenDay: ExtDay.day(for: now))
+        XCTAssertTrue(creatorStore.saveMirror(AppliedMirror(epoch: "ep", applied: appliedSet, decided: decidedSet,
+                                                            savedAt: now), code: code))
+        let allResolved = FamilyDeletedView.unmergedStarEvents(code: code, outbox: outbox, creatorStore: creatorStore)
+        XCTAssertEqual(allResolved, FamilyDeletedView.UnmergedStarEvents(count: 0, isUpperBound: false))
+        XCTAssertNil(FamilyDeletedView.unmergedStarEventsText(allResolved), "全部都有結局：不多一行")
+
+        let key = "這台最多還有 %lld 筆星星變動沒能合併進家庭資料（有些可能已經合併、只是這台還沒收到確認），家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"
+        for lproj in ["en", "ja"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            let value = bundle.localizedString(forKey: key, value: "MISSING", table: nil)
+            XCTAssertNotEqual(value, "MISSING", "\(lproj) 缺")
+            XCTAssertNotEqual(value, key, "\(lproj) 還是中文原文")
+        }
     }
 
     private let code = "LEAVE00001"
