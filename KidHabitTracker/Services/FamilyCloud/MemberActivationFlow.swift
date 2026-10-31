@@ -210,6 +210,26 @@ enum MemberActivationPlanner {
         }
     }
 
+    /// 1.17.3（審查 P2-A）：§6 寫入遇到 `serverRecordChanged`、重讀之後的 activation。以**重讀到的那一版**為底：
+    /// 同一代就把這台的代號聯集進去（同一個 Apple ID 的另一台在畫面開著的期間剛加進來或剛離開的代號都照那一版）；
+    /// 沒有 activation 或不是這一代，就是這一代只有這台檢視過（同 `.firstTime`／`.generationChanged`）。
+    /// 以前沿用掃描時算好的那一份：B2「只清除這台」剛摘掉的代號會被寫回去（之後最後一台離開只摘自己的代號、留下孤兒記錄），
+    /// 剛完成 §6.4 的兄弟代號會被拿掉（它下一輪被迫重檢視）。
+    static func activationForConflictRetry(fresher: MemberActivation?, deviceTag: String,
+                                           generation: Int64, now: Date) -> MemberActivation {
+        if let fresher, fresher.generation == generation { return fresher.reviewed(adding: deviceTag) }
+        return MemberActivation(activatedAt: now, generation: generation, reviewedByDevice: [deviceTag])
+    }
+
+    /// 1.17.3（審查 P2-A）：成員路線 ⑦ 寫入遇到 `serverRecordChanged`、重讀之後的 activation。重讀到的那一版仍是這一代、
+    /// 仍有這台的代號（`mode` 判定為 nil，和同步閘門同一個判定）才用它——同一個 Apple ID 其他台剛加進來或剛摘掉的代號照那一版；
+    /// 不是的話回 nil：這一輪不寫（`plan` 回 `.notActivated`），下一輪照記錄重判 §6，絕不把讀到之前的舊代號清單寫回去。
+    static func memberRouteActivationForConflictRetry(fresher: MemberActivation?, generation: Int64,
+                                                      deviceTag: String) -> MemberActivation? {
+        guard let fresher, mode(activation: fresher, generation: generation, deviceTag: deviceTag) == nil else { return nil }
+        return fresher
+    }
+
     /// 記錄上既有的清單 ∪ 這一次新捨棄的（§6.2 第 4 步、§6.4）。
     static func discardList(existing: DiscardList, report: LegacyChangeReport) -> DiscardList {
         existing.merged(with: LegacyChangeScanner.discardList(from: report))
@@ -787,6 +807,8 @@ final class MemberActivationCoordinator {
             )
             let store = MemberRecordStore(gateway: gateway)
             let plan = MemberRecordPlanner.plan(inputs)
+            let retryDeviceTag = deviceTag
+            let retryGeneration = generation
             let saved: MemberRecordDTO?
             do {
                 saved = try await store.save(plan: plan, code: code, me: me) { fresher in
@@ -800,6 +822,10 @@ final class MemberActivationCoordinator {
                         outbox: ownEvents, applied: applied, decided: decided, epoch: epoch,
                         excludedChildIds: localOnlyChildren)
                     next.forcedEventIds = Set(next.events.filter(\.discarded).map(\.id))
+                    // 1.17.3（審查 P2-A）：activation 也以重讀到的那一版為底重算（不沿用掃描時的代號清單）。
+                    next.activation = MemberActivationPlanner.activationForConflictRetry(
+                        fresher: MemberActivation.decode(fresher?.activation), deviceTag: retryDeviceTag,
+                        generation: retryGeneration, now: now)
                     return MemberRecordPlanner.plan(next)
                 }
             } catch let error as FamilyCloudError {
