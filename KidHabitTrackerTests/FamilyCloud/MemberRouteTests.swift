@@ -1502,6 +1502,46 @@ final class MemberRouteTests: XCTestCase {
                       "P1-1：照常重新送上記錄")
     }
 
+    /// 1.17.2 審查 P3-5：被上傳視窗延後、沒送上記錄的事件**不可以**記到 upAt（upAt 是「90 天後可以丟」的開關）。
+    /// outbox 塞超過一窗的事件：寫入之後只有記錄上的那幾筆有 upAt，延後的那些都是 nil。
+    func testEventsHeldBackByTheUploadWindowGetNoUploadTime() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let now = Date()
+        let count = 2_600
+        var file = StarEventOutboxFile(code: code, epoch: epoch)
+        file.events = (0..<count).map { index in
+            let at = now.addingTimeInterval(-Double(count - index) * 60)
+            return StoredStarEvent(event: StarEvent.general(src: StarEventSource.adjustment(), child: kid.id,
+                                                            dCur: 1, dTot: 1, ep: epoch, by: me, at: at, now: now),
+                                   st: .committed)
+        }
+        try FileManager.default.createDirectory(at: outbox.directory, withIntermediateDirectories: true)
+        try StarEventOutbox.writeAtomicallyWithFsync(try StarEventOutbox.encoder.encode(file),
+                                                     to: outbox.fileURL(code: code))
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        let records = await gateway.memberRecords
+        let onRecord = Set(StarEvent.decodeList(records[memberName]?.starEventsJSON).events.map(\.id))
+        XCTAssertFalse(onRecord.isEmpty, "前置：送出了第一窗")
+        XCTAssertLessThan(onRecord.count, count, "前置：一窗送不完，有事件被延後")
+        let stored = outbox.allEvents(code: code)
+        XCTAssertEqual(stored.count, count, "前置：outbox 一筆都沒少")
+        for item in stored {
+            if onRecord.contains(item.event.id) {
+                XCTAssertNotNil(item.upAt, "記錄上的事件記下第一次上傳時間")
+            } else {
+                XCTAssertNil(item.upAt, "P3-5：被視窗延後、沒送上記錄的事件不可以有 upAt")
+            }
+        }
+    }
+
     /// 記錄上的事件解不開時，不知道「記錄上已經沒有」是不是真的——這一輪不套 C2 規則（寧可多送）。
     func testSiblingRuleSkipsTheRoundWhenTheRecordedEventsCannotBeDecoded() async throws {
         let outbox = try makeTemporaryOutbox()
