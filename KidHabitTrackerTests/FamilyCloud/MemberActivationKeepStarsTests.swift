@@ -681,7 +681,7 @@ final class MemberActivationKeepStarsTests: XCTestCase {
 
     func testRound2StringsAreLocalizedInEnglishAndJapanese() throws {
         let keys = [
-            "雙向同步暫停中，這台有 %lld 顆保留中的星星，會在重新開啟後補回。",
+            "雙向同步暫停中。這台還沒傳回的 %lld 顆星星留在這台；如果建立家庭的裝置在這段期間也改了同一位小孩的星星，重新開啟時以家庭資料為準。",
             "這台有 %lld 筆星星變動還沒傳回去。開著「保留這台多出的星星」時，它們的星星會合併成一筆調整傳回去。",
             "保留星星的紀錄沒有存成功，這台的資料沒有變動。請確認儲存空間後再試一次。",
             "建立家庭的裝置已超過 %lld 天沒同步，這台的 %lld 顆星星要等它打開 App 才會進家庭資料。",

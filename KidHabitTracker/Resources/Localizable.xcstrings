@@ -32485,26 +32485,26 @@
         }
       }
     },
-    "雙向同步暫停中，這台有 %lld 顆保留中的星星，會在重新開啟後補回。": {
-      "comment": "1.17.1 第二輪 B：開關關閉期間，這台自己還沒套用的星星留在本機；%lld=顆數（設定頁同步狀態卡）",
+    "雙向同步暫停中。這台還沒傳回的 %lld 顆星星留在這台；如果建立家庭的裝置在這段期間也改了同一位小孩的星星，重新開啟時以家庭資料為準。": {
+      "comment": "1.17.1 第二輪 B＋審查 P2-2：開關關閉期間，這台自己還沒套用的星星留在本機；建立者同期也改了同一位小孩時以家庭資料為準；%lld=顆數（設定頁同步狀態卡）",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Two-way sync is paused. This device is holding %lld stars that will be added back when two-way sync is turned on again."
+            "value": "Two-way sync is paused. %lld stars this device hasn’t sent back stay on this device; if the device that created the family also changes the same child’s stars in the meantime, the family data wins when two-way sync is turned on again."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "双方向同期は一時停止中です。この端末で保留中のほし %lld こは、再開後に家族のデータへ戻されます。"
+            "value": "双方向同期は一時停止中です。この端末でまだ送られていないほし %lld こはこの端末に残ります。この間にファミリーを作成した端末でも同じ子どものほしが変更された場合、再開時は家族のデータが優先されます。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "雙向同步暫停中，這台有 %lld 顆保留中的星星，會在重新開啟後補回。"
+            "value": "雙向同步暫停中。這台還沒傳回的 %lld 顆星星留在這台；如果建立家庭的裝置在這段期間也改了同一位小孩的星星，重新開啟時以家庭資料為準。"
           }
         }
       }

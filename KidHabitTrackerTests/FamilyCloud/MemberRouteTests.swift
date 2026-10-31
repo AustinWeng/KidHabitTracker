@@ -991,7 +991,8 @@ final class MemberRouteTests: XCTestCase {
 
     /// 開關從開變關：顯示「雙向同步暫停中」，**不刪任何東西**（成員記錄、outbox、ext* 都留著）。
     /// 1.17.1 第二輪（B）：這台自己記的、還沒有結局的 +3 **不退**（以前退回 canonical 5，重開換世代之後那 3 顆就消失了，F8）；
-    /// 設定頁寫「這台有 3 顆保留中的星星，會在重新開啟後補回」。之後關閉期間照 1.16 在本機加減的星星照常。
+    /// 設定頁寫「這台還沒傳回的 3 顆星星留在這台；…重新開啟時以家庭資料為準」（審查 P2-2：不承諾一定補回）。
+    /// 之後關閉期間照 1.16 在本機加減的星星照常。
     func testSwitchOffKeepsOwnUnresolvedStarsShowsTheNoticeAndDeletesNothing() async throws {
         let outbox = try makeTemporaryOutbox()
         let world = try makeWorld()
@@ -1022,7 +1023,7 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertEqual(kid.totalStarsEarned, 13)
         XCTAssertEqual(kid.starsUpdatedAt, canonicalClock, "時鐘照 canonical")
         XCTAssertEqual(service.memberPausedStarEvents, 1, "「有 1 筆星星變動暫停傳回」")
-        XCTAssertEqual(service.memberPausedKeptStars, 3, "「這台有 3 顆保留中的星星，會在重新開啟後補回」")
+        XCTAssertEqual(service.memberPausedKeptStars, 3, "「這台還沒傳回的 3 顆星星留在這台」")
         XCTAssertFalse(StarEventRecorder.shared.isRecording, "停止記錄事件")
         XCTAssertEqual(outbox.committedEvents(code: code).map(\.id), [ownId], "outbox 不刪")
         let records = await gateway.memberRecords
