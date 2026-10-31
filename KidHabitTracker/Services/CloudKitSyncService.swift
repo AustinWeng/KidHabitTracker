@@ -2177,8 +2177,12 @@ final class CloudKitSyncService {
     /// 1.17.2 X1（C2）：`MemberOutboxResolution.resolvedBySibling` 的移除點（成員路線、§6 閘門之後、⑥b 之前）。
     /// 記錄上的事件解不開（整包或單筆）時不做：不知道記錄上有什麼，就不能說「記錄上已經沒有」。
     /// 寫檔失敗就這一輪不移除（下一輪再試；這幾筆照舊送出，建立者端的保留集合仍會擋住已在 A 的）。
+    /// 1.17.2 審查 P1-1：**只在記錄是 active 或 idle 時套**。`left`＝同一個 Apple ID 的另一台「離開／只清除這台」時的
+    /// 告別寫入（清掉了事件、activation 還在），之後刪除失敗或中途被殺就會留在伺服器上——那時記錄上沒有事件
+    /// 不代表有結局，套規則會把還沒套用的事件丟掉（F2）。其他不認得的狀態一樣不套。
     private func pruneSiblingResolvedMemberOutbox(code: String, existing: MemberRecordDTO?, extras: FamilyRecordExtras) {
         guard let existing else { return }
+        guard existing.state == MemberRecordState.active || existing.state == MemberRecordState.idle else { return }
         let recorded = StarEvent.decodeList(existing.starEventsJSON)
         guard recorded.issues.isEmpty else { return }
         let resolved = MemberOutboxResolution.resolvedBySibling(
