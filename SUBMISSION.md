@@ -6,6 +6,20 @@
 
 ---
 
+## 1.17.1 (13) 同步另案一＋二（2026-10-31；**archive 完成，上傳待 PR #11、#12 合併進 main**）
+
+### 現況
+- 內容：build 12 的全部（PR #9）＋ **1.17.2 同步另案**（PR #10，已在 main e981ca1：閒置重複套用、記錄與 outbox 成長上限、鏡射刪除、假刪除紀錄）＋ **1.17.3 同步另案二**（PR #12，`fix/1.17.3-sync-followups-2` HEAD 9b0ff52：兄弟裝置離開只摘自己代號、§6 啟用開上傳視窗、永無結局事件結案、`.suspend` 輪流讀與記憶、四個低風險小項）。設計、實作報告、fresh Opus 審查在 `docs/1.17.2/`、`docs/1.17.3/`；處置表 `SYNC_REVIEW_2026-10-30.md` 第五、六節。
+- 版本：`MARKETING_VERSION` 維持 **1.17.1**（ASC 上 1.17.1 沒有 App Store 版本，只有 TestFlight build 12 VALID），`CURRENT_PROJECT_VERSION` **13**（> ASC 所有版本最大的 build 12，≥ Production appconfig-v1 minBuild 4）。
+- 相容性：沒改 Production appconfig-v1、CloudKit schema、`FamilySnapshotData`、成員記錄 JSON；新增的只有本機狀態（清理佇列 `mode`、`<code>.creator.json` 的 `pins`、outbox 的 `up`），降版後果見兩案設計第 6 節。
+- 全量測試（PR #12 HEAD，iPhone Air iOS 27.0，序列模式）：**1,783 支、1,778 通過、5 略過、0 失敗**。略過＝4 支 Diary 錄音（AVAudio，在 iPhone Air 自行略過）＋1 支基準。**Diary 錄音四支在 iPhone 17 模擬器會讓測試程序「RPC timeout. Apparently deadlocked」重啟、跑不完整，全量改用 iPhone Air。**
+- 出貨分支 `release/1.17.1-b13`：自 9b0ff52 開出，6723a65 改 build 號（project.yml＋xcodegen 重生的 pbxproj）、980efd4 cherry-pick PR #11 的 SUBMISSION 更正；合併 #11、#12 後與 main 的差異只剩版本號與本節文件。
+- Archive：2026-10-31 23:5x 以 Xcode 27.2 (27B52) `xcodebuild archive`（Release、generic/platform=iOS）成功，`build/KidHabitTracker_v1.17.1_b13.xcarchive`，Info.plist 1.17.1 / 13，entitlements 與 build 12 逐位元相同。
+- 上傳：**待 #11、#12 合併進 main 後**用 `xcodebuild -exportArchive` ＋ `build/UploadOptions.plist`（同 build 12 的做法）直接上傳；結果回來補這裡。
+- What's New：`WHATS_NEW_1.17.1.md` 新增「第三輪追加」（1.17.2／1.17.3 使用者可見變更）三語草稿，en-US 三輪合計接近 4,000 上限，定稿時要精簡。
+
+---
+
 ## 1.17.1 (12) 熱修＋同步第二輪（2026-10-31；**尚未上傳成功、未送審**）
 
 ### 現況
