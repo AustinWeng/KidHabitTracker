@@ -288,10 +288,15 @@ class TimeTravelSyncHarness: XCTestCase {
 
     private func advance(seconds: TimeInterval) async throws {
         guard seconds > 0 else { return }
+        // 1.17.2 G1／G2：以「天」存的時間（A／已決定的天數、建立者鏡像）要知道這一段之前已經走了多久，
+        // 跨過幾個整天才推幾天（分次走的小數天累計起來才對）。
+        let elapsed = day * 86_400
         for device in devices {
             try TimeTravelAdapter.ageOutbox(device.outbox, code: code, by: seconds)
+            TimeTravelAdapter.ageMirror(CreatorSyncStore(directory: device.directory), code: code,
+                                        by: seconds, elapsed: elapsed)
         }
-        await TimeTravelAdapter.ageServer(gateway, by: seconds)
+        await TimeTravelAdapter.ageServer(gateway, by: seconds, elapsed: elapsed)
         day += seconds / 86_400
     }
 
@@ -815,9 +820,16 @@ enum TimeTravelAdapter {
     }
 
     /// 伺服器上每一筆記錄的伺服器時間、成員記錄的 updatedAt／baseCanonicalAt 與記錄上事件的 `at`。
-    static func ageServer(_ gateway: FakeFamilyCloudGateway, by seconds: TimeInterval) async {
+    /// 1.17.2 G1：family-<code> ext 欄位裡以「天」存的兩種時間（A 的 firstSeenDay、已決定集合的決定日）一起推——
+    /// 不推的話 A 永遠是「今天才看到」，120 天修剪永遠不會發生，X1 的情境會假綠。
+    /// 其餘 ext 時間（刪除紀錄、延遲清單、名單、全勤暫存器、extSyncState）刻意不推：既有劇本的延遲刪除與名單時效
+    /// 都靠它們「停在當下」，推了會改變那些劇本的行為；X1／H4 也用不到。
+    static func ageServer(_ gateway: FakeFamilyCloudGateway, by seconds: TimeInterval,
+                          elapsed: TimeInterval = 0) async {
+        let days = extDayShift(by: seconds, elapsed: elapsed)
         for (name, var record) in await gateway.records {
             record.modificationDate = record.modificationDate.addingTimeInterval(-seconds)
+            agedExtDays(&record.fields, byDays: days)
             await gateway.setRecord(name, record)
         }
         for (_, var dto) in await gateway.memberRecords {
@@ -830,6 +842,51 @@ enum TimeTravelAdapter {
             }
             await gateway.setMemberRecord(dto)
         }
+    }
+
+    /// G1：走了 `elapsed` 之後再走 `seconds`，ExtDay 跨過幾個整天（＝以天存的時間要往回推幾天）。
+    /// 以「真實的現在」為錨：整天的 advance 剛好推那麼多天；分次走的小數天累計之後也對得上。
+    static func extDayShift(by seconds: TimeInterval, elapsed: TimeInterval = 0, now: Date = Date()) -> UInt32 {
+        guard seconds > 0 else { return 0 }
+        let before = ExtDay.day(for: now.addingTimeInterval(-max(0, elapsed)))
+        let after = ExtDay.day(for: now.addingTimeInterval(-max(0, elapsed) - seconds))
+        return before > after ? before - after : 0
+    }
+
+    /// A／已決定集合裡每一筆的天數往回推 `days` 天（夾到 0）。
+    static func agedApplied(_ set: AppliedStarEventSet, byDays days: UInt32) -> AppliedStarEventSet {
+        AppliedStarEventSet(entries: set.entries.mapValues { $0 > days ? $0 - days : 0 })
+    }
+
+    static func agedDecided(_ set: DecidedStarEventSet, byDays days: UInt32) -> DecidedStarEventSet {
+        DecidedStarEventSet(entries: set.entries.mapValues {
+            DecidedStarEventSet.Entry(decision: $0.decision, day: $0.day > days ? $0.day - days : 0)
+        })
+    }
+
+    /// family-<code> 的 `extAppliedStarEvents`／`extDecidedStarEvents`（二進位打包）原地往回推。
+    static func agedExtDays(_ fields: inout [String: FamilyFieldValue], byDays days: UInt32) {
+        guard days > 0 else { return }
+        if let data = fields[FamilyRecordExtras.Key.appliedStarEvents]?.dataValue {
+            fields[FamilyRecordExtras.Key.appliedStarEvents] =
+                .data(agedApplied(AppliedStarEventSet.unpack(data), byDays: days).packed())
+        }
+        if let data = fields[FamilyRecordExtras.Key.decidedStarEvents]?.dataValue {
+            fields[FamilyRecordExtras.Key.decidedStarEvents] =
+                .data(agedDecided(DecidedStarEventSet.unpack(data), byDays: days).packed())
+        }
+    }
+
+    /// G2：建立者本機的 `AppliedMirror`（A／已決定的天數與 savedAt）。C3 用鏡像補回 id 時沿用鏡像裡的天數，
+    /// 不推的話補回來的會是「今天」，等於把保留期往後延。
+    static func ageMirror(_ store: CreatorSyncStore, code: String, by seconds: TimeInterval,
+                          elapsed: TimeInterval = 0) {
+        guard seconds > 0, var mirror = store.loadMirror(code: code) else { return }
+        let days = extDayShift(by: seconds, elapsed: elapsed)
+        mirror.applied = agedApplied(mirror.applied, byDays: days)
+        mirror.decided = agedDecided(mirror.decided, byDays: days)
+        mirror.savedAt = mirror.savedAt.addingTimeInterval(-seconds)
+        store.saveMirror(mirror, code: code)
     }
 
     /// 只推伺服器時間（F4 的伺服器時鐘偏差）：`writtenSince` 之後寫的記錄往回推 `seconds`。
