@@ -1319,9 +1319,9 @@ final class CloudKitSyncService {
         // 事件不會在 90 天後被當成「沒能傳回」。移除不影響這一輪的任何計算——⑥b 的 `mergeEvents`
         // 本來就會把它們濾掉。
         pruneResolvedMemberOutbox(code: code, extras: gate.extras)
-        // §4.4 I3／I5：成員端事件在 outbox 超過 90 天就過期（以本機記錄時間為準），回合開頭先移進
-        // `expired`，這一輪就不會再送去成員記錄；設定頁提示「有 N 筆星星變動沒能傳回」。
-        expireStaleOutboxEvents(code: code, now: Date())
+        // 1.17.1 第二輪（D）：成員端**不再**把超過 90 天的自己事件移進 `expired`。它們還沒有結局（年齡由建立者以成員記錄的
+        // 伺服器時間判，記錄每 30 天會重寫），照樣送、照樣算進顯示值，不是「沒能傳回」——那個提示換成「建立家庭的裝置已超過
+        // N 天沒同步」（`memberCreatorQuiet`）。`expired` 裡舊版留下的事件照舊讀（提示與上傳都還看得到）。
         noteMemberOutboxNotices(code: code, extras: gate.extras)
 
         // ② 建立者還不是 1.17（沒有 extEpoch 或沒有名單）：不寫記錄、不記事件、不做 §6。
@@ -1838,10 +1838,14 @@ final class CloudKitSyncService {
         // 一般錯誤處理接（建立者＝釘住的建立者，不可能是「成員寫回被拒」）。
 
         syncBlockedNeedsUpgrade = false
-        // 1.17.1 第二輪（E）：用伺服器記下的寫入時間重量建立者裝置的時鐘偏差，下一輪前推星星時鐘用。
-        CreatorClockSkew.note(CreatorClockSkew.aheadBy(roundStartedAt: now,
-                                                       serverModifiedAt: outcome.savedRecord.modificationDate),
-                              code: code)
+        // 1.17.1 第二輪（E）：用伺服器記下的寫入時間重量建立者裝置的時鐘偏差，下一輪前推星星時鐘用。這一輪用的偏差比量到的
+        // 小超過容忍（第一次量到、或時鐘剛變快）＝剛寫出去的星星時鐘可能在伺服器時間的未來：同一次同步補一輪，用量到的值
+        // 把它們拉回（只動時鐘），成員剛加的星才不會在 ③ 被蓋回（F4）。
+        let usedSkew = CreatorClockSkew.load(code: code)
+        let measuredSkew = CreatorClockSkew.aheadBy(roundStartedAt: outcome.writeStartedAt,
+                                                    serverModifiedAt: outcome.savedRecord.modificationDate)
+        CreatorClockSkew.note(measuredSkew, code: code)
+        if CreatorClockSkew.needsCorrection(used: usedSkew, measured: measuredSkew) { followUpRequested = true }
         // await 回來：家庭可能已經被離開／清除／刪除（和 1.16 的 race guard 同一種檢查）。
         // 伺服器已經寫成功（V 與 A 都在上面）所以回 true；本機這一份沒有東西可改，也不能改
         // （Family 可能已經從 store 刪掉）。

@@ -38,11 +38,15 @@ struct CreatorPublishOutcome: Sendable {
     /// 總共嘗試了幾次（1＝一次就過，2 或 3＝中間遇過 serverRecordChanged）。
     let attempts: Int
     let now: Date
+    /// 1.17.1 第二輪（E）：送出成功那一次條件寫入之前的本機時間——和 `savedRecord.modificationDate`（伺服器時間）一比就是
+    /// 這台時鐘快了多少（`CreatorClockSkew`）。
+    let writeStartedAt: Date
 
     /// **只有 `CreatorPublisher.publish` 的成功分支做得出來。**
     fileprivate init(plan: CreatorPublishPlan, baselineValues: [UUID: StarsValue],
                      code: String, epoch: String, savedRecord: FamilyRecordDTO,
-                     attempts: Int, now: Date) {
+                     attempts: Int, now: Date, writeStartedAt: Date) {
+        self.writeStartedAt = writeStartedAt
         self.plan = plan
         self.baselineValues = baselineValues
         self.code = code
@@ -113,6 +117,7 @@ struct CreatorPublisher {
             do {
                 // **整個建立者路線唯一的 `saveFamilyRecord`**：V 與 A 在同一次條件寫入裡
                 // 一起寫出去（§4.4 I2）。分成兩次寫 ＝ 中間斷線就是「已套用沒記帳」。
+                let writeStartedAt = Date()
                 let saved = try await gateway.saveFamilyRecord(base: record,
                                                               name: context.recordName,
                                                               fields: plan.fields)
@@ -122,7 +127,8 @@ struct CreatorPublisher {
                                              epoch: state.epoch,
                                              savedRecord: saved,
                                              attempts: attempt,
-                                             now: context.now)
+                                             now: context.now,
+                                             writeStartedAt: writeStartedAt)
             } catch let error as FamilyCloudError where error.code == .serverRecordChanged {
                 // 丟掉這一輪的 plan（V、fields 全部作廢），用較新的記錄從步驟 2 重做。
                 // **PendingPublishJournal 不清、不重算**：它是持久檔案，只有真的寫成功
@@ -338,8 +344,10 @@ enum CreatorPublishCommit {
 
 // MARK: - 1.17.1 第二輪（E）：建立者裝置的時鐘偏差
 
-/// 建立者裝置的時鐘比伺服器快多少：上一次成功發布時，「這一輪開始的本機時間 − 伺服器記下的寫入時間」（只取快的那一側；
-/// 這一輪本身要花的時間讓它偏小，方向保守）。下一輪前推星星時鐘時用「本機 now − 這個值」當伺服器時間（F4）。
+/// 建立者裝置的時鐘比伺服器快多少：上一次成功發布時，「送出條件寫入前的本機時間 − 伺服器記下的寫入時間」（只取快的那一側；
+/// 網路來回讓它偏小，方向保守）。快超過容忍（`MemberMergeGate.clockSkewAllowance`）時，前推星星時鐘改用
+/// 「本機 now − 這個值」當伺服器時間（F4）。第一次發布之前沒有量測值：那一輪照舊用 now，量到之後同一次同步立刻補一輪把
+/// 時鐘拉回（`CloudKitSyncService.performCreatorSync`）。
 /// 存在 `UserDefaults`（`CreatorClockAheadBy.<code>`）；每一次成功發布都重量一次，時鐘修好之後下一輪就回到 0。
 enum CreatorClockSkew {
 
@@ -365,8 +373,18 @@ enum CreatorClockSkew {
         }
     }
 
-    /// 伺服器現在時間的估計。沒量過（或時鐘不快）＝本機 now。
-    static func serverNow(localNow: Date, code: String, in defaults: UserDefaults = .standard) -> Date {
-        localNow.addingTimeInterval(-load(code: code, in: defaults))
+    /// 伺服器現在時間的估計。沒量過、或快得沒超過容忍＝nil（照舊用本機 now）。
+    static func serverNow(localNow: Date, code: String, in defaults: UserDefaults = .standard) -> Date? {
+        let ahead = load(code: code, in: defaults)
+        guard ahead > MemberMergeGate.clockSkewAllowance else { return nil }
+        return localNow.addingTimeInterval(-ahead)
+    }
+
+    /// 這一輪量到的偏差比用掉的大超過容忍（時鐘剛變快、或第一次量到）：這一輪寫出去的星星時鐘可能落在伺服器時間的未來，
+    /// 同一次同步要補一輪把它們拉回。
+    static func needsCorrection(used: TimeInterval, measured: TimeInterval?) -> Bool {
+        guard let measured else { return false }
+        return measured > MemberMergeGate.clockSkewAllowance
+            && measured - used > MemberMergeGate.clockSkewAllowance
     }
 }
