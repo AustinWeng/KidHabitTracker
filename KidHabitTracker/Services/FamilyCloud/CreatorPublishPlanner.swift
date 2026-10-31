@@ -597,11 +597,16 @@ enum CreatorPublishPlanner {
         let approvals = content.approvals?.epoch == state.epoch ? content.approvals : nil
         // 規格 §9 F27 (e)：這一筆記錄上的關閉紀錄（建立者在最後一次關閉之前記的退回，整個 id 照建立者的舊世代退回處理）。
         let closeHistory = state.extras.syncState?.closeHistory ?? .none
+        // 1.17.2 X1（C3）：舊版建立者剪掉、但還在 active 成員記錄上的 id，用這台的鏡像補回（只補這台寫出去過的）。
+        // 補回的 A／已決定和記錄上的一樣當成「套用前」的那一份：ledger、§4.8 比對、決定記帳、寫出去的 ext 都用它。
+        let pinned = CreatorEventPins.restoringPinned(applied: state.extras.applied, decided: state.extras.decided,
+                                                      mirror: context.mirror, epoch: state.epoch,
+                                                      pinning: content.eventPinning)
         let result = StarEventLedger.apply(StarApplyInput(
             base: state.baseline,                       // ← B 永遠是伺服器值（型別層面保證）
             candidates: candidates,
-            applied: state.extras.applied,
-            decided: state.extras.decided,
+            applied: pinned.applied,
+            decided: pinned.decided,
             register: state.extras.dailyBonus,
             epoch: state.epoch,
             approvedOldGenerationIds: approvals?.applied ?? [],
@@ -621,8 +626,8 @@ enum CreatorPublishPlanner {
         let ownExpected = StarEventLedger.displayValues(StarApplyInput(
             base: state.baseline,
             candidates: content.creatorOutbox.map { DatedStarEvent(event: $0, serverSeenAt: context.now) },
-            applied: state.extras.applied,
-            decided: state.extras.decided,
+            applied: pinned.applied,
+            decided: pinned.decided,
             register: state.extras.dailyBonus,
             epoch: state.epoch,
             approvedOldGenerationIds: approvals?.applied ?? [],
@@ -638,6 +643,8 @@ enum CreatorPublishPlanner {
         let dataJSON = try JSONEncoder.snapshotEncoder.encode(snapshot)
 
         var extras = state.extras
+        extras.applied = pinned.applied                 // C3 補回的（沒有補回時就是記錄上的那一份）
+        extras.decided = pinned.decided
         extras.applied.insert(result.newlyApplied)      // A 只新增（I1 單調）
         extras.dailyBonus = result.register
         extras.epoch = state.epoch
@@ -645,8 +652,8 @@ enum CreatorPublishPlanner {
         // 家長的決定與配對規則衍生的略過寫進 extDecidedStarEvents，和 A 同一次寫入（`recordDecisions`；
         // 性質測試直接呼叫同一個函式，不另抄一份）。
         let consumed = recordDecisions(result: result, approvals: approvals,
-                                       appliedBefore: state.extras.applied,
-                                       decidedBefore: state.extras.decided,
+                                       appliedBefore: pinned.applied,
+                                       decidedBefore: pinned.decided,
                                        into: &extras.decided,
                                        today: ExtDay.day(for: context.now))
 

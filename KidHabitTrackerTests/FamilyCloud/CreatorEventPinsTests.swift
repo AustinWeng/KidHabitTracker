@@ -1,7 +1,8 @@
 import XCTest
 @testable import KidHabitTracker
 
-/// 1.17.2 X1 C1：建立者修剪 A／已決定時保留「還在 active 成員記錄上的 id」（`CreatorEventPins`）。
+/// 1.17.2 X1 C1／C3：建立者修剪 A／已決定時保留「還在 active 成員記錄上的 id」（`CreatorEventPins`），
+/// 以及用本機鏡像補回被舊版建立者剪掉的已保留 id（`CreatorEventPins.restoringPinned`）。
 /// 設計：`DESIGN_sync_followups.md` 第 1 節 (c)、(e) 第 2 點。
 final class CreatorEventPinsTests: XCTestCase {
 
@@ -150,6 +151,81 @@ final class CreatorEventPinsTests: XCTestCase {
         XCTAssertTrue(extras.deletionLog.isEmpty, "刪除紀錄 30 天照舊修剪")
     }
 
+    // MARK: - C3：鏡像補回
+
+    /// 舊版建立者把還在記錄上的 id 剪掉：這台鏡像（同一個 epoch）有它 → 補回，天數沿用鏡像。
+    func testPinnedIdMissingFromTheRecordIsRestoredFromTheMirror() {
+        let pinned = UUID(), unpinned = UUID(), decidedPinned = UUID()
+        var mirrorApplied = AppliedStarEventSet()
+        mirrorApplied.insert(pinned, firstSeenDay: 100)
+        mirrorApplied.insert(unpinned, firstSeenDay: 100)
+        var mirrorDecided = DecidedStarEventSet()
+        mirrorDecided.record(decidedPinned, .skipped, day: 101)
+        let mirror = AppliedMirror(epoch: epoch, applied: mirrorApplied, decided: mirrorDecided, savedAt: t0)
+
+        let restored = CreatorEventPins.restoringPinned(applied: AppliedStarEventSet(), decided: DecidedStarEventSet(),
+                                                        mirror: mirror, epoch: epoch,
+                                                        pinning: .keep([pinned, decidedPinned]))
+        XCTAssertEqual(restored.applied.entries, [pinned: 100], "只補保留集合裡的，天數沿用鏡像")
+        XCTAssertEqual(restored.decided.entries[decidedPinned], DecidedStarEventSet.Entry(decision: .skipped, day: 101))
+    }
+
+    /// 鏡像是別的 epoch、或這一輪 `.suspend`：不補（鏡像只對同一份 A 有意義；suspend 時本來就不修剪）。
+    func testMirrorFromAnotherEpochOrSuspendRestoresNothing() {
+        let pinned = UUID()
+        var mirrorApplied = AppliedStarEventSet()
+        mirrorApplied.insert(pinned, firstSeenDay: 100)
+        let other = AppliedMirror(epoch: "ep-old", applied: mirrorApplied, savedAt: t0)
+        let fromOther = CreatorEventPins.restoringPinned(applied: AppliedStarEventSet(), decided: DecidedStarEventSet(),
+                                                         mirror: other, epoch: epoch, pinning: .keep([pinned]))
+        XCTAssertTrue(fromOther.applied.entries.isEmpty)
+        let same = AppliedMirror(epoch: epoch, applied: mirrorApplied, savedAt: t0)
+        let suspended = CreatorEventPins.restoringPinned(applied: AppliedStarEventSet(), decided: DecidedStarEventSet(),
+                                                         mirror: same, epoch: epoch, pinning: .suspend)
+        XCTAssertTrue(suspended.applied.entries.isEmpty)
+    }
+
+    /// 記錄上已經有的不動（天數不被鏡像覆寫）。
+    func testIdStillOnTheRecordKeepsItsRecordDay() {
+        let pinned = UUID()
+        var recordApplied = AppliedStarEventSet()
+        recordApplied.insert(pinned, firstSeenDay: 90)
+        var mirrorApplied = AppliedStarEventSet()
+        mirrorApplied.insert(pinned, firstSeenDay: 100)
+        let mirror = AppliedMirror(epoch: epoch, applied: mirrorApplied, savedAt: t0)
+        let restored = CreatorEventPins.restoringPinned(applied: recordApplied, decided: DecidedStarEventSet(),
+                                                        mirror: mirror, epoch: epoch, pinning: .keep([pinned]))
+        XCTAssertEqual(restored.applied.entries[pinned], 90)
+    }
+
+    /// C3 整合（planner）：舊版建立者剪掉了還在記錄上的 e、閒置成員用新的修改時間把 e 送回來——這一輪用鏡像補回 A，
+    /// e 落在 skippedAlreadyApplied、V 不變，寫出去的 A 帶著 e（天數＝鏡像的）。
+    func testPlannerDoesNotReapplyAPinnedIdRestoredFromTheMirror() throws {
+        let e = StarEvent.general(src: "asg:idle:award", child: childA, dCur: 3, dTot: 3, ep: epoch, by: "m1",
+                                  at: t0.addingTimeInterval(-125 * 86_400), now: t0)
+        let mirrorDay = ExtDay.day(for: t0) - 122
+        var mirrorApplied = AppliedStarEventSet()
+        mirrorApplied.insert(e.id, firstSeenDay: mirrorDay)
+        let mirror = AppliedMirror(epoch: epoch, applied: mirrorApplied, savedAt: t0.addingTimeInterval(-86_400))
+        let state = try serverState(stars: 13)
+        let candidate = DatedStarEvent(event: e, serverSeenAt: t0.addingTimeInterval(-60))
+
+        let restored = try CreatorPublishPlanner.plan(state: state,
+                                                      content: roundContent(stars: 13, member: [candidate],
+                                                                            pinning: .keep([e.id])),
+                                                      context: publishContext(mirror: mirror))
+        XCTAssertEqual(restored.values[childA]?.currentStars, 13, "C3：補回之後不再套用（V＝B）")
+        XCTAssertTrue(restored.result.skippedAlreadyApplied.contains { $0.id == e.id })
+        XCTAssertEqual(restored.extras.applied.entries[e.id], mirrorDay, "C3：寫出去的 A 帶著 e，天數沿用鏡像")
+
+        // 對照：沒有鏡像（或保留集合裡沒有它）＝舊行為，e 被當成新事件再套用一次。
+        let unrestored = try CreatorPublishPlanner.plan(state: state,
+                                                        content: roundContent(stars: 13, member: [candidate],
+                                                                              pinning: .keep([e.id])),
+                                                        context: publishContext(mirror: nil))
+        XCTAssertEqual(unrestored.values[childA]?.currentStars, 16, "對照：沒有鏡像時照舊再套用")
+    }
+
     // MARK: - 工具
 
     private func recordName(_ memberId: String) -> String { "family-\(code)-m-\(memberId)" }
@@ -182,5 +258,51 @@ final class CreatorEventPinsTests: XCTestCase {
         batch.found = found.sorted { $0.key < $1.key }.map { record(name: recordName($0.key), events: $0.value) }
         batch.missing = missing.map(recordName)
         return batch
+    }
+
+    private func childSnapshot(stars: Int) -> FamilySnapshotData {
+        let child = FamilySnapshotData.ChildSnap(
+            id: childA, name: "小孩", avatarName: "bear",
+            currentStars: stars, totalStarsEarned: stars,
+            currentStreak: 0, longestStreak: 0, assignments: [],
+            updatedAt: t0, streakUpdatedAt: t0, starsUpdatedAt: t0,
+            lastCompletedDate: nil, lastDailyBonusDate: nil, lastDailyBonusAmount: nil,
+            bonusHistory: nil, birthDate: nil, gender: nil, growthRecords: nil)
+        return FamilySnapshotData(
+            version: 4, exportedAt: t0, familyName: "測試家庭",
+            levelDefinitions: [], taskTemplates: [], rewards: [], children: [child],
+            tombstones: nil, instances: nil, redemptions: nil, achievements: nil, penalties: nil,
+            penaltyCapEnabled: true, penaltyCap: 5, penaltySettingsUpdatedAt: nil,
+            travelShareURL: nil, travelShareUpdatedAt: nil, travelShareGeneration: nil,
+            travelOwnerRecordName: nil)
+    }
+
+    private func publishContext(mirror: AppliedMirror?) -> CreatorPublishContext {
+        CreatorPublishContext(code: code, deviceIdentifier: "_this_device", writer: "1.17.2(1)|_this_device",
+                              now: t0, calendar: .current, syncStateToWrite: nil, mirror: mirror,
+                              newEpoch: { "ep-new" })
+    }
+
+    /// 伺服器上的 family-<code>（epoch＝`epoch`、A 是空的＝舊版建立者已經剪掉了）解出來的狀態。
+    private func serverState(stars: Int) throws -> CreatorServerState {
+        let data = try JSONEncoder.snapshotEncoder.encode(childSnapshot(stars: stars))
+        var extras = FamilyRecordExtras()
+        extras.epoch = epoch
+        extras.syncState = ExtSyncState(on: true, generation: 1, decidedAt: t0.addingTimeInterval(-200 * 86_400))
+        extras.dataHash = FamilyRecordExtras.hash(ofDataJSON: data)
+        var record = FamilyRecordDTO(recordName: "family-\(code)")
+        record.familyCode = code
+        record.dataJSON = data
+        record.modificationDate = t0.addingTimeInterval(-3_600)
+        for (key, value) in extras.encodedFields() { record.ext[key] = value }
+        return try CreatorServerState(record: record, context: publishContext(mirror: nil))
+    }
+
+    private func roundContent(stars: Int, member: [DatedStarEvent], pinning: EventPinning) -> CreatorRoundContent {
+        let gate = MemberMergeGate.Context(
+            code: code, me: "_creator", epoch: epoch, now: t0,
+            localStars: [childA: StarsValue(currentStars: stars, totalStarsEarned: stars, starsUpdatedAt: t0)])
+        return CreatorRoundContent(snapshot: childSnapshot(stars: stars), gate: gate,
+                                   memberCandidates: member, eventPinning: pinning)
     }
 }

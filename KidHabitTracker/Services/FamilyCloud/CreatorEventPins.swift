@@ -68,4 +68,29 @@ enum CreatorEventPins {
         }
         return .keep(pins)
     }
+
+    /// C3（降低混版本的殘留）：舊版（1.17.0／1.17.1）建立者裝置照天數修剪，會把**仍在 active 成員記錄上**的 id 剪掉；
+    /// 新版這一輪用本機鏡像把它們補回來（天數沿用鏡像），之後的 ledger 看到它們在 A 就不會再套用一次。
+    ///
+    /// 只補「在保留集合裡、記錄上的 A／已決定已經沒有」的 id，而且只在鏡像和這一輪寫的是同一個 epoch 時才補。
+    /// 鏡像只記這台**成功寫出去過**的 A，所以補回來的一定真的套用（或決定）過，方向安全。`.suspend` 時不補
+    /// （那一輪本來就不修剪，補不補都一樣，少做一件事）。
+    /// 限制：舊版裝置先處理了閒置成員回來的那一輪（剪掉之後、新版裝置補回之前），仍然會重複套用。
+    static func restoringPinned(applied: AppliedStarEventSet,
+                                decided: DecidedStarEventSet,
+                                mirror: AppliedMirror?,
+                                epoch: String,
+                                pinning: EventPinning) -> (applied: AppliedStarEventSet, decided: DecidedStarEventSet) {
+        guard let mirror, !epoch.isEmpty, mirror.epoch == epoch,
+              case .keep(let pins) = pinning, !pins.isEmpty else { return (applied, decided) }
+        var nextApplied = applied
+        for (id, day) in mirror.applied.entries where pins.contains(id) && !applied.contains(id) {
+            nextApplied.insert(id, firstSeenDay: day)
+        }
+        var nextDecided = decided
+        for (id, entry) in mirror.decided.entries where pins.contains(id) && decided.decision(for: id) == nil {
+            nextDecided.record(id, entry.decision, day: entry.day)
+        }
+        return (nextApplied, nextDecided)
+    }
 }
