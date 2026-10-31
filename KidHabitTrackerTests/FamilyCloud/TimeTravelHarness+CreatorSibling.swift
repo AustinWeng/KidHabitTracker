@@ -13,7 +13,7 @@ import XCTest
 //            └────────── 私有庫鏡射（mirrorChildDeletion：只搬標記、刪列，不跑合併）──┘
 //
 // 這裡的工具只新增、不改 `TimeTravelSyncHarness` 本體的劇本 API；骨架本體只動了 `switchTo`（設定或清空識別碼覆寫）、
-// `makeDevice`（不再 private、多一個 `deviceId`）、`TimeTravelDevice.deviceId`。
+// `makeDevice`（不再 private、多一個 `deviceId`）、`TimeTravelDevice.deviceId`、`TimeTravelSeed` 的兩個範本 id（G8）。
 
 @MainActor
 extension TimeTravelSyncHarness {
@@ -76,6 +76,81 @@ extension TimeTravelSyncHarness {
         }
         try target.context.save()
         XCTAssertNil(target.kid(kidId), "前置：\(target.label) 本機這個小孩已經不見")
+    }
+
+    // MARK: G8：範本的資料面（產品碼逐行照抄）
+
+    /// 等到下一個整秒（多 50 毫秒餘裕）。標記與實體時鐘以**整秒**比、標記贏平手（`killingTombstone`）：
+    /// 劇本裡「成員 10:00 刪、C2 10:05 改」若落在同一秒，改的那一筆會被當成比標記舊。
+    func waitForNextWholeSecond() async throws {
+        let now = Date().timeIntervalSince1970
+        let wait = now.rounded(.down) + 1.05 - now
+        try await Task.sleep(nanoseconds: UInt64(max(wait, 0) * 1_000_000_000))
+    }
+
+    /// 這台本機的範本（含已退休的）。
+    func template(_ templateId: UUID, on device: TimeTravelDevice) -> TaskTemplate? {
+        ((try? device.context.fetch(FetchDescriptor<TaskTemplate>())) ?? []).first { $0.id == templateId }
+    }
+
+    /// `TaskManagementView.deleteTemplates(ids:)` 的資料面（滑動刪除範本、確認之後）：範本退役、寫範本標記，
+    /// 它還在用的指派一併停用、寫指派標記，今天還沒開始的實例刪掉。同步由劇本自己跑。
+    func deleteTemplateOnMember(_ templateId: UUID, on device: TimeTravelDevice) async throws {
+        await switchTo(device)
+        let today = Date().startOfDay
+        let templates = (try? device.context.fetch(FetchDescriptor<TaskTemplate>())) ?? []
+        XCTAssertTrue(templates.contains { $0.id == templateId }, "前置：\(device.label) 有這個範本")
+        for template in templates where template.id == templateId {
+            template.isActive = false
+            template.updatedAt = Date()
+            device.family.appendTombstone(id: template.id, kind: .template)
+            for assignment in (template.assignments ?? []) where assignment.isActive {
+                assignment.isActive = false
+                assignment.updatedAt = Date()
+                device.family.appendTombstone(id: assignment.id, kind: .assignment)
+                for instance in (assignment.instances ?? [])
+                where instance.status == .pending && instance.date.isSameDay(as: today) {
+                    device.context.delete(instance)
+                }
+            }
+        }
+        try device.context.save()
+    }
+
+    /// 編輯範本頁［儲存］的資料面（`TaskManagementView` 的範本編輯 `save()`）：只改標題，其他欄位原值寫回，
+    /// `updatedAt` 設成現在。
+    func editTemplate(_ templateId: UUID, title: String, on device: TimeTravelDevice) async throws {
+        await switchTo(device)
+        let template = try XCTUnwrap(self.template(templateId, on: device), "\(device.label) 有這個範本")
+        template.title = title.trimmingCharacters(in: .whitespaces)
+        template.updatedAt = Date()
+        try device.context.save()
+    }
+
+    /// 新增任務頁「自訂任務」的資料面（`TaskCreationView.createTask()`）：新範本＋指派給這個小孩（每天），
+    /// 再跑一次排程（今天的實例）。回傳新範本的 id。
+    @discardableResult
+    func createTemplate(_ title: String, kid kidId: UUID, on device: TimeTravelDevice) async throws -> UUID {
+        await switchTo(device)
+        let family = device.family
+        let child = try XCTUnwrap(device.kid(kidId), "\(device.label) 有這個小孩")
+        let category: TaskCategory = .chores
+        let template = TaskTemplate(
+            family: family,
+            title: title,
+            iconName: category.iconName,
+            category: category,
+            difficulty: .easy,
+            sortOrder: ((family.taskTemplates ?? []).map(\.sortOrder).max() ?? 0) + 1
+        )
+        device.context.insert(template)
+        let assignment = TaskAssignment(template: template, assignedTo: child, recurrenceRule: .daily)
+        device.context.insert(assignment)
+        try device.context.save()
+        TaskSchedulerService.reconcileAssignments(in: device.context, for: family)
+        TaskSchedulerService.generateTodaysTasks(in: device.context, for: family)
+        try device.context.save()
+        return template.id
     }
 
     // MARK: G9：讀伺服器上的 ext 欄位

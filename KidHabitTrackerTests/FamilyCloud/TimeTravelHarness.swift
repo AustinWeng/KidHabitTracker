@@ -78,6 +78,9 @@ struct TimeTravelSeed {
     let kidId: UUID
     let instance1: UUID
     let instance2: UUID
+    /// 1.17.2（G8）：`seedCreatorWorld` 建的兩個範本（「刷牙」→ instance1、「整理書包」→ instance2）。
+    let template1: UUID
+    let template2: UUID
 }
 
 /// 拓撲（審查第一路 §2）：T1＝建立者（iPad）幾乎不開、成員（手機）天天用；T2＝建立者（手機）天天開、成員（iPad）久久開一次。
@@ -635,7 +638,7 @@ class TimeTravelSyncHarness: XCTestCase {
         context.insert(i1)
         context.insert(i2)
         try context.save()
-        return TimeTravelSeed(kidId: kid.id, instance1: i1.id, instance2: i2.id)
+        return TimeTravelSeed(kidId: kid.id, instance1: i1.id, instance2: i2.id, template1: t1.id, template2: t2.id)
     }
 
     /// 1.16 建立的家庭記錄（只有四個 key），建立者＝creatorId。
