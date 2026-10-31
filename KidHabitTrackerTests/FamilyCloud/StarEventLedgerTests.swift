@@ -1438,6 +1438,56 @@ final class StarEventLedgerTests: XCTestCase {
         XCTAssertEqual(result.supersededBonus.map(\.id), [set.id])
     }
 
+    /// 1.17.2（P3-3）：同一天先 +2（7 天內被建立者套用、暫存器記下那一格）、後改 +3，第二筆超過 7 天才到。
+    /// 記錄上的暫存器是以「上次發布」的時間修剪的，那一格還在 → 照常扣，canonical 只多 1，不是 3；
+    /// 窗口外的格子不寫回（留給這一次發布的修剪丟掉）。修正前窗口外一律 `slot = nil`，δ 會算成整個 3。
+    func testStaleBonusDayStillUsesTheRegisterSlotLeftByTheLastPublish() {
+        let dayStart = t(-9 * 86_400)
+        let oldDay = StarEventLedger.dayKey(dayStart, calendar: calendar)
+        let firstPublishAt = dayStart.addingTimeInterval(120)
+
+        // 第 1 天：+2 在窗口內被套用，暫存器記下 2；發布時照正式路徑以發布當下修剪（那一格留著）。
+        let first = bonus(child: childA, day: oldDay, amount: 2, at: dayStart)
+        let firstRound = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                     candidates: dated([first], seenAt: dayStart.addingTimeInterval(60)),
+                                                     now: firstPublishAt))
+        XCTAssertEqual(firstRound.values[childA]?.currentStars, 12)
+        var register = firstRound.register
+        register.prune(today: firstPublishAt, calendar: calendar)
+        XCTAssertEqual(register.amount(childId: childA, dayKey: oldDay), 2, "上次發布時那一格還在暫存器裡")
+
+        // 第 10 天：同一天改成 +3 的那一筆才到（已經在暫存器窗口外）。
+        let raised = bonus(child: childA, day: oldDay, amount: 3, at: dayStart.addingTimeInterval(600))
+        let lateRound = StarEventLedger.apply(input(base: baseline([(childA, 12, 42)]),
+                                                    candidates: dated([raised]),
+                                                    applied: merged(AppliedStarEventSet(), firstRound),
+                                                    register: register))
+        XCTAssertEqual(lateRound.values[childA]?.currentStars, 13, "canonical 只多 1（3 − 2），不是 3")
+        XCTAssertEqual(lateRound.values[childA]?.totalStarsEarned, 43)
+        XCTAssertEqual(lateRound.staleBonus.map(\.id), [raised.id], "診斷照舊")
+        XCTAssertNotNil(lateRound.newlyApplied[raised.id], "照常進 A")
+        XCTAssertEqual(lateRound.register.byChild[childA]?[oldDay], register.byChild[childA]?[oldDay],
+                       "窗口外的格子不寫回（原樣留給這一次發布的修剪）")
+    }
+
+    /// 1.17.2（P3-3）：窗口外、暫存器裡還有那一格，而且那一格比這一批的贏家新（已經被更新的操作決定過）
+    /// → 和窗口內一樣整批過時，δ＝0；不會因為在窗口外就把舊的金額整個加回來。
+    func testStaleBonusOlderThanTheRegisterSlotIsSuperseded() {
+        let dayStart = t(-9 * 86_400)
+        let oldDay = StarEventLedger.dayKey(dayStart, calendar: calendar)
+        var register = DailyBonusRegister()
+        register.set(DailyBonusRegister.Slot(amount: 0, opId: UUID(), at: dayStart.addingTimeInterval(500)),
+                     childId: childA, dayKey: oldDay)
+
+        let lateArrival = bonus(child: childA, day: oldDay, amount: 3, at: dayStart.addingTimeInterval(200))
+        let result = StarEventLedger.apply(input(base: baseline([(childA, 10, 40)]),
+                                                 candidates: dated([lateArrival]), register: register))
+        XCTAssertEqual(result.values[childA]?.currentStars, 10, "已經撤銷成 0 的那一天不會被舊的 +3 加回來")
+        XCTAssertEqual(result.supersededBonus.map(\.id), [lateArrival.id])
+        XCTAssertNotNil(result.newlyApplied[lateArrival.id])
+        XCTAssertEqual(result.register.amount(childId: childA, dayKey: oldDay), 0)
+    }
+
     /// 同一個 `at` 的兩筆：用 id 的位元組比大小，結果必須是決定性的。
     func testBonusTieIsBrokenByEventId() {
         let low = bonus(child: childA, amount: 2, at: t(10),
