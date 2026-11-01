@@ -1116,8 +1116,10 @@ final class CloudKitSyncService {
     }
 
     /// §3.5 的離開／清除流程。
+    /// 1.17.3（P2-1 D4）：outbox 用這個服務正在用的那一份（正式路徑兩者都是 `.default()`；測試注入暫存目錄時，盤點與
+    /// 清除才看得到同一份），並帶這台的代號——同一個 Apple ID 還有別台時只摘自己的代號，記錄留給它們。
     func makeDeparture(code: String) -> MemberDeparture {
-        MemberDeparture(code: code, gateway: gateway)
+        MemberDeparture(code: code, gateway: gateway, outbox: starOutbox, deviceTag: memberDeviceTag)
     }
 
     /// §5.3「最近刪除」的模型：journal／vault／鏡像都是這個服務正在用的那幾份（同一棵目錄樹）。
@@ -1330,7 +1332,9 @@ final class CloudKitSyncService {
         // 被略過的累計成一次性提示「家長略過了 N 筆」（§4.6）。**先移除、再過期**：已經套用或決定過的
         // 事件不會在 90 天後被當成「沒能傳回」。移除不影響這一輪的任何計算——⑥b 的 `mergeEvents`
         // 本來就會把它們濾掉。
-        pruneResolvedMemberOutbox(code: code, extras: gate.extras)
+        // 1.17.3（H4-4 3c）：本機 store 裡已經不在的小孩，他的事件被略過不算「家長略過了 N 筆」（移除照舊）。
+        pruneResolvedMemberOutbox(code: code, extras: gate.extras,
+                                  knownChildIds: Set((family.profiles ?? profiles).filter { $0.role == .child }.map(\.id)))
         // 1.17.2 H4-2：熱檔裡 committed 的事件搬進封存檔（每輪一次；加星的成本只看熱檔）。失敗只是下一輪再搬。
         try? starOutbox.consolidate(code: code)
         // 1.17.1 第二輪（D）：成員端**不再**把超過 90 天的自己事件移進 `expired`。它們還沒有結局（年齡由建立者以成員記錄的
@@ -1458,9 +1462,13 @@ final class CloudKitSyncService {
         // 看過它的結局之後把它從記錄上拿掉（A 之後又修剪了）。不再送出，也不算進顯示值（規格 §4.4 I3）。
         // 走到這裡＝記錄就是自己的（.mine）、這台在目前世代的 activation 裡，兩者是同一條記錄血緣。
         // 記錄上的事件有任何一筆解不開時這一輪不做（不知道記錄上有什麼，寧可多送）。
+        // 1.17.3（審查 P3-9）：先把舊版（1.17.0／1.17.1）移進 `expired` 的目前世代事件搬回 committed，記錄上有的以那一版的
+        // 伺服器時間補記 upAt——它們從此和一般事件一樣受這條規則保護。只有舊版留下的才有，搬完之後這一步什麼都不做。
+        reviveLegacyExpiredMemberEvents(code: code, epoch: epoch, existing: existing)
         pruneSiblingResolvedMemberOutbox(code: code, existing: existing, extras: gate.extras)
         // 1.17.1 第二輪（D）：90 天移進 `expired` 的目前世代事件照樣送、照樣算進顯示值（`expired` 只影響提示）——
-        // 年齡由建立者以成員記錄的伺服器時間判，記錄上還帶著它們。
+        // 年齡由建立者以成員記錄的伺服器時間判，記錄上還帶著它們。1.17.3 起它們在上一步就搬回 committed；這裡照舊併入，
+        // 是給「搬的那一次寫檔失敗」留的退路（這一輪照舊送，下一輪再搬）。
         let events = MemberRecordPlanner.mergeEvents(
             recorded: StarEvent.decodeList(existing?.starEventsJSON).events,
             outbox: StarEventRecorder.shared.pendingEvents()
@@ -1529,6 +1537,10 @@ final class CloudKitSyncService {
                     outbox: events, applied: applied, decided: decided
                 )
                 next.discarded = DiscardList.decode(fresher?.discardedJSON).merged(with: discarded)
+                // 1.17.3（審查 P2-A）：activation 也照較新的那一版——同一個 Apple ID 的另一台剛摘掉（離開）或剛加進來（§6.4）
+                // 的代號都照記錄上的；那一版已經不是這一代、或沒有這台的代號時這一輪不寫（下一輪照記錄重判 §6）。
+                next.activation = MemberActivationPlanner.memberRouteActivationForConflictRetry(
+                    fresher: MemberActivation.decode(fresher?.activation), generation: generation, deviceTag: deviceTag)
                 return MemberRecordPlanner.plan(next)
             }
         } catch let error as FamilyCloudError {
@@ -1542,7 +1554,15 @@ final class CloudKitSyncService {
         // 和 1.16 的 race guard 同一種檢查：await 期間家庭可能已經被離開／清除／刪除。
         guard UserDefaults.standard.string(forKey: "familyCode") == code else { return false }
         memberUploadNotAllowed = false
-        memberUploadState = saved == nil ? .upToDate(at: now) : .submittedWaitingForMerge(at: now)
+        // 寫完之後（沒寫就是記錄上目前那一版）記錄上的事件。上傳狀態與 upAt（下面）用同一份。
+        let uploaded = saved ?? existing
+        // 1.17.3（P2-1 D5）：這台又在用這筆記錄（寫上去了，或 noChange 而記錄就是自己的）→ 佇列裡同名的項目（同一台離開後
+        // 又用同一個代碼加回來時留下的摘代號或刪除）都不該再執行。
+        if let uploaded { PendingMemberRecordCleanup.remove(uploaded.recordName) }
+        let onRecord = Set(StarEvent.decodeList(uploaded?.starEventsJSON).events.map(\.id))
+        // 1.17.3（審查 P3-6）：視窗滿而 noChange 時不再一律說「已是最新」——完整事件裡還有被視窗延後的，就說還有 N 筆在排隊。
+        memberUploadState = MemberUploadState.afterMemberWrite(wrote: saved != nil, events: events,
+                                                               onRecord: onRecord, at: now)
         // WP-G（F31）：寫入成功就拿伺服器回來的 modificationDate 對本機開始寫入的時間（只提示，不改合併）。
         if let saved, let tag = saved.recordChangeTag {
             memberLastWrite = (tag, writeStartedAt)
@@ -1552,8 +1572,7 @@ final class CloudKitSyncService {
         // 1.17.2 X1（C2）：記錄上真的有的 outbox 事件記下第一次上傳的時間（伺服器時間）。**一定要在寫入成功的同一輪**：
         // 兄弟裝置情境（X1-b）裡這台上傳完就閒置了，沒有下一輪可以補。沒有寫（內容沒變）時，記錄上既有的事件也算
         // 上傳過，時間取那一版記錄的伺服器時間（只會比真正第一次上傳晚，方向保守）。寫檔失敗只是少一層保護。
-        if let uploaded = saved ?? existing {
-            let onRecord = Set(StarEvent.decodeList(uploaded.starEventsJSON).events.map(\.id))
+        if let uploaded {
             try? starOutbox.markUploaded(ids: onRecord, at: uploaded.modificationDate ?? writeStartedAt, code: code)
         }
         // 1.17.2 H4-1：記錄太大、這一輪內容延後送出（事件照送）。只記診斷代號，不出畫面文字。
@@ -1621,6 +1640,9 @@ final class CloudKitSyncService {
             code: code, deviceIdentifier: deviceIdentifier, writer: creatorWriter, now: now,
             syncStateToWrite: gate.creatorStateWrite, mirror: store.loadMirror(code: code),
             serverNow: CreatorClockSkew.serverNow(localNow: now, code: code))
+        // 1.17.3（審查 P3-2）：建立者本機的保留狀態（輪流讀的上次嘗試時間、每位 active 成員的保留記憶、從沒讀到的起算時間），
+        // 和鏡像同一處讀一次、整輪共用（衝突重試不重讀）；發布成功才存回（⑦）。
+        let pinState = store.loadPins(code: code)
 
         // ②c 本輪開始前的本機快照：(h) 刪除偵測的比對基準。**在任何合併之前取、衝突重試之間
         //    不重取**（合併過再取就看不到被 canonical 殺掉的實體，成員發起的刪除會被誤判成沒有）。
@@ -1631,6 +1653,10 @@ final class CloudKitSyncService {
 
         // ③ 的結果整輪只讀一次：衝突重試沿用讀回來的成員 DTO（設計 §2 步驟 6）。
         var fetched: MemberRecordStore.BatchFetch?
+        /// 1.17.3（審查 P3-2）：③a 這一輪真的嘗試讀的名字（和 `fetched` 一樣只在第一次嘗試取，衝突重試沿用）。
+        var fetchedTargets: [String] = []
+        /// 1.17.3：這一輪 build 算的保留方式與新的本機狀態（發布成功才存；診斷也用這一份，不重算）。
+        var lastPinDecision: PinDecision?
         var discovered: [MemberRecordDTO] = []
         var discoveryOutcome: FamilyRoster.DiscoveryOutcome?
         /// PR7：這一輪最後一次嘗試帶出去的家長決定（寫入成功才從佇列移除）。
@@ -1701,7 +1727,9 @@ final class CloudKitSyncService {
                     if fetched == nil {
                         // ③a 名單上 active／pending 的成員（上限 20）以 recordID 批次讀，每批 5 筆，
                         //     partialFailure 逐筆：unknownItem＝記錄已不在，其他錯誤＝這一位這一輪略過。
-                        let batch = await memberStore.fetchMembers(names: roster.fetchTargets)
+                        //     1.17.3（審查 P3-2）：active 依「這台上次嘗試讀他的時間」輪流（active ≤ 40 位兩輪讀遍）。
+                        let targets = roster.fetchTargets(lastAttemptedAt: pinState.lastAttemptedAt)
+                        let batch = await memberStore.fetchMembers(names: targets)
                         guard Self.mayStillMerge(family: family, code: code) else { return nil }
                         // ③b 需要時跑發現查詢（§3.4，10 分鐘節流；失敗不更新計時，只記診斷）。
                         // PR7 交接項 (1)：手動同步與「家庭成員」頁 onAppear 排進來的觸發不受節流；
@@ -1721,6 +1749,7 @@ final class CloudKitSyncService {
                             guard Self.mayStillMerge(family: family, code: code) else { return nil }
                         }
                         fetched = batch
+                        fetchedTargets = targets
                     }
                     guard let batch = fetched else { return nil }
 
@@ -1839,6 +1868,8 @@ final class CloudKitSyncService {
                     changes.absorbed = plan.absorbed          // 只有真的合併過內容的 active 成員前進 absorbedTag
                     changes.sighted = plan.sighted
                     changes.missingRecordNames = batch.missing
+                    // 1.17.3（審查 P3-8）：重新允許中的成員記錄（家長這一輪按「允許」時，移出之前的舊事件記成已決定）。
+                    changes.reallowedRecords = CreatorEventPins.reallowedRecords(roster: roster, batch: batch, plan: plan)
                     // 匯出（合併之後、覆寫星星之前）：剝旅行四欄（F12）、排除 PendingChildDeletions。
                     // 這一份同時決定 ledger 的 knownChildIds（`CreatorRoundContent.knownChildIds`）：
                     // 這一輪被 park 的小孩不在裡面，他的事件留成 held、不進 A，家長按［保留］後才套用。
@@ -1850,6 +1881,11 @@ final class CloudKitSyncService {
                     let exported = FamilySnapshotData(from: family, profiles: family.profiles ?? profiles,
                                                       hiddenChildIds: parked)
                         .strippingTravelShare()
+                    // 1.17.2 X1（C1）：修剪 A／已決定時保留還在 active 成員記錄上的 id。1.17.3（審查 P3-2）：這一輪沒讀到的
+                    // active 成員用本機記憶補保留集合；從沒讀到過的 30 天內整輪不修剪、之後 lapsed（`CreatorEventPins.decide`）。
+                    let pinDecision = CreatorEventPins.decide(roster: roster, targets: fetchedTargets, batch: batch,
+                                                              plan: plan, state: pinState, now: now)
+                    lastPinDecision = pinDecision
                     return CreatorRoundContent(snapshot: exported,
                                                gate: ctx,
                                                memberCandidates: plan.candidates,
@@ -1859,9 +1895,10 @@ final class CloudKitSyncService {
                                                journal: self.deletionStore.entries(code: code),
                                                heldTombstones: heldNow,
                                                parkedChildIds: parked.union(self.vault.childIds(code: code, now: now)),
-                                               // 1.17.2 X1（C1）：修剪 A／已決定時保留還在 active 成員記錄上的 id。
-                                               eventPinning: CreatorEventPins.make(roster: roster, batch: batch,
-                                                                                   plan: plan))
+                                               eventPinning: pinDecision.pinning,
+                                               // 1.17.3 3a：合併鏈上成員快照裡的小孩（成員按過［保留］或還在用的，held 事件不結案）。
+                                               memberSnapshotChildIds: Set(plan.chain.dropFirst()
+                                                   .flatMap { $0.children.compactMap(\.id) }))
                 }
         } catch let error as CreatorPublishError {
             switch error {
@@ -1910,6 +1947,9 @@ final class CloudKitSyncService {
         // 設計 §7.2：這一輪建的（或換的）epoch 現在才算數。
         activateCreatorRecorder(code: code, epoch: outcome.epoch,
                                 generation: outcome.extras.syncState?.generation ?? 0)
+        // 1.17.3（審查 P3-2）：保留狀態只記成功的那一輪（和鏡像一樣）；發布失敗的那一輪不存，下一輪重讀同一批。
+        // 沒變（例如還沒有任何成員）就不重寫檔。
+        if let lastPinDecision, lastPinDecision.state != pinState { store.savePins(lastPinDecision.state, code: code) }
         // PR7 §3.4：這一輪真的寫出去的家長決定出清；await 期間才進佇列的留到下一輪。
         if !consumedDecisions.isEmpty {
             pendingRosterDecisions.removeAll { consumedDecisions.contains($0) }
@@ -1930,6 +1970,7 @@ final class CloudKitSyncService {
         deletionStats.detected = lastDetected.count
         noteCreatorRound(state: lastState, plan: lastPlan, fetch: fetched, outcome: outcome, report: report,
                          hadMirror: publishContext.mirror != nil, deletions: deletionStats,
+                         pins: lastPinDecision?.diagnostic,
                          requestedRedemptionIds: Self.requestedRedemptionIds(of: family.profiles ?? profiles))
 
         // ⑧ 只有 family-<code> 的條件寫入成功才回 true（`syncAndWait` 的語意不變；旅行共享的
@@ -1961,7 +2002,8 @@ final class CloudKitSyncService {
     private func noteCreatorRound(state: CreatorServerState?, plan: MemberMergeGate.MergePlan?,
                                   fetch: MemberRecordStore.BatchFetch?, outcome: CreatorPublishOutcome,
                                   report: CreatorPublishCommit.Report, hadMirror: Bool,
-                                  deletions: CreatorDeletionRoundStats, requestedRedemptionIds: [UUID]) {
+                                  deletions: CreatorDeletionRoundStats, pins: String?,
+                                  requestedRedemptionIds: [UUID]) {
         // §4.6 第 1 條的兩種情況只有鏡像分得出來：這台從沒寫過 ext（沒有鏡像）就是第一次啟用，
         // 不是「被舊版重建」——第一次開啟不該跳「成員需要重新允許」的卡片。
         creatorExtrasRebuilt = (state?.extrasRebuilt ?? false) && hadMirror
@@ -2017,6 +2059,8 @@ final class CloudKitSyncService {
             // 實測前必修 C：配對規則——跟著略過幾筆（含第二輪的扣星跟著退回、§6.5 捨棄的扣星）／退回等扣星幾筆。
             "paired=\(result.pairSkipped.count)/\(result.waitingForPairedDebit.count)",
             "held=\(result.heldForMissingChild.count)",
+            // 1.17.3 3a：指向已永久刪除小孩、這一輪以略過結案的成員事件。
+            "heldResolved=\(outcome.plan.heldResolved)",
             "unexplained=\(report.unexplained.count)",
             "deletions=\(deletions.detected)",
             "delayed=\(deletions.delayed)",
@@ -2027,11 +2071,10 @@ final class CloudKitSyncService {
         if let diagnostic = fetch?.diagnostic { parts.append("fetch=\(diagnostic)") }
         if report.storeSaveFailed { parts.append("store-save-failed") }
         if let plan, !plan.issues.isEmpty { parts.append("issues=\(plan.issues.count)") }
-        // 1.17.2 X1（C1）：這一輪 A／已決定整輪沒修剪（有 active 成員沒讀到）。長期成立時 A 每天多約 20 筆，要查得到。
-        if let plan, let fetch, let pins = CreatorEventPins.make(roster: FamilyRoster(state?.extras.roster),
-                                                                 batch: fetch, plan: plan).diagnostic {
-            parts.append(pins)
-        }
+        // 1.17.2 X1（C1）／1.17.3（審查 P3-2）：保留集合怎麼來的——`pins=suspend(unread|no-identity)`（整輪沒修剪）、
+        // `pins=memory:<n>`（n 位沒讀到、用記憶保留）、`pins=lapsed:<n>`（n 位 30 天以上讀不到、不再擋）。用這一輪 build 算的
+        // 那一份，不重算（重算用的待讀名單會不同）。長期 suspend 時 A 每天多約 20 筆，要查得到。
+        if let pins { parts.append(pins) }
         creatorRoundDiagnostic = parts.joined(separator: " ")
     }
 
@@ -2160,11 +2203,12 @@ final class CloudKitSyncService {
     /// extDecidedStarEvents（這一輪讀到的記錄）才移除；被略過的筆數累計進 `SkippedStarEventsNotice`
     /// （§4.6「家長略過了 N 筆」，事件只會被移除一次，所以提示要持久）。寫檔失敗就這一輪不移除、
     /// 也不累計（下一輪再試；那幾筆本來就會被 `mergeEvents` 濾掉，不會被重送或重算）。
-    private func pruneResolvedMemberOutbox(code: String, extras: FamilyRecordExtras) {
+    private func pruneResolvedMemberOutbox(code: String, extras: FamilyRecordExtras, knownChildIds: Set<UUID>? = nil) {
         // 1.17.1 第二輪審查（P3-1）：`expired` 裡（舊版留下的）有了結局的也一起清，不然 A 修剪之後會被重送。
+        // 1.17.3（H4-4 3c）：`knownChildIds`＝本機 store 裡的小孩；指向已經不在的小孩的略過照樣移除、不累計提示。
         let resolution = MemberOutboxResolution.resolve(
             committed: starOutbox.committedEvents(code: code) + starOutbox.expiredEvents(code: code),
-            applied: extras.applied, decided: extras.decided)
+            applied: extras.applied, decided: extras.decided, knownChildIds: knownChildIds)
         guard !resolution.resolvedIds.isEmpty else { return }
         do {
             try starOutbox.remove(ids: resolution.resolvedIds, code: code)
@@ -2191,6 +2235,16 @@ final class CloudKitSyncService {
             applied: extras.applied, decided: extras.decided, now: Date())
         guard !resolved.isEmpty else { return }
         try? starOutbox.remove(ids: resolved, code: code)
+    }
+
+    /// 1.17.3（審查 P3-9）：`StarEventOutbox.reviveExpired` 的呼叫點（成員路線、§6 閘門之後、upAt 規則之前）。
+    /// 走到這裡＝記錄就是自己的（.mine 或還沒有）、這台在目前世代的 activation 裡。沒有目前世代的 `expired` 就不解記錄、
+    /// 不寫檔。記錄上的事件解不開的那幾筆只是不補 upAt（照樣搬回）。寫檔失敗＝這一輪照舊從 `expired` 送出，下一輪再搬。
+    private func reviveLegacyExpiredMemberEvents(code: String, epoch: String, existing: MemberRecordDTO?) {
+        guard starOutbox.expiredEvents(code: code).contains(where: { $0.ep == epoch }) else { return }
+        let recorded = Set(StarEvent.decodeList(existing?.starEventsJSON).events.map(\.id))
+        _ = try? starOutbox.reviveExpired(epoch: epoch, recordedIds: recorded,
+                                          recordedAt: existing?.modificationDate, code: code)
     }
 
     /// 成員狀態卡的兩個一次性提示（過期、被略過）的筆數，值真的變了才寫。
@@ -2576,7 +2630,8 @@ final class CloudKitSyncService {
         guard !PendingMemberRecordCleanup.entries().isEmpty, Self.isICloudSignedIn else { return }
         memberRecordCleanupInFlight = true
         defer { memberRecordCleanupInFlight = false }
-        await memberStore.drainCleanupQueue()
+        // 1.17.3（P2-1 D3）：「離開／只清除這台」的項目要知道這台的代號，才分得出記錄上哪一個是自己的。
+        await memberStore.drainCleanupQueue(deviceTag: memberDeviceTag)
     }
 
     // MARK: - Fetch (join flow)

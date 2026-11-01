@@ -209,6 +209,59 @@ final class StarEventOutboxTierTests: XCTestCase {
         XCTAssertEqual(outbox.loadHot(code: code).file.archivedCount, 3)
     }
 
+    // MARK: - 1.17.3（審查 P3-9）：舊版留下的 expired 搬回 committed
+
+    /// 1.17.0／1.17.1 第一輪的成員 outbox（單檔、`expired` 是沒有 st／up 的事件陣列）：目前世代的搬回 `events`
+    /// （committed）；在記錄上的補記 upAt＝那一版的伺服器時間，不在記錄上的不補；其他世代的留在 `expired`。
+    /// 搬回之後 upAt 規則認得它們（以前 `expired` 沒有 upAt，X1 C2 對它們不成立）。再搬一次什麼都不動。
+    func testReviveExpiredMovesTheCurrentEpochBackAndStampsWhatIsOnTheRecord() throws {
+        let old = Date().addingTimeInterval(-200 * 86_400)
+        let onRecord = event("adj:on-record", at: old)
+        let notOnRecord = event("adj:not-on-record", at: old)
+        let otherEpoch = StarEvent.general(src: "adj:other-epoch",
+                                           child: UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!,
+                                           dCur: 1, dTot: 1, ep: "ep-0", by: member, at: old, now: Date())
+        let live = event("adj:live")
+        var legacy = StarEventOutboxFile(code: code, epoch: epoch)
+        legacy.events = [StoredStarEvent(event: live, st: .committed)]
+        legacy.expired = [onRecord, notOnRecord, otherEpoch]
+        let text = try XCTUnwrap(String(data: try StarEventOutbox.encoder.encode(legacy), encoding: .utf8))
+        XCTAssertFalse(text.contains("\"up\""), "前置：舊格式沒有 upAt")
+        XCTAssertFalse(text.contains("archivedCount"), "前置：舊格式是單檔")
+        try write(legacy, to: outbox.fileURL(code: code))
+        XCTAssertFalse(outbox.allEvents(code: code).contains { $0.event.id == onRecord.id }, "前置：在 expired、不在 events")
+
+        let recordedAt = Date().addingTimeInterval(-100 * 86_400)
+        let moved = try outbox.reviveExpired(epoch: epoch, recordedIds: [onRecord.id, live.id],
+                                             recordedAt: recordedAt, code: code)
+
+        XCTAssertEqual(moved, 2, "目前世代的兩筆搬回")
+        let byId = Dictionary(uniqueKeysWithValues: outbox.allEvents(code: code).map { ($0.event.id, $0) })
+        XCTAssertEqual(byId[onRecord.id]?.st, .committed)
+        let stamped = try XCTUnwrap(byId[onRecord.id]?.upAt, "在記錄上的補記 upAt")
+        XCTAssertEqual(stamped.timeIntervalSince(recordedAt), 0, accuracy: 1, "upAt＝記錄那一版的伺服器時間")
+        XCTAssertEqual(byId[notOnRecord.id]?.st, .committed)
+        XCTAssertNil(byId[notOnRecord.id]?.upAt, "不在記錄上的不補（寫上記錄那一輪 markUploaded 才記）")
+        XCTAssertNil(byId[live.id]?.upAt, "本來就在 events 的不歸這裡補")
+        XCTAssertEqual(outbox.expiredEvents(code: code).map(\.id), [otherEpoch.id], "其他世代的留在 expired")
+        XCTAssertEqual(Set(outbox.committedEvents(code: code).map(\.id)), [live.id, onRecord.id, notOnRecord.id])
+
+        // 搬回之後和一般事件一樣受 upAt 規則保護：上傳 100 天、記錄上已經沒有、A 也沒有 → 兄弟裝置處理過。
+        let resolved = MemberOutboxResolution.resolvedBySibling(stored: outbox.allEvents(code: code), recordedIds: [],
+                                                                applied: AppliedStarEventSet(),
+                                                                decided: DecidedStarEventSet(), now: Date())
+        XCTAssertEqual(resolved, [onRecord.id], "有 upAt 的那一筆認得出來；沒有 upAt 的照舊送")
+
+        XCTAssertEqual(try outbox.reviveExpired(epoch: epoch, recordedIds: [notOnRecord.id], recordedAt: Date(),
+                                                code: code), 0, "再搬一次：沒有目前世代的 expired，什麼都不動")
+        XCTAssertNil(outbox.allEvents(code: code).first { $0.event.id == notOnRecord.id }?.upAt,
+                     "第二次不會順手補記（那是 markUploaded 的事）")
+        XCTAssertEqual(try outbox.reviveExpired(epoch: "", recordedIds: [], recordedAt: nil, code: code), 0)
+        try outbox.consolidate(code: code)
+        XCTAssertEqual(Set(outbox.committedEvents(code: code).map(\.id)), [live.id, onRecord.id, notOnRecord.id],
+                       "consolidate 之後合併讀取不變")
+    }
+
     // MARK: - 工具
 
     private func event(_ src: String, at: Date = Date()) -> StarEvent {

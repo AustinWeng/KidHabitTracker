@@ -41,6 +41,18 @@ enum MemberRecordName {
         preferred(code: code, me: me) + "-" + suffix
     }
 
+    /// 1.17.3（P2-1 D3）：記錄名裡的家庭代碼（清佇列時本機代碼可能已經清掉，從名字拿）。家庭代碼的字母表沒有 `-`，
+    /// 所以第一個 `-m-` 之前就是代碼；拿到之後再用 `parse` 驗一次形狀。
+    static func familyCode(of recordName: String) -> String? {
+        let head = "family-"
+        guard recordName.hasPrefix(head) else { return nil }
+        let rest = recordName.dropFirst(head.count)
+        guard let marker = rest.range(of: "-m-") else { return nil }
+        let code = String(rest[..<marker.lowerBound])
+        guard !code.isEmpty, parse(recordName, code: code) != nil else { return nil }
+        return code
+    }
+
     struct Parsed: Sendable, Equatable {
         var memberId: String
         /// nil＝用的是預設名字。
@@ -256,6 +268,22 @@ enum MemberUploadState: Sendable, Equatable {
     case submittedWaitingForMerge(at: Date)
     /// 內容、事件、捨棄清單都和記錄上目前的值相同，這一輪不需要寫。
     case upToDate(at: Date)
+    /// 1.17.3（審查 P3-6）：記錄上的那一批已經送出（這一輪寫的，或之前寫的），但還有 `waiting` 筆事件被上傳視窗
+    /// （1.17.2 H4-1）延後、只在這台的 outbox——建立者合併掉記錄上那一批、記錄變小之後，下一輪才送得出去。
+    /// 以前視窗滿而 noChange 時一律說「已是最新」，可是 outbox 裡還有沒送出的事件。
+    case submittedWithBacklog(at: Date, waiting: Int)
+
+    /// 成員路線 ⑦ 寫入（或沒寫）之後的狀態。純函式。
+    /// - Parameters:
+    ///   - wrote: 這一輪有沒有寫入（`saved != nil`）。
+    ///   - events: 這一輪的完整事件（記錄上的 ∪ outbox − A − 已決定；視窗之前的那一份）。
+    ///   - onRecord: 寫完之後（沒寫就是記錄上目前那一版）記錄上的事件 id。
+    /// 完整事件裡有 id 不在記錄上＝被視窗延後 → `.submittedWithBacklog`；沒有延後的才照舊分「已送出」與「已是最新」。
+    static func afterMemberWrite(wrote: Bool, events: [StarEvent], onRecord: Set<UUID>, at: Date) -> MemberUploadState {
+        let waiting = events.reduce(into: 0) { count, event in if !onRecord.contains(event.id) { count += 1 } }
+        if waiting > 0 { return .submittedWithBacklog(at: at, waiting: waiting) }
+        return wrote ? .submittedWaitingForMerge(at: at) : .upToDate(at: at)
+    }
 }
 
 // MARK: - 快照正規化與編碼（§2.4 的 `dataJSON`／`contentHash`）
@@ -650,17 +678,22 @@ struct MemberWriteInputs: Sendable {
     /// 名單上自己的 `absorbedTag` ==  記錄目前的 `recordChangeTag`（建立者已吸收完）。
     var absorbedTagMatches: Bool
     var now: Date
-    /// 1.17.2 H4-1：要不要套上傳視窗（`MemberRecordPlanner.uploadWindow`）。**只有成員路線（⑦）打開**：
-    /// §6 的啟用流程拿「寫上記錄的事件」反推要從 outbox 移除哪些（沒寫上去＝這次捨棄的），套了視窗會把沒送出的
-    /// 事件當成捨棄、從 outbox 刪掉（F2），所以那一條照舊整批寫（和 1.17.1 相同）。
+    /// 1.17.2 H4-1：要不要套上傳視窗（`MemberRecordPlanner.uploadWindow`）。成員路線（⑦）與 1.17.3（審查 P3-1）起的
+    /// §6 啟用（`MemberActivationPlanner.writeInputs`）都打開。§6 以前不套：它拿「寫上記錄的事件」反推要從 outbox 移除
+    /// 哪些，套了視窗會把沒送出的事件當成捨棄刪掉（F2）；1.17.3 起它改用「寫上去的 ∪ outbox」重算出的完整集合扣，和視窗
+    /// 無關。不打開＝整批寫（記錄大小交給 CloudKit 判），只剩測試在用。
     var appliesUploadWindow: Bool
+    /// 1.17.3（審查 P3-1）：視窗裡和「記錄上已有的」一樣一律帶上（配對同進）的事件 id。§6 用它帶上「帶捨棄標記的舊世代
+    /// 扣星」——outbox 裡那一份沒有標記（標記是 `activationEvents` 當場加的），被視窗延後的話，之後成員路線會以沒標記的
+    /// 舊世代扣星送出，建立者改成上卡等確認。成員路線不用（空集合）。
+    var forcedEventIds: Set<UUID>
 
     init(recordName: String, code: String, me: String, existing: MemberRecordDTO?,
          rosterStatus: String?, snapshot: MemberSnapshotPayload?, events: [StarEvent],
          discarded: DiscardList, activation: MemberActivation?, epoch: String,
          baseCanonicalAt: Date? = nil, label: String? = nil, appVersion: String? = nil,
          hasLocalOnlyContent: Bool, differsFromCanonical: Bool, absorbedTagMatches: Bool,
-         now: Date = .now, appliesUploadWindow: Bool = false) {
+         now: Date = .now, appliesUploadWindow: Bool = false, forcedEventIds: Set<UUID> = []) {
         self.recordName = recordName
         self.code = code
         self.me = me
@@ -679,6 +712,7 @@ struct MemberWriteInputs: Sendable {
         self.absorbedTagMatches = absorbedTagMatches
         self.now = now
         self.appliesUploadWindow = appliesUploadWindow
+        self.forcedEventIds = forcedEventIds
     }
 }
 
@@ -780,10 +814,12 @@ enum MemberRecordPlanner {
         // 4. 1.17.2 H4-1：上傳視窗。記錄上已有的事件一律帶上，新的依 at 由舊到新補到預算為止（配對同進）；
         //    光是內容加上記錄上已有的事件就超過整筆預算時，內容延後送出（記錄縮小之後再送）。idle 判定（上面）看的是
         //    **完整的** `inputs.events`；`unchanged`（下面）比的是視窗之後的 id 集合——視窗滿了、又沒有新的結局時是 noChange。
-        //    視窗只在成員路線打開（`appliesUploadWindow`，理由見那個欄位）；沒打開＝和 1.17.1 一樣整批寫。
+        //    視窗在成員路線與 §6 啟用都打開（`appliesUploadWindow`，理由見那個欄位）；沒打開＝和 1.17.1 一樣整批寫。
+        //    1.17.3（P3-1）：`forcedEventIds` 和記錄上已有的走同一條「一律帶上、配對同進」規則。
         let window = inputs.appliesUploadWindow && !idle
             ? uploadWindow(events: inputs.events,
-                           recordedIds: Set(StarEvent.decodeList(inputs.existing?.starEventsJSON).events.map(\.id)),
+                           recordedIds: Set(StarEvent.decodeList(inputs.existing?.starEventsJSON).events.map(\.id))
+                               .union(inputs.forcedEventIds),
                            dataBytes: inputs.snapshot?.dataJSON.count ?? 0,
                            otherBytes: otherFieldBytes(dto) + (inputs.snapshot?.contentHash.utf8.count ?? 0))
             : UploadWindow(events: inputs.events, deferContent: false)
@@ -833,6 +869,13 @@ enum MemberRecordPlanner {
     static let uploadRecordBytesTarget = 900_000
     /// 字串欄位（recordName、familyCode、memberId、state、epoch、label、appVersion…）與 CloudKit 記錄本身的開銷。
     static let uploadRecordOverheadBytes = 8_192
+    /// 1.17.3（H4-4 3b，審查 P3-4）：記錄上已有的事件（一律全帶）吃掉事件預算時，新事件仍保留的預算（約 110 筆）。
+    /// 記錄上永遠沒有結局的事件（例如指向已永久刪除小孩、建立者一直 held 的）佔滿 512 KB 時，同一個 Apple ID 的新星星
+    /// 才不會永遠送不出去。代價：視窗滿而建立者還沒來消化時，每一輪再多送最多這麼多，直到整筆 `uploadRecordBytesTarget`。
+    static let uploadNewEventReserveBytes = 32_000
+    /// 保留預算那一段新事件（超過 `uploadEventBytesCap` 的部分）在內容還放得下時，整筆照「帶內容」算、再留這麼多空間給
+    /// 下一輪的第一組新事件——不讓保留預算自己把內容擠成延後送出（見 `uploadWindow`）。一組（含配對）通常 < 1 KB。
+    static let uploadReserveSlackBytes = 4_096
 
     struct UploadWindow: Sendable, Equatable {
         /// 這一輪寫上記錄的事件（順序照 `events` 原樣）。
@@ -848,6 +891,11 @@ enum MemberRecordPlanner {
     ///   對得上、也在 `events` 裡的配對那一筆同進。
     /// - 停止條件：事件 JSON 累計超過 `eventBytesCap`，或整筆（dataJSON＋事件＋`otherBytes`＋開銷）超過
     ///   `recordBytesTarget`——放不下的那一組和之後的都留到下一窗（不跳過去塞比較小的，保持由舊到新）。
+    ///   1.17.3（H4-4 3b）：事件上限取 `max(eventBytesCap, 記錄上已有的＋newEventReserveBytes)`——記錄上已有的吃滿預算時，
+    ///   新事件至少還能送 `newEventReserveBytes`；記錄上已有的不到「預算 − 保留」時就是原本的預算，結果逐位元組相同。
+    ///   保留預算那一段（超過 `eventBytesCap` 的新事件）另有一條：內容沒有延後時，整筆照「帶內容」算、再留
+    ///   `uploadReserveSlackBytes` 給下一輪的第一組——建立者久未開時，視窗滿的成員每一輪都會用到保留預算，不擋的話幾輪之後
+    ///   記錄長到 900 KB，下一輪的 `deferContent` 就會因為保留預算自己長出來的事件而把內容延後到建立者消化完。
     /// - 光是 dataJSON 加上已在記錄上的事件（還有新事件時，再加最舊的那一組）就超過 `recordBytesTarget` →
     ///   `deferContent`，之後的計算不算 dataJSON。多算「最舊的那一組」是為了保證每一輪至少送得出一組：內容剛好卡在
     ///   預算邊緣時，不延後內容的話新事件會永遠送不出去。
@@ -856,7 +904,8 @@ enum MemberRecordPlanner {
                              dataBytes: Int,
                              otherBytes: Int,
                              eventBytesCap: Int = uploadEventBytesCap,
-                             recordBytesTarget: Int = uploadRecordBytesTarget) -> UploadWindow {
+                             recordBytesTarget: Int = uploadRecordBytesTarget,
+                             newEventReserveBytes: Int = uploadNewEventReserveBytes) -> UploadWindow {
         guard !events.isEmpty else { return UploadWindow(events: [], deferContent: false) }
         let encoder = MemberRecordCoder.encoder
         var sizes: [UUID: Int] = [:]
@@ -880,6 +929,8 @@ enum MemberRecordPlanner {
         }
 
         for event in events where recordedIds.contains(event.id) { take(group(of: event)) }
+        // 1.17.3（H4-4 3b）：記錄上已有的照樣全帶，新事件的上限至少比它們多一份保留預算。整筆上限與 deferContent 不變。
+        let effectiveCap = max(eventBytesCap, eventBytes + newEventReserveBytes)
         let fixedBytes = otherBytes + uploadRecordOverheadBytes
         let fresh = events.filter { !included.contains($0.id) }
             .sorted { ($0.at, $0.id.uuidString) < ($1.at, $1.id.uuidString) }
@@ -892,8 +943,12 @@ enum MemberRecordPlanner {
         for event in fresh where !included.contains(event.id) {
             let members = group(of: event).filter { !included.contains($0.id) }
             let groupBytes = members.reduce(0) { $0 + size($1) }
-            guard eventBytes + groupBytes <= eventBytesCap,
-                  contentBytes + eventBytes + groupBytes + fixedBytes <= recordBytesTarget else { break }
+            let after = eventBytes + groupBytes
+            // 3b 保留預算那一段：內容還在這一筆上時，不讓它把內容擠成下一輪延後送出（見上面的說明）。
+            let reserveFits = after <= eventBytesCap || deferContent
+                || dataBytes + after + fixedBytes + uploadReserveSlackBytes <= recordBytesTarget
+            guard after <= effectiveCap, reserveFits,
+                  contentBytes + after + fixedBytes <= recordBytesTarget else { break }
             take(members)
         }
         return UploadWindow(events: events.filter { included.contains($0.id) }, deferContent: deferContent)
@@ -938,6 +993,46 @@ enum MemberRecordPlanner {
 
     private static func eventIds(_ data: Data?) -> Set<UUID> {
         Set(StarEvent.decodeList(data).events.map(\.id))
+    }
+
+    // MARK: 離開（1.17.3 審查 P2-1，設計 DESIGN_sync_followups_2.md 第 1 節 D1）
+
+    /// 「離開家庭／只清除這台」要怎麼收自己 Apple ID 的那一筆記錄。
+    ///
+    /// 同一個 Apple ID 的所有成員裝置共用一筆記錄（§2.4）。以前任何一台離開都整筆告別＋刪除：還在用的兄弟裝置
+    /// （例如閒置的 iPad）回來時記錄不見了，被迫重走 §6 第一次啟用（啟用後的修改被當成「單向期間的修改」捨棄），
+    /// outbox 裡已套用、A 又修剪掉的事件被寫回、建立者再套用一次（P2-1）。
+    enum DepartureDecision: Sendable, Equatable {
+        /// 同一個 Apple ID 還有別台在用：只摘掉這台的代號、清掉 dataJSON／contentHash，記錄留給那幾台。
+        case detach(MemberRecordDTO)
+        /// 這台是最後一台（或記錄上根本沒有啟用狀態）：照 §3.5 告別寫入（state＝left、清內容與事件）再刪除。
+        case retireWhole
+    }
+
+    /// 純函式。`existing` 是剛讀到、身分驗證過的「自己的那一筆」；`deviceTag` 是這台的代號（`MemberActivation.deviceTag`）。
+    ///
+    /// * `activation` 沒有值、`reviewedByDevice` 是空的、或只剩自己 → `.retireWhole`。
+    /// * `activation` 有值但解不開（比這台新的格式）→ `.detach`，但**不寫 activation**：看不懂的不刪。
+    /// * 其餘 → `.detach`：同一個 `activatedAt`／`generation`，`reviewedByDevice` 去掉自己（自己本來就不在也照樣 detach）。
+    ///
+    /// detach 的 `clearedFields` **剛好是** dataJSON、contentHash：兄弟還在的話，它下一輪必然重寫自己的內容（`unchanged`
+    /// 比 contentHash）；兄弟其實已經不在的話，留下的只剩 idle 等級的欄位（F14 既有的接受範圍）。**不設 state**（left 會讓
+    /// 兄弟的 upAt 規則停用，idle 有被建立者整筆跳過的風險）、**不碰** starEventsJSON（多清就是 F2：這台已送出、建立者還沒
+    /// 套用的事件跟著不見）、discardedJSON、label、epoch——`memberFields` 不寫 nil 欄位，它們原樣留著。
+    static func departure(existing: MemberRecordDTO, deviceTag: String, now: Date) -> DepartureDecision {
+        guard let data = existing.activation else { return .retireWhole }
+        var dto = MemberRecordDTO(recordName: existing.recordName)
+        dto.familyCode = existing.familyCode
+        dto.memberId = existing.memberId
+        dto.updatedAt = now
+        dto.clearedFields = [MemberRecordDTO.Field.dataJSON, MemberRecordDTO.Field.contentHash]
+        guard let activation = MemberActivation.decode(data) else { return .detach(dto) }
+        let others = activation.reviewedByDevice.filter { $0 != deviceTag }
+        guard !others.isEmpty else { return .retireWhole }
+        dto.activation = MemberActivation(activatedAt: activation.activatedAt,
+                                          generation: activation.generation,
+                                          reviewedByDevice: others).encoded()
+        return .detach(dto)
     }
 }
 
@@ -1051,12 +1146,19 @@ struct MemberRecordStore: Sendable {
     enum RetireReason: String, Sendable, Equatable {
         /// 被建立者移除：規格說「停止寫入，刪自己的記錄」——**一個欄位都不再寫**。
         case removed
-        /// 自己離開／清除這台／整個家庭被刪除：先把內容清空再刪，刪不掉也不會把
-        /// 200–300 KB 的家庭資料留在公開庫（F14）。
+        /// 整個家庭被刪除（§3.6）：先把內容清空再刪，刪不掉也不會把 200–300 KB 的家庭資料留在公開庫（F14）。
+        /// 那是整個 Apple ID 的事，每台都會自己刪，所以不看同一個 Apple ID 的其他裝置。
         case leaving
+        /// 1.17.3（審查 P2-1）：這台自己「離開家庭／只清除這台」。記錄上的 activation 還有同一個 Apple ID 其他裝置的代號
+        /// → 只摘掉這台的代號、清掉 dataJSON（`MemberRecordPlanner.departure`），記錄留給那幾台；這台是最後一台才照
+        /// `.leaving` 告別＋刪除。`MemberDeparture.retire()` 的預設。
+        case detaching
     }
 
-    /// 回傳 true＝記錄已經不在伺服器上（刪掉了，或本來就沒有）。
+    /// 回傳 true＝這台在伺服器上的部分已經收乾淨：記錄刪掉了（或本來就沒有），或是（`.detaching`）只摘掉了這台的代號、
+    /// 記錄留給同一個 Apple ID 的其他裝置。false＝沒做完，已經排進重試佇列（或身分不明、不排）。
+    ///
+    /// `deviceTag`：這台的代號，只有 `.detaching` 用得到（nil 當成空字串＝不摘任何代號）。
     @discardableResult
     func retire(recordName: String,
                 base: MemberRecordDTO?,
@@ -1064,8 +1166,28 @@ struct MemberRecordStore: Sendable {
                 me: String,
                 reason: RetireReason,
                 now: Date = .now,
-                defaults: UserDefaults = .standard) async -> Bool {
-        if reason == .leaving, let base, base.dataJSON != nil || base.state != MemberRecordState.left {
+                defaults: UserDefaults = .standard,
+                deviceTag: String? = nil) async -> Bool {
+        if reason == .detaching {
+            return await detach(recordName: recordName, base: base, code: code, me: me, now: now,
+                                defaults: defaults, deviceTag: deviceTag ?? "")
+        }
+        return await retireWhole(recordName: recordName, base: base, code: code, me: me, reason: reason,
+                                 now: now, defaults: defaults, queueMode: nil)
+    }
+
+    /// §3.5 的告別寫入＋刪除（`.leaving`、`.removed`，以及 `.detaching` 判定為最後一台時）。
+    /// `queueMode`：刪不掉時佇列項目記哪一種（`.detaching` 記 detach：清佇列時重讀記錄、照 `departure` 再判一次，
+    /// 這段期間同一個 Apple ID 又有別台加入的話，就只摘代號、不刪掉它正在用的記錄）。
+    private func retireWhole(recordName: String,
+                             base: MemberRecordDTO?,
+                             code: String,
+                             me: String,
+                             reason: RetireReason,
+                             now: Date,
+                             defaults: UserDefaults,
+                             queueMode: String?) async -> Bool {
+        if reason != .removed, let base, base.dataJSON != nil || base.state != MemberRecordState.left {
             var farewell = MemberRecordDTO(recordName: recordName)
             farewell.familyCode = code
             farewell.memberId = me
@@ -1084,8 +1206,81 @@ struct MemberRecordStore: Sendable {
             PendingMemberRecordCleanup.remove(recordName, in: defaults)
             return true
         } catch {
-            PendingMemberRecordCleanup.enqueue(recordName, now: now, in: defaults)
+            PendingMemberRecordCleanup.enqueue(recordName, mode: queueMode, now: now, in: defaults)
             return false
+        }
+    }
+
+    /// 1.17.3（P2-1 D2）：`.detaching`。`departure` 說還有別台 → 條件寫入「少一個代號的 activation＋清掉 dataJSON」，
+    /// **不刪、不進佇列**；`serverRecordChanged`（同一個 Apple ID 的另一台剛寫過）→ 以記錄名重讀、重算，最多
+    /// `maxRetries` 次（同 `save(plan:…)`）；寫入失敗（離線、重試用盡）→ 佇列記 detach。說是最後一台 → `retireWhole`。
+    private func detach(recordName: String,
+                        base: MemberRecordDTO?,
+                        code: String,
+                        me: String,
+                        now: Date,
+                        defaults: UserDefaults,
+                        deviceTag: String,
+                        maxRetries: Int = 2) async -> Bool {
+        var current = base
+        var attempt = 0
+        while true {
+            if current == nil {
+                switch await refetchMine(recordName: recordName, code: code, me: me) {
+                case .mine(let dto):
+                    current = dto
+                case .missing:
+                    PendingMemberRecordCleanup.remove(recordName, in: defaults)
+                    return true
+                case .undecided:
+                    PendingMemberRecordCleanup.enqueue(recordName, mode: PendingMemberRecordCleanup.Mode.detach,
+                                                       now: now, in: defaults)
+                    return false
+                }
+            }
+            guard let record = current else { return false }
+            switch MemberRecordPlanner.departure(existing: record, deviceTag: deviceTag, now: now) {
+            case .retireWhole:
+                return await retireWhole(recordName: record.recordName, base: record, code: code, me: me,
+                                         reason: .detaching, now: now, defaults: defaults,
+                                         queueMode: PendingMemberRecordCleanup.Mode.detach)
+            case .detach(let dto):
+                do {
+                    _ = try await save(dto, base: record)
+                    PendingMemberRecordCleanup.remove(record.recordName, in: defaults)
+                    return true
+                } catch let error as FamilyCloudError where error.effectiveCode == .unknownItem {
+                    // 記錄在這段期間被刪掉了（例如最後一台舊版兄弟離開）：沒有東西要收。
+                    PendingMemberRecordCleanup.remove(record.recordName, in: defaults)
+                    return true
+                } catch let error as FamilyCloudError where error.effectiveCode == .serverRecordChanged
+                            && attempt < maxRetries {
+                    attempt += 1
+                    current = nil
+                } catch {
+                    PendingMemberRecordCleanup.enqueue(record.recordName, mode: PendingMemberRecordCleanup.Mode.detach,
+                                                       now: now, in: defaults)
+                    return false
+                }
+            }
+        }
+    }
+
+    /// 以記錄名重讀自己的那一筆（離開的衝突重試與清佇列用：名字已知，不必像 `locateMine` 從預設名字找起）。
+    /// 讀回來要通過三者一致而且就是這台的 Apple ID 才算數——不是自己的（換了 Apple ID、名字被搶）就不碰。
+    private enum Refetch { case mine(MemberRecordDTO), missing, undecided }
+
+    private func refetchMine(recordName: String, code: String, me: String) async -> Refetch {
+        guard let fetched = try? await gateway.fetchMemberRecords(names: [recordName]), let first = fetched.first else {
+            return .undecided
+        }
+        switch first {
+        case .found(let dto):
+            return MemberRecordPlanner.isMine(dto, code: code, me: me) ? .mine(dto) : .undecided
+        case .missing:
+            return .missing
+        case .failed:
+            return .undecided
         }
     }
 
@@ -1094,17 +1289,20 @@ struct MemberRecordStore: Sendable {
     ///
     /// `.undecided`（離線、查詢失敗）時**不猜**：記下預設名字進重試佇列，下次開 App、
     /// iCloud 可用時再刪。絕不用亂數後綴建新記錄，也不當成「本來就沒有」。
+    /// 1.17.3（P2-1）：`.detaching` 記成 detach（清佇列時重讀記錄、照 `departure` 決定），不是刪除。
     @discardableResult
     func retireMine(code: String, me: String, reason: RetireReason,
-                    now: Date = .now, defaults: UserDefaults = .standard) async -> Bool {
+                    now: Date = .now, defaults: UserDefaults = .standard,
+                    deviceTag: String? = nil) async -> Bool {
         switch await locateMine(code: code, me: me) {
         case .mine(let dto):
             return await retire(recordName: dto.recordName, base: dto, code: code, me: me,
-                                reason: reason, now: now, defaults: defaults)
+                                reason: reason, now: now, defaults: defaults, deviceTag: deviceTag)
         case .absent:
             return true   // 伺服器上沒有這一筆，沒有東西要收
         case .undecided:
             PendingMemberRecordCleanup.enqueue(MemberRecordName.preferred(code: code, me: me),
+                                               mode: reason == .detaching ? PendingMemberRecordCleanup.Mode.detach : nil,
                                                now: now, in: defaults)
             return false
         }
@@ -1112,12 +1310,31 @@ struct MemberRecordStore: Sendable {
 
     /// App 啟動與回前景時各試一次（`isICloudSignedIn` 為真才呼叫）。
     /// 回傳這一輪成功清掉的筆數。
+    ///
+    /// 1.17.3（P2-1 D3）：
+    /// * mode＝nil（1.17.0–1.17.2 留下的、被移出、家庭被刪除）→ 照舊直接刪。
+    /// * mode＝detach（「離開／只清除這台」）→ 記錄名屬於這台**目前的**家庭代碼＝這台又加入同一個家庭、正在用這筆記錄
+    ///   → 跳過（成員路線 ⑦ 寫入成功時撤掉）；否則以記錄名重讀：自己的 → 照 `departure` 只摘代號或告別＋刪除；
+    ///   不在 → 移除項目；其他錯誤、身分不明 → 留著下次再試。不認得的 mode 一律當 detach（只摘代號不會毀掉別人的資料）。
+    /// * 代碼在**這裡**讀，不在 `CloudKitSyncService.retryPendingMemberRecordCleanup`：那邊用原始碼比對釘住「重試不看家庭
+    ///   代碼」（離開之後代碼已清，只靠這份佇列）。`deviceTag` 是清理當下這台的代號（裝置識別碼在 App 重裝、只清除這台之後
+    ///   不變），不存進佇列。
     @discardableResult
-    func drainCleanupQueue(now: Date = .now, defaults: UserDefaults = .standard) async -> Int {
+    func drainCleanupQueue(now: Date = .now, defaults: UserDefaults = .standard,
+                           deviceTag: String? = nil) async -> Int {
         let pending = PendingMemberRecordCleanup.entries(now: now, in: defaults)
         guard !pending.isEmpty else { return 0 }
+        let currentCode = defaults.string(forKey: "familyCode") ?? ""
+        let runnable = pending.filter { entry in
+            guard entry.mode != nil, !currentCode.isEmpty else { return true }
+            return MemberRecordName.parse(entry.recordName, code: currentCode) == nil
+        }
         var removed = 0
-        for entry in pending.prefix(PendingMemberRecordCleanup.maxPerAttempt) {
+        for entry in runnable.prefix(PendingMemberRecordCleanup.maxPerAttempt) {
+            if entry.mode != nil {
+                if await drainDetaching(entry, now: now, defaults: defaults, deviceTag: deviceTag) { removed += 1 }
+                continue
+            }
             do {
                 try await gateway.deleteRecord(name: entry.recordName)
                 PendingMemberRecordCleanup.remove(entry.recordName, in: defaults)
@@ -1130,6 +1347,25 @@ struct MemberRecordStore: Sendable {
             }
         }
         return removed
+    }
+
+    /// D3 的 detach 項目。家庭代碼從記錄名拿（本機代碼可能已經清掉）。拿不到這台的代號或身分就留著下次再試——
+    /// 不知道自己是誰，就分不出哪一個代號是自己的。
+    private func drainDetaching(_ entry: PendingMemberRecordCleanup.Entry, now: Date, defaults: UserDefaults,
+                                deviceTag: String?) async -> Bool {
+        guard let deviceTag, !deviceTag.isEmpty,
+              let code = MemberRecordName.familyCode(of: entry.recordName),
+              let me = await gateway.currentUserRecordName(), !me.isEmpty else { return false }
+        switch await refetchMine(recordName: entry.recordName, code: code, me: me) {
+        case .missing:
+            PendingMemberRecordCleanup.remove(entry.recordName, in: defaults)
+            return true
+        case .undecided:
+            return false
+        case .mine(let dto):
+            return await retire(recordName: dto.recordName, base: dto, code: code, me: me, reason: .detaching,
+                                now: now, defaults: defaults, deviceTag: deviceTag)
+        }
     }
 
     /// 診斷代號——**不含 recordName、不含 Apple ID、不含家庭代碼**（PR3 的規則）。
@@ -1163,9 +1399,18 @@ enum PendingMemberRecordCleanup {
     static let retentionDays = 180
     static let maxPerAttempt = 5
 
+    /// 1.17.3（P2-1 D3）：佇列項目的 `mode`。
+    enum Mode {
+        /// 「離開／只清除這台」：清理時重讀記錄，照 `MemberRecordPlanner.departure` 只摘代號或告別＋刪除。
+        static let detach = "detach"
+    }
+
     struct Entry: Codable, Sendable, Equatable {
         var recordName: String
         var queuedAt: Date
+        /// 1.17.3（P2-1 D3）：nil＝刪除（1.17.0–1.17.2 留下的項目、被移出、家庭被刪除）；`Mode.detach`＝離開／只清除這台。
+        /// optional key：舊 build 解碼時忽略、重寫時丟掉（只有降版才遇到，那一筆就照舊刪除）。
+        var mode: String? = nil
     }
 
     static func entries(now: Date = .now, in defaults: UserDefaults = .standard) -> [Entry] {
@@ -1175,11 +1420,13 @@ enum PendingMemberRecordCleanup {
         return kept
     }
 
-    static func enqueue(_ recordName: String, now: Date = .now, in defaults: UserDefaults = .standard) {
+    /// 同名的項目已經在佇列裡就不動（保留先排進去的那一筆與它的 mode）。
+    static func enqueue(_ recordName: String, mode: String? = nil, now: Date = .now,
+                        in defaults: UserDefaults = .standard) {
         guard !recordName.isEmpty else { return }
         var current = entries(now: now, in: defaults)
         guard !current.contains(where: { $0.recordName == recordName }) else { return }
-        current.append(Entry(recordName: recordName, queuedAt: now))
+        current.append(Entry(recordName: recordName, queuedAt: now, mode: mode))
         write(current, in: defaults)
     }
 

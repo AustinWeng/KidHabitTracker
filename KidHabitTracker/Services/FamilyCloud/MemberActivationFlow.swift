@@ -210,6 +210,26 @@ enum MemberActivationPlanner {
         }
     }
 
+    /// 1.17.3（審查 P2-A）：§6 寫入遇到 `serverRecordChanged`、重讀之後的 activation。以**重讀到的那一版**為底：
+    /// 同一代就把這台的代號聯集進去（同一個 Apple ID 的另一台在畫面開著的期間剛加進來或剛離開的代號都照那一版）；
+    /// 沒有 activation 或不是這一代，就是這一代只有這台檢視過（同 `.firstTime`／`.generationChanged`）。
+    /// 以前沿用掃描時算好的那一份：B2「只清除這台」剛摘掉的代號會被寫回去（之後最後一台離開只摘自己的代號、留下孤兒記錄），
+    /// 剛完成 §6.4 的兄弟代號會被拿掉（它下一輪被迫重檢視）。
+    static func activationForConflictRetry(fresher: MemberActivation?, deviceTag: String,
+                                           generation: Int64, now: Date) -> MemberActivation {
+        if let fresher, fresher.generation == generation { return fresher.reviewed(adding: deviceTag) }
+        return MemberActivation(activatedAt: now, generation: generation, reviewedByDevice: [deviceTag])
+    }
+
+    /// 1.17.3（審查 P2-A）：成員路線 ⑦ 寫入遇到 `serverRecordChanged`、重讀之後的 activation。重讀到的那一版仍是這一代、
+    /// 仍有這台的代號（`mode` 判定為 nil，和同步閘門同一個判定）才用它——同一個 Apple ID 其他台剛加進來或剛摘掉的代號照那一版；
+    /// 不是的話回 nil：這一輪不寫（`plan` 回 `.notActivated`），下一輪照記錄重判 §6，絕不把讀到之前的舊代號清單寫回去。
+    static func memberRouteActivationForConflictRetry(fresher: MemberActivation?, generation: Int64,
+                                                      deviceTag: String) -> MemberActivation? {
+        guard let fresher, mode(activation: fresher, generation: generation, deviceTag: deviceTag) == nil else { return nil }
+        return fresher
+    }
+
     /// 記錄上既有的清單 ∪ 這一次新捨棄的（§6.2 第 4 步、§6.4）。
     static func discardList(existing: DiscardList, report: LegacyChangeReport) -> DiscardList {
         existing.merged(with: LegacyChangeScanner.discardList(from: report))
@@ -433,6 +453,10 @@ enum MemberActivationPlanner {
     /// - Parameter events: `activationEvents(…)` 的結果（實測前必修 C 第二輪）：舊世代的扣星帶著捨棄標記、
     ///   舊世代的退回與同一個 Apple ID 另一台已送出的目前世代事件原樣留著；其餘舊世代事件照舊不送
     ///   （§6.2 第 3 步、F17）。
+    /// - Parameters:
+    ///   - appliesUploadWindow: 1.17.3（審查 P3-1）：`performActivation` 傳 true——積壓超過一窗時只寫一窗，其餘留在
+    ///     outbox，之後由成員路線分輪送出（以前整批寫，超過 1 MB 就 `record-too-large`、每次重試都一樣）。
+    ///   - forcedEventIds: 一律帶上的事件（`performActivation` 傳帶捨棄標記的舊世代扣星，配對退回跟著同進）。
     static func writeInputs(recordName: String,
                             code: String,
                             me: String,
@@ -445,7 +469,9 @@ enum MemberActivationPlanner {
                             baseCanonicalAt: Date?,
                             label: String?,
                             appVersion: String?,
-                            now: Date) -> MemberWriteInputs {
+                            now: Date,
+                            appliesUploadWindow: Bool = false,
+                            forcedEventIds: Set<UUID> = []) -> MemberWriteInputs {
         MemberWriteInputs(
             recordName: recordName, code: code, me: me, existing: existing,
             rosterStatus: rosterStatus, snapshot: nil,
@@ -453,7 +479,8 @@ enum MemberActivationPlanner {
             discarded: discarded, activation: activation, epoch: epoch,
             baseCanonicalAt: baseCanonicalAt, label: label, appVersion: appVersion,
             hasLocalOnlyContent: false, differsFromCanonical: false,
-            absorbedTagMatches: false, now: now
+            absorbedTagMatches: false, now: now,
+            appliesUploadWindow: appliesUploadWindow, forcedEventIds: forcedEventIds
         )
     }
 }
@@ -771,13 +798,20 @@ final class MemberActivationCoordinator {
                 rosterStatus: rosterStatus, discarded: discarded, activation: activation,
                 epoch: epoch, events: events, baseCanonicalAt: baseCanonicalAt,
                 label: MemberRecordLabel.stored(code: code, in: defaults),
-                appVersion: appVersion, now: now
+                appVersion: appVersion, now: now,
+                // 1.17.3（審查 P3-1）：§6 也套上傳視窗——積壓超過一窗時寫一窗，其餘留在 outbox 由成員路線分輪送出。
+                // 帶捨棄標記的舊世代扣星一律帶上（配對退回同進）：outbox 裡那一份沒有標記，延後的話之後會以沒標記的
+                // 舊世代扣星送出，建立者改成上卡等確認。
+                appliesUploadWindow: true,
+                forcedEventIds: Set(events.filter(\.discarded).map(\.id))
             )
             let store = MemberRecordStore(gateway: gateway)
             let plan = MemberRecordPlanner.plan(inputs)
-            var writtenEvents = events
+            let retryDeviceTag = deviceTag
+            let retryGeneration = generation
+            let saved: MemberRecordDTO?
             do {
-                let saved = try await store.save(plan: plan, code: code, me: me) { fresher in
+                saved = try await store.save(plan: plan, code: code, me: me) { fresher in
                     var next = inputs
                     next.existing = fresher
                     next.recordName = fresher?.recordName ?? recordName
@@ -787,29 +821,38 @@ final class MemberActivationCoordinator {
                         recorded: StarEvent.decodeList(fresher?.starEventsJSON).events,
                         outbox: ownEvents, applied: applied, decided: decided, epoch: epoch,
                         excludedChildIds: localOnlyChildren)
+                    next.forcedEventIds = Set(next.events.filter(\.discarded).map(\.id))
+                    // 1.17.3（審查 P2-A）：activation 也以重讀到的那一版為底重算（不沿用掃描時的代號清單）。
+                    next.activation = MemberActivationPlanner.activationForConflictRetry(
+                        fresher: MemberActivation.decode(fresher?.activation), deviceTag: retryDeviceTag,
+                        generation: retryGeneration, now: now)
                     return MemberRecordPlanner.plan(next)
-                }
-                if let saved {
-                    existingRecord = saved
-                    // 衝突重試時真正寫上去的是重算過的那一批；伺服器回來的記錄沒帶事件欄位時沿用 `events`。
-                    if let json = saved.starEventsJSON { writtenEvents = StarEvent.decodeList(json).events }
                 }
             } catch let error as FamilyCloudError {
                 throw MemberActivationError.recordWriteFailed(MemberRecordStore.diagnostic(error))
             }
+            if let saved { existingRecord = saved }
 
-            // ⑤ 1.17.1 第二輪（C）：**不再整檔清 outbox**。這一次考慮過、卻沒有帶上記錄的事件（§6.5 捨棄的舊世代事件、
+            // ⑤ 1.17.1 第二輪（C）：**不再整檔清 outbox**。這一次考慮過、卻被規則丟掉的事件（§6.5 捨棄的舊世代事件、
             //    §6.3 只在這台的小孩的事件、已經有結局的）才移除——留著的話下一輪會被當成待送事件再送一次。帶上記錄的
             //    留著（記錄與 outbox 是同一批，建立者套用／決定之後照常移除，I5）；③b 之後才記的事件（④ 等網路的那段
             //    期間）不在這一批裡，原樣留著，下一輪 ⑥ 送出——整檔清空會把它們丟掉，星星改了、事件卻沒了（F2）。
-            let dropped = Set(ownEvents.map(\.id)).subtracting(writtenEvents.map(\.id))
+            //    1.17.3（審查 P3-1，E3）：「規則要留的」用完整集合算——寫上去的（含同一個 Apple ID 另一台的；沒寫＝記錄上
+            //    目前那一版）∪ 這台 outbox，照 `activationEvents` 逐筆過濾，和視窗無關。被視窗延後的一定在裡面，不會被當成
+            //    捨棄刪掉（以前用「寫上去的」反推，開了視窗就是 F2）。
+            let onRecord = StarEvent.decodeList(existingRecord?.starEventsJSON).events
+            let fullAfter = MemberActivationPlanner.activationEvents(
+                recorded: onRecord, outbox: ownEvents, applied: applied, decided: decided,
+                epoch: epoch, excludedChildIds: localOnlyChildren)
+            let dropped = Set(ownEvents.map(\.id)).subtracting(fullAfter.map(\.id))
             try? outbox.remove(ids: dropped, code: code)
             activateRecorder(session)
             existingDiscarded = discarded
-            // ⑥ 衝突重試時真正寫上去的那一批可能不一樣（同一個 Apple ID 的另一台剛寫過）：照它再重算一次。
-            if Set(writtenEvents.map(\.id)) != Set(events.map(\.id)) {
+            // ⑥ 衝突重試時記錄上可能多了同一個 Apple ID 另一台剛寫的事件：照完整集合再重算一次（被視窗延後的照樣算進去，
+            //    和 ④ 之後每一輪 ⑥a 的顯示值一致）。§6 不記 upAt：upAt 只由成員路線對**記錄上的**事件補記（1.17.2 X1）。
+            if Set(fullAfter.map(\.id)) != Set(events.map(\.id)) {
                 refreshKeptStars(family: family, profiles: profiles, context: context,
-                                 events: writtenEvents, epoch: epoch, excludedChildIds: discarded.profileIds, now: now)
+                                 events: fullAfter, epoch: epoch, excludedChildIds: discarded.profileIds, now: now)
             }
             phase = .activated
         } catch let error as MemberActivationError {

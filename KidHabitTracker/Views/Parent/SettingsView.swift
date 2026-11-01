@@ -106,6 +106,8 @@ struct SettingsView: View {
     @State private var memberDepartureConfirmed = false
     /// 1.17.1 第二輪（H3）：建立者「只清除這台」前，送一次之後還沒發布的星星變動與刪除紀錄（非 nil＝要確認）。
     @State private var creatorUnpublished: MemberDeparture.CreatorReadiness?
+    /// 1.17.3（審查 P3-7 的文案）：上面兩個確認框出現時，雙向同步是不是暫停中（開關關閉）——是的話不說「先連上網路再試」。
+    @State private var departureWhileTwoWayPaused = false
     @State private var lastSyncCheck: Date?
     @State private var syncDiagnostics: CloudKitSharingService.SyncDiagnostics?
     @State private var isCheckingSync = false
@@ -445,7 +447,7 @@ struct SettingsView: View {
                     armDeferredDeviceWipe()
                 }
             } message: {
-                Text("這台還有 \(unsentStarEvents ?? 0) 筆星星變動沒有傳回家庭，清除之後就送不出去了。要先連上網路再試一次嗎？")
+                Text(TwoWaySyncNoticeText.memberDepartureUnsent(unsentStarEvents ?? 0, paused: departureWhileTwoWayPaused))
             }
             // 1.17.1 第二輪（H3）：建立者裝置同一件事——outbox 與刪除紀錄還沒發布出去時要家長確認。
             .alert("還有變動沒有發布給家庭", isPresented: creatorUnpublishedBinding, presenting: creatorUnpublished) { _ in
@@ -456,7 +458,7 @@ struct SettingsView: View {
                     armDeferredDeviceWipe()
                 }
             } message: { readiness in
-                Text("這台還有 \(readiness.unpublishedStarEvents) 筆星星變動、\(readiness.unpublishedDeletionEntries) 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？")
+                Text(TwoWaySyncNoticeText.creatorDepartureUnpublished(readiness, paused: departureWhileTwoWayPaused))
             }
             .alert(
                 "刪除整個家庭",
@@ -1390,6 +1392,8 @@ struct SettingsView: View {
                     _ = await syncService.syncAndWait(family: family, profiles: profiles, context: context)
                 }
                 if readiness.needsConfirmation && !confirmed {
+                    // 1.17.3：開關關閉（狀態卡「雙向同步暫停中」）時要等雙向同步恢復才送得出去，不說「先連上網路再試」。
+                    departureWhileTwoWayPaused = syncService.memberPausedStarEvents != nil
                     unsentStarEvents = readiness.unsentStarEvents
                     return
                 }
@@ -1401,21 +1405,25 @@ struct SettingsView: View {
         }
         // 1.17.1 第二輪（H3）：建立者路線也先送一次——上次加星或刪除後離線的話，outbox 與
         // PendingPublishJournal 裡還有沒發布的東西，清掉就永遠送不出去。送完還有剩就列筆數、要家長確認。
-        // 1.17.2（P3-7）：判定要 `MemberSyncState.<code>` 的 role＝creator **而且 activated**。開關從沒開過時
-        // 沒有這個 key；開過再關時 key 還在（role 仍是 creator），但 `activated` 是 false——那段期間建立者照 1.16
-        // 上傳，outbox 事件的效果已經在上傳的星星裡，不該再算成「沒發布」。這兩種都走下面和 1.16 逐字相同的兩行。
-        if MemberDeparture.isCreatorRoute(code: familyCode), let family = families.first {
+        // 1.17.3（審查 P3-7）：進這一段看 `hasCreatorRole`（role＝creator，**不看** activated）；開關從沒開過時沒有
+        // 這個 key，走下面和 1.16 逐字相同的兩行。1.17.2 曾改成要 activated，副作用是關閉期間（或重新打開、第一次發布
+        // 成功之前）不再盤點 journal：開著時偵測到、還沒發布的刪除紀錄，state-only 發布不會帶，關閉期間沒有任何一條路
+        // 送得出去，就這樣跟著清掉。現在 journal 一律盤點；outbox 才看 `isCreatorRoute`（activated）——關閉期間建立者照
+        // 1.16 上傳，outbox 事件的效果已經在上傳的星星裡，不該再算成「沒發布」。
+        if MemberDeparture.hasCreatorRole(code: familyCode), let family = families.first {
             let code = familyCode
             let profiles = allProfiles
             let context = modelContext
             let confirmed = memberDepartureConfirmed
             Task { @MainActor in
                 _ = await syncService.syncAndWait(family: family, profiles: profiles, context: context)
-                // 這一輪才看到開關關閉（記錄器剛停用、這一輪已照 1.16 上傳）：同上，不問。
-                let readiness = MemberDeparture.isCreatorRoute(code: code)
-                    ? MemberDeparture.creatorReadiness(code: code)
-                    : MemberDeparture.CreatorReadiness(unpublishedStarEvents: 0, unpublishedDeletionEntries: 0)
+                // 送完一輪再判一次：這一輪才看到開關關閉（記錄器剛停用、這一輪已照 1.16 上傳）也算「沒有啟用」，不算 outbox。
+                let countsOutbox = MemberDeparture.isCreatorRoute(code: code)
+                let readiness = MemberDeparture.creatorReadiness(code: code, countsOutbox: countsOutbox)
                 if readiness.needsConfirmation && !confirmed {
+                    // 1.17.3：雙向沒有在這台啟用、這一輪也沒走建立者路線＝開關關閉：journal 要等雙向同步恢復才發布得出去。
+                    // （重新打開、第一次發布還沒成功時路線是建立者，照舊請家長先連上網路再試。）
+                    departureWhileTwoWayPaused = !countsOutbox && syncService.twoWaySyncRoute != .creator
                     creatorUnpublished = readiness
                     return
                 }
@@ -3665,6 +3673,10 @@ private struct SettingsSyncStatusCard: View {
         }
         if syncService.memberRosterStatus == MemberRosterStatus.pending {
             return String(localized: "已把這台的修改送到雲端，等建立家庭的手機上的家長允許後才會開始合併。")
+        }
+        // 1.17.3（審查 P3-6）：還有被上傳視窗延後的事件——不說「已是最新」，講出還在排隊的筆數。
+        if case .submittedWithBacklog(let at, let waiting) = syncService.memberUploadState {
+            return TwoWaySyncNoticeText.memberUploadBacklog(waiting: waiting, time: Self.timeText(at))
         }
         if case .submittedWaitingForMerge(let at) = syncService.memberUploadState {
             return String(localized: "已送出，等建立家庭的手機合併（\(Self.timeText(at))）。合併通常在幾分鐘到幾小時內完成。")

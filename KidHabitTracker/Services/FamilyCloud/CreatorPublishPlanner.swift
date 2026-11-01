@@ -284,6 +284,9 @@ struct CreatorRosterChanges: Sendable {
     var sighted: [MemberMergeGate.SightedMember] = []
     /// 批次讀回 unknownItem 的 recordName（名單標記「記錄已不在」，不刪）。
     var missingRecordNames: [String] = []
+    /// 1.17.3（審查 P3-8）：這一輪讀到的「重新允許中」成員記錄（`CreatorEventPins.reallowedRecords`）。家長的「允許」
+    /// 真的把他轉回 active 時，planner 用它把移出之前、已經超出接受窗口的舊事件記成已決定（略過）。
+    var reallowedRecords: [String: ReallowedRecord] = [:]
 
     init() {}
 }
@@ -317,6 +320,9 @@ struct CreatorRoundContent: Sendable {
     /// 1.17.2 X1（C1）：這一輪修剪 A／已決定時要保留的 id（還在 active 成員記錄上的，`CreatorEventPins.make`），
     /// 或整輪不修剪（有 active 成員這一輪沒讀到）。預設 `.keep([])` ＝ 舊行為（只看天數）。
     var eventPinning: EventPinning = .keep([])
+    /// 1.17.3 3a：這一輪合併鏈上成員快照（`plan.chain.dropFirst()`）裡的小孩。成員按過［保留］或還在用的小孩在這裡，
+    /// 他的 held 事件不能以「永久刪除」結案（`HeldEventResolution`）。預設空＝沒有成員快照。
+    var memberSnapshotChildIds: Set<UUID> = []
 
     /// 餵給 `StarEventLedger.apply` 的 `knownChildIds`＝**合併之後、匯出快照裡的小孩**
     /// （`family.profiles` − `PendingChildDeletions`，呼叫端在 `mergeRemoteChain` 之後匯出）。
@@ -344,7 +350,8 @@ struct CreatorRoundContent: Sendable {
          journal: [DeletionLogEntry] = [],
          heldTombstones: [HeldTombstone]? = nil,
          parkedChildIds: Set<UUID> = [],
-         eventPinning: EventPinning = .keep([])) {
+         eventPinning: EventPinning = .keep([]),
+         memberSnapshotChildIds: Set<UUID> = []) {
         self.snapshot = snapshot
         self.gate = gate
         self.memberCandidates = memberCandidates
@@ -355,6 +362,7 @@ struct CreatorRoundContent: Sendable {
         self.heldTombstones = heldTombstones
         self.parkedChildIds = parkedChildIds
         self.eventPinning = eventPinning
+        self.memberSnapshotChildIds = memberSnapshotChildIds
     }
 }
 
@@ -396,6 +404,8 @@ struct CreatorPublishPlan: Sendable {
     /// `extras.starsWritten` 裡續帶的小孩（另一台建立者裝置 park 的，設計 §5.5）：步驟 7 記進
     /// `AppliedMirror.carriedForward`，下一輪算「這台認得誰」時排除。
     var carriedForward: Set<UUID>
+    /// 1.17.3 3a：這一輪以「小孩已永久刪除」結案（略過）的成員 held 事件筆數（診斷 `heldResolved=`）。
+    var heldResolved: Int = 0
 
     /// V。
     var values: [UUID: StarsValue] { result.values }
@@ -686,8 +696,18 @@ enum CreatorPublishPlanner {
                                   me: content.me, now: context.now)
         }
         for decision in content.roster.decisions {
-            _ = roster.apply(decision.decision, memberId: decision.memberId,
-                             proof: decision.proof, at: context.now)
+            let before = roster.member(memberId: decision.memberId)
+            let outcome = roster.apply(decision.decision, memberId: decision.memberId,
+                                       proof: decision.proof, at: context.now)
+            // 1.17.3（審查 P3-8）：重新允許的成員轉回 active 的這一次，移出之前那一版記錄上已經超出接受窗口、又不在
+            // A／已決定的事件記成已決定（略過）——閒置的那台回來時照 I5 移除、不再用新的修改時間送回來（A 在移出期間
+            // 照天數剪掉了它們，送回來就會再套用一次）。和 A 同一次寫入。
+            let settled = CreatorEventPins.reallowSettlement(
+                decision: decision.decision, memberBefore: before, outcome: outcome,
+                record: content.roster.reallowedRecords[decision.memberId],
+                applied: extras.applied, decided: extras.decided,
+                now: context.now, retentionDays: budget.retentionDays)
+            for id in settled { extras.decided.record(id, .skipped, day: ExtDay.day(for: context.now)) }
         }
         if !budget.stopAbsorbing {
             // **只有真的合併過內容的 active 成員才前進 `absorbedTag`**：被 schemaV／時效擋下、
@@ -722,6 +742,24 @@ enum CreatorPublishPlanner {
         extras.deletionLog = DeletionLogEntry.pruned(mergedLog.entries, now: context.now,
                                                      retentionDays: budget.deletionLogRetentionDays)
         if let held = content.heldTombstones { extras.heldTombstones = held }
+        // 1.17.3 3a（H4-4）：指向**已永久刪除**小孩的成員 held 事件以略過寫進 extDecidedStarEvents，和 A 同一次寫入——
+        // 不然它們永遠沒有結局（成員端不過期、記錄上已有的事件在上傳視窗裡一律全帶），終究佔滿成員的上傳視窗。
+        // 放在家長決定（`recordDecisions`）與名單之後、刪除紀錄合併之後：「沒有刪除紀錄」要看這一次要寫出去、已修剪的那一份；
+        // 延遲清單看這一次要寫的 ∪ 記錄上的；`extStarsWritten` 看寫入**之前**記錄上的（另一台 park 中或續帶中的小孩在那裡）。
+        // 同一個小孩的扣星與退回一起被判（退回在等扣星的，下一輪跟著扣星的略過走配對規則，淨額 0）。
+        let resolvable = HeldEventResolution.permanentlyGone(
+            held: result.heldForMissingChild, snapshot: content.snapshot,
+            parked: content.parkedChildIds,
+            heldTombstoneChildIds: Set((extras.heldTombstones + state.extras.heldTombstones).map(\.childId)),
+            deletionLog: extras.deletionLog,
+            starsWrittenBefore: Set(state.extras.starsWritten.keys),
+            memberSnapshotChildIds: content.memberSnapshotChildIds,
+            now: context.now)
+        var heldResolved = 0
+        for id in resolvable where !extras.applied.contains(id) && extras.decided.decision(for: id) == nil {
+            extras.decided.record(id, .skipped, day: ExtDay.day(for: context.now))
+            heldResolved += 1
+        }
         if let syncState = context.syncStateToWrite {
             // 實測前必修第二輪（建議一）：關閉那一刻的 epoch 以這一次要寫的記錄重算（衝突重試時是較新的那一筆）。
             // 規格 §9 F27 (e)：關閉紀錄（`closedEpochs`／`epochsSinceClose`）也以這一筆記錄為準續帶，這一次換世代就記進去。
@@ -776,7 +814,8 @@ enum CreatorPublishPlanner {
                                   stoppedAbsorbing: budget.stopAbsorbing,
                                   ownExpectedValues: ownExpected,
                                   ownCandidateIds: Set(content.creatorOutbox.map(\.id)),
-                                  carriedForward: written.carriedForward)
+                                  carriedForward: written.carriedForward,
+                                  heldResolved: heldResolved)
     }
 }
 

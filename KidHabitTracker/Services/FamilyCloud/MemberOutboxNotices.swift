@@ -22,14 +22,20 @@ enum MemberOutboxResolution {
 
     /// 只看 **committed** 的事件：pending 的還在交易裡（`StarEventRecorder` 的兩階段提交），
     /// 不歸這裡管。
+    ///
+    /// - Parameter knownChildIds: 1.17.3（H4-4 3c）：這台本機 store 裡還在的小孩。給了的話，`skippedIds` 只收指向他們的
+    ///   事件——指向已經不在的小孩的略過（建立者把指向已永久刪除小孩、永遠 held 的成員事件以略過結案，3a）不是家長的
+    ///   決定，不算進「家長略過了 N 筆」。移除照舊（`resolvedIds` 不變）。nil＝不過濾（1.17.2 以前的行為）。
     static func resolve(committed: [StarEvent],
                         applied: AppliedStarEventSet,
-                        decided: DecidedStarEventSet) -> Result {
+                        decided: DecidedStarEventSet,
+                        knownChildIds: Set<UUID>? = nil) -> Result {
         var result = Result()
         for event in committed {
             if let decision = decided.decision(for: event.id) {
                 result.resolvedIds.insert(event.id)
-                if decision == .skipped, !applied.contains(event.id) {
+                if decision == .skipped, !applied.contains(event.id),
+                   knownChildIds?.contains(event.child) ?? true {
                     result.skippedIds.insert(event.id)
                 }
             } else if applied.contains(event.id) {

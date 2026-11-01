@@ -21,7 +21,7 @@ import XCTest
 /// | 成員事件被套用、內容合併、名單前進（§3.2 步驟 3–7 接成一條線） | `testActiveMemberEventsAreAppliedContentMergedAndRosterAdvanced` |
 /// | 等家長決定刪除的小孩不算「已知」：事件留成 held、不進 A，［保留］後才套用（§4.5、I5） | `testEventsForAChildParkedByAMemberTombstoneAreHeldUntilTheParentKeepsHim` |
 /// | ［保留］那一輪 B[X] 從 `extStarsWritten` 的基準暫存補回，不是 0（設計 §5.5；F2 第二層） | 同上（初值 20／30 → 25／35）、`testCreatorsOwnHeldEventIsAppliedTogetherWithTheMembersAfterKeep` |
-/// | ［刪除］之後暫存停掉、held 事件保留到 90 天過期；過期在回合開頭做（§4.4 I5、§4.5） | `testConfirmingTheDeletionDropsTheParkedBaselineButKeepsHeldEventsForExpiry`、`testOutboxEventsOlderThan90DaysExpireAtTheStartOfTheRound` |
+/// | ［刪除］之後暫存停掉、held 事件保留（建立者自己的 90 天過期、過期在回合開頭做；成員的等墓碑滿 90 天由 3a 以略過結案，見 `HeldEventResolutionTests`）（§4.4 I5、§4.5） | `testConfirmingTheDeletionDropsTheParkedBaselineButKeepsHeldEventsForExpiry`、`testOutboxEventsOlderThan90DaysExpireAtTheStartOfTheRound` |
 /// | 另一台建立者裝置（本機從沒有 X）續帶暫存、不進 dataJSON；這台持有 vault（刪除紀錄指向這台）→ vault 過期後照樣丟（設計 §5.5 的續帶；1.17.2 6b） | `testAnotherCreatorDeviceThatNeverHadTheChildCarriesHisStashForward`、`testTheDeletingDeviceDropsAStashAnotherDeviceCarriedForward` |
 @MainActor
 final class CreatorRouteTests: XCTestCase {
@@ -493,8 +493,9 @@ final class CreatorRouteTests: XCTestCase {
     /// 6b（設計 §5.3、P2）：X 的 vault 檔還在 30 天內 → 仍算 `parkedChildIds`，基準暫存**繼續留**在
     /// `extStarsWritten`（vault 復原時 B[X] 才不會從 0 起算）；vault 過期（31 天）之後的那一輪才拿掉——1.17.2 6b：
     /// 因為記錄上 X 的刪除紀錄 vaultRef 指向這台（這台持有 vault）；指向別台或沒有 vaultRef 的會照「不認得」續帶。
-    /// e0／e1 仍然是候選、仍然 held（I5：指到永久刪除小孩的事件保留到 90 天過期，不進 A、不靜默消失），
-    /// e0 留在 outbox。
+    /// e0／e1 仍然是候選、仍然 held（I5：不進 A、不靜默消失），e0 留在 outbox。1.17.3 3a：「保留到 90 天過期」只對建立者自己的
+    /// 事件（e0）成立；成員的事件（e1）要等小孩**永久刪除**（墓碑滿 90 天、刪除紀錄與 vault 都過期等六個條件）才由建立者以略過
+    /// 結案——這裡墓碑是當下、刪除紀錄還在，所以 `held=2` 照舊（`HeldEventResolutionTests`）。
     func testConfirmingTheDeletionDropsTheParkedBaselineButKeepsHeldEventsForExpiry() async throws {
         saveTrustedConfig(on: true, generation: 1, heldHours: 0)   // 6b：延遲關掉
         let world = try makeWorld()
@@ -1169,7 +1170,9 @@ final class CreatorRouteTests: XCTestCase {
         XCTAssertFalse(body.contains("ServerBaseline("), "B 只能在 CreatorServerState 裡從伺服器記錄建")
         XCTAssertFalse(body.contains("currentStars ="), "本機星星只在 CreatorPublishCommit 裡改")
         for required in ["CreatorPublisher(gateway:", "CreatorPublishCommit.commit(", "MemberMergeGate.prepare(",
-                         "MemberMergeGate.fold(", "mergeRemoteChain(", "fetchMembers(names: roster.fetchTargets)",
+                         // 1.17.3（審查 P3-2）：成員記錄仍只在 ③a 讀一次，待讀名單改成輪流（帶這台上次嘗試的時間）。
+                         "MemberMergeGate.fold(", "mergeRemoteChain(",
+                         "roster.fetchTargets(lastAttemptedAt: pinState.lastAttemptedAt)", "fetchMembers(names: targets)",
                          "MemberDiscoveryThrottle.shouldQuery", "loadMirror(code:", "loadApprovals(code:",
                          "mayStillMerge", "strippingTravelShare()", "return true",
                          "deletionDetector.newDeletions(", "deletionStore.record(", "localDiaryActivity(of:"] {

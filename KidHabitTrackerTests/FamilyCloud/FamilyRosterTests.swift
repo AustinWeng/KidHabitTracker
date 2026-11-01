@@ -274,9 +274,45 @@ final class FamilyRosterTests: XCTestCase {
         XCTAssertFalse(targets.contains("family-\(code)-m-_removed"), "removed 不讀")
         XCTAssertEqual(Array(targets.prefix(18)),
                        (1...18).map { "family-\(code)-m-" + String(format: "_a%02d", $0) },
-                       "active 先讀，而且依 lastSeenAt 由舊到新（成員超過 20 位時輪流讀）")
+                       "active 先讀，而且依 lastSeenAt 由舊到新（無參數版本＝舊順序；輪流讀見 fetchTargets(lastAttemptedAt:)）")
         XCTAssertEqual(Array(targets.suffix(2)),
                        ["family-\(code)-m-_p01", "family-\(code)-m-_p02"])
+    }
+
+    /// 1.17.3（審查 P3-2，F1）：依「這台上次嘗試讀他的時間」輪流——空字典＝舊順序；active 40 位時，每輪把讀過的記成
+    /// 那一輪的時間，兩輪就讀遍；記錄常更新（`lastSeenAt` 最新）的那幾位不會永遠排不進來。pending 仍排在 active 後面。
+    func testFetchTargetsRotateByLastAttemptAndCoverFortyActiveInTwoRounds() {
+        var members: [FamilyRosterPayload.Member] = []
+        for index in 1...40 {
+            // 前 30 位記錄很舊（閒置），後 10 位記錄天天更新：只看 lastSeenAt 的話後 10 位永遠讀不到。
+            let seen = index <= 30 ? at(Double(index)) : at(10_000 + Double(index))
+            members.append(member(String(format: "_a%02d", index), status: MemberRosterStatus.active, lastSeenAt: seen))
+        }
+        members.append(member("_p01", status: MemberRosterStatus.pending, lastSeenAt: at(1)))
+        let roster = self.roster(members)
+        XCTAssertEqual(roster.fetchTargets(lastAttemptedAt: [:]), roster.fetchTargets, "空字典＝舊順序")
+
+        var attempted: [String: Date] = [:]
+        var covered: Set<String> = []
+        for round in 1...2 {
+            let targets = roster.fetchTargets(lastAttemptedAt: attempted)
+            XCTAssertEqual(targets.count, FamilyRoster.maxFetchTargets)
+            XCTAssertFalse(targets.contains("family-\(code)-m-_p01"), "pending 排在 active 後面")
+            covered.formUnion(targets)
+            for name in targets {
+                guard let id = roster.member(recordName: name)?.memberId else { continue }
+                attempted[id] = at(100_000 + Double(round))
+            }
+        }
+        let activeNames = Set(members.filter { $0.status == MemberRosterStatus.active }.map(\.recordName))
+        XCTAssertEqual(covered, activeNames, "兩輪讀遍 40 位 active")
+
+        // 第三輪：最久沒試過的是第一輪那 20 位（同時間再比 lastSeenAt）。
+        let third = roster.fetchTargets(lastAttemptedAt: attempted)
+        XCTAssertEqual(third, Array((1...20).map { "family-\(code)-m-" + String(format: "_a%02d", $0) }))
+        // 沒試過的新 active 永遠排最前面。
+        attempted["_a40"] = nil
+        XCTAssertEqual(roster.fetchTargets(lastAttemptedAt: attempted).first, "family-\(code)-m-_a40")
     }
 
     func testMergeTargetsAreActiveOnlyOldestSeenFirst() {

@@ -1231,6 +1231,83 @@ final class MemberRouteTests: XCTestCase {
         XCTAssertTrue(PendingMemberRecordCleanup.entries().isEmpty, "刪掉了就出佇列")
     }
 
+    /// 1.17.3（審查 P2-A）：⑦ 寫入遇到 `serverRecordChanged`（同一個 Apple ID 的另一台剛寫過）、重讀之後的 activation 照較新的
+    /// 那一版：(a) B2 剛「只清除這台」摘掉自己的代號 → 寫上去的也沒有 B2（以前沿用這一輪讀到的舊清單，把 B2 寫回去，之後最後一台
+    /// 離開只摘自己、留下孤兒記錄）；(b) B3 剛完成 §6.4 加進來 → 寫上去的保留 B3（以前把它拿掉，B3 下一輪被迫重檢視）；
+    /// (c) 較新的那一版已經沒有這台的代號 → 這一輪不寫（下一輪照記錄重判 §6），不把舊清單寫回去。
+    func testConflictRetryRecomputesTheActivationFromTheFresherRecord() async throws {
+        // (說明, 讀到時記錄上的別台代號, 重讀時記錄上的別台代號, 重讀時還有沒有這台, 寫入次數（含第一次的衝突）)
+        let cases: [(label: String, before: [String], fresher: [String], fresherHasMe: Bool, writes: Int)] = [
+            ("兄弟剛離開", ["tag-b2"], [], true, 2),
+            ("兄弟剛加入", [], ["tag-b3"], true, 2),
+            ("這台的代號不在了", [], ["tag-b3"], false, 1),
+        ]
+        for testCase in cases {
+            let world = try makeWorld()
+            let base = FakeFamilyCloudGateway()
+            let gateway = HookedFamilyCloudGateway(base: base)
+            let service = CloudKitSyncService(gateway: gateway)
+            let myTag = service.memberDeviceTag
+            await seedFamilyForMemberRoute(base, world: world)
+            await seedMyMemberRecord(base, activation: MemberActivation(
+                activatedAt: Date(timeIntervalSince1970: 1), generation: 1,
+                reviewedByDevice: (testCase.before + [myTag]).sorted()))
+            // 第一次寫入當成衝突；重讀（第二次讀自己的記錄）之前，另一台改了記錄上的代號清單。
+            await base.setErrorOnce("saveMemberRecord", FamilyCloudError(code: .serverRecordChanged, message: "stale"))
+            let fresherTags = (testCase.fresher + (testCase.fresherHasMe ? [myTag] : [])).sorted()
+            let counter = FetchCounter()
+            let name = memberName
+            await gateway.setMemberFetchHook { names in
+                guard names == [name] else { return }
+                counter.count += 1
+                guard counter.count == 2, var record = await base.memberRecords[name] else { return }
+                record.activation = MemberActivation(activatedAt: Date(timeIntervalSince1970: 1), generation: 1,
+                                                     reviewedByDevice: fresherTags).encoded()
+                record.recordChangeTag = "sibling-wrote"
+                await base.setMemberRecord(record)
+            }
+
+            _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+            XCTAssertGreaterThanOrEqual(counter.count, 2, "前置（\(testCase.label)）：真的重讀了")
+            let stored = await base.memberRecords[memberName]
+            let tags = MemberActivation.decode(stored?.activation)?.reviewedByDevice ?? []
+            XCTAssertEqual(tags, fresherTags, "P2-A（\(testCase.label)）：記錄上的代號照重讀到的那一版，不寫回舊清單")
+            let writes = await base.callCount("saveMemberRecord")
+            XCTAssertEqual(writes, testCase.writes, "P2-A（\(testCase.label)）：寫入次數（含第一次的衝突）")
+        }
+    }
+
+    /// 1.17.3（P2-1 D5）：成員路線 ⑦ 寫入（或 noChange 而記錄就是自己的）之後，佇列裡同名的項目都撤掉——這台又在用
+    /// 這筆記錄了（同一台離開後又用同一個代碼加回來）。摘代號的項目在回合開頭的清理本來就跳過（屬於目前的家庭代碼）；
+    /// 舊的刪除項目在回合開頭刪不掉（離線）時同樣撤掉，下次開 App 才不會把這台正在用的記錄刪掉。
+    func testMemberWriteCancelsQueuedCleanupsOfTheRecordItIsUsing() async throws {
+        let world = try makeWorld()
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        PendingMemberRecordCleanup.enqueue(memberName, mode: PendingMemberRecordCleanup.Mode.detach)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let first = await gateway.memberRecords[memberName]
+        XCTAssertNotNil(first, "摘代號的項目屬於目前家庭：清理時跳過")
+        let writes = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(writes, 1, "前置：⑦ 寫了")
+        XCTAssertTrue(PendingMemberRecordCleanup.entries().isEmpty, "⑦ 寫入之後撤掉")
+
+        PendingMemberRecordCleanup.enqueue(memberName)   // 舊項目（刪除）
+        await gateway.setErrorOnce("deleteRecord", FamilyCloudError(code: .networkUnavailable, message: "offline"))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let second = await gateway.memberRecords[memberName]
+        XCTAssertNotNil(second, "前置：回合開頭刪不掉")
+        let deleteAttempts = await gateway.callCount("deleteRecord")
+        XCTAssertEqual(deleteAttempts, 1, "前置：回合開頭試過一次")
+        let writesAfter = await gateway.callCount("saveMemberRecord")
+        XCTAssertEqual(writesAfter, 1, "前置：這一輪 noChange")
+        XCTAssertTrue(PendingMemberRecordCleanup.entries().isEmpty, "noChange 而記錄是自己的：同樣撤掉")
+    }
+
     // MARK: - 5f. PR7 驗收 UI 接線：outbox 的結局、成員狀態卡的提示與暱稱（必修 3／5／6）
 
     /// §4.4 I5：自己的事件出現在 A 或 extDecidedStarEvents 之後才從 outbox 移除（成員端的移除點，
@@ -1275,6 +1352,31 @@ final class MemberRouteTests: XCTestCase {
         _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
         XCTAssertEqual(service.memberSkippedStarEvents, 0, "只提示一次")
         XCTAssertFalse(TwoWaySyncNoticesView.hasAny(service))
+    }
+
+    /// 1.17.3（H4-4 3c）接線：指向本機已經不在的小孩、被建立者以略過結案的事件照樣從 outbox 移除，但不算進
+    /// 「家長略過了 N 筆」；還在的小孩被略過的照舊算。
+    func testSkippedEventsOfAChildNoLongerHereAreRemovedWithoutTheNotice() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let skippedHere = pendingEvent(child: kid.id, dCur: 5, dTot: 5)
+        let skippedGone = pendingEvent(child: UUID(), dCur: 3, dTot: 3)
+        for event in [skippedHere, skippedGone] {
+            try outbox.appendPending(event, code: code, epoch: epoch)
+        }
+        try outbox.commit(ids: [skippedHere.id, skippedGone.id], code: code)
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world, decided: [skippedHere.id, skippedGone.id])
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "兩筆都有結局：都從 outbox 移除")
+        XCTAssertEqual(service.memberSkippedStarEvents, 1, "只算還在這台的小孩那一筆")
+        XCTAssertEqual(SkippedStarEventsNotice.count(code: code), 1)
     }
 
     /// 實測前必修 C（成員這一側）：扣星（舊世代，家長在建立者手機上略過了）之後，家長在這台按「拒絕」——
@@ -1540,6 +1642,156 @@ final class MemberRouteTests: XCTestCase {
                 XCTAssertNil(item.upAt, "P3-5：被視窗延後、沒送上記錄的事件不可以有 upAt")
             }
         }
+    }
+
+    /// 1.17.3（審查 P3-6）接線：outbox 超過一窗，第一輪寫了一窗、之後視窗滿而 noChange。每一輪的上傳狀態都要講出
+    /// 「還有 N 筆在排隊」（N＝outbox 裡不在記錄上的筆數），不可以是「已是最新」。修正前 noChange 那一輪是 `.upToDate`。
+    /// 1.17.3（H4-4 3b）改：視窗滿之後新事件還有一份保留預算，每一輪再多送最多 32 KB、直到整筆 900 KB 才 noChange——
+    /// 以前第二輪就 noChange。outbox 改成 5,000 筆（超過整筆預算）、一輪一輪跑到 noChange 為止（有上限），每一輪都斷言
+    /// 排隊筆數；noChange 那一輪仍是排隊中（P3-6 原本要釘的）。
+    func testUploadStateKeepsCountingEventsHeldBackByAFullWindow() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let now = Date()
+        let count = 5_000
+        var file = StarEventOutboxFile(code: code, epoch: epoch)
+        file.events = (0..<count).map { index in
+            let at = now.addingTimeInterval(-Double(count - index) * 60)
+            return StoredStarEvent(event: StarEvent.general(src: StarEventSource.adjustment(), child: kid.id,
+                                                            dCur: 1, dTot: 1, ep: epoch, by: me, at: at, now: now),
+                                   st: .committed)
+        }
+        try FileManager.default.createDirectory(at: outbox.directory, withIntermediateDirectories: true)
+        try StarEventOutbox.writeAtomicallyWithFsync(try StarEventOutbox.encoder.encode(file),
+                                                     to: outbox.fileURL(code: code))
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service))
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        let firstRaw = await gateway.memberRecords[memberName]
+        let onRecord = Set(StarEvent.decodeList(firstRaw?.starEventsJSON).events.map(\.id))
+        XCTAssertFalse(onRecord.isEmpty, "前置：送出了第一窗")
+        XCTAssertLessThan(onRecord.count, count, "前置：一窗送不完")
+        let waiting = count - onRecord.count
+        guard case .submittedWithBacklog(_, let firstWaiting) = service.memberUploadState else {
+            return XCTFail("第一輪：寫了一窗、還有剩（實際：\(service.memberUploadState)）")
+        }
+        XCTAssertEqual(firstWaiting, waiting)
+
+        var writes = await gateway.callCount("saveMemberRecord")
+        var reachedNoChange = false
+        for _ in 0..<20 {
+            _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+            let after = await gateway.callCount("saveMemberRecord")
+            let raw = await gateway.memberRecords[memberName]
+            let onRecordNow = Set(StarEvent.decodeList(raw?.starEventsJSON).events.map(\.id))
+            guard case .submittedWithBacklog(_, let roundWaiting) = service.memberUploadState else {
+                return XCTFail("P3-6：視窗延後的還在排隊，不可以說「已是最新」（實際：\(service.memberUploadState)）")
+            }
+            XCTAssertEqual(roundWaiting, count - onRecordNow.count, "P3-6：講出還在這台排隊的筆數")
+            if after == writes {
+                reachedNoChange = true
+                break
+            }
+            writes = after
+        }
+        XCTAssertTrue(reachedNoChange, "前置：整筆到 900 KB 之後 noChange（3b 的成長有上限）")
+    }
+
+    /// 1.17.3（審查 P3-9）接線：1.17.1 第一輪留下的 outbox 檔（單檔、`expired` 沒有 upAt）。升級後第一輪：目前世代的
+    /// `expired` 搬回 committed；記錄上那一版已經有的，upAt＝那一版的伺服器時間（不是這一輪寫入的時間）；不在記錄上的
+    /// 照常送上去、由寫入那一輪補記；其他世代的留在 `expired`、不送。修正前它們一直留在 `expired`、永遠沒有 upAt。
+    func testLegacyExpiredEventsOfTheCurrentEpochMoveBackWithTheRecordsUploadTime() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let old = Date().addingTimeInterval(-150 * 86_400)
+        let onRecord = StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 2, dTot: 2,
+                                         ep: epoch, by: me, at: old, now: Date())
+        let notOnRecord = StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 3, dTot: 3,
+                                            ep: epoch, by: me, at: old, now: Date())
+        let otherEpoch = StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 4, dTot: 4,
+                                           ep: "epoch-0", by: me, at: old, now: Date())
+        var legacy = StarEventOutboxFile(code: code, epoch: epoch)
+        legacy.expired = [onRecord, notOnRecord, otherEpoch]
+        try FileManager.default.createDirectory(at: outbox.directory, withIntermediateDirectories: true)
+        try StarEventOutbox.writeAtomicallyWithFsync(try StarEventOutbox.encoder.encode(legacy),
+                                                     to: outbox.fileURL(code: code))
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service), events: [onRecord])
+        let recordedAt = Date().addingTimeInterval(-10 * 86_400)
+        guard var record = await gateway.memberRecords[memberName] else { return XCTFail("前置") }
+        record.modificationDate = recordedAt
+        await gateway.setMemberRecord(record)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        let byId = Dictionary(uniqueKeysWithValues: outbox.allEvents(code: code).map { ($0.event.id, $0) })
+        XCTAssertEqual(byId[onRecord.id]?.st, .committed, "P3-9：目前世代的搬回 committed")
+        let stamped = try XCTUnwrap(byId[onRecord.id]?.upAt, "P3-9：記錄上已經有的補記 upAt")
+        XCTAssertEqual(stamped.timeIntervalSince(recordedAt), 0, accuracy: 1, "upAt＝記錄上那一版的伺服器時間")
+        let savedRaw = await gateway.memberRecords[memberName]
+        let saved = try XCTUnwrap(savedRaw)
+        let sent = Set(StarEvent.decodeList(saved.starEventsJSON).events.map(\.id))
+        XCTAssertTrue(sent.isSuperset(of: [onRecord.id, notOnRecord.id]), "目前世代的照常送")
+        XCTAssertFalse(sent.contains(otherEpoch.id), "其他世代的不送")
+        let sentAt = try XCTUnwrap(byId[notOnRecord.id]?.upAt, "不在記錄上的：寫上去的那一輪補記")
+        XCTAssertEqual(sentAt.timeIntervalSince(try XCTUnwrap(saved.modificationDate)), 0, accuracy: 1)
+        XCTAssertEqual(outbox.expiredEvents(code: code).map(\.id), [otherEpoch.id], "其他世代的留在 expired")
+    }
+
+    /// 1.17.3（審查 P3-9）：X1-b 對舊版 `expired` 事件也成立了。舊版留下的 e 搬回時以記錄那一版（100 天前）的時間補記 upAt；
+    /// 之後同一個 Apple ID 的另一台看到 e 有了結局、把它從記錄上拿掉（A 又修剪了）→ 這台下一輪判定為兄弟裝置處理過，
+    /// 不再送回記錄。修正前 e 留在 `expired`、沒有 upAt，每一輪都從 `expired` 送回記錄，建立者再套用一次。
+    func testLegacyExpiredEventHandledBySiblingIsNotResentAfterRevival() async throws {
+        let outbox = try makeTemporaryOutbox()
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        let old = Date().addingTimeInterval(-200 * 86_400)
+        let handled = StarEvent.general(src: StarEventSource.adjustment(), child: kid.id, dCur: 3, dTot: 3,
+                                        ep: epoch, by: me, at: old, now: Date())
+        var legacy = StarEventOutboxFile(code: code, epoch: epoch)
+        legacy.expired = [handled]
+        try FileManager.default.createDirectory(at: outbox.directory, withIntermediateDirectories: true)
+        try StarEventOutbox.writeAtomicallyWithFsync(try StarEventOutbox.encoder.encode(legacy),
+                                                     to: outbox.fileURL(code: code))
+
+        let gateway = FakeFamilyCloudGateway()
+        let service = CloudKitSyncService(gateway: gateway, outbox: outbox)
+        await seedFamilyForMemberRoute(gateway, world: world)
+        await seedMyMemberRecord(gateway, activation: reviewedActivation(service), events: [handled])
+        guard var record = await gateway.memberRecords[memberName] else { return XCTFail("前置") }
+        record.modificationDate = Date().addingTimeInterval(-100 * 86_400)
+        await gateway.setMemberRecord(record)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        let upAt = try XCTUnwrap(outbox.allEvents(code: code).first { $0.event.id == handled.id }?.upAt,
+                                 "前置：搬回時補記 upAt（記錄那一版的時間）")
+        XCTAssertGreaterThan(Date().timeIntervalSince(upAt), 90 * 86_400, "前置：upAt 超過 90 天")
+
+        // 同一個 Apple ID 的另一台看到 e 在 A，把它從記錄上拿掉；之後 A 修剪掉 e（這裡的 family 記錄本來就沒有 e）。
+        guard var afterSibling = await gateway.memberRecords[memberName] else { return XCTFail("前置") }
+        XCTAssertTrue(StarEvent.decodeList(afterSibling.starEventsJSON).events.contains { $0.id == handled.id },
+                      "前置：第一輪 e 還在記錄上")
+        afterSibling.starEventsJSON = nil
+        afterSibling.recordChangeTag = nil
+        await gateway.setMemberRecord(afterSibling)
+
+        _ = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+
+        XCTAssertFalse(outbox.allEvents(code: code).contains { $0.event.id == handled.id },
+                       "P3-9：搬回的事件受 upAt 規則保護，判定為兄弟裝置處理過")
+        XCTAssertFalse(outbox.expiredEvents(code: code).contains { $0.id == handled.id })
+        let records = await gateway.memberRecords
+        XCTAssertFalse(StarEvent.decodeList(records[memberName]?.starEventsJSON).events.contains { $0.id == handled.id },
+                       "P3-9：不再送回記錄")
     }
 
     /// 記錄上的事件解不開時，不知道「記錄上已經沒有」是不是真的——這一輪不套 C2 規則（寧可多送）。
@@ -2150,4 +2402,10 @@ final class MemberRouteTests: XCTestCase {
             .compactMap { rest.range(of: $0)?.lowerBound }
         return String(rest[..<(ends.min() ?? rest.endIndex)])
     }
+}
+
+/// 1.17.3（審查 P2-A）測試用：數這一輪讀了幾次自己的記錄（`HookedFamilyCloudGateway` 的觀察點在 MainActor 上跑）。
+@MainActor
+private final class FetchCounter {
+    var count = 0
 }

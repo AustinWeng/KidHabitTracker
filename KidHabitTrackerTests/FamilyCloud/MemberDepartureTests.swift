@@ -183,6 +183,47 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertTrue(deleted.isEmpty)
     }
 
+    // MARK: - 2b. 1.17.3 P2-1：同一個 Apple ID 還有別台時只摘自己的代號
+
+    /// `retire()` 預設走 `.detaching`：記錄上還有同一個 Apple ID 另一台的代號 → 不刪、只摘掉這台的代號並清掉 dataJSON；
+    /// 本機（outbox、`MemberSyncState`、記錄器）照樣清，和最後一台離開一樣。
+    func testRetireByDefaultKeepsTheRecordForASiblingButStillClearsThisDevice() async throws {
+        let gateway = FakeFamilyCloudGateway()
+        await seedMyRecord(gateway, withContent: true, tags: ["tag-sibling", myTag])
+        let outbox = makeOutbox()
+        let event = StarEvent.general(src: "x", child: UUID(), dCur: 1, dTot: 1, ep: "e", by: me)
+        _ = try outbox.appendPending(event, code: code, epoch: "e")
+        try outbox.commit(ids: [event.id], code: code)
+        MemberSyncState(epoch: "e", generation: 1, by: me,
+                        role: FamilySyncRoute.member.diagnosticName, activated: true)
+            .save(code: code, in: defaults)
+
+        let done = await makeDeparture(gateway, outbox: outbox).retire(now: now)
+
+        XCTAssertTrue(done, "這台的部分收乾淨了")
+        let deleted = await gateway.deletedNames
+        XCTAssertTrue(deleted.isEmpty, "還有別台在用：不刪")
+        let stored = await gateway.memberRecords[memberName]
+        let record = try XCTUnwrap(stored, "記錄留給同一個 Apple ID 的另一台")
+        XCTAssertEqual(MemberActivation.decode(record.activation)?.reviewedByDevice, ["tag-sibling"], "只摘自己的代號")
+        XCTAssertNil(record.dataJSON, "F14：家庭資料內容清掉")
+        XCTAssertEqual(record.state, MemberRecordState.active, "state 不變")
+        XCTAssertTrue(PendingMemberRecordCleanup.entries(now: now, in: defaults).isEmpty)
+        XCTAssertTrue(outbox.committedEvents(code: code).isEmpty, "本機照樣清")
+        XCTAssertNil(MemberSyncState.load(code: code, in: defaults))
+        XCTAssertFalse(StarEventRecorder.shared.isRecording)
+    }
+
+    /// D4：服務建的 departure 用服務自己的 outbox 與代號（以前固定用 `.default()`、也不知道這台的代號）。
+    func testServiceDepartureUsesTheServicesOutboxAndDeviceTag() throws {
+        let outbox = makeOutbox()
+        let service = CloudKitSyncService(gateway: FakeFamilyCloudGateway(), outbox: outbox)
+        let departure = service.makeDeparture(code: code)
+        XCTAssertEqual(departure.outbox.directory, outbox.directory, "盤點與清除看的是服務正在用的那一份")
+        XCTAssertEqual(departure.deviceTag, service.memberDeviceTag, "只摘這台的代號")
+        XCTAssertEqual(departure.code, code)
+    }
+
     // MARK: - 3. 清掉本機的成員狀態
 
     func testRetireStopsRecordingAndClearsTheLocalMemberState() async throws {
@@ -394,13 +435,15 @@ final class MemberDepartureTests: XCTestCase {
     }
 
     /// 接線：建立者分支先 `syncAndWait`、再盤點，有剩就出確認（「仍要清除」才繼續），之後才 arm。
+    /// 1.17.3（審查 P3-7）：分支的進入條件從 `isCreatorRoute`（要 activated）改成 `hasCreatorRole`（只看 role），
+    /// 盤點帶 `countsOutbox`——這支釘的分支字串正是這次要反轉的行為，所以跟著改；順序（送 → 盤點 → 問 → arm）不變。
     func testCreatorClearThisDeviceSyncsAndAsksBeforeWiping() throws {
         let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
         let armBody = try body(of: "private func armDeferredDeviceWipe()", in: settings)
-        let branch = try XCTUnwrap(armBody.range(of: "MemberDeparture.isCreatorRoute(code: familyCode)"))
+        let branch = try XCTUnwrap(armBody.range(of: "MemberDeparture.hasCreatorRole(code: familyCode)"))
         let tail = armBody[branch.lowerBound...]
         let sync = try XCTUnwrap(tail.range(of: "syncService.syncAndWait("))
-        let count = try XCTUnwrap(tail.range(of: "MemberDeparture.creatorReadiness(code: code)"))
+        let count = try XCTUnwrap(tail.range(of: "MemberDeparture.creatorReadiness(code: code, countsOutbox: countsOutbox)"))
         let ask = try XCTUnwrap(tail.range(of: "creatorUnpublished = readiness"))
         let arm = try XCTUnwrap(tail.range(of: "DeviceLocalWipe.armClearingLocalState()"))
         XCTAssertLessThan(sync.lowerBound, count.lowerBound, "先送一次再盤點")
@@ -446,7 +489,8 @@ final class MemberDepartureTests: XCTestCase {
 
     /// 1.17.2（P3-7）：開關開過再關——`StarEventRecorder.deactivate` 只把 `activated` 翻成 false，
     /// `MemberSyncState` 還在、role 仍是 creator。以前 `isCreatorRoute` 照樣是 true，「只清除這台」把效果已經照 1.16
-    /// 上傳過的 outbox 事件算成「沒發布」多問一次；現在關閉期間是 false，走和 1.16 逐字相同的清除，不多問。
+    /// 上傳過的 outbox 事件算成「沒發布」多問一次；現在關閉期間是 false，outbox 不算、不為它多問。
+    /// （1.17.3 審查 P3-7：journal 仍會盤點，見 `testCreatorClearStillCountsTheJournalWhileTheSwitchIsOff`。）
     func testIsCreatorRouteIsFalseWhileTheSwitchIsOffSoClearingDoesNotAskAgain() throws {
         let outbox = makeOutbox()
         let deletionStore = CreatorDeletionStore(directory: outbox.directory)
@@ -469,7 +513,7 @@ final class MemberDepartureTests: XCTestCase {
         XCTAssertEqual(MemberDeparture.creatorReadiness(code: code, outbox: outbox, deletionStore: deletionStore)
                         .unpublishedStarEvents, 1, "前置：outbox 裡那一筆還在（效果已經照 1.16 上傳）")
         XCTAssertFalse(MemberDeparture.isCreatorRoute(code: code, defaults: defaults),
-                       "關閉期間不走建立者的盤點：「只清除這台」不多問")
+                       "關閉期間 outbox 不算：「只清除這台」不為它多問")
         XCTAssertFalse(MemberDeparture.isMemberRoute(code: code, defaults: defaults))
 
         // 重新打開（下一輪 `activateCreatorRecorder`）→ 又是建立者雙向路線。
@@ -479,17 +523,74 @@ final class MemberDepartureTests: XCTestCase {
     }
 
     /// 1.17.2（P3-7）接線：建立者分支送完一輪之後**再判一次**——這一輪才看到開關關閉（記錄器剛停用、已照 1.16 上傳）
-    /// 就不盤點、不問。
+    /// 就不算 outbox。
+    /// 1.17.3（審查 P3-7）：再判的結果只決定**要不要算 outbox**（`countsOutbox`），journal 一律盤點；分支本身不再用
+    /// `isCreatorRoute` 擋。這支以前釘的是「再判通過才盤點（整個不盤點）」，正是這次要反轉的行為，所以跟著改。
     func testCreatorClearThisDeviceRechecksTheRouteAfterSyncing() throws {
         let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
         let armBody = try body(of: "private func armDeferredDeviceWipe()", in: settings)
-        let branch = try XCTUnwrap(armBody.range(of: "MemberDeparture.isCreatorRoute(code: familyCode)"))
+        XCTAssertNil(armBody.range(of: "MemberDeparture.isCreatorRoute(code: familyCode)"),
+                     "P3-7：分支不看 activated（關閉期間 journal 仍要盤點）")
+        let branch = try XCTUnwrap(armBody.range(of: "MemberDeparture.hasCreatorRole(code: familyCode)"))
         let tail = armBody[branch.upperBound...]
         let sync = try XCTUnwrap(tail.range(of: "syncService.syncAndWait("))
-        let recheck = try XCTUnwrap(tail.range(of: "MemberDeparture.isCreatorRoute(code: code)"))
-        let count = try XCTUnwrap(tail.range(of: "MemberDeparture.creatorReadiness(code: code)"))
+        let recheck = try XCTUnwrap(tail.range(of: "let countsOutbox = MemberDeparture.isCreatorRoute(code: code)"))
+        let count = try XCTUnwrap(tail.range(of: "MemberDeparture.creatorReadiness(code: code, countsOutbox: countsOutbox)"))
         XCTAssertLessThan(sync.lowerBound, recheck.lowerBound, "送完一輪才再判")
-        XCTAssertLessThan(recheck.lowerBound, count.lowerBound, "再判通過才盤點")
+        XCTAssertLessThan(recheck.lowerBound, count.lowerBound, "再判的結果決定盤點要不要算 outbox")
+    }
+
+    /// 1.17.3（審查 P3-7）：開關開過再關（`activated` 是 false）——outbox 不算（效果已經照 1.16 上傳），但 journal 裡開著時
+    /// 偵測到、還沒寫進 `extDeletionLogJSON` 的刪除紀錄照樣盤點、要家長確認：state-only 發布只帶記錄上既有的刪除紀錄，
+    /// 關閉期間沒有任何一條路送得出去。journal 空的時候關閉期間不問；開關從沒開過（沒有 key）時兩個判定都是 false（1.16）。
+    func testCreatorClearStillCountsTheJournalWhileTheSwitchIsOff() throws {
+        let outbox = makeOutbox()
+        let deletionStore = CreatorDeletionStore(directory: outbox.directory)
+        StarEventRecorder.shared.configure(outbox: outbox, defaults: defaults)
+        defer { StarEventRecorder.shared.configure(outbox: .default(), defaults: .standard) }
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: "e", by: StarEvent.creatorAuthor),
+                                          generation: 1, role: FamilySyncRoute.creator.diagnosticName)
+        // 開著時：記下一筆星星變動、偵測到一筆刪除，都還沒發布；接著開關關閉（.legacy 分支只 deactivate）。
+        let event = StarEvent.general(src: StarEventSource.adjustment(), child: UUID(), dCur: 5, dTot: 5,
+                                      ep: "e", by: StarEvent.creatorAuthor)
+        _ = try outbox.appendPending(event, code: code, epoch: "e")
+        try outbox.commit(ids: [event.id], code: code)
+        let entry = DeletionLogEntry(kind: "profile", entityId: UUID().uuidString, deletedAt: now, title: "小倢",
+                                     decision: DeletionDecision.deleted.rawValue)
+        XCTAssertTrue(deletionStore.record([entry], code: code))
+        StarEventRecorder.shared.deactivate(code: code)
+
+        XCTAssertFalse(MemberDeparture.isCreatorRoute(code: code, defaults: defaults), "前置：關閉期間 outbox 不算")
+        XCTAssertTrue(MemberDeparture.hasCreatorRole(code: code, defaults: defaults),
+                      "P3-7：關閉期間照樣走建立者的清除分支（要盤點 journal）")
+        XCTAssertFalse(MemberDeparture.isMemberRoute(code: code, defaults: defaults))
+        let paused = MemberDeparture.creatorReadiness(
+            code: code, outbox: outbox, deletionStore: deletionStore,
+            countsOutbox: MemberDeparture.isCreatorRoute(code: code, defaults: defaults))
+        XCTAssertEqual(paused, MemberDeparture.CreatorReadiness(unpublishedStarEvents: 0, unpublishedDeletionEntries: 1),
+                       "P3-7：outbox 不算（已照 1.16 上傳），journal 的一筆照算")
+        XCTAssertTrue(paused.needsConfirmation, "P3-7：關閉期間有沒發布的刪除紀錄，清除前要問")
+
+        deletionStore.clear([entry], code: code)
+        XCTAssertFalse(MemberDeparture.creatorReadiness(code: code, outbox: outbox, deletionStore: deletionStore,
+                                                        countsOutbox: false).needsConfirmation,
+                       "journal 空了：關閉期間不問（outbox 那一筆不算）")
+
+        // 重新打開（activated）：兩邊都算。
+        XCTAssertTrue(deletionStore.record([entry], code: code))
+        StarEventRecorder.shared.activate(StarEventRecorder.Session(code: code, epoch: "e", by: StarEvent.creatorAuthor),
+                                          generation: 2, role: FamilySyncRoute.creator.diagnosticName)
+        XCTAssertEqual(MemberDeparture.creatorReadiness(
+                           code: code, outbox: outbox, deletionStore: deletionStore,
+                           countsOutbox: MemberDeparture.isCreatorRoute(code: code, defaults: defaults)),
+                       MemberDeparture.CreatorReadiness(unpublishedStarEvents: 1, unpublishedDeletionEntries: 1))
+
+        // 開關從沒開過＝沒有這個 key：兩個判定都是 false，走和 1.16 逐字相同的清除。
+        StarEventRecorder.shared.deactivate(code: code)
+        MemberSyncState.clear(code: code, in: defaults)
+        XCTAssertFalse(MemberDeparture.hasCreatorRole(code: code, defaults: defaults))
+        XCTAssertFalse(MemberDeparture.isCreatorRoute(code: code, defaults: defaults))
+        XCTAssertFalse(MemberDeparture.hasCreatorRole(code: "", defaults: defaults))
     }
 
     /// 1.17.1 第二輪（M13）：清除也刪 §6 啟用前的備份（明文完整家庭資料）——只刪這個代碼的。
@@ -578,8 +679,9 @@ final class MemberDepartureTests: XCTestCase {
 
     /// PR7 修正輪新增／改寫的文案三語齊全（編進 App bundle 的 en／ja 表查得到，不是退回 key 本身）。
     func testPR7FixStringsAreLocalizedInEnglishAndJapanese() throws {
+        // 1.17.3（P2-1 D6）：隱私頁「離開家庭或清除這台裝置時…」那一句改寫成新字串（舊 key 已移除），
+        // 新句子的三語在 `testDepartureStringsAreLocalizedInEnglishAndJapanese`。
         let keys = [
-            "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。",
             "這台分辨不出這個差異來自哪裡，為了不重複加星，只能以家庭資料為準；需要的話可到「設定 → 小孩管理」點這個小孩，按「校正星星」調整。",
             "雙向同步暫停中。",
             "雙向同步暫停中，有 %lld 筆星星變動暫停傳回。",
@@ -593,6 +695,64 @@ final class MemberDepartureTests: XCTestCase {
                 XCTAssertNotEqual(value, key, "\(lproj) 還是中文原文：\(key)")
             }
         }
+    }
+
+    /// 1.17.3（P2-1 D6）：隱私頁照實寫「同一個 Apple ID 還有其他裝置時只移除這台的紀錄」，三語齊全。
+    func testDepartureStringsAreLocalizedInEnglishAndJapanese() throws {
+        let page = try source("KidHabitTracker/Views/Parent/FamilySyncPrivacyView.swift")
+        XCTAssertTrue(page.contains("同一個 Apple ID 還有其他裝置在同步時，只移除這台的紀錄並清掉家庭資料內容，記錄留給那幾台繼續使用"))
+        let keys = [
+            "離開家庭或清除這台裝置時，會刪除自己留在雲端的同步資料；同一個 Apple ID 還有其他裝置在同步時，只移除這台的紀錄並清掉家庭資料內容，記錄留給那幾台繼續使用。當下離線刪不掉的，之後每次開啟或回到 App 都會再試，最多 180 天（需要登入 iCloud）。",
+        ]
+        for lproj in ["en", "ja", "zh-Hant"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            for key in keys {
+                let value = bundle.localizedString(forKey: key, value: "MISSING", table: nil)
+                XCTAssertNotEqual(value, "MISSING", "\(lproj) 缺：\(key)")
+                if lproj != "zh-Hant" { XCTAssertNotEqual(value, key, "\(lproj) 還是中文原文：\(key)") }
+            }
+        }
+    }
+
+    /// 1.17.3（審查 P3-7 的文案）：「離開／只清除這台」的兩個確認框在雙向同步暫停中（開關關閉）時不說「先連上網路再試」
+    /// （那時送不出去），改說要等雙向同步恢復；平常照舊。新的兩句三語齊全；設定頁兩個分支都在問之前記下是不是暫停中。
+    func testDepartureConfirmationSaysToWaitForTwoWaySyncWhilePaused() throws {
+        let online = TwoWaySyncNoticeText.memberDepartureUnsent(3, paused: false)
+        XCTAssertEqual(online, String(localized: "這台還有 3 筆星星變動沒有傳回家庭，清除之後就送不出去了。要先連上網路再試一次嗎？"))
+        let paused = TwoWaySyncNoticeText.memberDepartureUnsent(3, paused: true)
+        XCTAssertEqual(paused, String(localized: "這台還有 3 筆星星變動沒有傳回家庭。雙向同步暫停中，要等它恢復才傳得回去；清除之後就送不出去了。"))
+        let readiness = MemberDeparture.CreatorReadiness(unpublishedStarEvents: 0, unpublishedDeletionEntries: 2)
+        XCTAssertEqual(TwoWaySyncNoticeText.creatorDepartureUnpublished(readiness, paused: true),
+                       String(localized: "這台還有 2 筆刪除紀錄還沒發布給家庭。雙向同步暫停中，要等它恢復才發布得出去；清除之後就送不出去了。"))
+        XCTAssertEqual(TwoWaySyncNoticeText.creatorDepartureUnpublished(readiness, paused: false),
+                       String(localized: "這台還有 0 筆星星變動、2 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？"))
+        XCTAssertFalse(paused.contains("連上網路"))
+
+        let keys = ["這台還有 %lld 筆星星變動沒有傳回家庭。雙向同步暫停中，要等它恢復才傳得回去；清除之後就送不出去了。",
+                    "這台還有 %lld 筆刪除紀錄還沒發布給家庭。雙向同步暫停中，要等它恢復才發布得出去；清除之後就送不出去了。"]
+        for lproj in ["en", "ja", "zh-Hant"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lproj, ofType: "lproj"), lproj)
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            for key in keys {
+                let value = bundle.localizedString(forKey: key, value: "MISSING", table: nil)
+                XCTAssertNotEqual(value, "MISSING", "\(lproj) 缺：\(key)")
+                XCTAssertTrue(value.contains("lld"), "\(lproj) 參數還在：\(value)")
+                if lproj != "zh-Hant" { XCTAssertNotEqual(value, key, "\(lproj) 還是中文原文") }
+            }
+        }
+
+        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        let armBody = try body(of: "private func armDeferredDeviceWipe()", in: settings)
+        let memberPaused = try XCTUnwrap(armBody.range(of: "departureWhileTwoWayPaused = syncService.memberPausedStarEvents != nil"))
+        let memberAsk = try XCTUnwrap(armBody.range(of: "unsentStarEvents = readiness.unsentStarEvents"))
+        XCTAssertLessThan(memberPaused.lowerBound, memberAsk.lowerBound, "成員分支：問之前記下是不是暫停中")
+        let creatorPaused = try XCTUnwrap(armBody.range(
+            of: "departureWhileTwoWayPaused = !countsOutbox && syncService.twoWaySyncRoute != .creator"))
+        let creatorAsk = try XCTUnwrap(armBody.range(of: "creatorUnpublished = readiness"))
+        XCTAssertLessThan(creatorPaused.lowerBound, creatorAsk.lowerBound, "建立者分支：問之前記下是不是暫停中")
+        XCTAssertTrue(settings.contains("TwoWaySyncNoticeText.memberDepartureUnsent(unsentStarEvents ?? 0, paused: departureWhileTwoWayPaused)"))
+        XCTAssertTrue(settings.contains("TwoWaySyncNoticeText.creatorDepartureUnpublished(readiness, paused: departureWhileTwoWayPaused)"))
     }
 
     // MARK: - 測試世界
@@ -622,13 +782,17 @@ final class MemberDepartureTests: XCTestCase {
         StarEventOutbox(directory: tempRoot.appendingPathComponent("outbox", isDirectory: true))
     }
 
+    /// 1.17.3（P2-1 D4）：這台的代號（`MemberDeparture` 現在一定要帶）。
+    private let myTag = "tag-mine"
+
     private func makeDeparture(_ gateway: FakeFamilyCloudGateway,
                                outbox: StarEventOutbox? = nil) -> MemberDeparture {
         MemberDeparture(code: code, gateway: gateway,
-                        outbox: outbox ?? makeOutbox(), defaults: defaults)
+                        outbox: outbox ?? makeOutbox(), deviceTag: myTag, defaults: defaults)
     }
 
-    private func seedMyRecord(_ gateway: FakeFamilyCloudGateway, withContent: Bool) async {
+    /// `tags`：記錄上 activation 的裝置代號（nil＝沒有 activation，和 1.17.3 以前的種法相同）。
+    private func seedMyRecord(_ gateway: FakeFamilyCloudGateway, withContent: Bool, tags: [String]? = nil) async {
         var record = MemberRecordDTO(recordName: memberName)
         record.creatorUserRecordName = me
         record.memberId = me
@@ -636,6 +800,8 @@ final class MemberDepartureTests: XCTestCase {
         record.state = MemberRecordState.active
         record.dataJSON = withContent ? Data("{\"version\":4}".utf8) : nil
         record.contentHash = withContent ? "hash" : nil
+        record.activation = tags.map { MemberActivation(activatedAt: now, generation: 1, reviewedByDevice: $0).encoded() }
+            ?? nil
         record.modificationDate = now
         await gateway.setMemberRecord(record)
     }

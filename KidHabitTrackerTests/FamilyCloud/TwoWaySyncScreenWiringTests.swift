@@ -275,7 +275,8 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
         // 服務層的來源都有人寫。
         let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
         XCTAssertTrue(sync.contains("creatorRefusedAtCapacity = outcome.plan.result.refusedAtCapacity.count"))
-        XCTAssertTrue(sync.contains("pruneResolvedMemberOutbox(code: code, extras: gate.extras)"))
+        // 1.17.3（H4-4 3c）：呼叫多帶第三個參數 `knownChildIds`（本機的小孩），只比對前段。
+        XCTAssertTrue(sync.contains("pruneResolvedMemberOutbox(code: code, extras: gate.extras,"))
         XCTAssertTrue(sync.contains("noteMemberOutboxNotices(code: code, extras: gate.extras)"))
     }
 

@@ -13,8 +13,12 @@ import SwiftData
 //   ④ 刪記錄；⑤ 刪不掉就進 `PendingMemberRecordCleanup`（跨家庭保留，下次開 App 重試）；
 //   ⑥ 呼叫端才做 `DeviceLocalWipe.armClearingLocalState()`。
 //
-// ③④⑤ 是 `MemberRecordStore.retireMine(reason: .leaving)`，和「被建立者移除」「整個家庭
-// 被刪除」共用同一段——三個入口只有 `reason` 不同。
+// 1.17.3（審查 P2-1）：記錄是同一個 Apple ID 所有成員裝置共用的。記錄上的 activation 還有別台的代號時，③④ 改成
+// 「只摘掉這台的代號、清空 dataJSON」（事件、捨棄清單、state 不動，記錄不刪），⑤ 記成「摘代號」；這台是最後一台才照
+// 上面的 ③④⑤（`MemberRecordPlanner.departure`）。
+//
+// ③④⑤ 是 `MemberRecordStore.retireMine`，和「被建立者移除」（`.removed`）「整個家庭被刪除」（`.leaving`）共用同一段——
+// 三個入口只有 `reason` 不同；自己離開／只清除這台是 `.detaching`。
 
 @MainActor
 struct MemberDeparture {
@@ -35,12 +39,16 @@ struct MemberDeparture {
     /// 「sending main actor-isolated value」。`UserDefaults` 本身是執行緒安全的，
     /// 測試也要能換成自己的 suite，所以這裡明確標掉。
     nonisolated(unsafe) let defaults: UserDefaults
+    /// 1.17.3（P2-1 D4）：這台在成員記錄 `activation.reviewedByDevice` 裡的代號（`CloudKitSyncService.memberDeviceTag`）。
+    /// 離開／只清除這台只摘掉它；同一個 Apple ID 還有別台的代號時，記錄留給那幾台。
+    let deviceTag: String
 
     init(code: String, gateway: FamilyCloudGateway,
-         outbox: StarEventOutbox = .default(), defaults: UserDefaults = .standard) {
+         outbox: StarEventOutbox = .default(), deviceTag: String, defaults: UserDefaults = .standard) {
         self.code = code
         self.gateway = gateway
         self.outbox = outbox
+        self.deviceTag = deviceTag
         self.defaults = defaults
     }
 
@@ -68,6 +76,19 @@ struct MemberDeparture {
         return state.role == FamilySyncRoute.creator.diagnosticName && state.activated
     }
 
+    /// 1.17.3（審查 P3-7）：這台在這個代碼上走過建立者雙向路線嗎（**不看** `activated`）。「只清除這台」用它決定要不要
+    /// 盤點 `PendingPublishJournal`。
+    ///
+    /// 和 `isCreatorRoute` 分開的理由：關閉期間（或開過再關之後重新打開、第一次發布成功之前）`activated` 是 false，
+    /// outbox 事件的效果已經照 1.16 上傳、不該再問（1.17.2 P3-7）；可是 journal 裡開著時偵測到、還沒寫進
+    /// `extDeletionLogJSON` 的刪除紀錄不一樣——state-only 發布只帶記錄上既有的刪除紀錄，關閉期間沒有任何一條路會發布
+    /// journal，清掉就永遠送不出去。所以 journal 的盤點只看這個（role＝creator），outbox 的盤點才看 `isCreatorRoute`。
+    /// 開關從沒開過時沒有這個 key → false，呼叫端走和 1.16 逐字相同的路。
+    static func hasCreatorRole(code: String, defaults: UserDefaults = .standard) -> Bool {
+        guard !code.isEmpty, let state = MemberSyncState.load(code: code, in: defaults) else { return false }
+        return state.role == FamilySyncRoute.creator.diagnosticName
+    }
+
     /// 1.17.1 第二輪（H3）：建立者裝置「只清除這台」之前的盤點。以前建立者分支直接清掉 outbox／vault／journal，
     /// 上次加星後離線的話，那幾筆星星變動與刪除紀錄就跟著裝置一起消失、沒有任何警告。
     struct CreatorReadiness: Sendable, Equatable {
@@ -85,10 +106,14 @@ struct MemberDeparture {
     }
 
     /// 正式路徑：讀這台的 outbox 與 `<code>.deletions.json`。
+    /// 1.17.3（審查 P3-7）：`countsOutbox` 為 false（雙向沒有在這台啟用：關閉期間、或重新打開後第一次發布成功之前）時
+    /// 只盤點 journal——outbox 事件的效果已經照 1.16 上傳；journal 的刪除紀錄沒有，仍要問。
     static func creatorReadiness(code: String,
                                  outbox: StarEventOutbox = .default(),
-                                 deletionStore: CreatorDeletionStore = .default()) -> CreatorReadiness {
-        creatorReadiness(outboxEvents: outbox.committedEvents(code: code), journal: deletionStore.entries(code: code))
+                                 deletionStore: CreatorDeletionStore = .default(),
+                                 countsOutbox: Bool = true) -> CreatorReadiness {
+        creatorReadiness(outboxEvents: countsOutbox ? outbox.committedEvents(code: code) : [],
+                         journal: deletionStore.entries(code: code))
     }
 
     /// ①＋②：先送一次，再盤點還剩幾筆。
@@ -118,11 +143,13 @@ struct MemberDeparture {
     }
 
     /// ③④⑤：記錄清成 `left` ＋ 刪除；刪不掉就排進重試佇列。
-    /// 回傳 true ＝ 記錄已經不在伺服器上。
+    /// 1.17.3（P2-1）：預設 `.detaching`——同一個 Apple ID 還有別台時只摘這台的代號、清 dataJSON，記錄留著；
+    /// 被移出（`RemovedFromFamilyView`）照舊傳 `.removed`。
+    /// 回傳 true ＝ 這台在伺服器上的部分已經收乾淨（記錄刪掉了，或只摘掉了這台的代號）。
     ///
     /// 呼叫端在這之後才做 `DeviceLocalWipe.armClearingLocalState()`（§3.5 的 ⑥）。
     @discardableResult
-    func retire(reason: MemberRecordStore.RetireReason = .leaving, now: Date = .now) async -> Bool {
+    func retire(reason: MemberRecordStore.RetireReason = .detaching, now: Date = .now) async -> Bool {
         guard let me = await gateway.currentUserRecordName(), !me.isEmpty else {
             // 登出 iCloud 時連自己是誰都問不到——記錄名字含 userRecordName，猜不出來。
             // **刻意不進佇列**：放一個猜的名字進去，下一輪刪除會得到 unknownItem、
@@ -130,7 +157,7 @@ struct MemberDeparture {
             return false
         }
         let removed = await MemberRecordStore(gateway: gateway)
-            .retireMine(code: code, me: me, reason: reason, now: now, defaults: defaults)
+            .retireMine(code: code, me: me, reason: reason, now: now, defaults: defaults, deviceTag: deviceTag)
         // 記錄收掉之後這台就不再是成員：停止記錄事件，並清掉這個代碼的 outbox 與建立者檔——
         // 事件已經沒有任何管道送得出去，留著只會在重新加入同一個代碼時被誤送（§4.4 I4
         // 的 epoch 會擋掉大部分，但沒有理由留下來）。

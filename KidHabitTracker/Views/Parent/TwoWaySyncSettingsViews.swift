@@ -280,6 +280,29 @@ enum TwoWaySyncNoticeText {
         String(localized: "這台的時間比實際快約 \(minutes) 分鐘，家長退回的任務可能會跑回待審核。請到「設定 → 一般 → 日期與時間」打開「自動設定」。")
     }
 
+    /// 1.17.3（審查 P3-6）：成員狀態卡——記錄上的那一批已送出，還有 N 筆被上傳視窗延後、在這台排隊。
+    /// `time` 是 `SettingsView.timeText` 排好的時間（和「已送出」「已是最新」同一種寫法）。
+    static func memberUploadBacklog(waiting: Int, time: String) -> String {
+        String(localized: "已送出一批，還有 \(waiting) 筆星星變動在這台排隊，建立家庭的手機合併這一批之後會接著送出（\(time)）。")
+    }
+
+    /// 1.17.3（審查 P3-7 的文案）：成員「離開／只清除這台」前，送完一輪還有沒傳回的星星變動。`paused`＝雙向同步暫停中
+    /// （開關關閉；和狀態卡「雙向同步暫停中，有 N 筆暫停傳回」同一個判定）：這時「先連上網路再試」送不出去，要等雙向同步
+    /// 恢復，照實說。
+    static func memberDepartureUnsent(_ count: Int, paused: Bool) -> String {
+        paused
+            ? String(localized: "這台還有 \(count) 筆星星變動沒有傳回家庭。雙向同步暫停中，要等它恢復才傳得回去；清除之後就送不出去了。")
+            : String(localized: "這台還有 \(count) 筆星星變動沒有傳回家庭，清除之後就送不出去了。要先連上網路再試一次嗎？")
+    }
+
+    /// 同上，建立者裝置。`paused`＝雙向沒有在這台啟用、而且這一輪走的不是建立者路線（開關關閉）：outbox 不算（效果已照
+    /// 1.16 上傳），只剩 journal 的刪除紀錄，它們要等雙向同步恢復、建立者路線發布成功才送得出去。
+    static func creatorDepartureUnpublished(_ readiness: MemberDeparture.CreatorReadiness, paused: Bool) -> String {
+        paused
+            ? String(localized: "這台還有 \(readiness.unpublishedDeletionEntries) 筆刪除紀錄還沒發布給家庭。雙向同步暫停中，要等它恢復才發布得出去；清除之後就送不出去了。")
+            : String(localized: "這台還有 \(readiness.unpublishedStarEvents) 筆星星變動、\(readiness.unpublishedDeletionEntries) 筆刪除紀錄還沒發布給家庭，清除之後就送不出去了。要先連上網路再試一次嗎？")
+    }
+
     /// 1.17.1 第二輪（D）：設定頁同步卡（N ≥ 1）。總覽橫幅用下面兩句拆成標題與說明。
     static func creatorQuiet(days: Int, stars: Int) -> String {
         String(localized: "建立家庭的裝置已超過 \(days) 天沒同步，這台的 \(stars) 顆星星要等它打開 App 才會進家庭資料。")

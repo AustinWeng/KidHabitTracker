@@ -12,6 +12,7 @@ import XCTest
 /// | X1-b | 同一個 Apple ID 的兄弟裝置天天用、這台閒置 125 天 | `testX1_siblingIdle125Days_outboxEventNotResent` |
 /// | H4 | T1：建立者久未開，成員累積 4,500 筆（事件超過 1 MB） | `testH4_T1_creatorAway_backlogDrainsWithoutLimitExceeded` |
 /// | P3-2 | 成員 outbox 已有 5,000 筆，再校正一次 | `testP3_2_memberOutboxPastFiveThousand_stillRecordsStars` |
+/// | 1.17.3 P3-8 | 家長移出閒置的 iPad、超過 120 天後重新允許 | `testP3_8_reallowedAfter120Days_idleDeviceDoesNotResendAppliedEvent` |
 @MainActor
 final class TimeTravelLongIdleScenarioTests: TimeTravelSyncHarness {
 
@@ -150,6 +151,73 @@ final class TimeTravelLongIdleScenarioTests: TimeTravelSyncHarness {
         try await creatorRound(p, at: 125, "X1-b-4 第 125 天建立者")
         let canonical = try await requireServerKid(kid).currentStars
         XCTAssertEqual(canonical, base + earned.delta, "X1-b：canonical 不重複套用")
+    }
+
+    // MARK: - 1.17.3 P3-8：移出超過 120 天又重新允許的成員，閒置裝置回來不重送
+
+    /// iPad（成員）第 0 天核准送出 e、第 1 天建立者套用；第 2 天家長移出 iPad，iPad 一直沒開（沒走到 `retire`、記錄停在
+    /// 移出之前那一版）。移出期間 iPad 的記錄不在保留集合，第 121 天 A 照天數剪掉 e。第 130 天家長重新允許（→ pending）、
+    /// 第 131 天允許（→ active）：那一次寫入把記錄上已經超出接受窗口、又不在 A 的 e 記成已決定（略過）。第 135 天 iPad
+    /// 回來：看到 e 已決定 → 從 outbox 拿掉、不送回記錄、顯示值只含 δ 一次；建立者不再套用第二次。
+    /// 修復前：iPad 把 e 以新的修改時間寫回記錄，iPad 顯示 10＋2δ，建立者第二次套用（canonical 10＋2δ）。
+    func testP3_8_reallowedAfter120Days_idleDeviceDoesNotResendAppliedEvent() async throws {
+        let p = try await bringUp(kidStars: 10)
+        let kid = p.seed.kidId
+        let base = try await requireServerKid(kid).currentStars
+        let earned = try await completeTask(p.seed.instance1, kid: kid, on: p.member)
+        let ids = Set(earned.events.map(\.id))
+        XCTAssertGreaterThan(earned.delta, 0, "前置：核准有加星")
+        XCTAssertFalse(ids.isEmpty, "前置：核准記了事件 e")
+        try await memberRound(p, "P3-8-0 第 0 天 iPad 送出後閒置")
+        try await creatorRound(p, at: 1, "P3-8-1 第 1 天建立者套用")
+        let canonicalDay1 = try await requireServerKid(kid).currentStars
+        XCTAssertEqual(canonicalDay1, base + earned.delta, "前置：canonical＝10＋δ")
+        let rosterBefore = try await serverRoster()
+        XCTAssertNotNil(rosterBefore.member(memberId: memberId)?.lastMergedAt, "前置：iPad 以前合併過內容")
+
+        try await decideRoster(.remove, p, at: 2, "P3-8-2 第 2 天家長移出 iPad")
+        let removed = try await serverRoster()
+        XCTAssertEqual(removed.status(memberId: memberId), MemberRosterStatus.removed, "前置：名單 removed")
+        for day in [30.0, 60, 90, 121] {
+            try await creatorRound(p, at: day, "P3-8 第 \(Int(day)) 天只有建立者開")
+        }
+        let appliedDay121 = Set(await bulkServerApplied().entries.keys)
+        XCTAssertTrue(appliedDay121.isDisjoint(with: ids), "前置：移出期間不保留，第 121 天 A 照天數剪掉 e")
+
+        try await decideRoster(.reallow, p, at: 130, "P3-8-3 第 130 天家長重新允許")
+        let reallowed = try await serverRoster()
+        XCTAssertEqual(reallowed.status(memberId: memberId), MemberRosterStatus.pending, "前置：名單 pending")
+        try await decideRoster(.allow, p, at: 131, "P3-8-4 第 131 天家長允許")
+        let allowed = try await serverRoster()
+        XCTAssertEqual(allowed.status(memberId: memberId), MemberRosterStatus.active, "前置：名單 active")
+        let decided = await bulkServerDecided()
+        for id in ids {
+            XCTAssertEqual(decided.decision(for: id), .skipped,
+                           "P3-8：轉回 active 的那一次，移出之前那一版記錄上超出接受窗口的 e 記成已決定（略過）")
+        }
+
+        try await memberRound(p, at: 135, "P3-8-5 第 135 天 iPad 回來")
+        XCTAssertTrue(Set(p.member.outbox.allEvents(code: code).map(\.event.id)).isDisjoint(with: ids),
+                      "P3-8：iPad 看到 e 已決定，從 outbox 拿掉")
+        let onRecord = Set(await memberRecordEvents().map(\.id))
+        XCTAssertTrue(onRecord.isDisjoint(with: ids), "P3-8：e 沒有被送回記錄")
+        XCTAssertEqual(p.member.stars(kid), base + earned.delta, "P3-8：iPad 顯示值只含 δ 一次")
+
+        try await creatorRound(p, at: 135, "P3-8-6 第 135 天建立者")
+        let canonical = try await requireServerKid(kid).currentStars
+        XCTAssertEqual(canonical, base + earned.delta, "P3-8：canonical 不重複套用")
+        XCTAssertEqual(p.creator.stars(kid), base + earned.delta, "P3-8：建立者本機＝canonical")
+        try await memberRound(p, "P3-8-7 iPad 再一輪")
+        XCTAssertEqual(p.member.stars(kid), base + earned.delta, "P3-8：iPad 最終＝canonical")
+    }
+
+    /// 家長在「家庭成員」頁按下決定（PIN 憑證）→ 建立者跑一輪寫進名單。
+    private func decideRoster(_ decision: FamilyRoster.Decision, _ p: TimeTravelPair, at day: Double,
+                              _ label: String) async throws {
+        try await advanceTo(day: day)
+        let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: p.creator.family))
+        p.creator.service.enqueueRosterDecision(decision, memberId: memberId, proof: proof)
+        try await round(p.creator, label)
     }
 
     // MARK: - H4：成員記錄的成長上限（建立者久未開，積壓分好幾窗送完）

@@ -82,11 +82,31 @@ struct FamilyRoster: Sendable, Equatable {
     ///
     /// **active 排在 pending 前面**：名單滿 40 筆而上限是 20 筆時，被截掉的必須是
     /// 「還沒核准、這一輪本來就不會合併內容」的那些（pending 只差在少記一次
-    /// `lastSeenAt`，而且發現查詢本來就會幫他們補上）。同一個狀態內依 `lastSeenAt`
-    /// 由舊到新，所以成員數超過 20 時是輪流讀，不會有人永遠讀不到。
-    var fetchTargets: [String] {
+    /// `lastSeenAt`，而且發現查詢本來就會幫他們補上）。同一個狀態內依 `lastSeenAt` 由舊到新。
+    ///
+    /// 這是無參數版本（＝`fetchTargets(lastAttemptedAt: [:])`，1.17.2 以前的順序）。**成員超過 20 位時要輪流讀得用
+    /// 有參數的版本**：1.17.1 第二輪 M12 之後 `lastSeenAt` 是記錄的修改時間，讀了也不會變，只看它會讓記錄比較舊的
+    /// 20 位每輪佔滿名額（見 `fetchTargets(lastAttemptedAt:)`）。
+    var fetchTargets: [String] { fetchTargets(lastAttemptedAt: [:]) }
+
+    /// 1.17.3（審查 P3-2；設計 DESIGN_sync_followups_2.md 第 4 節 F1）：輪流讀。
+    ///
+    /// active 依「這台上次**嘗試**讀他的時間」由舊到新（沒試過＝最前面；同時間再比 `lastSeenAt`、memberId），
+    /// pending 照舊排在後面、依 `lastSeenAt`，上限照舊 20。`lastAttemptedAt` 是建立者本機狀態（memberId → 時間，
+    /// `CreatorSyncStore` 的 `PinState`），每輪 ③a 讀完就把這一輪的待讀名單全部記成 now——每輪選「最久沒試過」的
+    /// 20 位，active ≤ 40 位時至多兩輪讀遍。
+    ///
+    /// 修掉的餓死：只看 `lastSeenAt`（記錄的修改時間）時，20 位以上記錄比較舊的 active 成員（閒置、idle）每輪都佔滿
+    /// 名額，記錄常更新的那幾位永遠排不進來——內容與事件永遠不合併；同時永遠有人沒讀到，A 每輪 `.suspend`。
+    /// 只改讀的順序，不影響合併順序（`MemberMergeGate` 依記錄修改時間疊合）。
+    func fetchTargets(lastAttemptedAt: [String: Date]) -> [String] {
         let active = payload.members.filter { $0.status == MemberRosterStatus.active }
-            .sorted(by: Self.leastRecentlySeen)
+            .sorted { lhs, rhs in
+                let left = lastAttemptedAt[lhs.memberId] ?? .distantPast
+                let right = lastAttemptedAt[rhs.memberId] ?? .distantPast
+                if left != right { return left < right }
+                return Self.leastRecentlySeen(lhs, rhs)
+            }
         let pending = payload.members.filter { $0.status == MemberRosterStatus.pending }
             .sorted(by: Self.leastRecentlySeen)
         return (active + pending).prefix(Self.maxFetchTargets).map(\.recordName)
