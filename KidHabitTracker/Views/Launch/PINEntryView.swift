@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import Combine
 
 // MARK: - PIN lockout policy (1.13 共用)
@@ -95,6 +96,8 @@ enum PINLockoutPolicy {
 struct PINEntryView: View {
     let family: Family
     let parent: UserProfile
+    /// 1.17.4（P2-4）：同一個家庭在這台的其他份（重複資料群組、不是預設 PIN）的 PIN 也接受。
+    @Query private var allFamilies: [Family]
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     /// 1.17 第 5 批：選人畫面進家長模式的 PIN 閘門（`"default"` 的風格，B／C）。
@@ -389,7 +392,8 @@ struct PINEntryView: View {
     }
 
     private func verifyPIN() {
-        if family.verifyAndMigratePIN(pin) {
+        let candidates = ParentPINCandidates.families(for: family, among: allFamilies)
+        if candidates.contains(where: { $0.verifyAndMigratePIN(pin) }) {
             // Success — reset persisted lockout state.
             attempts = 0
             lockedUntilEpoch = 0
@@ -402,7 +406,7 @@ struct PINEntryView: View {
             pin = ""
             // 第 3 次起冷卻，之後每錯一次加倍（30s→60s→…上限 10 分鐘），
             // 永遠不會永久鎖死；冷卻時間持久化，關掉 sheet 不會重置。
-            applyLockout(PINLockoutPolicy.registerFailure(lockoutState))
+            applyLockout(ParentPINCandidates.registerFailure(lockoutState, compared: candidates.count))
         }
     }
 }
