@@ -624,9 +624,8 @@ actor LegacyTravelMigrationWriter {
         existing.fetchLimit = 1
         guard try modelContext.fetchCount(existing) == 0 else { return LegacyTravelMigration.Counts() }
 
-        var familyDescriptor = FetchDescriptor<Family>(sortBy: [SortDescriptor(\.createdAt)])
-        familyDescriptor.fetchLimit = 1
-        let localFamilyId = try modelContext.fetch(familyDescriptor).first?.id
+        // 1.17.4 審查補修（P3-10）：挑家庭和 App 同一條規則（`primary`：有小孩 → 有成員 → 最早建立）。
+        let localFamilyId = try modelContext.fetch(FetchDescriptor<Family>()).primary?.id
 
         var counts = LegacyTravelMigration.Counts()
         let trip = TravelTrip(

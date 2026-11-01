@@ -2329,7 +2329,8 @@ final class CloudKitSyncService {
     /// 沒有落點的 V（推導見 `CreatorRoundContent.knownChildIds`）。
     static func localStars(of profiles: [UserProfile]) -> [UUID: StarsValue] {
         var stars: [UUID: StarsValue] = [:]
-        for child in profiles where child.role == .child {
+        // 1.17.4 審查補修（P3-4）：同 id 多列時取 `ChildSnapCollapse.preferredRow`（和匯出同一列），不是最後一列。
+        for child in ChildSnapCollapse.collapseRows(profiles.filter { $0.role == .child }) {
             stars[child.id] = StarsValue(currentStars: child.currentStars,
                                          totalStarsEarned: child.totalStarsEarned,
                                          starsUpdatedAt: child.starsUpdatedAt)

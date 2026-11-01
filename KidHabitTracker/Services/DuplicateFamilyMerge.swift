@@ -43,7 +43,7 @@ struct DuplicateScan {
     let familyGroup: [Family]
     let duplicateChildren: [ChildGroup]
     let sameNameDifferentId: [SameNameGroup]
-    /// 審查補修 P3-1（骨架）：同 id、保留列存在、不屬於任何家庭、八種關係全空的孤兒列。
+    /// 審查補修 P3-1：同 id、保留列存在、不屬於任何家庭、八種關係全空的孤兒列（第二階段開著時收）。
     var orphanRows: [UserProfile] = []
 
     var hasMultipleFamilies: Bool { familyGroup.count > 1 }
@@ -81,7 +81,20 @@ enum DuplicateFamilyDetector {
             .sorted { $0.name < $1.name }
 
         return DuplicateScan(familyGroup: group.sorted { Family.primaryOrder($0, before: $1) },
-                             duplicateChildren: duplicates, sameNameDifferentId: sameName)
+                             duplicateChildren: duplicates, sameNameDifferentId: sameName,
+                             orphanRows: orphanRows(keepers: children, context: primary.modelContext))
+    }
+
+    /// 審查補修 P3-1：合併後等刪、但日誌遺失（寫入失敗、store 重建）的孤兒列——不屬於任何家庭、八種關係全空、
+    /// 同 id 的保留列（屬於主家庭群組）還在。只看列內容，任何一台的第二階段都能收。
+    static func orphanRows(keepers: [UserProfile], context: ModelContext?) -> [UserProfile] {
+        guard let context else { return [] }
+        let keeperIds = Set(keepers.map(\.id))
+        guard !keeperIds.isEmpty else { return [] }
+        let all = (try? context.fetch(FetchDescriptor<UserProfile>())) ?? []
+        return all.filter {
+            $0.family == nil && !$0.isDeleted && $0.role == .child && keeperIds.contains($0.id) && relationsAreEmpty($0)
+        }
     }
 
     /// 小孩 id 集合有交集的 Family 併成一群（`FamilyDeletionPolicy.hasUnrelatedFamilies` 同一個演算法），
@@ -208,13 +221,6 @@ struct DuplicateMergePlan {
                                   undecidedChildIds: undecided)
     }
 
-    /// PIN 接受群組裡任何一個 Family 的密碼。
-    func verifyPIN(_ pin: String, now: Date = .now) -> ParentPINProof? {
-        for family in familiesForPIN {
-            if let proof = ParentPINProof.verify(pin: pin, family: family, now: now) { return proof }
-        }
-        return nil
-    }
 }
 
 // MARK: - 第一階段
@@ -287,6 +293,13 @@ enum DuplicateFamilyMerge {
                 keeperFamily.dailyPenaltyCap = loser.dailyPenaltyCap
                 keeperFamily.penaltySettingsUpdatedAt = loser.penaltySettingsUpdatedAt
             }
+            // 審查補修 P3-10：只存在 Family、不進快照的設定（全勤獎勵）沒有時鐘：非預設值勝（保留 Family 還是預設、
+            // 輸家改過的話採輸家的），主家庭換人時不會悄悄關掉。
+            if !keeperFamily.dailyCompletionBonusEnabled && keeperFamily.dailyCompletionBonusStars == 1
+                && (loser.dailyCompletionBonusEnabled || loser.dailyCompletionBonusStars != 1) {
+                keeperFamily.dailyCompletionBonusEnabled = loser.dailyCompletionBonusEnabled
+                keeperFamily.dailyCompletionBonusStars = loser.dailyCompletionBonusStars
+            }
             let arbitration = SnapshotMergeService.arbitrateTravelShare(local: travelClaim(keeperFamily),
                                                                         remote: travelClaim(loser))
             if !arbitration.localWins {
@@ -296,6 +309,14 @@ enum DuplicateFamilyMerge {
                 keeperFamily.travelOwnerRecordName = arbitration.winner.ownerRecordName
             }
             journalFamilies.append(loser)
+        }
+        // 審查補修 P2-1：旅行在另一個 store、以 `familyId` 值拷貝掛家庭。輸家 Family 底下的旅行改掛保留 Family，
+        // 否則第二階段刪掉輸家之後，旅行引擎會把它們判成「別的家庭」、不再推送（備份裡記了原本的 familyId）。
+        let loserIds = Set(plan.loserFamilies.map(\.id))
+        if !loserIds.isEmpty {
+            for trip in (try? context.fetch(FetchDescriptor<TravelTrip>())) ?? [] {
+                if let id = trip.familyId, loserIds.contains(id) { trip.familyId = keeperFamily.id }
+            }
         }
 
         // 2. 範本／獎勵／等級同 id 去重。
@@ -335,7 +356,8 @@ enum DuplicateFamilyMerge {
         journal.entries += journalAssignments.map { .init(kind: .assignment, model: $0.persistentModelID, entityId: $0.id) }
         journal.entries += journalTemplates.map { .init(kind: .template, model: $0.persistentModelID, entityId: $0.id) }
         journal.entries += journalRewards.map { .init(kind: .reward, model: $0.persistentModelID, entityId: $0.id) }
-        journal.save(directory: journalDirectory)
+        // 審查補修 P3-1：寫不成要留診斷（孤兒列仍可由偵測器找回、第二階段收）。
+        try? journal.write(directory: journalDirectory)
 
         // 星星改選：走校正星星。
         var failures: [UUID] = []
@@ -529,6 +551,19 @@ enum DuplicateFamilyMerge {
             let winner = instanceWinner(rows)
             for row in rows where row !== winner { context.delete(row) }
         }
+        // 審查補修 P3-10：同一個指派同一天兩筆 id 不同的實例（兩台各自排程產生的）——照
+        // `TaskSchedulerService.generateTodaysTasks` 的同日去重：進度最深的留下（mergeRank、平手比 id），
+        // 其他的只刪還沒動過的（pending）；已送出／審過的留著當歷史（星星已經發出去，要追得到）。
+        for assignment in keeper.assignments ?? [] {
+            let live = (assignment.instances ?? []).filter { !$0.isDeleted }
+            for (_, sameDay) in Dictionary(grouping: live, by: { $0.date.startOfDay }) where sameDay.count > 1 {
+                let canonical = sameDay.max { a, b in
+                    if a.status.mergeRank != b.status.mergeRank { return a.status.mergeRank < b.status.mergeRank }
+                    return a.id.uuidString < b.id.uuidString
+                }
+                for extra in sameDay where extra !== canonical && extra.status == .pending { context.delete(extra) }
+            }
+        }
         for (_, rows) in Dictionary(grouping: keeper.redemptions ?? [], by: \.id) where rows.count > 1 {
             let winner = rows.max { lhs, rhs in
                 let lDecided = lhs.status != .requested, rDecided = rhs.status != .requested
@@ -575,9 +610,12 @@ enum DuplicateFamilyMerge {
 // MARK: - 備份
 
 /// D2-3 第 6 步：動手前把整組寫一份本機備份（所有相關 Family 的完整匯出＋每一列小孩的摘要＋日記清單，不含
-/// 錄音照片本體）。位置與保留期比照 `PreActivationBackup`（同一個目錄、`<code>-` 開頭：離開／只清除這台時
-/// `PreActivationBackup.clear(code:)` 一起清掉，設定頁「雙向同步前的備份」也列得出來）。
+/// 錄音照片本體）。位置與保留期比照 `PreActivationBackup`（同一個目錄、`merge-` 開頭：離開／只清除這台時
+/// `PreActivationBackup.clear(code:)` 一起清掉；檔名前綴 `merge-`，「雙向同步前的備份」清單不列它）。
 enum DuplicateMergeBackup {
+
+    /// 合併備份的檔名前綴（和 `PreActivationBackup` 的 `<code>-*.json` 分開）。
+    static let filePrefix = "merge-"
 
     struct Payload: Codable {
         struct FamilyCopy: Codable {
@@ -608,11 +646,18 @@ enum DuplicateMergeBackup {
             let text: String
             let mood: String
         }
+        /// 審查補修 P2-1：合併前掛在這幾個 Family 底下的旅行（第一階段會把輸家的改掛保留 Family）。
+        struct TripRow: Codable {
+            let id: UUID
+            let familyId: UUID?
+            let title: String
+        }
         let kind: String
         let createdAt: Date
         let families: [FamilyCopy]
         let children: [ChildRow]
         let diary: [DiaryItem]
+        let trips: [TripRow]
     }
 
     @MainActor
@@ -639,7 +684,13 @@ enum DuplicateMergeBackup {
                 (row.diaryEntries ?? []).map {
                     .init(id: $0.id, childId: row.id, date: $0.date, text: $0.text, mood: $0.mood)
                 }
-            }
+            },
+            trips: {
+                let ids = Set(families.map(\.id))
+                let trips = (try? plan.keeperFamily.modelContext?.fetch(FetchDescriptor<TravelTrip>())) ?? []
+                return trips.filter { $0.familyId.map(ids.contains) ?? false }
+                    .map { .init(id: $0.id, familyId: $0.familyId, title: $0.title) }
+            }()
         )
     }
 
@@ -652,8 +703,10 @@ enum DuplicateMergeBackup {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let prefix = code.isEmpty ? "local" : code
-        let url = directory.appendingPathComponent("\(prefix)-merge-\(formatter.string(from: now)).json")
+        // 審查補修 P3-3：固定前綴 `merge-`（代碼為空也一樣）。「雙向同步前的備份」清單不列它、`PreActivationBackup
+        // .clear(code:)`（離開／只清除這台）一律連它一起刪——它是含日記全文的明文備份。
+        let tag = code.isEmpty ? "local" : code
+        let url = directory.appendingPathComponent("\(DuplicateMergeBackup.filePrefix)\(tag)-\(formatter.string(from: now)).json")
         try StarEventOutbox.writeAtomicallyWithFsync(data, to: url)
         return url
     }
@@ -693,17 +746,29 @@ struct DuplicateMergeJournal: Codable {
     }
 
     func save(directory: URL? = nil) {
-        let target = Self.url(in: directory)
-        try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder.snapshotEncoder.encode(self) {
-            try? data.write(to: target, options: .atomic)
-        }
+        try? write(directory: directory)
     }
 
-    /// 審查補修 P3-1（骨架）：最近一次日誌寫入失敗的說明（診斷用）。
+    /// 審查補修 P3-1：最近一次日誌寫入失敗的說明（同步實驗室顯示；寫成功就清掉）。
     static let lastWriteErrorKey = "duplicateMerge.lastJournalError"
-    static func lastWriteError(defaults: UserDefaults = .standard) -> String? { nil }
-    func write(directory: URL? = nil) throws { save(directory: directory) }
+    static func lastWriteError(defaults: UserDefaults = .standard) -> String? {
+        defaults.string(forKey: lastWriteErrorKey)
+    }
+
+    func write(directory: URL? = nil, defaults: UserDefaults = .standard) throws {
+        let target = Self.url(in: directory)
+        do {
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            let data = try JSONEncoder.snapshotEncoder.encode(self)
+            try data.write(to: target, options: .atomic)
+            defaults.removeObject(forKey: Self.lastWriteErrorKey)
+        } catch {
+            let stamp = ISO8601DateFormatter().string(from: Date())
+            defaults.set("\(stamp) \(error.localizedDescription)", forKey: Self.lastWriteErrorKey)
+            throw error
+        }
+    }
 
     static func clear(directory: URL? = nil) {
         try? FileManager.default.removeItem(at: url(in: directory))
@@ -716,11 +781,12 @@ enum DuplicateMergePhaseTwo {
 
     /// 觀察到匯出之後再等多久。
     static let delay: TimeInterval = 600
-    /// 本機開關（預設開）。關掉＝第二階段整個不跑（日誌留著，空殼也留著）。
+    /// 本機開關。審查補修起**預設關閉**（指揮官決定：第二階段的匯入順序要實機驗證後再開；同步實驗室有開關）。
+    /// 關著＝第二階段整個不跑（日誌留著，輸家空列與空殼也留著；畫面一律用 `liveRow`／`liveChildren` 排除）。
     static let enabledKey = "duplicateMerge.phaseTwoEnabled"
 
     static func isEnabled(defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: enabledKey) == nil ? true : defaults.bool(forKey: enabledKey)
+        defaults.bool(forKey: enabledKey)
     }
 
     struct Result: Equatable {
@@ -730,12 +796,13 @@ enum DuplicateMergePhaseTwo {
         var ran = false
     }
 
-    /// `KidHabitTrackerApp.handleMirrorEvent` 收到匯出事件結束時呼叫。
+    /// `KidHabitTrackerApp.handleMirrorEvent` 收到匯出事件結束時呼叫。回傳 true＝這一次剛記下「第一階段之後的
+    /// 第一次成功匯出」，App 只在這時候排 10 分鐘後的延遲任務（審查補修 P3-8：不再每個匯出事件都排一個）。
     @discardableResult
     static func noteMirrorExport(startedAt: Date?, endedAt: Date, succeeded: Bool, directory: URL? = nil) -> Bool {
         guard succeeded, var journal = DuplicateMergeJournal.load(directory: directory),
               journal.exportSeenAt == nil,
-              let startedAt, startedAt > journal.phaseOneAt else { return true }
+              let startedAt, startedAt > journal.phaseOneAt else { return false }
         journal.exportSeenAt = endedAt
         journal.save(directory: directory)
         return true
@@ -751,6 +818,24 @@ enum DuplicateMergePhaseTwo {
         return now >= seen.addingTimeInterval(delay)
     }
 
+    /// 沒有日誌時：偵測器認得的孤兒列（同 id 的保留列在主家庭群組、八種關係全空）直接刪。
+    static func sweepOrphans(context: ModelContext) -> Result {
+        let scan = DuplicateFamilyDetector.scan(families: families(in: context))
+        guard !scan.orphanRows.isEmpty else { return Result() }
+        var result = Result(ran: true)
+        for row in scan.orphanRows {
+            context.delete(row)
+            result.deleted += 1
+        }
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            return Result(deleted: 0, kept: result.deleted, ran: true)
+        }
+        return result
+    }
+
     private static func families(in context: ModelContext) -> [Family] {
         ((try? context.fetch(FetchDescriptor<Family>())) ?? []).filter { !$0.isDeleted }
     }
@@ -760,8 +845,14 @@ enum DuplicateMergePhaseTwo {
     @discardableResult
     static func runIfDue(context: ModelContext, now: Date = Date(), mirroringActive: Bool,
                          defaults: UserDefaults = .standard, directory: URL? = nil) -> Result {
-        guard isDue(now: now, mirroringActive: mirroringActive, defaults: defaults, directory: directory),
-              let journal = DuplicateMergeJournal.load(directory: directory) else { return Result() }
+        guard isEnabled(defaults: defaults) else { return Result() }
+        guard let journal = DuplicateMergeJournal.load(directory: directory) else {
+            // 審查補修 P3-1：日誌遺失（或別台做的第一階段）留下的孤兒列——只看內容、只刪空列。
+            return sweepOrphans(context: context)
+        }
+        guard isDue(now: now, mirroringActive: mirroringActive, defaults: defaults, directory: directory) else {
+            return Result()
+        }
         var result = Result(ran: true)
         let entries = Dictionary(grouping: journal.entries, by: \.kind)
 
