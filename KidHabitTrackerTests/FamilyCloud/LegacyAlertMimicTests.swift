@@ -16,6 +16,7 @@ import XCTest
 /// | `testNoMimicForV4WriterOrOtherAppleID` | 別的 Apple ID 寫 v3、同 Apple ID 的 1.16 寫 v4 → 照舊寫自己的識別碼 |
 /// | `testLegacyRouteAlsoMimics` | 開關關閉（1.16 路線）一樣沿用（指揮官決定：兩條路線都做） |
 /// | `testVaultRefAndWriterKeepRealIdentifier` | 沿用之後 `extWriter` 與刪除紀錄的 vaultRef 仍是這台真正的識別碼 |
+/// | 3b 文案 | 舊版裝置清單與 §4.7 卡的「請按［略過］」三語都有 |
 /// | 單元 | 學的條件（v3、同 Apple ID、識別碼非空且不是自己）、只留最新一台、180 天沒再看到就忘掉 |
 @MainActor
 final class LegacyAlertMimicTests: TimeTravelSyncHarness {
@@ -217,5 +218,18 @@ final class LegacyAlertMimicTests: TimeTravelSyncHarness {
                        "own", "超過 180 天忘掉")
         XCTAssertNil(LegacyAlertMimic.load(code: code, in: defaults), "忘掉＝清掉本機狀態")
         XCTAssertNil(defaults.object(forKey: LegacyAlertMimic.key(code: "OTHER00001")), "只寫這個代碼的 key")
+    }
+
+    // MARK: - 3b：提示文案三語
+
+    func testSkipLegacyApplyHintInThreeLanguages() throws {
+        let key = "舊版裝置若跳出「收到同步資料」，請按［略過］、不要按［套用］，並盡快更新到最新版。"
+        for lang in ["zh-Hant", "en", "ja"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lang, ofType: "lproj"), "\(lang).lproj")
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            let url = try XCTUnwrap(bundle.url(forResource: "Localizable", withExtension: "strings"))
+            let table = try XCTUnwrap(NSDictionary(contentsOf: url) as? [String: String])
+            XCTAssertFalse((table[key] ?? "").isEmpty, "\(lang) 有這句")
+        }
     }
 }
