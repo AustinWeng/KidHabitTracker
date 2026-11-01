@@ -4386,6 +4386,8 @@ private struct SettingsSyncTechnicalDetails: View {
     let iCloudSyncEnabled: Bool
     let travelShareEnabled: Bool
     let familyCode: String
+    /// 1.17.4 L1 診斷列（只讀）：所有 Family 列，用來數重複的家庭資料與小孩。
+    @Query private var families: [Family]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -4414,6 +4416,12 @@ private struct SettingsSyncTechnicalDetails: View {
                     .parentInkSoft(0.8)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // 1.17.4 L1：這台有幾份家庭資料、哪些小孩有重複（同 id／同名不同 id）。只讀不寫。
+            Text(DuplicateDiagnostics.displayLine(DuplicateDiagnostics.summary(families: families)))
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("settingsDuplicateDiagnostics")
             if let initError {
                 Text("錯誤詳情：\(initError)")
                     .parentFont(.doodleBody(11))
