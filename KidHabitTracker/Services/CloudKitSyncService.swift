@@ -684,6 +684,9 @@ final class CloudKitSyncService {
             // `guard effectiveOn else { return .legacy }`，所以控制流必然落到 `case .legacy`
             // 再往下走 1.16 的 read-merge-write（第 6a 個 PR 唯一的例外是 state-only 發布：只有
             // 釘住的建立者手上有新鮮且驗證過的 AppConfig 要寫時，才多問一次身分、多帶開關欄位）。
+            // 1.17.4 第 3 項 3a（指揮官決定、待 Austin 確認；不同意的話只在建立者路線做）：開關關閉時，學到同一個
+            // Apple ID 上 ≤1.7 的識別碼之後，1.16 那一段寫的 `deviceName` 沿用它——只動既有欄位 `deviceName` 的值，
+            // 不多寫位元、不多一個 await、不問身分（`LegacyAlertMimic`；沒學到時寫出去的和 1.16 逐位元相同）。
             var gate = noteFamilySyncGate(serverRecord: serverRecord, code: code)
             // 實測前必修 A (a)：這台存過覆寫、環境或身分卻還是沒讀到（讀取失敗）→ 這一輪不能判斷開關，
             // **整輪不做**：不寫開關、不停用記錄器、不合併、不上傳，只屬於雙向路線的畫面狀態也不動
@@ -787,6 +790,9 @@ final class CloudKitSyncService {
                     // WP2（稽核 snapshot A13）：fetch 期間家庭可能已經換了（離開、清除、刪除整個
                     // 家庭會先清代碼）或被刪掉——不要把遠端資料合併進已經不在的 Family。
                     guard Self.mayStillMerge(family: family, code: code) else { return false }
+                    // 1.17.4 第 3 項 3a（開關關閉也做，指揮官決定）：同一個 Apple ID 上 ≤1.7 寫的 v3 → 記下它的識別碼。
+                    // 這條路線不問身分：只認伺服器回的 `__defaultOwner__`（＝這台登入的 Apple ID），`gate.me` 有值時才比實名。
+                    LegacyAlertMimic.learn(from: record, me: gate.me, ownDeviceName: deviceIdentifier, code: code)
                     try SnapshotMergeService.mergeRemote(remote, into: family, context: context)
                     lastDownloadSyncTime = Date()
                 }
@@ -823,7 +829,8 @@ final class CloudKitSyncService {
                     "familyCode": .string(code),
                     "dataJSON":   .data(jsonData),
                     "updatedAt":  .date(Date()),
-                    "deviceName": .string(deviceIdentifier)
+                    // 1.17.4 第 3 項 3a：學到同一個 Apple ID 上 ≤1.7 的識別碼時寫它（只動這一欄的值，見 `LegacyAlertMimic`）。
+                    "deviceName": .string(LegacyAlertMimic.recordDeviceName(code: code, own: deviceIdentifier))
                 ]
                 // 1.17 第 6a 個 PR（設計 §7.1 C）：state-only 發布；實測前必修 E（規格 §7.3 最後一條、§4.7）：記錄上
                 // 已經有 extEpoch 時 1.16 寫入也維護 extDataHash 與 extStarsWritten；實測前必修第三輪（必修二）：這台
@@ -1636,10 +1643,14 @@ final class CloudKitSyncService {
         // 這一輪從頭到尾不變的輸入（衝突重試之間也不變）：now、要寫的 extSyncState（§7.3）、
         // §4.6 還原用的鏡像（② 讀一次，整輪共用）。
         // 1.17.1 第二輪（E）：星星時鐘前推用伺服器時間的估計（本機 now 扣掉上一次量到的時鐘偏差，F4）。
+        // 1.17.4 第 3 項 3a：讀到同一個 Apple ID 上 ≤1.7 寫的 v3 → 記下它的識別碼；這一輪寫的 `deviceName` 沿用它
+        // （`LegacyAlertMimic`；同步函式，不多一個 await）。衝突重試讀到的較新記錄若才是 v3，下一輪生效。
+        LegacyAlertMimic.learn(from: record, me: me, ownDeviceName: deviceIdentifier, code: code, now: now)
         let publishContext = CreatorPublishContext(
             code: code, deviceIdentifier: deviceIdentifier, writer: creatorWriter, now: now,
             syncStateToWrite: gate.creatorStateWrite, mirror: store.loadMirror(code: code),
-            serverNow: CreatorClockSkew.serverNow(localNow: now, code: code))
+            serverNow: CreatorClockSkew.serverNow(localNow: now, code: code),
+            recordDeviceName: LegacyAlertMimic.recordDeviceName(code: code, own: deviceIdentifier, now: now))
         // 1.17.3（審查 P3-2）：建立者本機的保留狀態（輪流讀的上次嘗試時間、每位 active 成員的保留記憶、從沒讀到的起算時間），
         // 和鏡像同一處讀一次、整輪共用（衝突重試不重讀）；發布成功才存回（⑦）。
         let pinState = store.loadPins(code: code)

@@ -208,6 +208,10 @@ struct CreatorPublishContext: Sendable {
 
     var code: String
     var deviceIdentifier: String
+    /// 1.17.4 第 3 項 3a：這一輪寫在記錄 `deviceName` 的值（`LegacyAlertMimic.recordDeviceName`）。預設＝
+    /// `deviceIdentifier`；學到同一個 Apple ID 上 ≤1.7 的識別碼時是它（1.7 才不會跳「收到同步資料」）。
+    /// **只用在 `deviceName` 這一欄**：vaultRef、`extWriter`、`foreignVaultChildIds` 一律用 `deviceIdentifier`。
+    var recordDeviceName: String
     /// `extWriter`：`"<appVersion>(<build>)|<deviceIdentifier>"`。
     var writer: String?
     /// 整輪共用一個 `now`：兩次嘗試寫出不同的時間戳會讓診斷對不起來，也會讓
@@ -242,10 +246,12 @@ struct CreatorPublishContext: Sendable {
          syncStateToWrite: ExtSyncState? = nil,
          mirror: AppliedMirror? = nil,
          serverNow: Date? = nil,
+         recordDeviceName: String? = nil,
          newEpoch: @escaping @Sendable () -> String = { UUID().uuidString }) {
         self.code = code
         self.serverNow = serverNow
         self.deviceIdentifier = deviceIdentifier
+        self.recordDeviceName = recordDeviceName ?? deviceIdentifier
         self.writer = writer
         self.now = now
         self.calendar = calendar
@@ -791,8 +797,9 @@ enum CreatorPublishPlanner {
         extras.deletionLog = DeletionLogEntry.pruned(extras.deletionLog, now: context.now,
                                                      retentionDays: budget.deletionLogRetentionDays)
 
+        // 1.17.4 第 3 項 3a：`deviceName` 寫 `recordDeviceName`（學到的 ≤1.7 識別碼，沒學到＝這台的識別碼）。
         let encoded = fields(extras: extras, dataJSON: dataJSON,
-                             code: context.code, device: context.deviceIdentifier, now: context.now)
+                             code: context.code, device: context.recordDeviceName, now: context.now)
         // 真的留在記錄上的那幾筆才算「已發布」——被修剪掉的下一輪要再送一次（F3）。鍵是整秒的
         // `DeletionKey`：帶毫秒的鍵經 ISO8601 一來一回會對不上，journal 就永遠清不掉（設計 §4.3）。
         // 決定更新被既有的一筆吃下（退路）時，看那一筆有沒有留在記錄上。

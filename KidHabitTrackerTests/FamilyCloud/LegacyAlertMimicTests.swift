@@ -16,12 +16,13 @@ import XCTest
 /// | `testNoMimicForV4WriterOrOtherAppleID` | 別的 Apple ID 寫 v3、同 Apple ID 的 1.16 寫 v4 → 照舊寫自己的識別碼 |
 /// | `testLegacyRouteAlsoMimics` | 開關關閉（1.16 路線）一樣沿用（指揮官決定：兩條路線都做） |
 /// | `testVaultRefAndWriterKeepRealIdentifier` | 沿用之後 `extWriter` 與刪除紀錄的 vaultRef 仍是這台真正的識別碼 |
+/// | 單元 | 學的條件（v3、同 Apple ID、識別碼非空且不是自己）、只留最新一台、180 天沒再看到就忘掉 |
 @MainActor
 final class LegacyAlertMimicTests: TimeTravelSyncHarness {
 
     /// 學到的舊版識別碼是這台的本機狀態（per-device），切裝置時要整組換掉。
     override var perDeviceKeys: [String] {
-        super.perDeviceKeys + ["LegacyAlertMimic.\(code)"]
+        super.perDeviceKeys + [LegacyAlertMimic.key(code: code)]
     }
 
     private let legacyName = "legacy-17"
@@ -148,5 +149,73 @@ final class LegacyAlertMimicTests: TimeTravelSyncHarness {
         let entry = try XCTUnwrap(log.first { $0.entityId == kid.uuidString }, "刪除紀錄發布了")
         let ref = try XCTUnwrap(entry.vaultRef.flatMap { DeletionVault.parse(ref: $0) }, "有 vaultRef")
         XCTAssertEqual(ref.device, "dev-C1", "vaultRef 指向這台真正的識別碼")
+    }
+
+    // MARK: - 單元：學與用的規則（純函式＋獨立的 UserDefaults）
+
+    private func record(version: Int, deviceName: String?, lastModifier: String?) throws -> FamilyRecordDTO {
+        var dto = FamilyRecordDTO(recordName: "family-X")
+        dto.dataJSON = try JSONSerialization.data(withJSONObject: ["version": version])
+        dto.deviceName = deviceName
+        dto.lastModifiedUserRecordName = lastModifier
+        return dto
+    }
+
+    func testLearnRequiresV3SameAppleIDAndForeignName() throws {
+        let own = "dev-own"
+        let me = "_me"
+        let cases: [(Int, String?, String?, String?, String?, String)] = [
+            (3, "legacy", CKCurrentUserDefaultName, nil, "legacy", "__defaultOwner__ 不必問身分"),
+            (3, "legacy", me, me, "legacy", "實名＝這台"),
+            (2, "legacy", CKCurrentUserDefaultName, nil, "legacy", "更早的版本也是 ≤1.7"),
+            (3, "legacy", me, nil, nil, "實名但拿不到這台的身分：不學"),
+            (3, "legacy", "_other", me, nil, "別的 Apple ID"),
+            (3, "legacy", nil, me, nil, "沒有最後寫入者"),
+            (4, "legacy", CKCurrentUserDefaultName, me, nil, "v4 不讀 deviceName"),
+            (3, own, CKCurrentUserDefaultName, me, nil, "這台自己的識別碼"),
+            (3, "", CKCurrentUserDefaultName, me, nil, "空的識別碼"),
+            (3, nil, CKCurrentUserDefaultName, me, nil, "沒有識別碼"),
+        ]
+        for (version, name, modifier, knownMe, expected, label) in cases {
+            let dto = try record(version: version, deviceName: name, lastModifier: modifier)
+            XCTAssertEqual(LegacyAlertMimic.legacyWriter(of: dto, me: knownMe, ownDeviceName: own), expected, label)
+        }
+    }
+
+    func testKeepsLatestWriterAndForgetsAfter180Days() throws {
+        let suite = "LegacyAlertMimicTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let code = "MIMIC00001"
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(LegacyAlertMimic.recordDeviceName(code: code, own: "own", now: t0, in: defaults), "own", "沒學到")
+
+        let first = try record(version: 3, deviceName: "legacy-A", lastModifier: CKCurrentUserDefaultName)
+        LegacyAlertMimic.learn(from: first, me: nil, ownDeviceName: "own", code: code, now: t0, in: defaults)
+        XCTAssertEqual(LegacyAlertMimic.recordDeviceName(code: code, own: "own", now: t0, in: defaults), "legacy-A")
+
+        // 同一台再看到：只更新 lastSeenAt，learnedAt 不動。
+        let later = t0.addingTimeInterval(100 * 86_400)
+        LegacyAlertMimic.learn(from: first, me: nil, ownDeviceName: "own", code: code, now: later, in: defaults)
+        XCTAssertEqual(LegacyAlertMimic.load(code: code, in: defaults)?.learnedAt, t0)
+        XCTAssertEqual(LegacyAlertMimic.load(code: code, in: defaults)?.lastSeenAt, later)
+
+        // 換一台：只留最新一台。
+        let second = try record(version: 3, deviceName: "legacy-B", lastModifier: CKCurrentUserDefaultName)
+        LegacyAlertMimic.learn(from: second, me: nil, ownDeviceName: "own", code: code, now: later, in: defaults)
+        XCTAssertEqual(LegacyAlertMimic.recordDeviceName(code: code, own: "own", now: later, in: defaults), "legacy-B")
+
+        // v4 的寫入不更新 lastSeenAt；180 天內照用，超過就忘掉並回到自己的識別碼。
+        let v4 = try record(version: 4, deviceName: "legacy-B", lastModifier: CKCurrentUserDefaultName)
+        LegacyAlertMimic.learn(from: v4, me: nil, ownDeviceName: "own", code: code,
+                               now: later.addingTimeInterval(170 * 86_400), in: defaults)
+        XCTAssertEqual(LegacyAlertMimic.recordDeviceName(code: code, own: "own",
+                                                         now: later.addingTimeInterval(180 * 86_400), in: defaults),
+                       "legacy-B", "180 天內")
+        XCTAssertEqual(LegacyAlertMimic.recordDeviceName(code: code, own: "own",
+                                                         now: later.addingTimeInterval(181 * 86_400), in: defaults),
+                       "own", "超過 180 天忘掉")
+        XCTAssertNil(LegacyAlertMimic.load(code: code, in: defaults), "忘掉＝清掉本機狀態")
+        XCTAssertNil(defaults.object(forKey: LegacyAlertMimic.key(code: "OTHER00001")), "只寫這個代碼的 key")
     }
 }
