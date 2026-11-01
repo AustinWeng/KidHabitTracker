@@ -1,3 +1,75 @@
+# What's New — 1.17.1 (14) 定稿（2026-11-01）
+
+> 送審 1.17.1 時貼進 App Store Connect →「此版本的新功能」。三語各 13 條、同一結構，把四輪草稿（build 12 熱修、第二輪、1.17.2／1.17.3、1.17.4）合併改寫；按鈕與路徑名稱對照 main 909d0a1 的 Localizable.xcstrings（「檢視並合併」「Review and merge」「確認して統合」、合併卡按鈕「合併」「Merge」「統合」、「校正星星」「Correct Stars」「ほしを調整」）。
+> 字數用 python `len()` 算（三語都沒有 BMP 以外的字元，與 UTF-16 數相同），上限 4,000。
+> 合併卡實際顯示每一份的家庭名稱、建立時間、有沒有照片、星星（目前／累積）、任務／兌換／日記筆數，並可在「合併後的星星」選要採用哪一份；文案只提「星星、任務與日記筆數」。
+> 舊版裝置那一條依「1.16 路線也沿用舊版識別碼」的實作寫成；Austin 否決那個決定時，這條改成「開始雙向同步的家庭」限定。
+> 下方四輪草稿留作來源，不再更新。
+
+## zh-Hant（繁體中文，主要語言）　1,013 字元（換行以 CRLF 計 1,027）
+
+```
+雙向同步更穩：星星不再變少或消失、重複的小孩可以合併，家長也能直接校正星星
+
+- 修正：用家庭代碼加入的裝置第一次開始雙向同步時，這台多出的星星會被改回建立家庭那支手機的舊數字。現在「保留這台多出的星星（建議）」預設打開，每一種「開始雙向同步之前」的畫面都能用
+- 更新後星星變少了：到「設定 → 資料管理 → 雙向同步前的備份」按「還原這份備份的星星」，輸入家長 PIN 就能補回。只動星星、不會減少任何星星，同一份備份對同一位小孩只補回一次
+- 家長可以直接校正星星：到「設定 → 小孩管理」點小孩，按「校正星星」。套用前會先顯示「累積星星會變成 N（等級 X）」，差額會記成一筆調整、同步給全家
+- 同一個 Apple ID 的裝置上同一位小孩出現好幾份時（例如 iPad 用家庭代碼加入後，iCloud 又把原本的家庭帶過來），總覽與「設定 → 小孩管理」會提醒；按「檢視並合併」可以看到每一份的星星、任務與日記筆數，輸入家長 PIN 後合併成一份，任務、兌換、成長紀錄與日記都會搬過去，合併前會自動備份。名字相同但其實是不同資料的小孩只提醒、不合併
+- 在登入建立家庭那個 Apple ID 的裝置上輸入家庭代碼時，不會再另外建立一份家庭，而是等 iCloud 把原本的家庭帶過來後自動接上
+- 同一個 Apple ID 上還有舊版（1.7 以前）點點任務的裝置，不會再跳出「收到同步資料」；如果還是看到，請按「略過」，並盡快更新那台
+- 建立家庭的裝置很久沒打開時，這台還沒傳過去的星星不會再從畫面上消失；「設定」會顯示它幾天沒同步、這台還有幾筆星星變動在排隊
+- 每日完成獎勵的全勤星不再在 7 天後消失
+- 很久沒打開、或累積很多筆星星變動的裝置回來同步時，不會再卡住，也不會把早就傳回家庭的星星重複加一次
+- 別的裝置刪除小孩後，這台會把小孩的星星多保留 30 天，在這段期間復原小孩，星星會一起回來；另一台按了「保留」的小孩回來時也不會再變成 0
+- 在其中一台選「離開家庭」或「只清除這台裝置」，不會動到其他裝置的星星和家庭資料；建立家庭的裝置會先送出還沒傳出去的星星，並告訴你還有幾筆
+- 小孩自己用的裝置（例如 iPad）會出現「需要家長在這台完成一次設定」，點進去輸入家長 PIN 就能完成
+- 「家庭成員」頁會標出超過 30 天或 60 天沒同步的裝置；在那台打開 App 同步一次，標示就會消失
+```
+
+## en-US（English）　2,759 字元（換行以 CRLF 計 2,773）
+
+```
+Steadier two-way sync: stars no longer drop or disappear, duplicate children can be merged, and parents can correct stars directly.
+
+- Fixed: the first time a device that joined with the family code started two-way sync, its extra stars were set back to the older count from the phone that created the family. "Keep the extra stars on this device (recommended)" is now on by default, on every "Before Two-Way Sync" screen
+- Lost stars after updating? Go to Settings > Data > Backups Before Two-Way Sync and tap "Restore Stars from This Backup". Only stars change, nothing is taken away, and each backup restores a child's stars only once
+- Parents can correct stars directly: in Settings > Children, tap a child, then "Correct Stars". The screen shows "Total stars earned will become N (level X)" before you apply, and the adjustment syncs to the whole family
+- If a child appears more than once on devices sharing an Apple ID (for example, an iPad joined with the family code and iCloud then brought over the original family), Overview and Settings > Children show a notice. "Review and merge" lists each copy's stars, tasks and diary entries; enter the parent PIN to merge them into one. Tasks, rewards, growth records and diary entries all move over, and a backup is saved first. Children who only share a name are never merged
+- Entering the family code on a device signed in to the family creator's Apple ID no longer creates a second family; the app waits for iCloud to bring the original one and connects it
+- Devices on the same Apple ID still running an old version (1.7 or earlier) no longer show the "sync data received" prompt. If it still appears, tap Skip and update that device
+- Stars waiting to be sent no longer disappear while the device that created the family stays closed; Settings shows how many days it has been and how many changes are queued on this device
+- Daily Completion Bonus stars no longer vanish after 7 days
+- A device returning after a long idle period, or with a large backlog of changes, now finishes sync without stalling and without adding stars twice
+- After another device deletes a child, this device keeps the child's stars for 30 more days, so restoring the child brings them back; a child kept with "Keep" no longer comes back with zero stars
+- "Leave Family" or "Clear Only This Device" on one device never touches stars or family data on the others, and the device that created the family sends unsent stars first and tells you how many are waiting
+- The device a child uses (an iPad, for example) shows "A parent needs to finish a one-time setup on this device"; tap it and enter the parent PIN
+- Family Members marks devices that haven't synced for 30 or 60 days; syncing once on that device clears the label
+```
+
+## ja（日本語）　1,436 字元（換行以 CRLF 計 1,450）
+
+```
+双方向同期がより安定：ほしが減ったり消えたりしなくなり、重複したお子さまのデータを統合でき、保護者がほしを直接調整できるようになりました
+
+- 修正：家族コードで参加した端末で初めて双方向同期を始めると、その端末で増やしたほしがファミリーを作成した端末の古い数に戻ってしまうことがありました。「この端末で多いほしを残す（おすすめ）」がはじめからオンになり、「双方向同期の前」のどの画面でも使えます
+- アップデート後にほしが減ってしまった場合は、「設定 > データ管理 > 双方向同期前のバックアップ」で「このバックアップのほしを復元」をタップし、保護者PINを入力してください。変わるのはほしだけで減ることはなく、同じバックアップから復元できるのはお子さまごとに1回だけです
+- 保護者がほしを直接調整できます：「設定 > お子さまの管理」でお子さまを選び、「ほしを調整」をタップします。適用する前に「累計のほしがN個になります（レベルX）」と表示し、差分は1件の調整として家族全員に同期されます
+- 同じApple IDの端末で同じお子さまのデータが複数あるとき（たとえばiPadで家族コードから参加したあと、iCloudが元のファミリーも運んできた場合）、ホームと「設定 > お子さまの管理」にお知らせを表示します。「確認して統合」でそれぞれのほし、タスク、日記の件数を確認し、保護者PINを入力すると1つに統合します。タスク、ごほうびの交換、成長の記録、日記はすべて移され、統合の前に自動でバックアップします。名前が同じだけの別のお子さまは統合しません
+- ファミリーを作成したApple IDでサインインしている端末で家族コードを入力しても、ファミリーをもう1つ作らず、iCloudが元のファミリーを運んでくるのを待って自動でつなぎます
+- 同じApple IDで古いバージョン（1.7以前）を使っている端末に、「收到同步資料」（同期データを受信）が表示されなくなりました。表示された場合は「略過」（スキップ）をタップし、その端末をアップデートしてください
+- ファミリーを作成した端末を長く開いていなくても、まだ送れていないほしが画面から消えなくなりました。「設定」に何日同期していないかと、この端末で送信待ちのほしの変更の件数を表示します
+- 毎日達成ボーナスの全勤のほしが、7日たつと消えてしまう問題を修正しました
+- 長く開いていなかった端末や、ほしの変更がたくさんたまった端末が同期に戻っても、途中で止まったり、すでに家族に届いているほしが二重に加わったりしません
+- ほかの端末でお子さまを削除しても、この端末はお子さまのほしを30日間残し、その間に復元するとほしも戻ります。別の端末で「残す」をタップしたお子さまが、ほし0個で戻ることもなくなりました
+- 1台で「ファミリーから退出」や「この端末だけを消去」を選んでも、ほかの端末のほしや家族のデータには影響しません。ファミリーを作成した端末では、まだ送れていないほしを先に送信し、未送信の件数をお知らせします
+- お子さまが使う端末（iPadなど）には「保護者がこの端末で1回だけ設定を完了する必要があります」と表示します。タップして保護者PINを入力すれば完了です
+- 「家族のメンバー」で、30日または60日以上同期していない端末に印を付けます。その端末でアプリを開いて一度同期すると消えます
+```
+
+---
+
+# 四輪草稿（來源；定稿在上方）
+
 # What's New — 1.17.1 (13)（熱修草稿，2026-10-30；第二輪草稿 2026-10-31；第三輪草稿 2026-10-31，build 13；第四輪草稿 2026-11-01，1.17.4）
 
 > 貼到 App Store Connect → 1.17.1 →「此版本的新功能」欄位。語氣比照 `APPSTORE_COPY_1.17.md` 第一節。

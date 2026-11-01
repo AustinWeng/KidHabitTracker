@@ -35,6 +35,7 @@
 - 全量（PR #14 合併前 31ce375 程式碼，iPhone Air，排除 `DiaryRecorderServiceTests` 另跑）：**1,845 通過、0 失敗、2 略過、0 次重啟**；Diary 類別單跑 33 通過、0 失敗，但測試程序崩潰重啟 3 次（AVAudio 環境問題）。
 - 出貨：`release/1.17.1-b14` 自 70fb0f5 開出，6d93f0c 改 build 號；archive 2026-11-01 16:3x（Xcode 27.2 27B52），Info.plist 1.17.1 / 14，entitlements 與 build 12 相同；`xcodebuild -exportArchive`＋`build/UploadOptions.plist` 直接上傳 **16:38 Upload succeeded／EXPORT SUCCEEDED**（`upload_1.17.1_b14.log`，暫存資料夾）。
 - 給同事的處置順序：兩台先「匯出家庭資料」留檔 → 兩台更新到 (14) → 設定頁同步診斷看重複份數與 id → 按合併卡 → 「校正星星」補回正確數字。歷史紀錄被 1.7「套用」清掉的部分救不回來。
+- What's New：2026-11-01 定稿，`WHATS_NEW_1.17.1.md` 頂部，三語各 13 條（zh-Hant 1,013、en-US 2,759、ja 1,436 字元，上限 4,000）；送審時直接貼。同事已確認重複的三份是同一個 id（2026-11-01），走 App Store 正式版路線，不加 TestFlight。
 
 ---
 
