@@ -87,6 +87,26 @@ final class TimeTravelDuplicateChildScenarioTests: TimeTravelSyncHarness {
         XCTAssertEqual(rows(of: kid, on: p.member).count, 1)
     }
 
+    // MARK: - D1：決定性的主家庭
+
+    /// M3：iPad 用代碼加入後，鏡射先把建立者的 Family 帶來（還沒接上小孩）。`@Query` 沒排序，空殼排在前面時
+    /// App 拿它跑同步 → 同步把 canonical 合併進空殼、新建一列 K → 小孩接上後 K 三列。
+    /// 修後：主家庭永遠不選空殼（有小孩的優先），同一輪改用加入時的 Family，K 只有兩列（之後由合併工具收成一列）。
+    func testPartialMirrorRaceMakesThirdCopy() async throws {
+        let (p, ipad, joined) = try await bringUpWithIPad()
+        let kid = p.seed.kidId
+        try mirror(p.creator, into: ipad, scope: .familyShell(nil))
+        let shell = try XCTUnwrap(families(of: ipad).first { $0.id == p.creator.family.id }, "空殼到了")
+        XCTAssertTrue((shell.profiles ?? []).isEmpty, "前置：空殼沒有任何列")
+
+        // @Query 的列順序：空殼排在前面。
+        try await roundWithFamily(ipad, pick: .app([shell, joined]), "M3 鏡射途中 App 選 Family 跑一輪")
+        XCTAssertTrue((shell.profiles ?? []).isEmpty, "同步沒有把 canonical 合併進空殼")
+
+        try mirror(p.creator, into: ipad, scope: .linkProfiles(p.creator.family.id))
+        XCTAssertEqual(rows(of: kid, on: ipad).count, 2, "鏡射接上後只有兩份（加入的一份＋鏡射的一份），不是三份")
+    }
+
     // MARK: - 舊版寫入的最小替身
 
     /// 最小的「1.7 寫 v3 快照」替身：把目前 canonical 的這個小孩複製一份接在後面（星星是舊值）、拿掉所有時鐘與
