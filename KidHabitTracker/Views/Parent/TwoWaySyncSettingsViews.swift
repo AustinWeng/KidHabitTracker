@@ -400,7 +400,17 @@ struct LegacyWritersCard: View {
                 .parentFont(.doodleBody(12))
                 .foregroundStyle(warningText)
                 .fixedSize(horizontal: false, vertical: true)
+            // 1.17.4 第 3 項 3b：≤1.7 的［套用］會整份覆蓋那台的資料，同一個 Apple ID 經 iCloud 帶進這台（救不回來）。
+            Text(Self.skipLegacyApplyHint)
+                .parentFont(.doodleBody(12))
+                .foregroundStyle(warningText)
+                .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// 1.17.4 第 3 項 3b：舊版裝置清單與 §4.7 舊版覆寫卡共用的一句。
+    static var skipLegacyApplyHint: String {
+        String(localized: "舊版裝置若跳出「收到同步資料」，請按［略過］、不要按［套用］，並盡快更新到最新版。")
     }
 
     /// 顯示名；1.16 的識別碼（UUID 形狀）或沒有名字 → 「舊版裝置」。

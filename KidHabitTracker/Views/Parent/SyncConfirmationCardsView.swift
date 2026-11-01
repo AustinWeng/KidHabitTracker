@@ -169,6 +169,11 @@ struct SyncConfirmationCardsView: View {
                 .parentFont(.doodleBody(13))
                 .parentInkSoft()
                 .fixedSize(horizontal: false, vertical: true)
+            // 1.17.4 第 3 項 3b：同一句提示（舊版裝置清單也有）。
+            Text(LegacyWritersCard.skipLegacyApplyHint)
+                .parentFont(.doodleBody(13))
+                .parentInkSoft()
+                .fixedSize(horizontal: false, vertical: true)
             if let writtenAt = entry.writtenAt {
                 Text("最後寫入：\(FamilyMembersView.dateText(writtenAt))")
                     .parentFont(.doodleBody(12))

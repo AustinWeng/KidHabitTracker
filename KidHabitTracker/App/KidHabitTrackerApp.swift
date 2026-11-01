@@ -400,7 +400,8 @@ struct ContentView: View {
                     // 體驗審查：等待頁要有出口（網路慢時不必每次都對著轉圈等 45 秒）。
                     ICloudImportWaitingView { importWait = .gaveUp }
                 } else {
-                    OnboardingView(importNote: importWait == .gaveUp ? ICloudImportGate.gaveUpNote : nil)
+                    OnboardingView(importNote: importWait == .gaveUp ? ICloudImportGate.gaveUpNote : nil,
+                                   onCheckArrived: { refreshIfRemoteDataArrived() })
                 }
             } else if appState.currentProfile == nil {
                 ProfilePickerView(family: families[0])
@@ -430,6 +431,10 @@ struct ContentView: View {
             .receive(on: DispatchQueue.main)) { _ in
             refreshIfRemoteDataArrived()
         }
+        // 1.17.4 第 2 項：同一個 Apple ID 用代碼查到自己建立的家庭、正在等 iCloud 帶過來——家庭（與小孩）到了就接上代碼
+        // （`PendingSameAppleIDJoinResolver`；這條修飾鏈已經在型別檢查的時限邊緣，所以包成一個 modifier）。
+        .modifier(PendingSameAppleIDJoinResolver(families: families, profileCount: allProfiles.count,
+                                                 halted: isHaltedForRelaunch))
         .onChange(of: scenePhase) { _, phase in
             // On every return to the foreground: check the remote-deletion
             // tombstone (wipe if found), then run a throttled read-merge-write
