@@ -156,6 +156,45 @@ extension TimeTravelSyncHarness {
         try ctx.save()
     }
 
+    // MARK: - G21：合併工具的資料面
+
+    /// 這台的合併日誌與備份目錄（產品碼預設在 Application Support；測試給每台自己的目錄）。
+    func mergeDirectory(of device: TimeTravelDevice) -> URL {
+        device.directory.appendingPathComponent("duplicate-merge", isDirectory: true)
+    }
+
+    /// 合併卡［合併］的資料面：偵測 → 計畫 → 家長 PIN（群組裡任一個 Family 的密碼）→ 第一階段。
+    @discardableResult
+    func mergeDuplicates(on device: TimeTravelDevice, pickStars: [UUID: DuplicateStarChoice] = [:],
+                         pin: String = "0000") async throws -> DuplicateMergeOutcome {
+        await switchTo(device)
+        let scan = DuplicateFamilyDetector.scan(families: families(of: device))
+        let plan = try XCTUnwrap(DuplicateMergePlan.make(scan: scan), "\(device.label)：有東西可以合併")
+        let proof = try XCTUnwrap(plan.verifyPIN(pin), "\(device.label)：PIN 通過")
+        return try DuplicateFamilyMerge.runPhaseOne(plan, proof: proof, starChoices: pickStars, code: code,
+                                                    context: device.context,
+                                                    backupDirectory: mergeDirectory(of: device),
+                                                    journalDirectory: mergeDirectory(of: device))
+    }
+
+    /// 第二階段：`simulateExport` 時先送一個「開始時間晚於第一階段」的成功匯出事件，再以「10 分鐘之後」的時間
+    /// 檢查（等於把日誌時間往回推）。鏡射視為開著（要等匯出）。
+    @discardableResult
+    func finishMergePhaseTwo(on device: TimeTravelDevice, simulateExport: Bool = true) async throws
+        -> DuplicateMergePhaseTwo.Result {
+        await switchTo(device)
+        let dir = mergeDirectory(of: device)
+        let journal = try XCTUnwrap(DuplicateMergeJournal.load(directory: dir), "\(device.label)：有合併日誌")
+        if simulateExport {
+            DuplicateMergePhaseTwo.noteMirrorExport(startedAt: journal.phaseOneAt.addingTimeInterval(1),
+                                                    endedAt: journal.phaseOneAt.addingTimeInterval(2),
+                                                    succeeded: true, directory: dir)
+        }
+        return DuplicateMergePhaseTwo.runIfDue(context: device.context,
+                                               now: Date().addingTimeInterval(DuplicateMergePhaseTwo.delay + 60),
+                                               mirroringActive: true, directory: dir)
+    }
+
     // MARK: - 複製（內部）
 
     private func copyFamilyRow(_ src: Family) -> Family {
