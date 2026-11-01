@@ -13,6 +13,17 @@ import Combine
 /// `PINLockoutPolicy` key。以前這裡是記憶體狀態（關掉 sheet 就歸零、每次
 /// 可連猜 3 組）——驗的卻是同一組家長 PIN，等於替主閘門的持久化冷卻開了
 /// 一道側門：在這裡猜中，同一組 PIN 就能過 PINEntryView 進家長模式。
+/// 1.17.4 審查補修（P2-4／P3-10）：驗 PIN 時接受哪些 Family、失敗怎麼計次——API 骨架（紅燈 commit）。
+enum ParentPINCandidates {
+    static func families(for family: Family, among all: [Family], alsoAccept: [Family] = []) -> [Family] {
+        [family] + alsoAccept
+    }
+    static func registerFailure(_ state: PINLockoutPolicy.State, compared: Int,
+                                now: Date = Date()) -> PINLockoutPolicy.State {
+        PINLockoutPolicy.registerFailure(state, now: now)
+    }
+}
+
 struct ParentPINGateSheet: View {
     let family: Family
     var subtitle: String = String(localized: "這個動作需要家長同意，請輸入家長 PIN。")

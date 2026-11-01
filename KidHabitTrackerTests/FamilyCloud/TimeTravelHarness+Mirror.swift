@@ -156,7 +156,31 @@ extension TimeTravelSyncHarness {
         try ctx.save()
     }
 
+    /// 建立者家庭＋同一個 Apple ID 的 iPad 用代碼加入（還沒有鏡射）。建立者的小孩有照片。
+    func bringUpWithIPad(kidStars: Int = 10) async throws -> (p: TimeTravelPair, ipad: TimeTravelDevice, joined: Family) {
+        let p = try await bringUp(kidStars: kidStars)
+        assignDeviceId("dev-C1", to: p.creator)
+        await switchTo(p.creator)
+        let kid = try XCTUnwrap(p.creator.kid(p.seed.kidId))
+        kid.avatarImageData = Data([0x89, 0x50, 0x4E, 0x47])
+        p.creator.context.insert(UserProfile(family: p.creator.family, name: "媽媽", role: .parent,
+                                             avatarName: "person.fill"))
+        try p.creator.context.save()
+        let ipad = try makeDevice("ipad", me: creatorId, role: .member, deviceId: "dev-I")
+        let joined = try await joinByCode(on: ipad)
+        return (p, ipad, joined)
+    }
+
     // MARK: - G21：合併工具的資料面
+
+    /// 第二階段的本機開關（1.17.4 審查補修起預設關閉）：測試要跑第二階段時打開，測試結束清掉。
+    func enablePhaseTwoForTest() {
+        UserDefaults.standard.set(true, forKey: DuplicateMergePhaseTwo.enabledKey)
+        let clear: @MainActor @Sendable () throws -> Void = {
+            UserDefaults.standard.removeObject(forKey: DuplicateMergePhaseTwo.enabledKey)
+        }
+        addTeardownBlock(clear)
+    }
 
     /// 這台的合併日誌與備份目錄（產品碼預設在 Application Support；測試給每台自己的目錄）。
     func mergeDirectory(of device: TimeTravelDevice) -> URL {
@@ -170,7 +194,9 @@ extension TimeTravelSyncHarness {
         await switchTo(device)
         let scan = DuplicateFamilyDetector.scan(families: families(of: device))
         let plan = try XCTUnwrap(DuplicateMergePlan.make(scan: scan), "\(device.label)：有東西可以合併")
-        let proof = try XCTUnwrap(plan.verifyPIN(pin), "\(device.label)：PIN 通過")
+        // 產品碼只有 PIN 閘門鑄造憑證；測試在這裡代替閘門驗（群組裡任一份的 PIN）。
+        let proof = try XCTUnwrap(plan.familiesForPIN.lazy.compactMap { ParentPINProof.verify(pin: pin, family: $0) }.first,
+                                  "\(device.label)：PIN 通過")
         return try DuplicateFamilyMerge.runPhaseOne(plan, proof: proof, starChoices: pickStars, code: code,
                                                     context: device.context,
                                                     backupDirectory: mergeDirectory(of: device),
@@ -183,6 +209,7 @@ extension TimeTravelSyncHarness {
     func finishMergePhaseTwo(on device: TimeTravelDevice, simulateExport: Bool = true) async throws
         -> DuplicateMergePhaseTwo.Result {
         await switchTo(device)
+        enablePhaseTwoForTest()
         let dir = mergeDirectory(of: device)
         let journal = try XCTUnwrap(DuplicateMergeJournal.load(directory: dir), "\(device.label)：有合併日誌")
         if simulateExport {

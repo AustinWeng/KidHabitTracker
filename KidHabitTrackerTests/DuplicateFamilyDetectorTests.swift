@@ -140,9 +140,10 @@ final class DuplicateFamilyDetectorTests: XCTestCase {
         kid(joined, id: k, created: 600)
         try context.save()
         let plan = try XCTUnwrap(DuplicateMergePlan.make(scan: DuplicateFamilyDetector.scan(families: [original, joined])))
-        XCTAssertNotNil(plan.verifyPIN("1111"))
-        XCTAssertNotNil(plan.verifyPIN("2222"), "iPad 加入時另設的密碼也接受")
-        XCTAssertNil(plan.verifyPIN("9999"))
+        // 憑證只在 PIN 閘門鑄造（合併卡把 loserFamilies 當 alsoAccept 交給閘門）；這裡只看計畫交出去的家庭。
+        XCTAssertTrue(plan.familiesForPIN.contains { $0 === original })
+        XCTAssertTrue(plan.familiesForPIN.contains { $0 === joined }, "iPad 加入時另設的密碼也接受")
+        XCTAssertTrue(plan.loserFamilies.contains { $0 === joined })
     }
 
     func testRelationsAreEmpty() throws {

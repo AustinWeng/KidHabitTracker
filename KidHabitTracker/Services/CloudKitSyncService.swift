@@ -2327,7 +2327,7 @@ final class CloudKitSyncService {
     /// 不是 ledger 的 `knownChildIds`：那一份從合併之後的匯出快照推（不含 PendingChildDeletions），
     /// 所以等家長決定刪除的小孩的事件會留成 `heldForMissingChild`、不進 A，而不是套進一個
     /// 沒有落點的 V（推導見 `CreatorRoundContent.knownChildIds`）。
-    private static func localStars(of profiles: [UserProfile]) -> [UUID: StarsValue] {
+    static func localStars(of profiles: [UserProfile]) -> [UUID: StarsValue] {
         var stars: [UUID: StarsValue] = [:]
         for child in profiles where child.role == .child {
             stars[child.id] = StarsValue(currentStars: child.currentStars,

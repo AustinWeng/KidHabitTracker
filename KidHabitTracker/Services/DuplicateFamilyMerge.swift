@@ -43,6 +43,8 @@ struct DuplicateScan {
     let familyGroup: [Family]
     let duplicateChildren: [ChildGroup]
     let sameNameDifferentId: [SameNameGroup]
+    /// 審查補修 P3-1（骨架）：同 id、保留列存在、不屬於任何家庭、八種關係全空的孤兒列。
+    var orphanRows: [UserProfile] = []
 
     var hasMultipleFamilies: Bool { familyGroup.count > 1 }
     /// 要不要出合併卡（同名不同 id 另外一張資訊卡，不算）。
@@ -698,6 +700,11 @@ struct DuplicateMergeJournal: Codable {
         }
     }
 
+    /// 審查補修 P3-1（骨架）：最近一次日誌寫入失敗的說明（診斷用）。
+    static let lastWriteErrorKey = "duplicateMerge.lastJournalError"
+    static func lastWriteError(defaults: UserDefaults = .standard) -> String? { nil }
+    func write(directory: URL? = nil) throws { save(directory: directory) }
+
     static func clear(directory: URL? = nil) {
         try? FileManager.default.removeItem(at: url(in: directory))
     }
@@ -724,12 +731,14 @@ enum DuplicateMergePhaseTwo {
     }
 
     /// `KidHabitTrackerApp.handleMirrorEvent` 收到匯出事件結束時呼叫。
-    static func noteMirrorExport(startedAt: Date?, endedAt: Date, succeeded: Bool, directory: URL? = nil) {
+    @discardableResult
+    static func noteMirrorExport(startedAt: Date?, endedAt: Date, succeeded: Bool, directory: URL? = nil) -> Bool {
         guard succeeded, var journal = DuplicateMergeJournal.load(directory: directory),
               journal.exportSeenAt == nil,
-              let startedAt, startedAt > journal.phaseOneAt else { return }
+              let startedAt, startedAt > journal.phaseOneAt else { return true }
         journal.exportSeenAt = endedAt
         journal.save(directory: directory)
+        return true
     }
 
     static func isDue(now: Date = Date(), mirroringActive: Bool, defaults: UserDefaults = .standard,
