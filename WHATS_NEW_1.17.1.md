@@ -9,7 +9,7 @@
 > 第二輪合併審查後補兩條（2026-10-31）：F9（建立家庭的裝置上，星星對不起來的確認卡只剩［以家庭資料為準］，要補星改用校正星星）與 M12（「家庭成員」頁的久未同步標示；成員記錄 30 天沒更新時，那台打開 App 就會重寫一次，標示會消失——審查 P2-4）。第二輪追加因此是十條。
 > 第二輪仍沒寫進文案的使用者可見變更：修法 L 的 M3、M5、M13（被移除成員不再單向吸收、成員刪小孩的 24 小時延遲改從偵測時間起算、清除時一併刪備份）與第三波其他項，可見度低，待指揮官決定要不要寫。第二輪各項的原始問題編號見 `SYNC_REVIEW_2026-10-30.md`。
 > **第三輪草稿（2026-10-31，build 13）**：1.17.2（PR #10）與 1.17.3（PR #12）兩個同步另案的使用者可見變更，各語言另列「第三輪追加」區塊；en-US 三輪合計已接近 4,000 上限，定稿時請優先精簡第二輪。沒寫進文案的：建立者修剪保留集合、永無結局事件結案、上傳視窗等內部機制（見 `docs/1.17.2/`、`docs/1.17.3/`）。
-> **第四輪草稿（2026-11-01，1.17.4，下一個 build 14）**：依 1.17.4 設計（重複小孩、同 Apple ID 加入守門、殘留 1.7 裝置）第 0 節結論寫的使用者可見變更，各語言另列「第四輪草稿（1.17.4）」區塊；**待實作合併後對照實際行為定稿**。按鈕名稱「檢視並合併」「Review and Merge」「確認して統合」是占位，實作者 A 的合併卡定案後照 Localizable.xcstrings 改。最後一條（舊版裝置不再跳「收到同步資料」）只有在 Austin 同意「雙向開關關閉時也沿用舊版的裝置識別碼」後才完全成立；不同意的話改成「開始雙向同步的家庭」限定，或整條拿掉。1.7 只有中文介面，所以 en、ja 引用它的對話框時保留中文原文並附譯名。沒寫進文案：設定 → iCloud 同步 → 同步診斷新增的「這台有 N 份家庭資料」診斷列（技術細節，可見度低）。**en-US 四輪合計 5,053 字元（CRLF 5,077），超過 4,000 上限**：區塊下附一版精簡寫法（450 字元），但就算用精簡版合計仍約 4,378，定稿時必須同時刪減第二輪；zh-Hant、ja 合計仍在上限內。
+> **第四輪草稿（2026-11-01，1.17.4，下一個 build 14）**：依 1.17.4 設計（重複小孩、同 Apple ID 加入守門、殘留 1.7 裝置）第 0 節結論寫的使用者可見變更，各語言另列「第四輪草稿（1.17.4）」區塊；**待實作合併後對照實際行為定稿**。按鈕名稱「檢視並合併」「Review and merge」「確認して統合」是占位，實作者 A 的合併卡定案後照 Localizable.xcstrings 改。最後一條（舊版裝置不再跳「收到同步資料」）只有在 Austin 同意「雙向開關關閉時也沿用舊版的裝置識別碼」後才完全成立；不同意的話改成「開始雙向同步的家庭」限定，或整條拿掉。1.7 只有中文介面，所以 en、ja 引用它的對話框時保留中文原文並附譯名。沒寫進文案：設定 → iCloud 同步 → 同步診斷新增的「這台有 N 份家庭資料」診斷列（技術細節，可見度低）。**en-US 四輪合計 5,053 字元（CRLF 5,077），超過 4,000 上限**：區塊下附一版精簡寫法（450 字元），但就算用精簡版合計仍約 4,378，定稿時必須同時刪減第二輪；zh-Hant、ja 合計仍在上限內。
 > **出版本注意：build 號（CURRENT_PROJECT_VERSION）不可小於 Production appconfig-v1 的 minBuild（目前 4）**，也不要從 1 重新起算：`AppConfigSwitch` 拿 CFBundleVersion 的整數和 minBuild 比（`AppConfigSwitch.swift:146-147`、`:249`），低於 minBuild 的 build 一律走 1.16 單向路線，雙向同步整個關掉。所以這一版是 1.17.1 (13)（build 12 已於 2026-10-31 上傳 TestFlight，13 含 1.17.2、1.17.3），比已送審的 1.17.0 (11) 大。
 
 ---
@@ -128,7 +128,7 @@ Steadier two-way sync: stars no longer drop or disappear, and parents can correc
 貼上時接在第三輪最後一條之後：
 
 ```
-- When a child appears more than once on devices with the same Apple ID (for example, an iPad joined with the family code and iCloud then brought over the original family), Overview and Settings > Children show a notice. Tap "Review and Merge" to see each copy's stars, task history and diary entries, then enter the parent PIN to merge them into one. Tasks, rewards, growth records and diary entries all move over, and a backup is saved first
+- When a child appears more than once on devices with the same Apple ID (for example, an iPad joined with the family code and iCloud then brought over the original family), Overview and Settings > Children show a notice. Tap "Review and merge" to see each copy's stars, task history and diary entries, then enter the parent PIN to merge them into one. Tasks, rewards, growth records and diary entries all move over, and a backup is saved first
 - When a child has more than one copy, sync always uses the stars from the same copy, so an older copy can no longer overwrite them
 - Two children who only share a name are pointed out but never merged automatically
 - Entering the family code on a device signed in to the Apple ID that created the family no longer creates a second family. The app waits for iCloud to bring the original family and connects it automatically, or you can still choose to create one on this device
@@ -138,7 +138,7 @@ Steadier two-way sync: stars no longer drop or disappear, and parents can correc
 精簡寫法（450 字元；換行以 CRLF 計 452）：用它取代上面整塊時，四輪合計約 4,378，仍需再從第二輪刪掉約 400 字元：
 
 ```text
-- If a child appears more than once on devices sharing an Apple ID, Overview and Settings > Children offer "Review and Merge" (parent PIN; a backup is saved first). Children who only share a name are never merged
+- If a child appears more than once on devices sharing an Apple ID, Overview and Settings > Children offer "Review and merge" (parent PIN; a backup is saved first). Children who only share a name are never merged
 - A device on the family creator's Apple ID that enters the family code now waits for iCloud instead of creating a second family
 - Old versions (1.7 or earlier) on the same Apple ID no longer show the sync data prompt; please update them
 ```
