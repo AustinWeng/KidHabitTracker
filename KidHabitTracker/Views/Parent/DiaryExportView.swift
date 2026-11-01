@@ -47,7 +47,7 @@ struct DiaryExportView: View {
 
     /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`）。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }.sortedInFamilyOrder()
+        allProfiles.liveChildren.sortedInFamilyOrder()
     }
 
     /// 只列有日記的小孩（規格：空狀態另外呈現）。

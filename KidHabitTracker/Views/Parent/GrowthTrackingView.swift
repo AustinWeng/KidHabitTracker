@@ -67,7 +67,7 @@ struct GrowthTrackingView: View {
 
     /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`）；沒指定小孩時預設看第一個。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+        allProfiles.liveChildren.excludingPendingDeletion(pendingChildDeletionsRaw)
             .sortedInFamilyOrder()
     }
 

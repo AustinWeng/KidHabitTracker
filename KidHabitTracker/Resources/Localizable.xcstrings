@@ -3227,13 +3227,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The stars of “%@” weren’t changed to the value you picked. Please adjust them again with “Correct stars” in child management."
+            "value": "The stars of “%@” weren’t changed to the value you picked. Please adjust them again with “Correct Stars” in Children."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「%@」の星は選んだ値に変更できませんでした。子どもの管理の「星を修正」でもう一度調整してください。"
+            "value": "「%@」のほしは選んだ値に変更できませんでした。「お子さまの管理」の「ほしを調整」でもう一度調整してください。"
           }
         },
         "zh-Hant": {
@@ -5361,7 +5361,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kept"
+            "value": "Will be kept"
           }
         },
         "ja": {
@@ -9849,7 +9849,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "統合後は最初に作成されたデータを残し、ほかのデータのタスク、交換、成長記録、約束、日記をそちらへ移します。星は最後に更新されたデータの値が既定で、変更できます。"
+            "value": "統合後は最初に作成されたデータを残し、ほかのデータのタスク、交換、成長記録、約束、日記をそちらへ移します。ほしは最後に更新されたデータの値が既定で、変更できます。"
           }
         },
         "zh-Hant": {
@@ -9873,7 +9873,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "統合後の星"
+            "value": "統合後のほし"
           }
         },
         "zh-Hant": {
@@ -19171,7 +19171,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "星 %1$lld／累計 %2$lld"
+            "value": "ほし %1$lld／累計 %2$lld"
           }
         },
         "zh-Hant": {
@@ -35903,6 +35903,174 @@
           "stringUnit": {
             "state": "translated",
             "value": "🤝 和爸媽的約定：%@"
+          }
+        }
+      }
+    },
+    "%@ %lld 份": {
+      "comment": "1.17.4 審查補修：重複資料橫幅的一位小孩；%@=名字，%lld=份數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (%2$lld copies)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@（%2$lld 件）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld 份"
+          }
+        }
+      }
+    },
+    "這台裝置上有重複的資料：%@（可能是 iCloud 從同一個 Apple ID 的另一台裝置帶來的）。": {
+      "comment": "1.17.4 審查補修：重複資料橫幅；%@=各小孩與份數（清單格式串起來）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device has duplicate data: %@ (probably brought over by iCloud from another device on the same Apple ID)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末に重複したデータがあります：%@（同じ Apple ID の別の端末から iCloud で届いた可能性があります）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置上有重複的資料：%@（可能是 iCloud 從同一個 Apple ID 的另一台裝置帶來的）。"
+          }
+        }
+      }
+    },
+    "所屬家庭：%@・這一份 %@ 建立": {
+      "comment": "1.17.4 審查補修：每一份所屬的家庭與那一列的建立日期",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Family: %1$@ · this copy created %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族：%1$@・このデータは %2$@ 作成"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所屬家庭：%@・這一份 %@ 建立"
+          }
+        }
+      }
+    },
+    "「%@」的幾份內容完全相同，無法判斷要保留哪一份，這一位先不合併。": {
+      "comment": "1.17.4 審查補修：判斷不出保留列的那一位；%@=名字",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copies of “%@” are identical, so there is no way to tell which one to keep. This child won’t be merged this time."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」のデータは内容がまったく同じで、どれを残すか判断できないため、この子は今回は統合しません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」的幾份內容完全相同，無法判斷要保留哪一份，這一位先不合併。"
+          }
+        }
+      }
+    },
+    "已經合併成一份。合併時清空的資料暫時留在這台，畫面上不會再出現。": {
+      "comment": "1.17.4 審查補修：合併完成提示（第二階段預設關閉，不承諾自動移除）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copies are merged into one. The emptied copies stay on this device for now but no longer appear anywhere."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 つに統合しました。統合で空になったデータはしばらくこの端末に残りますが、画面には表示されません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已經合併成一份。合併時清空的資料暫時留在這台，畫面上不會再出現。"
+          }
+        }
+      }
+    },
+    "允許自動移除合併後的空列（實機驗證後再開）": {
+      "comment": "1.17.4 審查補修：同步實驗室開關",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow removing emptied rows after merging (turn on after device testing)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "統合後の空データの自動削除を許可（実機検証後に有効化）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許自動移除合併後的空列（實機驗證後再開）"
+          }
+        }
+      }
+    },
+    "重複資料合併的第二階段：這台匯出到 iCloud、再過 10 分鐘之後，刪掉合併時清空的列。預設關閉。": {
+      "comment": "1.17.4 審查補修：同步實驗室說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Second stage of duplicate merging: 10 minutes after this device exports to iCloud, delete the rows emptied by the merge. Off by default."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重複データ統合の第 2 段階：この端末が iCloud に書き出してから 10 分後に、統合で空になったデータを削除します。既定ではオフです。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重複資料合併的第二階段：這台匯出到 iCloud、再過 10 分鐘之後，刪掉合併時清空的列。預設關閉。"
           }
         }
       }

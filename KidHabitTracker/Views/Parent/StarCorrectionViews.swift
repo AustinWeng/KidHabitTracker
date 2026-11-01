@@ -96,6 +96,9 @@ struct StarCorrectionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Query private var allProfiles: [UserProfile]
+    /// 1.17.4（P2-5）：同步一律對主家庭（合併前小孩列可能在非主家庭那一份，對它整輪同步會把 canonical
+    /// 合併進去、多長出一份小孩）。
+    @Query private var families: [Family]
 
     @State private var target = 0
     @State private var didLoad = false
@@ -227,7 +230,7 @@ struct StarCorrectionSheet: View {
             isApplying = false
             return
         }
-        if let family = child.family {
+        if let family = families.primary {
             CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
         }
         dismiss()

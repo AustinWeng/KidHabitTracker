@@ -13,19 +13,10 @@ import XCTest
 @MainActor
 final class TimeTravelDuplicateChildScenarioTests: TimeTravelSyncHarness {
 
-    /// 建立者家庭＋同一個 Apple ID 的 iPad 用代碼加入（還沒有鏡射）。建立者的小孩有照片。
-    func bringUpWithIPad(kidStars: Int = 10) async throws -> (p: TimeTravelPair, ipad: TimeTravelDevice, joined: Family) {
-        let p = try await bringUp(kidStars: kidStars)
-        assignDeviceId("dev-C1", to: p.creator)
-        await switchTo(p.creator)
-        let kid = try XCTUnwrap(p.creator.kid(p.seed.kidId))
-        kid.avatarImageData = Data([0x89, 0x50, 0x4E, 0x47])
-        p.creator.context.insert(UserProfile(family: p.creator.family, name: "媽媽", role: .parent,
-                                             avatarName: "person.fill"))
-        try p.creator.context.save()
-        let ipad = try makeDevice("ipad", me: creatorId, role: .member, deviceId: "dev-I")
-        let joined = try await joinByCode(on: ipad)
-        return (p, ipad, joined)
+    /// 舊版寫入（G20 `writeLegacyV3`）會讓 3a 學到舊版識別碼（`LegacyAlertMimic.<code>`）：每台各自的 key，測試結束
+    /// 由骨架還原，不漏到之後跑的類別（審查補修後全量發現：漏到 `TimeTravelCreatorSiblingScenarioTests`）。
+    override var perDeviceKeys: [String] {
+        super.perDeviceKeys + [LegacyAlertMimic.key(code: code)]
     }
 
     // MARK: - 骨架自測
@@ -69,7 +60,18 @@ final class TimeTravelDuplicateChildScenarioTests: TimeTravelSyncHarness {
     func testDuplicateIdSnapshotDoesNotOverwriteStars() async throws {
         let p = try await bringUp(kidStars: 10)
         let kid = p.seed.kidId
-        try await writeDuplicateIdV3(kid: kid, staleStars: 7)
+        // 舊版（≤1.7，同一個 Apple ID）的手機：store 裡同一個 id 兩列（後插入那列是舊副本 7 顆），用 1.7 的
+        // `allProfiles` 匯出成 v3 盲寫（G20 `writeLegacyV3`）→ canonical 同 id 兩筆、第二筆是舊值。
+        let phone = try makeDevice("phone17", me: creatorId, role: .creator)
+        try mirror(p.creator, into: phone, scope: .full)
+        let staleCopy = UserProfile(family: phone.family, name: "小倢", role: .child, avatarName: "figure.child")
+        staleCopy.id = kid
+        staleCopy.currentStars = 7
+        staleCopy.totalStarsEarned = 7
+        phone.context.insert(staleCopy)
+        try phone.context.save()
+        let mirroredFamily = try XCTUnwrap(families(of: phone).first { $0.id == p.creator.family.id })
+        try await writeLegacyV3(from: phone, family: mirroredFamily, deviceName: "legacy-17", asUser: creatorId)
         let written = try await serverSnapshot()
         XCTAssertEqual(written.children.filter { $0.id == kid }.count, 2, "前置：canonical 同 id 兩筆")
 
@@ -163,7 +165,7 @@ final class TimeTravelDuplicateChildScenarioTests: TimeTravelSyncHarness {
         try mirror(ipad, into: phone, scope: .familyShell(joined.id))
         let shell = try XCTUnwrap(families(of: phone).first { $0.id == joined.id }, "前置：空殼到了手機")
         await switchTo(phone)
-        try apply17(try await serverSnapshot(), to: shell, context: phone.context)
+        try apply17(try await serverSnapshotAs17(), on: phone, family: shell)
         try mirror(ipad, into: phone, scope: .linkProfiles(joined.id))
         XCTAssertEqual(rows(of: kid, on: phone).count, 3, "M4 重現：K 三列（1.7 的行為）")
 
@@ -363,6 +365,7 @@ final class TimeTravelDuplicateChildScenarioTests: TimeTravelSyncHarness {
         try mirror(p.creator, into: ipad, scope: .full)
         let loser = try XCTUnwrap(rows(of: kid, on: ipad).first { $0.family === joined })
         try await mergeDuplicates(on: ipad)
+        enablePhaseTwoForTest()
         let dir = mergeDirectory(of: ipad)
         let journal = try XCTUnwrap(DuplicateMergeJournal.load(directory: dir))
 
@@ -391,7 +394,7 @@ final class TimeTravelDuplicateChildScenarioTests: TimeTravelSyncHarness {
         UserDefaults.standard.set(false, forKey: DuplicateMergePhaseTwo.enabledKey)
         r = DuplicateMergePhaseTwo.runIfDue(context: ipad.context, now: Date().addingTimeInterval(3_600),
                                             mirroringActive: false, directory: dir)
-        UserDefaults.standard.removeObject(forKey: DuplicateMergePhaseTwo.enabledKey)
+        UserDefaults.standard.set(true, forKey: DuplicateMergePhaseTwo.enabledKey)
         XCTAssertFalse(r.ran, "本機開關關掉＝整個不跑")
 
         // 輸家列被塞回一筆實例（例如另一台還沒匯入搬移就新做了一筆）。
@@ -428,68 +431,5 @@ final class TimeTravelDuplicateChildScenarioTests: TimeTravelSyncHarness {
         XCTAssertGreaterThan(done.delta, 0, "前置：成員加了星")
         try await memberRound(p, "成員上傳事件")
         return done.delta
-    }
-
-    /// 最小的「1.7 套用」替身（L17:SettingsView.swift:1835-1858 的小孩那一段）：依 id、再依名字認領，認領不到就
-    /// 新建一列並沿用快照的 id；星星直接寫入、不推時鐘。
-    // TODO 合併後改用 +Legacy17（G20 `apply17`，B 負責）
-    func apply17(_ snapshot: FamilySnapshotData, to family: Family, context: ModelContext) throws {
-        var locals = (family.profiles ?? []).filter { $0.role == .child }
-        for snap in snapshot.children {
-            let child: UserProfile
-            if let id = snap.id, let found = locals.first(where: { $0.id == id }) {
-                child = found
-            } else if let found = locals.first(where: { $0.name == snap.name }) {
-                child = found
-            } else {
-                child = UserProfile(family: family, name: snap.name, role: .child, avatarName: snap.avatarName)
-                context.insert(child)
-                if let id = snap.id { child.id = id }
-                locals.append(child)
-            }
-            child.currentStars = snap.currentStars
-            child.totalStarsEarned = snap.totalStarsEarned
-        }
-        try context.save()
-    }
-
-    // MARK: - 舊版寫入的最小替身
-
-    /// 最小的「1.7 寫 v3 快照」替身：把目前 canonical 的這個小孩複製一份接在後面（星星是舊值）、拿掉所有時鐘與
-    /// v4 欄位、`version` 3，經強制覆寫寫回（ext 欄位保留，同 1.7 的 `saveOverwriting`）。
-    // TODO 合併後改用 +Legacy17（G20 `writeLegacyV3`，B 負責）
-    func writeDuplicateIdV3(kid: UUID, staleStars: Int) async throws {
-        let fields = await gateway.fields(of: familyName)
-        let data = try XCTUnwrap(fields["dataJSON"]?.dataValue)
-        var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        var children = try XCTUnwrap(json["children"] as? [[String: Any]])
-        let clockKeys = ["updatedAt", "streakUpdatedAt", "starsUpdatedAt"]
-        children = children.map { child in
-            var c = child
-            for key in clockKeys { c.removeValue(forKey: key) }
-            return c
-        }
-        let index = try XCTUnwrap(children.firstIndex {
-            ($0["id"] as? String)?.uppercased() == kid.uuidString.uppercased()
-        }, "canonical 有這個小孩")
-        var stale = children[index]
-        stale["currentStars"] = staleStars
-        stale["totalStarsEarned"] = staleStars
-        children.append(stale)
-        json["children"] = children
-        json["version"] = 3
-        for key in ["tombstones", "instances", "redemptions", "achievements", "penalties",
-                    "penaltyCapEnabled", "penaltyCap", "penaltySettingsUpdatedAt"] {
-            json.removeValue(forKey: key)
-        }
-        let out = try JSONSerialization.data(withJSONObject: json)
-        let restore = current?.me
-        await gateway.setMe(creatorId)
-        try await gateway.saveOverwritingFamilyRecord(name: familyName, fields: [
-            "dataJSON": .data(out),
-            "updatedAt": .date(Date()),
-            "deviceName": .string("legacy-17"),
-        ])
-        if let restore { await gateway.setMe(restore) }
     }
 }

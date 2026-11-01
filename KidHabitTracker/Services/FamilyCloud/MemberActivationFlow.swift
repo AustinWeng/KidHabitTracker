@@ -66,7 +66,10 @@ enum PreActivationBackup {
         let directory = directory ?? defaultDirectory()
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        return urls.filter { $0.pathExtension == "json" }.sorted {
+        // 1.17.4 審查補修（P3-3）：重複資料合併的備份（`merge-*.json`）放在同一個目錄，但格式不同、不能拿來還原
+        // 星星，清單不列它。
+        return urls.filter { $0.pathExtension == "json" && !$0.lastPathComponent.hasPrefix(DuplicateMergeBackup.filePrefix) }
+            .sorted {
             modified($0) > modified($1)
         }
     }
@@ -76,8 +79,14 @@ enum PreActivationBackup {
     /// 也不該在加入新家庭後的「雙向同步前的備份」裡被列出來。回傳刪掉的檔數。
     @discardableResult
     static func clear(code: String, in directory: URL? = nil) -> Int {
-        guard !code.isEmpty else { return 0 }
         var removed = 0
+        // 1.17.4 審查補修（P3-3）：重複資料合併的備份（含日記全文的明文）不分代碼一律清掉——代碼為空時也一樣。
+        let dir = directory ?? defaultDirectory()
+        let all = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        for url in all where url.lastPathComponent.hasPrefix(DuplicateMergeBackup.filePrefix) {
+            if (try? FileManager.default.removeItem(at: url)) != nil { removed += 1 }
+        }
+        guard !code.isEmpty else { return removed }
         for url in files(in: directory) where url.lastPathComponent.hasPrefix("\(code)-") {
             if (try? FileManager.default.removeItem(at: url)) != nil { removed += 1 }
         }
@@ -1035,7 +1044,9 @@ final class MemberActivationCoordinator {
               let decoded = try? JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data) else {
             throw MemberActivationError.notReady("canonical-unreadable")
         }
-        canonical = decoded
+        // 1.17.4 審查補修（P3-4）：同一個小孩 id 只取一筆（和 canonicalWins 的套用同一條規則，檢視畫面的報告才會
+        // 和實際套用的結果對得上）。
+        canonical = decoded.collapsingDuplicateChildren()
 
         switch await MemberRecordStore(gateway: gateway).locateMine(code: code, me: me) {
         case .mine(let dto):

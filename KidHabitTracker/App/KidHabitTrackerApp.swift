@@ -486,6 +486,8 @@ struct ContentView: View {
         }
         // 雙向開啟 G5：AppConfig 讀回來的開關和上一輪同步用的不同 → 補一輪同步（見 `AppConfigFollowUpSync`）。
         .modifier(AppConfigFollowUpSync(halted: isHaltedForRelaunch, family: families.primary, profiles: allProfiles))
+        // 1.17.4（P2-6）：目前身分那一列被刪掉就登出回選人頁。
+        .modifier(CurrentProfileDeletionGuard(allProfiles: allProfiles))
         .onChange(of: pendingChildDeletionsRaw) { _, raw in
             if let current = appState.currentProfile, current.role == .child,
                PendingChildDeletions.parse(raw).contains(current.id) {
@@ -834,9 +836,11 @@ struct ContentView: View {
         }
         // 1.17.4 D2-6：重複資料合併的第一階段之後，等到一次「開始時間晚於第一階段」的成功匯出，再過 10 分鐘才刪空列。
         if finished, kind == .export {
-            DuplicateMergePhaseTwo.noteMirrorExport(startedAt: event.startDate, endedAt: event.endDate ?? Date(),
-                                                    succeeded: event.succeeded)
-            scheduleDuplicateMergePhaseTwo()
+            // 審查補修 P3-8：只在剛記下「第一階段之後的第一次成功匯出」時排一個延遲任務。
+            if DuplicateMergePhaseTwo.noteMirrorExport(startedAt: event.startDate, endedAt: event.endDate ?? Date(),
+                                                       succeeded: event.succeeded) {
+                scheduleDuplicateMergePhaseTwo()
+            }
         }
         if importWait == .waiting,
            let next = ICloudImportGate.phaseAfter(event: kind, finished: finished, succeeded: event.succeeded) {

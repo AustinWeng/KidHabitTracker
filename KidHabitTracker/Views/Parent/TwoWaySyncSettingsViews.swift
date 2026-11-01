@@ -546,7 +546,7 @@ struct PreActivationBackupsView: View {
     /// 現在要比對的小孩（不含等家長決定刪除的小孩：他的事件只會被擱著）。
     private var restorableChildren: [UserProfile] {
         let hidden = PendingChildDeletions.ids()
-        return allProfiles.filter { $0.role == .child && !hidden.contains($0.id) }
+        return allProfiles.liveChildren.filter { !hidden.contains($0.id) }
     }
 
     /// PIN 過了：讀檔 → 算清單。讀不到／解不開要明說；沒有比現在多就說沒有、不動資料。

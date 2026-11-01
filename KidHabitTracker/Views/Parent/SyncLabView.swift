@@ -45,6 +45,8 @@ struct SyncLabView: View {
     }
 
     @State private var choice: OverrideChoice = .follow
+    /// 1.17.4 審查補修：重複資料合併第二階段的本機開關（預設關閉，實機驗證後再開）。
+    @AppStorage(DuplicateMergePhaseTwo.enabledKey) private var mergePhaseTwoEnabled = false
     @State private var isRefreshing = false
 
     var body: some View {
@@ -52,6 +54,7 @@ struct SyncLabView: View {
             Form {
                 overrideSection
                 remoteSection
+                duplicateMergeSection
                 diagnosticsSection
             }
             .navigationTitle("同步實驗室")
@@ -129,6 +132,19 @@ struct SyncLabView: View {
                 syncService.sync(family: family, profiles: allProfiles, context: modelContext)
             }
             isRefreshing = false
+        }
+    }
+
+    // MARK: - 重複資料合併（1.17.4 審查補修）
+
+    private var duplicateMergeSection: some View {
+        Section {
+            Toggle(String(localized: "允許自動移除合併後的空列（實機驗證後再開）"), isOn: $mergePhaseTwoEnabled)
+            if let error = DuplicateMergeJournal.lastWriteError() {
+                diagnosticRow("mergeJournal: \(error)")
+            }
+        } footer: {
+            Text("重複資料合併的第二階段：這台匯出到 iCloud、再過 10 分鐘之後，刪掉合併時清空的列。預設關閉。")
         }
     }
 
