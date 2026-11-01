@@ -370,7 +370,7 @@ struct ContentView: View {
     private var memberActivationScreenshotFamily: Family? {
         #if DEBUG
         guard ProcessInfo.processInfo.arguments.contains("-screenshotMemberActivation"),
-              let family = families.first else { return nil }
+              let family = families.primary else { return nil }
         return family
         #else
         return nil
@@ -400,10 +400,11 @@ struct ContentView: View {
                     // 體驗審查：等待頁要有出口（網路慢時不必每次都對著轉圈等 45 秒）。
                     ICloudImportWaitingView { importWait = .gaveUp }
                 } else {
-                    OnboardingView(importNote: importWait == .gaveUp ? ICloudImportGate.gaveUpNote : nil)
+                    OnboardingView(importNote: importWait == .gaveUp ? ICloudImportGate.gaveUpNote : nil,
+                                   onCheckArrived: { refreshIfRemoteDataArrived() })
                 }
             } else if appState.currentProfile == nil {
-                ProfilePickerView(family: families[0])
+                ProfilePickerView(family: families.primary ?? families[0])
             } else if appState.isParentMode {
                 ParentTabView()
             } else {
@@ -430,6 +431,10 @@ struct ContentView: View {
             .receive(on: DispatchQueue.main)) { _ in
             refreshIfRemoteDataArrived()
         }
+        // 1.17.4 第 2 項：同一個 Apple ID 用代碼查到自己建立的家庭、正在等 iCloud 帶過來——家庭（與小孩）到了就接上代碼
+        // （`PendingSameAppleIDJoinResolver`；這條修飾鏈已經在型別檢查的時限邊緣，所以包成一個 modifier）。
+        .modifier(PendingSameAppleIDJoinResolver(families: families, profileCount: allProfiles.count,
+                                                 halted: isHaltedForRelaunch))
         .onChange(of: scenePhase) { _, phase in
             // On every return to the foreground: check the remote-deletion
             // tombstone (wipe if found), then run a throttled read-merge-write
@@ -461,11 +466,13 @@ struct ContentView: View {
                     // 1.17 §3.5（PR7 驗收必修 2）：成員記錄清理佇列回前景再試一次——放在
                     // `families.first` 之外：離開家庭之後這台可能已經沒有家庭了。
                     Task { @MainActor in await CloudKitSyncService.shared.retryPendingMemberRecordCleanup() }
-                    if let family = families.first {
+                    if let family = families.primary {
                         CloudKitSyncService.shared.syncIfStale(
                             family: family, profiles: allProfiles, context: modelContext
                         )
                     }
+                    // 1.17.4 D2-6：重複資料合併的第二階段（回前景再看一次時機）。
+                    runDuplicateMergePhaseTwo()
                     // 1.16：旅行回憶家庭共享——回前景排一輪（引擎自己 60 秒節流；
                     // 開關關／未登入 iCloud 在 poke 裡擋掉）。
                     TravelShareEngine.poke(.appForeground)
@@ -478,7 +485,9 @@ struct ContentView: View {
             regenerateTodaysTasks()
         }
         // 雙向開啟 G5：AppConfig 讀回來的開關和上一輪同步用的不同 → 補一輪同步（見 `AppConfigFollowUpSync`）。
-        .modifier(AppConfigFollowUpSync(halted: isHaltedForRelaunch, family: families.first, profiles: allProfiles))
+        .modifier(AppConfigFollowUpSync(halted: isHaltedForRelaunch, family: families.primary, profiles: allProfiles))
+        // 1.17.4（P2-6）：目前身分那一列被刪掉就登出回選人頁。
+        .modifier(CurrentProfileDeletionGuard(allProfiles: allProfiles))
         .onChange(of: pendingChildDeletionsRaw) { _, raw in
             if let current = appState.currentProfile, current.role == .child,
                PendingChildDeletions.parse(raw).contains(current.id) {
@@ -527,7 +536,7 @@ struct ContentView: View {
             #endif
             // WP1 item 5：store 空、鏡射中、已登入、同步開著 → 先等 iCloud 匯入再給 Onboarding。
             startImportWaitIfNeeded(isScreenshotMode: isScreenshotMode)
-            if let family = families.first {
+            if let family = families.primary {
                 // Self-heal before generating: retire assignments pointing at
                 // deleted templates and drop stale pending instances, so users
                 // hit by the old "template won't delete" bug recover on launch.
@@ -545,6 +554,8 @@ struct ContentView: View {
                 // parent-created rows nil, never bumps updatedAt).
                 DataSeeder.backfillBuiltinKeys(for: family, in: modelContext)
             }
+            // 1.17.4 D2-6：重複資料合併的第二階段（時機到了才刪空列；沒有日誌＝什麼都不做）。
+            runDuplicateMergePhaseTwo()
             // S2.1.5: the cold-start notification permission prompt is gone.
             // The system dialog is now requested once, in context, when the
             // parent first lands on ParentTabView (plus the existing
@@ -557,7 +568,7 @@ struct ContentView: View {
                 NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
             }
             #if DEBUG
-            if isScreenshotMode, let family = families.first {
+            if isScreenshotMode, let family = families.primary {
                 let args = ProcessInfo.processInfo.arguments
                 // WP2 截圖鉤子：-screenshotPendingChildDeletion 把 demo 的哥哥（有日記）放進
                 // 「另一台裝置刪除、等這台決定」清單，總覽頂端出現決定卡。
@@ -566,6 +577,24 @@ struct ContentView: View {
                     PendingChildDeletions.replace(with: [elder.id])
                 } else {
                     PendingChildDeletions.replace(with: [])
+                }
+                // 1.17.4 D3 截圖鉤子：-screenshotDuplicateMerge 模擬「同一個 Apple ID 的 iPad 用代碼加入」：
+                // 另建一個 Family（家長＋哥哥同 id、沒有照片、星星不同），總覽頂端出現重複資料橫幅。
+                if args.contains("-screenshotDuplicateMerge"),
+                   let elder = (family.profiles ?? []).first(where: { $0.role == .child && $0.name == DataSeeder.demoElderChildName }),
+                   families.count == 1 {
+                    let joined = Family(name: family.name, parentPIN: "0000")
+                    joined.createdAt = family.createdAt.addingTimeInterval(86_400)
+                    modelContext.insert(joined)
+                    modelContext.insert(UserProfile(family: joined, name: "iPad", role: .parent, avatarName: "person.fill"))
+                    let copy = UserProfile(family: joined, name: elder.name, role: .child, avatarName: elder.avatarName)
+                    copy.id = elder.id
+                    copy.createdAt = elder.createdAt.addingTimeInterval(86_400)
+                    copy.currentStars = max(0, elder.currentStars - 3)
+                    copy.totalStarsEarned = max(0, elder.totalStarsEarned - 3)
+                    copy.starsUpdatedAt = Date().addingTimeInterval(-86_400 * 2)
+                    modelContext.insert(copy)
+                    try? modelContext.save()
                 }
                 if let mode = args.first(where: { $0.hasPrefix("-screenshotRole=") }) {
                     let value = String(mode.dropFirst("-screenshotRole=".count))
@@ -668,7 +697,7 @@ struct ContentView: View {
                     if await MainActor.run(body: { handleRemoteDeletion(check, code: code) }) {
                         return
                     }
-                    if let family = families.first {
+                    if let family = families.primary {
                         CloudKitSyncService.shared.sync(
                             family: family, profiles: allProfiles, context: modelContext
                         )
@@ -685,7 +714,7 @@ struct ContentView: View {
     /// 任務。原本只在冷啟動做一次，本機模式的家庭隔天會看到「今天沒有任務」
     /// 直到殺掉重開。三個呼叫都是冪等的。
     private func regenerateTodaysTasks() {
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
         TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
         TaskSchedulerService.expireOldPendingTasks(in: modelContext, for: family)
@@ -747,7 +776,7 @@ struct ContentView: View {
     /// 任何失敗都不清資料，下次回前景再試。
     @MainActor
     private func repairForeignDeletion(code: String) {
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         let profiles = allProfiles
         Task { @MainActor in
             let result = await CloudKitSyncService.shared.repairForeignDeletion(
@@ -765,7 +794,7 @@ struct ContentView: View {
                 if case .keptAndIgnored = result { ForeignDeletionRepair.markToldAboutIgnoring(code: code) }
                 repairNotice = RepairNotice(title: notice.title, message: notice.message)
             }
-            if case .removed = result, let family = families.first {
+            if case .removed = result, let family = families.primary {
                 CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
             }
         }
@@ -805,9 +834,35 @@ struct ContentView: View {
         if finished, kind == .importing {
             refreshIfRemoteDataArrived()
         }
+        // 1.17.4 D2-6：重複資料合併的第一階段之後，等到一次「開始時間晚於第一階段」的成功匯出，再過 10 分鐘才刪空列。
+        if finished, kind == .export {
+            // 審查補修 P3-8：只在剛記下「第一階段之後的第一次成功匯出」時排一個延遲任務。
+            if DuplicateMergePhaseTwo.noteMirrorExport(startedAt: event.startDate, endedAt: event.endDate ?? Date(),
+                                                       succeeded: event.succeeded) {
+                scheduleDuplicateMergePhaseTwo()
+            }
+        }
         if importWait == .waiting,
            let next = ICloudImportGate.phaseAfter(event: kind, finished: finished, succeeded: event.succeeded) {
             importWait = next
+        }
+    }
+
+    /// 1.17.4 D2-6：重複資料合併的第二階段（刪掉第一階段清空的列）。刪除寫在服務檔
+    /// （`DuplicateMergePhaseTwo`），App 只呼叫——這個檔不得直接刪 store 的列（`FamilyLifecycleTests` 掃原始碼）。
+    private func runDuplicateMergePhaseTwo() {
+        guard !isHaltedForRelaunch else { return }
+        DuplicateMergePhaseTwo.runIfDue(
+            context: modelContext,
+            mirroringActive: UserDefaults.standard.bool(forKey: ICloudImportGate.mirroringActiveKey)
+        )
+    }
+
+    /// 匯出事件之後 10 分鐘再試一次第二階段（App 一直在前景時不必等到下次回前景）。
+    private func scheduleDuplicateMergePhaseTwo() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(DuplicateMergePhaseTwo.delay + 5))
+            runDuplicateMergePhaseTwo()
         }
     }
 

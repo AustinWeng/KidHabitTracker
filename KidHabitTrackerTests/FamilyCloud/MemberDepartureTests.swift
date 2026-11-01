@@ -657,9 +657,9 @@ final class MemberDepartureTests: XCTestCase {
         let active = try XCTUnwrap(app.range(of: "if phase == .active, !isHaltedForRelaunch {"))
         let second = try XCTUnwrap(app.range(of: call, range: first.upperBound..<app.endIndex))
         XCTAssertLessThan(active.lowerBound, second.lowerBound, "回前景那一處在 scenePhase == .active 裡")
-        let familyGate = try XCTUnwrap(app.range(of: "if let family = families.first {",
+        let familyGate = try XCTUnwrap(app.range(of: "if let family = families.primary {",
                                                  range: active.upperBound..<app.endIndex))
-        XCTAssertLessThan(second.lowerBound, familyGate.lowerBound, "不包在 families.first 裡")
+        XCTAssertLessThan(second.lowerBound, familyGate.lowerBound, "不包在 families.primary（1.17.3 以前是 families.first）裡")
 
         let service = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
         let retry = try body(of: "func retryPendingMemberRecordCleanup()", in: service)
@@ -776,6 +776,30 @@ final class MemberDepartureTests: XCTestCase {
                     "\n    @MainActor\n", "\n    @discardableResult\n", "\n    // MARK: "]
             .compactMap { rest.range(of: $0)?.lowerBound }
         return String(rest[..<(ends.min() ?? rest.endIndex)])
+    }
+
+    /// 1.17.4 審查 P3-2：同 Apple ID 加入的等待、學到的 ≤1.7 識別碼、重複資料的合併日誌也是這台的本機狀態，
+    /// 離開／只清除這台／刪除整個家庭時一起清（別的代碼學到的識別碼不動）。
+    func testClearLocalSyncStateClearsDuplicateGuardState() throws {
+        let outbox = makeOutbox()
+        let journalDirectory = tempRoot.appendingPathComponent("DuplicateMerge", isDirectory: true)
+        try FileManager.default.createDirectory(at: journalDirectory, withIntermediateDirectories: true)
+        let journal = DuplicateMergeJournal.url(in: journalDirectory)
+        try Data("{}".utf8).write(to: journal)
+        let snapshot = FamilySnapshotData(from: Family(name: "F", parentPIN: "0000"), profiles: [], hiddenChildIds: [])
+        PendingSameAppleIDJoin(code: code, snapshot: snapshot).save(in: defaults)
+        let learned = LegacyAlertMimic.Learned(deviceName: "legacy", learnedAt: now, lastSeenAt: now)
+        LegacyAlertMimic.save(learned, code: code, in: defaults)
+        LegacyAlertMimic.save(learned, code: "OTHER00009", in: defaults)
+
+        MemberDeparture.clearLocalSyncState(code: code, outbox: outbox,
+                                            creatorStore: CreatorSyncStore(directory: outbox.directory),
+                                            mergeJournalDirectory: journalDirectory, defaults: defaults)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path), "合併日誌跟著清")
+        XCTAssertNil(PendingSameAppleIDJoin.load(in: defaults), "同 Apple ID 加入的等待跟著清")
+        XCTAssertNil(LegacyAlertMimic.load(code: code, in: defaults), "這個代碼學到的 ≤1.7 識別碼跟著清")
+        XCTAssertNotNil(LegacyAlertMimic.load(code: "OTHER00009", in: defaults), "別的代碼不動")
     }
 
     private func makeOutbox() -> StarEventOutbox {

@@ -176,7 +176,7 @@ struct SettingsView: View {
     @State private var showRecentDeletions = false
     @State private var recentDeletionsModel: RecentDeletionsModel?
 
-    private var family: Family? { families.first }
+    private var family: Family? { families.primary }
 
     /// 這台裝置在家庭裡的角色（R1）。沒有標記時只用本機痕跡推（雲端的 Apple ID 比對
     /// 在 resolveFamilyRoleIfNeeded 非同步補上並寫回），推不出就是 unknown。
@@ -199,8 +199,9 @@ struct SettingsView: View {
     }
 
     /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`；每天提醒的名字也照這個順序）。
+    /// 1.17.4：不屬於任何家庭的列（重複資料合併後等第二階段刪除的空列）不列。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+        allProfiles.filter { $0.role == .child && $0.family != nil }.excludingPendingDeletion(pendingChildDeletionsRaw)
             .sortedInFamilyOrder()
     }
 
@@ -1125,7 +1126,7 @@ struct SettingsView: View {
         if syncService.creatorRoster != nil {
             syncService.requestMemberDiscovery(.manualSync)
         }
-        if syncService.twoWaySyncRoute != nil, let family = families.first {
+        if syncService.twoWaySyncRoute != nil, let family = families.primary {
             syncService.sync(family: family, profiles: allProfiles, context: modelContext)
         }
         Task {
@@ -1381,7 +1382,7 @@ struct SettingsView: View {
         //    關閉期間狀態卡「有 N 筆星星變動暫停傳回」是同一份（`readiness` 讀記錄上的 A／已決定）；
         // ② 成員記錄還在公開庫（含 dataJSON），要照 §3.5 清成 left 並刪除（F14），跳過這一段就留下孤兒記錄。
         // 建立者那邊不同：關閉期間它照 1.16 直接上傳星星，outbox 事件的效果已經在上傳的值裡，才不該再問。
-        if MemberDeparture.isMemberRoute(code: familyCode), let family = families.first {
+        if MemberDeparture.isMemberRoute(code: familyCode), let family = families.primary {
             let code = familyCode
             let profiles = allProfiles
             let context = modelContext
@@ -1410,7 +1411,7 @@ struct SettingsView: View {
         // 成功之前）不再盤點 journal：開著時偵測到、還沒發布的刪除紀錄，state-only 發布不會帶，關閉期間沒有任何一條路
         // 送得出去，就這樣跟著清掉。現在 journal 一律盤點；outbox 才看 `isCreatorRoute`（activated）——關閉期間建立者照
         // 1.16 上傳，outbox 事件的效果已經在上傳的星星裡，不該再算成「沒發布」。
-        if MemberDeparture.hasCreatorRole(code: familyCode), let family = families.first {
+        if MemberDeparture.hasCreatorRole(code: familyCode), let family = families.primary {
             let code = familyCode
             let profiles = allProfiles
             let context = modelContext
@@ -1731,7 +1732,7 @@ struct SettingsView: View {
     }
 
     private func exportFamilyData() {
-        guard let family = families.first,
+        guard let family = families.primary,
               let data = Self.familyExportData(family: family, profiles: allProfiles) else { return }
         exportData = data
         showExporter = true
@@ -1793,7 +1794,7 @@ struct SettingsView: View {
     }
 
     private func applyImport(_ snapshot: FamilySnapshotData) {
-        guard let currentFamily = families.first else { return }
+        guard let currentFamily = families.primary else { return }
         do {
             // Both paths (join by code, file import) go through the same
             // merge engine — nothing is wholesale-deleted, newer edits win,
@@ -2517,7 +2518,7 @@ struct EditChildView: View {
             } message: {
                 Text("儲存資料時發生錯誤，請重試。")
             }
-            .childStarCorrectionFlow(child: child, family: child.family ?? families.first,
+            .childStarCorrectionFlow(child: child, family: families.primary,
                                      step: $starCorrectionStep)
         }
     }
@@ -3086,6 +3087,10 @@ private struct SettingsChildrenSection: View {
 
     var body: some View {
         Section {
+            // 1.17.4 D3：重複資料的合併卡（沒有重複時什麼都不畫）。
+            DuplicateMergeCard()
+                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                .listRowBackground(Color.clear)
             ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
                 HStack(spacing: 12) {
                     childAvatarThumb(child)
@@ -3296,7 +3301,8 @@ private struct SettingsParentSection: View {
             icon: "questionmark.circle.fill",
             iconFill: theme.orange.opacity(0.55),
             title: String(localized: "家庭代碼遺失"),
-            subtitle: Self.familyCodeMissingMessage
+            // 1.17.4 審查 P3-10：同 Apple ID 等鏡射停在「另一個家庭」時，把原因顯示在這張卡上。
+            subtitle: SameAppleIDJoin.pendingNotice() ?? Self.familyCodeMissingMessage
         ) {
             EmptyView()
         }
@@ -4386,6 +4392,8 @@ private struct SettingsSyncTechnicalDetails: View {
     let iCloudSyncEnabled: Bool
     let travelShareEnabled: Bool
     let familyCode: String
+    /// 1.17.4 L1 診斷列（只讀）：所有 Family 列，用來數重複的家庭資料與小孩。
+    @Query private var families: [Family]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -4414,6 +4422,12 @@ private struct SettingsSyncTechnicalDetails: View {
                     .parentInkSoft(0.8)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // 1.17.4 L1：這台有幾份家庭資料、哪些小孩有重複（同 id／同名不同 id）。只讀不寫。
+            Text(DuplicateDiagnostics.displayLine(DuplicateDiagnostics.summary(families: families)))
+                .parentFont(.doodleBody(11))
+                .parentInkSoft(0.8)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("settingsDuplicateDiagnostics")
             if let initError {
                 Text("錯誤詳情：\(initError)")
                     .parentFont(.doodleBody(11))

@@ -67,7 +67,7 @@ struct GrowthTrackingView: View {
 
     /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`）；沒指定小孩時預設看第一個。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+        allProfiles.liveChildren.excludingPendingDeletion(pendingChildDeletionsRaw)
             .sortedInFamilyOrder()
     }
 
@@ -357,7 +357,7 @@ struct GrowthTrackingView: View {
     // MARK: Actions
 
     private func deleteRecords(ids: [UUID]) {
-        guard let child = selectedChild, let family = families.first else { return }
+        guard let child = selectedChild, let family = families.primary else { return }
         for id in ids {
             guard let victim = (child.growthRecords ?? []).first(where: { $0.id == id }) else { continue }
             // Tombstone BEFORE deleting so other devices delete instead of
@@ -371,7 +371,7 @@ struct GrowthTrackingView: View {
     }
 
     private func syncNow() {
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
     }
 }

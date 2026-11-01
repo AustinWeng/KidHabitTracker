@@ -444,7 +444,11 @@ extension FamilySnapshotData {
                 )
             }
 
-        let children = profiles.filter { $0.role == .child && !hiddenChildIds.contains($0.id) }
+        // 1.17.4 D0：同一個 id 只匯出一列（`ChildSnapCollapse` 的規則；被略過的列連同它的任務紀錄、兌換照舊
+        // 留在本機，只是不匯出）。1.17 以前同一個 Family 裡有兩列同 id 時這裡照樣匯出兩筆。
+        let children = ChildSnapCollapse.collapseRows(
+            profiles.filter { $0.role == .child && !hiddenChildIds.contains($0.id) }
+        )
 
         self.children = children.map { child in
             // All assignments are exported (active AND retired) so an

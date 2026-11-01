@@ -400,7 +400,17 @@ struct LegacyWritersCard: View {
                 .parentFont(.doodleBody(12))
                 .foregroundStyle(warningText)
                 .fixedSize(horizontal: false, vertical: true)
+            // 1.17.4 第 3 項 3b：≤1.7 的［套用］會整份覆蓋那台的資料，同一個 Apple ID 經 iCloud 帶進這台（救不回來）。
+            Text(Self.skipLegacyApplyHint)
+                .parentFont(.doodleBody(12))
+                .foregroundStyle(warningText)
+                .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// 1.17.4 第 3 項 3b：舊版裝置清單與 §4.7 舊版覆寫卡共用的一句。
+    static var skipLegacyApplyHint: String {
+        String(localized: "舊版裝置若跳出「收到同步資料」，請按［略過］、不要按［套用］，並盡快更新到最新版。")
     }
 
     /// 顯示名；1.16 的識別碼（UUID 形狀）或沒有名字 → 「舊版裝置」。
@@ -508,7 +518,7 @@ struct PreActivationBackupsView: View {
         }
         .parentTint()
         .sheet(item: $restoreTarget) { entry in
-            if let family = families.first {
+            if let family = families.primary {
                 ParentPINGateSheet(
                     family: family,
                     subtitle: String(localized: "還原星星會改動小孩的星星，請輸入家長 PIN。")
@@ -536,7 +546,7 @@ struct PreActivationBackupsView: View {
     /// 現在要比對的小孩（不含等家長決定刪除的小孩：他的事件只會被擱著）。
     private var restorableChildren: [UserProfile] {
         let hidden = PendingChildDeletions.ids()
-        return allProfiles.filter { $0.role == .child && !hidden.contains($0.id) }
+        return allProfiles.liveChildren.filter { !hidden.contains($0.id) }
     }
 
     /// PIN 過了：讀檔 → 算清單。讀不到／解不開要明說；沒有比現在多就說沒有、不動資料。
@@ -587,7 +597,7 @@ struct PreActivationBackupsView: View {
                     title: String(localized: "還原這份備份的星星"),
                     message: String(localized: "這份備份的星星沒有比現在多，不需要還原。"))
             } else {
-                if let family = families.first {
+                if let family = families.primary {
                     CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
                 }
                 notice = StarRestoreNotice(

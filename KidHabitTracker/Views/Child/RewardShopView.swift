@@ -35,7 +35,8 @@ struct RewardShopView: View {
 
     private var child: UserProfile? {
         guard let id = appState.currentProfile?.id else { return nil }
-        return allProfiles.first { $0.id == id }
+        // 1.17.4（P1-1）：不看孤兒列、同 id 多列取優先那一列。
+        return allProfiles.liveRow(id: id)
     }
     private var balance: Int { child?.currentStars ?? 0 }
 
@@ -155,7 +156,7 @@ struct RewardShopView: View {
         ShopChrome(
             historyTint: historyTint,
             child: child,
-            family: families.first,
+            family: families.primary,
             saveError: $saveError,
             showRedeemConfirm: $showRedeemConfirm,
             selectedReward: selectedReward,
@@ -563,7 +564,7 @@ struct RewardShopView: View {
                 StarEventRecorder.shared.commit()
                 let impact = UINotificationFeedbackGenerator()
                 impact.notificationOccurred(.success)
-                if let fam = families.first {
+                if let fam = families.primary {
                     CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
                 }
             } catch {

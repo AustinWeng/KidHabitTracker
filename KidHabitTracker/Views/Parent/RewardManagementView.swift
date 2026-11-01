@@ -182,7 +182,7 @@ struct RewardManagementView: View {
                 return
             }
         }
-        if let fam = families.first {
+        if let fam = families.primary {
             CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
@@ -214,10 +214,10 @@ struct RewardManagementView: View {
         for reward in rewards where ids.contains(reward.id) && reward.isActive {
             reward.isActive = false
             reward.updatedAt = Date()
-            families.first?.appendTombstone(id: reward.id, kind: .reward)
+            families.primary?.appendTombstone(id: reward.id, kind: .reward)
         }
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
-        if let fam = families.first {
+        if let fam = families.primary {
             CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
@@ -235,7 +235,7 @@ struct RewardManagementView: View {
             }
         }
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
-        if let fam = families.first {
+        if let fam = families.primary {
             CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
@@ -563,7 +563,7 @@ struct RewardCreationView: View {
     }
 
     private func createReward() {
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         let reward = Reward(
             family: family,
             title: title,
@@ -761,7 +761,7 @@ struct RewardEditView: View {
             saveError = error.localizedDescription
             return
         }
-        if let fam = families.first {
+        if let fam = families.primary {
             CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
         dismiss()

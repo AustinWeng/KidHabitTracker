@@ -52,7 +52,8 @@ struct TodayView: View {
 
     private var child: UserProfile? {
         guard let id = appState.currentProfile?.id else { return nil }
-        return allProfiles.first { $0.id == id }
+        // 1.17.4（P1-1）：不看孤兒列、同 id 多列取優先那一列。
+        return allProfiles.liveRow(id: id)
     }
 
     private var todaysTasks: [TaskInstance] {
@@ -637,7 +638,7 @@ struct TodayView: View {
             // Push the submission to the shared record so a parent on another
             // device actually sees it — without this the cross-device parent
             // never gets the pending review.
-            if let fam = families.first {
+            if let fam = families.primary {
                 CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
             }
         } catch {

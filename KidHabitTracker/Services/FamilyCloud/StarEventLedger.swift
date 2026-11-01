@@ -386,7 +386,9 @@ struct ServerDecodedSnapshot: Sendable {
     init?(serverRecord: FamilyRecordDTO, decoder: JSONDecoder = .snapshotDecoder) {
         guard let data = serverRecord.dataJSON,
               let snapshot = try? decoder.decode(FamilySnapshotData.self, from: data) else { return nil }
-        self.init(snapshot: snapshot)
+        // 1.17.4 D0：同一個小孩 id 只留一筆（舊版跨 Family 匯出的同 id 多筆）。基準 B、§4.7 的 current 與建立者
+        // 合併都吃這一份，只改這一處就三邊一致。
+        self.init(snapshot: snapshot.collapsingDuplicateChildren())
     }
 }
 

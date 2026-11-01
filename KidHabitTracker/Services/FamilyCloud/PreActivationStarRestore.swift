@@ -65,7 +65,8 @@ enum PreActivationStarRestore {
     /// 順序照現在的小孩順序。
     static func plan(backup: FamilySnapshotData, current: [ChildStars]) -> [Item] {
         var backupById: [UUID: FamilySnapshotData.ChildSnap] = [:]
-        for snap in backup.children {
+        // 1.17.4 審查補修（P3-4）：備份同 id 多筆時用 `ChildSnapCollapse` 同一條規則，不是「先出現的勝」。
+        for snap in ChildSnapCollapse.collapse(backup.children) {
             guard let id = snap.id, backupById[id] == nil else { continue }
             backupById[id] = snap
         }

@@ -94,7 +94,7 @@ struct SyncConfirmationCardsView: View {
         .onChange(of: syncService.lastSyncTime) { _, _ in reload() }
         .onChange(of: syncService.lastDownloadSyncTime) { _, _ in reload() }
         .sheet(item: $pendingAction) { action in
-            if let family = families.first {
+            if let family = families.primary {
                 ParentPINGateSheet(
                     family: family,
                     subtitle: pinSubtitle(for: action),
@@ -166,6 +166,11 @@ struct SyncConfirmationCardsView: View {
                        fill: theme.orange.opacity(0.45),
                        title: String(localized: "建立家庭的 Apple ID 上有舊版裝置（裝置名稱：\(device)）改了「\(child.name)」的星星：1.17 記錄的是 \(recorded) 顆，現在是 \(current) 顆。"))
             Text("最近套用的變動可能被蓋掉。")
+                .parentFont(.doodleBody(13))
+                .parentInkSoft()
+                .fixedSize(horizontal: false, vertical: true)
+            // 1.17.4 第 3 項 3b：同一句提示（舊版裝置清單也有）。
+            Text(LegacyWritersCard.skipLegacyApplyHint)
                 .parentFont(.doodleBody(13))
                 .parentInkSoft()
                 .fixedSize(horizontal: false, vertical: true)
@@ -440,7 +445,7 @@ struct SyncConfirmationCardsView: View {
     }
 
     private func triggerSync() {
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         syncService.sync(family: family, profiles: allProfiles, context: modelContext)
     }
 

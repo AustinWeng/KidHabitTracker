@@ -71,7 +71,7 @@ protocol TravelShareFamilySyncing: Sendable {
 struct CloudKitTravelShareFamilySync: TravelShareFamilySyncing {
     @MainActor func syncFamilyAndWait(container: ModelContainer) async -> Bool {
         let context = container.mainContext
-        guard let family = try? context.fetch(FetchDescriptor<Family>()).first else { return false }
+        guard let family = try? context.fetch(FetchDescriptor<Family>()).primary else { return false }
         let profiles = (try? context.fetch(FetchDescriptor<UserProfile>())) ?? []
         return await CloudKitSyncService.shared.syncAndWait(family: family, profiles: profiles, context: context)
     }
@@ -1387,7 +1387,7 @@ actor TravelShareEngine {
     @MainActor
     private static func readClaim(container: ModelContainer) -> TravelShareFamilyClaim {
         let context = container.mainContext
-        guard let family = try? context.fetch(FetchDescriptor<Family>()).first else {
+        guard let family = try? context.fetch(FetchDescriptor<Family>()).primary else {
             return TravelShareFamilyClaim()
         }
         return TravelShareFamilyClaim(
@@ -1401,7 +1401,7 @@ actor TravelShareEngine {
     @MainActor
     private static func writeClaim(container: ModelContainer, _ claim: TravelShareFamilyClaim) throws {
         let context = container.mainContext
-        guard let family = try context.fetch(FetchDescriptor<Family>()).first else { return }
+        guard let family = try context.fetch(FetchDescriptor<Family>()).primary else { return }
         family.travelShareURL = claim.url
         family.travelShareUpdatedAt = claim.updatedAt
         family.travelShareGeneration = claim.generation

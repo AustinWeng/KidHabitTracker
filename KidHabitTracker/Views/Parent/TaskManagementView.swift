@@ -13,7 +13,7 @@ struct TaskManagementView: View {
 
     /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`）。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+        allProfiles.liveChildren.excludingPendingDeletion(pendingChildDeletionsRaw)
             .sortedInFamilyOrder()
     }
     @State private var showCreateSheet = false
@@ -108,7 +108,7 @@ struct TaskManagementView: View {
             assignment.updatedAt = Date()
             // Tombstone so the other parent's device retires it too instead
             // of merging it back to life.
-            families.first?.appendTombstone(id: assignment.id, kind: .assignment)
+            families.primary?.appendTombstone(id: assignment.id, kind: .assignment)
             // Also drop today's not-yet-started instance — the child list
             // only filters on template.isActive, so without this the task
             // would keep showing until tomorrow (B3).
@@ -118,7 +118,7 @@ struct TaskManagementView: View {
             }
         }
         try? modelContext.save()
-        if let fam = families.first {
+        if let fam = families.primary {
             CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
@@ -272,7 +272,7 @@ struct TaskCreationView: View {
 
     /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`）。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+        allProfiles.liveChildren.excludingPendingDeletion(pendingChildDeletionsRaw)
             .sortedInFamilyOrder()
     }
     @Query private var families: [Family]
@@ -432,7 +432,7 @@ struct TaskCreationView: View {
             }
         }
         try? modelContext.save()
-        if let fam = families.first {
+        if let fam = families.primary {
             CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
@@ -444,7 +444,7 @@ struct TaskCreationView: View {
         for template in templates where ids.contains(template.id) {
             template.isActive = false
             template.updatedAt = Date()
-            families.first?.appendTombstone(id: template.id, kind: .template)
+            families.primary?.appendTombstone(id: template.id, kind: .template)
             // Retire every active assignment still pointing at this template
             // and drop today's not-yet-started instances, so the task
             // disappears from the child's list immediately. Submitted /
@@ -453,7 +453,7 @@ struct TaskCreationView: View {
             for assignment in (template.assignments ?? []) where assignment.isActive {
                 assignment.isActive = false
                 assignment.updatedAt = Date()
-                families.first?.appendTombstone(id: assignment.id, kind: .assignment)
+                families.primary?.appendTombstone(id: assignment.id, kind: .assignment)
                 for instance in (assignment.instances ?? [])
                 where instance.status == .pending && instance.date.isSameDay(as: today) {
                     modelContext.delete(instance)
@@ -462,7 +462,7 @@ struct TaskCreationView: View {
             if selectedTemplate?.id == template.id { selectedTemplate = nil }
         }
         try? modelContext.save()
-        if let fam = families.first {
+        if let fam = families.primary {
             CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
     }
@@ -479,7 +479,7 @@ struct TaskCreationView: View {
     }
 
     private func createTask() {
-        guard let child = selectedChild, let family = families.first else { return }
+        guard let child = selectedChild, let family = families.primary else { return }
         // Last line of defense for the duplicate guard (建立 is disabled
         // whenever this is non-nil, so normally unreachable).
         guard conflictingAssignment == nil else { return }
@@ -844,7 +844,7 @@ struct EditAssignmentView: View {
             let assignmentsUsing = (tmpl.assignments ?? []).filter { $0 !== assignment && $0.isActive }
             if !assignmentsUsing.isEmpty {
                 let clone = TaskTemplate(
-                    family: tmpl.family ?? families.first!,
+                    family: tmpl.family ?? families.primary!,
                     title: tmpl.title,
                     taskDescription: tmpl.taskDescription,
                     iconName: tmpl.iconName,
@@ -873,7 +873,7 @@ struct EditAssignmentView: View {
         assignment.recurrenceRule = newRule
         assignment.updatedAt = Date()
         try? modelContext.save()
-        if let fam = families.first {
+        if let fam = families.primary {
             // Make the schedule change take effect the same day: reconcile
             // removes today's pending instance if today is no longer included,
             // generate creates one if today is newly included.
@@ -1103,7 +1103,7 @@ struct TaskTemplateEditView: View {
             saveError = error.localizedDescription
             return
         }
-        if let fam = families.first {
+        if let fam = families.primary {
             CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
         }
         dismiss()

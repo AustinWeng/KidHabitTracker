@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 import Combine
 
 /// S2.1.4 — reusable parent-PIN gate presented as a sheet.
@@ -13,12 +14,45 @@ import Combine
 /// `PINLockoutPolicy` key。以前這裡是記憶體狀態（關掉 sheet 就歸零、每次
 /// 可連猜 3 組）——驗的卻是同一組家長 PIN，等於替主閘門的持久化冷卻開了
 /// 一道側門：在這裡猜中，同一組 PIN 就能過 PINEntryView 進家長模式。
+/// 1.17.4 審查補修（P2-4／P3-10）：驗家長 PIN 時接受哪些 Family、失敗怎麼計次。
+///
+/// 更新到 1.17.4 後主家庭（`primary`）固定成鏡射來、最早建立的那一份；iPad 加入時自己設的 PIN 屬於另一份。
+/// 合併之前，家長入口也接受**同一個家庭在這台的其他份**（重複資料群組：小孩 id 有交集的 Family）的 PIN，
+/// 但排除還是預設 PIN（0000）的那幾份——否則加入時沒改過 PIN 的那份會讓 0000 永遠通過。
+/// 一次錯誤比對了 N 組 PIN，就算 N 次失敗（不然猜中機率放大 N 倍，等於替冷卻開側門）。
+enum ParentPINCandidates {
+    static func families(for family: Family, among all: [Family], alsoAccept: [Family] = []) -> [Family] {
+        let live = all.filter { !$0.isDeleted }
+        var group: [Family] = []
+        if live.contains(where: { $0 === family }) {
+            group = DuplicateFamilyDetector.relatedGroup(containing: family, in: live)
+        }
+        var result: [Family] = [family]
+        for other in group + alsoAccept where !result.contains(where: { $0 === other }) && !other.isUsingDefaultPIN {
+            result.append(other)
+        }
+        return result
+    }
+
+    static func registerFailure(_ state: PINLockoutPolicy.State, compared: Int,
+                                now: Date = Date()) -> PINLockoutPolicy.State {
+        var next = state
+        for _ in 0..<max(1, compared) { next = PINLockoutPolicy.registerFailure(next, now: now) }
+        return next
+    }
+}
+
 struct ParentPINGateSheet: View {
     let family: Family
     var subtitle: String = String(localized: "這個動作需要家長同意，請輸入家長 PIN。")
     let onVerified: () -> Void
     /// 1.17「最近刪除」：復原／撤銷要帶著憑證呼叫模型（`ParentPINProof` 只在這裡鑄造）。
     var onVerifiedProof: ((ParentPINProof) -> Void)? = nil
+    /// 1.17.4 合併卡：除了 `family` 之外也接受這些 Family 的 PIN（同一個家庭在這台有多份、各自設過 PIN）。
+    /// 鎖定與冷卻照舊共用同一組 key。
+    var alsoAccept: [Family] = []
+    /// 1.17.4（P2-4）：同一個家庭在這台的其他份（重複資料群組）的 PIN 也接受。
+    @Query private var allFamilies: [Family]
     @Environment(\.dismiss) private var dismiss
     /// 1.17 第 5 批：小孩端（我的頁的生日／相片）與家長端 B／C 用兩種風格的 PIN 閘門
     /// （§3 DoodlePINPadKey）；經典簡約的家長與 1.16 手繪 A 維持系統樣式原樣。
@@ -303,7 +337,8 @@ struct ParentPINGateSheet: View {
 
     private func verifyPIN() {
         // 同一次驗證（`ParentPINProof.verify` 內部就是 `family.verifyAndMigratePIN`）：通過才有憑證。
-        if let proof = ParentPINProof.verify(pin: pin, family: family) {
+        let candidates = ParentPINCandidates.families(for: family, among: allFamilies, alsoAccept: alsoAccept)
+        if let proof = candidates.lazy.compactMap({ ParentPINProof.verify(pin: pin, family: $0) }).first {
             // 同一組 PIN 驗證成功——與 PINEntryView 一樣把共用的嘗試紀錄歸零。
             attempts = 0
             lockedUntilEpoch = 0
@@ -314,7 +349,7 @@ struct ParentPINGateSheet: View {
         } else {
             showError = true
             pin = ""
-            applyLockout(PINLockoutPolicy.registerFailure(lockoutState))
+            applyLockout(ParentPINCandidates.registerFailure(lockoutState, compared: candidates.count))
         }
     }
 }
