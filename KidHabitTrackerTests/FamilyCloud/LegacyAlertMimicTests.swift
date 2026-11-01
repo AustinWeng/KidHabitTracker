@@ -206,16 +206,27 @@ final class LegacyAlertMimicTests: TimeTravelSyncHarness {
         LegacyAlertMimic.learn(from: second, me: nil, ownDeviceName: "own", code: code, now: later, in: defaults)
         XCTAssertEqual(LegacyAlertMimic.recordDeviceName(code: code, own: "own", now: later, in: defaults), "legacy-B")
 
-        // v4 的寫入不更新 lastSeenAt；180 天內照用，超過就忘掉並回到自己的識別碼。
-        let v4 = try record(version: 4, deviceName: "legacy-B", lastModifier: CKCurrentUserDefaultName)
-        LegacyAlertMimic.learn(from: v4, me: nil, ownDeviceName: "own", code: code,
-                               now: later.addingTimeInterval(170 * 86_400), in: defaults)
-        XCTAssertEqual(LegacyAlertMimic.recordDeviceName(code: code, own: "own",
-                                                         now: later.addingTimeInterval(180 * 86_400), in: defaults),
-                       "legacy-B", "180 天內")
+        // 審查 P3-6：只開來看、不編輯的 1.7 不會寫 v3。讀到的記錄上還掛著學到的名字（這台或兄弟裝置沿用寫出去的 v4）
+        // 也算「還看得到」，lastSeenAt 更新——否則 180 天後忘掉，它冷啟動又會跳「收到同步資料」。
+        let mimicked = try record(version: 4, deviceName: "legacy-B", lastModifier: CKCurrentUserDefaultName)
+        let seenAgain = later.addingTimeInterval(170 * 86_400)
+        LegacyAlertMimic.learn(from: mimicked, me: nil, ownDeviceName: "own", code: code, now: seenAgain, in: defaults)
+        XCTAssertEqual(LegacyAlertMimic.load(code: code, in: defaults)?.lastSeenAt, seenAgain, "記錄上還是它的名字")
         XCTAssertEqual(LegacyAlertMimic.recordDeviceName(code: code, own: "own",
                                                          now: later.addingTimeInterval(181 * 86_400), in: defaults),
-                       "own", "超過 180 天忘掉")
+                       "legacy-B", "從 v3 算已超過 180 天，但記錄上一直是它的名字：不忘")
+
+        // 記錄上換成別的名字（例如沒學到的兄弟建立者寫了自己的識別碼）不更新；之後 180 天都沒在記錄上看到它才忘。
+        let otherName = try record(version: 4, deviceName: "dev-X", lastModifier: CKCurrentUserDefaultName)
+        LegacyAlertMimic.learn(from: otherName, me: nil, ownDeviceName: "own", code: code,
+                               now: seenAgain.addingTimeInterval(100 * 86_400), in: defaults)
+        XCTAssertEqual(LegacyAlertMimic.load(code: code, in: defaults)?.lastSeenAt, seenAgain, "別的名字不算")
+        XCTAssertEqual(LegacyAlertMimic.recordDeviceName(code: code, own: "own",
+                                                         now: seenAgain.addingTimeInterval(180 * 86_400), in: defaults),
+                       "legacy-B", "180 天內")
+        XCTAssertEqual(LegacyAlertMimic.recordDeviceName(code: code, own: "own",
+                                                         now: seenAgain.addingTimeInterval(181 * 86_400), in: defaults),
+                       "own", "超過 180 天沒在記錄上看到它就忘掉")
         XCTAssertNil(LegacyAlertMimic.load(code: code, in: defaults), "忘掉＝清掉本機狀態")
         XCTAssertNil(defaults.object(forKey: LegacyAlertMimic.key(code: "OTHER00001")), "只寫這個代碼的 key")
     }

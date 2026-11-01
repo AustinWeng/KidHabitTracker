@@ -193,6 +193,7 @@ struct MemberDeparture {
                                     deletionStore: CreatorDeletionStore = .default(),
                                     vault: DeletionVault? = nil,
                                     backupDirectory: URL? = nil,
+                                    mergeJournalDirectory: URL? = nil,
                                     defaults: UserDefaults = .standard) {
         guard !code.isEmpty else { return }
         StarEventRecorder.shared.deactivate(code: code)

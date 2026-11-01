@@ -64,6 +64,9 @@ struct PendingSameAppleIDJoin: Codable, Equatable, Sendable {
     /// 查到的快照裡的小孩 id（接上前比對「是不是同一個家庭」）。
     var childIds: [UUID]
     var at: Date
+    /// 1.17.4 審查 P3-10：鏡射帶來的是另一個家庭（`notRelated`）的時間。畫面換頁之後，等待頁（或設定頁「家庭代碼
+    /// 遺失」卡）用 `SameAppleIDJoin.pendingNotice` 把原因講出來。optional：之前存的 JSON 沒有這一欄照樣解得開。
+    var unrelatedArrivedAt: Date?
 
     init(code: String, snapshot: FamilySnapshotData, at: Date = Date()) {
         self.code = code
@@ -149,6 +152,11 @@ enum SameAppleIDJoin {
         guard !families.isEmpty else { return nil }
         _ = beginWaiting(code: code, snapshot: snapshot, defaults: defaults)
         return resolveIfArrived(families: families, defaults: defaults)
+    }
+
+    /// 1.17.4 審查 P3-10：等待中、而且鏡射帶來的是另一個家庭時要顯示的一句（沒有＝nil）。
+    static func pendingNotice(defaults: UserDefaults = .standard) -> String? {
+        nil
     }
 
     // MARK: - 文案
