@@ -156,6 +156,15 @@ struct SyncLabView: View {
             diagnosticRow("upload: \(String(describing: syncService.memberUploadState))")
             diagnosticRow("creatorRound: \(syncService.creatorRoundDiagnostic ?? "-")")
             diagnosticRow("memberRecord: \(syncService.memberRecordDiagnostic ?? "-")")
+            // 1.17.4 L1：重複家庭資料（只讀）。第一行給人看（三語），之後是 token（id 前 8 碼、列數、分屬幾個 Family、照片數）。
+            Text(DuplicateDiagnostics.displayLine(DuplicateDiagnostics.summary(families: families)))
+                .font(.footnote)
+            // token 可能重複（例如兩組同名各 2 個 id），用位置當 id。
+            ForEach(Array(DuplicateDiagnostics.labTokens(familyCount: families.count,
+                                                         rows: DuplicateDiagnostics.rows(families: families))
+                        .enumerated()), id: \.offset) { _, token in
+                diagnosticRow(token)
+            }
         } header: {
             Text("診斷")
         }

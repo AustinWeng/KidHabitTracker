@@ -35018,6 +35018,54 @@
           }
         }
       }
+    },
+    "這台有 %lld 份家庭資料；%lld 位小孩有重複（id 相同 %lld 份、名字相同 %lld 位）": {
+      "comment": "1.17.4 L1：設定 → iCloud 同步 → 同步診斷與同步實驗室的重複資料診斷列；依序 %lld=家庭資料份數、有重複的小孩數、同 id 的列數加總、同名不同 id 的小孩數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Family data on this device: %lld. Children with duplicates: %lld (same ID: %lld copies; same name: %lld)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末の家族データ：%lld件。重複している子ども：%lld人（同じID：%lld件、同じ名前：%lld人）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台有 %lld 份家庭資料；%lld 位小孩有重複（id 相同 %lld 份、名字相同 %lld 位）"
+          }
+        }
+      }
+    },
+    "沒有重複的家庭資料": {
+      "comment": "1.17.4 L1：重複資料診斷列，只有一份家庭資料、而且沒有小孩重複時顯示",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No duplicate family data"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重複した家族データはありません"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有重複的家庭資料"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
