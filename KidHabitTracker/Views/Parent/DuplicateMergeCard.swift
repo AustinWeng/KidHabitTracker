@@ -27,7 +27,15 @@ enum DuplicateMergeCopy {
     static let undecidedKey = "這幾份的內容完全相同，無法判斷要保留哪一份，這次先不合併。"
     static let sameNameKey = "「%@」有 %lld 位，資料各自獨立。如果是同一個孩子，請保留紀錄較多的一位，另一位在確認他的日記已匯出後再刪除。"
     static let doneTitleKey = "合併完成"
-    static let doneMessageKey = "已經合併成一份。清空的資料會在這台同步到 iCloud 之後自動移除。"
+    /// 審查補修：第二階段預設關閉，不承諾自動移除。
+    static let doneMessageKey = "已經合併成一份。合併時清空的資料暫時留在這台，畫面上不會再出現。"
+    /// 審查補修 P3-10：橫幅逐位列出份數。
+    static let bannerItemKey = "%@ %lld 份"
+    static let bannerListKey = "這台裝置上有重複的資料：%@（可能是 iCloud 從同一個 Apple ID 的另一台裝置帶來的）。"
+    /// 審查補修 P3-10：顯示那一列的建立時間（不是家庭的）。
+    static let rowLineKey = "所屬家庭：%@・這一份 %@ 建立"
+    /// 審查補修 P3-10：判斷不出保留列的那一位。
+    static let undecidedChildKey = "「%@」的幾份內容完全相同，無法判斷要保留哪一份，這一位先不合併。"
     static let failedTitleKey = "合併失敗"
     static let pinPromptKey = "輸入家長 PIN 以合併重複的資料。"
     static let starsNotAdjustedKey = "「%@」的星星沒有改成你選的值，請到小孩管理用「校正星星」再調一次。"
@@ -40,6 +48,7 @@ enum DuplicateMergeCopy {
         familyLineKey, hasPhotoKey, noPhotoKey, starsLineKey, countsLineKey, keeperBadgeKey, starsPickerKey,
         exportDiaryKey, mergeKey, undecidedKey, sameNameKey, doneTitleKey, doneMessageKey, failedTitleKey,
         pinPromptKey, starsNotAdjustedKey, backupFailedKey, saveFailedKey,
+        bannerItemKey, bannerListKey, rowLineKey, undecidedChildKey,
     ]
 
     static func text(_ key: String) -> String {
@@ -53,12 +62,11 @@ enum DuplicateMergeCopy {
     /// 總覽橫幅的一句話（nil＝不用出橫幅）。
     static func bannerText(for scan: DuplicateScan) -> String? {
         if !scan.duplicateChildren.isEmpty {
-            let names = scan.duplicateChildren.compactMap { $0.rows.first?.name }
-            var seen = Set<String>()
-            let unique = names.filter { seen.insert($0).inserted }
-            let copies = scan.duplicateChildren.map(\.rows.count).max() ?? 2
-            let joined = ListFormatter.localizedString(byJoining: unique)
-            return format(bannerChildrenKey, joined, copies)
+            // 審查補修 P3-10：逐位列出（哥哥 2 份、弟弟 3 份），不取最大值。
+            let items = scan.duplicateChildren.map { group in
+                format(bannerItemKey, group.rows.first?.name ?? "", group.rows.count)
+            }
+            return format(bannerListKey, ListFormatter.localizedString(byJoining: items))
         }
         if scan.hasMultipleFamilies {
             return format(bannerFamiliesKey, scan.familyGroup.count)
@@ -175,6 +183,13 @@ struct DuplicateMergeCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(scan.duplicateChildren) { group in
                 childBlock(group, plan: plan)
+                // 審查補修 P3-10：這一位判斷不出保留列（內容全同）就說明這次不合併他。
+                if plan?.undecidedChildIds.contains(group.childId) ?? false {
+                    Text(DuplicateMergeCopy.format(DuplicateMergeCopy.undecidedChildKey, group.rows.first?.name ?? ""))
+                        .parentFont(.doodleBody(12))
+                        .parentInk()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Text(DuplicateMergeCopy.text(DuplicateMergeCopy.explanationKey))
                 .parentFont(.doodleBody(13))
@@ -247,7 +262,8 @@ struct DuplicateMergeCard: View {
     }
 
     private func rowSummary(_ row: UserProfile, isKeeper: Bool) -> some View {
-        let created = row.family?.createdAt.formatted(date: .abbreviated, time: .omitted) ?? "-"
+        // 審查補修 P3-10：那一列自己的建立時間（同一個家庭的兩份要分得出來）。
+        let created = row.createdAt.formatted(date: .abbreviated, time: .shortened)
         let tasks = (row.assignments ?? []).flatMap { $0.instances ?? [] }.count + (row.makeupInstances ?? []).count
         return HStack(alignment: .top, spacing: 10) {
             AvatarView(name: row.name, iconName: row.avatarName, size: 36, showLabel: false, imageData: row.avatarImageData)
@@ -260,7 +276,7 @@ struct DuplicateMergeCard: View {
                             .foregroundStyle(theme.orange)
                     }
                 }
-                Text(DuplicateMergeCopy.format(DuplicateMergeCopy.familyLineKey, row.family?.name ?? "-", created))
+                Text(DuplicateMergeCopy.format(DuplicateMergeCopy.rowLineKey, row.family?.name ?? "-", created))
                 Text(DuplicateMergeCopy.text(row.avatarImageData == nil ? DuplicateMergeCopy.noPhotoKey : DuplicateMergeCopy.hasPhotoKey)
                      + " · " + DuplicateMergeCopy.format(DuplicateMergeCopy.starsLineKey, row.currentStars, row.totalStarsEarned))
                 Text(DuplicateMergeCopy.format(DuplicateMergeCopy.countsLineKey, tasks, (row.redemptions ?? []).count,
