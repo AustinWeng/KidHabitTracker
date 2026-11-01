@@ -3148,6 +3148,30 @@
         }
       }
     },
+    "「%@」有 %lld 位，資料各自獨立。如果是同一個孩子，請保留紀錄較多的一位，另一位在確認他的日記已匯出後再刪除。": {
+      "comment": "1.17.4 重複資料：同名不同 id 資訊卡；%@=名字，%lld=人數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are %2$lld children named “%1$@”, each with separate data. If they are the same child, keep the one with more records and delete the other after exporting their diaries."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」が %2$lld 人いて、データはそれぞれ別です。同じ子どもなら記録の多いほうを残し、もう一方は日記を書き出してから削除してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」有 %lld 位，資料各自獨立。如果是同一個孩子，請保留紀錄較多的一位，另一位在確認他的日記已匯出後再刪除。"
+          }
+        }
+      }
+    },
     "「%@」的兌換被拒絕了。": {
       "comment": "推播 body——%@=獎勵名",
       "extractionState": "manual",
@@ -3192,6 +3216,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "「%@」的星星不足以扣完全部變動，已從 0 顆起算。"
+          }
+        }
+      }
+    },
+    "「%@」的星星沒有改成你選的值，請到小孩管理用「校正星星」再調一次。": {
+      "comment": "1.17.4 重複資料：改選星星失敗；%@=名字",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The stars of “%@” weren’t changed to the value you picked. Please adjust them again with “Correct stars” in child management."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」の星は選んだ値に変更できませんでした。子どもの管理の「星を修正」でもう一度調整してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」的星星沒有改成你選的值，請到小孩管理用「校正星星」再調一次。"
           }
         }
       }
@@ -4612,6 +4660,30 @@
         }
       }
     },
+    "任務紀錄 %lld 筆・兌換 %lld 筆・日記 %lld 筆": {
+      "comment": "1.17.4 重複資料：每一份的筆數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld task records · %2$lld redemptions · %3$lld diary entries"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスク記録 %1$lld 件・交換 %2$lld 件・日記 %3$lld 件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任務紀錄 %lld 筆・兌換 %lld 筆・日記 %lld 筆"
+          }
+        }
+      }
+    },
     "任務被退回": {
       "comment": "推播標題——家長退回任務時通知小孩",
       "extractionState": "manual",
@@ -5278,6 +5350,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "保留星星的紀錄沒有存成功，這台的資料沒有變動。請確認儲存空間後再試一次。"
+          }
+        }
+      }
+    },
+    "保留這一份": {
+      "comment": "1.17.4 重複資料：保留列標記",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kept"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデータを残す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留這一份"
           }
         }
       }
@@ -5997,6 +6093,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "先匯出備份（建議）"
+          }
+        }
+      }
+    },
+    "先匯出日記": {
+      "comment": "1.17.4 重複資料：匯出日記按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export diaries first"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先に日記を書き出す"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先匯出日記"
           }
         }
       }
@@ -9596,6 +9716,102 @@
         }
       }
     },
+    "合併": {
+      "comment": "1.17.4 重複資料：合併按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "統合"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合併"
+          }
+        }
+      }
+    },
+    "合併前的備份沒有寫成功，資料沒有任何變動，請再試一次。": {
+      "comment": "1.17.4 重複資料：備份失敗",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The backup before merging couldn’t be saved. Nothing was changed; please try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "統合前のバックアップを保存できませんでした。データは変更されていません。もう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合併前的備份沒有寫成功，資料沒有任何變動，請再試一次。"
+          }
+        }
+      }
+    },
+    "合併失敗": {
+      "comment": "1.17.4 重複資料：失敗提示標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge failed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "統合できませんでした"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合併失敗"
+          }
+        }
+      }
+    },
+    "合併完成": {
+      "comment": "1.17.4 重複資料：完成提示標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merged"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "統合しました"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合併完成"
+          }
+        }
+      }
+    },
     "合併完成後，成員記錄會縮成極小的狀態記錄。": {
       "comment": "1.17 隱私頁（PR7 §5）",
       "extractionState": "manual",
@@ -9616,6 +9832,102 @@
           "stringUnit": {
             "state": "translated",
             "value": "合併完成後，成員記錄會縮成極小的狀態記錄。"
+          }
+        }
+      }
+    },
+    "合併後保留最早建立的那一份，其他份的任務、兌換、成長、約定、日記都搬過去；星星預設採最近更新的那一份，可以改。": {
+      "comment": "1.17.4 重複資料：合併卡說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After merging, the earliest-created copy is kept and the tasks, redemptions, growth records, agreements and diaries of the other copies move into it. Stars default to the most recently updated copy; you can change that."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "統合後は最初に作成されたデータを残し、ほかのデータのタスク、交換、成長記録、約束、日記をそちらへ移します。星は最後に更新されたデータの値が既定で、変更できます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合併後保留最早建立的那一份，其他份的任務、兌換、成長、約定、日記都搬過去；星星預設採最近更新的那一份，可以改。"
+          }
+        }
+      }
+    },
+    "合併後的星星": {
+      "comment": "1.17.4 重複資料：星星改選",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stars after merging"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "統合後の星"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合併後的星星"
+          }
+        }
+      }
+    },
+    "合併沒有存成功，資料沒有任何變動，請再試一次。": {
+      "comment": "1.17.4 重複資料：存檔失敗",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The merge couldn’t be saved. Nothing was changed; please try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "統合を保存できませんでした。データは変更されていません。もう一度お試しください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合併沒有存成功，資料沒有任何變動，請再試一次。"
+          }
+        }
+      }
+    },
+    "合併需要家長 PIN，任何一份家庭資料的 PIN 都可以。合併後家庭名稱與 PIN 以保留的那一份為準。": {
+      "comment": "1.17.4 重複資料：PIN 說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merging needs a parent PIN; the PIN of any of these copies works. After merging, the family name and PIN of the kept copy are used."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "統合には保護者の PIN が必要です。どのデータの PIN でもかまいません。統合後の家族名と PIN は残したデータのものになります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合併需要家長 PIN，任何一份家庭資料的 PIN 都可以。合併後家庭名稱與 PIN 以保留的那一份為準。"
           }
         }
       }
@@ -14022,6 +14334,30 @@
         }
       }
     },
+    "已經合併成一份。清空的資料會在這台同步到 iCloud 之後自動移除。": {
+      "comment": "1.17.4 重複資料：完成提示",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copies are merged into one. The emptied copies are removed automatically after this device syncs with iCloud."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 つに統合しました。空になったデータは、この端末が iCloud と同期したあと自動で削除されます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已經合併成一份。清空的資料會在這台同步到 iCloud 之後自動移除。"
+          }
+        }
+      }
+    },
     "已經錄了 %@": {
       "comment": "錄音計時 a11y",
       "extractionState": "manual",
@@ -16436,6 +16772,30 @@
         }
       }
     },
+    "所屬家庭：%@（%@ 建立）": {
+      "comment": "1.17.4 重複資料：每一份所屬的家庭；第一個 %@=家庭名稱，第二個=建立日期",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Family: %1$@ (created %2$@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族：%1$@（%2$@ 作成）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所屬家庭：%@（%@ 建立）"
+          }
+        }
+      }
+    },
     "所有紀錄": {
       "comment": "紀錄列表區段標題",
       "extractionState": "manual",
@@ -18798,6 +19158,30 @@
         }
       }
     },
+    "星星 %lld／累積 %lld": {
+      "comment": "1.17.4 重複資料：目前星星／累積星星",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stars %1$lld / total %2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星 %1$lld／累計 %2$lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星星 %lld／累積 %lld"
+          }
+        }
+      }
+    },
     "星星已經還原，會同步給全家。": {
       "comment": "1.17.1 還原星星成功",
       "extractionState": "manual",
@@ -19863,6 +20247,30 @@
         }
       }
     },
+    "有照片": {
+      "comment": "1.17.4 重複資料：每一份有沒有照片",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Has photo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真あり"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有照片"
+          }
+        }
+      }
+    },
     "有舊版裝置，發布後會立刻永久刪除。": {
       "comment": "1.17 §5.3 最近刪除打磨（PR7）；B5-2 短版（held 列與橫幅）",
       "extractionState": "manual",
@@ -20655,6 +21063,30 @@
         }
       }
     },
+    "檢視並合併": {
+      "comment": "1.17.4 重複資料：橫幅按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review and merge"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認して統合"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檢視並合併"
+          }
+        }
+      }
+    },
     "正在存備份、把這台對齊家庭資料…": {
       "comment": "1.17 §6 對齊中（PR5，PR7 補三語）",
       "extractionState": "manual",
@@ -21347,6 +21779,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "沒有新的約定，你好棒！"
+          }
+        }
+      }
+    },
+    "沒有照片": {
+      "comment": "1.17.4 重複資料：每一份有沒有照片",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No photo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真なし"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有照片"
           }
         }
       }
@@ -28353,6 +28809,30 @@
         }
       }
     },
+    "輸入家長 PIN 以合併重複的資料。": {
+      "comment": "1.17.4 重複資料：PIN 畫面副標",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the parent PIN to merge the duplicate data."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重複したデータを統合するには保護者の PIN を入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入家長 PIN 以合併重複的資料。"
+          }
+        }
+      }
+    },
     "輸入新 PIN": {
       "comment": "變更 PIN 步驟 1 標題",
       "extractionState": "manual",
@@ -30032,6 +30512,30 @@
         }
       }
     },
+    "這台裝置上%@各有 %lld 份資料（可能是 iCloud 從同一個 Apple ID 的另一台裝置帶來的）。": {
+      "comment": "1.17.4 重複資料：總覽橫幅；%@=小孩名字（已用清單格式串起來），%lld=最多幾份",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ each have %2$lld copies on this device (probably brought over by iCloud from another device on the same Apple ID)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には %1$@ のデータがそれぞれ %2$lld 件あります（同じ Apple ID の別の端末から iCloud で届いた可能性があります）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置上%@各有 %lld 份資料（可能是 iCloud 從同一個 Apple ID 的另一台裝置帶來的）。"
+          }
+        }
+      }
+    },
     "這台裝置上「%@」的任務、成長紀錄與日記（含錄音與照片）會一起刪除，無法復原。": {
       "comment": "總覽決定卡：刪除確認訊息；%@=小孩名（WP2 另一台裝置刪除小孩的兩段式確認（1.16））",
       "extractionState": "manual",
@@ -30052,6 +30556,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "這台裝置上「%@」的任務、成長紀錄與日記（含錄音與照片）會一起刪除，無法復原。"
+          }
+        }
+      }
+    },
+    "這台裝置上同一個家庭有 %lld 份資料（可能是 iCloud 從同一個 Apple ID 的另一台裝置帶來的）。": {
+      "comment": "1.17.4 重複資料：總覽橫幅（只有家庭重複、小孩沒有）；%lld=份數",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device has %lld copies of the same family (probably brought over by iCloud from another device on the same Apple ID)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末には同じ家族のデータが %lld 件あります（同じ Apple ID の別の端末から iCloud で届いた可能性があります）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置上同一個家庭有 %lld 份資料（可能是 iCloud 從同一個 Apple ID 的另一台裝置帶來的）。"
           }
         }
       }
@@ -30796,6 +31324,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "這台還有 %lld 筆星星變動沒能合併進家庭資料，家庭已被刪除，不會再合併；匯出的家庭資料是這台目前的星星（已含這些變動）。"
+          }
+        }
+      }
+    },
+    "這幾份的內容完全相同，無法判斷要保留哪一份，這次先不合併。": {
+      "comment": "1.17.4 重複資料：保留列選不出來",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These copies are identical, so there is no way to tell which one to keep. They won’t be merged this time."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これらのデータは内容がまったく同じで、どれを残すか判断できないため、今回は統合しません。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這幾份的內容完全相同，無法判斷要保留哪一份，這次先不合併。"
           }
         }
       }
@@ -32858,6 +33410,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新開始雙向同步之前"
+          }
+        }
+      }
+    },
+    "重複的資料": {
+      "comment": "1.17.4 重複資料：合併卡標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicate data"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重複したデータ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重複的資料"
           }
         }
       }

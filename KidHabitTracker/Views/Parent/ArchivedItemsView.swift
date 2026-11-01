@@ -142,14 +142,14 @@ struct ArchivedItemsView: View {
         template.isActive = true
         template.updatedAt = Date()
         // Drop the deletion tombstone so the next merge doesn't re-retire it.
-        families.first?.removeTombstone(id: template.id, kind: .template)
+        families.primary?.removeTombstone(id: template.id, kind: .template)
         persistAndSync()
     }
 
     private func restore(reward: Reward) {
         reward.isActive = true
         reward.updatedAt = Date()
-        families.first?.removeTombstone(id: reward.id, kind: .reward)
+        families.primary?.removeTombstone(id: reward.id, kind: .reward)
         persistAndSync()
     }
 
@@ -160,7 +160,7 @@ struct ArchivedItemsView: View {
             saveError = error.localizedDescription
             return
         }
-        if let family = families.first {
+        if let family = families.primary {
             CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
         }
     }

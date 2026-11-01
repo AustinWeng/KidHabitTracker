@@ -94,7 +94,7 @@ struct RemovedFromFamilyView: View {
         .background { DoodlePaperBackground() }
         .parentTint()
         .sheet(item: $pinAction) { action in
-            if let family = families.first {
+            if let family = families.primary {
                 ParentPINGateSheet(family: family, subtitle: action.pinPrompt, onVerified: {}) { _ in
                     // 憑證只證明 PIN 通過；這一頁的兩個動作不吃 proof 參數。
                     // 等 PIN sheet 收起來再開下一個 alert（同 FamilyDeletedView 的做法）。

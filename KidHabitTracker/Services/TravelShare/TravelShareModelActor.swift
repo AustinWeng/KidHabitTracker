@@ -113,7 +113,7 @@ actor TravelShareModelActor {
 
     func apply(_ plan: TravelSharePullPlan) throws -> ApplyResult {
         var result = ApplyResult()
-        let familyId = try modelContext.fetch(FetchDescriptor<Family>()).first?.id
+        let familyId = try modelContext.fetch(FetchDescriptor<Family>()).primary?.id
 
         // ---- 1. 刪除永遠贏 -------------------------------------------------
         // 先把受影響旅程的「被刪照片／地點 id」收齊（此時關係陣列還完整），刪完再

@@ -158,7 +158,7 @@ struct FamilyDeletedView: View {
         .sheet(item: $sheet) { item in
             switch item {
             case .pin(let action):
-                if let family = families.first {
+                if let family = families.primary {
                     VerifyDeletePINView(family: family, prompt: action.pinPrompt) {
                         parentVerified = true
                         // 等 PIN sheet 收起來再開下一個 sheet／alert（同設定頁的做法）。
@@ -335,7 +335,7 @@ struct FamilyDeletedView: View {
     private func request(_ action: Action) {
         if parentVerified && !action.requiresFreshPIN {
             perform(action)
-        } else if families.first != nil {
+        } else if families.primary != nil {
             sheet = .pin(action)
         }
     }
@@ -350,7 +350,7 @@ struct FamilyDeletedView: View {
     }
 
     private func exportFamilyData() {
-        guard let family = families.first,
+        guard let family = families.primary,
               let data = SettingsView.familyExportData(family: family, profiles: allProfiles) else {
             exportError = String(localized: "這台裝置上沒有可以匯出的家庭資料。")
             return

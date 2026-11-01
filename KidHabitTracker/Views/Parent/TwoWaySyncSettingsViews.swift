@@ -518,7 +518,7 @@ struct PreActivationBackupsView: View {
         }
         .parentTint()
         .sheet(item: $restoreTarget) { entry in
-            if let family = families.first {
+            if let family = families.primary {
                 ParentPINGateSheet(
                     family: family,
                     subtitle: String(localized: "還原星星會改動小孩的星星，請輸入家長 PIN。")
@@ -597,7 +597,7 @@ struct PreActivationBackupsView: View {
                     title: String(localized: "還原這份備份的星星"),
                     message: String(localized: "這份備份的星星沒有比現在多，不需要還原。"))
             } else {
-                if let family = families.first {
+                if let family = families.primary {
                     CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
                 }
                 notice = StarRestoreNotice(

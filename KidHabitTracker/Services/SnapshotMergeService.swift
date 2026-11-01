@@ -335,8 +335,10 @@ struct SnapshotMergeService {
         var assignmentIdRemap: [UUID: UUID] = [:]
         var mergedChildren: [FamilySnapshotData.ChildSnap] = []
         do {
+            // 1.17.4 D0：配對前兩邊各收成每個 id 一筆（同 id 第二筆不能再以 remoteOnly／localOnly 進 merged）。
             let pairing = pairEntities(
-                local: local.children, remote: remote.children,
+                local: ChildSnapCollapse.collapse(local.children),
+                remote: ChildSnapCollapse.collapse(remote.children),
                 idOf: { $0.id }, fallbackKeyOf: { $0.name }
             )
             for (l, r) in pairing.both {
@@ -651,11 +653,13 @@ struct SnapshotMergeService {
         let deactivateRewardIds = Set(local.rewards.compactMap(\.id).filter { !canonicalRewardIds.contains($0) })
 
         // -- 小孩：canonical ∪ 只存在這台的小孩（§6.3，規則 4） -------------------
+        // 1.17.4 D0：canonical 同 id 多筆時只取 `ChildSnapCollapse` 那一筆（和 standard 配對同一條規則）。
+        let canonicalChildren = ChildSnapCollapse.collapse(canonical.children)
         var canonicalChildrenById: [UUID: FamilySnapshotData.ChildSnap] = [:]
-        for child in canonical.children {
+        for child in canonicalChildren {
             if let id = child.id { canonicalChildrenById[id] = child }
         }
-        var mergedChildren = canonical.children
+        var mergedChildren = canonicalChildren
         var localOnlyChildIds: Set<UUID> = []
         var deactivateAssignmentIds: Set<UUID> = []
         var deleteGrowthRecordIds: Set<UUID> = []
@@ -1705,8 +1709,16 @@ extension SnapshotMergeService {
         do {
             let claimedIds = Set(merged.children.compactMap(\.id))
             var claimed = Set<ObjectIdentifier>()
+            // 1.17.4 D0：同一個 snap id 只認領一次（merged 理論上已收成一筆；舊路徑或呼叫端直接給的 resolution
+            // 若還有第二筆，不能再覆寫已認領的列）。本機同 id 多列時寫進 `ChildSnapCollapse` 優先的那一列——
+            // 和匯出取同一列，下一輪匯出才會是剛寫進去的值。
+            var claimedSnapIds = Set<UUID>()
             for snap in merged.children {
-                let target = localChildren.first(where: { snap.id != nil && $0.id == snap.id })
+                if let id = snap.id {
+                    if claimedSnapIds.contains(id) { continue }
+                    claimedSnapIds.insert(id)
+                }
+                let target = ChildSnapCollapse.preferredRow(localChildren.filter { snap.id != nil && $0.id == snap.id })
                     ?? localChildren.first(where: {
                         !claimed.contains(ObjectIdentifier($0)) && !claimedIds.contains($0.id) && $0.name == snap.name
                     })

@@ -831,7 +831,7 @@ struct ChildActivationEntry: ViewModifier {
     private var showsBanner: Bool {
         ChildActivationBannerModel.shouldShow(needsReview: syncService.memberNeedsActivationReview,
                                               removedFromFamily: syncService.memberRemovedFromFamily,
-                                              hasFamily: families.first != nil,
+                                              hasFamily: families.primary != nil,
                                               familyCode: familyCode)
     }
 
@@ -843,7 +843,7 @@ struct ChildActivationEntry: ViewModifier {
             content
         }
         .sheet(isPresented: $showPIN) {
-            if let family = families.first {
+            if let family = families.primary {
                 ParentPINGateSheet(
                     family: family,
                     subtitle: String(localized: "這台要由家長完成一次設定，請輸入家長 PIN。")
@@ -854,7 +854,7 @@ struct ChildActivationEntry: ViewModifier {
             }
         }
         .fullScreenCover(isPresented: $showReview, onDismiss: finishReview) {
-            if let family = families.first {
+            if let family = families.primary {
                 MemberActivationView(family: family, profiles: allProfiles,
                                      coordinator: syncService.makeActivationCoordinator(code: familyCode),
                                      onFinished: { showReview = false })
@@ -901,7 +901,7 @@ struct ChildActivationEntry: ViewModifier {
     /// （同 `ParentTabView.finishMemberActivationReview`：完成啟用的話下一輪才收掉旗標）。
     private func finishReview() {
         appState.memberActivationReviewDismissedThisSession = true
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         syncService.sync(family: family, profiles: allProfiles, context: modelContext)
     }
 }

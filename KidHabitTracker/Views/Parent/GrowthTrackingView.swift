@@ -357,7 +357,7 @@ struct GrowthTrackingView: View {
     // MARK: Actions
 
     private func deleteRecords(ids: [UUID]) {
-        guard let child = selectedChild, let family = families.first else { return }
+        guard let child = selectedChild, let family = families.primary else { return }
         for id in ids {
             guard let victim = (child.growthRecords ?? []).first(where: { $0.id == id }) else { continue }
             // Tombstone BEFORE deleting so other devices delete instead of
@@ -371,7 +371,7 @@ struct GrowthTrackingView: View {
     }
 
     private func syncNow() {
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
     }
 }

@@ -94,7 +94,7 @@ struct SyncConfirmationCardsView: View {
         .onChange(of: syncService.lastSyncTime) { _, _ in reload() }
         .onChange(of: syncService.lastDownloadSyncTime) { _, _ in reload() }
         .sheet(item: $pendingAction) { action in
-            if let family = families.first {
+            if let family = families.primary {
                 ParentPINGateSheet(
                     family: family,
                     subtitle: pinSubtitle(for: action),
@@ -445,7 +445,7 @@ struct SyncConfirmationCardsView: View {
     }
 
     private func triggerSync() {
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         syncService.sync(family: family, profiles: allProfiles, context: modelContext)
     }
 

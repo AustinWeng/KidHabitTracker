@@ -19,6 +19,9 @@ struct ParentPINGateSheet: View {
     let onVerified: () -> Void
     /// 1.17「最近刪除」：復原／撤銷要帶著憑證呼叫模型（`ParentPINProof` 只在這裡鑄造）。
     var onVerifiedProof: ((ParentPINProof) -> Void)? = nil
+    /// 1.17.4 合併卡：除了 `family` 之外也接受這些 Family 的 PIN（同一個家庭在這台有多份、各自設過 PIN）。
+    /// 鎖定與冷卻照舊共用同一組 key。
+    var alsoAccept: [Family] = []
     @Environment(\.dismiss) private var dismiss
     /// 1.17 第 5 批：小孩端（我的頁的生日／相片）與家長端 B／C 用兩種風格的 PIN 閘門
     /// （§3 DoodlePINPadKey）；經典簡約的家長與 1.16 手繪 A 維持系統樣式原樣。
@@ -303,7 +306,7 @@ struct ParentPINGateSheet: View {
 
     private func verifyPIN() {
         // 同一次驗證（`ParentPINProof.verify` 內部就是 `family.verifyAndMigratePIN`）：通過才有憑證。
-        if let proof = ParentPINProof.verify(pin: pin, family: family) {
+        if let proof = ([family] + alsoAccept).lazy.compactMap({ ParentPINProof.verify(pin: pin, family: $0) }).first {
             // 同一組 PIN 驗證成功——與 PINEntryView 一樣把共用的嘗試紀錄歸零。
             attempts = 0
             lockedUntilEpoch = 0

@@ -44,8 +44,9 @@ struct DashboardView: View {
     ///（`sortedInFamilyOrder`）。`@Query` 本身沒有順序，以前每次重開總覽小孩卡的位置可能不同；
     /// 第 4 批改成兩欄格狀後更明顯。
     /// 「依家人順序、不排序不比較」——不照完成率排，也不加名次。
+    /// 1.17.4：不屬於任何家庭的列（重複資料合併後等第二階段刪除的空列）不列。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }
+        allProfiles.filter { $0.role == .child && $0.family != nil }
             .excludingPendingDeletion(pendingChildDeletionsRaw)
             .sortedInFamilyOrder()
     }
@@ -115,6 +116,9 @@ struct DashboardView: View {
                             onOpenRecentDeletions: { openRecentDeletions() }
                         )
                     }
+
+                    // 1.17.4 D3：同一個家庭／同一個小孩在這台有多份（同一個 Apple ID 的另一台經 iCloud 帶來的）。
+                    DuplicateMergeBanner()
 
                     // PR7 §2：四種確認卡（舊版覆寫、無法解釋差異、舊世代事件、夾到 0）＋
                     // §4.6 重建資訊卡。開關關閉時資料來源全部是初始值 → 一張都不出現。
