@@ -3301,7 +3301,8 @@ private struct SettingsParentSection: View {
             icon: "questionmark.circle.fill",
             iconFill: theme.orange.opacity(0.55),
             title: String(localized: "家庭代碼遺失"),
-            subtitle: Self.familyCodeMissingMessage
+            // 1.17.4 審查 P3-10：同 Apple ID 等鏡射停在「另一個家庭」時，把原因顯示在這張卡上。
+            subtitle: SameAppleIDJoin.pendingNotice() ?? Self.familyCodeMissingMessage
         ) {
             EmptyView()
         }
