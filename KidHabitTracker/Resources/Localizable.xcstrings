@@ -35018,6 +35018,30 @@
           }
         }
       }
+    },
+    "舊版裝置若跳出「收到同步資料」，請按［略過］、不要按［套用］，並盡快更新到最新版。": {
+      "comment": "1.17.4 第 3 項 3b：舊版裝置清單與 §4.7 舊版覆寫卡的提示（1.7 的提示是中文，按鈕名照原文）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If an older device shows “收到同步資料” (Sync data received), tap “略過” (Skip), not “套用” (Apply), and update it to the latest version as soon as possible."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "古いバージョンの端末に「收到同步資料」（同期データを受信）と表示されたら、「套用」（適用）ではなく「略過」（スキップ）をタップし、できるだけ早く最新バージョンにアップデートしてください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "舊版裝置若跳出「收到同步資料」，請按［略過］、不要按［套用］，並盡快更新到最新版。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

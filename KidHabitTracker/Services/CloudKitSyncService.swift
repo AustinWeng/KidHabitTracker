@@ -40,9 +40,17 @@ struct SnapshotVersionProbe: Codable {
 ///      re-merged and re-saved (bounded retries) — no more blind overwrite.
 /// Stale-clobber problems of the 1.7 last-writer-wins protocol disappear as
 /// soon as all family devices run 1.8+. A remaining 1.7 device still
-/// overwrites blindly (shipped behaviour we can't change); the next v4 sync
-/// on any 1.8 device restores whatever it clobbered, because the local store
-/// plus tombstones carry the full state.
+/// overwrites blindly (shipped behaviour we can't change).
+///
+/// 1.17.4（第 3 項 3b）把「下一輪 1.8 裝置會還原」改寫成實際的範圍：
+/// * **公開記錄（family-<code> 的 dataJSON）會還原**：同一輪先把舊版的 v3 合併進本機、再從本機匯出發布；
+///   v3 沒有時鐘，合併時本機勝，刪除標記、範圍內的任務實例（30 天）與兌換（90 天）都回到 canonical。
+///   星星不自動改回（基準就是舊版寫的值），建立者路線由 §4.7 卡讓家長決定。前提是這台的本機資料還完整。
+/// * **同一個 Apple ID 上的 ≤1.7 按了「收到同步資料」的［套用］不會還原**：它在本機做的刪除經私有庫鏡射直接進
+///   這台的 store——30 天以前的實例、90 天以前的兌換、已退役的範本與獎勵、等家長決定（parked）與「只在這台」的
+///   小孩（含日記）兩邊都沒了。1.17 改不了 1.7 的行為，只能讓它沒機會按：學到它的識別碼之後，寫 family-<code>
+///   的 `deviceName` 沿用它，1.7 就不再跳那個提示（`LegacyAlertMimic`）。學到之前、或它重裝換了識別碼，仍可能跳；
+///   舊版裝置清單與 §4.7 卡請家長按［略過］並更新那台。
 ///
 /// - All stored properties on `@Observable` must be mutated on the main actor.
 @Observable @MainActor
