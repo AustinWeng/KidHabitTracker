@@ -215,7 +215,7 @@ struct ApprovalQueueView: View {
     /// no tasks scheduled today don't block the check.
     private func suppressDailyReminderIfEveryoneDone() {
         // 1.17：提醒裡的名字照家人順序（`sortedInFamilyOrder`），和設定頁排的提醒一致。
-        let children = allProfiles.filter { $0.role == .child }
+        let children = allProfiles.liveChildren
             .excludingPendingDeletion(pendingChildDeletionsRaw)
             .sortedInFamilyOrder()
         guard !children.isEmpty else { return }

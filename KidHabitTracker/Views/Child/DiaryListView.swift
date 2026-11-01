@@ -31,7 +31,8 @@ struct DiaryListView: View {
 
     private var child: UserProfile? {
         guard let id = appState.currentProfile?.id else { return nil }
-        return allProfiles.first { $0.id == id }
+        // 1.17.4（P1-1）：不看孤兒列、同 id 多列取優先那一列。
+        return allProfiles.liveRow(id: id)
     }
 
     /// 這個小孩的日記，新 → 舊（日記所屬日＝createdAt 當天）。
