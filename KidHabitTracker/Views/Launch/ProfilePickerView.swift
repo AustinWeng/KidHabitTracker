@@ -677,6 +677,7 @@ struct OnboardingView: View {
         if let pending = pendingSameAppleID {
             // 1.17.4 第 2 項：同一個 Apple ID 建立的家庭，等 iCloud 帶過來（不加入、不建 Family）。
             SameAppleIDJoinWaitingView(familyName: pending.familyName,
+                                       notice: SameAppleIDJoin.pendingNotice(),
                                        onKeepWaiting: { onCheckArrived() },
                                        onCreateHere: { createCopyInstead(of: pending) })
         } else {
@@ -1099,6 +1100,8 @@ struct OnboardingView: View {
             case .waiting:
                 pendingSameAppleID = PendingSameAppleIDJoin.load()
             case .notRelated:
+                // 1.17.4 審查 P3-10：@Query 一刷新這頁就換掉、這行字幾乎看不到；原因同時記在等待狀態上
+                // （`SameAppleIDJoin.pendingNotice`），換頁之後由等待頁（或設定頁「家庭代碼遺失」卡）講。
                 joinError = SameAppleIDJoin.unrelatedFamilyInStoreMessage
             case .attached, .alreadyLinked, .noPending:
                 break

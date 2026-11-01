@@ -118,8 +118,10 @@ enum SameAppleIDJoin {
     /// `FamilyRejoinPolicy.looksLikeSameFamily`）→ 接上。**只寫代碼**：不呼叫 `generateFamilyCode`、不建 Family、不建家長、
     /// 不刪任何一列。
     ///
-    /// 比對看的是 store 裡所有 Family 的小孩（不挑「主家庭」：任何一份是同一個家庭就接得上）。快照有小孩而 store 還沒有
-    /// 任何小孩（鏡射途中 Family 先到）時繼續等，不拿「一邊沒有小孩就放行」的規則把不相干的家庭接上。
+    /// 比對看的是 store 裡所有 Family 的小孩（不挑「主家庭」：分在哪一份都算）。1.17.4 審查 P2-3：快照裡的小孩**全部**
+    /// 都在 store 裡才接上——照片多、分批匯入時只到一部分就寫代碼，第一輪同步會把還沒到的小孩新建成第二列（M3）。
+    /// 一個都對不上而 store 已有小孩＝另一個家庭（`notRelated`，原因記在等待狀態上，P3-10）；store 還沒有任何小孩、
+    /// 或只對上一部分＝繼續等。快照沒有小孩時分不出來，照 `looksLikeSameFamily` 放行。
     @discardableResult
     static func resolveIfArrived(families: [Family], defaults: UserDefaults = .standard) -> Outcome {
         guard let pending = PendingSameAppleIDJoin.load(in: defaults) else { return .noPending }
@@ -130,9 +132,21 @@ enum SameAppleIDJoin {
         guard !families.isEmpty else { return .waiting }
         let localChildIds = Set(families.flatMap { ($0.profiles ?? []).filter { $0.role == .child }.map(\.id) })
         let remoteChildIds = Set(pending.childIds)
-        if !remoteChildIds.isEmpty, localChildIds.isEmpty { return .waiting }
-        guard FamilyRejoinPolicy.looksLikeSameFamily(localChildIDs: localChildIds, remoteChildIDs: remoteChildIds) else {
-            return .notRelated
+        if !remoteChildIds.isEmpty {
+            if localChildIds.isEmpty { return .waiting }
+            if localChildIds.isDisjoint(with: remoteChildIds) {
+                if pending.unrelatedArrivedAt == nil {
+                    var noted = pending
+                    noted.unrelatedArrivedAt = Date()
+                    noted.save(in: defaults)
+                }
+                return .notRelated
+            }
+            guard remoteChildIds.isSubset(of: localChildIds) else { return .waiting }
+        } else {
+            guard FamilyRejoinPolicy.looksLikeSameFamily(localChildIDs: localChildIds, remoteChildIDs: remoteChildIds) else {
+                return .notRelated
+            }
         }
         defaults.set(pending.code, forKey: "familyCode")
         // 同設定頁「重新連結原本的家庭」（SettingsView.applyImport）：這台的家庭資料來自同一個 Apple ID 的鏡射，
@@ -155,8 +169,9 @@ enum SameAppleIDJoin {
     }
 
     /// 1.17.4 審查 P3-10：等待中、而且鏡射帶來的是另一個家庭時要顯示的一句（沒有＝nil）。
+    /// 設定頁「家庭代碼遺失」卡也該顯示它（SettingsView 這一輪由實作者 A 在改，接線另做）。
     static func pendingNotice(defaults: UserDefaults = .standard) -> String? {
-        nil
+        PendingSameAppleIDJoin.load(in: defaults)?.unrelatedArrivedAt == nil ? nil : unrelatedFamilyInStoreMessage
     }
 
     // MARK: - 文案
