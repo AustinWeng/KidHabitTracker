@@ -199,8 +199,9 @@ struct SettingsView: View {
     }
 
     /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`；每天提醒的名字也照這個順序）。
+    /// 1.17.4：不屬於任何家庭的列（重複資料合併後等第二階段刪除的空列）不列。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }.excludingPendingDeletion(pendingChildDeletionsRaw)
+        allProfiles.filter { $0.role == .child && $0.family != nil }.excludingPendingDeletion(pendingChildDeletionsRaw)
             .sortedInFamilyOrder()
     }
 

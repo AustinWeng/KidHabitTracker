@@ -44,8 +44,9 @@ struct DashboardView: View {
     ///（`sortedInFamilyOrder`）。`@Query` 本身沒有順序，以前每次重開總覽小孩卡的位置可能不同；
     /// 第 4 批改成兩欄格狀後更明顯。
     /// 「依家人順序、不排序不比較」——不照完成率排，也不加名次。
+    /// 1.17.4：不屬於任何家庭的列（重複資料合併後等第二階段刪除的空列）不列。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child }
+        allProfiles.filter { $0.role == .child && $0.family != nil }
             .excludingPendingDeletion(pendingChildDeletionsRaw)
             .sortedInFamilyOrder()
     }

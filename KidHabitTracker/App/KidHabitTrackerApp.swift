@@ -466,6 +466,8 @@ struct ContentView: View {
                             family: family, profiles: allProfiles, context: modelContext
                         )
                     }
+                    // 1.17.4 D2-6：重複資料合併的第二階段（回前景再看一次時機）。
+                    runDuplicateMergePhaseTwo()
                     // 1.16：旅行回憶家庭共享——回前景排一輪（引擎自己 60 秒節流；
                     // 開關關／未登入 iCloud 在 poke 裡擋掉）。
                     TravelShareEngine.poke(.appForeground)
@@ -545,6 +547,8 @@ struct ContentView: View {
                 // parent-created rows nil, never bumps updatedAt).
                 DataSeeder.backfillBuiltinKeys(for: family, in: modelContext)
             }
+            // 1.17.4 D2-6：重複資料合併的第二階段（時機到了才刪空列；沒有日誌＝什麼都不做）。
+            runDuplicateMergePhaseTwo()
             // S2.1.5: the cold-start notification permission prompt is gone.
             // The system dialog is now requested once, in context, when the
             // parent first lands on ParentTabView (plus the existing
@@ -805,9 +809,33 @@ struct ContentView: View {
         if finished, kind == .importing {
             refreshIfRemoteDataArrived()
         }
+        // 1.17.4 D2-6：重複資料合併的第一階段之後，等到一次「開始時間晚於第一階段」的成功匯出，再過 10 分鐘才刪空列。
+        if finished, kind == .export {
+            DuplicateMergePhaseTwo.noteMirrorExport(startedAt: event.startDate, endedAt: event.endDate ?? Date(),
+                                                    succeeded: event.succeeded)
+            scheduleDuplicateMergePhaseTwo()
+        }
         if importWait == .waiting,
            let next = ICloudImportGate.phaseAfter(event: kind, finished: finished, succeeded: event.succeeded) {
             importWait = next
+        }
+    }
+
+    /// 1.17.4 D2-6：重複資料合併的第二階段（刪掉第一階段清空的列）。刪除寫在服務檔
+    /// （`DuplicateMergePhaseTwo`），App 只呼叫——這個檔不得直接刪 store 的列（`FamilyLifecycleTests` 掃原始碼）。
+    private func runDuplicateMergePhaseTwo() {
+        guard !isHaltedForRelaunch else { return }
+        DuplicateMergePhaseTwo.runIfDue(
+            context: modelContext,
+            mirroringActive: UserDefaults.standard.bool(forKey: ICloudImportGate.mirroringActiveKey)
+        )
+    }
+
+    /// 匯出事件之後 10 分鐘再試一次第二階段（App 一直在前景時不必等到下次回前景）。
+    private func scheduleDuplicateMergePhaseTwo() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(DuplicateMergePhaseTwo.delay + 5))
+            runDuplicateMergePhaseTwo()
         }
     }
 
