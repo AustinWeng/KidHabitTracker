@@ -104,6 +104,8 @@ enum DeviceLocalWipe {
         if let code = UserDefaults.standard.string(forKey: familyCodeKey), !code.isEmpty {
             MemberDeparture.clearLocalSyncState(code: code)
         }
+        // 1.17.4 審查 P3-2：同 Apple ID 加入的等待停在 notRelated 時這台沒有代碼，上面那段不會執行。
+        MemberDeparture.clearDuplicateGuardState()
         arm()
     }
 

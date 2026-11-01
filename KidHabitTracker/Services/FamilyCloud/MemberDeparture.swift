@@ -221,6 +221,17 @@ struct MemberDeparture {
         PreActivationBackup.clear(code: code, in: backupDirectory)
         // 1.17.2（P3-8）：「還原這份備份的星星」記下的已還原 id（全域 key；備份已經跟著上一行刪掉）。
         PreActivationStarRestore.clearRestored(in: defaults)
+        // 1.17.4 審查 P3-2：學到的 ≤1.7 識別碼（以代碼為鍵）、同 Apple ID 加入的等待、重複資料的合併日誌。
+        LegacyAlertMimic.clear(code: code, in: defaults)
+        clearDuplicateGuardState(mergeJournalDirectory: mergeJournalDirectory, defaults: defaults)
+    }
+
+    /// 1.17.4 審查 P3-2：不以代碼為鍵的兩份本機狀態——同 Apple ID 加入的等待（`PendingSameAppleIDJoin`；停在 notRelated
+    /// 時這台根本沒有代碼）與重複資料的合併日誌（`DuplicateMerge/journal.json`，以 store 的 PersistentIdentifier 定位，
+    /// 換家庭後不該再拿來比對）。`clearLocalSyncState` 會呼叫；「只清除這台」沒有代碼時也直接呼叫（`DeviceLocalWipe`）。
+    static func clearDuplicateGuardState(mergeJournalDirectory: URL? = nil, defaults: UserDefaults = .standard) {
+        PendingSameAppleIDJoin.clear(in: defaults)
+        DuplicateMergeJournal.clear(directory: mergeJournalDirectory)
     }
 }
 
