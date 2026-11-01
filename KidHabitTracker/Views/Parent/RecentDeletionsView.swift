@@ -79,7 +79,7 @@ struct RecentDeletionsView: View {
         .onAppear { reload() }
         .onChange(of: syncService.lastSyncTime) { _, _ in reload() }
         .sheet(item: $pendingAction) { action in
-            if let family = families.first {
+            if let family = families.primary {
                 ParentPINGateSheet(
                     family: family,
                     subtitle: pinSubtitle(for: action),
@@ -340,7 +340,7 @@ struct RecentDeletionsView: View {
     }
 
     private func perform(_ action: PendingAction, proof: ParentPINProof) {
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         let row = action.row
         busyRowIds.insert(row.id)
         defer { busyRowIds.remove(row.id) }

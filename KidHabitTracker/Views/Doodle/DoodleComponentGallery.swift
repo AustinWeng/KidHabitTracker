@@ -425,13 +425,13 @@ private struct GalleryFullPage: View {
         case 6:
             NavigationStack { MonthlySummaryView(childFilter: nil) }
         case 7:
-            if let family = families.first, let parent = profiles.first(where: { $0.role == .parent }) {
+            if let family = families.primary, let parent = profiles.first(where: { $0.role == .parent }) {
                 PINEntryView(family: family, parent: parent)
             } else {
                 missingData
             }
         case 8:
-            if let family = families.first {
+            if let family = families.primary {
                 ParentPINGateSheet(family: family, onVerified: {})
             } else {
                 missingData

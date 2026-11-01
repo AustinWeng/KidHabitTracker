@@ -108,7 +108,7 @@ struct PendingChildDeletionCard: View {
 
     private func delete() {
         do {
-            try PendingChildDeletionDecision.confirmDelete(child, family: families.first, context: modelContext)
+            try PendingChildDeletionDecision.confirmDelete(child, family: families.primary, context: modelContext)
         } catch {
             errorMessage = error.localizedDescription
             return
@@ -118,7 +118,7 @@ struct PendingChildDeletionCard: View {
 
     private func keep() {
         do {
-            try PendingChildDeletionDecision.keep(child, family: families.first, context: modelContext)
+            try PendingChildDeletionDecision.keep(child, family: families.primary, context: modelContext)
         } catch {
             errorMessage = error.localizedDescription
             return
@@ -127,7 +127,7 @@ struct PendingChildDeletionCard: View {
     }
 
     private func syncFamily() {
-        if let family = families.first {
+        if let family = families.primary {
             CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
         }
     }

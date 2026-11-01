@@ -56,9 +56,10 @@ extension TimeTravelSyncHarness {
         return all.filter { $0.id == kidId }
     }
 
-    /// 和產品碼同一條「App 選哪個 Family」的規則（1.17.3 以前＝`families.first`：`@Query` 沒排序，選到哪個看列順序）。
+    /// 和產品碼同一條「App 選哪個 Family」的規則（1.17.4 D1 起＝`Array<Family>.primary`；1.17.3 以前是
+    /// `families.first`：`@Query` 沒排序，選到哪個看列順序）。
     func appChoice(_ order: [Family]) -> Family? {
-        order.first
+        order.primary
     }
 
     /// 一輪 `syncAndWait`，但 Family 由 `pick` 決定（`profiles` 一律傳那個 Family 自己的列）。

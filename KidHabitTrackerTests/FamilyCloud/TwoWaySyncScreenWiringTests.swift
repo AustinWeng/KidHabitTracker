@@ -324,7 +324,7 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
     func testManualCheckOnlySyncsOnATwoWayRoute() throws {
         let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
         let check = try body(of: "private func runSyncCheck() {", in: settings, until: "\n    }\n")
-        XCTAssertTrue(check.contains("if syncService.twoWaySyncRoute != nil, let family = families.first {\n            syncService.sync("),
+        XCTAssertTrue(check.contains("if syncService.twoWaySyncRoute != nil, let family = families.primary {\n            syncService.sync("),
                       "1.16 的「立即同步並檢查狀態」只 flush＋抓診斷；多跑的那一輪只在雙向路線")
         XCTAssertEqual(check.components(separatedBy: "syncService.sync(").count - 1, 1)
     }
@@ -559,7 +559,7 @@ final class TwoWaySyncScreenWiringTests: XCTestCase {
     func testAppConfigFollowUpSyncIsWiredToTheRootView() throws {
         let app = try source("KidHabitTracker/App/KidHabitTrackerApp.swift")
         let root = try body(of: "struct ContentView: View {", in: app, until: "\n}\n")
-        XCTAssertTrue(root.contains(".modifier(AppConfigFollowUpSync(halted: isHaltedForRelaunch, family: families.first, profiles: allProfiles))"),
+        XCTAssertTrue(root.contains(".modifier(AppConfigFollowUpSync(halted: isHaltedForRelaunch, family: families.primary, profiles: allProfiles))"),
                       "根畫面掛上（不論現在是哪一頁）")
         let hook = try body(of: "private struct AppConfigFollowUpSync: ViewModifier {", in: app, until: "\n}\n")
         XCTAssertTrue(hook.contains(".onChange(of: CloudKitSyncService.shared.appConfigSyncRequests)"))

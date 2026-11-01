@@ -370,7 +370,7 @@ struct ContentView: View {
     private var memberActivationScreenshotFamily: Family? {
         #if DEBUG
         guard ProcessInfo.processInfo.arguments.contains("-screenshotMemberActivation"),
-              let family = families.first else { return nil }
+              let family = families.primary else { return nil }
         return family
         #else
         return nil
@@ -403,7 +403,7 @@ struct ContentView: View {
                     OnboardingView(importNote: importWait == .gaveUp ? ICloudImportGate.gaveUpNote : nil)
                 }
             } else if appState.currentProfile == nil {
-                ProfilePickerView(family: families[0])
+                ProfilePickerView(family: families.primary ?? families[0])
             } else if appState.isParentMode {
                 ParentTabView()
             } else {
@@ -461,7 +461,7 @@ struct ContentView: View {
                     // 1.17 §3.5（PR7 驗收必修 2）：成員記錄清理佇列回前景再試一次——放在
                     // `families.first` 之外：離開家庭之後這台可能已經沒有家庭了。
                     Task { @MainActor in await CloudKitSyncService.shared.retryPendingMemberRecordCleanup() }
-                    if let family = families.first {
+                    if let family = families.primary {
                         CloudKitSyncService.shared.syncIfStale(
                             family: family, profiles: allProfiles, context: modelContext
                         )
@@ -478,7 +478,7 @@ struct ContentView: View {
             regenerateTodaysTasks()
         }
         // 雙向開啟 G5：AppConfig 讀回來的開關和上一輪同步用的不同 → 補一輪同步（見 `AppConfigFollowUpSync`）。
-        .modifier(AppConfigFollowUpSync(halted: isHaltedForRelaunch, family: families.first, profiles: allProfiles))
+        .modifier(AppConfigFollowUpSync(halted: isHaltedForRelaunch, family: families.primary, profiles: allProfiles))
         .onChange(of: pendingChildDeletionsRaw) { _, raw in
             if let current = appState.currentProfile, current.role == .child,
                PendingChildDeletions.parse(raw).contains(current.id) {
@@ -527,7 +527,7 @@ struct ContentView: View {
             #endif
             // WP1 item 5：store 空、鏡射中、已登入、同步開著 → 先等 iCloud 匯入再給 Onboarding。
             startImportWaitIfNeeded(isScreenshotMode: isScreenshotMode)
-            if let family = families.first {
+            if let family = families.primary {
                 // Self-heal before generating: retire assignments pointing at
                 // deleted templates and drop stale pending instances, so users
                 // hit by the old "template won't delete" bug recover on launch.
@@ -557,7 +557,7 @@ struct ContentView: View {
                 NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
             }
             #if DEBUG
-            if isScreenshotMode, let family = families.first {
+            if isScreenshotMode, let family = families.primary {
                 let args = ProcessInfo.processInfo.arguments
                 // WP2 截圖鉤子：-screenshotPendingChildDeletion 把 demo 的哥哥（有日記）放進
                 // 「另一台裝置刪除、等這台決定」清單，總覽頂端出現決定卡。
@@ -668,7 +668,7 @@ struct ContentView: View {
                     if await MainActor.run(body: { handleRemoteDeletion(check, code: code) }) {
                         return
                     }
-                    if let family = families.first {
+                    if let family = families.primary {
                         CloudKitSyncService.shared.sync(
                             family: family, profiles: allProfiles, context: modelContext
                         )
@@ -685,7 +685,7 @@ struct ContentView: View {
     /// 任務。原本只在冷啟動做一次，本機模式的家庭隔天會看到「今天沒有任務」
     /// 直到殺掉重開。三個呼叫都是冪等的。
     private func regenerateTodaysTasks() {
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         TaskSchedulerService.reconcileAssignments(in: modelContext, for: family)
         TaskSchedulerService.generateTodaysTasks(in: modelContext, for: family)
         TaskSchedulerService.expireOldPendingTasks(in: modelContext, for: family)
@@ -747,7 +747,7 @@ struct ContentView: View {
     /// 任何失敗都不清資料，下次回前景再試。
     @MainActor
     private func repairForeignDeletion(code: String) {
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         let profiles = allProfiles
         Task { @MainActor in
             let result = await CloudKitSyncService.shared.repairForeignDeletion(
@@ -765,7 +765,7 @@ struct ContentView: View {
                 if case .keptAndIgnored = result { ForeignDeletionRepair.markToldAboutIgnoring(code: code) }
                 repairNotice = RepairNotice(title: notice.title, message: notice.message)
             }
-            if case .removed = result, let family = families.first {
+            if case .removed = result, let family = families.primary {
                 CloudKitSyncService.shared.sync(family: family, profiles: allProfiles, context: modelContext)
             }
         }

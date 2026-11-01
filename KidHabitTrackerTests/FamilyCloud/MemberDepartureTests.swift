@@ -657,9 +657,9 @@ final class MemberDepartureTests: XCTestCase {
         let active = try XCTUnwrap(app.range(of: "if phase == .active, !isHaltedForRelaunch {"))
         let second = try XCTUnwrap(app.range(of: call, range: first.upperBound..<app.endIndex))
         XCTAssertLessThan(active.lowerBound, second.lowerBound, "回前景那一處在 scenePhase == .active 裡")
-        let familyGate = try XCTUnwrap(app.range(of: "if let family = families.first {",
+        let familyGate = try XCTUnwrap(app.range(of: "if let family = families.primary {",
                                                  range: active.upperBound..<app.endIndex))
-        XCTAssertLessThan(second.lowerBound, familyGate.lowerBound, "不包在 families.first 裡")
+        XCTAssertLessThan(second.lowerBound, familyGate.lowerBound, "不包在 families.primary（1.17.3 以前是 families.first）裡")
 
         let service = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
         let retry = try body(of: "func retryPendingMemberRecordCleanup()", in: service)

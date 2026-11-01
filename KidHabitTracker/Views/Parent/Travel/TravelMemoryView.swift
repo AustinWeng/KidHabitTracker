@@ -105,7 +105,7 @@ struct TravelMemoryView: View {
             )
         }
         .sheet(isPresented: $showAddSheet) {
-            if let family = families.first {
+            if let family = families.primary {
                 TravelTripFormSheet(
                     familyId: family.id,
                     children: TravelTripFormSheet.children(from: family.profiles ?? []),

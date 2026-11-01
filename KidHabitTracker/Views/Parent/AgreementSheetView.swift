@@ -66,7 +66,7 @@ struct AgreementSheetView: View {
     /// The deduction warm accent from the design card (starval/neg color).
     static let deductionWarm = Color(hex: "C77B3F")
 
-    private var family: Family? { families.first }
+    private var family: Family? { families.primary }
 
     /// Stars still deductible today under the family cap (Int.max = no cap).
     private var remainingAllowance: Int {
@@ -779,7 +779,7 @@ struct AgreementHistoryView: View {
     private func revoke(id: UUID?) {
         guard let id,
               let record = (child.penaltyRecords ?? []).first(where: { $0.id == id }),
-              let family = families.first else { return }
+              let family = families.primary else { return }
         // Refund the net deduction, then tombstone + delete so other devices
         // apply the revoke instead of resurrecting the record.
         _ = PointsService.revokePenalty(record: record, child: child)

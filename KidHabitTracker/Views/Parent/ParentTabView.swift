@@ -112,7 +112,7 @@ struct ParentTabView: View {
         // pattern as palette switches above).
         .onChange(of: visualStyle) { ParentTabBarStyler.apply(parentUIStyle) }
         .sheet(isPresented: $showForcedPINSetup) {
-            if let family = families.first {
+            if let family = families.primary {
                 ChangePINView(family: family, isForcedSetup: true) {
                     UserDefaults.standard.removeObject(forKey: "needsPINSetupAfterJoin")
                 }
@@ -126,7 +126,7 @@ struct ParentTabView: View {
         // 路線會設，回到 1.16 路線時 `clearTwoWayRouteStatus` 收掉），這個 cover 一次都不會出現。
         .fullScreenCover(isPresented: $appState.showMemberActivationReview,
                          onDismiss: finishMemberActivationReview) {
-            if let family = families.first {
+            if let family = families.primary {
                 MemberActivationView(family: family, profiles: allProfiles,
                                      coordinator: syncService.makeActivationCoordinator(code: familyCode),
                                      onFinished: { appState.showMemberActivationReview = false })
@@ -155,7 +155,7 @@ struct ParentTabView: View {
               !appState.memberActivationReviewDismissedThisSession,
               !appState.showMemberActivationReview,
               !showForcedPINSetup,
-              families.first != nil,
+              families.primary != nil,
               !familyCode.isEmpty else { return }
         appState.showMemberActivationReview = true
     }
@@ -164,7 +164,7 @@ struct ParentTabView: View {
     /// 並立刻同步一輪——完成啟用的話，下一輪成員同步才會把內容寫進成員記錄、收掉檢視旗標。
     private func finishMemberActivationReview() {
         appState.memberActivationReviewDismissedThisSession = true
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         syncService.sync(family: family, profiles: allProfiles, context: modelContext)
     }
 
@@ -178,7 +178,7 @@ struct ParentTabView: View {
     /// clear it.
     private func checkForcedPINSetupAfterJoin() {
         guard UserDefaults.standard.bool(forKey: "needsPINSetupAfterJoin"),
-              let family = families.first else { return }
+              let family = families.primary else { return }
         if family.isUsingDefaultPIN {
             showForcedPINSetup = true
         } else {

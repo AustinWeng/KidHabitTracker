@@ -125,7 +125,7 @@ struct SyncLabView: View {
         Task {
             await syncService.refreshAppConfigNow()
             // §4-3：重讀後跑一輪 sync，讓 route／extSyncState 立刻反映新開關。
-            if let family = families.first {
+            if let family = families.primary {
                 syncService.sync(family: family, profiles: allProfiles, context: modelContext)
             }
             isRefreshing = false

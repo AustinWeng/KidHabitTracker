@@ -149,7 +149,7 @@ struct ApprovalQueueView: View {
                 // 補救任務也是「今天的任務」：完成後照常檢查全完成。
                 if TaskSchedulerService.allTasksCompletedToday(for: child) {
                     PointsService.updateStreak(for: child)
-                    _ = PointsService.checkDailyBonus(for: child, family: families.first)
+                    _ = PointsService.checkDailyBonus(for: child, family: families.primary)
                 }
             }
         } else if let child = task.assignment?.assignedTo {
@@ -159,7 +159,7 @@ struct ApprovalQueueView: View {
             }
             if TaskSchedulerService.allTasksCompletedToday(for: child) {
                 PointsService.updateStreak(for: child)
-                _ = PointsService.checkDailyBonus(for: child, family: families.first)
+                _ = PointsService.checkDailyBonus(for: child, family: families.primary)
             }
         }
         // 1.17：全勤獎勵（checkDailyBonus）那一筆事件也可能寫失敗——一樣整個放棄，
@@ -189,7 +189,7 @@ struct ApprovalQueueView: View {
                 return
             }
         }
-        if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
+        if let fam = families.primary { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
         // 延遲 1.5 秒讓核准的視覺回饋先落定，再讓系統評分框出場，
         // 避免兩個動作疊在同一瞬間。
         if ReviewPromptService.recordApprovalAndShouldPrompt() {
@@ -238,7 +238,7 @@ struct ApprovalQueueView: View {
         task.updatedAt = Date()
         NotificationService.notifyChildTaskReviewed(taskTitle: task.taskTitle, approved: false)
         do { try modelContext.save() } catch { saveError = error.localizedDescription }
-        if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
+        if let fam = families.primary { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
     }
 
     private func partialApproveTask(_ task: TaskInstance) {
@@ -258,7 +258,7 @@ struct ApprovalQueueView: View {
             // 每日獎勵（allTasksCompletedToday 已把 partial 視為完成）。
             if TaskSchedulerService.allTasksCompletedToday(for: child) {
                 PointsService.updateStreak(for: child)
-                _ = PointsService.checkDailyBonus(for: child, family: families.first)
+                _ = PointsService.checkDailyBonus(for: child, family: families.primary)
             }
             AchievementService.checkAchievements(for: child, in: modelContext)
         }
@@ -280,7 +280,7 @@ struct ApprovalQueueView: View {
                 return
             }
         }
-        if let fam = families.first { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
+        if let fam = families.primary { CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext) }
     }
 }
 

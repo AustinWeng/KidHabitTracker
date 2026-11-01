@@ -155,7 +155,7 @@ struct RewardShopView: View {
         ShopChrome(
             historyTint: historyTint,
             child: child,
-            family: families.first,
+            family: families.primary,
             saveError: $saveError,
             showRedeemConfirm: $showRedeemConfirm,
             selectedReward: selectedReward,
@@ -563,7 +563,7 @@ struct RewardShopView: View {
                 StarEventRecorder.shared.commit()
                 let impact = UINotificationFeedbackGenerator()
                 impact.notificationOccurred(.success)
-                if let fam = families.first {
+                if let fam = families.primary {
                     CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
                 }
             } catch {

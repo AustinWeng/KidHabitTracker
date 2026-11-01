@@ -116,7 +116,7 @@ struct FamilyMembersView: View {
             triggerSync()
         }
         .sheet(item: $pendingDecision) { pending in
-            if let family = families.first {
+            if let family = families.primary {
                 ParentPINGateSheet(
                     family: family,
                     subtitle: Self.pinSubtitle(for: pending.decision, label: displayLabel(pending.member)),
@@ -409,7 +409,7 @@ struct FamilyMembersView: View {
     }
 
     private func triggerSync() {
-        guard let family = families.first else { return }
+        guard let family = families.primary else { return }
         syncService.sync(family: family, profiles: allProfiles, context: modelContext)
     }
 

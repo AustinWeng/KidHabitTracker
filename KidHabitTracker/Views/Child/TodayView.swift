@@ -637,7 +637,7 @@ struct TodayView: View {
             // Push the submission to the shared record so a parent on another
             // device actually sees it — without this the cross-device parent
             // never gets the pending review.
-            if let fam = families.first {
+            if let fam = families.primary {
                 CloudKitSyncService.shared.sync(family: fam, profiles: allProfiles, context: modelContext)
             }
         } catch {
