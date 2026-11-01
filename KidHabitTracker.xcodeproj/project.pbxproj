@@ -159,6 +159,7 @@
 		89EBA034609A176AA9F9244A /* DiaryExportServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48065F0DA7FF80DF06C02068 /* DiaryExportServiceTests.swift */; };
 		8AAA68DA76898939D865C458 /* StarEventRecorderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C3324039F680438A274FB16 /* StarEventRecorderTests.swift */; };
 		8AB92228046C6303EFA50D2B /* WeeklySummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C5AAB478C7DBD021D0B3CB /* WeeklySummaryView.swift */; };
+		8B5EA511091B91D0E920EA06 /* SameAppleIDJoinScenarioTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2F5BC618EFA7127EA777BA8 /* SameAppleIDJoinScenarioTests.swift */; };
 		8BAF680E47DB37D14CFB94EF /* RewardRedemption.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF3C9744B22B0D9BFBDE00B6 /* RewardRedemption.swift */; };
 		8BF135E888F3AFB09762F572 /* DoodlePaletteSwitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5A5633A979F0EAE43C2EAF8 /* DoodlePaletteSwitcher.swift */; };
 		8C2D977556B0E7F410A82D2F /* CreatorEventPinsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45B4D9043CECA186178A3B47 /* CreatorEventPinsTests.swift */; };
@@ -597,6 +598,7 @@
 		E161452689C5F78D621460C4 /* FamilyLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyLifecycleTests.swift; sourceTree = "<group>"; };
 		E16FC5D5831D1842FCB61D3F /* FamilyRecordExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyRecordExtras.swift; sourceTree = "<group>"; };
 		E1CE6F08A3167BCB7DAFE394 /* PointsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointsService.swift; sourceTree = "<group>"; };
+		E2F5BC618EFA7127EA777BA8 /* SameAppleIDJoinScenarioTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SameAppleIDJoinScenarioTests.swift; sourceTree = "<group>"; };
 		E40686370E351D350CFDCD87 /* FloatingDoodles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingDoodles.swift; sourceTree = "<group>"; };
 		E51E4B6AFC4D32258FF3FB96 /* StoredSymbolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredSymbolTests.swift; sourceTree = "<group>"; };
 		E5A5633A979F0EAE43C2EAF8 /* DoodlePaletteSwitcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoodlePaletteSwitcher.swift; sourceTree = "<group>"; };
@@ -668,6 +670,7 @@
 				FD7270C10EBF76067710B9F9 /* PreActivationStarRestoreTests.swift */,
 				CA73FA71661EDF59D5839AD6 /* RecentDeletionsModelTests.swift */,
 				A8D128A1015A0B80E4487B47 /* RecentDeletionsPolishTests.swift */,
+				E2F5BC618EFA7127EA777BA8 /* SameAppleIDJoinScenarioTests.swift */,
 				5F844FFA197D9311CACF0857 /* StarEventLedgerTests.swift */,
 				99FAAD620E91ECB6180B8E34 /* StarEventOutboxTierTests.swift */,
 				9C3324039F680438A274FB16 /* StarEventRecorderTests.swift */,
@@ -1495,6 +1498,7 @@
 				DCB404EEE4B8B718C20B7019 /* RewardCatalogOrderTests.swift in Sources */,
 				050276CDDD2BFCF1D6DAF4D2 /* RewardShopLegacyLookTests.swift in Sources */,
 				6C909552C649F897D19CAB6F /* SQLiteTestInspector.swift in Sources */,
+				8B5EA511091B91D0E920EA06 /* SameAppleIDJoinScenarioTests.swift in Sources */,
 				A1CC2C1CFE71FEE61022153C /* SnapshotMergeTests.swift in Sources */,
 				FA96E8FA71F5E9E9191F0EE4 /* StarEventLedgerTests.swift in Sources */,
 				58B92D8836024DF81643BE0C /* StarEventOutboxTierTests.swift in Sources */,
