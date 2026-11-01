@@ -5,6 +5,8 @@ import SwiftUI
 /// 建立家庭的那台），出口兩個：［再等等］（再問一次 store 有沒有資料）、［不等了，在這台建立一份］（確認後照舊加入）。
 struct SameAppleIDJoinWaitingView: View {
     let familyName: String
+    /// 1.17.4 審查 P3-10：鏡射帶來的是另一個家庭時的原因（`SameAppleIDJoin.pendingNotice`）。
+    var notice: String? = nil
     /// ［再等等］：請 ContentView 直接問 store 有沒有 Family（鏡射到了而畫面還沒換時重建）。
     var onKeepWaiting: () -> Void = {}
     /// 確認框的［建立一份］：回到加入表單，照舊加入。
@@ -41,6 +43,14 @@ struct SameAppleIDJoinWaitingView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if let notice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(Color.appDanger)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .accessibilityElement(children: .combine)
 

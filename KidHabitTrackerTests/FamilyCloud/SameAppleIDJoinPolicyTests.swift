@@ -252,4 +252,85 @@ final class SameAppleIDJoinPolicyTests: XCTestCase {
         }
         XCTAssertTrue(SameAppleIDJoin.waitingTitle(familyName: "測試家").contains("測試家"))
     }
+
+    // MARK: - 審查 P2-3：快照裡的小孩全部到齊才接上
+
+    func testResolveWaitsUntilEverySnapshotChildArrived() throws {
+        let first = UUID(), second = UUID()
+        let context = try makeContext()
+        _ = SameAppleIDJoin.beginWaiting(code: code, snapshot: snapshot(kids: [first, second]), defaults: defaults)
+        let family = try insertFamily(kids: [first], in: context)
+        XCTAssertEqual(SameAppleIDJoin.resolveIfArrived(families: [family], defaults: defaults), .waiting,
+                       "只接上部分小孩：繼續等（接上代碼後第一輪同步會把還沒到的小孩新建成第二列）")
+        XCTAssertNil(defaults.string(forKey: "familyCode"), "還沒到齊不寫代碼")
+        XCTAssertNotNil(PendingSameAppleIDJoin.load(in: defaults), "等待留著")
+
+        let late = UserProfile(family: family, name: "K2", role: .child, avatarName: "figure.child")
+        late.id = second
+        context.insert(late)
+        try context.save()
+        XCTAssertEqual(SameAppleIDJoin.resolveIfArrived(families: [family], defaults: defaults), .attached(code: code),
+                       "全部到齊（分在不同的 Family 也算）才接上")
+    }
+
+    func testRelinkWaitsWhileMirrorIsPartial() throws {
+        let first = UUID(), second = UUID()
+        let context = try makeContext()
+        try insertFamily(kids: [first], in: context)
+        XCTAssertEqual(SameAppleIDJoin.relinkIfStoreHasFamily(code: code, snapshot: snapshot(kids: [first, second]),
+                                                              context: context, defaults: defaults),
+                       .waiting, "按［加入家庭］時鏡射只到一半：不建、也不接，進等待")
+        XCTAssertNil(defaults.string(forKey: "familyCode"))
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<Family>()), 1)
+    }
+
+    // MARK: - 審查 P3-10：「另一個家庭」的原因跟著等待狀態走
+
+    func testUnrelatedArrivalLeavesANoticeOnThePending() throws {
+        let kid = UUID()
+        let context = try makeContext()
+        XCTAssertNil(SameAppleIDJoin.pendingNotice(defaults: defaults), "沒有在等")
+        _ = SameAppleIDJoin.beginWaiting(code: code, snapshot: snapshot(kids: [kid]), defaults: defaults)
+        XCTAssertNil(SameAppleIDJoin.pendingNotice(defaults: defaults), "還在等、沒有不相干的家庭")
+        let stranger = try insertFamily(kids: [UUID()], in: context)
+        XCTAssertEqual(SameAppleIDJoin.resolveIfArrived(families: [stranger], defaults: defaults), .notRelated)
+        XCTAssertEqual(SameAppleIDJoin.pendingNotice(defaults: defaults), SameAppleIDJoin.unrelatedFamilyInStoreMessage,
+                       "換頁之後還講得出原因")
+        let arrived = try insertFamily(kids: [kid], in: context)
+        XCTAssertEqual(SameAppleIDJoin.resolveIfArrived(families: [stranger, arrived], defaults: defaults),
+                       .attached(code: code))
+        XCTAssertNil(SameAppleIDJoin.pendingNotice(defaults: defaults), "接上之後原因跟著清掉")
+    }
+
+    // MARK: - 審查 P3-7：畫面接線（原始碼掃描，比照 FamilyLifecycleTests）
+
+    private func source(_ relativePath: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        guard let text = try? String(contentsOf: root.appendingPathComponent(relativePath), encoding: .utf8) else {
+            throw XCTSkip("讀不到原始碼 \(relativePath)")
+        }
+        return text
+    }
+
+    private func body(from marker: String, to end: String, in text: String) throws -> Substring {
+        let start = try XCTUnwrap(text.range(of: marker), marker)
+        let rest = text[start.upperBound...]
+        let stop = rest.range(of: end)?.lowerBound ?? rest.endIndex
+        return rest[..<stop]
+    }
+
+    func testOnboardingAndContentViewAreWiredToTheGuard() throws {
+        let onboarding = try source("KidHabitTracker/Views/Launch/ProfilePickerView.swift")
+        let search = try body(from: "private func searchFamily(", to: "\n    private func ", in: onboarding)
+        XCTAssertTrue(search.contains("lookupFamilyForJoin(code:"), "查代碼用 lookupFamilyForJoin（同一筆記錄判斷 Apple ID）")
+        XCTAssertFalse(search.contains("fetchSnapshot(code:"), "不再只查快照")
+        XCTAssertTrue(search.contains("SameAppleIDJoinPolicy.decide("))
+        let join = try body(from: "private func joinFamily(", to: "\n    private func ", in: onboarding)
+        let relink = try XCTUnwrap(join.range(of: "SameAppleIDJoin.relinkIfStoreHasFamily("), "joinFamily 先再檢查 store")
+        let create = try XCTUnwrap(join.range(of: "Family(name:"), "joinFamily 建 Family")
+        XCTAssertLessThan(relink.lowerBound, create.lowerBound, "再檢查在建 Family 之前")
+        let app = try source("KidHabitTracker/App/KidHabitTrackerApp.swift")
+        XCTAssertTrue(app.contains(".modifier(PendingSameAppleIDJoinResolver("), "ContentView 掛了接上的 resolver")
+    }
 }

@@ -73,6 +73,14 @@ enum LegacyAlertMimic {
     /// 換了一台（或那台重裝換了識別碼）就換成新的（只留最新一台）。
     static func learn(from record: FamilyRecordDTO, me: String?, ownDeviceName: String, code: String,
                       now: Date = Date(), in defaults: UserDefaults = .standard) {
+        // 1.17.4 審查 P3-6：讀到的記錄上還掛著學到的名字（那台 ≤1.7 寫的 v3，或這台／兄弟裝置沿用寫出去的 v4）就算
+        // 「還看得到」。只開來看、不編輯的 1.7 從不寫 v3，只看 v3 的話 180 天後會被忘掉，它冷啟動又會跳提示。
+        // 180 天的計時因此變成「記錄上已經 180 天不是它的名字」（例如沒學到的兄弟建立者一直寫自己的識別碼）。
+        if var learned = load(code: code, in: defaults), let seen = record.deviceName, seen == learned.deviceName {
+            learned.lastSeenAt = now
+            save(learned, code: code, in: defaults)
+            return
+        }
         guard let name = legacyWriter(of: record, me: me, ownDeviceName: ownDeviceName) else { return }
         var learned = load(code: code, in: defaults)
         if learned?.deviceName == name {
