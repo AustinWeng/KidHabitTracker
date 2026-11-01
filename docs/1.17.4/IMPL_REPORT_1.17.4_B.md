@@ -62,3 +62,26 @@ Worktree：`scratchpad/kht-dup-b`，分支 `fix/1.17.4-join-guard-legacy`（base
 
 - **F33（同 Apple ID 的 ≤1.7「套用」）**：1.17.4 起 1.17 學到同一個 Apple ID 上 ≤1.7 的識別碼（v3、最後寫入者＝自己、`deviceName` 不是自己）之後，寫 family-<code> 的 `deviceName` 沿用它，1.7 不再跳「收到同步資料」。殘留：學到之前（那台從沒在 1.17 之後寫過）、它重裝換了識別碼、同一個 Apple ID 有兩台以上的 ≤1.7（只壓得住最後寫入的那台）、同一個 Apple ID 有兩台 1.17 建立者時只有讀到那筆 v3 的那台學得到（值在本機、不上傳）、1.16 路線只認 `__defaultOwner__`——這些情況它仍會跳；學到之前已經按過的［套用］造成的本機刪除（30 天以前的實例、90 天以前的兌換、已退役的範本與獎勵、parked 與「只在這台」的小孩含日記）救不回來。不同 Apple ID 的 ≤1.7 成員照舊會跳（它的［套用］只影響它自己的 Apple ID）。緩解：舊版裝置清單與 §4.7 卡請家長按［略過］並更新那台。開關關閉時也做是指揮官的決定，待 Austin 確認。
 - **F32 的加入那一半（同 Apple ID 用代碼加入）**：1.17.4 起同一個 Apple ID、iCloud 同步開著（鏡射中）時不建 Family，等鏡射帶來再接上代碼（角色 unknown）。殘留：只擋得住 1.17.4 以後的加入，已經加入、鏡射也到了的裝置要靠合併工具；拿不到 Apple ID 關係時 fail-open 照舊加入；建立者那台沒開 iCloud 同步時鏡射永遠不來，使用者要按［不等了，在這台建立一份］（之後要合併）；同一個 Apple ID 想以第二個家長名字加入的路不再有；鏡射帶來的家庭和查到的小孩 id 沒有交集時不接，設定頁照舊顯示「家庭代碼遺失」卡；這台 iCloud 同步關著時照舊加入，之後若打開同步一樣會出現兩份（表單上有警告）。
+
+---
+
+## 審查補修（`review_1.17.4_opus.md`，派工 `REVIEW_FIX_1.17.4_B.md`）
+
+Worktree `scratchpad/kht-dup-fix-b`，分支 `fix/1.17.4-review-b`（base f5e36b1，已含三路合併）。沒有 push。沒有動 `KidHabitTrackerApp.swift`、`SettingsView.swift`、`Family+Primary.swift`、`DuplicateFamilyMerge.swift`（P3-7 的變異檢查暫時改過 APP，跑完已還原，沒有提交）。模擬器 iPhone 17e，跑完已 shutdown。
+
+| 審查項 | 紅 commit | 綠 commit | 測試證據 |
+|---|---|---|---|
+| P2-3（`resolveIfArrived` 半邊） | 6dc39b8 | 0ba0092 | `testResolveWaitsUntilEverySnapshotChildArrived`、`testRelinkWaitsWhileMirrorIsPartial`：修前只到一個小孩就 `.attached`、寫代碼；修後 `.waiting`、不寫代碼，第二個小孩到了（分在哪一份都算）才 `.attached`（`logs-fix-b/red.log` → `green.log`） |
+| P3-2 | 6dc39b8 | 9868d39 | `MemberDepartureTests.testClearLocalSyncStateClearsDuplicateGuardState`：修前日誌檔、等待、學到的識別碼三者都留著；修後都清掉，別的代碼學到的識別碼不動 |
+| P3-6 | 6dc39b8 | b7f7d88 | `LegacyAlertMimicTests.testKeepsLatestWriterAndForgetsAfter180Days`：修前讀到帶著學到名字的 v4 記錄不更新 `lastSeenAt`、從 v3 起 181 天就忘掉；修後會更新、不忘；記錄上換成別的名字不算，180 天後才忘 |
+| P3-7 | 6dc39b8（釘住現況，一開始就綠） | — | `SameAppleIDJoinPolicyTests.testOnboardingAndContentViewAreWiredToTheGuard`。變異檢查（`logs-fix-b/p37_mutation.log`）：暫時把 `searchFamily` 改回 `fetchSnapshot`、改掉 `relinkIfStoreHasFamily` 的名字，這支測試就紅（第三條 resolver 的斷言因為 `XCTUnwrap` 先中止，沒跑到）；跑完已還原 |
+| P3-10（`ProfilePickerView.swift:1101-1102`） | 6dc39b8 | 0ba0092 | `testUnrelatedArrivalLeavesANoticeOnThePending`：修前 `pendingNotice` 一律 nil；修後 notRelated 時記在等待狀態上、回傳原因，接上之後清掉 |
+
+最後一輪（`logs-fix-b/green.log`）跑了 `SameAppleIDJoinPolicyTests` 11、`SameAppleIDJoinScenarioTests` 4、`LegacyAlertMimicTests` 8、`MemberDepartureTests` 30，以及 `FamilyLifecycleTests`、`FamilyMembershipTests`、`CreatorPublishTests`、`CreatorRouteTests`、`TimeTravelCreatorSiblingScenarioTests`、`FamilyMembersFlowTests`，共 288 支，0 失敗。
+
+### 補修裡的決定與殘留
+- **P2-3 的規則**：快照的小孩 id 全部都在 store 裡（任何一份 Family 都算）才接上；只對上一部分＝繼續等；一個都對不上、而 store 已經有小孩＝`notRelated`；快照沒有小孩時照舊用 `looksLikeSameFamily` 放行。殘留：快照之後建立者那台又刪了小孩，鏡射卻還留著那一列時，比對的方向是「快照包含於 store」，不受影響；反過來，快照之後才新增的小孩不在快照裡，也不擋接上。如果鏡射一直缺一個小孩（例如那一列在另一台已經被刪掉，但查到的快照還有），就會一直等，使用者要按［不等了］。
+- **P3-6 的解讀**：派工寫的是「讀到 v3 記錄就更新」，但現有程式本來就是每次讀到 v3 都更新。問題出在只開來看的 1.7 根本不寫入，所以改成：讀到的記錄上 `deviceName` 等於學到的名字，就更新 `lastSeenAt`。這包含這台或兄弟裝置沿用名字寫出去的 v4。結果是 180 天的計時變成「記錄上已經 180 天不是它的名字」，實務上只要這台持續在同步，就不會忘掉。1.8 以後的版本不讀 `deviceName`，所以一直沿用也沒有副作用。建議 §9 F33 的「180 天忘掉」照這個寫法改。
+- **P3-2**：新增 `MemberDeparture.clearDuplicateGuardState`，負責清不以代碼為鍵的兩份狀態（等待、合併日誌），日誌用 A 已有的 `DuplicateMergeJournal.clear`。`clearLocalSyncState` 會呼叫它；`DeviceLocalWipe.armClearingLocalState` 在沒有代碼時也呼叫，因為等待停在 notRelated 時這台根本沒有代碼。`clearLocalSyncState` 多一個預設 nil 的參數 `mergeJournalDirectory`，只給測試用。
+- **P3-10 只做到一半**：原因已經記在 `PendingSameAppleIDJoin.unrelatedArrivedAt` 上，`SameAppleIDJoin.pendingNotice()` 會回傳原因，等待頁也會顯示。但 notRelated 時 store 已經有家庭，換頁之後通常進的是選人頁，不是等待頁，所以使用者實際看得到的地方是設定頁的「家庭代碼遺失」卡；`SettingsView` 不在我能改的範圍，還沒接上。要接只需一行：卡片的 subtitle 改成 `SameAppleIDJoin.pendingNotice() ?? Self.familyCodeMissingMessage`，交給 A 或指揮官。`joinFamily` 的 `joinError` 留著，換頁之前仍看得到。
+- 畫面同樣沒有截圖驗證，只有編譯與單元／情境測試。

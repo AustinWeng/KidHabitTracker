@@ -60,3 +60,59 @@ Worktree：`scratchpad/kht-dup-a`，分支 `fix/1.17.4-dup-children`（基準 43
 - **F32 同一個 Apple ID 的重複資料**：1.17.4 起自動做兩件不刪列的事（快照同 id 只取一筆、主家庭固定選有成員且最早建立的那一份），已經長出來的重複由家長在合併卡確認後合併（兩階段：先搬、等這台匯出到 iCloud 再過 10 分鐘才刪空列）。殘留：(1) 第二階段在同一個 Apple ID 另一台還沒匯入搬移時的刪除順序沒有實機驗證；(2) 合併前主家庭改成最早建立的那一份，用代碼加入時建的那一份暫時不在選人頁（資料都在，設定與總覽的清單看得到）；(3) 合併卡的 PIN 接受任一份的密碼，合併後以保留那一份的名稱與密碼為準，加入時另設的密碼失效；同一個 Apple ID 的兩位家長名字都保留、不去重；(4) 1.17.0–1.17.3 的同 Apple ID 裝置在第二階段之前會在清單上看到合併後等刪的空列（它們用 `allProfiles`、沒有 `family != nil` 過濾）。
 - **F34 同名不同 id 的重複**：只出資訊卡、不合併。家長只能自己刪掉其中一位，那一位的日記與歷史隨 cascade 刪除（要先匯出）；其他 Apple ID 的 1.13 會串聯硬刪那一份。
 - 快照同 id 多筆時取哪一筆是規則決定（星星時鐘最新 → 累積較大 → 指派數較多 → 先出現），不保證是家長心中的值；舊版（v3 沒有時鐘）寫的兩筆會取累積較大的那一筆，§4.7 卡兜底。
+
+---
+
+## 審查補修（`review_1.17.4_opus.md`；worktree `kht-dup-fix-a`，分支 `fix/1.17.4-review-a`，自 f5e36b1）
+
+### commit
+
+| commit | 內容 |
+|---|---|
+| 9dab1b2 | 紅燈：`DuplicateMergeReviewTests`（15 支，全紅）、`TimeTravelDuplicateReviewScenarioTests`（6 支，5 紅）、`RecentDeletionsModelTests.testRestoreNeverWritesStarsDirectly`（紅：引擎鑄造憑證）；產品端只加 API 骨架（行為＝現況）；`apply17`／`writeDuplicateIdV3` 改用 B 的 `+Legacy17`；`bringUpWithIPad` 搬進 `+Mirror` |
+| 3c60809 | P1-1／P2-2／P2-6 |
+| 915c00f | P2-3（primary 半邊） |
+| e7d357e | P2-4／P3-10（PIN 計次） |
+| 75559d7 | P2-5 |
+| 964763d | 第二階段預設關閉＋P2-1、P3-1、P3-3、P3-4、P3-8、P3-10（引擎）＋憑證不在引擎鑄造（ContentView 掛 P2-6 的 modifier 也在這個 commit） |
+| e1c1dc1 | P3-10（文案與卡片） |
+| ec04c95 | 測試隔離：兩個重複資料情境類別把 `LegacyAlertMimic.<code>` 加進 per-device key |
+
+### 逐條
+
+| 編號 | 修法 | 測試證據（紅 → 綠） |
+|---|---|---|
+| P1-1 | `Sequence<UserProfile>.liveRow(id:)`：只看 `family != nil`、沒刪的列，同 id 多列用 `ChildSnapCollapse.preferredRow`；Today／DiaryList／MyProfile／RewardShop 改用 | `testP1_afterPhaseOneChildScreensResolveTheKeeper` 紅 5 條（store 順序下解析到孤兒列、今天頁空白、清單同 id 兩列）→ 綠；`testLiveRowSkipsOrphanAndPicksPreferred`、`testScreensUseLiveHelpers`（原始碼掃描釘接線）紅 → 綠 |
+| P2-2 | `liveChildren`；TaskManagement×2、GrowthTracking、ApprovalQueue、DiaryExport、TwoWaySyncSettings（星星校正清單）改用 | 同上兩支 |
+| P2-1 | 第一階段把 `familyId ∈ 輸家` 的旅行改掛保留 Family；備份 `trips` 記原 familyId | `testP2_1_travelOnTheLoserFamilyStaysShared`（第二階段後 `snapshot.foreignIDs` 不含它）紅 2 條 → 綠 |
+| P2-3（primary） | 有小孩 → 有成員 → `createdAt` → id | `testPrimaryPrefersFamilyWithChildrenOverParentOnly` 紅 → 綠；`FamilyPrimaryTests` 7/7 照綠 |
+| P2-4 | `ParentPINCandidates.families`：自己＋重複群組其他份＋`alsoAccept`，排除預設 PIN；`ParentPINGateSheet` 與 `PINEntryView`（選人頁進家長模式）自己用 `@Query` 算，不必逐一改呼叫點 | `testPINCandidatesIncludeGroupExceptDefaultPIN`、`testEntryPointsUseCandidates` 紅 → 綠 |
+| P3-10 PIN 計次 | 一次錯誤比對 N 組＝N 次失敗（`ParentPINCandidates.registerFailure(_:compared:)`） | `testFailureCountsEveryComparedPIN` 紅 → 綠 |
+| P2-5 | `StarCorrectionSheet` 同步對 `families.primary`；設定頁 `.childStarCorrectionFlow(family: families.primary)` | `testStarCorrectionUsesPrimary`（原始碼掃描）紅 → 綠 |
+| P2-6 | `CurrentProfileGuard.isStale`＋`CurrentProfileDeletionGuard`（ViewModifier，`allProfiles.count` 變動時檢查，已刪或不在 store 就登出） | `testCurrentProfileGuard` 紅 → 綠；實機（兄弟裝置停在輸家小孩畫面）沒做 |
+| 決定 1 | `phaseTwoEnabled` 預設 false；同步實驗室開關；完成訊息改「暫時留在這台，畫面上不會再出現」 | `testPhaseTwoIsOffByDefault` 紅 → 綠；既有第二階段情境改成測試內明確打開（`enablePhaseTwoForTest`） |
+| P3-1 | 偵測器 `orphanRows`；沒有日誌時第二階段（開著）收孤兒列；日誌寫入失敗記 `duplicateMerge.lastJournalError`、同步實驗室顯示 | `testP3_1_orphanWithoutJournalIsDetectedAndCollected`、`testJournalWriteFailureIsRecorded` 紅 → 綠 |
+| P3-3 | 檔名前綴 `merge-`；`PreActivationBackup.files` 不列、`clear(code:)` 不分代碼一律刪 | `testMergeBackupNamingListingAndClearing` 紅 → 綠 |
+| P3-4 | `localStars(of:)`（改 internal 供測試）、`MemberActivationFlow` 的 canonical、`PreActivationStarRestore.plan` 用同一條 collapse | `testLocalStarsAndRestorePlanUseCollapseRule` 紅 → 綠 |
+| P3-5 | 補情境：iPad outbox 的 +2 記在輸家列、預設星星取輸家列 | `testP3_5_localEventOnTheLoserRowIsNotLostOrDoubled`：**一開始就綠**（缺的是測試，不是錯） |
+| P3-8 | `noteMirrorExport` 只在剛記下第一次符合的匯出時回 true，App 只在那時排延遲任務 | `testNoteMirrorExportReportsOnlyTheFirstQualifyingExport` 紅 → 綠 |
+| P3-10 其他 | 橫幅逐位列出份數；卡上顯示那一列的 `createdAt`；判斷不出保留列的小孩有一行提示；en "Will be kept"；ja「ほし」、按鈕名「ほしを調整」「お子さまの管理」、en "Correct Stars" in "Children"；同一指派同一天不同 id 的實例照排程器規則收；全勤獎勵非預設值勝；`LegacyTravelMigration` 用 `primary` | `testMergeCardCopyFixes`、`testP3_10_sameAssignmentSameDayInstancesCollapse`、`testP3_10_familyOnlySettingsSurviveTheMerge` 紅 → 綠 |
+| 憑證鑄造（全量發現） | 刪掉 `DuplicateMergePlan.verifyPIN`；合併卡本來就經 `ParentPINGateSheet`（`alsoAccept`）；骨架在測試內代替閘門驗 | `RecentDeletionsModelTests.testRestoreNeverWritesStarsDirectly` 紅 → 綠（**沒有放寬那支測試**）；`testMergeEngineDoesNotMintProof` 紅 → 綠 |
+| TODO | `apply17`、`writeDuplicateIdV3` 改用 B 的 `+Legacy17`（`writeLegacyV3` 從一台 store 裡同 id 兩列的舊版手機寫出） | 兩支既有情境照綠 |
+
+### 與指示不同或要說明的地方
+
+1. **P2-4 的接線**：沒有逐一改 `ParentPINGateSheet(` 的十幾個呼叫點，而是讓閘門（與 `PINEntryView`）自己 `@Query` 全部 Family、用 `ParentPINCandidates` 算接受的家庭。效果是所有家長入口都接受，呼叫點零改動。
+2. **同一指派同一天的實例**：照排程器的保留規則（mergeRank 高者、平手比 id），但**只刪 pending**；已送出／審過的留著（星星已經發出去，要追得到；排程器對「不同指派」也是這樣）。排程器對「同一指派」會連進度深的也刪，我在合併時保守一點。
+3. **全勤獎勵**：Family 沒有時鐘可比，規則是「保留 Family 還是預設值（關、1 顆）時採輸家改過的值」。
+4. **P2-6 守門**只看 `allProfiles.count` 變動；「刪一列同時鏡射進一列」數量不變的情況不會觸發（之後下一次變動才會）。
+5. **xcstrings**：新 key 附加在檔尾；另外改了 6 個**我自己這一案加的 key** 的 en／ja 值（指揮官點名的文案修正），沒動別人的 key。舊的兩個 key（`bannerChildrenKey`、`familyLineKey`）不再使用，留著沒刪。
+6. **測試隔離（我造成的，已修）**：TODO 改用 B 的 `writeLegacyV3(asUser: creatorId)` 後，3a 會學到舊版識別碼、寫進 `LegacyAlertMimic.<code>`。我的兩個情境類別原本沒把它列進 per-device key，值漏進模擬器的 UserDefaults，之後連單跑 `TimeTravelCreatorSiblingScenarioTests` 都紅（`deviceName` 變成 legacy-17）。已在兩個類別 `override perDeviceKeys` 加上它（同 `LegacyAlertMimicTests` 的寫法），並手動清掉模擬器 plist 裡殘留的那個值。**全量跑之前，如果別的模擬器跑過紅燈 commit 9dab1b2 那一版，也要清 `LegacyAlertMimic.TIMETRAV01`**（或把它加進骨架本體的 `perDeviceKeys`，那是骨架本體，我沒動）。
+7. P3-2（離開／清除這台時清日誌）不在分給我的清單裡，沒做。
+
+### 測試結果
+
+- 紅燈 `logs-174fix/review_red.log`：新測試 21 支裡 20 支紅（P3-5 本來就綠）＋ `testRestoreNeverWritesStarsDirectly` 紅。
+- 第一次綠 `logs-174fix/review_green1.log`：新舊重複資料類別＋`RecentDeletionsModelTests` 77/77。
+- 最終回歸 `logs-174fix/review_final.log`（在 ec04c95 上 build＋test）：33 個類別 **819/819**，包括設計第 5 節 A 列、`MemberDepartureTests`、`TwoWaySyncScreenWiringTests`、`TravelShareEngine／ModelActor／Safety`、`LegacyTravelMigrationTests`、`PreActivationStarRestoreTests`、`MemberActivation*`、B 的 `SameAppleIDJoin*`／`LegacyAlertMimicTests`／`FamilyMembersFlowTests`、`SyncSafetyReviewTests`、`RecentDeletionsModelTests`，以及全部新類別。全量沒跑。
+- 沒有做模擬器的畫面實測（這一輪改的畫面：合併卡文案、同步實驗室開關、PIN 閘門的接受範圍），只有原始碼掃描與單元測試。模擬器已關。
