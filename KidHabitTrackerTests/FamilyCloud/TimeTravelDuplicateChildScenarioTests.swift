@@ -13,6 +13,12 @@ import XCTest
 @MainActor
 final class TimeTravelDuplicateChildScenarioTests: TimeTravelSyncHarness {
 
+    /// 舊版寫入（G20 `writeLegacyV3`）會讓 3a 學到舊版識別碼（`LegacyAlertMimic.<code>`）：每台各自的 key，測試結束
+    /// 由骨架還原，不漏到之後跑的類別（審查補修後全量發現：漏到 `TimeTravelCreatorSiblingScenarioTests`）。
+    override var perDeviceKeys: [String] {
+        super.perDeviceKeys + [LegacyAlertMimic.key(code: code)]
+    }
+
     // MARK: - 骨架自測
 
     /// G17＋G18：用代碼加入後再整份鏡射 → I 有兩個 Family，同一個小孩 id 兩列（兩個物件、分屬兩個 Family），

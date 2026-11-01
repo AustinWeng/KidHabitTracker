@@ -7,6 +7,12 @@ import XCTest
 @MainActor
 final class TimeTravelDuplicateReviewScenarioTests: TimeTravelSyncHarness {
 
+    /// 舊版寫入（G20 `writeLegacyV3`）會讓 3a 學到舊版識別碼（`LegacyAlertMimic.<code>`）：每台各自的 key，測試結束
+    /// 由骨架還原，不漏到之後跑的類別（審查補修後全量發現：漏到 `TimeTravelCreatorSiblingScenarioTests`）。
+    override var perDeviceKeys: [String] {
+        super.perDeviceKeys + [LegacyAlertMimic.key(code: code)]
+    }
+
     /// P1-1／P2-2：I 上「加入時建的那一列」先插入、鏡射來的原列後到（輸家列在 store 裡排在前面）。第一階段之後，
     /// 用 `currentProfile.id` 解析小孩一定落在保留列；家長端清單同一個小孩 id 只有一列。
     func testP1_afterPhaseOneChildScreensResolveTheKeeper() async throws {
