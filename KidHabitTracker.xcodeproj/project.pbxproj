@@ -53,6 +53,7 @@
 		2C0A25B76439615886146028 /* ReviewPromptServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 296B48AD9DEDE55B335A3C3B /* ReviewPromptServiceTests.swift */; };
 		2D09912ECB84E90C5C0FE9BE /* FamilySyncRouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F01EDCAE363A178EAE468C /* FamilySyncRouteTests.swift */; };
 		2D8B508ECBD41BBF3B33F261 /* ZenMaruGothic-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3F0BFFE34A8DF17152F48DB3 /* ZenMaruGothic-Medium.ttf */; };
+		2D9EF88FE6C2E0FE6C6557B9 /* LegacyAlertMimicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B142894B72244E3671F79E43 /* LegacyAlertMimicTests.swift */; };
 		2E8B9B2F8D0E13F932AF6FA5 /* TravelShareSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EE1F6FCC572BDDDCA86079E /* TravelShareSettingsTests.swift */; };
 		2F5DCD99C8B76BADC89105DE /* TravelFlag.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47D7C8985DF934DACD2C0915 /* TravelFlag.swift */; };
 		2F7E7D81E4A0F50B97A2D55F /* DataSeeder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A83C12745764743C26C519 /* DataSeeder.swift */; };
@@ -257,6 +258,7 @@
 		DD4E8544B04E9BDE816CC69B /* SnapshotSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1007A973446CC53C7C11715D /* SnapshotSchema.swift */; };
 		DD939A7F27E58EC5B49D689A /* TravelImportServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24897D4637211FCF3660A60C /* TravelImportServiceTests.swift */; };
 		DEB707B151ABA0ABF947119F /* DoodleDecor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41CB8E5B56E658B50C478E5A /* DoodleDecor.swift */; };
+		DF38F9737A4D2E8A63F5C7E5 /* TimeTravelHarness+Legacy17.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E189FD257424A1B780D6573 /* TimeTravelHarness+Legacy17.swift */; };
 		DF7C194E1B0F6A4166A86234 /* TravelDraftEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 865F1B630DE7B96511EB63EE /* TravelDraftEditing.swift */; };
 		DFC87DE473FF6B2012D8AF9B /* StoredSymbolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E51E4B6AFC4D32258FF3FB96 /* StoredSymbolTests.swift */; };
 		E147A058067CB33CB5E65B81 /* Caveat-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A482BADFB66ED822525B4BD4 /* Caveat-Bold.ttf */; };
@@ -459,6 +461,7 @@
 		6C67B4FE2924A44075E8C467 /* DiaryDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryDetailView.swift; sourceTree = "<group>"; };
 		6DA2898E279681042465C3E1 /* LegacyOverwriteStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyOverwriteStore.swift; sourceTree = "<group>"; };
 		6E104DE5386C5B1BF513EA1E /* TabletPINEntryContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabletPINEntryContent.swift; sourceTree = "<group>"; };
+		6E189FD257424A1B780D6573 /* TimeTravelHarness+Legacy17.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TimeTravelHarness+Legacy17.swift"; sourceTree = "<group>"; };
 		6E1B2F7DAF9D68FD14F6874F /* TravelShareCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelShareCodec.swift; sourceTree = "<group>"; };
 		6F953AB5CCDF9539EBE07F3D /* FamilyMembersFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FamilyMembersFlowTests.swift; sourceTree = "<group>"; };
 		70DB8DFA73A519C2FA2A8FDE /* ApprovalQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalQueueView.swift; sourceTree = "<group>"; };
@@ -533,6 +536,7 @@
 		B08D1803B773B730C4304162 /* ICloudImportGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ICloudImportGate.swift; sourceTree = "<group>"; };
 		B1195641CF12D3BD3C9CB9AF /* who_lms_girls.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = who_lms_girls.json; sourceTree = "<group>"; };
 		B13A3DF2F00A36CB7C0FB87C /* DeletionVaultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeletionVaultTests.swift; sourceTree = "<group>"; };
+		B142894B72244E3671F79E43 /* LegacyAlertMimicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyAlertMimicTests.swift; sourceTree = "<group>"; };
 		B4B09AB68D0040722B43AFC8 /* MainThreadStackGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainThreadStackGuardTests.swift; sourceTree = "<group>"; };
 		B59EFBC3116BBA0CBF23260F /* TravelPlace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelPlace.swift; sourceTree = "<group>"; };
 		B645A0572364C1CD51AAD35A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -648,6 +652,7 @@
 				89FF9EADD21B39ABA20EE3F8 /* HeldChildDeletionTests.swift */,
 				D2DC7EB9AF2D8A707AAD8CA8 /* HeldEventResolutionTests.swift */,
 				81E8DB7FBE4C6D3099B35233 /* ImportStarDeltaTests.swift */,
+				B142894B72244E3671F79E43 /* LegacyAlertMimicTests.swift */,
 				1BE3C1DABFD1F2DC5EC0D2BB /* LegacyChangeScannerTests.swift */,
 				41BCFD7B6740880DB244AE3B /* MemberActivationKeepStarsTests.swift */,
 				901B8FB0CB8A08269CE51995 /* MemberActivationTests.swift */,
@@ -674,6 +679,7 @@
 				7AD382A4685922C239232861 /* TimeTravelHarness+CreatorSibling.swift */,
 				562C739D949866BC8E27B0E9 /* TimeTravelHarness+Departure.swift */,
 				2147B552DF9784B7397F211B /* TimeTravelHarness+Housekeeping.swift */,
+				6E189FD257424A1B780D6573 /* TimeTravelHarness+Legacy17.swift */,
 				106AC037AEEFEA3DE4545452 /* TimeTravelLongIdleScenarioTests.swift */,
 				76AF0DFD4D321D927DA1986F /* TimeTravelSyncScenarioTests.swift */,
 				9EA3D5DBC9A7A89584F5B551 /* TwoAppleIDFriendScenarioTests.swift */,
@@ -1456,6 +1462,7 @@
 				E74FA69D2D4746C82B09B38B /* HeldEventResolutionTests.swift in Sources */,
 				ACE03817D661CF429A8FF83F /* ImportStarDeltaTests.swift in Sources */,
 				A603DC06771BA4F2285932DB /* IndependentMustVerificationTests.swift in Sources */,
+				2D9EF88FE6C2E0FE6C6557B9 /* LegacyAlertMimicTests.swift in Sources */,
 				177F85F8141FCBEED24ECCF8 /* LegacyChangeScannerTests.swift in Sources */,
 				326DE902F571775F8BF7882E /* LegacyTravelMigrationTests.swift in Sources */,
 				74AFD17095EA6EB3FAC9EADE /* MainThreadStackGuardTests.swift in Sources */,
@@ -1502,6 +1509,7 @@
 				74DED20D44638C9842978334 /* TimeTravelHarness+CreatorSibling.swift in Sources */,
 				628FB41A29C500B0635B2EB8 /* TimeTravelHarness+Departure.swift in Sources */,
 				1645BCB9867A33805CCFAA04 /* TimeTravelHarness+Housekeeping.swift in Sources */,
+				DF38F9737A4D2E8A63F5C7E5 /* TimeTravelHarness+Legacy17.swift in Sources */,
 				7B36D1A3988531D0835BEF80 /* TimeTravelHarness.swift in Sources */,
 				17F4A4630517C41076471DA7 /* TimeTravelLongIdleScenarioTests.swift in Sources */,
 				851FFA2CFCBB9887FB4D8F11 /* TimeTravelSyncScenarioTests.swift in Sources */,

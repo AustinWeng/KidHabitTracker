@@ -162,6 +162,22 @@ actor FakeFamilyCloudGateway: FamilyCloudGateway {
         errorAlways["saveMemberRecord"] = error
     }
 
+    /// 1.17.4（G22）：把這筆記錄的 `lastModifiedUserRecordName` 改成 `modifier`（只動這一欄，不換版本）。
+    /// 測「最後寫入者是不是自己的 Apple ID」用；`CKCurrentUserDefaultName` 表示伺服器回 `__defaultOwner__`。
+    func setLastModifier(_ name: String, to modifier: String?) {
+        guard var record = records[name] else { return }
+        record.lastModifier = modifier
+        records[name] = record
+    }
+
+    /// 1.17.4（G22）：`saveOverwritingFamilyRecord` 同一個語意（欄位疊加、ext 保留、不看 change tag），寫完把
+    /// 最後寫入者設成指定的值。≤1.7 的 `saveOverwriting` 寫入（舊版裝置）用它。
+    func saveOverwritingFamilyRecord(name: String, fields: [String: FamilyFieldValue],
+                                     lastModifier: String?) async throws {
+        try await saveOverwritingFamilyRecord(name: name, fields: fields)
+        setLastModifier(name, to: lastModifier)
+    }
+
     /// 便利設定：這一筆記錄不存在。
     func makeMissing(_ name: String) { records.removeValue(forKey: name) }
 
