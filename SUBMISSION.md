@@ -26,6 +26,18 @@
 
 ---
 
+## 1.17.1 (14) 另案三（2026-11-01 **已上傳 TestFlight**；未送審）
+
+### 現況
+- 內容：build 13 的全部＋ **1.17.4 另案三**（PR #14，main 70fb0f5）：同 Apple ID 重複小孩的防擴散（快照同 id 只取一筆、決定性主家庭）與家長確認的合併工具（第二階段刪空列**預設關閉**，同步實驗室可開）、同 Apple ID 用代碼加入改為等 iCloud 鏡射、建立者沿用同 Apple ID 上 ≤1.7 裝置的 `deviceName` 讓 1.7 不再跳「收到同步資料」（1.16 路線也做，待 Austin 確認）、設定頁同步診斷顯示重複份數。設計、三份實作報告、fresh Opus 審查在 `docs/1.17.4/`；規格 §9 F32–F34。
+- 版本：`MARKETING_VERSION` 維持 **1.17.1**（ASC 上 1.17.1 沒有 App Store 版本），`CURRENT_PROJECT_VERSION` **14**（> ASC 最大 build 13，≥ minBuild 4）。
+- 相容性：沒改 Production appconfig-v1、CloudKit schema、`FamilySnapshotData`；新增的只有本機狀態（合併日誌與備份 `merge-*`、`duplicateMerge.phaseTwoEnabled`、`PendingSameAppleIDJoin`、`LegacyAlertMimic.<code>`）。
+- 全量（PR #14 合併前 31ce375 程式碼，iPhone Air，排除 `DiaryRecorderServiceTests` 另跑）：**1,845 通過、0 失敗、2 略過、0 次重啟**；Diary 類別單跑 33 通過、0 失敗，但測試程序崩潰重啟 3 次（AVAudio 環境問題）。
+- 出貨：`release/1.17.1-b14` 自 70fb0f5 開出，6d93f0c 改 build 號；archive 2026-11-01 16:3x（Xcode 27.2 27B52），Info.plist 1.17.1 / 14，entitlements 與 build 12 相同；`xcodebuild -exportArchive`＋`build/UploadOptions.plist` 直接上傳 **16:38 Upload succeeded／EXPORT SUCCEEDED**（`upload_1.17.1_b14.log`，暫存資料夾）。
+- 給同事的處置順序：兩台先「匯出家庭資料」留檔 → 兩台更新到 (14) → 設定頁同步診斷看重複份數與 id → 按合併卡 → 「校正星星」補回正確數字。歷史紀錄被 1.7「套用」清掉的部分救不回來。
+
+---
+
 ## 1.17.1 (13) 同步另案一＋二（2026-11-01 **已上傳 TestFlight**；未送審）
 
 ### 現況
