@@ -2518,7 +2518,7 @@ struct EditChildView: View {
             } message: {
                 Text("儲存資料時發生錯誤，請重試。")
             }
-            .childStarCorrectionFlow(child: child, family: child.family ?? families.primary,
+            .childStarCorrectionFlow(child: child, family: families.primary,
                                      step: $starCorrectionStep)
         }
     }
