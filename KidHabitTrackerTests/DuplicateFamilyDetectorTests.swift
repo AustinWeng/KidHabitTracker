@@ -84,13 +84,13 @@ final class DuplicateFamilyDetectorTests: XCTestCase {
 
     func testSameNameDifferentIdIsReportedOnlyWithContent() throws {
         let f = family(0)
-        kid(f, name: "Joseph", stars: 3)
-        kid(f, name: "Joseph", created: 60, stars: 5)
-        kid(f, name: "Ethan", stars: 1)
-        kid(f, name: "Ethan", created: 60)          // 沒有內容
+        kid(f, name: "哥哥", stars: 3)
+        kid(f, name: "哥哥", created: 60, stars: 5)
+        kid(f, name: "弟弟", stars: 1)
+        kid(f, name: "弟弟", created: 60)          // 沒有內容
         try context.save()
         let scan = DuplicateFamilyDetector.scan(families: [f])
-        XCTAssertEqual(scan.sameNameDifferentId.map(\.name), ["Joseph"], "兩列都有內容才報告")
+        XCTAssertEqual(scan.sameNameDifferentId.map(\.name), ["哥哥"], "兩列都有內容才報告")
         XCTAssertFalse(scan.needsMerge, "同名不同 id 只報告、不合併")
     }
 
@@ -153,5 +153,35 @@ final class DuplicateFamilyDetectorTests: XCTestCase {
         context.insert(DiaryEntry(child: k, text: "日記"))
         try context.save()
         XCTAssertFalse(DuplicateFamilyDetector.relationsAreEmpty(k), "日記也算關係")
+    }
+
+    // MARK: - 文案
+
+    /// D3 合併卡的文案三語都在（key＝zh-Hant 原文）。
+    func testMergeCardCopyExistsInThreeLanguages() throws {
+        for lang in ["zh-Hant", "en", "ja"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lang, ofType: "lproj"), "\(lang).lproj")
+            let bundle = try XCTUnwrap(Bundle(path: path))
+            let url = try XCTUnwrap(bundle.url(forResource: "Localizable", withExtension: "strings"))
+            let table = try XCTUnwrap(NSDictionary(contentsOf: url) as? [String: String])
+            for key in DuplicateMergeCopy.allKeys {
+                XCTAssertFalse((table[key] ?? "").isEmpty, "「\(key)」缺 \(lang)")
+            }
+        }
+        XCTAssertEqual(DuplicateMergeError.backupFailed("x").errorDescription,
+                       DuplicateMergeCopy.text(DuplicateMergeCopy.backupFailedKey))
+    }
+
+    func testBannerTextNamesTheChildren() throws {
+        let k = UUID()
+        let original = family(0)
+        let joined = family(600)
+        kid(original, id: k, name: "哥哥")
+        kid(joined, id: k, name: "哥哥", created: 600)
+        try context.save()
+        let text = try XCTUnwrap(DuplicateMergeCopy.bannerText(for: DuplicateFamilyDetector.scan(families: [original, joined])))
+        XCTAssertTrue(text.contains("哥哥"))
+        XCTAssertTrue(text.contains("2"))
+        XCTAssertNil(DuplicateMergeCopy.bannerText(for: .empty))
     }
 }

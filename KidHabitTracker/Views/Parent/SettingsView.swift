@@ -3087,6 +3087,10 @@ private struct SettingsChildrenSection: View {
 
     var body: some View {
         Section {
+            // 1.17.4 D3：重複資料的合併卡（沒有重複時什麼都不畫）。
+            DuplicateMergeCard()
+                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                .listRowBackground(Color.clear)
             ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
                 HStack(spacing: 12) {
                     childAvatarThumb(child)

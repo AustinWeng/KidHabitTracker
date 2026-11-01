@@ -571,6 +571,24 @@ struct ContentView: View {
                 } else {
                     PendingChildDeletions.replace(with: [])
                 }
+                // 1.17.4 D3 截圖鉤子：-screenshotDuplicateMerge 模擬「同一個 Apple ID 的 iPad 用代碼加入」：
+                // 另建一個 Family（家長＋哥哥同 id、沒有照片、星星不同），總覽頂端出現重複資料橫幅。
+                if args.contains("-screenshotDuplicateMerge"),
+                   let elder = (family.profiles ?? []).first(where: { $0.role == .child && $0.name == DataSeeder.demoElderChildName }),
+                   families.count == 1 {
+                    let joined = Family(name: family.name, parentPIN: "0000")
+                    joined.createdAt = family.createdAt.addingTimeInterval(86_400)
+                    modelContext.insert(joined)
+                    modelContext.insert(UserProfile(family: joined, name: "iPad", role: .parent, avatarName: "person.fill"))
+                    let copy = UserProfile(family: joined, name: elder.name, role: .child, avatarName: elder.avatarName)
+                    copy.id = elder.id
+                    copy.createdAt = elder.createdAt.addingTimeInterval(86_400)
+                    copy.currentStars = max(0, elder.currentStars - 3)
+                    copy.totalStarsEarned = max(0, elder.totalStarsEarned - 3)
+                    copy.starsUpdatedAt = Date().addingTimeInterval(-86_400 * 2)
+                    modelContext.insert(copy)
+                    try? modelContext.save()
+                }
                 if let mode = args.first(where: { $0.hasPrefix("-screenshotRole=") }) {
                     let value = String(mode.dropFirst("-screenshotRole=".count))
                     if value == "parent", let parent = (family.profiles ?? []).first(where: { $0.role == .parent }) {

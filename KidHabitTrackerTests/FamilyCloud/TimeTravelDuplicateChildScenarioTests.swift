@@ -20,7 +20,7 @@ final class TimeTravelDuplicateChildScenarioTests: TimeTravelSyncHarness {
         await switchTo(p.creator)
         let kid = try XCTUnwrap(p.creator.kid(p.seed.kidId))
         kid.avatarImageData = Data([0x89, 0x50, 0x4E, 0x47])
-        p.creator.context.insert(UserProfile(family: p.creator.family, name: "Ruby", role: .parent,
+        p.creator.context.insert(UserProfile(family: p.creator.family, name: "媽媽", role: .parent,
                                              avatarName: "person.fill"))
         try p.creator.context.save()
         let ipad = try makeDevice("ipad", me: creatorId, role: .member, deviceId: "dev-I")
@@ -143,7 +143,7 @@ final class TimeTravelDuplicateChildScenarioTests: TimeTravelSyncHarness {
         XCTAssertNotNil(row.avatarImageData, "照片在")
         XCTAssertEqual(row.currentStars, 10)
         let parents = Set((keeper.profiles ?? []).filter { $0.role == .parent }.map(\.name))
-        XCTAssertEqual(parents, ["Ruby", "家長-iPad"], "兩位家長都在保留 Family")
+        XCTAssertEqual(parents, ["媽媽", "家長-iPad"], "兩位家長都在保留 Family")
         XCTAssertFalse(DuplicateFamilyDetector.scan(families: fams).needsMerge, "合併後偵測不到重複")
         XCTAssertFalse(keeper.tombstones.contains { $0.id == kid }, "同 id 合併不寫小孩刪除標記")
 
