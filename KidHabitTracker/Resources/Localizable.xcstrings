@@ -7275,7 +7275,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "考えられる原因：\n1. TestFlight/App Store 版で、CloudKit スキーマが本番環境に未デプロイ\n2. 初回同期が進行中の可能性 — 1〜2分後に再確認してください\n3. 「iCloud 同期を有効にする」がオンになっているか確認し、アプリを再起動してください"
+            "value": "考えられる原因：\n1. TestFlight/App Store 版で、CloudKit スキーマが本番環境に未デプロイ\n2. 初回同期が進行中の可能性 — 1〜2分後に再確認してください\n3. 「iCloud同期を有効にする」がオンになっているか確認し、アプリを再起動してください"
           }
         },
         "zh-Hant": {
@@ -35039,6 +35039,246 @@
           "stringUnit": {
             "state": "translated",
             "value": "舊版裝置若跳出「收到同步資料」，請按［略過］、不要按［套用］，並盡快更新到最新版。"
+          }
+        }
+      }
+    },
+    "「%@」是用這個 Apple ID 建立的家庭": {
+      "comment": "1.17.4 第 2 項：同 Apple ID 加入的等待頁標題；%@＝查到的家庭名稱",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” was created with this Apple ID"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」はこの Apple ID で作成された家族です"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」是用這個 Apple ID 建立的家庭"
+          }
+        }
+      }
+    },
+    "資料會由 iCloud 從這個 Apple ID 的其他裝置帶過來，不需要再加入。資料出現時畫面會自動切換。": {
+      "comment": "1.17.4 第 2 項：同 Apple ID 加入的等待頁說明",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud will bring the data over from your other devices on this Apple ID, so there’s no need to join. The screen will switch automatically when the data arrives."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "データはこの Apple ID のほかの端末から iCloud で届くため、参加する必要はありません。データが届くと画面が自動的に切り替わります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "資料會由 iCloud 從這個 Apple ID 的其他裝置帶過來，不需要再加入。資料出現時畫面會自動切換。"
+          }
+        }
+      }
+    },
+    "建立家庭的那台裝置要打開「啟用 iCloud 同步」；網路慢或照片多時可能要等幾分鐘。": {
+      "comment": "1.17.4 第 2 項：同 Apple ID 加入的等待頁註腳",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The device that created the family needs “Enable iCloud Sync” turned on. With a slow connection or many photos, this may take a few minutes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家族を作成した端末で「iCloud同期を有効にする」をオンにしておく必要があります。通信が遅い場合や写真が多い場合は数分かかることがあります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立家庭的那台裝置要打開「啟用 iCloud 同步」；網路慢或照片多時可能要等幾分鐘。"
+          }
+        }
+      }
+    },
+    "再等等": {
+      "comment": "1.17.4 第 2 項：同 Apple ID 加入的等待頁按鈕（再問一次資料到了沒）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Waiting"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう少し待つ"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再等等"
+          }
+        }
+      }
+    },
+    "不等了，在這台建立一份": {
+      "comment": "1.17.4 第 2 項：同 Apple ID 加入的等待頁按鈕（照舊加入，之後會有兩份）",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Waiting and Create a Copy Here"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待たずにこの端末にもう一つ作成"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不等了，在這台建立一份"
+          }
+        }
+      }
+    },
+    "在這台另外建立一份？": {
+      "comment": "1.17.4 第 2 項：［不等了］的確認框標題",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a Separate Copy on This Device?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末に別のコピーを作成しますか？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在這台另外建立一份？"
+          }
+        }
+      }
+    },
+    "之後 iCloud 帶來原本的資料時，這台會出現兩份家庭資料，需要到「設定」合併。": {
+      "comment": "1.17.4 第 2 項：［不等了］的確認框說明，加入表單上也提醒一次",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When iCloud later brings over the original data, this device will have two copies of the family data, and you’ll need to merge them in Settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あとで iCloud から元のデータが届くと、この端末に家族のデータが 2 つでき、「設定」で統合する必要があります。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "之後 iCloud 帶來原本的資料時，這台會出現兩份家庭資料，需要到「設定」合併。"
+          }
+        }
+      }
+    },
+    "建立一份": {
+      "comment": "1.17.4 第 2 項：［不等了］確認框的確認按鈕",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create Copy"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作成する"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立一份"
+          }
+        }
+      }
+    },
+    "這個家庭是用這個 Apple ID 建立的。加入後請不要在這台打開「啟用 iCloud 同步」，否則會出現兩份家庭資料。": {
+      "comment": "1.17.4 第 2 項：同 Apple ID、這台 iCloud 同步關著時，加入表單上的警告",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This family was created with this Apple ID. After joining, don’t turn on “Enable iCloud Sync” on this device, or you’ll end up with two copies of the family data."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この家族はこの Apple ID で作成されています。参加後、この端末で「iCloud同期を有効にする」をオンにしないでください。家族のデータが 2 つになってしまいます。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個家庭是用這個 Apple ID 建立的。加入後請不要在這台打開「啟用 iCloud 同步」，否則會出現兩份家庭資料。"
+          }
+        }
+      }
+    },
+    "這台裝置剛從 iCloud 載入了另一個家庭的資料，沒有再建立一份。請先查看目前的家庭，或到「設定」確認家庭代碼。": {
+      "comment": "1.17.4 第 2 項：按［加入家庭］時 store 已經有另一個家庭（鏡射剛到）的錯誤訊息",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device just loaded another family’s data from iCloud, so a new copy wasn’t created. Check the current family first, or confirm the family code in Settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末は iCloud から別の家族のデータを読み込んだばかりのため、新しく作成しませんでした。まず現在の家族を確認するか、「設定」で家族コードを確認してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台裝置剛從 iCloud 載入了另一個家庭的資料，沒有再建立一份。請先查看目前的家庭，或到「設定」確認家庭代碼。"
           }
         }
       }

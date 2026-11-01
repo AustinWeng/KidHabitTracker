@@ -622,6 +622,8 @@ struct OnboardingView: View {
 
     /// WP1 item 5：等不到 iCloud 匯入（逾時或鏡射失敗）才進 Onboarding 時的一行說明。
     var importNote: String? = nil
+    /// 1.17.4 第 2 項：請 ContentView 直接問 store 有沒有 Family（鏡射到了而 @Query 還是空的時重建畫面）。
+    var onCheckArrived: () -> Void = {}
 
     /// WP1 item 7：「啟用 iCloud 同步」關著時，加入後的家庭快照同步不會跑——加入分頁先說清楚。
     @AppStorage(TravelShareSettings.iCloudSyncKey) private var iCloudSyncEnabled = true
@@ -631,7 +633,8 @@ struct OnboardingView: View {
     @AppStorage(DeviceLocalWipe.iCloudOffNoticeKey) private var iCloudOffAfterLeaving = false
 
     // MARK: Mode
-    @State private var mode: OnboardingMode = .create
+    /// 1.17.4 第 2 項：還在等 iCloud 帶家庭過來（重新開啟 App 也一樣）時預設停在「加入」——［不等了］回到加入表單。
+    @State private var mode: OnboardingMode = PendingSameAppleIDJoin.load() == nil ? .create : .join
 
     // MARK: Create-mode state
     @State private var parentName = ""
@@ -645,6 +648,12 @@ struct OnboardingView: View {
     @State private var foundSnapshot: FamilySnapshotData?
     @State private var joinError: String?
     @State private var isJoining       = false
+    /// 1.17.4 第 2 項：查代碼的結果（同一個 Apple ID 的判斷，`SameAppleIDJoinPolicy`）。
+    @State private var joinDecision: SameAppleIDJoinDecision = .join
+    /// 1.17.4 第 2 項：正在等 iCloud 帶家庭過來（本機狀態 `PendingSameAppleIDJoin`）。非 nil 時整頁換成等待頁。
+    @State private var pendingSameAppleID: PendingSameAppleIDJoin? = PendingSameAppleIDJoin.load()
+    /// 1.17.4 第 2 項：等待頁按了［不等了，在這台建立一份］——加入表單提醒之後要合併。
+    @State private var createsCopyAnyway = false
 
     // MARK: iCloud status（1.12.1 治本：onboarding 即時偵測與顯示）
     // 加入家庭必須有 iCloud；建立家庭可離線。狀態在回前景與帳號變更
@@ -665,6 +674,17 @@ struct OnboardingView: View {
     // MARK: Body
 
     var body: some View {
+        if let pending = pendingSameAppleID {
+            // 1.17.4 第 2 項：同一個 Apple ID 建立的家庭，等 iCloud 帶過來（不加入、不建 Family）。
+            SameAppleIDJoinWaitingView(familyName: pending.familyName,
+                                       onKeepWaiting: { onCheckArrived() },
+                                       onCreateHere: { createCopyInstead(of: pending) })
+        } else {
+            onboardingContent
+        }
+    }
+
+    private var onboardingContent: some View {
         ScrollView {
             VStack(spacing: 28) {
                 Spacer(minLength: 20)
@@ -722,6 +742,8 @@ struct OnboardingView: View {
                     joinParentName  = ""
                     foundSnapshot   = nil
                     joinError       = nil
+                    joinDecision    = .join
+                    createsCopyAnyway = false
                 }
 
                 Spacer(minLength: 4)
@@ -918,6 +940,7 @@ struct OnboardingView: View {
                             joinCode      = String(v.uppercased().prefix(CloudKitSyncService.familyCodeAcceptedLengths.upperBound))
                             foundSnapshot = nil
                             joinError     = nil
+                            joinDecision  = .join
                         }
 
                     Button("查詢") { searchFamily() }
@@ -965,6 +988,23 @@ struct OnboardingView: View {
                                     .stroke(Color.appPrimary.opacity(0.25), lineWidth: 1)
                             )
                     )
+
+                    // 1.17.4 第 2 項：同一個 Apple ID 建立的家庭、這台沒有鏡射（照舊加入）／等待頁選了在這台建立一份。
+                    if joinDecision == .joinWithWarning || createsCopyAnyway {
+                        Label {
+                            Text(createsCopyAnyway ? SameAppleIDJoin.createHereConfirmMessage
+                                                   : SameAppleIDJoin.joinWithICloudOffWarning)
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "exclamationmark.icloud")
+                                .foregroundStyle(Color.appPrimary)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.appPrimary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    }
 
                     // Parent name for this device
                     VStack(alignment: .leading, spacing: 8) {
@@ -1021,9 +1061,18 @@ struct OnboardingView: View {
         foundSnapshot = nil
         Task {
             do {
-                let snap = try await CloudKitSyncService.shared.fetchSnapshot(code: code)
+                // 1.17.4 第 2 項：同一筆記錄順便判斷 Apple ID 關係。同一個 Apple ID、這台開著 iCloud 同步（鏡射中）→
+                // 不加入，等 iCloud 把家庭帶過來；拿不到關係照舊加入（fail-open）。
+                let found = try await CloudKitSyncService.shared.lookupFamilyForJoin(code: code)
                 isSearching   = false
-                foundSnapshot = snap
+                let decision = SameAppleIDJoinPolicy.decide(relation: found.relation)
+                if decision == .waitForMirror {
+                    pendingSameAppleID = SameAppleIDJoin.beginWaiting(code: code, snapshot: found.snapshot)
+                    onCheckArrived()
+                    return
+                }
+                joinDecision  = decision
+                foundSnapshot = found.snapshot
             } catch {
                 // 1.16（R6）：與 SettingsView.performJoin 同一份分類——家庭已被建立者
                 // 刪除、真的查不到、連線失敗、需要更新 App 各自說清楚（以前 generic
@@ -1041,6 +1090,22 @@ struct OnboardingView: View {
         // 入庫，之後每次 sync 會組出不同的 recordID，家庭資料就此分裂。
         let code  = joinCode.uppercased().trimmingCharacters(in: .whitespaces)
         let name  = joinParentName.trimmingCharacters(in: .whitespaces)
+
+        // 1.17.4 第 2 項：動手前再數一次 store 裡的 Family——查詢之後、按加入之前鏡射先到了（Onboarding 只在沒有
+        // Family 時出現，但畫面要等 @Query 刷新才換掉）。有就不建，改走同一個接上（`SameAppleIDJoin`）。
+        if let outcome = SameAppleIDJoin.relinkIfStoreHasFamily(code: code, snapshot: snapshot, context: modelContext) {
+            isJoining = false
+            switch outcome {
+            case .waiting:
+                pendingSameAppleID = PendingSameAppleIDJoin.load()
+            case .notRelated:
+                joinError = SameAppleIDJoin.unrelatedFamilyInStoreMessage
+            case .attached, .alreadyLinked, .noPending:
+                break
+            }
+            onCheckArrived()
+            return
+        }
 
         // 1. Create a bare Family. PRIVACY (S2.1.1): snapshots no longer
         //    carry the parent PIN, so nothing is inherited here. The family
@@ -1104,5 +1169,32 @@ struct OnboardingView: View {
         isJoining = false
         // ContentView will automatically navigate to ProfilePickerView
         // because the @Query families array is now non-empty.
+    }
+
+    /// 1.17.4 第 2 項：等待頁的［不等了，在這台建立一份］（確認之後）。等待清掉、回到加入表單（代碼帶好、重新查一次），
+    /// 照舊由家長按［加入家庭］——之後 iCloud 帶來原本的資料時會出現兩份，表單上提醒要到設定合併。
+    private func createCopyInstead(of pending: PendingSameAppleIDJoin) {
+        PendingSameAppleIDJoin.clear()
+        pendingSameAppleID = nil
+        mode = .join
+        joinCode = pending.code
+        createsCopyAnyway = true
+        guard CloudKitSyncService.isICloudSignedIn else {
+            joinError = String(localized: "這台裝置還沒登入 iCloud。請先到「設定」App 登入 iCloud，再回來加入家庭")
+            return
+        }
+        isSearching = true
+        joinError = nil
+        Task {
+            do {
+                let snap = try await CloudKitSyncService.shared.fetchSnapshot(code: pending.code)
+                isSearching = false
+                joinDecision = .join
+                foundSnapshot = snap
+            } catch {
+                isSearching = false
+                joinError = FamilyJoinFailure(error).message
+            }
+        }
     }
 }

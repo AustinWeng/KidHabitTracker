@@ -25,7 +25,7 @@ import XCTest
 final class SameAppleIDJoinScenarioTests: TimeTravelSyncHarness {
 
     override var perDeviceKeys: [String] {
-        super.perDeviceKeys + ["PendingSameAppleIDJoin", ICloudImportGate.mirroringActiveKey,
+        super.perDeviceKeys + [PendingSameAppleIDJoin.key, ICloudImportGate.mirroringActiveKey,
                                FamilyRoleStore.needsPINSetupAfterJoinKey]
     }
 
@@ -62,7 +62,7 @@ final class SameAppleIDJoinScenarioTests: TimeTravelSyncHarness {
         XCTAssertEqual(parents, ["Ruby"], "家長只有建立者那一位（沒有加入時新建的家長）")
         XCTAssertEqual(UserDefaults.standard.string(forKey: "familyCode"), code, "接上家庭代碼")
         XCTAssertNil(FamilyRoleStore.stored(), "角色 unknown（同設定頁「重新連結」）")
-        XCTAssertNil(UserDefaults.standard.object(forKey: "PendingSameAppleIDJoin"), "等待清掉")
+        XCTAssertNil(UserDefaults.standard.object(forKey: PendingSameAppleIDJoin.key), "等待清掉")
 
         guard families.count == 1 else { return }
         let live = try await adopt(ipad, family: family)
@@ -86,7 +86,7 @@ final class SameAppleIDJoinScenarioTests: TimeTravelSyncHarness {
         XCTAssertEqual(rows(of: kid, in: ipad).count, 1)
         XCTAssertEqual(UserDefaults.standard.string(forKey: "familyCode"), code)
         XCTAssertEqual(FamilyRoleStore.stored(), .member, "照舊：用代碼加入的是 member")
-        XCTAssertNil(UserDefaults.standard.object(forKey: "PendingSameAppleIDJoin"), "沒有等待")
+        XCTAssertNil(UserDefaults.standard.object(forKey: PendingSameAppleIDJoin.key), "沒有等待")
         _ = p
     }
 
@@ -110,7 +110,7 @@ final class SameAppleIDJoinScenarioTests: TimeTravelSyncHarness {
 
         XCTAssertEqual(try ipad.context.fetch(FetchDescriptor<Family>()).count, 1, "不建 Family")
         XCTAssertEqual(UserDefaults.standard.string(forKey: "familyCode") ?? "", "", "不相干的家庭不接代碼")
-        XCTAssertNotNil(UserDefaults.standard.object(forKey: "PendingSameAppleIDJoin"), "等待留著")
+        XCTAssertNotNil(UserDefaults.standard.object(forKey: PendingSameAppleIDJoin.key), "等待留著")
         _ = p
     }
 
@@ -229,11 +229,17 @@ final class SameAppleIDJoinScenarioTests: TimeTravelSyncHarness {
 
     // MARK: - 產品碼 UI 動作的資料面（照 OnboardingView／ContentView 逐行照抄）
 
-    /// `OnboardingView.searchFamily`（現況：只查快照，沒有 Apple ID 判斷）。
+    /// `OnboardingView.searchFamily`：同一筆記錄順便判斷 Apple ID 關係 → `SameAppleIDJoinPolicy.decide` →
+    /// `.waitForMirror` 記下等待（畫面換成等待頁），其他照舊顯示加入表單（`.joinWithWarning` 多一句警告）。
     private func onboardingSearch(_ code: String, on device: TimeTravelDevice) async throws -> SearchResult {
         await switchTo(device)
-        let snapshot = try await device.service.fetchSnapshot(code: code)
-        return SearchResult(snapshot: snapshot, waiting: false, warned: false)
+        let found = try await device.service.lookupFamilyForJoin(code: code)
+        let decision = SameAppleIDJoinPolicy.decide(relation: found.relation)
+        if decision == .waitForMirror {
+            _ = SameAppleIDJoin.beginWaiting(code: code, snapshot: found.snapshot)
+            return SearchResult(snapshot: found.snapshot, waiting: true, warned: false)
+        }
+        return SearchResult(snapshot: found.snapshot, waiting: false, warned: decision == .joinWithWarning)
     }
 
     /// `OnboardingView.joinFamily` 的資料面（PPV:1037-1108；旅行引擎的重設不在資料面）。
@@ -242,6 +248,10 @@ final class SameAppleIDJoinScenarioTests: TimeTravelSyncHarness {
         await switchTo(device)
         let snapshot = search.snapshot
         let modelContext = device.context
+        // 1.17.4：第一行再數一次 store 裡的 Family（有就不建，改走接上）。
+        if SameAppleIDJoin.relinkIfStoreHasFamily(code: code, snapshot: snapshot, context: modelContext) != nil {
+            return
+        }
         let family = Family(name: snapshot.familyName, parentPIN: "0000")
         modelContext.insert(family)
         let parent = UserProfile(family: family, name: parentName.isEmpty ? "家長" : parentName,
@@ -253,8 +263,11 @@ final class SameAppleIDJoinScenarioTests: TimeTravelSyncHarness {
         UserDefaults.standard.set(true, forKey: "needsPINSetupAfterJoin")
     }
 
-    /// `ContentView` 看到 `families` 由空變非空（現況：什麼都不做）。
+    /// `ContentView` 看到 `families`（或家人）變動：`resolvePendingSameAppleIDJoin` → `SameAppleIDJoin.resolveIfArrived`。
     private func contentViewSawFamilies(on device: TimeTravelDevice) async throws {
         await switchTo(device)
+        let families = try device.context.fetch(FetchDescriptor<Family>())
+        guard !families.isEmpty, PendingSameAppleIDJoin.load() != nil else { return }
+        SameAppleIDJoin.resolveIfArrived(families: families)
     }
 }

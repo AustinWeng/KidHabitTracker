@@ -218,6 +218,7 @@
 
 - 「解析後」指：伺服器回的 creatorUserRecordID 如果是 `__defaultOwner__`（CKCurrentUserDefaultName），先用 AppleIDRelation.resolvedName 換成這台的實名再比較（同 pinCreator 的做法）。
 - 同一個 Apple ID 的第二台裝置用代碼加入時，familyRole 是 member，但它會走建立者路線。9/19 事故就是這種組合，所以一律看釘住的建立者，不看 familyRole。
+- **1.17.4 起同一個 Apple ID 用代碼加入改為等鏡射**（第 2 項）：查代碼時用同一筆記錄判斷 Apple ID 關係（`lookupFamilyForJoin`；記錄的 creatorUserRecordID 回 `__defaultOwner__`＝自己，不必問身分）。同一個 Apple ID、而且這台「啟用 iCloud 同步」開著、主 store 以鏡射開起來 → **不建新 Family**：記下本機的 `PendingSameAppleIDJoin`（代碼、快照的小孩 id），顯示「『X』是用這個 Apple ID 建立的家庭，資料會由 iCloud 帶過來」的等待頁（不設逾時；［再等等］／［不等了，在這台建立一份］，後者確認之後照舊加入並提醒之後要到設定合併）。鏡射把家庭帶來、小孩 id 和快照有交集時接上：只寫代碼（不產生新代碼）、角色清成 unknown（同設定頁「重新連結原本的家庭」），之後照上表走建立者路線；小孩 id 沒有交集就不接，等待留著。同一個 Apple ID 但這台 iCloud 同步關著（沒有鏡射，不會重複）→ 照舊加入，加一句「之後不要在這台打開『啟用 iCloud 同步』」。不同 Apple ID、或拿不到關係（離線、沒登入、欄位缺）→ 照舊加入（fail-open）。按［加入家庭］時再數一次 store 裡的 Family：查詢之後鏡射先到了就不建，改走同一個接上。同一個 Apple ID 想以第二個家長名字加入的路因此不再有（產品沒有「新增家長」，那原本只是副作用）。
 - 釘選值是「還沒釘才寫、之後不改」（FamilyMembership.swift:120-143 的 pinIfAbsent），和記錄目前真正的建立者可能不同（例如記錄曾被別的 Apple ID 重建，見 CloudKitSyncService.swift:600-620 repairForeignDeletion 的註解）。這時不猜，直接停止雙向，避免「被釘選的那台以為自己是建立者但寫不進去、真正能寫的那台走成員路線」而沒有人合併。
 - userRecordName 在同一個 App 生命週期內快取；收到 `CKAccountChanged` 通知時清掉快取。
 - 全家雙向狀態為 on 時，成員路線完全不嘗試寫 family-<code>，所以不會再出現 permissionFailure 紅字。

@@ -2686,6 +2686,29 @@ final class CloudKitSyncService {
         return try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data)
     }
 
+    /// 1.17.4 第 2 項：加入用的查詢＝`fetchSnapshot` 同一套（刪除標記、釘住建立者、版本閘門、解碼），多回一個
+    /// 「記錄的建立者和這台是不是同一個 Apple ID」（`SameAppleIDJoinPolicy` 用）。同一筆記錄算，不多讀一次。
+    /// 建立者回 `__defaultOwner__` 直接判成同一人、不問身分；回實名才問一次（同 App 生命週期快取）；拿不到＝unknown。
+    /// `fetchSnapshot` 本身不改（設定頁「重新連結」照用它）。
+    func lookupFamilyForJoin(code: String) async throws -> (snapshot: FamilySnapshotData, relation: AppleIDRelation) {
+        if await performRemoteDeletionCheck(code: code).status.isDeleted {
+            throw SyncError.familyDeleted
+        }
+        let record = try await gateway.fetchFamilyRecord(name: "family-\(code)")
+        await pinCreator(of: record, code: code)
+        guard let data = record.dataJSON else { throw SyncError.invalidData }
+        if SnapshotVersionProbe.isFromNewerApp(data) {
+            throw SyncError.needsUpgrade
+        }
+        let snapshot = try JSONDecoder.snapshotDecoder.decode(FamilySnapshotData.self, from: data)
+        let creator = record.creatorUserRecordName
+        var me: String?
+        if let creator, !creator.isEmpty, creator != CKCurrentUserDefaultName {
+            me = await currentUserRecordName()
+        }
+        return (snapshot, AppleIDRelation.classify(recordCreatorName: creator, currentUserName: me))
+    }
+
     // MARK: - Delete (family-level tombstone record)
 
     /// 1.16 家庭刪除修正（R4／R7）：只有「刪除整個家庭」會走這裡，而且只給 creator
