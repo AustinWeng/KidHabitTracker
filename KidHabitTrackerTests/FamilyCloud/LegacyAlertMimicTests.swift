@@ -63,4 +63,90 @@ final class LegacyAlertMimicTests: TimeTravelSyncHarness {
         XCTAssertEqual(p.member.stars(kid), snapshot.children.first { $0.id == kid }?.currentStars)
         XCTAssertEqual(p.member.profiles.filter { $0.role == .child }.count, 1, "id 認領，不新建")
     }
+
+    // MARK: - 3a
+
+    /// 同一個 Apple ID 的 1.7 寫了 v3 → 建立者下一輪（之後每一輪）寫的 `deviceName`＝1.7 的識別碼，1.7 冷啟動不再跳
+    /// 「收到同步資料」。修法前：寫的是 `dev-C1`，1.7 一開就跳。
+    func testCreatorWritesLegacyDeviceNameAfterV3Write() async throws {
+        let p = try await bringUp(kidStars: 10)
+        assignDeviceId("dev-C1", to: p.creator)
+        try await creatorRound(p, "3a-0 建立者一輪")
+        let own = await serverDeviceName()
+        XCTAssertEqual(own, "dev-C1", "前置：沒有舊版時寫自己的識別碼")
+
+        try await writeLegacyV3(from: p.creator, deviceName: legacyName, asUser: CKCurrentUserDefaultName)
+        try await creatorRound(p, "3a-1 建立者讀到 1.7 的 v3")
+        let mimicked = await serverDeviceName()
+        XCTAssertEqual(mimicked, legacyName, "建立者沿用 1.7 的識別碼")
+        let alert = await l17ShowsSyncAlert(ownDeviceName: legacyName)
+        XCTAssertFalse(alert, "1.7 不跳「收到同步資料」")
+
+        try await creatorRound(p, "3a-2 建立者再一輪（記錄已是 v4）")
+        let still = await serverDeviceName()
+        XCTAssertEqual(still, legacyName, "學到的值留著，之後每一輪都沿用")
+        XCTAssertNil(p.creator.service.syncError, p.creator.service.syncError ?? "")
+    }
+
+    /// 不學的兩種：v3 但最後寫入者不是自己的 Apple ID；自己的 Apple ID 但寫的是 v4（1.8 以後不讀 `deviceName`）。
+    func testNoMimicForV4WriterOrOtherAppleID() async throws {
+        let p = try await bringUp(kidStars: 10)
+        assignDeviceId("dev-C1", to: p.creator)
+
+        try await writeLegacyV3(from: p.creator, deviceName: legacyName, asUser: "_someone_else")
+        try await creatorRound(p, "別的 Apple ID 寫 v3")
+        let afterOther = await serverDeviceName()
+        XCTAssertEqual(afterOther, "dev-C1", "不同 Apple ID 的寫入不學")
+
+        let recordFields = await gateway.fields(of: familyName)
+        let canonical = try XCTUnwrap(recordFields["dataJSON"]?.dataValue)
+        XCTAssertEqual(SnapshotVersionProbe.version(of: canonical), FamilySnapshotData.currentVersion)
+        await gateway.setMe(creatorId)
+        try await gateway.saveOverwritingFamilyRecord(name: familyName, fields: [
+            "dataJSON": .data(canonical), "updatedAt": .date(Date()), "deviceName": .string("legacy-16")
+        ], lastModifier: CKCurrentUserDefaultName)
+        try await creatorRound(p, "同 Apple ID 的 1.16 寫 v4")
+        let afterV4 = await serverDeviceName()
+        XCTAssertEqual(afterV4, "dev-C1", "v4 的寫入者不讀 deviceName，不學")
+    }
+
+    /// 開關關閉（1.16 路線）：事故家庭可能從沒開過雙向，這條路線最需要保護（指揮官決定：兩條路線都做）。
+    func testLegacyRouteAlsoMimics() async throws {
+        let p = try await bringUp(kidStars: 10)
+        assignDeviceId("dev-C1", to: p.creator)
+        setConfig(on: false, generation: 2)
+        try await creatorRound(p, "關閉-1 建立者寫關")
+        try await creatorRound(p, "關閉-2 建立者 1.16 路線")
+        XCTAssertNil(p.creator.service.twoWaySyncRoute, "前置：1.16 路線")
+        let own = await serverDeviceName()
+        XCTAssertEqual(own, "dev-C1")
+
+        try await writeLegacyV3(from: p.creator, deviceName: legacyName, asUser: CKCurrentUserDefaultName)
+        try await creatorRound(p, "關閉-3 1.16 路線讀到 1.7 的 v3")
+        XCTAssertNil(p.creator.service.twoWaySyncRoute, "仍是 1.16 路線")
+        let mimicked = await serverDeviceName()
+        XCTAssertEqual(mimicked, legacyName, "1.16 路線也沿用 1.7 的識別碼")
+        let alert = await l17ShowsSyncAlert(ownDeviceName: legacyName)
+        XCTAssertFalse(alert, "1.7 不跳「收到同步資料」")
+    }
+
+    /// 沿用的只有 `deviceName`：`extWriter`、刪除紀錄的 vaultRef 照舊是這台真正的識別碼（診斷、vault 歸屬不受影響）。
+    func testVaultRefAndWriterKeepRealIdentifier() async throws {
+        let p = try await bringUp(kidStars: 10)
+        let kid = p.seed.kidId
+        assignDeviceId("dev-C1", to: p.creator)
+        try await writeLegacyV3(from: p.creator, deviceName: legacyName, asUser: CKCurrentUserDefaultName)
+        try await creatorRound(p, "沿用-1 建立者讀到 1.7 的 v3")
+        try await deleteChildOnCreator(kid, on: p.creator)
+        try await creatorRound(p, "沿用-2 建立者發布刪除")
+
+        let mimicked = await serverDeviceName()
+        XCTAssertEqual(mimicked, legacyName, "deviceName 沿用 1.7 的識別碼")
+        let writer = await gateway.fields(of: familyName)[FamilyRecordExtras.Key.writer]?.stringValue
+        XCTAssertEqual(writer.map { $0.hasSuffix("|dev-C1") }, true, "extWriter 是真正的識別碼（\(writer ?? "nil")）")
+        let log = try await serverDeletionLog()
+        let entry = try XCTUnwrap(log.first { $0.entityId == kid.uuidString }, "刪除紀錄發布了")
+        let ref = try XCTUnwrap(entry.vaultRef.flatMap { DeletionVault.parse(ref: $0) }, "有 vaultRef")
+        XCTAssertEqual(ref.device, "dev-C1", "vaultRef 指向這台真正的識別碼")
+    }
 }
