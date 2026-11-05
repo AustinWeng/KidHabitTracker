@@ -340,6 +340,41 @@ final class DuplicateMergeTemplateTests: XCTestCase {
                       "記日誌")
     }
 
+    /// Codex P1-2：只收排程完全相等的（規則、開始日、結束日）。平日（早建）＋每天（晚建）會重疊但不相等 → 兩筆都留，
+    /// 否則週末的任務會消失。
+    func testOverlappingButDifferentSchedulesAreBothKept() throws {
+        let p = try pair()
+        let kBrush = template(p.keeperFamily, "刷牙")
+        let lBrush = template(p.loserFamily, "刷牙", created: 600)
+        let weekdays = assign(kBrush, to: p.keeperChild, rule: .weekdays)
+        let daily = assign(lBrush, to: p.loserChild, created: 600, rule: .daily)
+        try merge(p)
+        XCTAssertTrue(weekdays.isActive && daily.isActive, "重疊但不相等：兩筆都還是 isActive")
+    }
+
+    func testDifferentStartDateIsBothKept() throws {
+        let p = try pair()
+        let kBrush = template(p.keeperFamily, "刷牙")
+        let lBrush = template(p.loserFamily, "刷牙", created: 600)
+        let old = assign(kBrush, to: p.keeperChild)
+        let newer = assign(lBrush, to: p.loserChild, created: 600)
+        newer.startDate = Date().startOfDay
+        try merge(p)
+        XCTAssertTrue(old.isActive && newer.isActive, "開始日不同：兩筆都留")
+    }
+
+    func testIdenticalSchedulesCollapse() throws {
+        let p = try pair()
+        let kBrush = template(p.keeperFamily, "刷牙")
+        let lBrush = template(p.loserFamily, "刷牙", created: 600)
+        let a1 = assign(kBrush, to: p.keeperChild, rule: .weekdays)
+        let a2 = assign(lBrush, to: p.loserChild, created: 600, rule: .weekdays)
+        a2.startDate = a1.startDate.addingTimeInterval(3_600)   // 同一天、不同時刻
+        try merge(p)
+        XCTAssertTrue(a1.isActive, "完全相同的兩筆：留早建的")
+        XCTAssertFalse(a2.isActive, "收成一筆")
+    }
+
     func testAssignmentWithoutTemplateIsUntouched() throws {
         let p = try pair()
         let t = template(p.keeperFamily, "刷牙")

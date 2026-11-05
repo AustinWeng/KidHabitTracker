@@ -615,10 +615,11 @@ enum DuplicateFamilyMerge {
     /// （`updatedAt` 新者）、徽章（同 `badgeId` 留 `earnedAt` 早者）。日記不收。回傳 1.17.5 B 停用的指派（記日誌）。
     private static func dedupeLeaves(of keeper: UserProfile, keeperFamily: Family, now: Date,
                                      context: ModelContext) -> [TaskAssignment] {
-        // 1.17.5 B：範本合併後，同一個小孩同一個範本、**排程重疊**（`TaskSchedulerService.schedulesOverlap`）的
-        // isActive 指派收成一筆（`createdAt` 最早、平手比 id），其他指派的實例搬過去（下面的同日去重再收）；多出來的
-        // 停用、`assignedTo` 不動（留著當歷史，同 `TaskManagementView.deleteTemplates`），加 `.assignment` 墓碑（這些
-        // id 彼此不同）。排程不重疊的（平日＋週末，1.13 起 UI 允許）各自留著。`template == nil` 的不碰。
+        // 1.17.5 B：範本合併後，同一個小孩同一個範本、**排程完全相等**（`sameSchedule`：規則、開始日、結束日；Codex
+        // P1-2——鏡射來的重複排程本來就完全相同，只抓它）的 isActive 指派收成一筆（`createdAt` 最早、平手比 id），其他
+        // 指派的實例搬過去；多出來的停用、`assignedTo` 不動（留著當歷史，同 `TaskManagementView.deleteTemplates`），
+        // 加 `.assignment` 墓碑（id 彼此不同）。其他（平日＋週末、平日＋每天、開始日不同）一律兩筆都留。
+        // `template == nil` 的不碰。
         var retired: [TaskAssignment] = []
         // Codex P1-1：先把保留列底下同 id 的指派（鏡射的同 id 不同物件；`moveRelations` 只處理從輸家搬來的）收成
         // 一筆——比照 `moveRelations` 的 emptied 路線：欄位取 `updatedAt` 新者、實例全部搬到留下的那筆、多出的
@@ -648,9 +649,7 @@ enum DuplicateFamilyMerge {
             let sorted = group.sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
             var keeps: [TaskAssignment] = []
             for extra in sorted {
-                guard let keep = keeps.first(where: {
-                    TaskSchedulerService.schedulesOverlap($0.recurrenceRule, extra.recurrenceRule)
-                }) else {
+                guard let keep = keeps.first(where: { sameSchedule($0, extra) }) else {
                     keeps.append(extra)
                     continue
                 }
@@ -704,6 +703,18 @@ enum DuplicateFamilyMerge {
             for row in rows where row !== winner { context.delete(row) }
         }
         return retired
+    }
+
+    /// Codex P1-2：兩筆指派的排程完全相等——`recurrenceRuleRaw` 相同、`startDate` 同一天、`endDate` 兩邊都 nil 或同一天。
+    private static func sameSchedule(_ a: TaskAssignment, _ b: TaskAssignment) -> Bool {
+        guard a.recurrenceRuleRaw == b.recurrenceRuleRaw, a.startDate.startOfDay == b.startDate.startOfDay else {
+            return false
+        }
+        switch (a.endDate, b.endDate) {
+        case (nil, nil): return true
+        case let (x?, y?): return x.startOfDay == y.startOfDay
+        default: return false
+        }
     }
 
     /// 規則 3（`SnapshotMergeService.instanceWinner`）套在多列上：兩兩比，勝者留下。
