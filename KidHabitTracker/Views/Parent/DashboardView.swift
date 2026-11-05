@@ -120,6 +120,9 @@ struct DashboardView: View {
                     // 1.17.4 D3：同一個家庭／同一個小孩在這台有多份（同一個 Apple ID 的另一台經 iCloud 帶來的）。
                     DuplicateMergeBanner()
 
+                    // 1.17.5：主家庭內有重複的範本或獎勵（已經合併過的家庭）。
+                    DuplicateCatalogBanner()
+
                     // PR7 §2：四種確認卡（舊版覆寫、無法解釋差異、舊世代事件、夾到 0）＋
                     // §4.6 重建資訊卡。開關關閉時資料來源全部是初始值 → 一張都不出現。
                     SyncConfirmationCardsView()

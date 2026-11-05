@@ -277,6 +277,30 @@
         }
       }
     },
+    "%@ ×%lld": {
+      "comment": "1.17.5 重複範本整理",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ×%lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ×%lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ×%lld"
+          }
+        }
+      }
+    },
     "%@ 刪除了 %lld 項": {
       "comment": "1.17 §5.3 最近刪除（PR6b）：總覽橫幅標題；%1$@=成員暱稱、%2$lld=項數",
       "extractionState": "manual",
@@ -14190,6 +14214,30 @@
         }
       }
     },
+    "已整理：範本 %lld 組、獎勵 %lld 組、指派 %lld 筆": {
+      "comment": "1.17.5 重複範本整理",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tidied up: %lld template groups, %lld reward groups, %lld assignments"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理しました：テンプレート %lld 組、ごほうび %lld 組、割り当て %lld 件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已整理：範本 %lld 組、獎勵 %lld 組、指派 %lld 筆"
+          }
+        }
+      }
+    },
     "已是最新": {
       "comment": "旅行共享：階段 idle（詳情頁狀態行）",
       "extractionState": "manual",
@@ -18008,6 +18056,54 @@
         }
       }
     },
+    "整理": {
+      "comment": "1.17.5 重複範本整理",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tidy up"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理する"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理"
+          }
+        }
+      }
+    },
+    "整理失敗": {
+      "comment": "1.17.5 重複範本整理",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't tidy up"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理できませんでした"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理失敗"
+          }
+        }
+      }
+    },
     "整理房間": {
       "comment": "內建任務範本 title",
       "extractionState": "manual",
@@ -20295,6 +20391,30 @@
         }
       }
     },
+    "有重複的範本或獎勵": {
+      "comment": "1.17.5 重複範本整理",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicate templates or rewards"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テンプレートやごほうびが重複しています"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有重複的範本或獎勵"
+          }
+        }
+      }
+    },
     "未命名地點": {
       "comment": "旅行回憶：匯入服務：反查不到地名時的地點預設名",
       "extractionState": "manual",
@@ -21083,6 +21203,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "檢視並合併"
+          }
+        }
+      }
+    },
+    "檢視並整理": {
+      "comment": "1.17.5 重複範本整理",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review and tidy up"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認して整理"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檢視並整理"
           }
         }
       }
@@ -28833,6 +28977,30 @@
         }
       }
     },
+    "輸入家長 PIN 以整理重複的範本與獎勵。": {
+      "comment": "1.17.5 重複範本整理",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the parent PIN to tidy up duplicate templates and rewards."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重複したテンプレートとごほうびを整理するには保護者の PIN を入力してください。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入家長 PIN 以整理重複的範本與獎勵。"
+          }
+        }
+      }
+    },
     "輸入新 PIN": {
       "comment": "變更 PIN 步驟 1 標題",
       "extractionState": "manual",
@@ -29657,6 +29825,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "這個家庭是由另一個 Apple ID 建立的，這台目前登入的 iCloud 帳號沒有權限刪除整個家庭。你仍然可以只清除這台裝置的資料。"
+          }
+        }
+      }
+    },
+    "這個家庭有 %lld 組重複的範本、%lld 組重複的獎勵、%lld 筆重複的指派。整理後每組只留最早建立的那一份，任務指派與兌換紀錄會搬到留下的那份，星星和已核准的紀錄不受影響。": {
+      "comment": "1.17.5 重複範本整理",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This family has %lld groups of duplicate templates, %lld groups of duplicate rewards, and %lld duplicate assignments. Tidying up keeps only the earliest one in each group and moves task assignments and redemption records to the one that stays. Stars and approved records are not affected."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この家族には重複したテンプレートが %lld 組、重複したごほうびが %lld 組、重複した割り当てが %lld 件あります。整理すると各組でいちばん先に作られたものだけが残り、タスクの割り当てと交換の記録は残るほうに移ります。ほしと承認済みの記録はそのままです。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個家庭有 %lld 組重複的範本、%lld 組重複的獎勵、%lld 筆重複的指派。整理後每組只留最早建立的那一份，任務指派與兌換紀錄會搬到留下的那份，星星和已核准的紀錄不受影響。"
           }
         }
       }
