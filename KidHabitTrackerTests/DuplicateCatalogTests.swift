@@ -299,3 +299,35 @@ extension DuplicateCatalogTests {
         XCTAssertEqual(ja[DuplicateCatalogCopy.reviewAndTidyKey], "確認して整理")
     }
 }
+
+// MARK: - 審查補修 P2：家庭內同 id 先收斂、再做標題配對
+
+extension DuplicateCatalogTests {
+
+    func testSameIdCollapsesBeforeTitlePairing() throws {
+        let (f, c) = try home()
+        let x = template(f, "早睡")
+        let yId = UUID()
+        let yOld = template(f, "早睡", id: yId, created: 100)
+        let yNew = template(f, "刷牙", id: yId, created: 200)
+        yNew.updatedAt = base.addingTimeInterval(300)
+        let onOld = assign(yOld, to: c, created: 100, rule: .weekdays)
+        let onNew = assign(yNew, to: c, created: 200, rule: .weekends)
+        try context.save()
+
+        let scan = DuplicateCatalogDetector.scan(family: f)
+        XCTAssertEqual(scan.templateGroups.count, 1, "只有 Y 算一組：\(scan.templateGroups.map(\.title))")
+        XCTAssertEqual(scan.templateGroups.first?.containerId, yId)
+        XCTAssertEqual(scan.templateGroups.first?.count, 2)
+        XCTAssertFalse(context.hasChanges)
+
+        _ = try tidy(f)
+        let liveY = (f.taskTemplates ?? []).filter { !$0.isDeleted && $0.id == yId }
+        XCTAssertEqual(liveY.count, 1, "Y 只剩一列")
+        XCTAssertEqual(liveY.first?.title, "刷牙", "標題取較新的那列")
+        XCTAssertTrue(x.family === f && x.title == "早睡", "X 不動")
+        XCTAssertEqual(onOld.template?.id, yId, "Y 舊列的指派留在 Y、不是搬到 X")
+        XCTAssertEqual(onNew.template?.id, yId)
+        XCTAssertFalse(DuplicateCatalogDetector.scan(family: f).needsTidy)
+    }
+}

@@ -28,8 +28,9 @@ struct DuplicateCatalogScan {
     static var empty: DuplicateCatalogScan { DuplicateCatalogScan(templateGroups: [], rewardGroups: [], assignmentGroups: []) }
 }
 
-/// 偵測：**無副作用**，只看主家庭裡 `!isDeleted` 的列。範本／獎勵用和 `runPhaseOne` 同一個
-/// `DuplicateFamilyMerge.pairAcrossSources`（每一列當成自己的來源），merge 回呼只記分組、不改任何欄位。
+/// 偵測：**無副作用**，只看主家庭裡 `!isDeleted` 的列。範本／獎勵用和執行端同一個 `sameIdSources`＋
+/// `DuplicateFamilyMerge.pairAcrossSources`，但配對的是 `Probe`（只複製配對會看的欄位），merge 回呼照
+/// `dedupeTemplates`／`dedupeRewards` 改 Probe 的標題／isActive／updatedAt／builtinKey，真正的列一個欄位都不動。
 @MainActor
 enum DuplicateCatalogDetector {
 
@@ -37,15 +38,19 @@ enum DuplicateCatalogDetector {
         guard let family, !family.isDeleted else { return .empty }
         let templates = (family.taskTemplates ?? []).filter { !$0.isDeleted }
         let rewards = (family.rewards ?? []).filter { !$0.isDeleted }
-        let templateGrouping = groups(templates, order: DuplicateFamilyMerge.templateOrder,
-                                      id: \.id, builtinKey: \.builtinKey, title: \.title, isActive: \.isActive)
-        let rewardGrouping = groups(rewards, order: DuplicateFamilyMerge.rewardOrder,
-                                    id: \.id, builtinKey: \.builtinKey, title: \.title, isActive: \.isActive)
+        let templateGrouping = groups(templates.map {
+            Probe(id: $0.id, createdAt: $0.createdAt, updatedAt: $0.updatedAt, builtinKey: $0.builtinKey,
+                  title: $0.title, isActive: $0.isActive, row: $0)
+        })
+        let rewardGrouping = groups(rewards.map {
+            Probe(id: $0.id, createdAt: $0.createdAt, updatedAt: $0.updatedAt, builtinKey: $0.builtinKey,
+                  title: $0.title, isActive: $0.isActive, row: $0)
+        })
 
         // 範本合併之後每一列會指到哪個容器（指派分組要用合併後的範本 id，同 `runPhaseOne` 先併範本再收指派）。
         var containerIdOf: [ObjectIdentifier: UUID] = [:]
-        for (container, members) in templateGrouping.all {
-            for row in members { containerIdOf[ObjectIdentifier(row)] = container.id }
+        for probe in templateGrouping {
+            for row in probe.members { containerIdOf[ObjectIdentifier(row)] = probe.id }
         }
 
         var assignmentGroups: [DuplicateCatalogScan.AssignmentGroup] = []
@@ -78,35 +83,60 @@ enum DuplicateCatalogDetector {
         }
 
         return DuplicateCatalogScan(
-            templateGroups: templateGrouping.duplicates.map { .init(containerId: $0.0.id, title: $0.0.title, count: $0.1.count) },
-            rewardGroups: rewardGrouping.duplicates.map { .init(containerId: $0.0.id, title: $0.0.title, count: $0.1.count) },
+            templateGroups: templateGrouping.filter { $0.members.count > 1 }.map(\.group),
+            rewardGroups: rewardGrouping.filter { $0.members.count > 1 }.map(\.group),
             assignmentGroups: assignmentGroups)
     }
 
-    /// 用 `pairAcrossSources` 跑一次（每列一個來源）、只記「誰併進誰」。回傳每個容器與它的成員（含自己），
-    /// `duplicates` 只留成員 > 1 的、照容器順序排。
-    private static func groups<Row: AnyObject>(
-        _ rows: [Row],
-        order: @escaping (Row, Row) -> Bool,
-        id: (Row) -> UUID,
-        builtinKey: (Row) -> String?,
-        title: (Row) -> String,
-        isActive: (Row) -> Bool
-    ) -> (all: [(Row, [Row])], duplicates: [(Row, [Row])]) {
-        let sorted = rows.sorted(by: order)
-        var members: [ObjectIdentifier: [Row]] = [:]
-        for row in sorted { members[ObjectIdentifier(row)] = [row] }
+    /// 配對用的替身：只帶 `pairAcrossSources` 會看的欄位（id、builtinKey、標題、isActive）與容器順序
+    /// （createdAt、updatedAt）。`members`＝併進它的真正的列（含自己）。
+    final class Probe {
+        let id: UUID
+        let createdAt: Date
+        var updatedAt: Date
+        var builtinKey: String?
+        var title: String
+        var isActive: Bool
+        var members: [AnyObject]
+
+        init(id: UUID, createdAt: Date, updatedAt: Date, builtinKey: String?, title: String, isActive: Bool, row: AnyObject) {
+            self.id = id
+            self.createdAt = createdAt
+            self.updatedAt = updatedAt
+            self.builtinKey = builtinKey
+            self.title = title
+            self.isActive = isActive
+            self.members = [row]
+        }
+
+        var group: DuplicateCatalogScan.Group {
+            .init(containerId: id, title: title.trimmingCharacters(in: .whitespacesAndNewlines), count: members.count)
+        }
+
+        /// 同 `templateOrder`／`rewardOrder`。
+        static func order(_ a: Probe, _ b: Probe) -> Bool { (a.createdAt, a.updatedAt) < (b.createdAt, b.updatedAt) }
+    }
+
+    /// 跑一次和執行端相同的配對（`sameIdSources`＋`pairAcrossSources`）。回傳留下的容器（照容器順序）。
+    private static func groups(_ probes: [Probe]) -> [Probe] {
+        var absorbed: Set<ObjectIdentifier> = []
         DuplicateFamilyMerge.pairAcrossSources(
-            sorted.map { [$0] }, order: order, id: id, builtinKey: builtinKey, title: title, isActive: isActive
+            DuplicateFamilyMerge.sameIdSources(probes, order: Probe.order, id: \.id),
+            order: Probe.order, id: \.id, builtinKey: \.builtinKey, title: \.title, isActive: \.isActive
         ) { a, b in
-            // 容器選法同 `dedupeTemplates`／`dedupeRewards`。
-            let (container, loser) = !order(b, a) ? (a, b) : (b, a)
-            members[ObjectIdentifier(container), default: [container]] += members[ObjectIdentifier(loser)] ?? [loser]
-            members[ObjectIdentifier(loser)] = nil
+            // 容器選法與欄位取新同 `dedupeTemplates`／`dedupeRewards`（只模擬配對會看的欄位）。
+            let (container, loser) = !Probe.order(b, a) ? (a, b) : (b, a)
+            if loser.updatedAt > container.updatedAt {
+                container.title = loser.title
+                container.isActive = loser.isActive
+                container.updatedAt = loser.updatedAt
+            }
+            if container.builtinKey == nil { container.builtinKey = loser.builtinKey }
+            container.members += loser.members
+            absorbed.insert(ObjectIdentifier(loser))
             return container
         }
-        let all = sorted.compactMap { row in members[ObjectIdentifier(row)].map { (row, $0) } }
-        return (all, all.filter { $0.1.count > 1 })
+        return probes.filter { !absorbed.contains(ObjectIdentifier($0)) }.sorted(by: Probe.order)
     }
 }
 
@@ -121,7 +151,7 @@ enum DuplicateCatalogMerge {
         let assignmentsRetired: Int
     }
 
-    /// `proof` 只是型別上的守門（只有 `ParentPINGateSheet` 鑄得出來）。範本／獎勵每一列當成自己的來源交給
+    /// `proof` 只是型別上的守門（只有 `ParentPINGateSheet` 鑄得出來）。範本／獎勵按 id 分組、每組當一個來源（`sameIdSources`）交給
     /// `runPhaseOne` 同一組 `dedupeTemplates`／`dedupeRewards`（三層規則、容器、欄位取新、指派／兌換改指容器、
     /// 輸家 `family = nil`、不加墓碑全部沿用）；指派用同一個 `collapseDuplicateAssignments`，之後跑同指派同日去重。
     /// 不寫本機備份檔：輸家列只是脫離家庭，第二階段預設關閉、不會被刪。
@@ -130,10 +160,14 @@ enum DuplicateCatalogMerge {
                     journalDirectory: URL? = nil) throws -> Outcome {
         _ = proof
         let before = DuplicateCatalogDetector.scan(family: family)
-        let templates = (family.taskTemplates ?? []).filter { !$0.isDeleted }.sorted(by: DuplicateFamilyMerge.templateOrder)
-        let rewards = (family.rewards ?? []).filter { !$0.isDeleted }.sorted(by: DuplicateFamilyMerge.rewardOrder)
-        let templateLosers = DuplicateFamilyMerge.dedupeTemplates(sources: templates.map { [$0] }, keeperFamily: family, now: now)
-        let rewardLosers = DuplicateFamilyMerge.dedupeRewards(sources: rewards.map { [$0] }, keeperFamily: family, now: now)
+        let templates = (family.taskTemplates ?? []).filter { !$0.isDeleted }
+        let rewards = (family.rewards ?? []).filter { !$0.isDeleted }
+        let templateLosers = DuplicateFamilyMerge.dedupeTemplates(
+            sources: DuplicateFamilyMerge.sameIdSources(templates, order: DuplicateFamilyMerge.templateOrder, id: \.id),
+            keeperFamily: family, now: now)
+        let rewardLosers = DuplicateFamilyMerge.dedupeRewards(
+            sources: DuplicateFamilyMerge.sameIdSources(rewards, order: DuplicateFamilyMerge.rewardOrder, id: \.id),
+            keeperFamily: family, now: now)
 
         var retired: [TaskAssignment] = []
         let children = (family.profiles ?? []).filter { $0.role == .child && !$0.isDeleted }

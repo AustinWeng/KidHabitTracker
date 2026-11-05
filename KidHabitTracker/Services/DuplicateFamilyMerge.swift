@@ -459,6 +459,14 @@ enum DuplicateFamilyMerge {
         }
     }
 
+    /// 審查補修 P2（整理卡）：同一個家庭的列按 `id` 分組、每組當一個來源（組內照 `order`、組照最早一列排），
+    /// `pairAcrossSources` 的 `collapsingSameId` 才會先把同 id 收成一列（取新標題），再做 builtinKey／標題配對。
+    static func sameIdSources<Row>(_ rows: [Row], order: (Row, Row) -> Bool, id: (Row) -> UUID) -> [[Row]] {
+        Dictionary(grouping: rows, by: id).values
+            .map { $0.sorted(by: order) }
+            .sorted { order($0[0], $1[0]) || (!order($1[0], $0[0]) && id($0[0]).uuidString < id($1[0]).uuidString) }
+    }
+
     /// 範本／獎勵的容器順序：`createdAt` 最早、平手比 `updatedAt`（整理卡的偵測用同一個）。
     static func templateOrder(_ a: TaskTemplate, _ b: TaskTemplate) -> Bool {
         (a.createdAt, a.updatedAt) < (b.createdAt, b.updatedAt)
