@@ -5,7 +5,9 @@ struct RewardManagementView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
     @Query(sort: [SortDescriptor(\Reward.sortOrder), SortDescriptor(\Reward.cost)])
-    private var rewards: [Reward]
+    private var allRewards: [Reward]
+    /// 1.17.5 D：合併後脫離家庭的獎勵不列（`.live`）。
+    private var rewards: [Reward] { allRewards.live }
     @Query(sort: \RewardRedemption.requestedAt) private var allRedemptions: [RewardRedemption]
     @Query private var families: [Family]
     @Query private var allProfiles: [UserProfile]

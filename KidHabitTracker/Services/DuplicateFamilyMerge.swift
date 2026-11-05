@@ -14,7 +14,8 @@ import SwiftData
 //   第一階段（一次存檔，存檔前寫本機備份）：只搬關係、合併欄位；葉節點的同 id 重複直接刪；
 //     被清空的 Family／小孩列／指派／範本／獎勵記進日誌
 //     ▼  這台觀察到一次「開始時間晚於第一階段」的成功鏡射匯出，再過 10 分鐘（鏡射沒開＝立刻）
-//   第二階段：只刪日誌裡、而且再確認一次「沒有任何關係、同 id 的保留列還在」的列
+//   第二階段：只刪日誌裡、而且再確認一次「沒有任何關係、同 id 的保留列還在」的列（1.17.5：範本／獎勵改成
+//     「脫離家庭或同 id 的保留列還在」＋沒有指派／兌換；還掛著東西的接回主家庭）
 //
 // 紅線：
 //   * 同 id 合併**絕不寫 `.profile` 刪除標記**（標記以 (id, kind) 為鍵，寫了就把保留列一起判死）。
@@ -280,6 +281,9 @@ enum DuplicateFamilyMerge {
         var journalTemplates: [TaskTemplate] = []
         var journalRewards: [Reward] = []
         let keeperFamily = plan.keeperFamily
+        // 1.17.5 A：搬之前先記下每個來源家庭各自的範本／獎勵（之後只在不同來源家庭之間配對）。
+        let templateSources = ([keeperFamily] + plan.loserFamilies).map { ($0.taskTemplates ?? []).filter { !$0.isDeleted } }
+        let rewardSources = ([keeperFamily] + plan.loserFamilies).map { ($0.rewards ?? []).filter { !$0.isDeleted } }
 
         // 1. Family 合併：反向關係改指向保留 Family。
         for loser in plan.loserFamilies {
@@ -319,9 +323,9 @@ enum DuplicateFamilyMerge {
             }
         }
 
-        // 2. 範本／獎勵／等級同 id 去重。
-        journalTemplates = dedupeTemplates(in: keeperFamily)
-        journalRewards = dedupeRewards(in: keeperFamily)
+        // 2. 範本／獎勵：跨來源家庭三層配對（1.17.5 A）；等級同 id 去重。
+        journalTemplates = dedupeTemplates(sources: templateSources, keeperFamily: keeperFamily, now: now)
+        journalRewards = dedupeRewards(sources: rewardSources, keeperFamily: keeperFamily, now: now)
         dedupeLevels(in: keeperFamily, context: context)
 
         // 3＋4. 小孩同 id 合併。
@@ -336,7 +340,7 @@ enum DuplicateFamilyMerge {
                 journalProfiles.append(loser)
                 replacementsByObject.append((loser, merge.keeper))
             }
-            dedupeLeaves(of: merge.keeper, context: context)
+            journalAssignments += dedupeLeaves(of: merge.keeper, keeperFamily: keeperFamily, now: now, context: context)
         }
 
         do {
@@ -396,60 +400,124 @@ enum DuplicateFamilyMerge {
 
     // MARK: 範本／獎勵／等級
 
-    /// 同 id 範本：容器＝`createdAt` 最早；欄位取 `updatedAt` 新者；`builtinKey` 非 nil 勝。輸家的指派改指容器，
-    /// 輸家本身（有 cascade 關係）記日誌、第二階段刪。
-    private static func dedupeTemplates(in family: Family) -> [TaskTemplate] {
+    /// 1.17.5 A：只在**不同來源家庭之間**配對（`SnapshotMergeService.pairEntities` 的精神）：
+    ///   1. 同 `id`；2. 兩邊 `builtinKey` 都非 nil 且相等；3. 標題相同（去頭尾空白）且 `isActive` 相同。
+    /// `sources[0]`＝保留家庭原有的列（`pool` 的起點）；之後逐個輸家家庭：它的每一列配到 `pool` 裡**還沒被同一個
+    /// 輸家配走**的一列，配到就 `merge`（回傳容器、取代 pool 那一格），沒配到的等這個輸家整個配完才加進 `pool`
+    /// （之後的輸家可以配到它）。同一個來源家庭裡兩列同標題絕不互相合併（家長可能真的建了兩個同名的）。
+    private static func pairAcrossSources<Row: AnyObject>(
+        _ sources: [[Row]],
+        order: (Row, Row) -> Bool,
+        id: (Row) -> UUID,
+        builtinKey: (Row) -> String?,
+        title: (Row) -> String,
+        isActive: (Row) -> Bool,
+        merge: (Row, Row) -> Row
+    ) {
+        // 補修 4（保留 1.17.4 的行為）：先在每個來源家庭各自把同 id 的列收成一列（同一個 `merge`：容器、欄位、
+        // builtinKey 規則相同，收掉的列脫離家庭、記日誌、不加墓碑），然後才跨家庭配對。
+        func collapsingSameId(_ rows: [Row]) -> [Row] {
+            var result: [Row] = []
+            var slotById: [UUID: Int] = [:]
+            for row in rows.sorted(by: order) {
+                if let slot = slotById[id(row)] {
+                    result[slot] = merge(result[slot], row)
+                } else {
+                    slotById[id(row)] = result.count
+                    result.append(row)
+                }
+            }
+            return result
+        }
+        let sources = sources.map(collapsingSameId)
+        guard let first = sources.first else { return }
+        var pool = first.sorted(by: order)
+        for source in sources.dropFirst() {
+            let rows = source.sorted(by: order)
+            var rowUsed = [Bool](repeating: false, count: rows.count)
+            var slotUsed = [Bool](repeating: false, count: pool.count)
+            var pairs: [(slot: Int, row: Int)] = []
+            func pass(sameActiveOnly: Bool = false, _ keyOf: (Row) -> String?) {
+                for (ri, row) in rows.enumerated() where !rowUsed[ri] {
+                    guard let key = keyOf(row),
+                          let slot = pool.indices.first(where: {
+                              !slotUsed[$0] && keyOf(pool[$0]) == key
+                                  && (!sameActiveOnly || isActive(pool[$0]) == isActive(row))
+                          }) else { continue }
+                    rowUsed[ri] = true
+                    slotUsed[slot] = true
+                    pairs.append((slot, ri))
+                }
+            }
+            pass { id($0).uuidString }
+            pass(builtinKey)
+            // 補修 3：標題層只配 isActive 相同的兩列（封存的不吃掉有效的）；id 與 builtinKey 層不看。
+            pass(sameActiveOnly: true) { title($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            for (slot, ri) in pairs { pool[slot] = merge(pool[slot], rows[ri]) }
+            pool += rows.indices.filter { !rowUsed[$0] }.map { rows[$0] }
+        }
+    }
+
+    /// 容器＝`createdAt` 最早（平手比 `updatedAt`）；欄位取 `updatedAt` 新者；`builtinKey` 非 nil 勝。輸家的指派
+    /// 改指容器；輸家本身脫離家庭（`family = nil`，不刪、不改 `isActive`）記日誌，第二階段才刪。
+    /// **不加任何墓碑**（指揮官決定）：同 Apple ID 的另一台靠私有庫鏡射拿到合併結果；其他 Apple ID 的成員讀到只剩
+    /// 容器的快照時，`pairEntities` 按標題把它那份配到容器、canonical 取遠端（容器）就收斂。墓碑反而會讓建立者讀
+    /// 成員記錄時，把按標題配到容器的那份判死（canonical 取成員那邊的輸家 id），連容器一起停用。
+    private static func dedupeTemplates(sources: [[TaskTemplate]], keeperFamily: Family, now: Date) -> [TaskTemplate] {
         var losers: [TaskTemplate] = []
-        let groups = Dictionary(grouping: family.taskTemplates ?? [], by: \.id).filter { $0.value.count > 1 }
-        for (_, rows) in groups {
-            let sorted = rows.sorted { ($0.createdAt, $0.updatedAt) < ($1.createdAt, $1.updatedAt) }
-            let container = sorted[0]
-            let newest = rows.max { $0.updatedAt < $1.updatedAt } ?? container
-            let key = rows.compactMap(\.builtinKey).first
-            if newest !== container {
-                container.title = newest.title
-                container.taskDescription = newest.taskDescription
-                container.iconName = newest.iconName
-                container.category = newest.category
-                container.difficulty = newest.difficulty
-                container.pointValue = newest.pointValue
-                container.requiresProof = newest.requiresProof
-                container.isActive = newest.isActive
-                container.sortOrder = newest.sortOrder
-                container.updatedAt = newest.updatedAt
+        let order: (TaskTemplate, TaskTemplate) -> Bool = { ($0.createdAt, $0.updatedAt) < ($1.createdAt, $1.updatedAt) }
+        pairAcrossSources(
+            sources,
+            order: order,
+            id: \.id, builtinKey: \.builtinKey, title: \.title, isActive: \.isActive
+        ) { a, b in
+            let (container, loser) = !order(b, a) ? (a, b) : (b, a)
+            if loser.updatedAt > container.updatedAt {
+                container.title = loser.title
+                container.taskDescription = loser.taskDescription
+                container.iconName = loser.iconName
+                container.category = loser.category
+                container.difficulty = loser.difficulty
+                container.pointValue = loser.pointValue
+                container.requiresProof = loser.requiresProof
+                container.isActive = loser.isActive
+                container.sortOrder = loser.sortOrder
+                container.updatedAt = loser.updatedAt
             }
-            if container.builtinKey == nil { container.builtinKey = key }
-            for loser in sorted.dropFirst() {
-                for a in loser.assignments ?? [] { a.template = container }
-                losers.append(loser)
-            }
+            if container.builtinKey == nil { container.builtinKey = loser.builtinKey }
+            for assignment in loser.assignments ?? [] { assignment.template = container }
+            loser.family = nil
+            losers.append(loser)
+            return container
         }
         return losers
     }
 
-    private static func dedupeRewards(in family: Family) -> [Reward] {
+    /// 同 `dedupeTemplates`；輸家的兌換改指容器，同樣不加墓碑。
+    private static func dedupeRewards(sources: [[Reward]], keeperFamily: Family, now: Date) -> [Reward] {
         var losers: [Reward] = []
-        let groups = Dictionary(grouping: family.rewards ?? [], by: \.id).filter { $0.value.count > 1 }
-        for (_, rows) in groups {
-            let sorted = rows.sorted { ($0.createdAt, $0.updatedAt) < ($1.createdAt, $1.updatedAt) }
-            let container = sorted[0]
-            let newest = rows.max { $0.updatedAt < $1.updatedAt } ?? container
-            let key = rows.compactMap(\.builtinKey).first
-            if newest !== container {
-                container.title = newest.title
-                container.rewardDescription = newest.rewardDescription
-                container.iconName = newest.iconName
-                container.cost = newest.cost
-                container.tier = newest.tier
-                container.isActive = newest.isActive
-                container.sortOrder = newest.sortOrder
-                container.updatedAt = newest.updatedAt
+        let order: (Reward, Reward) -> Bool = { ($0.createdAt, $0.updatedAt) < ($1.createdAt, $1.updatedAt) }
+        pairAcrossSources(
+            sources,
+            order: order,
+            id: \.id, builtinKey: \.builtinKey, title: \.title, isActive: \.isActive
+        ) { a, b in
+            let (container, loser) = !order(b, a) ? (a, b) : (b, a)
+            if loser.updatedAt > container.updatedAt {
+                container.title = loser.title
+                container.rewardDescription = loser.rewardDescription
+                container.iconName = loser.iconName
+                container.cost = loser.cost
+                container.tier = loser.tier
+                container.isActive = loser.isActive
+                container.sortOrder = loser.sortOrder
+                container.updatedAt = loser.updatedAt
             }
-            if container.builtinKey == nil { container.builtinKey = key }
-            for loser in sorted.dropFirst() {
-                for r in loser.redemptions ?? [] { r.reward = container }
-                losers.append(loser)
-            }
+            if container.builtinKey == nil { container.builtinKey = loser.builtinKey }
+            for r in loser.redemptions ?? [] { r.reward = container }
+            loser.family = nil
+            losers.append(loser)
+            return container
         }
         return losers
     }
@@ -544,8 +612,58 @@ enum DuplicateFamilyMerge {
     }
 
     /// 搬完之後，保留列底下同 id 的葉節點收成一筆：實例（規則 3，`instanceWinner`）、兌換（規則 4）、成長、約定
-    /// （`updatedAt` 新者）、徽章（同 `badgeId` 留 `earnedAt` 早者）。日記不收。
-    private static func dedupeLeaves(of keeper: UserProfile, context: ModelContext) {
+    /// （`updatedAt` 新者）、徽章（同 `badgeId` 留 `earnedAt` 早者）。日記不收。回傳 1.17.5 B 停用的指派（記日誌）。
+    private static func dedupeLeaves(of keeper: UserProfile, keeperFamily: Family, now: Date,
+                                     context: ModelContext) -> [TaskAssignment] {
+        // 1.17.5 B：範本合併後，同一個小孩同一個範本、**排程完全相等**（`sameSchedule`：規則、開始日、結束日；Codex
+        // P1-2——鏡射來的重複排程本來就完全相同，只抓它）的 isActive 指派收成一筆（`createdAt` 最早、平手比 id），其他
+        // 指派的實例搬過去；多出來的停用、`assignedTo` 不動（留著當歷史，同 `TaskManagementView.deleteTemplates`），
+        // 加 `.assignment` 墓碑（id 彼此不同）。其他（平日＋週末、平日＋每天、開始日不同）一律兩筆都留。
+        // `template == nil` 的不碰。
+        var retired: [TaskAssignment] = []
+        // Codex P1-1：先把保留列底下同 id 的指派（鏡射的同 id 不同物件；`moveRelations` 只處理從輸家搬來的）收成
+        // 一筆——比照 `moveRelations` 的 emptied 路線：欄位取 `updatedAt` 新者、實例全部搬到留下的那筆、多出的
+        // `assignedTo = nil`、記日誌、**不加墓碑**（墓碑以 (id, kind) 為鍵，寫了會把留下的那筆一起判死）。
+        let rows = (keeper.assignments ?? []).filter { !$0.isDeleted }
+        for (_, sameId) in Dictionary(grouping: rows, by: \.id) where sameId.count > 1 {
+            let sorted = sameId.sorted { ($0.createdAt, $0.updatedAt) < ($1.createdAt, $1.updatedAt) }
+            let mine = sorted[0]
+            for copy in sorted.dropFirst() {
+                if copy.updatedAt > mine.updatedAt {
+                    mine.recurrenceRuleRaw = copy.recurrenceRuleRaw
+                    mine.startDate = copy.startDate
+                    mine.endDate = copy.endDate
+                    mine.isActive = copy.isActive
+                    mine.updatedAt = copy.updatedAt
+                    if let template = copy.template { mine.template = template }
+                }
+                for instance in copy.instances ?? [] { instance.assignment = mine }
+                copy.assignedTo = nil
+                retired.append(copy)
+            }
+        }
+        let active = (keeper.assignments ?? []).filter {
+            $0.isActive && !$0.isDeleted && $0.template != nil && $0.assignedTo === keeper
+        }
+        for (_, group) in Dictionary(grouping: active, by: { $0.template?.id }) where group.count > 1 {
+            let sorted = group.sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+            var keeps: [TaskAssignment] = []
+            for extra in sorted {
+                guard let keep = keeps.first(where: { sameSchedule($0, extra) }) else {
+                    keeps.append(extra)
+                    continue
+                }
+                moveInstances(from: extra, to: keep, context: context)
+                extra.isActive = false
+                extra.updatedAt = now
+                // 再確認一次：留下的指派裡沒有同一個 id 才寫墓碑。
+                let idStillLive = (keeper.assignments ?? []).contains {
+                    $0 !== extra && $0.id == extra.id && !$0.isDeleted && $0.assignedTo === keeper
+                }
+                if !idStillLive { keeperFamily.appendTombstone(id: extra.id, kind: .assignment, deletedAt: now) }
+                retired.append(extra)
+            }
+        }
         let instances = (keeper.assignments ?? []).flatMap { $0.instances ?? [] } + (keeper.makeupInstances ?? [])
         for (_, rows) in Dictionary(grouping: instances, by: \.id) where rows.count > 1 {
             let winner = instanceWinner(rows)
@@ -583,6 +701,43 @@ enum DuplicateFamilyMerge {
         for (_, rows) in Dictionary(grouping: keeper.achievements ?? [], by: \.badgeId) where rows.count > 1 {
             let winner = rows.min { $0.earnedAt < $1.earnedAt }
             for row in rows where row !== winner { context.delete(row) }
+        }
+        return retired
+    }
+
+    /// Codex P1-3：多餘指派的實例逐筆搬。`TaskSchedulerService.generateTodaysTasks` 遇到同一指派同日兩筆時不分狀態
+    /// 刪非 canonical，所以絕不讓留下的指派同一天出現兩筆實例：
+    ///   * 留下的那天沒有實例 → 搬過去（任何狀態）；
+    ///   * 留下的那天已有：多餘那筆是 pending → 刪它；多餘那筆不是 pending、留下的那天全是 pending → 刪留下的
+    ///     pending、把多餘那筆搬到留下的指派（否則留下的指派當天沒有實例，排程器會再生一張 pending）；
+    ///     兩邊都有不是 pending 的 → 各留原位、不搬（多餘那筆留在停用的指派上當歷史）。
+    private static func moveInstances(from extra: TaskAssignment, to keep: TaskAssignment, context: ModelContext) {
+        for instance in (extra.instances ?? []).filter({ !$0.isDeleted }) {
+            let sameDay = (keep.instances ?? []).filter {
+                !$0.isDeleted && Calendar.current.isDate($0.date, inSameDayAs: instance.date)
+            }
+            if sameDay.isEmpty {
+                instance.assignment = keep
+            } else if instance.status == .pending {
+                context.delete(instance)
+            } else if sameDay.allSatisfy({ $0.status == .pending }) {
+                // 指揮官決定：刪留下的 pending、把多餘那筆搬過去——當天只剩它一筆，排程器（只看 isActive 的指派）
+                // 不會再生卡、也不會刪它。
+                for row in sameDay { context.delete(row) }
+                instance.assignment = keep
+            }
+        }
+    }
+
+    /// Codex P1-2：兩筆指派的排程完全相等——`recurrenceRuleRaw` 相同、`startDate` 同一天、`endDate` 兩邊都 nil 或同一天。
+    private static func sameSchedule(_ a: TaskAssignment, _ b: TaskAssignment) -> Bool {
+        guard a.recurrenceRuleRaw == b.recurrenceRuleRaw, a.startDate.startOfDay == b.startDate.startOfDay else {
+            return false
+        }
+        switch (a.endDate, b.endDate) {
+        case (nil, nil): return true
+        case let (x?, y?): return x.startOfDay == y.startOfDay
+        default: return false
         }
     }
 
@@ -886,11 +1041,14 @@ enum DuplicateMergePhaseTwo {
         let templates = (try? context.fetch(FetchDescriptor<TaskTemplate>())) ?? []
         for entry in entries[.template] ?? [] {
             guard let row = templates.first(where: { $0.persistentModelID == entry.model }), !row.isDeleted else { continue }
+            // 1.17.5 C：第一階段的輸家範本已脫離家庭（id 可能和容器不同）。脫離家庭或同 id 的保留列還在，而且
+            // 沒有指派＝刪；還掛著東西的不刪、接回主家庭（比照小孩段）。
             let keeperExists = templates.contains { $0 !== row && $0.id == row.id && !$0.isDeleted }
-            if keeperExists && DuplicateFamilyDetector.live(row.assignments).isEmpty {
+            if (row.family == nil || keeperExists) && DuplicateFamilyDetector.live(row.assignments).isEmpty {
                 context.delete(row)
                 result.deleted += 1
             } else {
+                if row.family == nil { row.family = families(in: context).primary }
                 result.kept += 1
             }
         }
@@ -898,10 +1056,11 @@ enum DuplicateMergePhaseTwo {
         for entry in entries[.reward] ?? [] {
             guard let row = rewards.first(where: { $0.persistentModelID == entry.model }), !row.isDeleted else { continue }
             let keeperExists = rewards.contains { $0 !== row && $0.id == row.id && !$0.isDeleted }
-            if keeperExists && DuplicateFamilyDetector.live(row.redemptions).isEmpty {
+            if (row.family == nil || keeperExists) && DuplicateFamilyDetector.live(row.redemptions).isEmpty {
                 context.delete(row)
                 result.deleted += 1
             } else {
+                if row.family == nil { row.family = families(in: context).primary }
                 result.kept += 1
             }
         }
