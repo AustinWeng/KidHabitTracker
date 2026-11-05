@@ -109,3 +109,61 @@ enum DuplicateCatalogDetector {
         return (all, all.filter { $0.1.count > 1 })
     }
 }
+
+// MARK: - 執行（家長按［整理］＋PIN）
+
+@MainActor
+enum DuplicateCatalogMerge {
+
+    struct Outcome: Equatable {
+        let templatesMerged: Int
+        let rewardsMerged: Int
+        let assignmentsRetired: Int
+    }
+
+    /// `proof` 只是型別上的守門（只有 `ParentPINGateSheet` 鑄得出來）。範本／獎勵每一列當成自己的來源交給
+    /// `runPhaseOne` 同一組 `dedupeTemplates`／`dedupeRewards`（三層規則、容器、欄位取新、指派／兌換改指容器、
+    /// 輸家 `family = nil`、不加墓碑全部沿用）；指派用同一個 `collapseDuplicateAssignments`，之後跑同指派同日去重。
+    /// 不寫本機備份檔：輸家列只是脫離家庭，第二階段預設關閉、不會被刪。
+    @discardableResult
+    static func run(family: Family, proof: ParentPINProof, now: Date = Date(), context: ModelContext,
+                    journalDirectory: URL? = nil) throws -> Outcome {
+        _ = proof
+        let before = DuplicateCatalogDetector.scan(family: family)
+        let templates = (family.taskTemplates ?? []).filter { !$0.isDeleted }.sorted(by: DuplicateFamilyMerge.templateOrder)
+        let rewards = (family.rewards ?? []).filter { !$0.isDeleted }.sorted(by: DuplicateFamilyMerge.rewardOrder)
+        let templateLosers = DuplicateFamilyMerge.dedupeTemplates(sources: templates.map { [$0] }, keeperFamily: family, now: now)
+        let rewardLosers = DuplicateFamilyMerge.dedupeRewards(sources: rewards.map { [$0] }, keeperFamily: family, now: now)
+
+        var retired: [TaskAssignment] = []
+        let children = (family.profiles ?? []).filter { $0.role == .child && !$0.isDeleted }
+        for child in children {
+            retired += DuplicateFamilyMerge.collapseDuplicateAssignments(of: child, keeperFamily: family, now: now,
+                                                                         context: context)
+            DuplicateFamilyMerge.dedupeSameDayInstances(of: child, context: context)
+        }
+
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw DuplicateMergeError.saveFailed(String(describing: error))
+        }
+
+        // 日誌：同一個 `DuplicateMergeJournal`（既有就接著寫）。比照第一階段重設 `phaseOneAt`／`exportSeenAt`，
+        // 第二階段要等這次整理之後的匯出才動手。寫不成時 `write` 會記診斷（同步實驗室顯示），整理本身已存檔。
+        if !templateLosers.isEmpty || !rewardLosers.isEmpty || !retired.isEmpty {
+            var journal = DuplicateMergeJournal.load(directory: journalDirectory)
+                ?? DuplicateMergeJournal(phaseOneAt: now, exportSeenAt: nil, entries: [])
+            journal.phaseOneAt = now
+            journal.exportSeenAt = nil
+            journal.entries += templateLosers.map { .init(kind: .template, model: $0.persistentModelID, entityId: $0.id) }
+            journal.entries += rewardLosers.map { .init(kind: .reward, model: $0.persistentModelID, entityId: $0.id) }
+            journal.entries += retired.map { .init(kind: .assignment, model: $0.persistentModelID, entityId: $0.id) }
+            try? journal.write(directory: journalDirectory)
+        }
+
+        return Outcome(templatesMerged: before.templateGroups.count, rewardsMerged: before.rewardGroups.count,
+                       assignmentsRetired: retired.count)
+    }
+}

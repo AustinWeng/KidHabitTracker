@@ -136,3 +136,115 @@ final class DuplicateCatalogTests: XCTestCase {
         XCTAssertFalse(context.hasChanges)
     }
 }
+
+// MARK: - 2～6. 執行
+
+extension DuplicateCatalogTests {
+
+    private func tidy(_ family: Family) throws -> DuplicateCatalogMerge.Outcome {
+        try context.save()
+        let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: family))
+        return try DuplicateCatalogMerge.run(family: family, proof: proof, context: context, journalDirectory: dir)
+    }
+
+    func testRunMergesTemplatesAndCollapsesAssignments() throws {
+        let (f, c) = try home()
+        let keep = template(f, "字體端正")
+        let extra = template(f, "字體端正", created: 600)
+        let ka = assign(keep, to: c)
+        let la = assign(extra, to: c, created: 600)
+        let today = Date().startOfDay
+        context.insert(TaskInstance(assignment: ka, date: today))
+        context.insert(TaskInstance(assignment: la, date: today))
+        let past = TaskInstance(assignment: la, date: today.addingTimeInterval(-86_400))
+        past.status = .approved
+        context.insert(past)
+        let outcome = try tidy(f)
+
+        XCTAssertEqual(outcome, .init(templatesMerged: 1, rewardsMerged: 0, assignmentsRetired: 1))
+        let live = (f.taskTemplates ?? []).filter { !$0.isDeleted && $0.title == "字體端正" }
+        XCTAssertEqual(live.count, 1, "家庭裡只剩一份")
+        XCTAssertTrue(live.first === keep, "留最早建立的")
+        XCTAssertNil(extra.family, "另一份脫離家庭")
+        XCTAssertFalse(extra.isDeleted, "只脫離、不刪")
+        XCTAssertTrue(ka.template === keep && la.template === keep, "兩筆指派都改指容器")
+        let active = (c.assignments ?? []).filter { $0.isActive && !$0.isDeleted }
+        XCTAssertEqual(active.count, 1, "收成一筆 isActive")
+        XCTAssertTrue(active.first === ka)
+        XCTAssertTrue(past.assignment === ka, "已核准的紀錄搬到留下的指派")
+        XCTAssertTrue(tombstoneIds(f, kind: .template).isEmpty, "沒有範本墓碑")
+        XCTAssertTrue(tombstoneIds(f, kind: .assignment).contains(la.id), "多餘指派有墓碑")
+        XCTAssertFalse(tombstoneIds(f, kind: .assignment).contains(ka.id))
+        let journal = try XCTUnwrap(DuplicateMergeJournal.load(directory: dir))
+        XCTAssertTrue(journal.entries.contains { $0.kind == .template && $0.entityId == extra.id })
+        XCTAssertTrue(journal.entries.contains { $0.kind == .assignment && $0.entityId == la.id })
+
+        TaskSchedulerService.generateTodaysTasks(in: context, for: f)
+        try context.save()
+        let todays = (c.assignments ?? []).flatMap { $0.instances ?? [] }
+            .filter { !$0.isDeleted && $0.date.isSameDay(as: Date()) }
+        XCTAssertEqual(todays.count, 1, "今天只有一張卡")
+    }
+
+    func testRunMergesRewardsAndMovesRedemptions() throws {
+        let (f, c) = try home()
+        let keep = reward(f, "貼紙")
+        let extra = reward(f, "貼紙", created: 600)
+        let r = RewardRedemption(reward: extra, redeemedBy: c)
+        context.insert(r)
+        let outcome = try tidy(f)
+        XCTAssertEqual(outcome.rewardsMerged, 1)
+        XCTAssertEqual((f.rewards ?? []).filter { !$0.isDeleted && $0.title == "貼紙" }.count, 1)
+        XCTAssertNil(extra.family)
+        XCTAssertTrue(r.reward === keep, "兌換改指容器")
+        XCTAssertTrue(tombstoneIds(f, kind: .reward).isEmpty, "沒有獎勵墓碑")
+        let journal = try XCTUnwrap(DuplicateMergeJournal.load(directory: dir))
+        XCTAssertTrue(journal.entries.contains { $0.kind == .reward && $0.entityId == extra.id })
+    }
+
+    func testRunKeepsNonOverlappingAssignments() throws {
+        let (f, c) = try home()
+        let t1 = template(f, "刷牙")
+        let t2 = template(f, "刷牙", created: 600)
+        let weekdays = assign(t1, to: c, rule: .weekdays)
+        let weekends = assign(t2, to: c, created: 600, rule: .weekends)
+        let outcome = try tidy(f)
+        XCTAssertEqual(outcome.templatesMerged, 1)
+        XCTAssertEqual(outcome.assignmentsRetired, 0)
+        XCTAssertTrue(weekends.template === t1)
+        XCTAssertTrue(weekdays.isActive && weekends.isActive, "排程不重疊：兩筆都留")
+        XCTAssertTrue(tombstoneIds(f, kind: .assignment).isEmpty)
+    }
+
+    func testScanIsCleanAfterRun() throws {
+        let (f, c) = try home()
+        let t1 = template(f, "字體端正")
+        let t2 = template(f, "字體端正", created: 600)
+        template(f, "刷牙", key: "brush")
+        template(f, "Brush", key: "brush", created: 600)
+        reward(f, "貼紙")
+        reward(f, "貼紙", created: 600)
+        assign(t1, to: c)
+        assign(t2, to: c, created: 600)
+        try context.save()
+        XCTAssertTrue(DuplicateCatalogDetector.scan(family: f).needsTidy)
+        _ = try tidy(f)
+        XCTAssertFalse(DuplicateCatalogDetector.scan(family: f).needsTidy, "整理完不再出卡")
+    }
+
+    func testPhaseTwoDeletesDetachedTemplate() throws {
+        let suite = "DuplicateCatalogTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: DuplicateMergePhaseTwo.enabledKey)
+        let (f, _) = try home()
+        template(f, "字體端正")
+        let extra = template(f, "字體端正", created: 600)
+        _ = try tidy(f)
+        XCTAssertNil(extra.family)
+        let result = DuplicateMergePhaseTwo.runIfDue(context: context, mirroringActive: false,
+                                                     defaults: defaults, directory: dir)
+        XCTAssertTrue(result.ran)
+        XCTAssertTrue(extra.isDeleted || extra.modelContext == nil, "日誌裡脫離家庭的範本被刪")
+    }
+}
