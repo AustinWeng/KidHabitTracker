@@ -10,7 +10,7 @@
 
 ### 內容
 - 起因：同事案例（1.7 手機是建立者、同 Apple ID 的 iPad 用代碼加入＋私有庫鏡射）在 1.17.1 (14) 按「合併」之後，「新增任務 → 選擇範本」每個範本出現兩次、小孩今天同一項兩張卡。1.7 的快照不一定帶範本 id，iPad 加入時照標題新建、id 不同；合併只用 id 去重，同 id 的輸家也還掛在家庭裡。
-- 修了什麼（分支 `fix/1.17.5-template-dedupe`，報告 `docs/1.17.5/IMPL_REPORT_1.17.5.md`，規格 §9 F35、F36）：合併的範本／獎勵先在各家庭內同 id 收斂，再跨來源家庭三層配對（id → builtinKey → 標題且 isActive 相同），輸家脫離家庭，範本／獎勵不加墓碑（同 Apple ID 靠私有庫鏡射帶走合併結果）；同小孩同範本、排程重疊的重複指派收成一筆（多的停用並加指派墓碑）；範本／獎勵清單只列還在家庭裡的列；第二階段收脫離家庭的空列。
+- 修了什麼（分支 `fix/1.17.5-template-dedupe`，報告 `docs/1.17.5/IMPL_REPORT_1.17.5.md`，規格 §9 F35、F36）：合併的範本／獎勵先在各家庭內同 id 收斂，再跨來源家庭三層配對（id → builtinKey → 標題且 isActive 相同），輸家脫離家庭，範本／獎勵不加墓碑（同 Apple ID 靠私有庫鏡射帶走合併結果）；同小孩同範本、排程完全相等的重複指派收成一筆（同 id 的副本先收斂、不加墓碑；id 不同的多的停用並加指派墓碑；實例逐筆搬，不讓已審核紀錄被排程器刪掉）；範本／獎勵清單只列還在家庭裡的列；第二階段收脫離家庭的空列。
 - 不動線上格式：CloudKit schema、`FamilySnapshotData`、Production `appconfig-v1` 都沒改；沒改 `SnapshotMergeService`、`SnapshotSchema`、`CloudKitSyncService`、`Localizable.xcstrings`（沒有新字串）。
 
 ### 版本
