@@ -248,3 +248,54 @@ extension DuplicateCatalogTests {
         XCTAssertTrue(extra.isDeleted || extra.modelContext == nil, "日誌裡脫離家庭的範本被刪")
     }
 }
+
+// MARK: - 7. 原始碼掃描＋字串
+
+extension DuplicateCatalogTests {
+
+    private func source(_ relative: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        guard let text = try? String(contentsOf: root.appendingPathComponent(relative), encoding: .utf8) else {
+            throw XCTSkip("讀不到原始碼 \(relative)")
+        }
+        return text
+    }
+
+    private func occurrences(_ needle: String, in text: String) -> Int {
+        text.components(separatedBy: needle).count - 1
+    }
+
+    func testCardIsMountedAndGatedByPIN() throws {
+        let settings = try source("KidHabitTracker/Views/Parent/SettingsView.swift")
+        XCTAssertTrue(settings.contains("DuplicateCatalogCard()"), "設定 → 小孩管理掛了整理卡")
+        let dashboard = try source("KidHabitTracker/Views/Parent/DashboardView.swift")
+        XCTAssertTrue(dashboard.contains("DuplicateCatalogBanner()"), "總覽掛了整理橫幅")
+        let card = try source("KidHabitTracker/Views/Parent/DuplicateCatalogCard.swift")
+        XCTAssertEqual(occurrences("DuplicateCatalogMerge.run(", in: card), 1, "卡裡只有一處呼叫 run")
+        XCTAssertEqual(occurrences("runTidy(proof:", in: card), 2, "runTidy 只有定義＋一處呼叫")
+        XCTAssertTrue(card.contains("onVerifiedProof: { proof in runTidy(proof: proof) }"),
+                      "唯一的呼叫在 ParentPINGateSheet 的回呼內")
+        let engine = try source("KidHabitTracker/Services/DuplicateCatalogMerge.swift")
+        XCTAssertFalse(engine.contains("ParentPINProof.verify("), "憑證只在 PIN 閘門鑄造")
+    }
+
+    func testNewStringsHaveEnglishAndJapanese() throws {
+        func table(_ lang: String) throws -> [String: String] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: lang, ofType: "lproj"))
+            let url = try XCTUnwrap(Bundle(path: path)?.url(forResource: "Localizable", withExtension: "strings"))
+            return try XCTUnwrap(NSDictionary(contentsOf: url) as? [String: String])
+        }
+        let ja = try table("ja"), en = try table("en")
+        for key in DuplicateCatalogCopy.newKeys {
+            XCTAssertNotNil(en[key], "en 有：\(key)")
+            XCTAssertNotNil(ja[key], "ja 有：\(key)")
+            XCTAssertFalse(ja[key]?.contains("星") ?? false, "ja 用「ほし」：\(key)")
+        }
+        XCTAssertEqual(en[DuplicateCatalogCopy.titleKey], "Duplicate templates or rewards")
+        XCTAssertEqual(en[DuplicateCatalogCopy.tidyKey], "Tidy up")
+        XCTAssertEqual(en[DuplicateCatalogCopy.reviewAndTidyKey], "Review and tidy up")
+        XCTAssertEqual(ja[DuplicateCatalogCopy.titleKey], "テンプレートやごほうびが重複しています")
+        XCTAssertEqual(ja[DuplicateCatalogCopy.tidyKey], "整理する")
+        XCTAssertEqual(ja[DuplicateCatalogCopy.reviewAndTidyKey], "確認して整理")
+    }
+}

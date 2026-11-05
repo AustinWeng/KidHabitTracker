@@ -3091,6 +3091,10 @@ private struct SettingsChildrenSection: View {
             DuplicateMergeCard()
                 .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                 .listRowBackground(Color.clear)
+            // 1.17.5：主家庭內重複的範本／獎勵／指派（已經合併過的家庭用這張；沒有重複時什麼都不畫）。
+            DuplicateCatalogCard()
+                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                .listRowBackground(Color.clear)
             ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
                 HStack(spacing: 12) {
                     childAvatarThumb(child)
