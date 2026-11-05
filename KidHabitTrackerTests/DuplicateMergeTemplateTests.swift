@@ -318,6 +318,28 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         XCTAssertTrue(tombstoneIds(p.keeperFamily, kind: .assignment).isEmpty)
     }
 
+    /// Codex P1-1：保留小孩本來就掛著兩筆同 id 的指派（鏡射的同 id 不同物件）→ 收成一筆、不寫該 id 的墓碑。
+    func testSameIdAssignmentsOnKeeperCollapseWithoutTombstone() throws {
+        let p = try pair()
+        let t = template(p.keeperFamily, "刷牙")
+        let a1 = assign(t, to: p.keeperChild)
+        let a2 = assign(t, to: p.keeperChild, created: 30)
+        a2.id = a1.id
+        let past = TaskInstance(assignment: a2, date: Date().startOfDay.addingTimeInterval(-86_400))
+        past.status = .approved
+        context.insert(past)
+        try merge(p)
+        let active = (p.keeperChild.assignments ?? []).filter { $0.isActive && !$0.isDeleted && $0.template === t }
+        XCTAssertEqual(active.count, 1, "同 id 的兩筆收成一筆 isActive")
+        XCTAssertFalse(tombstoneIds(p.keeperFamily, kind: .assignment).contains(a1.id), "同 id 絕不寫墓碑")
+        XCTAssertTrue(past.assignment === active.first, "實例搬到留下的那筆")
+        let journal = try XCTUnwrap(DuplicateMergeJournal.load(directory: dir))
+        let emptied: TaskAssignment? = [a1, a2].first { $0 !== active.first }
+        XCTAssertNil(emptied?.assignedTo, "多出的同 id 指派從小孩拿掉（比照 moveRelations）")
+        XCTAssertTrue(journal.entries.contains { $0.kind == .assignment && $0.model == emptied?.persistentModelID },
+                      "記日誌")
+    }
+
     func testAssignmentWithoutTemplateIsUntouched() throws {
         let p = try pair()
         let t = template(p.keeperFamily, "刷牙")

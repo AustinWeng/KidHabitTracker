@@ -620,7 +620,30 @@ enum DuplicateFamilyMerge {
         // 停用、`assignedTo` 不動（留著當歷史，同 `TaskManagementView.deleteTemplates`），加 `.assignment` 墓碑（這些
         // id 彼此不同）。排程不重疊的（平日＋週末，1.13 起 UI 允許）各自留著。`template == nil` 的不碰。
         var retired: [TaskAssignment] = []
-        let active = (keeper.assignments ?? []).filter { $0.isActive && !$0.isDeleted && $0.template != nil }
+        // Codex P1-1：先把保留列底下同 id 的指派（鏡射的同 id 不同物件；`moveRelations` 只處理從輸家搬來的）收成
+        // 一筆——比照 `moveRelations` 的 emptied 路線：欄位取 `updatedAt` 新者、實例全部搬到留下的那筆、多出的
+        // `assignedTo = nil`、記日誌、**不加墓碑**（墓碑以 (id, kind) 為鍵，寫了會把留下的那筆一起判死）。
+        let rows = (keeper.assignments ?? []).filter { !$0.isDeleted }
+        for (_, sameId) in Dictionary(grouping: rows, by: \.id) where sameId.count > 1 {
+            let sorted = sameId.sorted { ($0.createdAt, $0.updatedAt) < ($1.createdAt, $1.updatedAt) }
+            let mine = sorted[0]
+            for copy in sorted.dropFirst() {
+                if copy.updatedAt > mine.updatedAt {
+                    mine.recurrenceRuleRaw = copy.recurrenceRuleRaw
+                    mine.startDate = copy.startDate
+                    mine.endDate = copy.endDate
+                    mine.isActive = copy.isActive
+                    mine.updatedAt = copy.updatedAt
+                    if let template = copy.template { mine.template = template }
+                }
+                for instance in copy.instances ?? [] { instance.assignment = mine }
+                copy.assignedTo = nil
+                retired.append(copy)
+            }
+        }
+        let active = (keeper.assignments ?? []).filter {
+            $0.isActive && !$0.isDeleted && $0.template != nil && $0.assignedTo === keeper
+        }
         for (_, group) in Dictionary(grouping: active, by: { $0.template?.id }) where group.count > 1 {
             let sorted = group.sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
             var keeps: [TaskAssignment] = []
@@ -634,7 +657,11 @@ enum DuplicateFamilyMerge {
                 for instance in extra.instances ?? [] { instance.assignment = keep }
                 extra.isActive = false
                 extra.updatedAt = now
-                keeperFamily.appendTombstone(id: extra.id, kind: .assignment, deletedAt: now)
+                // 再確認一次：留下的指派裡沒有同一個 id 才寫墓碑。
+                let idStillLive = (keeper.assignments ?? []).contains {
+                    $0 !== extra && $0.id == extra.id && !$0.isDeleted && $0.assignedTo === keeper
+                }
+                if !idStillLive { keeperFamily.appendTombstone(id: extra.id, kind: .assignment, deletedAt: now) }
                 retired.append(extra)
             }
         }
