@@ -19,7 +19,7 @@ Worktree：`scratchpad/kht-1175`，分支 `fix/1.17.5-template-dedupe`（base or
   2. 再跨來源家庭三層配對：同 `id` → 兩邊都非 nil 且相等的 `builtinKey` → 去頭尾空白的標題**且 `isActive` 相同**。
      逐個輸家家庭：每列配到 pool 裡還沒被同一個輸家配走的一列；沒配到的等這個輸家配完才加進 pool。同一個來源家庭裡不同 id 的同名列不互相合併。
   3. 合併規則：容器＝`createdAt` 最早（平手 `updatedAt`）；欄位取 `updatedAt` 新者；`builtinKey` 非 nil 勝；指派／兌換改指容器。
-  4. 輸家列 `family = nil`（不刪、不改 `isActive`）、記日誌；**不加任何範本／獎勵墓碑**。
+  4. 輸家列 `family = nil`（不刪、不改 `isActive`）、記日誌；**id 不同的輸家加墓碑；快照合併時墓碑只殺自己的 id、不順著標題配對殺活著的列**（整理卡審查補修 P1，取代補修 1 的「不加墓碑」，見下一節）。
 - **重複指派**（`dedupeLeaves` 開頭）：
   1. 先把保留列底下**同 id** 的指派（鏡射的同 id 不同物件）收成一筆：欄位取 `updatedAt` 新者、實例全部搬到留下的那筆、多出的 `assignedTo = nil`、記日誌、**不加墓碑**（比照 `moveRelations` 的 emptied 路線；審查補修 P1-1）。
   2. 再看 `isActive`、`template != nil`、同 `template?.id`、**排程完全相等**（`sameSchedule`：`recurrenceRuleRaw` 相同、`startDate` 同一天、`endDate` 兩邊都 nil 或同一天；審查補修 P1-2）的指派，收成一筆（`createdAt` 最早、平手比 id）；多出的 `isActive = false`、`updatedAt = now`、`assignedTo` 不動、記日誌，加 `.assignment` 墓碑（加之前再確認留下的指派裡沒有同一個 id）。其他（平日＋週末、平日＋每天、開始日不同）一律兩筆都留。
@@ -27,7 +27,7 @@ Worktree：`scratchpad/kht-1175`，分支 `fix/1.17.5-template-dedupe`（base or
 - **第二階段**：日誌裡的範本／獎勵，`(family == nil || 同 id 保留列還在) && 沒有 live 指派／兌換` 才刪；還掛著東西的不刪、`family == nil` 時接回主家庭、`kept += 1`。
 - **清單**：`Models/TaskTemplate+Live.swift` 的 `[TaskTemplate].live`／`[Reward].live`（`family != nil && !isDeleted`）；`TaskManagementView` 兩個 struct、`RewardManagementView`、`RewardShopView` 把 `@Query` 變數改名 `allTemplates`／`allRewards`、原名改成 `.live` 計算屬性；`ArchivedItemsView` 兩個清單套 `.live`，還原只對 `family != nil` 生效。
 
-### 為什麼不加範本／獎勵墓碑（指揮官決定，補修 1）
+### 為什麼不加範本／獎勵墓碑（指揮官決定，補修 1；**已由整理卡審查補修 P1 取代**，見文末「審查補修」）
 同事的重複只在同一個 Apple ID 的兩台，私有庫鏡射會把合併結果帶過去，不需要墓碑。其他 Apple ID 的成員裝置讀到只剩容器的快照時，
 `pairEntities` 第三層按標題把它那份配到容器、canonical 取遠端（容器）就收斂。反過來，若加了墓碑，建立者讀成員記錄時，成員那份（輸家 id）
 按標題配到本機容器、canonical 取成員那邊的輸家 id，`killingTombstone` 命中，容器會被停用。指派的墓碑保留：那些是不同 id，指派配對不走標題。
@@ -101,8 +101,8 @@ PR #17 的三層去重只在家長按合併卡時跑；合併卡的條件是 `Du
 
 ### 規則共用（`Services/DuplicateCatalogMerge.swift`）
 - `DuplicateFamilyMerge.pairAcrossSources`、`dedupeTemplates`、`dedupeRewards`、`sameSchedule` 由 `private` 開成 internal；抽出 `templateOrder`／`rewardOrder`（容器順序）、`collapseDuplicateAssignments(of:keeperFamily:now:context:)`（1.17.5 B 的同 id 收斂＋`sameSchedule` 收斂＋`moveInstances`＋墓碑前再確認）、`dedupeSameDayInstances(of:context:)`（審查補修 P3-10 的同指派同日去重）。`dedupeLeaves` 改呼叫這兩個，行為不變（既有 20＋5 支測試照綠）。
-- `DuplicateCatalogDetector.scan(family:)`：無副作用，只看主家庭 `!isDeleted` 的列。範本／獎勵把每列當成自己的來源交給同一個 `pairAcrossSources`，merge 回呼只記「誰併進誰」、不改欄位；只回 count > 1 的組（標題取容器、照容器順序）。指派：每位小孩 `isActive`、`template != nil` 的指派按**合併後**的範本 id 分組（見下方待決定 1），組內按 `sameSchedule` 分，只回 count > 1 的。`needsTidy`＝三種任一非空。
-- `DuplicateCatalogMerge.run(family:proof:now:context:journalDirectory:)`：範本／獎勵每列一個來源交給 `dedupeTemplates`／`dedupeRewards`（三層規則、容器、欄位取新、指派／兌換改指容器、輸家 `family = nil`、不加墓碑全部沿用 PR #17）；每位小孩跑 `collapseDuplicateAssignments` 與 `dedupeSameDayInstances`；`context.save()`（失敗 rollback、丟 `DuplicateMergeError.saveFailed`）。回傳 `Outcome(templatesMerged:rewardsMerged:assignmentsRetired:)`，前兩個是執行前偵測的組數，第三個是收掉／停用的指派筆數。
+- `DuplicateCatalogDetector.scan(family:)`：無副作用，只看主家庭 `!isDeleted` 的列。範本／獎勵把每列當成自己的來源交給同一個 `pairAcrossSources`，merge 回呼只記「誰併進誰」、不改欄位；只回 count > 1 的組（標題取容器、照容器順序）。指派：每位小孩 `isActive`、`template != nil` 的指派按**合併後**的範本 id 分組（見下方待決定 1），組內按 `sameSchedule` 分，只回 count > 1 的。`needsTidy`＝三種任一非空。（審查補修 P2 起：按 id 分組當來源、配對 `Probe` 替身並模擬欄位取新，見下方）
+- `DuplicateCatalogMerge.run(family:proof:now:context:journalDirectory:)`：範本／獎勵每列一個來源交給 `dedupeTemplates`／`dedupeRewards`（三層規則、容器、欄位取新、指派／兌換改指容器、輸家 `family = nil`、墓碑規則見下方審查補修 P1；其餘沿用 PR #17）；每位小孩跑 `collapseDuplicateAssignments` 與 `dedupeSameDayInstances`；`context.save()`（失敗 rollback、丟 `DuplicateMergeError.saveFailed`）。回傳 `Outcome(templatesMerged:rewardsMerged:assignmentsRetired:)`，前兩個是執行前偵測的組數，第三個是收掉／停用的指派筆數。（審查補修 P2 起：來源改成按 id 分組）
 - `proof: ParentPINProof` 必填；卡上唯一的呼叫在 `ParentPINGateSheet` 的 `onVerifiedProof` 回呼內；引擎檔不含 `ParentPINProof.verify(`。
 - **不做本機備份檔**：輸家列只是脫離家庭，第二階段預設關閉，不會被刪。
 
@@ -124,9 +124,18 @@ PR #17 的三層去重只在家長按合併卡時跑；合併卡的條件是 `Du
 ### 殘留與待指揮官決定
 1. **待決定：指派分組用「合併後」的範本 id**。簡報寫「按 `template?.id` 分組」；照字面，兩份不同 id 的「字體端正」各掛一筆指派時偵測會回 0 筆重複指派（卡上寫「0 筆重複的指派」），但執行時範本先合併、指派會被收掉 1 筆。我改成用偵測算出的容器 id 分組，卡上數字才和執行結果一致；`needsTidy` 不受影響。若要照字面，改 `DuplicateCatalogDetector.scan` 一行即可。
 2. **待決定：整理會重設日誌的 `phaseOneAt`／`exportSeenAt`**（比照 `runPhaseOne`）。既有日誌裡 1.17.4 的條目因此也要等下一次匯出才處理；第二階段預設關閉，實際影響為零。
-3. 偵測的 merge 回呼不模擬「欄位取新」（容器的標題／builtinKey 可能在真正合併時被較新的輸家改掉，影響後續標題配對）；極端情況下卡上組數與實際合併數可能差一組，整理完重新偵測會再出卡。
+3. ~~偵測的 merge 回呼不模擬「欄位取新」~~：審查補修 P2 已改成配對 `Probe` 替身並模擬配對會看的欄位（標題、isActive、updatedAt、builtinKey）。
 4. `Outcome.templatesMerged／rewardsMerged` 用執行前偵測的組數（同一條規則）。
 5. 失敗 alert 的內文沿用 `DuplicateMergeError.saveFailed` 的「合併沒有存成功…」，用語是「合併」不是「整理」；沒有另加字串（簡報沒寫）。
 6. Settings 的 List 裡整理卡沒有重複時是空的 VStack 列，與既有合併卡同樣寫法；沒有開模擬器目視。
 7. commit 署名：簡報寫 `Claude Fable 5.1`，實作者是 Opus 5.5，commit 結尾用 `Co-Authored-By: Claude Opus 5.5`。
 8. `SUBMISSION.md` 沒有「## 1.17.5 (15) …」標題，整理卡說明補在既有「## 1.17.5 合併工具的範本／獎勵去重」節內。
+
+### 審查補修（Codex 兩條，指揮官判定成立）
+- **P1 整理結果被雲端快照長回來**：id 不同的輸家沒有墓碑時，建立者下一輪 read-merge-write 讀到遠端仍有 A＋B，B 成了 remoteOnly 被重建。改法：
+  1. `dedupeTemplates`／`dedupeRewards` 的 merge 閉包在 `loser.id != container.id` 時 `appendTombstone(.template／.reward)`；同 id 的輸家絕不加。`runPhaseOne` 與整理卡兩條路都因此有墓碑。
+  2. `SnapshotMergeService` 範本段與獎勵段的 `pairing.both` 迴圈（只改這兩處）：canonical id 被墓碑判死、而本機那列 id 不同且沒被判死時，canonical 改用本機 id、不 remap、不停用，欄位仍按 updatedAt 取勝者。墓碑只殺它自己的 id，不順著標題配對殺掉另一個活著的列。
+  3. 殘留：守門判斷沿用既有 `killingTombstone(id:, updatedAt: winner.updatedAt)`；若本機 A 在墓碑之後又被編輯（winner＝A、時間晚於墓碑），`killingTombstone(B, A 的時間)` 會把 B 的墓碑判成「復活」而丟掉，B 下一輪可能再長回來。這是既有函式的時鐘語意，這次沒動（**待指揮官決定**是否改成用 `r.updatedAt` 判 B）。
+- **P2 整理時沒先做家庭內同 id 收斂**：新增 `DuplicateFamilyMerge.sameIdSources`（按 id 分組、每組一個來源），`run` 與 `scan` 都用它；偵測端配對 `Probe` 替身並模擬欄位取新，同 id 收斂後換了標題的列不會被誤配到別的同標題範本。
+- 測試：`SnapshotMergeTests` 加 4 支（遠端重複被本機墓碑擋掉；墓碑不殺按標題配到的活列＋指派不 remap；遠端墓碑照舊殺本機重複；獎勵同第二支）；`DuplicateCatalogTests` 加 2 支（同 id 先收斂；整理後拿舊快照當遠端合併，B 不長回來、A 不被停用）。紅：P2 2 處斷言、P1 共 11 處斷言（含改回的墓碑斷言）。
+- 既有測試改期待值：`DuplicateMergeTemplateTests.testSameTitleDifferentIdMergesAcrossFamilies`（改回「輸家 id 有墓碑、容器沒有」）、`testRewardsMergeByTitleAndId`（「id 不同的 lSticker 有墓碑、同 id 的 lPark 與容器沒有」）；`DuplicateCatalogTests` 自己的兩支墓碑斷言同步改。同 id 的兩支（`testSameIdMergesWithoutTombstone`、`testSameIdWithinOneFamilyCollapses`）維持「沒有墓碑」。
