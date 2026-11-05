@@ -14,7 +14,8 @@ import SwiftData
 //   第一階段（一次存檔，存檔前寫本機備份）：只搬關係、合併欄位；葉節點的同 id 重複直接刪；
 //     被清空的 Family／小孩列／指派／範本／獎勵記進日誌
 //     ▼  這台觀察到一次「開始時間晚於第一階段」的成功鏡射匯出，再過 10 分鐘（鏡射沒開＝立刻）
-//   第二階段：只刪日誌裡、而且再確認一次「沒有任何關係、同 id 的保留列還在」的列
+//   第二階段：只刪日誌裡、而且再確認一次「沒有任何關係、同 id 的保留列還在」的列（1.17.5：範本／獎勵改成
+//     「脫離家庭或同 id 的保留列還在」＋沒有指派／兌換；還掛著東西的接回主家庭）
 //
 // 紅線：
 //   * 同 id 合併**絕不寫 `.profile` 刪除標記**（標記以 (id, kind) 為鍵，寫了就把保留列一起判死）。
@@ -950,11 +951,14 @@ enum DuplicateMergePhaseTwo {
         let templates = (try? context.fetch(FetchDescriptor<TaskTemplate>())) ?? []
         for entry in entries[.template] ?? [] {
             guard let row = templates.first(where: { $0.persistentModelID == entry.model }), !row.isDeleted else { continue }
+            // 1.17.5 C：第一階段的輸家範本已脫離家庭（id 可能和容器不同）。脫離家庭或同 id 的保留列還在，而且
+            // 沒有指派＝刪；還掛著東西的不刪、接回主家庭（比照小孩段）。
             let keeperExists = templates.contains { $0 !== row && $0.id == row.id && !$0.isDeleted }
-            if keeperExists && DuplicateFamilyDetector.live(row.assignments).isEmpty {
+            if (row.family == nil || keeperExists) && DuplicateFamilyDetector.live(row.assignments).isEmpty {
                 context.delete(row)
                 result.deleted += 1
             } else {
+                if row.family == nil { row.family = families(in: context).primary }
                 result.kept += 1
             }
         }
@@ -962,10 +966,11 @@ enum DuplicateMergePhaseTwo {
         for entry in entries[.reward] ?? [] {
             guard let row = rewards.first(where: { $0.persistentModelID == entry.model }), !row.isDeleted else { continue }
             let keeperExists = rewards.contains { $0 !== row && $0.id == row.id && !$0.isDeleted }
-            if keeperExists && DuplicateFamilyDetector.live(row.redemptions).isEmpty {
+            if (row.family == nil || keeperExists) && DuplicateFamilyDetector.live(row.redemptions).isEmpty {
                 context.delete(row)
                 result.deleted += 1
             } else {
+                if row.family == nil { row.family = families(in: context).primary }
                 result.kept += 1
             }
         }

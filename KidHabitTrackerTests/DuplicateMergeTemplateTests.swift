@@ -280,4 +280,42 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         try merge(p)
         XCTAssertTrue(a1.isActive && a2.isActive, "template == nil 的指派不碰")
     }
+
+    // MARK: - 7. 第二階段（C）
+
+    func testPhaseTwoDeletesDetachedEmptyTemplatesAndReattachesBusyOnes() throws {
+        let suite = "DuplicateMergeTemplateTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: DuplicateMergePhaseTwo.enabledKey)
+
+        let p = try pair()
+        let shared = UUID()
+        template(p.keeperFamily, "刷牙")
+        let lBrush = template(p.loserFamily, "刷牙", created: 600)        // id 不同、沒有指派 → 刪
+        template(p.keeperFamily, "練琴")
+        let lPiano = template(p.loserFamily, "練琴", created: 600)        // id 不同、之後被掛上指派 → 接回
+        template(p.keeperFamily, "跳繩", id: shared)
+        let lRope = template(p.loserFamily, "跳繩", id: shared, created: 600)  // 同 id → 刪
+        let kSticker = reward(p.keeperFamily, "貼紙")
+        let lSticker = reward(p.loserFamily, "貼紙", created: 600)
+        _ = kSticker
+        try merge(p)
+        XCTAssertNil(lPiano.family)
+
+        // 第一階段之後、第二階段之前：另一台還沒匯入搬移，在輸家範本上又掛了一筆指派。
+        let late = assign(lPiano, to: p.keeperChild, created: 900)
+        try context.save()
+
+        let result = DuplicateMergePhaseTwo.runIfDue(context: context, mirroringActive: false,
+                                                     defaults: defaults, directory: dir)
+        XCTAssertTrue(result.ran)
+        XCTAssertTrue(lBrush.isDeleted || lBrush.modelContext == nil, "脫離家庭、沒有指派的範本被刪")
+        XCTAssertTrue(lRope.isDeleted || lRope.modelContext == nil, "同 id 的照舊刪")
+        XCTAssertTrue(lSticker.isDeleted || lSticker.modelContext == nil, "脫離家庭、沒有兌換的獎勵被刪")
+        XCTAssertFalse(lPiano.isDeleted, "還掛著指派的不刪")
+        XCTAssertTrue(lPiano.family === p.keeperFamily, "接回主家庭")
+        XCTAssertTrue(late.template === lPiano)
+        XCTAssertGreaterThanOrEqual(result.kept, 1)
+    }
 }
