@@ -91,3 +91,42 @@ P1-3b 之後（`H1_green.log`）同三類：20／0、15／0、5／0。
 - （已處理）P1-3 原本把多餘的 approved 留在停用指派上，下次排程會再生一張 pending；`H1_red` 實跑重現後依指揮官決定改成搬到留下的指派（P1-3b）。
 - **F37 同 id 指派搬實例後同日兩筆已審核會被排程器收掉**（1.17.4 既有行為，這次不改）：同 id 指派收斂（P1-1）與 `moveRelations` 都把實例全部搬到留下的那筆；兩份同 id 指派上各有一筆 id 不同、同一天、都已審核的實例時，搬完後同一指派同日兩筆，`generateTodaysTasks` 的同指派同日分支會不分狀態刪掉非 canonical 那筆（已發的星星對不到紀錄）。同 id 的實例由 `instanceWinner` 收，不受影響。
 - 畫面沒有開模擬器目視（D 只有編譯與原始碼掃描）；沒跑全量。
+
+---
+
+## 第二段：整理卡（分支 `fix/1.17.5-catalog-tidy`，自 main b9f6c53）
+
+### 起因
+PR #17 的三層去重只在家長按合併卡時跑；合併卡的條件是 `DuplicateScan.needsMerge`（同一家庭多份或小孩重複）。1.17.4 合併後輸家家庭變空殼，`relatedGroup` 不把沒有小孩的 Family 算進群組，所以已經在 1.17.1 (14) 按過合併的家庭不會再看到合併卡，主家庭裡同標題不同 id 的範本／獎勵各兩份、同小孩同範本兩筆指派留著。這一段補一張家長確認後才跑的「整理」卡，直接在主家庭內去重。線上格式（CloudKit schema、`FamilySnapshotData`、Production `appconfig-v1`）不動。
+
+### 規則共用（`Services/DuplicateCatalogMerge.swift`）
+- `DuplicateFamilyMerge.pairAcrossSources`、`dedupeTemplates`、`dedupeRewards`、`sameSchedule` 由 `private` 開成 internal；抽出 `templateOrder`／`rewardOrder`（容器順序）、`collapseDuplicateAssignments(of:keeperFamily:now:context:)`（1.17.5 B 的同 id 收斂＋`sameSchedule` 收斂＋`moveInstances`＋墓碑前再確認）、`dedupeSameDayInstances(of:context:)`（審查補修 P3-10 的同指派同日去重）。`dedupeLeaves` 改呼叫這兩個，行為不變（既有 20＋5 支測試照綠）。
+- `DuplicateCatalogDetector.scan(family:)`：無副作用，只看主家庭 `!isDeleted` 的列。範本／獎勵把每列當成自己的來源交給同一個 `pairAcrossSources`，merge 回呼只記「誰併進誰」、不改欄位；只回 count > 1 的組（標題取容器、照容器順序）。指派：每位小孩 `isActive`、`template != nil` 的指派按**合併後**的範本 id 分組（見下方待決定 1），組內按 `sameSchedule` 分，只回 count > 1 的。`needsTidy`＝三種任一非空。
+- `DuplicateCatalogMerge.run(family:proof:now:context:journalDirectory:)`：範本／獎勵每列一個來源交給 `dedupeTemplates`／`dedupeRewards`（三層規則、容器、欄位取新、指派／兌換改指容器、輸家 `family = nil`、不加墓碑全部沿用 PR #17）；每位小孩跑 `collapseDuplicateAssignments` 與 `dedupeSameDayInstances`；`context.save()`（失敗 rollback、丟 `DuplicateMergeError.saveFailed`）。回傳 `Outcome(templatesMerged:rewardsMerged:assignmentsRetired:)`，前兩個是執行前偵測的組數，第三個是收掉／停用的指派筆數。
+- `proof: ParentPINProof` 必填；卡上唯一的呼叫在 `ParentPINGateSheet` 的 `onVerifiedProof` 回呼內；引擎檔不含 `ParentPINProof.verify(`。
+- **不做本機備份檔**：輸家列只是脫離家庭，第二階段預設關閉，不會被刪。
+
+### 日誌
+- 寫進同一個 `DuplicateMergeJournal`（既有就接著寫、沒有就新建），kind 用 `.template`／`.reward`／`.assignment`；有東西可記時才寫。比照第一階段重設 `phaseOneAt = now`、`exportSeenAt = nil`，第二階段要等這次整理之後的成功匯出（見待決定 2）。
+- 寫入失敗照 1.17.4：`DuplicateMergeJournal.write` 記診斷到 `duplicateMerge.lastJournalError`（同步實驗室顯示），整理本身已存檔。
+
+### 畫面（`Views/Parent/DuplicateCatalogCard.swift`）
+- `DuplicateCatalogCard` 掛在 `SettingsView` 的 `DuplicateMergeCard()` 之後；`DuplicateCatalogBanner` 掛在 `DashboardView` 的 `DuplicateMergeBanner()` 之後，點了用 sheet 開整理卡（同合併橫幅）。`needsTidy` 為 false 時不畫內容。PIN 閘、完成／失敗 alert、按完同步一輪都比照 `DuplicateMergeCard`。
+- 字串（`Localizable.xcstrings`，comment「1.17.5 重複範本整理」，三語）新增 8 個鍵：
+  `有重複的範本或獎勵`、`這個家庭有 %lld 組重複的範本、%lld 組重複的獎勵、%lld 筆重複的指派。…不受影響。`、`%@ ×%lld`、`整理`、`檢視並整理`、`已整理：範本 %lld 組、獎勵 %lld 組、指派 %lld 筆`、`整理失敗`、`輸入家長 PIN 以整理重複的範本與獎勵。`。區段標題沿用既有的「任務範本」「獎勵」。用 Python 讀 JSON 加鍵、插在原檔排序位置、`ensure_ascii=False`、indent 2 寫回；diff 只有新增。`plutil -lint` 對這個 JSON 檔（含 main 原檔）一律回「Unexpected character {」，改用 `plutil -convert json -o /dev/null` 與 `json.load` 驗證可解析。
+
+### 測試（`KidHabitTrackerTests/DuplicateCatalogTests.swift`，11 支）
+偵測 4（同標題不同 id、同 builtinKey 不同標題、isActive 不同與單一不成組、獎勵＋指派；每支都確認 `hasChanges == false`）；執行 5（範本＋指派收斂＋今天一張卡、獎勵＋兌換、排程不重疊兩筆都留、整理後 `needsTidy == false`、第二階段刪脫離家庭的範本）；原始碼掃描 1；字串三語 1。每項先跑紅（A1：3 支紅、A2：19 處斷言紅、B：24 處斷言紅）再修綠。
+
+### 回歸（iPhone 17e，序列、單類 300 秒上限）
+`DuplicateCatalogTests` 11/11、`DuplicateMergeTemplateTests` 20/20、`DuplicateMergeReviewTests` 15/15、`DuplicateAssignmentTests` 5/5、`RecentDeletionsModelTests` 14/14、`FamilyLifecycleTests` 25/25，全綠，既有測試沒改期待值。沒跑全量（留指揮官）。
+
+### 殘留與待指揮官決定
+1. **待決定：指派分組用「合併後」的範本 id**。簡報寫「按 `template?.id` 分組」；照字面，兩份不同 id 的「字體端正」各掛一筆指派時偵測會回 0 筆重複指派（卡上寫「0 筆重複的指派」），但執行時範本先合併、指派會被收掉 1 筆。我改成用偵測算出的容器 id 分組，卡上數字才和執行結果一致；`needsTidy` 不受影響。若要照字面，改 `DuplicateCatalogDetector.scan` 一行即可。
+2. **待決定：整理會重設日誌的 `phaseOneAt`／`exportSeenAt`**（比照 `runPhaseOne`）。既有日誌裡 1.17.4 的條目因此也要等下一次匯出才處理；第二階段預設關閉，實際影響為零。
+3. 偵測的 merge 回呼不模擬「欄位取新」（容器的標題／builtinKey 可能在真正合併時被較新的輸家改掉，影響後續標題配對）；極端情況下卡上組數與實際合併數可能差一組，整理完重新偵測會再出卡。
+4. `Outcome.templatesMerged／rewardsMerged` 用執行前偵測的組數（同一條規則）。
+5. 失敗 alert 的內文沿用 `DuplicateMergeError.saveFailed` 的「合併沒有存成功…」，用語是「合併」不是「整理」；沒有另加字串（簡報沒寫）。
+6. Settings 的 List 裡整理卡沒有重複時是空的 VStack 列，與既有合併卡同樣寫法；沒有開模擬器目視。
+7. commit 署名：簡報寫 `Claude Fable 5.1`，實作者是 Opus 5.5，commit 結尾用 `Co-Authored-By: Claude Opus 5.5`。
+8. `SUBMISSION.md` 沒有「## 1.17.5 (15) …」標題，整理卡說明補在既有「## 1.17.5 合併工具的範本／獎勵去重」節內。
