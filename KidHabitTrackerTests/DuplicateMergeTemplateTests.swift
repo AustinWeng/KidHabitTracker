@@ -130,8 +130,10 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         XCTAssertFalse(lBrush.isDeleted, "第一階段只脫離、不刪")
         XCTAssertTrue(la.template === kBrush, "輸家的指派改指容器")
         XCTAssertTrue(lp.template === kPiano)
-        // 指揮官決定（補修 1）：範本／獎勵輸家不加墓碑（鏡射會帶走合併結果；墓碑反而會讓別台按標題配到容器時殺掉它）。
-        XCTAssertTrue(tombstoneIds(p.keeperFamily, kind: .template).isEmpty, "沒有任何範本墓碑")
+        // 1.17.5 整理卡審查補修 P1（指揮官決定）：id 不同的輸家加墓碑（否則雲端舊快照會把它長回來）；容器沒有。
+        // 快照合併時墓碑只殺自己的 id、不順著標題配對殺活著的列（`SnapshotMergeService` 範本／獎勵段的守門）。
+        XCTAssertEqual(tombstoneIds(p.keeperFamily, kind: .template), [lBrush.id, lPiano.id], "輸家 id 有墓碑")
+        XCTAssertTrue(tombstoneIds(p.keeperFamily, kind: .template).isDisjoint(with: [kBrush.id, kPiano.id]), "容器沒有")
         let journal = try XCTUnwrap(DuplicateMergeJournal.load(directory: dir))
         XCTAssertEqual(Set(journal.entries.filter { $0.kind == .template }.map(\.entityId)), [lBrush.id, lPiano.id])
     }
@@ -265,7 +267,8 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         XCTAssertNil(lPark.family)
         XCTAssertTrue(r1.reward === kSticker, "兌換改指容器")
         XCTAssertTrue(r2.reward === kPark)
-        XCTAssertTrue(tombstoneIds(p.keeperFamily, kind: .reward).isEmpty, "沒有任何獎勵墓碑")
+        XCTAssertEqual(tombstoneIds(p.keeperFamily, kind: .reward), [lSticker.id], "id 不同的輸家有墓碑；同 id 的絕不加")
+        XCTAssertTrue(tombstoneIds(p.keeperFamily, kind: .reward).isDisjoint(with: [kSticker.id, kPark.id]), "容器沒有")
     }
 
     // MARK: - 6. 同小孩同範本的重複指派（B）

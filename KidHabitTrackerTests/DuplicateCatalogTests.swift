@@ -172,7 +172,7 @@ extension DuplicateCatalogTests {
         XCTAssertEqual(active.count, 1, "收成一筆 isActive")
         XCTAssertTrue(active.first === ka)
         XCTAssertTrue(past.assignment === ka, "已核准的紀錄搬到留下的指派")
-        XCTAssertTrue(tombstoneIds(f, kind: .template).isEmpty, "沒有範本墓碑")
+        XCTAssertEqual(tombstoneIds(f, kind: .template), [extra.id], "id 不同的輸家有墓碑、容器沒有")
         XCTAssertTrue(tombstoneIds(f, kind: .assignment).contains(la.id), "多餘指派有墓碑")
         XCTAssertFalse(tombstoneIds(f, kind: .assignment).contains(ka.id))
         let journal = try XCTUnwrap(DuplicateMergeJournal.load(directory: dir))
@@ -197,7 +197,7 @@ extension DuplicateCatalogTests {
         XCTAssertEqual((f.rewards ?? []).filter { !$0.isDeleted && $0.title == "貼紙" }.count, 1)
         XCTAssertNil(extra.family)
         XCTAssertTrue(r.reward === keep, "兌換改指容器")
-        XCTAssertTrue(tombstoneIds(f, kind: .reward).isEmpty, "沒有獎勵墓碑")
+        XCTAssertEqual(tombstoneIds(f, kind: .reward), [extra.id], "id 不同的輸家有墓碑、容器沒有")
         let journal = try XCTUnwrap(DuplicateMergeJournal.load(directory: dir))
         XCTAssertTrue(journal.entries.contains { $0.kind == .reward && $0.entityId == extra.id })
     }
@@ -329,5 +329,35 @@ extension DuplicateCatalogTests {
         XCTAssertEqual(onOld.template?.id, yId, "Y 舊列的指派留在 Y、不是搬到 X")
         XCTAssertEqual(onNew.template?.id, yId)
         XCTAssertFalse(DuplicateCatalogDetector.scan(family: f).needsTidy)
+    }
+}
+
+// MARK: - 審查補修 P1：整理結果不會被雲端舊快照長回來
+
+extension DuplicateCatalogTests {
+
+    func testTidyResultSurvivesMergeWithStaleRemote() throws {
+        let (f, c) = try home()
+        let a = template(f, "字體端正")
+        let b = template(f, "字體端正", created: 600)
+        let ra = reward(f, "貼紙")
+        let rb = reward(f, "貼紙", created: 600)
+        assign(a, to: c)
+        assign(b, to: c, created: 600)
+        try context.save()
+        let stale = FamilySnapshotData(from: f, profiles: f.profiles ?? [], hiddenChildIds: [])
+        XCTAssertEqual(Set(stale.taskTemplates.compactMap(\.id)), [a.id, b.id])
+
+        _ = try tidy(f)
+        let local = FamilySnapshotData(from: f, profiles: f.profiles ?? [], hiddenChildIds: [])
+        let res = SnapshotMergeService.merge(local: local, remote: stale)
+        let ids = Set(res.merged.taskTemplates.compactMap(\.id))
+        XCTAssertFalse(ids.contains(b.id), "B 沒有長回來")
+        XCTAssertTrue(ids.contains(a.id))
+        XCTAssertFalse(res.deactivateTemplateIds.contains(a.id), "沒有要停用 A")
+        let rewardIds = Set(res.merged.rewards.compactMap(\.id))
+        XCTAssertFalse(rewardIds.contains(rb.id))
+        XCTAssertTrue(rewardIds.contains(ra.id))
+        XCTAssertFalse(res.deactivateRewardIds.contains(ra.id))
     }
 }

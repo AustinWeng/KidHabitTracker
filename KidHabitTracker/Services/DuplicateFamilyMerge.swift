@@ -478,9 +478,10 @@ enum DuplicateFamilyMerge {
 
     /// 容器＝`createdAt` 最早（平手比 `updatedAt`）；欄位取 `updatedAt` 新者；`builtinKey` 非 nil 勝。輸家的指派
     /// 改指容器；輸家本身脫離家庭（`family = nil`，不刪、不改 `isActive`）記日誌，第二階段才刪。
-    /// **不加任何墓碑**（指揮官決定）：同 Apple ID 的另一台靠私有庫鏡射拿到合併結果；其他 Apple ID 的成員讀到只剩
-    /// 容器的快照時，`pairEntities` 按標題把它那份配到容器、canonical 取遠端（容器）就收斂。墓碑反而會讓建立者讀
-    /// 成員記錄時，把按標題配到容器的那份判死（canonical 取成員那邊的輸家 id），連容器一起停用。
+    /// 墓碑（1.17.5 整理卡審查補修 P1，取代先前的「不加墓碑」）：**id 不同的輸家加墓碑**，否則建立者下一輪
+    /// read-merge-write 時遠端仍有 A＋B，B 變 remoteOnly 被重建。先前怕的「成員快照只有 B、按標題配到本機 A、
+    /// canonical 取 B 被墓碑判死、連 A 一起停用」由 `SnapshotMergeService` 範本／獎勵段的守門處理：墓碑只殺
+    /// 它自己的 id，canonical 被判死而本機那列 id 不同、還活著時改用本機 id。同 id 的輸家絕不加墓碑。
     static func dedupeTemplates(sources: [[TaskTemplate]], keeperFamily: Family, now: Date) -> [TaskTemplate] {
         var losers: [TaskTemplate] = []
         let order = templateOrder
@@ -504,6 +505,10 @@ enum DuplicateFamilyMerge {
             }
             if container.builtinKey == nil { container.builtinKey = loser.builtinKey }
             for assignment in loser.assignments ?? [] { assignment.template = container }
+            // 1.17.5 整理卡審查補修 P1：id 不同的輸家加墓碑（雲端舊快照才不會把它長回來）；同 id 的絕不加。
+            if loser.id != container.id {
+                keeperFamily.appendTombstone(id: loser.id, kind: .template, deletedAt: now)
+            }
             loser.family = nil
             losers.append(loser)
             return container
@@ -511,7 +516,7 @@ enum DuplicateFamilyMerge {
         return losers
     }
 
-    /// 同 `dedupeTemplates`；輸家的兌換改指容器，同樣不加墓碑。
+    /// 同 `dedupeTemplates`；輸家的兌換改指容器，id 不同的輸家同樣加墓碑。
     static func dedupeRewards(sources: [[Reward]], keeperFamily: Family, now: Date) -> [Reward] {
         var losers: [Reward] = []
         let order = rewardOrder
@@ -533,6 +538,9 @@ enum DuplicateFamilyMerge {
             }
             if container.builtinKey == nil { container.builtinKey = loser.builtinKey }
             for r in loser.redemptions ?? [] { r.reward = container }
+            if loser.id != container.id {
+                keeperFamily.appendTombstone(id: loser.id, kind: .reward, deletedAt: now)
+            }
             loser.family = nil
             losers.append(loser)
             return container
