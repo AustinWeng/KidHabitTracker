@@ -218,6 +218,32 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         XCTAssertTrue(tombstoneIds(p.keeperFamily, kind: .template).isEmpty, "沒有任何範本墓碑")
     }
 
+    /// 補修 4：保留 1.17.4 的行為——同一個家庭內同 id 兩列（鏡射情境）先收成一列，再跨家庭配對。
+    func testSameIdWithinOneFamilyCollapses() throws {
+        let p = try pair()
+        let shared = UUID()
+        let first = template(p.keeperFamily, "刷牙", id: shared)
+        let mirrored = template(p.keeperFamily, "刷牙", id: shared, created: 60, updated: 120)
+        mirrored.pointValue = 4
+        let a = assign(mirrored, to: p.keeperChild, created: 60)
+        let sharedReward = UUID()
+        reward(p.loserFamily, "貼紙", id: sharedReward, created: 600)
+        let lr2 = reward(p.loserFamily, "貼紙", id: sharedReward, created: 660)
+        try merge(p)
+        XCTAssertEqual(liveTemplates(p.keeperFamily, titled: "刷牙").count, 1, "同一家庭內同 id 收成一列")
+        XCTAssertTrue(first.family === p.keeperFamily, "容器＝createdAt 最早")
+        XCTAssertNil(mirrored.family, "收斂掉的列脫離家庭")
+        XCTAssertEqual(first.pointValue, 4, "欄位取 updatedAt 新者")
+        XCTAssertTrue(a.template === first, "指派改指容器")
+        XCTAssertEqual((p.keeperFamily.rewards ?? []).filter { !$0.isDeleted && $0.title == "貼紙" }.count, 1,
+                       "輸家家庭內同 id 的獎勵也先收成一列")
+        XCTAssertNil(lr2.family)
+        XCTAssertTrue(tombstoneIds(p.keeperFamily, kind: .template).isEmpty, "不加墓碑")
+        XCTAssertTrue(tombstoneIds(p.keeperFamily, kind: .reward).isEmpty)
+        let journal = try XCTUnwrap(DuplicateMergeJournal.load(directory: dir))
+        XCTAssertTrue(journal.entries.contains { $0.kind == .template && $0.model == mirrored.persistentModelID }, "記日誌")
+    }
+
     // MARK: - 5. 獎勵
 
     func testRewardsMergeByTitleAndId() throws {

@@ -414,6 +414,22 @@ enum DuplicateFamilyMerge {
         isActive: (Row) -> Bool,
         merge: (Row, Row) -> Row
     ) {
+        // 補修 4（保留 1.17.4 的行為）：先在每個來源家庭各自把同 id 的列收成一列（同一個 `merge`：容器、欄位、
+        // builtinKey 規則相同，收掉的列脫離家庭、記日誌、不加墓碑），然後才跨家庭配對。
+        func collapsingSameId(_ rows: [Row]) -> [Row] {
+            var result: [Row] = []
+            var slotById: [UUID: Int] = [:]
+            for row in rows.sorted(by: order) {
+                if let slot = slotById[id(row)] {
+                    result[slot] = merge(result[slot], row)
+                } else {
+                    slotById[id(row)] = result.count
+                    result.append(row)
+                }
+            }
+            return result
+        }
+        let sources = sources.map(collapsingSameId)
         guard let first = sources.first else { return }
         var pool = first.sorted(by: order)
         for source in sources.dropFirst() {
