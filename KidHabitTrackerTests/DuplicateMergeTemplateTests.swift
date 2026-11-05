@@ -232,4 +232,52 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         XCTAssertFalse(tombs.contains(kSticker.id))
         XCTAssertFalse(tombs.contains(shared), "同 id 絕不加墓碑")
     }
+
+    // MARK: - 6. 同小孩同範本的重複指派（B）
+
+    func testDuplicateAssignmentsCollapseAfterTemplateMerge() throws {
+        let p = try pair()
+        let kBrush = template(p.keeperFamily, "刷牙")
+        let lBrush = template(p.loserFamily, "刷牙", created: 600)
+        let ka = assign(kBrush, to: p.keeperChild)
+        let la = assign(lBrush, to: p.loserChild, created: 600)
+        let today = Date().startOfDay
+        let kToday = TaskInstance(assignment: ka, date: today)
+        context.insert(kToday)
+        let lToday = TaskInstance(assignment: la, date: today)
+        context.insert(lToday)
+        let lPast = TaskInstance(assignment: la, date: today.addingTimeInterval(-86_400))
+        lPast.status = .approved
+        context.insert(lPast)
+        try merge(p)
+
+        let active = (p.keeperChild.assignments ?? []).filter { $0.isActive && !$0.isDeleted && $0.template === kBrush }
+        XCTAssertEqual(active.count, 1, "同一個範本只留一筆 isActive 的指派")
+        XCTAssertTrue(active.first === ka, "留 createdAt 最早的")
+        XCTAssertTrue(lPast.assignment === ka, "實例搬到留下的那筆")
+        XCTAssertFalse(la.isActive, "多出來的指派停用、留著當歷史")
+        XCTAssertTrue(la.assignedTo === p.keeperChild, "assignedTo 不動")
+        let tombs = tombstoneIds(p.keeperFamily, kind: .assignment)
+        XCTAssertTrue(tombs.contains(la.id), "多出的指派有墓碑")
+        XCTAssertFalse(tombs.contains(ka.id), "留下的那筆沒有")
+        let journal = try XCTUnwrap(DuplicateMergeJournal.load(directory: dir))
+        XCTAssertTrue(journal.entries.contains { $0.kind == .assignment && $0.entityId == la.id }, "記進日誌")
+
+        TaskSchedulerService.generateTodaysTasks(in: context, for: p.keeperFamily)
+        try context.save()
+        let todays = (p.keeperChild.assignments ?? []).flatMap { $0.instances ?? [] }
+            .filter { !$0.isDeleted && $0.date.isSameDay(as: Date()) }
+        XCTAssertEqual(todays.count, 1, "今天只有一張卡")
+    }
+
+    func testAssignmentWithoutTemplateIsUntouched() throws {
+        let p = try pair()
+        let t = template(p.keeperFamily, "刷牙")
+        let a1 = assign(t, to: p.keeperChild)
+        let a2 = assign(t, to: p.loserChild, created: 600)
+        a1.template = nil
+        a2.template = nil
+        try merge(p)
+        XCTAssertTrue(a1.isActive && a2.isActive, "template == nil 的指派不碰")
+    }
 }

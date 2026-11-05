@@ -339,7 +339,7 @@ enum DuplicateFamilyMerge {
                 journalProfiles.append(loser)
                 replacementsByObject.append((loser, merge.keeper))
             }
-            dedupeLeaves(of: merge.keeper, context: context)
+            journalAssignments += dedupeLeaves(of: merge.keeper, keeperFamily: keeperFamily, now: now, context: context)
         }
 
         do {
@@ -590,8 +590,25 @@ enum DuplicateFamilyMerge {
     }
 
     /// 搬完之後，保留列底下同 id 的葉節點收成一筆：實例（規則 3，`instanceWinner`）、兌換（規則 4）、成長、約定
-    /// （`updatedAt` 新者）、徽章（同 `badgeId` 留 `earnedAt` 早者）。日記不收。
-    private static func dedupeLeaves(of keeper: UserProfile, context: ModelContext) {
+    /// （`updatedAt` 新者）、徽章（同 `badgeId` 留 `earnedAt` 早者）。日記不收。回傳 1.17.5 B 停用的指派（記日誌）。
+    private static func dedupeLeaves(of keeper: UserProfile, keeperFamily: Family, now: Date,
+                                     context: ModelContext) -> [TaskAssignment] {
+        // 1.17.5 B：範本合併後，同一個小孩同一個範本的 isActive 指派收成一筆（`createdAt` 最早、平手比 id），
+        // 其他指派的實例搬過去（下面的同日去重再收）；多出來的停用、`assignedTo` 不動（留著當歷史，同
+        // `TaskManagementView.deleteTemplates`），加 `.assignment` 墓碑（這些 id 彼此不同）。`template == nil` 的不碰。
+        var retired: [TaskAssignment] = []
+        let active = (keeper.assignments ?? []).filter { $0.isActive && !$0.isDeleted && $0.template != nil }
+        for (_, group) in Dictionary(grouping: active, by: { $0.template?.id }) where group.count > 1 {
+            let sorted = group.sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+            let keep = sorted[0]
+            for extra in sorted.dropFirst() {
+                for instance in extra.instances ?? [] { instance.assignment = keep }
+                extra.isActive = false
+                extra.updatedAt = now
+                keeperFamily.appendTombstone(id: extra.id, kind: .assignment, deletedAt: now)
+                retired.append(extra)
+            }
+        }
         let instances = (keeper.assignments ?? []).flatMap { $0.instances ?? [] } + (keeper.makeupInstances ?? [])
         for (_, rows) in Dictionary(grouping: instances, by: \.id) where rows.count > 1 {
             let winner = instanceWinner(rows)
@@ -630,6 +647,7 @@ enum DuplicateFamilyMerge {
             let winner = rows.min { $0.earnedAt < $1.earnedAt }
             for row in rows where row !== winner { context.delete(row) }
         }
+        return retired
     }
 
     /// 規則 3（`SnapshotMergeService.instanceWinner`）套在多列上：兩兩比，勝者留下。
