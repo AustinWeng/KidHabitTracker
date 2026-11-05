@@ -135,7 +135,7 @@ PR #17 的三層去重只在家長按合併卡時跑；合併卡的條件是 `Du
 - **P1 整理結果被雲端快照長回來**：id 不同的輸家沒有墓碑時，建立者下一輪 read-merge-write 讀到遠端仍有 A＋B，B 成了 remoteOnly 被重建。改法：
   1. `dedupeTemplates`／`dedupeRewards` 的 merge 閉包在 `loser.id != container.id` 時 `appendTombstone(.template／.reward)`；同 id 的輸家絕不加。`runPhaseOne` 與整理卡兩條路都因此有墓碑。
   2. `SnapshotMergeService` 範本段與獎勵段的 `pairing.both` 迴圈（只改這兩處）：canonical id 被墓碑判死、而本機那列 id 不同且沒被判死時，canonical 改用本機 id、不 remap、不停用，欄位仍按 updatedAt 取勝者。墓碑只殺它自己的 id，不順著標題配對殺掉另一個活著的列。
-  3. 殘留：守門判斷沿用既有 `killingTombstone(id:, updatedAt: winner.updatedAt)`；若本機 A 在墓碑之後又被編輯（winner＝A、時間晚於墓碑），`killingTombstone(B, A 的時間)` 會把 B 的墓碑判成「復活」而丟掉，B 下一輪可能再長回來。這是既有函式的時鐘語意，這次沒動（**待指揮官決定**是否改成用 `r.updatedAt` 判 B）。
+  3. 殘留：守門判斷沿用既有 `killingTombstone(id:, updatedAt: winner.updatedAt)`；若本機 A 在墓碑之後又被編輯（winner＝A、時間晚於墓碑），`killingTombstone(B, A 的時間)` 會把 B 的墓碑判成「復活」而丟掉，B 下一輪可能再長回來。**指揮官決定後已改**：守門改用遠端那列自己的時間（`r.updatedAt`）判它的墓碑，本機 A 在墓碑之後被編輯時也只留 A、B 的墓碑不被當成復活丟掉（`SnapshotMergeTests.testTombstoneJudgedByRemoteRowsOwnClock`）；不符合守門的情況維持原本用 `winner.updatedAt` 的邏輯。
 - **P2 整理時沒先做家庭內同 id 收斂**：新增 `DuplicateFamilyMerge.sameIdSources`（按 id 分組、每組一個來源），`run` 與 `scan` 都用它；偵測端配對 `Probe` 替身並模擬欄位取新，同 id 收斂後換了標題的列不會被誤配到別的同標題範本。
 - 測試：`SnapshotMergeTests` 加 4 支（遠端重複被本機墓碑擋掉；墓碑不殺按標題配到的活列＋指派不 remap；遠端墓碑照舊殺本機重複；獎勵同第二支）；`DuplicateCatalogTests` 加 2 支（同 id 先收斂；整理後拿舊快照當遠端合併，B 不長回來、A 不被停用）。紅：P2 2 處斷言、P1 共 11 處斷言（含改回的墓碑斷言）。
 - 既有測試改期待值：`DuplicateMergeTemplateTests.testSameTitleDifferentIdMergesAcrossFamilies`（改回「輸家 id 有墓碑、容器沒有」）、`testRewardsMergeByTitleAndId`（「id 不同的 lSticker 有墓碑、同 id 的 lPark 與容器沒有」）；`DuplicateCatalogTests` 自己的兩支墓碑斷言同步改。同 id 的兩支（`testSameIdMergesWithoutTombstone`、`testSameIdWithinOneFamilyCollapses`）維持「沒有墓碑」。

@@ -884,6 +884,23 @@ extension SnapshotMergeTests {
         XCTAssertEqual(res.deactivateTemplateIds, [b])
     }
 
+    /// (iv) 指揮官決定：本機 A 在 B 的墓碑之後又被編輯、遠端只有 B（早於墓碑）→ 用 B 自己的時間判它的墓碑：
+    /// 只留 A（id 仍是 A），不 remap、不停用，B 的墓碑也不被當成復活丟掉。
+    func testTombstoneJudgedByRemoteRowsOwnClock() {
+        let a = UUID(), b = UUID(), kid = UUID()
+        let assignment = FamilySnapshotData.AssignmentSnap(id: UUID(), templateId: a, templateTitle: "字體端正",
+                                                           recurrenceRule: "daily", isActive: true, updatedAt: t0)
+        let local = makeSnap(templates: [template(a, "字體端正", updatedAt: t2)],
+                             children: [childWith(kid, assignments: [assignment])],
+                             tombstones: [.init(id: b, kind: "template", deletedAt: t1)])
+        let remote = makeSnap(templates: [template(b, "字體端正", updatedAt: t0)])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+        XCTAssertEqual(res.merged.taskTemplates.map(\.id), [a])
+        XCTAssertTrue(res.deactivateTemplateIds.isEmpty)
+        XCTAssertEqual(res.merged.children.first?.assignments.first?.templateId, a, "沒有 remap 到 B")
+        XCTAssertTrue(res.merged.tombstones?.contains { $0.id == b } == true, "B 的墓碑留著")
+    }
+
     /// 獎勵同 (ii)。
     func testRewardTombstoneDoesNotKillLiveRowPairedByTitle() {
         let a = UUID(), b = UUID()

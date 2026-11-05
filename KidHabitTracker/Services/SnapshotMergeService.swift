@@ -258,10 +258,11 @@ struct SnapshotMergeService {
             for (l, r) in pairing.both {
                 let winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
                 var canonicalId = r.id ?? l.id ?? UUID()
-                // 1.17.5 整理卡審查補修 P1：墓碑只殺它自己的 id——canonical（遠端 id）被判死、而本機這列 id 不同且
-                // 沒被判死（按標題／builtinKey 配到的另一個活著的列）時，改用本機 id、不 remap、不停用。
-                if killingTombstone(id: canonicalId, kind: .template, updatedAt: winner.updatedAt) != nil,
-                   let localId = l.id, localId != canonicalId,
+                // 1.17.5 整理卡審查補修 P1：墓碑只殺它自己的 id——遠端那列用它自己的時間判（不是勝者的時間）被判死、
+                // 而本機這列 id 不同且沒被判死（按標題／builtinKey 配到的另一個活著的列）時，改用本機 id、不 remap、
+                // 不停用。不符合時維持原本用 `winner.updatedAt` 判 canonical 的邏輯。
+                let remoteKilled = r.id.map { killingTombstone(id: $0, kind: .template, updatedAt: r.updatedAt) != nil } ?? false
+                if remoteKilled, let localId = l.id, localId != r.id,
                    killingTombstone(id: localId, kind: .template, updatedAt: l.updatedAt) == nil {
                     canonicalId = localId
                 }
@@ -308,10 +309,11 @@ struct SnapshotMergeService {
             for (l, r) in pairing.both {
                 let winner = (r.updatedAt ?? distantPast) > (l.updatedAt ?? distantPast) ? r : l
                 var canonicalId = r.id ?? l.id ?? UUID()
-                // 1.17.5 整理卡審查補修 P1：墓碑只殺它自己的 id——canonical（遠端 id）被判死、而本機這列 id 不同且
-                // 沒被判死（按標題／builtinKey 配到的另一個活著的列）時，改用本機 id、不 remap、不停用。
-                if killingTombstone(id: canonicalId, kind: .reward, updatedAt: winner.updatedAt) != nil,
-                   let localId = l.id, localId != canonicalId,
+                // 1.17.5 整理卡審查補修 P1：墓碑只殺它自己的 id——遠端那列用它自己的時間判（不是勝者的時間）被判死、
+                // 而本機這列 id 不同且沒被判死（按標題／builtinKey 配到的另一個活著的列）時，改用本機 id、不 remap、
+                // 不停用。不符合時維持原本用 `winner.updatedAt` 判 canonical 的邏輯。
+                let remoteKilled = r.id.map { killingTombstone(id: $0, kind: .reward, updatedAt: r.updatedAt) != nil } ?? false
+                if remoteKilled, let localId = l.id, localId != r.id,
                    killingTombstone(id: localId, kind: .reward, updatedAt: l.updatedAt) == nil {
                     canonicalId = localId
                 }
