@@ -594,15 +594,22 @@ enum DuplicateFamilyMerge {
     /// （`updatedAt` 新者）、徽章（同 `badgeId` 留 `earnedAt` 早者）。日記不收。回傳 1.17.5 B 停用的指派（記日誌）。
     private static func dedupeLeaves(of keeper: UserProfile, keeperFamily: Family, now: Date,
                                      context: ModelContext) -> [TaskAssignment] {
-        // 1.17.5 B：範本合併後，同一個小孩同一個範本的 isActive 指派收成一筆（`createdAt` 最早、平手比 id），
-        // 其他指派的實例搬過去（下面的同日去重再收）；多出來的停用、`assignedTo` 不動（留著當歷史，同
-        // `TaskManagementView.deleteTemplates`），加 `.assignment` 墓碑（這些 id 彼此不同）。`template == nil` 的不碰。
+        // 1.17.5 B：範本合併後，同一個小孩同一個範本、**排程重疊**（`TaskSchedulerService.schedulesOverlap`）的
+        // isActive 指派收成一筆（`createdAt` 最早、平手比 id），其他指派的實例搬過去（下面的同日去重再收）；多出來的
+        // 停用、`assignedTo` 不動（留著當歷史，同 `TaskManagementView.deleteTemplates`），加 `.assignment` 墓碑（這些
+        // id 彼此不同）。排程不重疊的（平日＋週末，1.13 起 UI 允許）各自留著。`template == nil` 的不碰。
         var retired: [TaskAssignment] = []
         let active = (keeper.assignments ?? []).filter { $0.isActive && !$0.isDeleted && $0.template != nil }
         for (_, group) in Dictionary(grouping: active, by: { $0.template?.id }) where group.count > 1 {
             let sorted = group.sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
-            let keep = sorted[0]
-            for extra in sorted.dropFirst() {
+            var keeps: [TaskAssignment] = []
+            for extra in sorted {
+                guard let keep = keeps.first(where: {
+                    TaskSchedulerService.schedulesOverlap($0.recurrenceRule, extra.recurrenceRule)
+                }) else {
+                    keeps.append(extra)
+                    continue
+                }
                 for instance in extra.instances ?? [] { instance.assignment = keep }
                 extra.isActive = false
                 extra.updatedAt = now

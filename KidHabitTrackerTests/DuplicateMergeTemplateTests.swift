@@ -82,8 +82,9 @@ final class DuplicateMergeTemplateTests: XCTestCase {
     }
 
     @discardableResult
-    private func assign(_ template: TaskTemplate, to child: UserProfile, created: TimeInterval = 0) -> TaskAssignment {
-        let a = TaskAssignment(template: template, assignedTo: child, recurrenceRule: .daily,
+    private func assign(_ template: TaskTemplate, to child: UserProfile, created: TimeInterval = 0,
+                        rule: RecurrenceRule = .daily) -> TaskAssignment {
+        let a = TaskAssignment(template: template, assignedTo: child, recurrenceRule: rule,
                                startDate: base.addingTimeInterval(-86_400))
         a.createdAt = base.addingTimeInterval(created)
         a.updatedAt = base.addingTimeInterval(created)
@@ -263,6 +264,19 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         let todays = (p.keeperChild.assignments ?? []).flatMap { $0.instances ?? [] }
             .filter { !$0.isDeleted && $0.date.isSameDay(as: Date()) }
         XCTAssertEqual(todays.count, 1, "今天只有一張卡")
+    }
+
+    /// 補修 2：排程不重疊的同範本指派（平日＋週末，1.13 起 UI 允許）兩筆都留。
+    func testNonOverlappingAssignmentsAreBothKept() throws {
+        let p = try pair()
+        let kBrush = template(p.keeperFamily, "刷牙")
+        let lBrush = template(p.loserFamily, "刷牙", created: 600)
+        let weekdays = assign(kBrush, to: p.keeperChild, rule: .weekdays)
+        let weekends = assign(lBrush, to: p.loserChild, created: 600, rule: .weekends)
+        try merge(p)
+        XCTAssertTrue(weekends.template === kBrush, "範本照樣合併")
+        XCTAssertTrue(weekdays.isActive && weekends.isActive, "排程不重疊：兩筆都還是 isActive")
+        XCTAssertTrue(tombstoneIds(p.keeperFamily, kind: .assignment).isEmpty)
     }
 
     func testAssignmentWithoutTemplateIsUntouched() throws {
