@@ -187,6 +187,19 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         XCTAssertTrue(l2.family === p.keeperFamily)
     }
 
+    /// 補修 3：標題層只配 isActive 相同的兩列——封存的「刷牙」不吃掉另一個家庭有效的「刷牙」。
+    func testArchivedAndActiveSameTitleAreNotMerged() throws {
+        let p = try pair()
+        let archived = template(p.keeperFamily, "刷牙")
+        archived.isActive = false
+        let active = template(p.loserFamily, "刷牙", created: 600, updated: 900)
+        try merge(p)
+        XCTAssertEqual(liveTemplates(p.keeperFamily, titled: "刷牙").count, 2, "兩筆都留在保留家庭")
+        XCTAssertTrue(archived.family === p.keeperFamily && active.family === p.keeperFamily)
+        XCTAssertFalse(archived.isActive, "封存的還是封存")
+        XCTAssertTrue(active.isActive, "有效的還是有效")
+    }
+
     // MARK: - 4. 同 id 兩份（1.17.4 原情境）
 
     func testSameIdMergesWithoutTombstone() throws {

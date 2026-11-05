@@ -401,7 +401,7 @@ enum DuplicateFamilyMerge {
     // MARK: 範本／獎勵／等級
 
     /// 1.17.5 A：只在**不同來源家庭之間**配對（`SnapshotMergeService.pairEntities` 的精神）：
-    ///   1. 同 `id`；2. 兩邊 `builtinKey` 都非 nil 且相等；3. 標題相同（去頭尾空白）。
+    ///   1. 同 `id`；2. 兩邊 `builtinKey` 都非 nil 且相等；3. 標題相同（去頭尾空白）且 `isActive` 相同。
     /// `sources[0]`＝保留家庭原有的列（`pool` 的起點）；之後逐個輸家家庭：它的每一列配到 `pool` 裡**還沒被同一個
     /// 輸家配走**的一列，配到就 `merge`（回傳容器、取代 pool 那一格），沒配到的等這個輸家整個配完才加進 `pool`
     /// （之後的輸家可以配到它）。同一個來源家庭裡兩列同標題絕不互相合併（家長可能真的建了兩個同名的）。
@@ -411,6 +411,7 @@ enum DuplicateFamilyMerge {
         id: (Row) -> UUID,
         builtinKey: (Row) -> String?,
         title: (Row) -> String,
+        isActive: (Row) -> Bool,
         merge: (Row, Row) -> Row
     ) {
         guard let first = sources.first else { return }
@@ -420,10 +421,13 @@ enum DuplicateFamilyMerge {
             var rowUsed = [Bool](repeating: false, count: rows.count)
             var slotUsed = [Bool](repeating: false, count: pool.count)
             var pairs: [(slot: Int, row: Int)] = []
-            func pass(_ keyOf: (Row) -> String?) {
+            func pass(sameActiveOnly: Bool = false, _ keyOf: (Row) -> String?) {
                 for (ri, row) in rows.enumerated() where !rowUsed[ri] {
                     guard let key = keyOf(row),
-                          let slot = pool.indices.first(where: { !slotUsed[$0] && keyOf(pool[$0]) == key }) else { continue }
+                          let slot = pool.indices.first(where: {
+                              !slotUsed[$0] && keyOf(pool[$0]) == key
+                                  && (!sameActiveOnly || isActive(pool[$0]) == isActive(row))
+                          }) else { continue }
                     rowUsed[ri] = true
                     slotUsed[slot] = true
                     pairs.append((slot, ri))
@@ -431,7 +435,8 @@ enum DuplicateFamilyMerge {
             }
             pass { id($0).uuidString }
             pass(builtinKey)
-            pass { title($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            // 補修 3：標題層只配 isActive 相同的兩列（封存的不吃掉有效的）；id 與 builtinKey 層不看。
+            pass(sameActiveOnly: true) { title($0).trimmingCharacters(in: .whitespacesAndNewlines) }
             for (slot, ri) in pairs { pool[slot] = merge(pool[slot], rows[ri]) }
             pool += rows.indices.filter { !rowUsed[$0] }.map { rows[$0] }
         }
@@ -448,7 +453,7 @@ enum DuplicateFamilyMerge {
         pairAcrossSources(
             sources,
             order: order,
-            id: \.id, builtinKey: \.builtinKey, title: \.title
+            id: \.id, builtinKey: \.builtinKey, title: \.title, isActive: \.isActive
         ) { a, b in
             let (container, loser) = !order(b, a) ? (a, b) : (b, a)
             if loser.updatedAt > container.updatedAt {
@@ -479,7 +484,7 @@ enum DuplicateFamilyMerge {
         pairAcrossSources(
             sources,
             order: order,
-            id: \.id, builtinKey: \.builtinKey, title: \.title
+            id: \.id, builtinKey: \.builtinKey, title: \.title, isActive: \.isActive
         ) { a, b in
             let (container, loser) = !order(b, a) ? (a, b) : (b, a)
             if loser.updatedAt > container.updatedAt {
