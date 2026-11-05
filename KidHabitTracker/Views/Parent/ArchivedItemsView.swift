@@ -22,12 +22,13 @@ struct ArchivedItemsView: View {
     @State private var saveError: String?
 
     private var archivedTemplates: [TaskTemplate] {
-        allTemplates.filter { !$0.isActive }
+        // 1.17.5 D：合併後脫離家庭的範本不列（`.live`）。
+        allTemplates.live.filter { !$0.isActive }
     }
 
     /// 1.17：和獎勵目錄、小孩的獎勵商店同一個順序（`sortedInCatalogOrder`）。
     private var archivedRewards: [Reward] {
-        allRewards.sortedInCatalogOrder().filter { !$0.isActive }
+        allRewards.live.sortedInCatalogOrder().filter { !$0.isActive }
     }
 
     var body: some View {
@@ -139,6 +140,8 @@ struct ArchivedItemsView: View {
     // MARK: - Actions
 
     private func restore(template: TaskTemplate) {
+        // 1.17.5 D：只還原還在家庭裡的列（脫離家庭的是合併輸家，等第二階段收）。
+        guard template.family != nil else { return }
         template.isActive = true
         template.updatedAt = Date()
         // Drop the deletion tombstone so the next merge doesn't re-retire it.
@@ -147,6 +150,7 @@ struct ArchivedItemsView: View {
     }
 
     private func restore(reward: Reward) {
+        guard reward.family != nil else { return }
         reward.isActive = true
         reward.updatedAt = Date()
         families.primary?.removeTombstone(id: reward.id, kind: .reward)

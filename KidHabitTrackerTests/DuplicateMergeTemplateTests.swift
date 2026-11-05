@@ -318,4 +318,32 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         XCTAssertTrue(late.template === lPiano)
         XCTAssertGreaterThanOrEqual(result.kept, 1)
     }
+
+    // MARK: - 8. 清單只列還在家庭裡的範本／獎勵（D，原始碼掃描）
+
+    private func source(_ relative: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        guard let text = try? String(contentsOf: root.appendingPathComponent(relative), encoding: .utf8) else {
+            throw XCTSkip("讀不到原始碼 \(relative)")
+        }
+        return text
+    }
+
+    func testListsUseLiveFilter() throws {
+        let files: [(String, Int)] = [("KidHabitTracker/Views/Parent/TaskManagementView.swift", 2),
+                                      ("KidHabitTracker/Views/Parent/RewardManagementView.swift", 1),
+                                      ("KidHabitTracker/Views/Child/RewardShopView.swift", 1),
+                                      ("KidHabitTracker/Views/Parent/ArchivedItemsView.swift", 2)]
+        let pattern = try NSRegularExpression(pattern: #"\.live\b"#)
+        for (path, count) in files {
+            let text = try source(path)
+            let hits = pattern.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
+            XCTAssertGreaterThanOrEqual(hits, count, "\(path) 的範本／獎勵清單套 .live（\(hits) 處）")
+        }
+        let archived = try source("KidHabitTracker/Views/Parent/ArchivedItemsView.swift")
+        XCTAssertTrue(archived.contains("guard template.family != nil"), "還原範本只對還在家庭裡的列生效")
+        XCTAssertTrue(archived.contains("guard reward.family != nil"), "還原獎勵只對還在家庭裡的列生效")
+        let ext = try source("KidHabitTracker/Models/TaskTemplate+Live.swift")
+        XCTAssertTrue(ext.contains("Element == TaskTemplate") && ext.contains("Element == Reward"))
+    }
 }

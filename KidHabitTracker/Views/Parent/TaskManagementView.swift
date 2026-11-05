@@ -5,7 +5,9 @@ struct TaskManagementView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.modelContext) private var modelContext
     @Query(sort: [SortDescriptor(\TaskTemplate.sortOrder), SortDescriptor(\TaskTemplate.createdAt)])
-    private var templates: [TaskTemplate]
+    private var allTemplates: [TaskTemplate]
+    /// 1.17.5 D：合併後脫離家庭的範本不列（`.live`）。
+    private var templates: [TaskTemplate] { allTemplates.live }
     @Query private var allProfiles: [UserProfile]
     @Query private var families: [Family]
     /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
@@ -265,7 +267,9 @@ struct TaskCreationView: View {
     ]
     @Query(filter: #Predicate<TaskTemplate> { $0.isActive == true },
            sort: templateSort)
-    private var templates: [TaskTemplate]
+    private var allTemplates: [TaskTemplate]
+    /// 1.17.5 D：合併後脫離家庭的範本不列（`.live`）。
+    private var templates: [TaskTemplate] { allTemplates.live }
     @Query private var allProfiles: [UserProfile]
     /// WP2：另一台裝置刪除、等家長在總覽決定的小孩先隱藏（PendingChildDeletions）。
     @AppStorage(PendingChildDeletions.key) private var pendingChildDeletionsRaw = ""

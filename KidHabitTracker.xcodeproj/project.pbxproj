@@ -265,6 +265,7 @@
 		D2F9E69CECFD873EED502EA7 /* CreatorEventPins.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD62C5332BB6683C822FE69 /* CreatorEventPins.swift */; };
 		D33B924A612F5660D8F5B75D /* TravelAgeLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBBFDB0C64446FA384088415 /* TravelAgeLabel.swift */; };
 		D3C8CED5BEB5DCDF68F70009 /* MakeupClampTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE3FAF9B2EEBCBB744854DDE /* MakeupClampTests.swift */; };
+		D489649B52337A0A5150271C /* TaskTemplate+Live.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05BFDF3A5CE112BACF3C91A2 /* TaskTemplate+Live.swift */; };
 		D4D8ACF9FBFDD99FA182C26F /* VisualStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 546E3D77A8300C0562C6B9AE /* VisualStyle.swift */; };
 		D5F82E9A85562DA090C460BF /* MemberRecordStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 496C3CB3D5F59F46F51D1832 /* MemberRecordStore.swift */; };
 		D6589CDF1D89D3FFCAFA9747 /* Family.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73C06B8FCA231F634CE0B9A1 /* Family.swift */; };
@@ -346,6 +347,7 @@
 		02DACB022B76C37CAD3FBF9B /* TravelShareEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelShareEngineTests.swift; sourceTree = "<group>"; };
 		02E162B921165C23FD36F878 /* CloudKitSyncServiceBehaviourTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKitSyncServiceBehaviourTests.swift; sourceTree = "<group>"; };
 		043ED7B9B8C84E3E50917EB5 /* RenderedPixels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderedPixels.swift; sourceTree = "<group>"; };
+		05BFDF3A5CE112BACF3C91A2 /* TaskTemplate+Live.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TaskTemplate+Live.swift"; sourceTree = "<group>"; };
 		05CEB4EA80E70B4F1990E4E3 /* TravelMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelMapView.swift; sourceTree = "<group>"; };
 		061777F508BA84CA7EE687F4 /* ChildTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChildTabView.swift; sourceTree = "<group>"; };
 		06F65F99BF8A7C2E743B0F0C /* TravelTripFormSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelTripFormSheet.swift; sourceTree = "<group>"; };
@@ -1107,6 +1109,7 @@
 				53E9BC941D2053B6678B4428 /* TaskAssignment.swift */,
 				F63397AFBD3BD51DA96D7D8F /* TaskInstance.swift */,
 				33BED95DF1CE37AEF5C1F9D9 /* TaskTemplate.swift */,
+				05BFDF3A5CE112BACF3C91A2 /* TaskTemplate+Live.swift */,
 				699184756EBB2FA7E504CD17 /* TravelPhoto.swift */,
 				B59EFBC3116BBA0CBF23260F /* TravelPlace.swift */,
 				F967D323C00C96C4F89521CD /* TravelTrip.swift */,
@@ -1440,6 +1443,7 @@
 				F551223CBFA58928F721EDDC /* TaskInstance.swift in Sources */,
 				ADDCD0969C5264F08B54E83D /* TaskManagementView.swift in Sources */,
 				91B31CD8A6A6242C56C4DB05 /* TaskSchedulerService.swift in Sources */,
+				D489649B52337A0A5150271C /* TaskTemplate+Live.swift in Sources */,
 				148ADA90D748015AC3881E02 /* TaskTemplate.swift in Sources */,
 				98BB815304DAE9A0CB00E0F9 /* TodayView.swift in Sources */,
 				D33B924A612F5660D8F5B75D /* TravelAgeLabel.swift in Sources */,

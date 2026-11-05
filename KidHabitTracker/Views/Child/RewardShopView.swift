@@ -16,7 +16,9 @@ struct RewardShopView: View {
     @Environment(\.styleTokens) private var tokens
     @Environment(\.modelContext) private var modelContext
     @Query(sort: [SortDescriptor(\Reward.sortOrder), SortDescriptor(\Reward.cost)])
-    private var rewards: [Reward]
+    private var allRewards: [Reward]
+    /// 1.17.5 D：合併後脫離家庭的獎勵不列（`.live`）。
+    private var rewards: [Reward] { allRewards.live }
     @Query(sort: \TaskInstance.reviewedAt, order: .reverse)
     private var allTaskInstances: [TaskInstance]
     @Query(sort: \RewardRedemption.requestedAt, order: .reverse)
