@@ -403,7 +403,8 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         XCTAssertFalse(todays.contains { $0.status == .pending }, "今天不再新生 pending")
     }
 
-    /// 多餘那筆 approved、留下的 pending → 刪留下的 pending，approved 留在停用的指派上當歷史。
+    /// 多餘那筆 approved、留下的 pending → 刪留下的 pending，approved 搬到留下的指派（當天只剩它一筆）；排程器跑完
+    /// 今天只有那一張 approved、不新生 pending。
     func testApprovedExtraReplacesKeeperPending() throws {
         let p = try pair()
         let kBrush = template(p.keeperFamily, "刷牙")
@@ -418,10 +419,13 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         context.insert(lDone)
         try merge(p)
         XCTAssertTrue(kPending.isDeleted || kPending.modelContext == nil, "留下的 pending 被刪")
-        XCTAssertTrue(lDone.assignment === la, "approved 留在停用的指派上")
         XCTAssertFalse(la.isActive)
+        TaskSchedulerService.generateTodaysTasks(in: context, for: p.keeperFamily)
+        try context.save()
+        XCTAssertTrue(lDone.assignment === ka, "approved 掛在留下的指派上")
+        XCTAssertFalse(lDone.isDeleted || lDone.modelContext == nil)
         let todays = TaskSchedulerService.todaysTasks(for: p.keeperChild)
-        XCTAssertEqual(todays.map(\.id), [lDone.id], "今天清單只有那張 approved")
+        XCTAssertEqual(todays.map(\.id), [lDone.id], "今天只有那一張 approved、沒有新生 pending")
     }
 
     func testAssignmentWithoutTemplateIsUntouched() throws {

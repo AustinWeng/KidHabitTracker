@@ -709,8 +709,8 @@ enum DuplicateFamilyMerge {
     /// 刪非 canonical，所以絕不讓留下的指派同一天出現兩筆實例：
     ///   * 留下的那天沒有實例 → 搬過去（任何狀態）；
     ///   * 留下的那天已有：多餘那筆是 pending → 刪它；多餘那筆不是 pending、留下的那天全是 pending → 刪留下的
-    ///     pending，多餘那筆留在被停用的指派上當歷史（同 `TaskManagementView.deleteTemplates` 保留已送出／審過的）；
-    ///     兩邊都有不是 pending 的 → 各留原位、不搬。
+    ///     pending、把多餘那筆搬到留下的指派（否則留下的指派當天沒有實例，排程器會再生一張 pending）；
+    ///     兩邊都有不是 pending 的 → 各留原位、不搬（多餘那筆留在停用的指派上當歷史）。
     private static func moveInstances(from extra: TaskAssignment, to keep: TaskAssignment, context: ModelContext) {
         for instance in (extra.instances ?? []).filter({ !$0.isDeleted }) {
             let sameDay = (keep.instances ?? []).filter {
@@ -721,7 +721,10 @@ enum DuplicateFamilyMerge {
             } else if instance.status == .pending {
                 context.delete(instance)
             } else if sameDay.allSatisfy({ $0.status == .pending }) {
+                // 指揮官決定：刪留下的 pending、把多餘那筆搬過去——當天只剩它一筆，排程器（只看 isActive 的指派）
+                // 不會再生卡、也不會刪它。
                 for row in sameDay { context.delete(row) }
+                instance.assignment = keep
             }
         }
     }
