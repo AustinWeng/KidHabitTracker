@@ -1,0 +1,235 @@
+import SwiftData
+import XCTest
+@testable import KidHabitTracker
+
+/// 1.17.5：合併工具的範本／獎勵／指派去重。同事案例：1.7 手機的快照不帶範本 id，iPad 用代碼加入時照標題新建
+/// 範本，按「合併」之後每個範本出現兩次。第一階段改成跨來源家庭三層配對（id → builtinKey → 標題），輸家列脫離
+/// 家庭；同一個小孩掛著兩份同範本的指派收成一筆。
+@MainActor
+final class DuplicateMergeTemplateTests: XCTestCase {
+
+    private var container: ModelContainer!
+    private var context: ModelContext { container.mainContext }
+    private let base = Date().addingTimeInterval(-86_400 * 3)
+    private var dir: URL!
+
+    override func setUp() async throws {
+        container = try ModelContainer(
+            for: Schema([Family.self, UserProfile.self, TaskTemplate.self, TaskAssignment.self, TaskInstance.self,
+                         Reward.self, RewardRedemption.self, StreakRecord.self, Achievement.self,
+                         LevelDefinition.self, GrowthRecord.self, PenaltyRecord.self, DiaryEntry.self,
+                         TravelTrip.self, TravelPlace.self, TravelPhoto.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)]
+        )
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("dup-template-\(UUID().uuidString)")
+    }
+
+    override func tearDown() async throws {
+        if let dir { try? FileManager.default.removeItem(at: dir) }
+        container = nil
+    }
+
+    // MARK: - fixture
+
+    /// 兩個 Family（保留＝較早建立）、同 id 的小孩各一列（保留列較早建立）。
+    private struct Pair {
+        let keeperFamily: Family
+        let loserFamily: Family
+        let keeperChild: UserProfile
+        let loserChild: UserProfile
+    }
+
+    private func pair() throws -> Pair {
+        let fk = Family(name: "家", parentPIN: "0000")
+        fk.createdAt = base
+        context.insert(fk)
+        let fl = Family(name: "家", parentPIN: "0000")
+        fl.createdAt = base.addingTimeInterval(600)
+        context.insert(fl)
+        let kid = UUID()
+        let ck = UserProfile(family: fk, name: "哥哥", role: .child, avatarName: "figure.child")
+        ck.id = kid
+        ck.createdAt = base
+        context.insert(ck)
+        let cl = UserProfile(family: fl, name: "哥哥", role: .child, avatarName: "figure.child")
+        cl.id = kid
+        cl.createdAt = base.addingTimeInterval(600)
+        context.insert(cl)
+        try context.save()
+        return Pair(keeperFamily: fk, loserFamily: fl, keeperChild: ck, loserChild: cl)
+    }
+
+    @discardableResult
+    private func template(_ family: Family, _ title: String, id: UUID = UUID(), key: String? = nil,
+                          created: TimeInterval = 0, updated: TimeInterval = 0) -> TaskTemplate {
+        let t = TaskTemplate(family: family, title: title, iconName: "circle", category: .chores, difficulty: .easy,
+                             builtinKey: key)
+        t.id = id
+        t.createdAt = base.addingTimeInterval(created)
+        t.updatedAt = base.addingTimeInterval(updated)
+        context.insert(t)
+        return t
+    }
+
+    @discardableResult
+    private func reward(_ family: Family, _ title: String, id: UUID = UUID(), created: TimeInterval = 0) -> Reward {
+        let r = Reward(family: family, title: title, iconName: "gift.fill", cost: 5, tier: .small)
+        r.id = id
+        r.createdAt = base.addingTimeInterval(created)
+        r.updatedAt = base.addingTimeInterval(created)
+        context.insert(r)
+        return r
+    }
+
+    @discardableResult
+    private func assign(_ template: TaskTemplate, to child: UserProfile, created: TimeInterval = 0) -> TaskAssignment {
+        let a = TaskAssignment(template: template, assignedTo: child, recurrenceRule: .daily,
+                               startDate: base.addingTimeInterval(-86_400))
+        a.createdAt = base.addingTimeInterval(created)
+        a.updatedAt = base.addingTimeInterval(created)
+        context.insert(a)
+        return a
+    }
+
+    @discardableResult
+    private func merge(_ p: Pair) throws -> DuplicateMergeOutcome {
+        try context.save()
+        let plan = try XCTUnwrap(DuplicateMergePlan.make(scan: DuplicateFamilyDetector.scan(
+            families: [p.keeperFamily, p.loserFamily])))
+        XCTAssertTrue(plan.keeperFamily === p.keeperFamily, "保留 Family 是較早建立的那個")
+        let proof = try XCTUnwrap(ParentPINProof.verify(pin: "0000", family: plan.keeperFamily))
+        return try DuplicateFamilyMerge.runPhaseOne(plan, proof: proof, code: "TEST", context: context,
+                                                    backupDirectory: dir, journalDirectory: dir)
+    }
+
+    private func liveTemplates(_ family: Family, titled title: String? = nil) -> [TaskTemplate] {
+        (family.taskTemplates ?? []).filter { !$0.isDeleted && (title == nil || $0.title == title) }
+    }
+
+    private func tombstoneIds(_ family: Family, kind: Tombstone.Kind) -> Set<UUID> {
+        Set(family.tombstones.filter { $0.kind == kind.rawValue }.map(\.id))
+    }
+
+    // MARK: - 1. 同標題不同 id
+
+    func testSameTitleDifferentIdMergesAcrossFamilies() throws {
+        let p = try pair()
+        let kBrush = template(p.keeperFamily, "刷牙", key: nil)
+        let kPiano = template(p.keeperFamily, "練琴")
+        let lBrush = template(p.loserFamily, "刷牙", created: 600)
+        let lPiano = template(p.loserFamily, " 練琴 ", created: 600)   // 標題去頭尾空白後比
+        let la = assign(lBrush, to: p.loserChild, created: 600)
+        let lp = assign(lPiano, to: p.loserChild, created: 600)
+        try merge(p)
+
+        XCTAssertEqual(liveTemplates(p.keeperFamily, titled: "刷牙").count, 1, "保留家庭每個標題只剩一筆")
+        XCTAssertEqual(liveTemplates(p.keeperFamily).filter { $0.title.contains("練琴") }.count, 1)
+        XCTAssertNil(lBrush.family, "輸家範本脫離家庭")
+        XCTAssertNil(lPiano.family)
+        XCTAssertFalse(lBrush.isDeleted, "第一階段只脫離、不刪")
+        XCTAssertTrue(la.template === kBrush, "輸家的指派改指容器")
+        XCTAssertTrue(lp.template === kPiano)
+        let tombs = tombstoneIds(p.keeperFamily, kind: .template)
+        XCTAssertTrue(tombs.isSuperset(of: [lBrush.id, lPiano.id]), "id 不同的輸家加墓碑")
+        XCTAssertFalse(tombs.contains(kBrush.id), "容器不加墓碑")
+        XCTAssertFalse(tombs.contains(kPiano.id))
+        let journal = try XCTUnwrap(DuplicateMergeJournal.load(directory: dir))
+        XCTAssertEqual(Set(journal.entries.filter { $0.kind == .template }.map(\.entityId)), [lBrush.id, lPiano.id])
+    }
+
+    // MARK: - 2. 同 builtinKey 不同標題
+
+    func testSameBuiltinKeyDifferentTitleMerges() throws {
+        let p = try pair()
+        let zh = template(p.keeperFamily, "刷牙", key: "brush_teeth")
+        let en = template(p.loserFamily, "Brush teeth", key: "brush_teeth", created: 600)
+        try merge(p)
+        let rows = liveTemplates(p.keeperFamily).filter { $0.builtinKey == "brush_teeth" }
+        XCTAssertEqual(rows.count, 1, "zh／en 種子合成一筆")
+        XCTAssertTrue(rows.first === zh, "容器＝createdAt 最早")
+        XCTAssertNotNil(rows.first?.builtinKey)
+        XCTAssertNil(en.family)
+    }
+
+    func testNilBuiltinKeyAdoptsLoserKey() throws {
+        let p = try pair()
+        let old = template(p.keeperFamily, "刷牙", key: nil)                      // 1.10 以前的種子
+        template(p.loserFamily, "刷牙", key: "brush_teeth", created: 600)
+        try merge(p)
+        XCTAssertEqual(liveTemplates(p.keeperFamily, titled: "刷牙").count, 1)
+        XCTAssertEqual(old.builtinKey, "brush_teeth", "builtinKey 非 nil 勝")
+    }
+
+    // MARK: - 3. 同一個來源家庭裡的同標題不互相合併
+
+    func testSameTitleWithinOneSourceFamilyIsKept() throws {
+        let p = try pair()
+        let k1 = template(p.keeperFamily, "練琴")
+        let k2 = template(p.keeperFamily, "練琴", created: 1)
+        let l1 = template(p.loserFamily, "跳繩", created: 600)
+        let l2 = template(p.loserFamily, "跳繩", created: 601)
+        try merge(p)
+        XCTAssertEqual(liveTemplates(p.keeperFamily, titled: "練琴").count, 2, "保留家庭自己的兩筆同名都留")
+        XCTAssertTrue(k1.family === p.keeperFamily && k2.family === p.keeperFamily)
+        XCTAssertEqual(liveTemplates(p.keeperFamily, titled: "跳繩").count, 2, "輸家家庭自己的兩筆同名也不互相合併")
+        XCTAssertTrue(l1.family === p.keeperFamily && l2.family === p.keeperFamily)
+        XCTAssertTrue(tombstoneIds(p.keeperFamily, kind: .template).isDisjoint(with: [k1.id, k2.id, l1.id, l2.id]))
+    }
+
+    func testOneKeeperRowAbsorbsOnlyOneRowPerLoserFamily() throws {
+        let p = try pair()
+        let k = template(p.keeperFamily, "練琴")
+        let l1 = template(p.loserFamily, "練琴", created: 600)
+        let l2 = template(p.loserFamily, "練琴", created: 601)
+        try merge(p)
+        XCTAssertEqual(liveTemplates(p.keeperFamily, titled: "練琴").count, 2, "一對一：保留列只配走輸家的一筆")
+        XCTAssertTrue(k.family === p.keeperFamily)
+        XCTAssertNil(l1.family, "依建立順序先配到的那筆被併掉")
+        XCTAssertTrue(l2.family === p.keeperFamily)
+    }
+
+    // MARK: - 4. 同 id 兩份（1.17.4 原情境）
+
+    func testSameIdMergesWithoutTombstone() throws {
+        let p = try pair()
+        let shared = UUID()
+        let k = template(p.keeperFamily, "刷牙", id: shared)
+        let l = template(p.loserFamily, "刷牙", id: shared, created: 600, updated: 900)
+        l.pointValue = 3
+        let la = assign(l, to: p.loserChild, created: 600)
+        try merge(p)
+        XCTAssertEqual(liveTemplates(p.keeperFamily, titled: "刷牙").count, 1, "同 id 合成一筆")
+        XCTAssertTrue(k.family === p.keeperFamily)
+        XCTAssertNil(l.family, "同 id 的輸家也脫離家庭")
+        XCTAssertEqual(k.pointValue, 3, "欄位取 updatedAt 新者")
+        XCTAssertTrue(la.template === k)
+        XCTAssertFalse(tombstoneIds(p.keeperFamily, kind: .template).contains(shared), "同 id 絕不加墓碑")
+    }
+
+    // MARK: - 5. 獎勵
+
+    func testRewardsMergeByTitleAndId() throws {
+        let p = try pair()
+        let shared = UUID()
+        let kSticker = reward(p.keeperFamily, "貼紙")
+        let kPark = reward(p.keeperFamily, "去公園", id: shared)
+        let lSticker = reward(p.loserFamily, "貼紙", created: 600)
+        let lPark = reward(p.loserFamily, "去公園", id: shared, created: 600)
+        let r1 = RewardRedemption(reward: lSticker, redeemedBy: p.loserChild)
+        context.insert(r1)
+        let r2 = RewardRedemption(reward: lPark, redeemedBy: p.loserChild)
+        context.insert(r2)
+        try merge(p)
+        let live = (p.keeperFamily.rewards ?? []).filter { !$0.isDeleted }
+        XCTAssertEqual(live.filter { $0.title == "貼紙" }.count, 1)
+        XCTAssertEqual(live.filter { $0.title == "去公園" }.count, 1)
+        XCTAssertNil(lSticker.family)
+        XCTAssertNil(lPark.family)
+        XCTAssertTrue(r1.reward === kSticker, "兌換改指容器")
+        XCTAssertTrue(r2.reward === kPark)
+        let tombs = tombstoneIds(p.keeperFamily, kind: .reward)
+        XCTAssertTrue(tombs.contains(lSticker.id), "id 不同的輸家加墓碑")
+        XCTAssertFalse(tombs.contains(kSticker.id))
+        XCTAssertFalse(tombs.contains(shared), "同 id 絕不加墓碑")
+    }
+}

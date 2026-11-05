@@ -280,6 +280,9 @@ enum DuplicateFamilyMerge {
         var journalTemplates: [TaskTemplate] = []
         var journalRewards: [Reward] = []
         let keeperFamily = plan.keeperFamily
+        // 1.17.5 A：搬之前先記下每個來源家庭各自的範本／獎勵（之後只在不同來源家庭之間配對）。
+        let templateSources = ([keeperFamily] + plan.loserFamilies).map { ($0.taskTemplates ?? []).filter { !$0.isDeleted } }
+        let rewardSources = ([keeperFamily] + plan.loserFamilies).map { ($0.rewards ?? []).filter { !$0.isDeleted } }
 
         // 1. Family 合併：反向關係改指向保留 Family。
         for loser in plan.loserFamilies {
@@ -319,9 +322,9 @@ enum DuplicateFamilyMerge {
             }
         }
 
-        // 2. 範本／獎勵／等級同 id 去重。
-        journalTemplates = dedupeTemplates(in: keeperFamily)
-        journalRewards = dedupeRewards(in: keeperFamily)
+        // 2. 範本／獎勵：跨來源家庭三層配對（1.17.5 A）；等級同 id 去重。
+        journalTemplates = dedupeTemplates(sources: templateSources, keeperFamily: keeperFamily, now: now)
+        journalRewards = dedupeRewards(sources: rewardSources, keeperFamily: keeperFamily, now: now)
         dedupeLevels(in: keeperFamily, context: context)
 
         // 3＋4. 小孩同 id 合併。
@@ -396,60 +399,103 @@ enum DuplicateFamilyMerge {
 
     // MARK: 範本／獎勵／等級
 
-    /// 同 id 範本：容器＝`createdAt` 最早；欄位取 `updatedAt` 新者；`builtinKey` 非 nil 勝。輸家的指派改指容器，
-    /// 輸家本身（有 cascade 關係）記日誌、第二階段刪。
-    private static func dedupeTemplates(in family: Family) -> [TaskTemplate] {
+    /// 1.17.5 A：只在**不同來源家庭之間**配對（`SnapshotMergeService.pairEntities` 的精神）：
+    ///   1. 同 `id`；2. 兩邊 `builtinKey` 都非 nil 且相等；3. 標題相同（去頭尾空白）。
+    /// `sources[0]`＝保留家庭原有的列（`pool` 的起點）；之後逐個輸家家庭：它的每一列配到 `pool` 裡**還沒被同一個
+    /// 輸家配走**的一列，配到就 `merge`（回傳容器、取代 pool 那一格），沒配到的等這個輸家整個配完才加進 `pool`
+    /// （之後的輸家可以配到它）。同一個來源家庭裡兩列同標題絕不互相合併（家長可能真的建了兩個同名的）。
+    private static func pairAcrossSources<Row: AnyObject>(
+        _ sources: [[Row]],
+        order: (Row, Row) -> Bool,
+        id: (Row) -> UUID,
+        builtinKey: (Row) -> String?,
+        title: (Row) -> String,
+        merge: (Row, Row) -> Row
+    ) {
+        guard let first = sources.first else { return }
+        var pool = first.sorted(by: order)
+        for source in sources.dropFirst() {
+            let rows = source.sorted(by: order)
+            var rowUsed = [Bool](repeating: false, count: rows.count)
+            var slotUsed = [Bool](repeating: false, count: pool.count)
+            var pairs: [(slot: Int, row: Int)] = []
+            func pass(_ keyOf: (Row) -> String?) {
+                for (ri, row) in rows.enumerated() where !rowUsed[ri] {
+                    guard let key = keyOf(row),
+                          let slot = pool.indices.first(where: { !slotUsed[$0] && keyOf(pool[$0]) == key }) else { continue }
+                    rowUsed[ri] = true
+                    slotUsed[slot] = true
+                    pairs.append((slot, ri))
+                }
+            }
+            pass { id($0).uuidString }
+            pass(builtinKey)
+            pass { title($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            for (slot, ri) in pairs { pool[slot] = merge(pool[slot], rows[ri]) }
+            pool += rows.indices.filter { !rowUsed[$0] }.map { rows[$0] }
+        }
+    }
+
+    /// 容器＝`createdAt` 最早（平手比 `updatedAt`）；欄位取 `updatedAt` 新者；`builtinKey` 非 nil 勝。輸家的指派
+    /// 改指容器；輸家本身脫離家庭（`family = nil`，不刪、不改 `isActive`）記日誌，第二階段才刪。只有 id 不同的輸家
+    /// 加 `.template` 墓碑（讓其他 Apple ID 的成員裝置收掉它們那份）；同 id 的輸家絕不加，否則容器一起被判死。
+    private static func dedupeTemplates(sources: [[TaskTemplate]], keeperFamily: Family, now: Date) -> [TaskTemplate] {
         var losers: [TaskTemplate] = []
-        let groups = Dictionary(grouping: family.taskTemplates ?? [], by: \.id).filter { $0.value.count > 1 }
-        for (_, rows) in groups {
-            let sorted = rows.sorted { ($0.createdAt, $0.updatedAt) < ($1.createdAt, $1.updatedAt) }
-            let container = sorted[0]
-            let newest = rows.max { $0.updatedAt < $1.updatedAt } ?? container
-            let key = rows.compactMap(\.builtinKey).first
-            if newest !== container {
-                container.title = newest.title
-                container.taskDescription = newest.taskDescription
-                container.iconName = newest.iconName
-                container.category = newest.category
-                container.difficulty = newest.difficulty
-                container.pointValue = newest.pointValue
-                container.requiresProof = newest.requiresProof
-                container.isActive = newest.isActive
-                container.sortOrder = newest.sortOrder
-                container.updatedAt = newest.updatedAt
+        let order: (TaskTemplate, TaskTemplate) -> Bool = { ($0.createdAt, $0.updatedAt) < ($1.createdAt, $1.updatedAt) }
+        pairAcrossSources(
+            sources,
+            order: order,
+            id: \.id, builtinKey: \.builtinKey, title: \.title
+        ) { a, b in
+            let (container, loser) = !order(b, a) ? (a, b) : (b, a)
+            if loser.updatedAt > container.updatedAt {
+                container.title = loser.title
+                container.taskDescription = loser.taskDescription
+                container.iconName = loser.iconName
+                container.category = loser.category
+                container.difficulty = loser.difficulty
+                container.pointValue = loser.pointValue
+                container.requiresProof = loser.requiresProof
+                container.isActive = loser.isActive
+                container.sortOrder = loser.sortOrder
+                container.updatedAt = loser.updatedAt
             }
-            if container.builtinKey == nil { container.builtinKey = key }
-            for loser in sorted.dropFirst() {
-                for a in loser.assignments ?? [] { a.template = container }
-                losers.append(loser)
-            }
+            if container.builtinKey == nil { container.builtinKey = loser.builtinKey }
+            for assignment in loser.assignments ?? [] { assignment.template = container }
+            loser.family = nil
+            if loser.id != container.id { keeperFamily.appendTombstone(id: loser.id, kind: .template, deletedAt: now) }
+            losers.append(loser)
+            return container
         }
         return losers
     }
 
-    private static func dedupeRewards(in family: Family) -> [Reward] {
+    /// 同 `dedupeTemplates`；輸家的兌換改指容器，墓碑 `.reward`。
+    private static func dedupeRewards(sources: [[Reward]], keeperFamily: Family, now: Date) -> [Reward] {
         var losers: [Reward] = []
-        let groups = Dictionary(grouping: family.rewards ?? [], by: \.id).filter { $0.value.count > 1 }
-        for (_, rows) in groups {
-            let sorted = rows.sorted { ($0.createdAt, $0.updatedAt) < ($1.createdAt, $1.updatedAt) }
-            let container = sorted[0]
-            let newest = rows.max { $0.updatedAt < $1.updatedAt } ?? container
-            let key = rows.compactMap(\.builtinKey).first
-            if newest !== container {
-                container.title = newest.title
-                container.rewardDescription = newest.rewardDescription
-                container.iconName = newest.iconName
-                container.cost = newest.cost
-                container.tier = newest.tier
-                container.isActive = newest.isActive
-                container.sortOrder = newest.sortOrder
-                container.updatedAt = newest.updatedAt
+        let order: (Reward, Reward) -> Bool = { ($0.createdAt, $0.updatedAt) < ($1.createdAt, $1.updatedAt) }
+        pairAcrossSources(
+            sources,
+            order: order,
+            id: \.id, builtinKey: \.builtinKey, title: \.title
+        ) { a, b in
+            let (container, loser) = !order(b, a) ? (a, b) : (b, a)
+            if loser.updatedAt > container.updatedAt {
+                container.title = loser.title
+                container.rewardDescription = loser.rewardDescription
+                container.iconName = loser.iconName
+                container.cost = loser.cost
+                container.tier = loser.tier
+                container.isActive = loser.isActive
+                container.sortOrder = loser.sortOrder
+                container.updatedAt = loser.updatedAt
             }
-            if container.builtinKey == nil { container.builtinKey = key }
-            for loser in sorted.dropFirst() {
-                for r in loser.redemptions ?? [] { r.reward = container }
-                losers.append(loser)
-            }
+            if container.builtinKey == nil { container.builtinKey = loser.builtinKey }
+            for r in loser.redemptions ?? [] { r.reward = container }
+            loser.family = nil
+            if loser.id != container.id { keeperFamily.appendTombstone(id: loser.id, kind: .reward, deletedAt: now) }
+            losers.append(loser)
+            return container
         }
         return losers
     }
