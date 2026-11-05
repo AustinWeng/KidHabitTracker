@@ -375,6 +375,55 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         XCTAssertFalse(a2.isActive, "收成一筆")
     }
 
+    /// Codex P1-3：兩筆指派各有今天 approved 的實例 → 兩筆各留原位（一筆在留下的、一筆在停用的指派上）；排程器跑完
+    /// 兩筆都還在、今天不再新生 pending（同一指派同日兩筆時，排程器會不分狀態刪非 canonical）。
+    func testBothApprovedTodayStayInPlace() throws {
+        let p = try pair()
+        let kBrush = template(p.keeperFamily, "刷牙")
+        let lBrush = template(p.loserFamily, "刷牙", created: 600)
+        let ka = assign(kBrush, to: p.keeperChild)
+        let la = assign(lBrush, to: p.loserChild, created: 600)
+        let today = Date().startOfDay
+        let kDone = TaskInstance(assignment: ka, date: today)
+        kDone.status = .approved
+        context.insert(kDone)
+        let lDone = TaskInstance(assignment: la, date: today)
+        lDone.status = .approved
+        context.insert(lDone)
+        try merge(p)
+        XCTAssertFalse(la.isActive)
+        XCTAssertTrue(kDone.assignment === ka, "留下的那筆的 approved 在原位")
+        XCTAssertTrue(lDone.assignment === la, "多餘那筆的 approved 留在停用的指派上")
+
+        TaskSchedulerService.generateTodaysTasks(in: context, for: p.keeperFamily)
+        try context.save()
+        XCTAssertFalse(kDone.isDeleted || kDone.modelContext == nil, "排程器跑完兩筆 approved 都在")
+        XCTAssertFalse(lDone.isDeleted || lDone.modelContext == nil)
+        let todays = TaskSchedulerService.todaysTasks(for: p.keeperChild)
+        XCTAssertFalse(todays.contains { $0.status == .pending }, "今天不再新生 pending")
+    }
+
+    /// 多餘那筆 approved、留下的 pending → 刪留下的 pending，approved 留在停用的指派上當歷史。
+    func testApprovedExtraReplacesKeeperPending() throws {
+        let p = try pair()
+        let kBrush = template(p.keeperFamily, "刷牙")
+        let lBrush = template(p.loserFamily, "刷牙", created: 600)
+        let ka = assign(kBrush, to: p.keeperChild)
+        let la = assign(lBrush, to: p.loserChild, created: 600)
+        let today = Date().startOfDay
+        let kPending = TaskInstance(assignment: ka, date: today)
+        context.insert(kPending)
+        let lDone = TaskInstance(assignment: la, date: today)
+        lDone.status = .approved
+        context.insert(lDone)
+        try merge(p)
+        XCTAssertTrue(kPending.isDeleted || kPending.modelContext == nil, "留下的 pending 被刪")
+        XCTAssertTrue(lDone.assignment === la, "approved 留在停用的指派上")
+        XCTAssertFalse(la.isActive)
+        let todays = TaskSchedulerService.todaysTasks(for: p.keeperChild)
+        XCTAssertEqual(todays.map(\.id), [lDone.id], "今天清單只有那張 approved")
+    }
+
     func testAssignmentWithoutTemplateIsUntouched() throws {
         let p = try pair()
         let t = template(p.keeperFamily, "刷牙")

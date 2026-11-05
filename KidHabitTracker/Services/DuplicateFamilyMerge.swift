@@ -653,7 +653,7 @@ enum DuplicateFamilyMerge {
                     keeps.append(extra)
                     continue
                 }
-                for instance in extra.instances ?? [] { instance.assignment = keep }
+                moveInstances(from: extra, to: keep, context: context)
                 extra.isActive = false
                 extra.updatedAt = now
                 // 再確認一次：留下的指派裡沒有同一個 id 才寫墓碑。
@@ -703,6 +703,27 @@ enum DuplicateFamilyMerge {
             for row in rows where row !== winner { context.delete(row) }
         }
         return retired
+    }
+
+    /// Codex P1-3：多餘指派的實例逐筆搬。`TaskSchedulerService.generateTodaysTasks` 遇到同一指派同日兩筆時不分狀態
+    /// 刪非 canonical，所以絕不讓留下的指派同一天出現兩筆實例：
+    ///   * 留下的那天沒有實例 → 搬過去（任何狀態）；
+    ///   * 留下的那天已有：多餘那筆是 pending → 刪它；多餘那筆不是 pending、留下的那天全是 pending → 刪留下的
+    ///     pending，多餘那筆留在被停用的指派上當歷史（同 `TaskManagementView.deleteTemplates` 保留已送出／審過的）；
+    ///     兩邊都有不是 pending 的 → 各留原位、不搬。
+    private static func moveInstances(from extra: TaskAssignment, to keep: TaskAssignment, context: ModelContext) {
+        for instance in (extra.instances ?? []).filter({ !$0.isDeleted }) {
+            let sameDay = (keep.instances ?? []).filter {
+                !$0.isDeleted && Calendar.current.isDate($0.date, inSameDayAs: instance.date)
+            }
+            if sameDay.isEmpty {
+                instance.assignment = keep
+            } else if instance.status == .pending {
+                context.delete(instance)
+            } else if sameDay.allSatisfy({ $0.status == .pending }) {
+                for row in sameDay { context.delete(row) }
+            }
+        }
     }
 
     /// Codex P1-2：兩筆指派的排程完全相等——`recurrenceRuleRaw` 相同、`startDate` 同一天、`endDate` 兩邊都 nil 或同一天。
