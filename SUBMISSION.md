@@ -6,7 +6,7 @@
 
 ---
 
-## 1.17.5 (15) 合併工具的範本／獎勵去重（2026-11-05 PR #17 已合併 main b9f6c53；2026-11-06 自 release/1.17.5-b15 出 build 15）
+## 1.17.5 (15) 合併工具的範本／獎勵去重＋整理卡（2026-11-06 **已送審 WAITING_FOR_REVIEW**，審核通過後自動發布；PR #17 b9f6c53、PR #19 ed250fc 已合併 main，自 release/1.17.5-b15 6064af3 出 build 15）
 
 ### 內容
 - 起因：同事案例（1.7 手機是建立者、同 Apple ID 的 iPad 用代碼加入＋私有庫鏡射）在 1.17.1 (14) 按「合併」之後，「新增任務 → 選擇範本」每個範本出現兩次、小孩今天同一項兩張卡。1.7 的快照不一定帶範本 id，iPad 加入時照標題新建、id 不同；合併只用 id 去重，同 id 的輸家也還掛在家庭裡。
@@ -15,9 +15,11 @@
 - **第二段：整理卡**（分支 `fix/1.17.5-catalog-tidy`）：上面的修正只在按合併卡時跑，已經在 1.17.1 (14) 按過合併的家庭不會再出合併卡（輸家變空殼），主家庭裡的重複範本／獎勵／指派留著。新增「有重複的範本或獎勵」整理卡（設定 → 小孩管理，接在合併卡後）與總覽橫幅：偵測只看主家庭、和合併用同一套三層規則；家長按「整理」輸入 PIN 後在主家庭內去重（範本／獎勵每組留最早建立的、指派與兌換搬到留下的那份、多的指派停用），日誌寫同一份，第二階段照舊處理；整理前先在家庭內同 id 收斂（審查補修 P2）。線上格式不動；`Localizable.xcstrings` 新增 8 個鍵（三語）。
 - **給同事的處置**：更新到 1.17.5 後，到「設定 → 小孩管理」按「整理」、輸入家長 PIN。
 
-### 版本
-- `MARKETING_VERSION`：（指揮官填）
-- `CURRENT_PROJECT_VERSION`：（指揮官填）
+### 版本與出貨
+- `MARKETING_VERSION` **1.17.5**（ASC 上 1.17.1 已 READY_FOR_SALE，不能再收 1.17.1 的 build）、`CURRENT_PROJECT_VERSION` **15**（> ASC 所有版本最大的 build 14，≥ Production appconfig-v1 minBuild 4）。
+- 出貨：`release/1.17.5-b15` 自 main b9f6c53 開出、83222f9 改版號，PR #19 合併後把 main ed250fc 併進來（6064af3，xcodegen 重生無差異）；2026-11-06 07:2x archive（Info.plist 1.17.5 / 15，entitlements 同 build 14），`xcodebuild -exportArchive`＋`build/UploadOptions.plist` 直接上傳 **07:36 EXPORT SUCCEEDED**（`upload_b15.log`，~/Library/Caches/claude-kht/kht-1175/build/）；07:56 ASC build 15 VALID。
+- 送審：2026-11-06 在 ASC 網頁建 1.17.5 版本、三語 What's New（zh-Hant 290、en-US 920、ja 446 字元；草稿 `whatsnew_1.17.5_*.txt`）、綁 build 15、Automatically release、Submit to App Review；API 核對 **WAITING_FOR_REVIEW／build 15／AFTER_APPROVAL**。ASC 登入中途過期一次，Austin 重新登入後完成。
+- 給同事：更新到 1.17.5 → 總覽橫幅「有重複的範本或獎勵」→ 設定 → 小孩管理 → 「整理」→ 家長 PIN；上架前不要在「編輯」刪重複範本（會連帶停用指派）。
 
 ---
 
