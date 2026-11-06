@@ -33,8 +33,8 @@ targets:
         # 1.17.1：build 號不從 1 重新起算。AppConfigSwitch 拿 CFBundleVersion 的整數和 Production
         # appconfig-v1 的 minBuild（目前 4）比（AppConfigSwitch.swift:146-147、:249），低於 minBuild 的
         # build 一律走 1.16 單向路線——(1) 會讓 1.17.1 的雙向同步整個關掉。要比已送審的 1.17.0 (11) 大。
-        CURRENT_PROJECT_VERSION: "14"
-        MARKETING_VERSION: "1.17.1"
+        CURRENT_PROJECT_VERSION: "15"
+        MARKETING_VERSION: "1.17.5"
         # 1.16 旅行共享：travel 容器（iCloud.com.austinweng.KidHabitTracker.travel）已列進
         # 下方 entitlements（Developer Portal 的容器與 App ID 掛載由協調者處理）。這個旗標
         # 讓 TravelShareEnvironment.isContainerProvisioned 回 true、引擎才會建 CKContainer。
