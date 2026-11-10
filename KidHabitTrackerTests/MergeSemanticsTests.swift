@@ -1011,3 +1011,141 @@ final class MergeSemanticsTests: XCTestCase {
         XCTAssertFalse(diaryExport.contains("excludingPendingDeletion"), "日記備份照樣列出隱藏中的小孩")
     }
 }
+
+// MARK: - 1.17.6 A-P1-1：同名小孩配對不能繞過墓碑
+
+extension MergeSemanticsTests {
+
+    private func starKid(
+        _ id: UUID, _ name: String, updatedAt: Date?, stars: Int, starsUpdatedAt: Date?,
+        assignments: [FamilySnapshotData.AssignmentSnap] = [],
+        growth: [FamilySnapshotData.GrowthSnap]? = nil
+    ) -> FamilySnapshotData.ChildSnap {
+        .init(id: id, name: name, avatarName: "figure.child", currentStars: stars,
+              totalStarsEarned: stars, currentStreak: 0, longestStreak: 0,
+              assignments: assignments, updatedAt: updatedAt, streakUpdatedAt: nil,
+              starsUpdatedAt: starsUpdatedAt, lastCompletedDate: nil, lastDailyBonusDate: nil,
+              lastDailyBonusAmount: nil, bonusHistory: nil, birthDate: nil,
+              gender: nil, growthRecords: growth)
+    }
+
+    /// (a) A 分區報告建議測試第 1 條：B 這台還有舊小孩 X（指派、成長紀錄、星星時鐘），A 刪了 X 又建了同名的 Y，
+    /// 同一輪送來 {Y、墓碑 X}。X 不得按名字配給 Y：X 判死、Y 身上沒有 X 的任何東西。
+    func testRecreatedSameNameChildDoesNotInheritTheDeletedChild() {
+        let x = UUID(), y = UUID(), ax = UUID(), gx = UUID(), mk = UUID()
+        let oldActivity = base.addingTimeInterval(-86_400)
+        let gX = FamilySnapshotData.GrowthSnap(id: gx, date: oldActivity, heightCm: 120, weightKg: nil, note: nil,
+                                               updatedAt: oldActivity)
+        let local = makeSnap(
+            children: [starKid(x, "小明", updatedAt: oldActivity, stars: 7, starsUpdatedAt: oldActivity,
+                               assignments: [assignment(ax, templateId: UUID(), title: "刷牙", updatedAt: oldActivity)],
+                               growth: [gX])],
+            instances: [inst(mk, assignment: nil, "pending", submittedAt: nil, updatedAt: oldActivity,
+                             isMakeup: true, childId: x)])
+        let remote = makeSnap(
+            children: [starKid(y, "小明", updatedAt: base, stars: 0, starsUpdatedAt: nil)],
+            tombstones: [profileTomb(x, at: base.addingTimeInterval(-60))])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+
+        XCTAssertEqual(res.deleteProfileIds, [x], "X 被自己的墓碑判死（交給兩段式刪除）")
+        XCTAssertEqual(res.merged.children.map(\.id), [y], "merged 只有 Y")
+        let merged = res.merged.children.first
+        XCTAssertFalse(merged?.assignments.contains { $0.id == ax } ?? true, "Y 沒有 X 的指派")
+        XCTAssertFalse(merged?.growthRecords?.contains { $0.id == gx } ?? false, "Y 沒有 X 的成長紀錄")
+        XCTAssertEqual(merged?.currentStars, 0, "Y 沒有 X 的星星")
+        XCTAssertNil(merged?.starsUpdatedAt)
+        XCTAssertNotEqual(res.merged.instances?.first { $0.id == mk }?.childId, y, "X 的補救不會被 remap 到 Y")
+        XCTAssertTrue(res.merged.tombstones?.contains { $0.id == x } ?? false, "墓碑 X 留著（其他裝置照樣刪）")
+    }
+
+    /// (a) 經 `apply`：本機 X 那一列的 id 沒被改寫成 Y、Y 是新的一列、X 進入兩段式刪除的待確認（日記留在 X）。
+    func testRecreatedSameNameChildGetsItsOwnRowAndTheOldOneIsParked() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+        let home = try makeHome(in: context)
+        let elderId = home.elder.id
+        let template = TaskTemplate(family: home.family, title: "刷牙", iconName: "circle",
+                                    category: .hygiene, difficulty: .easy)
+        context.insert(template)
+        let a = TaskAssignment(template: template, assignedTo: home.elder, recurrenceRule: .daily)
+        context.insert(a)
+        let dayAgo = Date().addingTimeInterval(-86_400)
+        a.updatedAt = dayAgo
+        let g = GrowthRecord(child: home.elder, date: dayAgo, heightCm: 120)
+        g.updatedAt = dayAgo
+        context.insert(g)
+        home.elder.currentStars = 7
+        home.elder.starsUpdatedAt = dayAgo
+        home.elder.updatedAt = dayAgo
+        try context.save()
+
+        let newId = UUID()
+        let deleted = remoteDeleting(home.elder, from: home)
+        let remote = copy(deleted, children: deleted.children + [child(newId, "哥哥", updatedAt: Date())])
+        try SnapshotMergeService.mergeRemote(remote, into: home.family, context: context, pendingDefaults: defaults)
+
+        let rows = try childRows(context)
+        XCTAssertEqual(Set(rows.map(\.id)), [elderId, home.younger.id, newId], "Y 是新的一列，X 沒被改寫成 Y")
+        XCTAssertEqual(home.elder.id, elderId)
+        XCTAssertEqual(PendingChildDeletions.ids(in: defaults), [elderId], "X 進入兩段式刪除的待確認")
+        XCTAssertEqual(home.elder.diaryEntries?.count, 1, "日記留在 X")
+        let y = try XCTUnwrap(rows.first { $0.id == newId })
+        XCTAssertTrue((y.assignments ?? []).isEmpty, "Y 沒有 X 的指派")
+        XCTAssertTrue((y.growthRecords ?? []).isEmpty, "Y 沒有 X 的成長紀錄")
+        XCTAssertTrue(a.assignedTo === home.elder)
+    }
+
+    /// (b) 對稱方向：刪除端（local＝{Y、墓碑 X}）收到另一台還沒同步前的舊快照 {X}。本機 Y 不被刪、Y 身上沒有 X 的資料。
+    func testDeletingDeviceKeepsTheRecreatedChildWhenTheOldSnapshotArrives() {
+        let x = UUID(), y = UUID(), ax = UUID(), gx = UUID()
+        let oldActivity = base.addingTimeInterval(-86_400)
+        let gX = FamilySnapshotData.GrowthSnap(id: gx, date: oldActivity, heightCm: 120, weightKg: nil, note: nil,
+                                               updatedAt: oldActivity)
+        let local = makeSnap(
+            children: [starKid(y, "小明", updatedAt: base, stars: 0, starsUpdatedAt: nil)],
+            tombstones: [profileTomb(x, at: base.addingTimeInterval(-60))])
+        let remote = makeSnap(
+            children: [starKid(x, "小明", updatedAt: oldActivity, stars: 7, starsUpdatedAt: oldActivity,
+                               assignments: [assignment(ax, templateId: UUID(), title: "刷牙", updatedAt: oldActivity)],
+                               growth: [gX])])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+
+        XCTAssertTrue(res.deleteProfileIds.isEmpty, "本機 Y 不被刪")
+        XCTAssertEqual(res.merged.children.map(\.id), [y])
+        let merged = res.merged.children.first
+        XCTAssertTrue(merged?.assignments.isEmpty ?? false, "Y 沒有 X 的指派")
+        XCTAssertTrue(merged?.growthRecords?.isEmpty ?? true, "Y 沒有 X 的成長紀錄")
+        XCTAssertEqual(merged?.currentStars, 0, "Y 沒有 X 的星星")
+    }
+
+    /// (c) X 的活動比墓碑新（依既有規則復活）且與 Y 同名：維持既有行為——X 進名字配對、和 Y 配成一個小孩（id 取 Y），
+    /// 墓碑 X 不被丟掉（復活判定只對配對後的 canonical id 做）。這支只把現況固定下來，不是新規則。
+    func testRevivedSameNameChildKeepsTheExistingPairingBehaviour() {
+        let x = UUID(), y = UUID(), gx = UUID()
+        let measuredAt = base.addingTimeInterval(600)
+        let gX = FamilySnapshotData.GrowthSnap(id: gx, date: base, heightCm: 120, weightKg: nil, note: nil,
+                                               updatedAt: measuredAt)
+        let local = makeSnap(children: [starKid(x, "小明", updatedAt: base.addingTimeInterval(-86_400), stars: 7,
+                                                starsUpdatedAt: base.addingTimeInterval(-86_400), growth: [gX])])
+        let remote = makeSnap(
+            children: [starKid(y, "小明", updatedAt: base.addingTimeInterval(300), stars: 0, starsUpdatedAt: nil)],
+            tombstones: [profileTomb(x, at: base)])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+
+        XCTAssertTrue(res.deleteProfileIds.isEmpty)
+        XCTAssertEqual(res.merged.children.map(\.id), [y], "X 與 Y 按名字配成一個小孩（canonical＝Y）")
+        XCTAssertTrue(res.merged.children.first?.growthRecords?.contains { $0.id == gx } ?? false, "X 的成長紀錄併進 Y")
+        XCTAssertEqual(res.merged.children.first?.currentStars, 7, "星星：只有 X 有星星時鐘 → X 的那組")
+        XCTAssertTrue(res.merged.tombstones?.contains { $0.id == x } ?? false, "墓碑 X 留在 union 裡")
+    }
+
+    /// (d) 回歸：沒有墓碑、兩邊同名不同 id（兩台各自建了同名小孩再加入同一個家庭）→ 仍配成一個小孩。
+    func testSameNameDifferentIdsWithoutTombstoneStillPair() {
+        let x = UUID(), y = UUID()
+        let local = makeSnap(children: [child(x, "小明", updatedAt: base)])
+        let remote = makeSnap(children: [child(y, "小明", updatedAt: base.addingTimeInterval(60))])
+        let res = SnapshotMergeService.merge(local: local, remote: remote)
+        XCTAssertEqual(res.merged.children.map(\.id), [y], "配成一個小孩，id 取遠端")
+        XCTAssertTrue(res.deleteProfileIds.isEmpty)
+    }
+}

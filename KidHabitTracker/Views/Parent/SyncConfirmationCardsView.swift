@@ -400,7 +400,8 @@ struct SyncConfirmationCardsView: View {
     }
 
     private func child(_ id: UUID) -> UserProfile? {
-        allProfiles.first { $0.id == id && $0.role == .child }
+        // 1.17.6 C-P1-2：同 id 多列（合併後的孤兒列）時取目前的那一列。
+        allProfiles.filter { $0.role == .child }.liveRow(id: id)
     }
 
     private func byLabel(_ by: String) -> String {

@@ -46,7 +46,7 @@ struct DashboardView: View {
     /// 「依家人順序、不排序不比較」——不照完成率排，也不加名次。
     /// 1.17.4：不屬於任何家庭的列（重複資料合併後等第二階段刪除的空列）不列。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child && $0.family != nil }
+        allProfiles.liveChildren   // 1.17.6（D-S-4）：同 id 多列只列一次
             .excludingPendingDeletion(pendingChildDeletionsRaw)
             .sortedInFamilyOrder()
     }
@@ -423,7 +423,7 @@ struct DashboardView: View {
 
     /// 延遲刪除橫幅上的小孩名字（store 裡查不到就寫「小孩」）。
     private func heldChildName(_ held: HeldTombstone) -> String {
-        allProfiles.first(where: { $0.id == held.childId })?.name ?? String(localized: "小孩")
+        allProfiles.liveRow(id: held.childId)?.name ?? String(localized: "小孩")   // 1.17.6（C-S-5）
     }
 
     /// 分鐘級的倒數（`RecentDeletionsView.heldText` 同一種切法：≥1 小時講小時、否則講分鐘）。

@@ -189,7 +189,8 @@ struct FamilySnapshotData: Codable {
         /// Arbitrates the stars group (currentStars + totalStarsEarned)
         /// independently of the profile (B1) — bumped only by real star
         /// mutations, never by avatar/birthday/name edits. nil (old
-        /// snapshots / never mutated) falls back to `updatedAt` in merge.
+        /// snapshots / never mutated) loses to a clocked side in merge and
+        /// falls back to `updatedAt` only against another nil (`ChildStarsClock`).
         let starsUpdatedAt: Date?
         let lastCompletedDate: Date?
         let lastDailyBonusDate: Date?

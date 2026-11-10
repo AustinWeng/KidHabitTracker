@@ -352,10 +352,41 @@ struct SnapshotMergeService {
         var mergedChildren: [FamilySnapshotData.ChildSnap] = []
         do {
             // 1.17.4 D0：配對前兩邊各收成每個 id 一筆（同 id 第二筆不能再以 remoteOnly／localOnly 進 merged）。
+            let localChildren = ChildSnapCollapse.collapse(local.children)
+            let remoteChildren = ChildSnapCollapse.collapse(remote.children)
+            // 1.17.6 A-P1-1：按名字配對（第 3 關）之前，每一列先用**它自己的 id** 與**它自己那一側的活動時鐘**
+            // （和 localOnly／remoteOnly 分支同一個算法；本機側含 `localActivity`）判斷是否被 `.profile` 墓碑判死。
+            // 被判死的列不得進名字配對——否則「刪掉 X、再建同名 Y」同一輪到達時 X 會配成 Y，墓碑 X 不再被檢查，
+            // X 的指派／成長紀錄／星星嫁接到 Y。它留在 localOnly／remoteOnly，交給既有的 `profileVerdict`
+            // （本機列進 `deleteProfileIds`、遠端列略過）。id 配對（第 1 關）不變。
+            // **純判斷**：條件同 `killingTombstone`（整秒比較、平手墓碑贏），但不寫 `resurrectedKeys`。
+            func diesByOwnProfileTombstone(_ child: FamilySnapshotData.ChildSnap,
+                                           in snap: FamilySnapshotData, extra: Date?) -> Bool {
+                guard let id = child.id,
+                      let tomb = tombstonesByKey["\(id.uuidString)|\(Tombstone.Kind.profile.rawValue)"] else {
+                    return false
+                }
+                let clock = max(child.updatedAt ?? distantPast, childActivityClock(child, in: snap, extra: extra))
+                return Self.wholeSeconds(tomb.deletedAt) >= Self.wholeSeconds(clock)
+            }
+            // 同一個 id 在兩側都有的列會在第 1 關配掉；到第 3 關還沒配到的列，它的 id 只會出現在一側，
+            // 所以兩側合成一個集合不會誤擋另一側。
+            var nameBarredIds = Set<UUID>()
+            for child in localChildren
+            where diesByOwnProfileTombstone(child, in: local, extra: child.id.flatMap { localActivity[$0] }) {
+                if let id = child.id { nameBarredIds.insert(id) }
+            }
+            for child in remoteChildren where diesByOwnProfileTombstone(child, in: remote, extra: nil) {
+                if let id = child.id { nameBarredIds.insert(id) }
+            }
             let pairing = pairEntities(
-                local: ChildSnapCollapse.collapse(local.children),
-                remote: ChildSnapCollapse.collapse(remote.children),
-                idOf: { $0.id }, fallbackKeyOf: { $0.name }
+                local: localChildren,
+                remote: remoteChildren,
+                idOf: { $0.id },
+                fallbackKeyOf: { child in
+                    if let id = child.id, nameBarredIds.contains(id) { return nil }
+                    return child.name
+                }
             )
             for (l, r) in pairing.both {
                 let canonicalId = r.id ?? l.id ?? UUID()
@@ -954,14 +985,19 @@ struct SnapshotMergeService {
         // Stars group (currentStars + totalStarsEarned) arbitrates on its own
         // clock (B1): starsUpdatedAt is bumped only by real star mutations,
         // so an avatar/birthday edit (which bumps profile updatedAt) can't
-        // steal the stars group. nil falls back to that side's profile
-        // updatedAt (pre-1.8 semantics), then .distantPast; tie keeps local.
+        // steal the stars group. 1.17.6 A-P1-2: the rule lives in
+        // `ChildStarsClock` (shared with ChildSnapCollapse and the duplicate
+        // merge card) — both sides clocked → compare starsUpdatedAt; only one
+        // side clocked → that side wins, the other side's profile updatedAt is
+        // NOT consulted; neither clocked → compare profile updatedAt (then
+        // .distantPast). A `.distantPast` starsUpdatedAt is the "knows nothing
+        // about stars" sentinel (vault shells, creator neutralization): it
+        // counts as NOT clocked and its key is pinned to .distantPast (no
+        // updatedAt fallback), so it never beats local. Tie keeps local.
         // The winner takes the WHOLE group — no max() on totalStarsEarned
         // (B2): with a precise clock, max() could only resurrect stars a
         // legitimate deduction (daily-bonus revoke) already removed.
-        let lStarsClock = l.starsUpdatedAt ?? l.updatedAt ?? distantPast
-        let rStarsClock = r.starsUpdatedAt ?? r.updatedAt ?? distantPast
-        let starsWinner = rStarsClock > lStarsClock ? r : l
+        let starsWinner = ChildStarsClock(r) > ChildStarsClock(l) ? r : l
         // Streak group arbitrates on its own clock.
         let streakWinner = (r.streakUpdatedAt ?? distantPast) > (l.streakUpdatedAt ?? distantPast) ? r : l
         let longest = max(l.longestStreak, r.longestStreak)
@@ -1718,6 +1754,9 @@ extension SnapshotMergeService {
         // WP2: sentenced / pending children are parked, not deleted — and kept
         // out of the claim pool so a re-created same-name child from the other
         // device gets its own row instead of inheriting this one's diaries.
+        // 1.17.6 A-P1-1: merge no longer name-pairs a row its own tombstone
+        // kills, so such a row lands in `deleteProfileIds` and this same
+        // exclusion keeps the name-claim below from rewriting its id.
         let parked = hiddenChildIds.union(resolution.deleteProfileIds)
         var localChildren = (family.profiles ?? []).filter { $0.role == .child && !parked.contains($0.id) }
         var childrenById: [UUID: UserProfile] = [:]
@@ -1761,8 +1800,13 @@ extension SnapshotMergeService {
                 child.totalStarsEarned = snap.totalStarsEarned
                 child.updatedAt = snap.updatedAt ?? .distantPast
                 // Stars-group clock travels with the stars values (B1). nil
-                // stays nil — merge falls back to updatedAt then, which is
-                // the pre-1.8 semantics for never-mutated stars.
+                // stays nil — merge then loses to any side that has a real
+                // clock, and only falls back to updatedAt against another nil
+                // (`ChildStarsClock`, 1.17.6 A-P1-2). A `.distantPast`
+                // sentinel counts as "no clock" and never falls back to
+                // updatedAt, so it never beats a local row; it is written here
+                // only when the local side ties it (also a sentinel, or nil
+                // clock with no updatedAt) or the child is new to this device.
                 child.starsUpdatedAt = snap.starsUpdatedAt
 
                 let streak: StreakRecord

@@ -912,3 +912,83 @@ extension SnapshotMergeTests {
         XCTAssertTrue(res.deactivateRewardIds.isEmpty)
     }
 }
+
+// MARK: - 1.17.6 A-P1-2：星星時鐘缺值的規則（只有一側有 starsUpdatedAt → 有的那側贏）
+
+extension SnapshotMergeTests {
+
+    /// A 分區報告「最該補的情境測試」第 2 條：沒給過星的那一台（starsUpdatedAt nil）後來改了頭像（updatedAt t2），
+    /// 不得帶著 0 顆星贏過另一台在 t1 剛給的 3 顆。
+    func testOneSidedNilStarsClockLosesToExplicitClockEvenWithNewerProfile() {
+        let cid = UUID()
+        let local = makeSnap(children: [child(cid, "小寶", stars: 0, total: 0, updatedAt: t2, avatar: "face.smiling")])
+        let remote = makeSnap(children: [child(cid, "小寶", stars: 3, total: 3, updatedAt: t0, starsUpdatedAt: t1)])
+        let merged = SnapshotMergeService.merge(local: local, remote: remote).merged.children.first
+        XCTAssertEqual(merged?.currentStars, 3, "有星星時鐘的一側贏，不看 profile updatedAt")
+        XCTAssertEqual(merged?.totalStarsEarned, 3)
+        XCTAssertEqual(merged?.starsUpdatedAt, t1, "贏家的時鐘跟著整組星星走")
+        XCTAssertEqual(merged?.avatarName, "face.smiling", "profile 群組仍由較新的 updatedAt 決定")
+    }
+
+    /// 反向：本機有星星時鐘、遠端 nil 但 profile 較新 → 本機贏。
+    func testOneSidedNilStarsClockOnRemoteLosesToLocalClock() {
+        let cid = UUID()
+        let local = makeSnap(children: [child(cid, "小寶", stars: 5, total: 9, updatedAt: t0, starsUpdatedAt: t0)])
+        let remote = makeSnap(children: [child(cid, "小寶", stars: 0, total: 0, updatedAt: t2)])
+        let merged = SnapshotMergeService.merge(local: local, remote: remote).merged.children.first
+        XCTAssertEqual(merged?.currentStars, 5)
+        XCTAssertEqual(merged?.totalStarsEarned, 9)
+        XCTAssertEqual(merged?.starsUpdatedAt, t0)
+    }
+
+    /// 兩側都 nil：退回比 profile updatedAt（不變），平手留本機（不變）。
+    func testBothNilStarsClocksStillFallBackToUpdatedAt() {
+        let cid = UUID()
+        let newerRemote = SnapshotMergeService.merge(
+            local: makeSnap(children: [child(cid, "小寶", stars: 1, total: 1, updatedAt: t0)]),
+            remote: makeSnap(children: [child(cid, "小寶", stars: 2, total: 2, updatedAt: t1)])
+        ).merged.children.first
+        XCTAssertEqual(newerRemote?.currentStars, 2)
+        XCTAssertNil(newerRemote?.starsUpdatedAt, "nil 維持 nil")
+        let tie = SnapshotMergeService.merge(
+            local: makeSnap(children: [child(cid, "小寶", stars: 1, total: 1, updatedAt: t1)]),
+            remote: makeSnap(children: [child(cid, "小寶", stars: 2, total: 2, updatedAt: t1)])
+        ).merged.children.first
+        XCTAssertEqual(tie?.currentStars, 1, "平手留本機")
+        let explicitTie = SnapshotMergeService.merge(
+            local: makeSnap(children: [child(cid, "小寶", stars: 1, total: 1, updatedAt: t0, starsUpdatedAt: t1)]),
+            remote: makeSnap(children: [child(cid, "小寶", stars: 2, total: 2, updatedAt: t2, starsUpdatedAt: t1)])
+        ).merged.children.first
+        XCTAssertEqual(explicitTie?.currentStars, 1, "兩側時鐘相同也留本機")
+    }
+}
+
+// MARK: - 1.17.6 A-P1-2 補修：建立者合併中和（`StarNeutralization.replacing`）的哨兵不得贏過本機 nil 時鐘
+
+extension SnapshotMergeTests {
+
+    /// 成員記錄經 §3.2 (g) 中和後星星群組是「本機值或 0」＋`starsUpdatedAt = .distantPast`（哨兵）。
+    /// 本機小孩從沒動過星星時鐘（nil，新建小孩的預設），但星星不是 0：合併後星星與時鐘都要原樣保留。
+    func testNeutralizedMemberStarsNeverBeatLocalNilStarsClock() {
+        let cid = UUID()
+        let local = makeSnap(children: [child(cid, "小寶", stars: 12, total: 30, updatedAt: t0)])
+        let memberRaw = makeSnap(children: [child(cid, "小寶", stars: 99, total: 99, updatedAt: t2, starsUpdatedAt: t2)])
+
+        // 實際呼叫端：建立者本機有這個小孩 → 換成本機值。
+        let neutralized = MemberSnapshotCodec.neutralizingStars(
+            memberRaw, to: [cid: StarsValue(currentStars: 12, totalStarsEarned: 30, starsUpdatedAt: nil)])
+        XCTAssertEqual(neutralized.children.first?.starsUpdatedAt, .distantPast, "前置：中和寫的是哨兵")
+        let merged = SnapshotMergeService.merge(local: local, remote: neutralized).merged.children.first
+        XCTAssertEqual(merged?.currentStars, 12)
+        XCTAssertEqual(merged?.totalStarsEarned, 30)
+        XCTAssertNil(merged?.starsUpdatedAt, "哨兵不得取代本機的 nil 時鐘")
+
+        // 防線：字典裡沒有這個小孩（中和成 0／0＋哨兵）也不得把本機星星洗成 0。
+        let zeroed = MemberSnapshotCodec.neutralizingStars(memberRaw, to: [:])
+        XCTAssertEqual(zeroed.children.first?.currentStars, 0, "前置：中和成 0")
+        let merged0 = SnapshotMergeService.merge(local: local, remote: zeroed).merged.children.first
+        XCTAssertEqual(merged0?.currentStars, 12)
+        XCTAssertEqual(merged0?.totalStarsEarned, 30)
+        XCTAssertNil(merged0?.starsUpdatedAt)
+    }
+}

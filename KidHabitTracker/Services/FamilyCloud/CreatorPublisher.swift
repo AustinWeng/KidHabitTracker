@@ -134,6 +134,13 @@ struct CreatorPublisher {
                 // **PendingPublishJournal 不清、不重算**：它是持久檔案，只有真的寫成功
                 // 才在步驟 7 移除已寫出的項目（F3）。
                 guard attempt <= Self.maxConflictRetries, let fresher = error.serverRecord else { throw error }
+                // 1.17.6 B1-P1-1：重判總開關。開關只在回合開頭判過一次；較新的記錄若已被另一台建立者寫成「關」
+                // （那一台同時照 1.16 上傳了含鏡射星星的 dataJSON），這一輪再套一次自己的事件就是重複加星。
+                // 除非這一輪本來就是要把開關寫開，否則整輪停手、什麼都不寫，下一輪照 1.16 走（§7.3「讀到關就立即停止」）。
+                if FamilyRecordExtras.decode(from: fresher).extras.syncState?.on == false,
+                   context.syncStateToWrite?.on != true {
+                    throw CreatorPublishError.stopped
+                }
                 attempt += 1
                 record = fresher
             }
