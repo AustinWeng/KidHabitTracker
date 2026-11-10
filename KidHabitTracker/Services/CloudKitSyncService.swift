@@ -1236,7 +1236,8 @@ final class CloudKitSyncService {
         _ = proof
         var diffs = UnexplainedStarStore.load(code: code)
         guard var diff = diffs[childId], diff.decidedAt == nil,
-              let child = profiles.first(where: { $0.id == childId && $0.role == .child })
+              // 1.17.6 C-P1-2：同 id 多列時取目前的那一列，不寫到合併後的孤兒列。
+              let child = profiles.filter({ $0.role == .child }).liveRow(id: childId)
         else { return false }
         let local = StarsValue(of: child)
         guard let delta = UnexplainedStarCard.addableDelta(
@@ -1259,7 +1260,8 @@ final class CloudKitSyncService {
         _ = proof
         var diffs = UnexplainedStarStore.load(code: code)
         guard let diff = diffs[childId],
-              let child = profiles.first(where: { $0.id == childId && $0.role == .child })
+              // 1.17.6 C-P1-2：同 id 多列時取目前的那一列，不寫到合併後的孤兒列。
+              let child = profiles.filter({ $0.role == .child }).liveRow(id: childId)
         else { return false }
         let target = diff.canonicalPlusPending
         child.currentStars = target.currentStars

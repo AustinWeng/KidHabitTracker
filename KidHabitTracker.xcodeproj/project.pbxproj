@@ -69,6 +69,7 @@
 		326DE902F571775F8BF7882E /* LegacyTravelMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ACB231C65940A5769E07C3A /* LegacyTravelMigrationTests.swift */; };
 		346D3C945F8E607F3270C3E9 /* TravelTripDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF9EA96A5F8A079A8838F59A /* TravelTripDetailView.swift */; };
 		34789EB37E152A4E95AA3A73 /* TravelShareIntroSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD7CF6DEB55195E924F01427 /* TravelShareIntroSheet.swift */; };
+		355DF67D3D54C725ED07C91C /* Blockers1176ViewsSyncCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 050CE907DC44F90370E3AB73 /* Blockers1176ViewsSyncCardTests.swift */; };
 		35C0010ED83EEBD321C00741 /* ChildTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 061777F508BA84CA7EE687F4 /* ChildTabView.swift */; };
 		37EA339DCF3A292667213D2C /* DoodleButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 350FF9F289D3B2CE1FFA9151 /* DoodleButton.swift */; };
 		3A125DF279B17DAC5D38FED2 /* FamilyCloudTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A1E1CB10B68C0914D0DDB06 /* FamilyCloudTypes.swift */; };
@@ -350,6 +351,7 @@
 		02DACB022B76C37CAD3FBF9B /* TravelShareEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelShareEngineTests.swift; sourceTree = "<group>"; };
 		02E162B921165C23FD36F878 /* CloudKitSyncServiceBehaviourTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKitSyncServiceBehaviourTests.swift; sourceTree = "<group>"; };
 		043ED7B9B8C84E3E50917EB5 /* RenderedPixels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderedPixels.swift; sourceTree = "<group>"; };
+		050CE907DC44F90370E3AB73 /* Blockers1176ViewsSyncCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Blockers1176ViewsSyncCardTests.swift; sourceTree = "<group>"; };
 		05BFDF3A5CE112BACF3C91A2 /* TaskTemplate+Live.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TaskTemplate+Live.swift"; sourceTree = "<group>"; };
 		05CEB4EA80E70B4F1990E4E3 /* TravelMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelMapView.swift; sourceTree = "<group>"; };
 		061777F508BA84CA7EE687F4 /* ChildTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChildTabView.swift; sourceTree = "<group>"; };
@@ -766,6 +768,7 @@
 				DB1C6AE5737781AC541B2034 /* AchievementServiceTests.swift */,
 				2DC077CD1D4588C84DC1C913 /* AgreementNoticeTrackerTests.swift */,
 				0EA390E218CB73B491D7C4EE /* BadgeConsistencyTests.swift */,
+				050CE907DC44F90370E3AB73 /* Blockers1176ViewsSyncCardTests.swift */,
 				BAD4F65013BB81DF69FA9C89 /* BuiltinKeyTests.swift */,
 				C4E4798F32D2E665FFE3B371 /* CanonicalWinsTests.swift */,
 				0A58E221FDED3AD20EB5FD7A /* ChildCardGridLayoutTests.swift */,
@@ -1512,6 +1515,7 @@
 				F72E8A336791C42E33931E76 /* AgreementNoticeTrackerTests.swift in Sources */,
 				78B5A6BE237C1CBFCCAE3323 /* AppConfigSwitchTests.swift in Sources */,
 				C32BEAD67D556F21D7CF1862 /* BadgeConsistencyTests.swift in Sources */,
+				355DF67D3D54C725ED07C91C /* Blockers1176ViewsSyncCardTests.swift in Sources */,
 				5A913B0D20A04913E2783CCA /* BuiltinKeyTests.swift in Sources */,
 				9D3A2BEEF49CF6AAC41469E9 /* CanonicalWinsTests.swift in Sources */,
 				74E09DDB7423FCD46832D88F /* ChildCardGridLayoutTests.swift in Sources */,

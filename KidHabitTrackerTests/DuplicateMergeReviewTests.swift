@@ -86,6 +86,15 @@ final class DuplicateMergeReviewTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(text.components(separatedBy: "allProfiles.liveChildren").count - 1, count,
                                         "\(path) 的小孩清單用 liveChildren")
         }
+        // 1.17.6 C-P1-2：同步確認卡（卡上名字）與它呼叫的兩個 service 動作也用 liveRow。
+        let cards = try source("KidHabitTracker/Views/Parent/SyncConfirmationCardsView.swift")
+        XCTAssertFalse(cards.contains("allProfiles.first {"), "SyncConfirmationCardsView 不再用 .first 找小孩列")
+        XCTAssertTrue(cards.contains(".liveRow(id: id)"), "SyncConfirmationCardsView 用 liveRow 解析小孩列")
+        let sync = try source("KidHabitTracker/Services/CloudKitSyncService.swift")
+        XCTAssertFalse(sync.contains("profiles.first(where: { $0.id == childId && $0.role == .child })"),
+                       "addUnexplainedDiffToFamily／adoptCanonicalStars 不再用 .first 找小孩列")
+        XCTAssertGreaterThanOrEqual(sync.components(separatedBy: ".liveRow(id: childId)").count - 1, 2,
+                                    "addUnexplainedDiffToFamily／adoptCanonicalStars 用 liveRow")
     }
 
     // MARK: - P2-3：主家庭「有小孩的優先」
