@@ -2471,3 +2471,65 @@ private final class RecordingJournal: PendingPublishSource, @unchecked Sendable 
         stored.removeAll { keys.contains("\($0.kind)|\($0.entityId)") }
     }
 }
+
+// MARK: - 1.17.6 B1-P1-1：衝突重試要重判總開關
+
+extension CreatorPublishTests {
+
+    /// kill switch 當輪的建立者兄弟衝突：A 已照 1.16 上傳（含 B 鏡射過去的 +3）並把開關寫成關；B 的條件寫入衝突、
+    /// 重試讀到 `on == false` 的記錄 → 這一輪整個停手，不得再把自己的 +3 套一次。
+    func testConflictRetryOntoASwitchedOffRecordStops() async throws {
+        let event = award("asg:a:award", child: childA, delta: 3)
+        let gateway = await seeded(serverStars: [childA: 5])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let offData = try JSONEncoder.snapshotEncoder.encode(snapshot(stars: [childA: 8], clock: at(1)))
+        let off = ExtSyncState(on: false, generation: 1, decidedAt: at(1), offEpoch: epoch)
+        await gateway.setConflicts(1, serverFields: [
+            "dataJSON": .data(offData),
+            FamilyRecordExtras.Key.epoch: .string(epoch),
+            FamilyRecordExtras.Key.dataHash: .string(FamilyRecordExtras.hash(ofDataJSON: offData)),
+            FamilyRecordExtras.Key.syncState: .data(try JSONEncoder.snapshotEncoder.encode(off))
+        ])
+        await gateway.reset()
+
+        var builds = 0
+        do {
+            _ = try await CreatorPublisher(gateway: gateway).publish(serverRecord: record, context: context()) { _ in
+                builds += 1
+                return self.content(localStars: [self.childA: 8], outbox: [event])
+            }
+            XCTFail("應該丟 stopped")
+        } catch let error as CreatorPublishError {
+            XCTAssertEqual(error, .stopped)
+        }
+        XCTAssertEqual(builds, 1, "重試讀到開關已關，不再合併")
+        let saves = await gateway.callCount("saveFamilyRecord")
+        XCTAssertEqual(saves, 1, "只有那一次遇到衝突的嘗試，沒有第二次寫入")
+        let saved = try await savedSnapshot(gateway)
+        XCTAssertEqual(saved.children.first?.currentStars, 8, "星星沒有重複加（8＋3＝11 是 F1）")
+        let onServer = FamilyRecordExtras.decode(from: try await gateway.fetchFamilyRecord(name: familyName)).extras
+        XCTAssertEqual(onServer.syncState?.on, false, "記錄維持「關」")
+    }
+
+    /// 回歸：衝突後較新記錄開關仍是開的 → 照常重試成功。
+    func testConflictRetryOntoARecordStillOnRetriesAsBefore() async throws {
+        let event = award("asg:a:award", child: childA, delta: 3)
+        let gateway = await seeded(serverStars: [childA: 5])
+        let record = try await gateway.fetchFamilyRecord(name: familyName)
+        let fresherData = try JSONEncoder.snapshotEncoder.encode(snapshot(stars: [childA: 5], clock: at(1)))
+        let on = ExtSyncState(on: true, generation: 1, decidedAt: at(-86_400))
+        await gateway.setConflicts(1, serverFields: [
+            "dataJSON": .data(fresherData),
+            FamilyRecordExtras.Key.epoch: .string(epoch),
+            FamilyRecordExtras.Key.dataHash: .string(FamilyRecordExtras.hash(ofDataJSON: fresherData)),
+            FamilyRecordExtras.Key.syncState: .data(try JSONEncoder.snapshotEncoder.encode(on))
+        ])
+
+        let outcome = try await publish(gateway, record: record,
+                                        content: content(localStars: [childA: 8], outbox: [event]))
+        XCTAssertEqual(outcome.attempts, 2, "重試一次成功")
+        XCTAssertEqual(outcome.values[childA]?.currentStars, 8, "B 5 ＋ 自己的 +3")
+        let saved = try await savedSnapshot(gateway)
+        XCTAssertEqual(saved.children.first?.currentStars, 8)
+    }
+}
