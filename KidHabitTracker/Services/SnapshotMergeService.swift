@@ -990,7 +990,10 @@ struct SnapshotMergeService {
         // merge card) — both sides clocked → compare starsUpdatedAt; only one
         // side clocked → that side wins, the other side's profile updatedAt is
         // NOT consulted; neither clocked → compare profile updatedAt (then
-        // .distantPast). Tie keeps local.
+        // .distantPast). A `.distantPast` starsUpdatedAt is the "knows nothing
+        // about stars" sentinel (vault shells, creator neutralization): it
+        // counts as NOT clocked and its key is pinned to .distantPast (no
+        // updatedAt fallback), so it never beats local. Tie keeps local.
         // The winner takes the WHOLE group — no max() on totalStarsEarned
         // (B2): with a precise clock, max() could only resurrect stars a
         // legitimate deduction (daily-bonus revoke) already removed.
@@ -1797,9 +1800,13 @@ extension SnapshotMergeService {
                 child.totalStarsEarned = snap.totalStarsEarned
                 child.updatedAt = snap.updatedAt ?? .distantPast
                 // Stars-group clock travels with the stars values (B1). nil
-                // stays nil — merge then loses to any side that has a clock,
-                // and only falls back to updatedAt against another nil
-                // (`ChildStarsClock`, 1.17.6 A-P1-2).
+                // stays nil — merge then loses to any side that has a real
+                // clock, and only falls back to updatedAt against another nil
+                // (`ChildStarsClock`, 1.17.6 A-P1-2). A `.distantPast`
+                // sentinel counts as "no clock" and never falls back to
+                // updatedAt, so it never beats a local row; it is written here
+                // only when the local side ties it (also a sentinel, or nil
+                // clock with no updatedAt) or the child is new to this device.
                 child.starsUpdatedAt = snap.starsUpdatedAt
 
                 let streak: StreakRecord

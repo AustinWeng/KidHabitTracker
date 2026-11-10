@@ -10,7 +10,8 @@ import Foundation
 // 這裡是**唯一的規則**，四個套用點（匯出、`standardMerge` 配對前、`ServerDecodedSnapshot` 解碼後、`apply` 認領）
 // 全部呼叫它，所以每台、每一條路徑取的都是同一筆。規則只看內容（不看列順序），各台算出同一個答案：
 //
-//   星星時鐘（`ChildStarsClock`：有 starsUpdatedAt 的優先，同類再比時鐘；都沒有才比 updatedAt）最新 → 累積星星較大
+//   星星時鐘（`ChildStarsClock`：有真 starsUpdatedAt 的優先，同類再比時鐘；都沒有才比 updatedAt；
+//   `.distantPast` 哨兵視同沒有時鐘且不看 updatedAt）最新 → 累積星星較大
 //   → 指派數較多 → 先出現的那一筆
 //
 // 沒有 id 的（v2 舊快照）一律不動。**不刪任何本機列**：被略過的列與它的任務紀錄、兌換照舊留在本機，只是不匯出。
@@ -22,6 +23,13 @@ import Foundation
 ///   只有一側有             → 有的那一側贏，不看 profile 的 updatedAt
 ///   兩側都沒有             → 比 profile 的 updatedAt（再沒有＝distantPast）
 ///
+/// 「有 starsUpdatedAt」指**真時鐘**。`starsUpdatedAt == .distantPast` 是寫入端的哨兵（`DeletionVault.childShell`／
+/// `replacingStars`、`VaultRestoreBuilder.replacing`、`StarNeutralization.replacing`；線上格式也把它定義成「沒有時鐘」，
+/// 見 `FamilyRecordExtras`），意思是「這份快照對星星一無所知」：它算**沒有時鐘**，而且時鐘固定是 `.distantPast`
+/// （不退回 updatedAt），所以永遠不會贏過本機（對上本機也是哨兵或 nil＋nil updatedAt 時平手，平手留本機）。
+/// 這樣除了「恰好一邊真時鐘、另一邊 nil 時鐘」那一格（真時鐘一律贏，A-P1-2）之外，結果與 1.17.6 前的舊公式
+/// `starsUpdatedAt ?? updatedAt ?? .distantPast` 完全相同（`ChildSnapCollapseTests` 有等價性測試）。
+///
 /// profile 的 updatedAt 會被改頭像／生日／名字推新，所以只要有一側有真正的星星時鐘，就不能拿另一側的 profile 時間
 /// 跟它比（否則從沒碰過星星的那一台改個頭像就帶著 0 顆星贏走整組）。排序鍵是全序（有沒有時鐘 → 時鐘），多筆互比
 /// 也一致。鍵相等＝平手，交給呼叫端各自的平手規則（合併留本機；收斂往下比累積星星）。
@@ -30,12 +38,17 @@ struct ChildStarsClock: Comparable {
     let clock: Date
 
     init(starsUpdatedAt: Date?, updatedAt: Date?) {
-        if let starsUpdatedAt {
+        if let starsUpdatedAt, starsUpdatedAt != .distantPast {
             hasStarsClock = true
             clock = starsUpdatedAt
-        } else {
+        } else if starsUpdatedAt == nil {
             hasStarsClock = false
             clock = updatedAt ?? .distantPast
+        } else {
+            // 哨兵（`.distantPast`）：殼層小孩／中和後的成員快照「對星星一無所知」。視同沒有時鐘，
+            // 而且**不退回 updatedAt**——固定排在最後，永遠不贏本機（平手留本機）。
+            hasStarsClock = false
+            clock = .distantPast
         }
     }
 

@@ -221,6 +221,55 @@ final class RecentDeletionsModelTests: XCTestCase {
         XCTAssertFalse(published.tombstones?.contains { $0.id == assignment.id } ?? false)
     }
 
+    /// 1.17.6 A-P1-2 補修：本機小孩從沒動過星星時鐘（`starsUpdatedAt == nil`，新建小孩的預設）但星星不是 0，
+    /// 家長在「最近刪除」復原一筆指派。殼層小孩是 0／0＋`starsUpdatedAt = .distantPast`（哨兵＝對星星一無所知），
+    /// 不得被當成「有星星時鐘」而贏過本機：星星仍是 12／30、時鐘仍是 nil，指派確實回來。
+    func testRestoringAnAssignmentKeepsStarsOfAChildWithoutAStarsClock() async throws {
+        let world = try makeWorld()
+        let kid = try XCTUnwrap(world.profiles.first)
+        kid.updatedAt = canonicalClock
+        kid.starsUpdatedAt = nil
+        kid.currentStars = 12
+        kid.totalStarsEarned = 30
+        let template = TaskTemplate(family: world.family, title: "刷牙", iconName: "tooth", category: .hygiene, difficulty: .easy)
+        template.updatedAt = canonicalClock
+        world.context.insert(template)
+        let assignment = TaskAssignment(template: template, assignedTo: kid, recurrenceRule: .daily)
+        assignment.updatedAt = canonicalClock
+        world.context.insert(assignment)
+        try world.context.save()
+        let gateway = FakeFamilyCloudGateway()
+        await gateway.setMe(me)
+        await seedCreatorFamily(gateway, world: world, roster: [rosterMember(member)])
+        let memberSnapshot = try memberWorldSnapshot(cloning: world) { family2, _ in
+            let child2 = try XCTUnwrap((family2.profiles ?? []).first { $0.id == kid.id })
+            let clone = try XCTUnwrap(child2.assignments?.first { $0.id == assignment.id })
+            clone.isActive = false
+            clone.updatedAt = Date()
+            family2.appendTombstone(id: clone.id, kind: .assignment)
+        }
+        await gateway.setMemberRecord(memberRecord(snapshot: memberSnapshot, tag: "tag-1"))
+        let service = makeService(gateway)
+        let round1 = await service.syncAndWait(family: world.family, profiles: world.profiles, context: world.context)
+        XCTAssertTrue(round1)
+        XCTAssertFalse(assignment.isActive, "前置：刪除照舊生效")
+        XCTAssertEqual(kid.currentStars, 12, "前置：合併一輪後星星不變")
+        XCTAssertEqual(kid.totalStarsEarned, 30)
+        XCTAssertNil(kid.starsUpdatedAt, "前置：本機仍沒有星星時鐘")
+
+        let model = service.makeRecentDeletionsModel(code: code)
+        model.reload(published: service.creatorDeletionLog)
+        let row = try XCTUnwrap(model.rows.first { $0.kind == .assignment })
+        XCTAssertEqual(row.state, .restorable)
+        XCTAssertEqual(try model.restore(row, family: world.family, context: world.context, proof: try proof(world)), .restored)
+        XCTAssertTrue(assignment.isActive, "指派回來了")
+        XCTAssertFalse(world.family.tombstones.contains { $0.id == assignment.id && $0.kind == "assignment" })
+        XCTAssertEqual(kid.currentStars, 12, "殼層小孩的 0 顆星不得蓋掉本機")
+        XCTAssertEqual(kid.totalStarsEarned, 30)
+        XCTAssertNil(kid.starsUpdatedAt, "哨兵不得寫進本機的星星時鐘")
+        XCTAssertEqual((world.family.profiles ?? []).count, 1, "沒有多出小孩")
+    }
+
     /// 1.17.1 第二輪 M15：成員刪範本會連帶停用它的指派（N＋1 筆標記）。範本的 vault 帶著同一輪被刪的指派：
     /// 先按指派的［復原］→ 要家長先復原範本（不然 `reconcileAssignments` 會立刻再停用、決定卻記成已復原）；
     /// 按範本的［復原］→ 範本與指派一起回來、兩筆標記都消失、兩列都記成已復原；發布出去也都是活的。

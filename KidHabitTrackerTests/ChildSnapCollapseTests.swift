@@ -281,3 +281,46 @@ extension ChildSnapCollapseTests {
         XCTAssertTrue(DuplicateFamilyDetector.defaultStarsRow([noClock, withClock]) === noClock)
     }
 }
+
+// MARK: - 1.17.6 A-P1-2 補修：`.distantPast` 哨兵視同沒有時鐘
+
+extension ChildSnapCollapseTests {
+
+    /// 排序鍵等價性：對所有代表值的有序對 (l, r)，`ChildStarsClock(r) > ChildStarsClock(l)` 必須等於修正前
+    /// （main 0c535d7）的舊公式 `(r.s ?? r.u ?? .distantPast) > (l.s ?? l.u ?? .distantPast)`；
+    /// 唯一例外是 A-P1-2 要改的那一格：恰好一邊真時鐘、另一邊 nil 時鐘 → 一律真時鐘贏。
+    /// 哨兵（`starsUpdatedAt == .distantPast`）永遠不准贏過本機。
+    func testStarsClockMatchesLegacyFormulaExceptRealVersusNilClock() {
+        let old = Date(timeIntervalSince1970: 1_600_000_000)
+        let new = Date(timeIntervalSince1970: 1_700_000_000)
+        enum Kind { case sentinel, nilClock, real }
+        struct Sample { let label: String; let kind: Kind; let s: Date?; let u: Date? }
+        let samples: [Sample] = [
+            Sample(label: "哨兵＋u nil", kind: .sentinel, s: .distantPast, u: nil),
+            Sample(label: "哨兵＋u 舊", kind: .sentinel, s: .distantPast, u: old),
+            Sample(label: "哨兵＋u 新", kind: .sentinel, s: .distantPast, u: new),
+            Sample(label: "nil 時鐘＋u nil", kind: .nilClock, s: nil, u: nil),
+            Sample(label: "nil 時鐘＋u 舊", kind: .nilClock, s: nil, u: old),
+            Sample(label: "nil 時鐘＋u 新", kind: .nilClock, s: nil, u: new),
+            Sample(label: "真時鐘舊", kind: .real, s: old, u: new),
+            Sample(label: "真時鐘新", kind: .real, s: new, u: old),
+        ]
+        for l in samples {
+            for r in samples {
+                let remoteWins = ChildStarsClock(starsUpdatedAt: r.s, updatedAt: r.u)
+                    > ChildStarsClock(starsUpdatedAt: l.s, updatedAt: l.u)
+                let expected: Bool
+                switch (l.kind, r.kind) {
+                case (.nilClock, .real): expected = true
+                case (.real, .nilClock): expected = false
+                default:
+                    expected = (r.s ?? r.u ?? .distantPast) > (l.s ?? l.u ?? .distantPast)
+                }
+                XCTAssertEqual(remoteWins, expected, "l=\(l.label) r=\(r.label)")
+                if r.kind == .sentinel {
+                    XCTAssertFalse(remoteWins, "哨兵不准贏過本機：l=\(l.label) r=\(r.label)")
+                }
+            }
+        }
+    }
+}
