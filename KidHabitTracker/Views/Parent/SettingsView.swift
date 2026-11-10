@@ -200,8 +200,17 @@ struct SettingsView: View {
 
     /// 1.17：和其他列出小孩的畫面同一個順序（`sortedInFamilyOrder`；每天提醒的名字也照這個順序）。
     /// 1.17.4：不屬於任何家庭的列（重複資料合併後等第二階段刪除的空列）不列。
+    /// 1.17.6（D-Q-2）：同 id 多列只列一次（`liveChildren`），不會出現兩個同名小孩、刪到非主家庭那一份。
     private var children: [UserProfile] {
-        allProfiles.filter { $0.role == .child && $0.family != nil }.excludingPendingDeletion(pendingChildDeletionsRaw)
+        allProfiles.liveChildren.excludingPendingDeletion(pendingChildDeletionsRaw)
+            .sortedInFamilyOrder()
+    }
+
+    /// 獎勵設定開關的副作用（退／補今天全勤）沿用 1.17.5 的逐列口徑：同 id 的每一列都處理。
+    /// 1.17.6 沒有收斂這裡——收斂會漏掉同 id 另一列，屬行為改變（掃描測試豁免）。
+    private var rewardChildren: [UserProfile] {
+        allProfiles.filter { $0.role == .child && $0.family != nil } // 1.17.6 豁免：獎勵設定副作用逐列處理
+            .excludingPendingDeletion(pendingChildDeletionsRaw)
             .sortedInFamilyOrder()
     }
 
@@ -562,7 +571,7 @@ struct SettingsView: View {
                 openActivationReview: openActivationReview
             )
             SettingsLevelSection(levels: sortedLevels, activeSheet: $activeSheet)
-            SettingsRewardSection(family: family, children: children, allProfiles: allProfiles)
+            SettingsRewardSection(family: family, children: rewardChildren, allProfiles: allProfiles)
             SettingsNotificationSection(
                 notificationsEnabled: $notificationsEnabled,
                 childNames: reminderChildNames

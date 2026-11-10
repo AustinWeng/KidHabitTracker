@@ -456,7 +456,7 @@ struct ContentView: View {
                     // reminders would silently stop — this is the restore
                     // point the NotificationService doc comment promises.
                     // 1.17：提醒裡的名字照家人順序（`sortedInFamilyOrder`）。
-                    let childNames = allProfiles.filter { $0.role == .child }
+                    let childNames = allProfiles.liveChildren   // 1.17.6（D-S-3）
                         .excludingPendingDeletion(pendingChildDeletionsRaw).sortedInFamilyOrder().map(\.name)
                     NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
                     // 1.17 遠端開關（§7.3 讀取時機第 1 列、設計 §7.1 A）：回前景時快取超過 1 小時
@@ -563,7 +563,7 @@ struct ContentView: View {
             // daily reminder if a one-day suppression consumed it.
             if !isScreenshotMode && !isRunningUnitTests {
                 // 1.17：提醒裡的名字照家人順序（`sortedInFamilyOrder`）。
-                let childNames = allProfiles.filter { $0.role == .child }
+                let childNames = allProfiles.liveChildren   // 1.17.6（D-S-3）
                     .excludingPendingDeletion(pendingChildDeletionsRaw).sortedInFamilyOrder().map(\.name)
                 NotificationService.restoreDailyReminderIfNeeded(childNames: childNames)
             }

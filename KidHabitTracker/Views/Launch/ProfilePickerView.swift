@@ -30,7 +30,7 @@ struct ProfilePickerView: View {
     /// 1.17：依建立時間（同時間再比 id）固定順序。profiles 關聯沒有順序，以前每次啟動卡片位置
     /// 可能不同，孩子要重新找自己的頭像。和其他列出小孩的畫面同一個排序（`sortedInFamilyOrder`）。
     private var children: [UserProfile] {
-        (family.profiles ?? []).filter { $0.role == .child }
+        (family.profiles ?? []).liveChildren   // 1.17.6（D-S-4）：同 id 多列只列一次
             .excludingPendingDeletion(pendingChildDeletionsRaw)
             .sortedInFamilyOrder()
     }
@@ -38,7 +38,7 @@ struct ProfilePickerView: View {
     /// 體驗審查 nit：另一台刪除、等家長決定而先隱藏的小孩。小孩找不到自己的頭像時要有一句說明
     /// （決定卡在需要 PIN 的家長總覽）。
     private var hasHiddenChildren: Bool {
-        children.count < (family.profiles ?? []).filter { $0.role == .child }.count
+        children.count < (family.profiles ?? []).liveChildren.count
     }
 
     private var parentProfile: UserProfile? {
