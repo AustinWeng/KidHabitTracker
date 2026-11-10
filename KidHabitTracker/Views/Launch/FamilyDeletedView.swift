@@ -15,7 +15,7 @@ import SwiftData
 ///   ④ 稍後再說：這次開啟先不擋（家庭同步照樣停手），下次冷啟動再顯示。
 ///
 /// 第四輪審查（兩路 must）：這一頁在 ContentView 排在選身分之前，孩子的裝置上任何人都看得到——
-/// ①②③ 都要先過家長 PIN（和設定頁同一個 VerifyDeletePINView）；清除每次都要，其他動作在這一頁
+/// ①②③ 都要先過家長 PIN（和設定頁同一個 ParentPINGateSheet，1.17.6 起取代 VerifyDeletePINView）；清除每次都要，其他動作在這一頁
 /// 通過一次即可。④ 不動任何資料，不需要 PIN（忘記 PIN 時也有出口）。
 ///
 /// 這段期間家庭快照同步與旅行引擎一律停手（FamilySyncGate）；回前景重新查到家庭又回來了
@@ -159,13 +159,14 @@ struct FamilyDeletedView: View {
             switch item {
             case .pin(let action):
                 if let family = families.primary {
-                    VerifyDeletePINView(family: family, prompt: action.pinPrompt) {
+                    // 1.17.6 D-P1-1：共用的 ParentPINGateSheet（鎖定持久化、和其他 PIN 閘同一組鎖定）。
+                    ParentPINGateSheet(family: family, subtitle: action.pinPrompt, onVerified: {
                         parentVerified = true
                         // 等 PIN sheet 收起來再開下一個 sheet／alert（同設定頁的做法）。
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                             perform(action)
                         }
-                    }
+                    })
                 }
             case .diaryBackup:
                 NavigationStack {

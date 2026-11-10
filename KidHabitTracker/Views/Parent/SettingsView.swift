@@ -2815,158 +2815,6 @@ struct TermsOfUseView: View {
     }
 }
 
-// MARK: - Verify PIN for Delete
-
-/// Secondary PIN verification required before wiping all family data.
-/// Mirrors `PINEntryView`'s UX (cooldown + hard lockout) but is scoped to
-/// one destructive action and hands control back via `onVerified`.
-struct VerifyDeletePINView: View {
-    let family: Family
-    /// 1.16：依刪除動作說明（刪除整個家庭／清除這台裝置）。
-    var prompt: String = String(localized: "刪除整個家庭前，請再次輸入家長 PIN。")
-    let onVerified: () -> Void
-    /// Subscribes this view to palette switches so the Color.app* snapshot
-    /// aliases below re-resolve (see the reactivity note in ColorTheme.swift).
-    @Environment(\.doodleTheme) private var theme
-    @Environment(\.parentUIStyle) private var parentStyle
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var pin = ""
-    @State private var showError = false
-    @State private var attempts = 0
-    @State private var lockedUntil: Date?
-    @State private var isPermanentlyLocked = false
-    @State private var cooldownSecondsLeft = 0
-    private let cooldownTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-
-    private var isInputDisabled: Bool {
-        isPermanentlyLocked || lockedUntil != nil
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 22) {
-                Spacer()
-
-                DoodleIconBadge(
-                    systemName: isPermanentlyLocked ? "lock.slash.fill" : "exclamationmark.shield.fill",
-                    tint: theme.ink,
-                    fill: theme.red.opacity(0.65),
-                    size: 74
-                )
-
-                VStack(spacing: 8) {
-                    Text("確認家長身份")
-                        .parentFont(.doodleTitle(24))
-                        .parentInk()
-                    Text(prompt)
-                        .parentFont(.doodleBody(14))
-                        .parentInkSoft()
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                }
-
-                // 1.17 第 5 批：B／C 換 StylePINDots（危險色），兩條經典路原樣。
-                DoodlePINDotsRow(filledCount: pin.count, legacyFill: Color.appDanger, danger: true)
-                    .padding(.vertical, 8)
-
-                if isPermanentlyLocked {
-                    VStack(spacing: 4) {
-                        Text("PIN 已鎖定")
-                            .parentFont(.doodleHandwrite(16))
-                            .foregroundStyle(Color.appDanger)
-                        Text("請關閉後重新開啟以解鎖")
-                            .parentFont(.doodleBody(13))
-                            .parentInkSoft()
-                    }
-                } else if let unlockAt = lockedUntil {
-                    VStack(spacing: 4) {
-                        Text("輸入錯誤次數過多")
-                            .parentFont(.doodleHandwrite(16))
-                            .foregroundStyle(Color.appDanger)
-                        Text("請等待 \(cooldownSecondsLeft) 秒後重試")
-                            .parentFont(.doodleBody(14))
-                            .foregroundStyle(Color.appDanger)
-                            .monospacedDigit()
-                    }
-                    .onAppear { cooldownSecondsLeft = max(0, Int(unlockAt.timeIntervalSinceNow)) }
-                } else if showError {
-                    Text("PIN 碼錯誤，請重試（剩餘嘗試：\(5 - attempts)）")
-                        .parentFont(.doodleHandwrite(15))
-                        .foregroundStyle(Color.appDanger)
-                }
-
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 16) {
-                    ForEach(1...9, id: \.self) { number in
-                        DoodlePINPadKey(label: "\(number)") {
-                            appendDigit("\(number)")
-                        }
-                        .disabled(isInputDisabled)
-                    }
-                    DoodlePINPadKey(label: "") { }.hidden()
-                    DoodlePINPadKey(label: "0") { appendDigit("0") }
-                        .disabled(isInputDisabled)
-                    DoodlePINPadKey(label: "⌫") { deleteDigit() }
-                        .disabled(isInputDisabled)
-                }
-                .padding(.horizontal, 40)
-
-                Spacer()
-            }
-            .padding()
-            .background { DoodlePaperBackground() }
-            .navigationBarTitleDisplayMode(.inline)
-            .parentToolbarBackground()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    DoodleToolbarTextButton(text: String(localized: "取消")) { dismiss() }
-                }
-            }
-            .onReceive(cooldownTimer) { _ in
-                guard let unlockAt = lockedUntil else { return }
-                let remaining = Int(unlockAt.timeIntervalSinceNow)
-                if remaining <= 0 {
-                    lockedUntil = nil
-                    cooldownSecondsLeft = 0
-                    showError = false
-                } else {
-                    cooldownSecondsLeft = remaining
-                }
-            }
-        }
-    }
-
-    private func appendDigit(_ digit: String) {
-        guard !isInputDisabled, pin.count < 4 else { return }
-        pin += digit
-        showError = false
-        if pin.count == 4 { verifyPIN() }
-    }
-
-    private func deleteDigit() {
-        guard !isInputDisabled, !pin.isEmpty else { return }
-        pin.removeLast()
-        showError = false
-    }
-
-    private func verifyPIN() {
-        if family.verifyAndMigratePIN(pin) {
-            onVerified()
-            dismiss()
-        } else {
-            showError = true
-            pin = ""
-            attempts += 1
-            if attempts >= 5 {
-                isPermanentlyLocked = true
-            } else if attempts >= 3 {
-                lockedUntil = Date().addingTimeInterval(30)
-                cooldownSecondsLeft = 30
-            }
-        }
-    }
-}
-
 // MARK: - Family Snapshot
 // The snapshot DTO (FamilySnapshotData, schema v4) lives in
 // Services/SnapshotSchema.swift; the merge/apply engine lives in
@@ -4817,14 +4665,16 @@ private struct SettingsSheetContent: View {
             FontsLicenseView()
         case .verifyDeletePIN(let action):
             if let family {
-                VerifyDeletePINView(family: family, prompt: SettingsView.pinPrompt(for: action)) {
+                // 1.17.6 D-P1-1：改掛共用的 ParentPINGateSheet（持久化的 PINLockoutPolicy＋ParentPINCandidates）。
+                // 以前的 VerifyDeletePINView 用記憶體計數，關掉 sheet 重開就歸零。
+                ParentPINGateSheet(family: family, subtitle: SettingsView.pinPrompt(for: action), onVerified: {
                     // Defer the next sheet/alert past the sheet dismissal
                     // animation so SwiftUI doesn't swallow the presentation
                     // change during the transition.
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                         onContinueDeletion(action)
                     }
-                }
+                })
             }
         case .deleteWholeFamily:
             DeleteWholeFamilySheet(

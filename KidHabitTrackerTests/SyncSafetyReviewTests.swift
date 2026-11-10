@@ -176,7 +176,9 @@ final class SyncSafetyReviewTests: XCTestCase {
         let request = try section(from: "private func request(", in: page)
         XCTAssertTrue(request.contains("if parentVerified && !action.requiresFreshPIN {"))
         XCTAssertTrue(request.contains("sheet = .pin(action)"))
-        XCTAssertTrue(page.contains("VerifyDeletePINView(family: family, prompt: action.pinPrompt)"))
+        // 1.17.6 D-P1-1：改掛共用的持久化 PIN 閘（守的事不變：每個動作前一定有 PIN 閘）。
+        XCTAssertTrue(page.contains("ParentPINGateSheet(family: family, subtitle: action.pinPrompt"))
+        XCTAssertFalse(page.contains("VerifyDeletePINView("))
         // 確認框只能從 PIN 之後的 perform 打開。
         let perform = try section(from: "private func perform(", in: page)
         for flag in ["confirmClear = true", "confirmLeave = true", "sheet = .diaryBackup"] {
