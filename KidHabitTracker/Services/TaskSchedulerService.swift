@@ -347,7 +347,10 @@ struct TaskSchedulerService {
                 .flatMap { $0.instances ?? [] }
                 .filter { !($0.status == .pending && $0.assignment?.template?.isActive != true) }
                 .filter(matches)
-            let makeups = category == nil ? (child.makeupInstances ?? []) : []
+            // 1.17.6 E-P1-1：`.expired` 的補救任務＝約定被撤銷（只有 `AgreementHistoryView.revoke` 會把補救
+            // 標成 expired；排程器的過期只走 assignment-backed 實例），「這筆從來不算」——不進排程日索引，
+            // 和 `todaysTasks` 不顯示它的口徑一致，否則那一天永遠是「有排、沒做完」。
+            let makeups = category == nil ? (child.makeupInstances ?? []).filter { $0.status != .expired } : []
             self.byDay = Dictionary(grouping: regular + makeups) { $0.date.startOfDay }
             self.liveAssignments = (child.assignments ?? []).filter {
                 $0.isActive && $0.template?.isActive == true
