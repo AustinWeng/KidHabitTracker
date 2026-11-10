@@ -24,7 +24,7 @@
 
 ### 版本與出貨
 - `MARKETING_VERSION` **1.17.6**（ASC 上 1.17.5 已 READY_FOR_SALE，不能再收 1.17.5 的 build）、`CURRENT_PROJECT_VERSION` **16**（> ASC 所有版本最大的 build 15，≥ Production appconfig-v1 minBuild 4）。
-- 出貨：`release/1.17.6-b16` 自 main 1b55abf 開出、6add94a 改版號（xcodegen 重生 pbxproj）；2026-11-10 13:55 archive（Xcode 27.2 27B52，Info.plist 1.17.6 / 16，entitlements 與 build 15 相同），`xcodebuild -exportArchive`＋`build/UploadOptions.plist` 直接上傳 **13:57 Upload succeeded／EXPORT SUCCEEDED**（`upload_b16.log`，~/Library/Caches/claude-kht/kht-1176-rel/build/）。
+- 出貨：`release/1.17.6-b16` 自 main 1b55abf 開出、6add94a 改版號（xcodegen 重生 pbxproj）；2026-11-10 13:55 archive（Xcode 27.2 27B52，Info.plist 1.17.6 / 16，entitlements 與 build 15 相同），`xcodebuild -exportArchive`＋`build/UploadOptions.plist` 直接上傳 **13:57 Upload succeeded／EXPORT SUCCEEDED**（`upload_b16.log`，~/Library/Caches/claude-kht/kht-1176-rel/build/）；14:07 ASC build 16 VALID。
 - 送審：還沒做。要上 App Store 時在 ASC 建 1.17.6 版本、寫三語 What's New、綁 build 16。
 
 ---
