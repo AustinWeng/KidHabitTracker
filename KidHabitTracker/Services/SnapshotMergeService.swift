@@ -954,14 +954,16 @@ struct SnapshotMergeService {
         // Stars group (currentStars + totalStarsEarned) arbitrates on its own
         // clock (B1): starsUpdatedAt is bumped only by real star mutations,
         // so an avatar/birthday edit (which bumps profile updatedAt) can't
-        // steal the stars group. nil falls back to that side's profile
-        // updatedAt (pre-1.8 semantics), then .distantPast; tie keeps local.
+        // steal the stars group. 1.17.6 A-P1-2: the rule lives in
+        // `ChildStarsClock` (shared with ChildSnapCollapse and the duplicate
+        // merge card) — both sides clocked → compare starsUpdatedAt; only one
+        // side clocked → that side wins, the other side's profile updatedAt is
+        // NOT consulted; neither clocked → compare profile updatedAt (then
+        // .distantPast). Tie keeps local.
         // The winner takes the WHOLE group — no max() on totalStarsEarned
         // (B2): with a precise clock, max() could only resurrect stars a
         // legitimate deduction (daily-bonus revoke) already removed.
-        let lStarsClock = l.starsUpdatedAt ?? l.updatedAt ?? distantPast
-        let rStarsClock = r.starsUpdatedAt ?? r.updatedAt ?? distantPast
-        let starsWinner = rStarsClock > lStarsClock ? r : l
+        let starsWinner = ChildStarsClock(r) > ChildStarsClock(l) ? r : l
         // Streak group arbitrates on its own clock.
         let streakWinner = (r.streakUpdatedAt ?? distantPast) > (l.streakUpdatedAt ?? distantPast) ? r : l
         let longest = max(l.longestStreak, r.longestStreak)
@@ -1761,8 +1763,9 @@ extension SnapshotMergeService {
                 child.totalStarsEarned = snap.totalStarsEarned
                 child.updatedAt = snap.updatedAt ?? .distantPast
                 // Stars-group clock travels with the stars values (B1). nil
-                // stays nil — merge falls back to updatedAt then, which is
-                // the pre-1.8 semantics for never-mutated stars.
+                // stays nil — merge then loses to any side that has a clock,
+                // and only falls back to updatedAt against another nil
+                // (`ChildStarsClock`, 1.17.6 A-P1-2).
                 child.starsUpdatedAt = snap.starsUpdatedAt
 
                 let streak: StreakRecord

@@ -60,7 +60,13 @@ final class ChildSnapCollapseTests: XCTestCase {
             child(k, stars: 10, updatedAt: t1),
             child(k, stars: 7, starsUpdatedAt: t0),
         ])
-        XCTAssertEqual(out.first?.currentStars, 10, "starsUpdatedAt 沒有就看 updatedAt")
+        // 1.17.6 A-P1-2：只有一筆有 starsUpdatedAt → 它贏，不拿另一筆的 updatedAt 跟它比（舊規則這裡是 10）。
+        XCTAssertEqual(out.first?.currentStars, 7, "只有一筆有 starsUpdatedAt → 有的那筆勝")
+        let bothNil = ChildSnapCollapse.collapse([
+            child(k, stars: 10, updatedAt: t1),
+            child(k, stars: 7, updatedAt: t0),
+        ])
+        XCTAssertEqual(bothNil.first?.currentStars, 10, "兩筆都沒有 starsUpdatedAt 才看 updatedAt")
     }
 
     func testTotalBreaksClockTie() {
@@ -182,5 +188,96 @@ final class ChildSnapCollapseTests: XCTestCase {
         let rows = (try context.fetch(FetchDescriptor<UserProfile>())).filter { $0.id == k }
         XCTAssertEqual(rows.count, 1, "第二筆同 id 不新建列")
         XCTAssertEqual(rows.first?.currentStars, 10, "第二筆同 id 不覆寫已認領的列")
+    }
+}
+
+// MARK: - 1.17.6 A-P1-2：星星時鐘缺值的規則（三處共用 `ChildStarsClock`）
+
+extension ChildSnapCollapseTests {
+
+    private func rowsContainer() throws -> ModelContainer {
+        try ModelContainer(
+            for: Schema([Family.self, UserProfile.self, TaskTemplate.self, TaskAssignment.self, TaskInstance.self,
+                         Reward.self, RewardRedemption.self, StreakRecord.self, Achievement.self,
+                         LevelDefinition.self, GrowthRecord.self, PenaltyRecord.self, DiaryEntry.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)]
+        )
+    }
+
+    func testStarsClockKeyIsTotalOrder() {
+        let nilOld = ChildStarsClock(starsUpdatedAt: nil, updatedAt: t0)
+        let nilNew = ChildStarsClock(starsUpdatedAt: nil, updatedAt: t1)
+        let nilNone = ChildStarsClock(starsUpdatedAt: nil, updatedAt: nil)
+        let clockOld = ChildStarsClock(starsUpdatedAt: t0, updatedAt: nil)
+        let clockNew = ChildStarsClock(starsUpdatedAt: t1, updatedAt: t0)
+        let sorted = [clockNew, nilNew, clockOld, nilNone, nilOld].sorted()
+        XCTAssertEqual(sorted, [nilNone, nilOld, nilNew, clockOld, clockNew], "沒有時鐘的一律排在有時鐘的前面")
+        XCTAssertGreaterThan(clockOld, nilNew, "只有一側有 starsUpdatedAt → 有的那側贏，不看 updatedAt")
+        XCTAssertEqual(ChildStarsClock(starsUpdatedAt: t1, updatedAt: t0), ChildStarsClock(starsUpdatedAt: t1, updatedAt: t1),
+                       "有時鐘時不看 updatedAt（平手交給呼叫端）")
+    }
+
+    /// 快照版：同 id 兩筆，一筆 nil＋profile 較新＋0 顆、一筆有時鐘＋3 顆 → 留有時鐘那筆（不論位置）。
+    func testCollapseKeepsExplicitStarsClockOverNewerProfile() {
+        let k = UUID()
+        let noClock = child(k, stars: 0, updatedAt: t1)
+        let withClock = child(k, stars: 3, updatedAt: t0, starsUpdatedAt: t0)
+        XCTAssertEqual(ChildSnapCollapse.collapse([noClock, withClock]).first?.currentStars, 3)
+        XCTAssertEqual(ChildSnapCollapse.collapse([withClock, noClock]).first?.currentStars, 3)
+    }
+
+    /// 本機列版：同上，`preferredRow` 留有時鐘那列。
+    func testPreferredRowKeepsExplicitStarsClockOverNewerProfile() throws {
+        let container = try rowsContainer()
+        let context = container.mainContext
+        let family = Family(name: "測試家庭", parentPIN: "0000")
+        context.insert(family)
+        let k = UUID()
+        let noClock = UserProfile(family: family, name: "小倢", role: .child, avatarName: "figure.child")
+        noClock.id = k
+        noClock.currentStars = 0
+        noClock.starsUpdatedAt = nil
+        noClock.updatedAt = t1
+        let withClock = UserProfile(family: family, name: "小倢", role: .child, avatarName: "figure.child")
+        withClock.id = k
+        withClock.currentStars = 3
+        withClock.starsUpdatedAt = t0
+        withClock.updatedAt = t0
+        context.insert(noClock)
+        context.insert(withClock)
+        try context.save()
+        XCTAssertTrue(ChildSnapCollapse.preferredRow([noClock, withClock]) === withClock)
+        XCTAssertTrue(ChildSnapCollapse.preferredRow([withClock, noClock]) === withClock)
+        let exported = FamilySnapshotData(from: family, profiles: family.profiles ?? [], hiddenChildIds: [])
+        XCTAssertEqual(exported.children.first?.currentStars, 3, "匯出取同一列")
+    }
+
+    /// `DuplicateFamilyDetector.defaultStarsRow`（重複家庭合併卡的預設星星列）同一條規則。
+    func testDuplicateMergeDefaultStarsRowKeepsExplicitStarsClock() throws {
+        let container = try rowsContainer()
+        let context = container.mainContext
+        let f1 = Family(name: "家", parentPIN: "0000")
+        let f2 = Family(name: "家", parentPIN: "0000")
+        context.insert(f1)
+        context.insert(f2)
+        let k = UUID()
+        let noClock = UserProfile(family: f1, name: "小倢", role: .child, avatarName: "figure.child")
+        noClock.id = k
+        noClock.currentStars = 0
+        noClock.starsUpdatedAt = nil
+        noClock.updatedAt = t1
+        let withClock = UserProfile(family: f2, name: "小倢", role: .child, avatarName: "figure.child")
+        withClock.id = k
+        withClock.currentStars = 3
+        withClock.starsUpdatedAt = t0
+        withClock.updatedAt = t0
+        context.insert(noClock)
+        context.insert(withClock)
+        try context.save()
+        XCTAssertTrue(DuplicateFamilyDetector.defaultStarsRow([noClock, withClock]) === withClock)
+        XCTAssertTrue(DuplicateFamilyDetector.defaultStarsRow([withClock, noClock]) === withClock)
+        // 兩列都沒有時鐘：仍比 updatedAt（不變）。
+        withClock.starsUpdatedAt = nil
+        XCTAssertTrue(DuplicateFamilyDetector.defaultStarsRow([noClock, withClock]) === noClock)
     }
 }

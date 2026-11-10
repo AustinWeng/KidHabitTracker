@@ -163,10 +163,11 @@ enum DuplicateFamilyDetector {
         return a.name < b.name
     }
 
-    /// 星星群組預設採哪一列：星星時鐘（`starsUpdatedAt ?? updatedAt`）最新（不取 max、不加總）。
+    /// 星星群組預設採哪一列：星星時鐘（`ChildStarsClock`，1.17.6 A-P1-2：有 starsUpdatedAt 的優先，都沒有才比
+    /// updatedAt）最新（不取 max、不加總）。
     static func defaultStarsRow(_ rows: [UserProfile]) -> UserProfile? {
         rows.max { lhs, rhs in
-            let l = lhs.starsUpdatedAt ?? lhs.updatedAt, r = rhs.starsUpdatedAt ?? rhs.updatedAt
+            let l = ChildStarsClock(lhs), r = ChildStarsClock(rhs)
             if l != r { return l < r }
             return keeperOrder(rhs, lhs)
         }
