@@ -6,6 +6,29 @@
 
 ---
 
+## 1.17.6 (16) code review 七條阻擋級修正（2026-11-10 **已上傳 TestFlight**，尚未送審；PR #21 已合併 main 1b55abf，自 release/1.17.6-b16 6add94a 出 build 16）
+
+### 內容
+- 起因：1.17.5 (15) 上架後做了一次整體 code review（報告 `docs/1.17.5/REVIEW_1.17.5_fable.md`，PR #20），找到七條阻擋級。這一版照報告 §5 第 1～7 列修完（分支 `fix/1.17.6-review-blockers`，十個 commit）。
+- 修了什麼：
+  - C-P1-1：合併工具的內建範本配對只配封存狀態相同的兩列，封存的不再和有效的配成一對。
+  - A-P1-2：星星時鐘比較改成一致的排序；一側有星星時鐘、另一側沒有時，有時鐘的贏，不再退回比個人資料的修改時間；`.distantPast` 哨兵視同沒有時鐘。
+  - A-P1-1：被自己墓碑判死的小孩列不再進同名配對，刪掉再建同名小孩不會把舊資料接到新小孩。
+  - E-P1-1：排程日索引與今日清單排除被撤銷的補救任務；一般任務過期仍算漏做。
+  - C-P1-2＋橫向主題：同步確認卡等處選小孩列改用 `liveRow`／`liveChildren`，不會選到合併後脫離家庭的孤兒列。
+  - D-P1-1：刪除確認改用共用的家長 PIN 閘，錯誤次數與鎖定時間寫進 UserDefaults，關掉重開不會重置。
+  - B1-P1-1：建立者發布遇到衝突重試時重新判斷總開關，已被關掉就整輪停手。
+- 不動線上格式：CloudKit schema、資料模型、`FamilySnapshotData`、Production `appconfig-v1`（維持 {memberSyncEnabled 1, generation 1, minBuild 4, heldChildDeletionHours 24}）都沒改；字串檔沒有新增鍵。
+- 驗證：全量 1,921 支、2 支跳過、0 失敗（iPhone Air，HEAD 5851dba，與 main 1b55abf 內容相同）；刪除確認畫面在模擬器手動驗過；合併後由兩個沒參與實作的審查 agent 複驗十個 commit，兩條線都通過。iPad 上的 PIN 閘版面沒有實機看過。
+- 沒有修的：報告 §5 第 8 列第二級四條（B1-Q-1、B2-Q-1、B2-Q-2、E-Q-1），以及複驗提出的建議（「更改 PIN」畫面驗目前 PIN 沒有鎖定、刪除後復活的同名小孩仍會按名字合併、`liveRow` 不限主家庭、發布停手後不一定補一輪）。
+
+### 版本與出貨
+- `MARKETING_VERSION` **1.17.6**（ASC 上 1.17.5 已 READY_FOR_SALE，不能再收 1.17.5 的 build）、`CURRENT_PROJECT_VERSION` **16**（> ASC 所有版本最大的 build 15，≥ Production appconfig-v1 minBuild 4）。
+- 出貨：`release/1.17.6-b16` 自 main 1b55abf 開出、6add94a 改版號（xcodegen 重生 pbxproj）；2026-11-10 13:55 archive（Xcode 27.2 27B52，Info.plist 1.17.6 / 16，entitlements 與 build 15 相同），`xcodebuild -exportArchive`＋`build/UploadOptions.plist` 直接上傳 **13:57 Upload succeeded／EXPORT SUCCEEDED**（`upload_b16.log`，~/Library/Caches/claude-kht/kht-1176-rel/build/）。
+- 送審：還沒做。要上 App Store 時在 ASC 建 1.17.6 版本、寫三語 What's New、綁 build 16。
+
+---
+
 ## 1.17.5 (15) 合併工具的範本／獎勵去重＋整理卡（2026-11-06 **已送審 WAITING_FOR_REVIEW**，審核通過後自動發布；PR #17 b9f6c53、PR #19 ed250fc 已合併 main，自 release/1.17.5-b15 6064af3 出 build 15）
 
 ### 內容
