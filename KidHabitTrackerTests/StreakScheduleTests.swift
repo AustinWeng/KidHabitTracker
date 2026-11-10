@@ -344,4 +344,79 @@ final class StreakScheduleTests: XCTestCase {
                       "已退回的補救任務仍是未結案，照舊算有排")
         XCTAssertFalse(TaskSchedulerService.isDayComplete(for: f.child, on: saturday, today: monday))
     }
+
+    // MARK: 1.17.6 E-P1-1 補修：當天退回、同一天撤銷——今天的清單不留過期的補救，全勤照發
+
+    /// 今天記約定＋補救 → 小孩當天提交 → 家長當天退回（`reviewedAt`＝今天）。
+    /// 退回照 `ApprovalQueueView.rejectTask` 的寫法（status、reviewedAt、updatedAt）。
+    private func addRejectedTodayMakeup(for child: UserProfile, in context: ModelContext) throws -> (TaskInstance, PenaltyRecord) {
+        child.currentStars = max(child.currentStars, 3)
+        let actual = PointsService.applyPenalty(child: child, stars: 2)
+        let record = PenaltyRecord(child: child, reason: "說謊", stars: actual)
+        let makeup = TaskInstance(makeupFor: child, title: "幫忙做家事", pointValue: actual, date: Date())
+        record.makeupInstanceId = makeup.id
+        context.insert(makeup)
+        context.insert(record)
+        try context.save()
+        makeup.status = .submitted
+        makeup.submittedAt = Date()
+        try context.save()
+        makeup.status = .rejected
+        makeup.reviewedAt = Date()
+        makeup.updatedAt = Date()
+        try context.save()
+        return (makeup, record)
+    }
+
+    /// 當天退回、同一天撤銷：小孩把今天其他任務都做完 → 今天的清單不含那筆補救、今天算完成、全勤星星有發。
+    func testSameDayRejectedThenRevokedMakeupDoesNotBlockToday() throws {
+        let container = try makeContainer()   // 必須留在區域變數，否則 context 失去 container 會 trap
+        let context = container.mainContext
+        let f = try seed(in: context)
+        f.family.dailyCompletionBonusEnabled = true
+        f.family.dailyCompletionBonusStars = 2
+        let (makeup, record) = try addRejectedTodayMakeup(for: f.child, in: context)
+
+        // 同一天撤銷：照 `AgreementHistoryView.revoke`（AgreementSheetView.swift:785 退星、
+        // :797-802 把未完成的補救改 `.expired`、只更新 `updatedAt`（不清 `reviewedAt`）、:803 刪記錄）。
+        _ = PointsService.revokePenalty(record: record, child: f.child)
+        makeup.status = .expired
+        makeup.updatedAt = Date()
+        context.delete(record)
+        try context.save()
+        XCTAssertTrue(makeup.reviewedAt?.isSameDay(as: today) ?? false, "前提：退回時間是今天")
+
+        // 小孩把今天其他任務都做完。
+        try addInstance(f.assignment, on: today, status: .approved, in: context)
+
+        let todays = TaskSchedulerService.todaysTasks(for: f.child)
+        XCTAssertFalse(todays.contains { $0.id == makeup.id }, "撤銷後的補救不該留在今天的清單（修正前因 reviewedAt 是今天而留下）")
+        XCTAssertEqual(todays.count, 1)
+        XCTAssertTrue(TaskSchedulerService.isDayComplete(for: f.child, on: today, today: today),
+                      "正常任務都做完、補救已撤銷的今天要算完成")
+        XCTAssertTrue(TaskSchedulerService.allTasksCompletedToday(for: f.child))
+
+        let before = f.child.currentStars
+        XCTAssertEqual(PointsService.checkDailyBonus(for: f.child, family: f.family), 2,
+                       "撤銷約定後，其他任務都做完要發全勤星星")
+        XCTAssertEqual(f.child.currentStars - before, 2)
+    }
+
+    /// 對照：當天退回、約定沒撤銷（`.rejected`）→ 仍留在今天的清單，今天不算完成、不發全勤。
+    func testSameDayRejectedUnrevokedMakeupStaysInToday() throws {
+        let container = try makeContainer()   // 必須留在區域變數，否則 context 失去 container 會 trap
+        let context = container.mainContext
+        let f = try seed(in: context)
+        f.family.dailyCompletionBonusEnabled = true
+        f.family.dailyCompletionBonusStars = 2
+        let (makeup, _) = try addRejectedTodayMakeup(for: f.child, in: context)
+        try addInstance(f.assignment, on: today, status: .approved, in: context)
+
+        let todays = TaskSchedulerService.todaysTasks(for: f.child)
+        XCTAssertTrue(todays.contains { $0.id == makeup.id }, "退回但沒撤銷的補救仍要留在今天的清單讓小孩重做")
+        XCTAssertEqual(todays.count, 2)
+        XCTAssertFalse(TaskSchedulerService.isDayComplete(for: f.child, on: today, today: today))
+        XCTAssertFalse(TaskSchedulerService.allTasksCompletedToday(for: f.child))
+        XCTAssertEqual(PointsService.checkDailyBonus(for: f.child, family: f.family), 0)
+    }
 }

@@ -275,11 +275,16 @@ struct TaskSchedulerService {
         // them, see reconcileAssignments/expireOldPendingTasks which only
         // walk assignment-backed instances). Resolved ones show on the day
         // they were reviewed so the child sees the ✓ land, then retire.
+        // 1.17.6 E-P1-1 補修：`.expired`＝約定被撤銷（只有 `AgreementHistoryView.revoke`
+        // 會把補救標成 expired，且它不清 `reviewedAt`），不論 `reviewedAt` 是哪天都不進
+        // 今天的清單——否則「當天退回、同一天撤銷」的補救會留在今天、擋住全勤。
         let makeups = (child.makeupInstances ?? [])
             .filter { instance in
                 switch instance.status {
                 case .pending, .submitted, .rejected:
                     return true
+                case .expired:
+                    return false
                 default:
                     return instance.reviewedAt?.isSameDay(as: today) ?? false
                 }
@@ -349,7 +354,8 @@ struct TaskSchedulerService {
                 .filter(matches)
             // 1.17.6 E-P1-1：`.expired` 的補救任務＝約定被撤銷（只有 `AgreementHistoryView.revoke` 會把補救
             // 標成 expired；排程器的過期只走 assignment-backed 實例），「這筆從來不算」——不進排程日索引，
-            // 和 `todaysTasks` 不顯示它的口徑一致，否則那一天永遠是「有排、沒做完」。
+            // 否則那一天永遠是「有排、沒做完」。今天走 `todaysTasks`，它的補救段也明確排除 `.expired`
+            // （不看 `reviewedAt`），所以歷史日與今天同一個口徑。
             let makeups = category == nil ? (child.makeupInstances ?? []).filter { $0.status != .expired } : []
             self.byDay = Dictionary(grouping: regular + makeups) { $0.date.startOfDay }
             self.liveAssignments = (child.assignments ?? []).filter {
