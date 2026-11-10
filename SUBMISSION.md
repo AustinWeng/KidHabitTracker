@@ -6,7 +6,7 @@
 
 ---
 
-## 1.17.6 (16) code review 七條阻擋級修正（2026-11-10 **已上傳 TestFlight**，尚未送審；PR #21 已合併 main 1b55abf，自 release/1.17.6-b16 6add94a 出 build 16）
+## 1.17.6 (16) code review 七條阻擋級修正（2026-11-10 **已送審 WAITING_FOR_REVIEW**，審核通過後自動發布；PR #21 已合併 main 1b55abf、出貨 PR #22 已合併 main 5e9635f，自 release/1.17.6-b16 6add94a 出 build 16）
 
 ### 內容
 - 起因：1.17.5 (15) 上架後做了一次整體 code review（報告 `docs/1.17.5/REVIEW_1.17.5_fable.md`，PR #20），找到七條阻擋級。這一版照報告 §5 第 1～7 列修完（分支 `fix/1.17.6-review-blockers`，十個 commit）。
@@ -25,7 +25,7 @@
 ### 版本與出貨
 - `MARKETING_VERSION` **1.17.6**（ASC 上 1.17.5 已 READY_FOR_SALE，不能再收 1.17.5 的 build）、`CURRENT_PROJECT_VERSION` **16**（> ASC 所有版本最大的 build 15，≥ Production appconfig-v1 minBuild 4）。
 - 出貨：`release/1.17.6-b16` 自 main 1b55abf 開出、6add94a 改版號（xcodegen 重生 pbxproj）；2026-11-10 13:55 archive（Xcode 27.2 27B52，Info.plist 1.17.6 / 16，entitlements 與 build 15 相同），`xcodebuild -exportArchive`＋`build/UploadOptions.plist` 直接上傳 **13:57 Upload succeeded／EXPORT SUCCEEDED**（`upload_b16.log`，~/Library/Caches/claude-kht/kht-1176-rel/build/）；14:07 ASC build 16 VALID。
-- 送審：還沒做。要上 App Store 時在 ASC 建 1.17.6 版本、寫三語 What's New、綁 build 16。
+- 送審：2026-11-10 18:44 在 ASC 網頁建 1.17.6 版本、三語 What's New（zh-Hant 289、en-US 932、ja 468 字元；草稿 `whatsnew_1.17.6_*.txt`，~/Library/Caches/claude-kht/）、綁 build 16、Automatically release、全量立即發布、Submit for Review；API 核對 **WAITING_FOR_REVIEW／build 16／AFTER_APPROVAL**。描述、關鍵字、截圖與審查備註沿用 1.17.5（審查備註仍以「New in 1.17」開頭，沒改）。What's New 第二條只涵蓋「刪掉再新建同名小孩」，「刪除後復活的同名小孩仍按名字合併」這版沒修；日文沒有另外找人校過。
 
 ---
 
