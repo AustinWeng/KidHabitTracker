@@ -361,3 +361,69 @@ extension DuplicateCatalogTests {
         XCTAssertFalse(res.deactivateRewardIds.contains(ra.id))
     }
 }
+
+// MARK: - 1.17.6 C-P1-1：builtinKey 層只配封存狀態相同的兩列（整理卡）
+
+extension DuplicateCatalogTests {
+
+    func testDetectIgnoresArchivedAndActiveSameBuiltinKey() throws {
+        let (f, _) = try home()
+        template(f, "刷牙", key: "brush_teeth")
+        template(f, "刷牙", key: "brush_teeth", created: 600, active: false)
+        let r1 = Reward(family: f, title: "貼紙", iconName: "gift.fill", cost: 5, tier: .small, builtinKey: "sticker")
+        r1.createdAt = base
+        r1.updatedAt = base
+        context.insert(r1)
+        let r2 = Reward(family: f, title: "貼紙", iconName: "gift.fill", cost: 5, tier: .small, builtinKey: "sticker")
+        r2.createdAt = base.addingTimeInterval(600)
+        r2.updatedAt = base.addingTimeInterval(600)
+        r2.isActive = false
+        context.insert(r2)
+        try context.save()
+        let scan = DuplicateCatalogDetector.scan(family: f)
+        XCTAssertTrue(scan.templateGroups.isEmpty, "同 builtinKey、一封存一有效不成組")
+        XCTAssertTrue(scan.rewardGroups.isEmpty, "獎勵同理")
+        XCTAssertFalse(scan.needsTidy)
+    }
+
+    /// 情況甲（報告觸發情境）：較早的 A 後來被封存、較晚的 B 有效且掛著指派；整理後 reconcile，指派仍有效。
+    func testRunKeepsActiveBuiltinTemplateAndItsAssignment() throws {
+        let (f, c) = try home()
+        let archived = template(f, "刷牙", key: "brush_teeth", active: false)
+        archived.updatedAt = base.addingTimeInterval(1_200)
+        let active = template(f, "刷牙", key: "brush_teeth", created: 600)
+        let a = assign(active, to: c, created: 600)
+        // 情況乙：較早的 C 有效且掛指派、較晚的 D 後來被封存（D 的 updatedAt 較新）。
+        let activeC = template(f, "洗臉", key: "wash_face")
+        let b = assign(activeC, to: c)
+        let archivedD = template(f, "洗臉", key: "wash_face", created: 600, active: false)
+        archivedD.updatedAt = base.addingTimeInterval(1_200)
+        let outcome = try tidy(f)
+        TaskSchedulerService.reconcileAssignments(in: context, for: f)
+
+        XCTAssertEqual(outcome.templatesMerged, 0)
+        XCTAssertTrue(active.family === f && archived.family === f, "兩筆都留在家庭")
+        XCTAssertTrue(active.isActive && activeC.isActive, "有效範本仍有效")
+        XCTAssertFalse(archived.isActive || archivedD.isActive, "封存的還是封存")
+        XCTAssertTrue(a.template === active && b.template === activeC)
+        XCTAssertTrue(a.isActive, "情況甲：reconcile 之後指派仍有效")
+        XCTAssertTrue(b.isActive, "情況乙：reconcile 之後指派仍有效")
+        XCTAssertTrue(tombstoneIds(f, kind: .template).isEmpty, "沒有範本被當輸家")
+    }
+
+    /// 回歸：同 builtinKey、兩列都有效仍成組、仍會併。
+    func testRunStillMergesBothActiveSameBuiltinKey() throws {
+        let (f, c) = try home()
+        let keep = template(f, "刷牙", key: "brush_teeth")
+        let extra = template(f, "Brush teeth", key: "brush_teeth", created: 600)
+        let a = assign(extra, to: c, created: 600)
+        try context.save()
+        XCTAssertEqual(DuplicateCatalogDetector.scan(family: f).templateGroups.map(\.count), [2])
+        let outcome = try tidy(f)
+        TaskSchedulerService.reconcileAssignments(in: context, for: f)
+        XCTAssertEqual(outcome.templatesMerged, 1)
+        XCTAssertNil(extra.family)
+        XCTAssertTrue(a.template === keep)
+        XCTAssertTrue(a.isActive)
+    }
+}

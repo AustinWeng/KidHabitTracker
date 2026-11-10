@@ -401,7 +401,7 @@ enum DuplicateFamilyMerge {
     // MARK: 範本／獎勵／等級
 
     /// 1.17.5 A：只在**不同來源家庭之間**配對（`SnapshotMergeService.pairEntities` 的精神）：
-    ///   1. 同 `id`；2. 兩邊 `builtinKey` 都非 nil 且相等；3. 標題相同（去頭尾空白）且 `isActive` 相同。
+    ///   1. 同 `id`；2. 兩邊 `builtinKey` 都非 nil 且相等、且 `isActive` 相同（1.17.6）；3. 標題相同（去頭尾空白）且 `isActive` 相同。
     /// `sources[0]`＝保留家庭原有的列（`pool` 的起點）；之後逐個輸家家庭：它的每一列配到 `pool` 裡**還沒被同一個
     /// 輸家配走**的一列，配到就 `merge`（回傳容器、取代 pool 那一格），沒配到的等這個輸家整個配完才加進 `pool`
     /// （之後的輸家可以配到它）。同一個來源家庭裡兩列同標題絕不互相合併（家長可能真的建了兩個同名的）。
@@ -451,8 +451,10 @@ enum DuplicateFamilyMerge {
                 }
             }
             pass { id($0).uuidString }
-            pass(builtinKey)
-            // 補修 3：標題層只配 isActive 相同的兩列（封存的不吃掉有效的）；id 與 builtinKey 層不看。
+            // 1.17.6 C-P1-1：builtinKey 層比照標題層，只配 isActive 相同的兩列——否則有效範本／獎勵會被併進封存的
+            // 容器（或被較新的封存輸家蓋成封存），指派隨後被 `reconcileAssignments` 停用並傳到全家。
+            pass(sameActiveOnly: true, builtinKey)
+            // 補修 3：標題層只配 isActive 相同的兩列（封存的不吃掉有效的）；只有 id 層不看。
             pass(sameActiveOnly: true) { title($0).trimmingCharacters(in: .whitespacesAndNewlines) }
             for (slot, ri) in pairs { pool[slot] = merge(pool[slot], rows[ri]) }
             pool += rows.indices.filter { !rowUsed[$0] }.map { rows[$0] }

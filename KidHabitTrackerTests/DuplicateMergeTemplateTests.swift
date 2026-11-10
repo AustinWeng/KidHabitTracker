@@ -508,3 +508,101 @@ final class DuplicateMergeTemplateTests: XCTestCase {
         XCTAssertTrue(ext.contains("Element == TaskTemplate") && ext.contains("Element == Reward"))
     }
 }
+
+// MARK: - 1.17.6 C-P1-1：builtinKey 層只配封存狀態相同的兩列
+
+extension DuplicateMergeTemplateTests {
+
+    /// 配對規則本身（合併預覽＝`pairAcrossSources`）：同 builtinKey、一封存一有效不成對；兩列都有效仍成對。
+    func testBuiltinKeyPairingRequiresSameActiveState() throws {
+        let p = try pair()
+        let archived = template(p.keeperFamily, "刷牙", key: "brush_teeth")
+        archived.isActive = false
+        let active = template(p.loserFamily, "Brush teeth", key: "brush_teeth", created: 600)
+        var merged = 0
+        DuplicateFamilyMerge.pairAcrossSources(
+            [[archived], [active]], order: DuplicateFamilyMerge.templateOrder,
+            id: \.id, builtinKey: \.builtinKey, title: \.title, isActive: \.isActive
+        ) { a, _ in merged += 1; return a }
+        XCTAssertEqual(merged, 0, "同 builtinKey、一封存一有效不成對")
+
+        archived.isActive = true
+        DuplicateFamilyMerge.pairAcrossSources(
+            [[archived], [active]], order: DuplicateFamilyMerge.templateOrder,
+            id: \.id, builtinKey: \.builtinKey, title: \.title, isActive: \.isActive
+        ) { a, _ in merged += 1; return a }
+        XCTAssertEqual(merged, 1, "兩列都有效仍按 builtinKey 成對")
+    }
+
+    /// 情況甲：保留家庭的封存「刷牙」較早建立、較晚封存；輸家家庭的有效「刷牙」掛著小孩的指派。
+    /// 合併後跑 `reconcileAssignments`，指派仍有效、有效範本沒被併進封存容器。
+    func testArchivedKeeperDoesNotSwallowActiveBuiltinTemplate() throws {
+        let p = try pair()
+        let archived = template(p.keeperFamily, "刷牙", key: "brush_teeth", updated: 1_200)
+        archived.isActive = false
+        let active = template(p.loserFamily, "刷牙", key: "brush_teeth", created: 600, updated: 600)
+        let a = assign(active, to: p.loserChild, created: 600)
+        try merge(p)
+        TaskSchedulerService.reconcileAssignments(in: context, for: p.keeperFamily)
+
+        XCTAssertTrue(active.family === p.keeperFamily, "有效範本留在保留家庭（沒被當輸家）")
+        XCTAssertTrue(active.isActive)
+        XCTAssertFalse(archived.isActive, "封存的還是封存")
+        XCTAssertTrue(a.template === active, "指派仍指有效範本")
+        XCTAssertTrue(a.assignedTo?.family === p.keeperFamily, "指派在保留家庭的小孩身上（reconcile 有掃到）")
+        XCTAssertTrue(a.isActive, "reconcile 之後指派仍有效")
+        XCTAssertFalse(tombstoneIds(p.keeperFamily, kind: .template).contains(active.id), "有效範本沒有墓碑")
+    }
+
+    /// 情況乙：輸家家庭的封存「刷牙」較新，保留家庭的有效「刷牙」掛著指派——容器不得被改成封存。
+    func testNewerArchivedLoserDoesNotArchiveActiveBuiltinContainer() throws {
+        let p = try pair()
+        let active = template(p.keeperFamily, "刷牙", key: "brush_teeth")
+        let a = assign(active, to: p.keeperChild)
+        let archived = template(p.loserFamily, "刷牙", key: "brush_teeth", created: 600, updated: 1_200)
+        archived.isActive = false
+        try merge(p)
+        TaskSchedulerService.reconcileAssignments(in: context, for: p.keeperFamily)
+
+        XCTAssertTrue(active.isActive, "有效容器沒被封存輸家的欄位蓋掉")
+        XCTAssertTrue(a.template === active)
+        XCTAssertTrue(a.isActive, "reconcile 之後指派仍有效")
+        XCTAssertFalse(archived.isActive)
+    }
+
+    /// 獎勵走同一段配對：封存與有效的同 builtinKey 獎勵不併，兌換紀錄不改指封存獎勵。
+    func testArchivedAndActiveSameBuiltinKeyRewardsAreNotMerged() throws {
+        let p = try pair()
+        let archived = Reward(family: p.keeperFamily, title: "貼紙", iconName: "gift.fill", cost: 5, tier: .small,
+                              builtinKey: "sticker")
+        archived.createdAt = base
+        archived.updatedAt = base.addingTimeInterval(1_200)
+        archived.isActive = false
+        context.insert(archived)
+        let active = Reward(family: p.loserFamily, title: "貼紙", iconName: "gift.fill", cost: 5, tier: .small,
+                            builtinKey: "sticker")
+        active.createdAt = base.addingTimeInterval(600)
+        active.updatedAt = base.addingTimeInterval(600)
+        context.insert(active)
+        let r = RewardRedemption(reward: active, redeemedBy: p.loserChild)
+        context.insert(r)
+        try merge(p)
+        XCTAssertTrue(active.family === p.keeperFamily, "有效獎勵留在保留家庭")
+        XCTAssertTrue(active.isActive)
+        XCTAssertTrue(r.reward === active, "兌換紀錄仍指有效獎勵")
+        XCTAssertFalse(tombstoneIds(p.keeperFamily, kind: .reward).contains(active.id))
+    }
+
+    /// 回歸：同 builtinKey、兩列都有效仍會併（指派改指容器、reconcile 後仍有效）。
+    func testSameBuiltinKeyBothActiveStillMerge() throws {
+        let p = try pair()
+        let keep = template(p.keeperFamily, "刷牙", key: "brush_teeth")
+        let extra = template(p.loserFamily, "Brush teeth", key: "brush_teeth", created: 600)
+        let a = assign(extra, to: p.loserChild, created: 600)
+        try merge(p)
+        TaskSchedulerService.reconcileAssignments(in: context, for: p.keeperFamily)
+        XCTAssertNil(extra.family, "輸家脫離家庭")
+        XCTAssertTrue(a.template === keep, "指派改指容器")
+        XCTAssertTrue(a.isActive)
+    }
+}
