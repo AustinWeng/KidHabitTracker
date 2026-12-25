@@ -175,7 +175,7 @@ apple-platform 調查說 C 必須讓每位成員各自點連結接受邀請。�
 
 **其他小修正：** 設計 B 引用的版本探測 isFromNewerApp 實際在 CloudKitSyncService.swift:297，不是 :301-306。內容正確，只是行號不準。
 
-程式碼位置（worktree）：/Users/austinweng/Library/CloudStorage/GoogleDrive-mchiao.weng@gmail.com/我的雲端硬碟/Claude/獎勵app/.claude/worktrees/dian-dian-download-growth-b17590
+程式碼位置：`~/Git/KidHabitTracker`（文中行號以寫這份文件時的 commit `642f917` 為準）
 - KidHabitTracker/Services/CloudKitSyncService.swift
 - KidHabitTracker/Services/SnapshotMergeService.swift
 - KidHabitTracker/Services/TravelShare/TravelShareGateway.swift

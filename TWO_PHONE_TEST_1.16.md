@@ -156,4 +156,4 @@
 
 **這份定稿是怎麼產生的：** 全程只讀程式碼，沒有改 repo、沒有碰手機或 CloudKit，也沒有讀 secrets。
 
-主要檔案都在 /Users/austinweng/Library/CloudStorage/GoogleDrive-mchiao.weng@gmail.com/我的雲端硬碟/Claude/獎勵app/.claude/worktrees/dian-dian-download-growth-b17590/KidHabitTracker/ 之下。
+主要檔案都在 `~/Git/KidHabitTracker/KidHabitTracker/` 之下（文中行號以寫這份文件時的 commit `f3bbd18` 為準）。
