@@ -574,7 +574,7 @@ External Group「Family」的 2 位測試者要等 Apple Beta Review 通過（~2
 ### 新 Build 完整流程
 
 ```bash
-cd "/Users/austinweng/Library/CloudStorage/GoogleDrive-mchiao.weng@gmail.com/我的雲端硬碟/Claude/獎勵app"
+cd "$HOME/Git/KidHabitTracker"
 
 # 1. Bump CURRENT_PROJECT_VERSION in project.yml（1.17 起跨版本不歸 1、永遠比 ASC 上最大的 build 大；見 1.17.0 節「build 號與 minBuild」）
 # 2. 重新生成 xcodeproj
@@ -646,7 +646,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun devicectl device 
 
 | 項目 | 路徑 |
 |---|---|
-| 專案根目錄 | `/Users/austinweng/Library/CloudStorage/GoogleDrive-.../Claude/獎勵app/` |
+| 專案根目錄 | `~/Git/KidHabitTracker/` |
 | `project.yml`（版本號、Info.plist 都在這） | 同上 `/project.yml` |
 | `DESIGN.md`（規格文件） | 同上 `/DESIGN.md` |
 | `APPSTORE_REVIEW_NOTES.md`（要貼進 ASC Review Notes） | 同上 |
